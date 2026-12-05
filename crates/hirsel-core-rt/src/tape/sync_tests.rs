@@ -352,7 +352,7 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
 }
 
 #[test]
-fn rename_dir_records_and_replays_preserving_format() {
+fn rename_dir_records_and_replays() {
     let root = tempfile::tempdir().unwrap();
     let work = root.path().join("work");
     let store_dir = root.path().join("store");

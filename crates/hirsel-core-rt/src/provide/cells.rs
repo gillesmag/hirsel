@@ -93,16 +93,6 @@ pub(crate) fn live_clock(provider: &Provider, generation: u64) -> bool {
     live(provider.state, generation)
 }
 
-/// A root Dir resolves to a mount only while its exact cell generation lives.
-/// A derived directory has a different handle and cannot name the root mount.
-#[cfg(feature = "record")]
-pub(crate) fn dir_mount(
-    provider: &Provider,
-    generation: u64,
-) -> Option<crate::tape::dir_grants::Mount> {
-    with_dir_mount(provider, generation, |_, mount| mount)
-}
-
 #[cfg(feature = "record")]
 fn with_dir_mount<R>(
     provider: &Provider,

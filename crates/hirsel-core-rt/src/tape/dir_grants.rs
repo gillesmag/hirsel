@@ -74,7 +74,7 @@ mod promotion_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provide::{dir_mount, hirsel_core_provide_dir, hirsel_core_provide_net};
+    use crate::provide::{hirsel_core_provide_dir, hirsel_core_provide_net, served_dir};
     use crate::tape::{Ending, Mode, Tape, tests::*, units::item_grants};
     use hirsel_core_layout::cross::CAPABILITY;
     use hirsel_rt_host::entry::{hirsel_core_capability_handle, hirsel_core_capability_provider};
@@ -89,6 +89,10 @@ mod tests {
                 hirsel_core_capability_handle(context, word),
             )
         }
+    }
+
+    fn dir_mount(provider: &Provider, generation: u64) -> Option<Mount> {
+        served_dir(provider, generation).map(|(mount, _)| mount)
     }
 
     #[test]

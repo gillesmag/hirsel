@@ -1643,8 +1643,9 @@ Any Dir of a mount crosses, the root or a derived one. When the mount first
 crosses, its home binds the root, then each live File, listing and derived Dir
 of the port in server handle id order, each to the next object ordinal of its
 stream. A Dir a Unit derives through a crossed Dir is named by that Unit's
-stream and the new object's ordinal. A Dir that arrives at its own home stream
-unbound is refused: the recorder truncates and the replayer reports `Layout`.
+stream and the new object's ordinal, and binds to that object, so it returns
+to that Unit like any bound Dir. A Dir that arrives at its own home stream
+unbound is `Layout`.
 
 **`END`.** The root stream's `END` uses the root outcome layout. A helper stream's `END` (any stream number
 other than 0) uses kind 10, the gap `varint`, the status `u8` 0, the kind `u8`

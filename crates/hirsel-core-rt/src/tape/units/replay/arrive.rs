@@ -152,7 +152,7 @@ fn served_dir(live: &mut Live, at: Receiver<'_>, c: &mut Cursor<'_>) -> Result<u
         binding.word
     } else {
         // A Dir's home binds it before any other Unit can hold it, so an
-        // unbound one never arrives there (recorded alike in `arrived`).
+        // unbound one never arrives there.
         if dir.home() == at.stream || ordinal != live.objects.len() as u64 + 1 {
             return Err(Unpacked::Layout);
         }

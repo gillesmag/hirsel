@@ -113,8 +113,6 @@ const UNGRANTED: &str = "a value holds a capability not granted through the reco
 const VIRTUAL: &str =
     "a value holds a capability of virtual construction, whose snapshot this build does not write";
 const SERVED_DIR: &str = "a value holds a served Dir whose calls this build does not record";
-const SERVED_DIR_HOME: &str =
-    "a value returns a served Dir to the Unit that derived it, which no snapshot names there";
 const NARROWED: &str =
     "a value holds a narrowed capability whose grant this build does not snapshot";
 const HOST_SIZE: &str = "a value holds an Env or Cred capability whose snapshot a tape cannot hold";
@@ -300,9 +298,16 @@ unsafe fn grant(
 /// keeps that grant, so a value that carries it to another unit snapshots
 /// it with its granted directory's authority; the word's own restriction
 /// narrows it further where it crosses. One created under a served Dir is a
-/// Dir of the same mount, named by this stream and its ordinal here.
-/// Recorded and replayed alike.
-pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, created: usize) {
+/// Dir of the same mount, named by this stream and its ordinal here and bound
+/// to that object under its handle `word`, so it returns here like any bound
+/// Dir. Recorded and replayed alike.
+pub(in crate::tape) fn derived_dir(
+    live: &mut Live,
+    op: u8,
+    parent: usize,
+    created: usize,
+    word: u64,
+) {
     if !matches!(op, MKDTEMP | OPEN_DIR) {
         return;
     }
@@ -313,13 +318,22 @@ pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, creat
                 ..
             },
         ) => grant.clone(),
-        Some(CrossGrant::ServedDir(dir)) => CrossGrant::ServedDir(dir_grants::Dir {
-            mount: dir.mount,
-            name: dir_grants::Name::Tape {
-                stream: super::stream(live),
-                ordinal: std::num::NonZeroU64::new(created as u64).expect("ordinals start at 1"),
-            },
-        }),
+        Some(CrossGrant::ServedDir(dir)) => {
+            let dir = dir_grants::Dir {
+                mount: dir.mount,
+                name: dir_grants::Name::Tape {
+                    stream: super::stream(live),
+                    ordinal: std::num::NonZeroU64::new(created as u64)
+                        .expect("ordinals start at 1"),
+                },
+            };
+            let binding = dir_grants::mounts::DirBinding {
+                ordinal: created,
+                word,
+            };
+            live.takes.dir_bindings.insert(dir, binding);
+            CrossGrant::ServedDir(dir)
+        }
         _ => return,
     };
     live.grants.insert(created, grant);
@@ -470,17 +484,9 @@ pub(in crate::tape) fn arrived(
         let ordinal = if let Some(binding) = live.takes.dir_bindings.get(&dir) {
             binding.ordinal
         } else {
-            // A Dir derived here names its own object; replay refuses the
-            // same arrival (`arrive::served_dir`). A mount's home binds the
-            // root and its port's Dirs when the mount first crosses.
-            if let dir_grants::Name::Tape { ordinal, .. } = dir.name
-                && matches!(
-                    live.grants.get(&(ordinal.get() as usize)),
-                    Some(CrossGrant::ServedDir(own)) if *own == dir
-                )
-            {
-                return Err(SERVED_DIR_HOME);
-            }
+            // A mount's home binds the root and its port's Dirs when the
+            // mount first crosses, and a Unit binds each Dir it derives, so
+            // an unbound Dir is never home here.
             let ordinal = live.unit_object() as usize;
             let word = word & !DIR_READ_ONLY;
             dir_grants::mounts::bind(
