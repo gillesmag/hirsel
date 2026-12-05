@@ -359,6 +359,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
                     tasks: tasks,
                     grants: take grants,
                     temporary: take temporary,
+                    http: take http,
                 ),
             ),
         ) => {
@@ -368,6 +369,7 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
             let ended = finish_started_head(take head, take publishing, take exit)
             stop_grants(take grants)
             let _ = take temporary
+            let _ = take http
             match take ended {
                 Ok(due) => Ok(due),
                 Error(take problem) => Error(managed_head_error(take problem)),
@@ -960,7 +962,7 @@ fn backing_open_options(
     open_opts
 }
 
-type ServingHead[G: send, H: shareable + inert + send] {
+type ServingHead[G: send, H: shareable + inert + send, A: send] {
     head: Head[G, H],
     publishing: Task[()],
     inbox: Receiver[HeadInput],
@@ -968,6 +970,8 @@ type ServingHead[G: send, H: shareable + inert + send] {
     tasks: Tasks,
     grants: Option[PlaceGrants[G]],
     temporary: Option[BackingGuard],
+    // The app router's route source, kept for the life of the head.
+    http: Option[HeadHttp[G, H, A]],
 }
 
 fn managed_head_error(take problem: OpenError) -> StartError {
@@ -979,7 +983,7 @@ fn managed_head_error(take problem: OpenError) -> StartError {
 
 fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
     take job: ManagedHead[G, H, S, A],
-) -> Result[Option[ServingHead[G, H]], StartError] waits {
+) -> Result[Option[ServingHead[G, H, A]], StartError] waits {
     let ManagedHead(
         backing: take backing,
         options: take options,
@@ -1299,18 +1303,10 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
         },
         None => None
     }
-    if let Some(take routes) = take app_http {
-        let claim_grants = match running_grants {
-            Some(running) => grant_claims_of(running),
-            None => None
-        }
-        if let Error(
-            take problem,
-        ) = prepare_place_http(db, mut reg, take routes, settings, take claim_grants) {
-            stop_grants(take running_grants)
-            let _ = close_store(take db)
-            return Error(take problem)
-        }
+    if let Error(take problem) = prepare_place_http(db, mut reg, app_http, running_grants) {
+        stop_grants(take running_grants)
+        let _ = close_store(take db)
+        return Error(take problem)
     }
     let attempt_grants = match running_grants {
         Some(running) => grant_attempts_of(running),
@@ -1381,6 +1377,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
                 tasks: tasks,
                 grants: take running_grants,
                 temporary: take temporary,
+                http: take app_http,
             )))
         },
         Ok(None) => {

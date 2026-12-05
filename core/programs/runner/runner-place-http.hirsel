@@ -120,7 +120,8 @@ fn place_http_grant_bytes(server: u64) -> Result[u64, Capacity] {
 }
 
 // The head's share: it holds the Store that names the previous activation and
-// the retired keyed operations, so it builds the router.
+// the retired keyed operations, so it builds the router. The head keeps it for its
+// whole life: it is the route source each generation's router is bound from.
 type HeadHttp[G: send, H: shareable + inert + send, A: send]: send {
     raw: std.router.Builder[HttpConnection[G, H, A]],
     managed: List[HttpHandlerRoute[A]],
@@ -128,7 +129,24 @@ type HeadHttp[G: send, H: shareable + inert + send, A: send]: send {
     relay: RelayConfig,
     funds: HttpFunding,
     site: bool,
+    policy: operator.HttpPolicy,
     prepared: Sender[Box[HttpPrepared[G, H, A]]],
+}
+
+// What start-time sizing settles for the serving task, and the previous
+// activation it read, which the bind takes.
+type HttpSizing: send {
+    read_bytes: u64,
+    relay_key: u64,
+    relay_sizing: (u64, u64, u64),
+    previous: Option[Describe],
+}
+
+// A generation's router, plans and handler table, bound from the head's source.
+type HttpBound[G: send, H: shareable + inert + send, A: send]: send {
+    routes: std.router.Router[HttpConnection[G, H, A]],
+    plans: Arc[HttpRoutes],
+    managed: Arc[List[HttpHandler[A]]],
 }
 
 type HttpPrepared[G: send, H: shareable + inert + send, A: send]: send {
@@ -201,6 +219,7 @@ fn split_place_http[G: send, H: shareable + inert + send, A: send](
         relay,
         funds: take head_funds,
         site,
+        policy: operator.http_policy(settings),
         prepared: take prepared,
     )
     let serving = ServeHttp(
@@ -245,24 +264,59 @@ fn reserved_app_route(table: List[(String, String)], site: bool) -> Option[BindE
     None
 }
 
-// Runs in the head once the registration is prepared and the grants are running.
+// Runs in the head once the registration is prepared and the grants are running:
+// sizes the front, binds the start generation and reads the catalog labels.
 fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
     db: store.Db,
     mut reg: Registry[G, H],
-    take app: HeadHttp[G, H, A],
-    settings: operator.BoundPlace,
-    take claims: Option[Sender[MintRequest[(), G]]],
+    app: Option[HeadHttp[G, H, A]],
+    grants: Option[PlaceGrants[G]],
 ) -> Result[(), StartError] waits {
-    let HeadHttp(
-        raw: take raw,
-        managed: take managed,
-        http: take http,
-        relay,
-        funds,
-        site,
-        prepared: take prepared,
-    ) = take app
-    let has_subscriptions = place_has_subscriptions(reg, managed)
+    let Some(source) = app else {
+        return Ok(())
+    }
+    let claims = match grants {
+        Some(running) => grant_claims_of(running),
+        None => None
+    }
+    let HttpSizing(
+        read_bytes,
+        relay_key,
+        relay_sizing,
+        previous: take previous,
+    ) = place_http_sizing(db, reg, source)?
+    let HttpBound(
+        routes: take routes,
+        plans: take plans,
+        managed: take callbacks,
+    ) = bind_place_http(db, mut reg, source, previous)?
+    let labels = place_http_labels(db)?
+    let ready = HttpPrepared(
+        routes: take routes,
+        plans: take plans,
+        managed: take callbacks,
+        labels: take labels,
+        held: store.identity(db),
+        read_bytes,
+        template: arc.share(reg.t),
+        claims: take claims,
+        relay_key,
+        relay_sizing,
+    )
+    let _ = channel.try_send(source.prepared, box.new(take ready))
+    Ok(())
+}
+
+// Start-time sizing: the configuration, the publisher's slots and the server
+// reservation the front runs within for the life of the head.
+fn place_http_sizing[G: send, H: shareable + inert + send, A: send](
+    db: store.Db,
+    reg: Registry[G, H],
+    source: HeadHttp[G, H, A],
+) -> Result[HttpSizing, StartError] waits {
+    let funds = source.funds
+    let http = source.http
+    let has_subscriptions = place_has_subscriptions(reg, source.managed)
     if funds.stream_queue > 4u64 {
         return Error(Exceeds(Bound(
             name: allowance_field(funds.direct.stream_queue, "PlaceHttp.", "stream_queue"),
@@ -326,7 +380,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
     let (
         upgrade_bound,
         largest,
-    ) = place_handover_bounds(raw, managed, http, has_subscriptions)
+    ) = place_handover_bounds(source.raw, source.managed, http, has_subscriptions)
         ?=> |_| Missing("HTTP configuration")
     let layout = HttpTransportLayout(
         router: bytes[std.router.Router[HttpConnection[G, H, A]]],
@@ -350,7 +404,7 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
     }
     let Some(
         relay_sizing,
-    ) = sized_relay(relay, relay_key, reply_max, map.len(reg.t.keyed) != 0) else {
+    ) = sized_relay(source.relay, relay_key, reply_max, map.len(reg.t.keyed) != 0) else {
         return Error(Missing("HTTP relay"))
     }
     let server_need = place_http_server_need(transport, sessions, relay_sizing.2)
@@ -365,7 +419,20 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
             relay: relay_sizing.2,
         )))
     }
-    let Some(managed_bound) = std.stream.managed_ceiling(http.out_cap, http.state_max) else {
+    Ok(HttpSizing(read_bytes, relay_key, relay_sizing, previous: take previous))
+}
+
+// Binds one generation's router from the head's route source against `reg`, and
+// records in its Template the retired routes the bind added.
+fn bind_place_http[G: send, H: shareable + inert + send, A: send](
+    db: store.Db,
+    mut reg: Registry[G, H],
+    source: HeadHttp[G, H, A],
+    previous: Option[Describe],
+) -> Result[HttpBound[G, H, A], StartError] {
+    let Some(
+        managed_bound,
+    ) = std.stream.managed_ceiling(source.http.out_cap, source.http.state_max) else {
         return Error(Missing("HTTP configuration"))
     }
     let retired = http_retirements(db, reg) ?=> Open
@@ -377,13 +444,15 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
         reg,
         previous,
         take retired,
-        take raw,
-        take managed,
-        operator.http_policy(settings),
+        clone(source.raw),
+        clone(source.managed),
+        source.policy,
         managed_bound,
     )
         ?=> Route
-    if let Some(take conflict) = reserved_app_route(std.router.published_routes(routes), site) {
+    if let Some(
+        take conflict,
+    ) = reserved_app_route(std.router.published_routes(routes), source.site) {
         return Error(Route(take conflict))
     }
     if list.len(plans.gone) != 0u64 {
@@ -397,26 +466,18 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
             },
         )
     }
+    Ok(HttpBound(routes: take routes, plans: take plans, managed: take callbacks))
+}
+
+// The catalog's table labels, which the serving task's read publisher names.
+fn place_http_labels(db: store.Db) -> Result[Map[u32, String], StartError] {
     let mut labels: Map[u32, String] = map.new()
     let entries = store.catalog_entries(store.snapshot(db))
         ?=> |take problem| Open(Store(take problem))
     for entry in entries {
         http_table_label(mut labels, entry.id, entry.name)
     }
-    let ready = HttpPrepared(
-        routes: take routes,
-        plans: take plans,
-        managed: take callbacks,
-        labels: take labels,
-        held: store.identity(db),
-        read_bytes,
-        template: arc.share(reg.t),
-        claims: take claims,
-        relay_key,
-        relay_sizing,
-    )
-    let _ = channel.try_send(prepared, box.new(take ready))
-    Ok(())
+    Ok(take labels)
 }
 
 fn place_has_subscriptions[G: send, H: shareable + inert + send, A: send](
