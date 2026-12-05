@@ -8,7 +8,8 @@ board. The union of shards 1/N .. N/N equals the exact unsharded Buck test targe
 An unsharded run executes the same partitions as `qualification.CHUNKS` sequential Buck
 commands (the sentinel's chunks), qualifies each against its own selection and writes one
 receipt for the whole universe. No single command then outlives the Buck daemon's idle
-timeout, which only a starting command resets.
+timeout, which only a starting command resets. It then runs the workspace law board even when a
+leaf is red, so a prerelease can judge every red (`--law-labels` keeps the board's red labels).
 
 Every selected body runs: no `_rust_test` leaf opts into Buck's test-result cache, and
 qualification refuses a cached pass. Builds read and write the configured remote action cache,
@@ -137,9 +138,14 @@ def parse_args(argv=None):
                         help="pass --keep-going to buck2 test")
     parser.add_argument("--verdict-report", type=Path, default=None, metavar="PATH",
                         help="write per-target JSON verdicts using --build-report and --event-log")
+    parser.add_argument("--law-labels", type=Path, default=None, metavar="PATH",
+                        help="unsharded: write the workspace law board's red labels here as a JSON list")
     parser.add_argument("--list", action="store_true",
                         help="print the selected Buck test targets and exit without running tests")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.law_labels is not None and (args.shard is not None or args.target is not None):
+        parser.error("--law-labels requires the unsharded run")
+    return args
 
 
 def wall_times(configured, sha, verdicts, event_records, invocation):
@@ -268,6 +274,7 @@ def main(argv=None):
             "wall_time": wall,
             "errors": errors,
         })
+    laws = 0 if partial else law_board(threads, args.law_labels)
     if buck_exit_code:
         return buck_exit_code
     incomplete = [name for name, result in verdicts.items() if result != "pass"]
@@ -276,10 +283,11 @@ def main(argv=None):
             errors + (["no passing execution for " + ", ".join(incomplete)] if incomplete else [])))
     fresh = sum(source == "fresh" for source in executions.values())
     print(f"full-tests: verified {len(targets)} passes ({fresh} fresh, {len(targets) - fresh} cached)", flush=True)
+    return laws
 
-    if partial:
-        return 0
 
+def law_board(threads, labels):
+    """Run the workspace law board; return its exit status."""
     built = subprocess.check_output([BUCK, "build", "-j", threads, "--show-full-json-output", TOOLCHAIN],
                                     cwd=ROOT, text=True)
     compiler = Path(json.loads(built)[TOOLCHAIN]) / "hirsel"
@@ -287,10 +295,10 @@ def main(argv=None):
         work = Path(directory)
         env = dict(os.environ, HIRSEL_JOBS=threads,
                    HIRSEL_LAWS_SCRATCH_DIR=os.environ.get("TMPDIR", "/dev/shm"))
-        subprocess.run([sys.executable, "core/tools/law_board.py", "workspace", "--compiler", compiler,
-                        "--logs", work / "logs", "--compiler-scratch", work, "--test-cache", work / "cache"],
-                       cwd=ROOT, env=env, check=True)
-    return 0
+        return subprocess.run([sys.executable, "core/tools/law_board.py", "workspace", "--compiler", compiler,
+                               "--logs", work / "logs", "--compiler-scratch", work, "--test-cache", work / "cache",
+                               *(["--labels", labels.absolute()] if labels else [])],
+                              cwd=ROOT, env=env).returncode
 
 
 if __name__ == "__main__":

@@ -271,10 +271,10 @@ def read_reports(reports, prefix, total):
     return found
 
 
-def read_law_labels(reports):
-    """The law board's red labels, or None when its list is missing or malformed."""
+def read_law_labels(path):
+    """The law board's red labels in its `--labels` list at PATH, or None when it is missing or malformed."""
     try:
-        labels = json.loads((Path(reports) / LAW_LABELS).read_text())
+        labels = json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return None
     if isinstance(labels, list) and all(isinstance(label, str) and label.startswith("law:") for label in labels):
@@ -387,7 +387,7 @@ def status(context, reports, out):
     if os.environ.get("STRICT") == "true":
         baseline = {}
     found = read_reports(reports, REPORTS[context], total)
-    failing, missing = failures(needs, found, total, read_law_labels(reports))
+    failing, missing = failures(needs, found, total, read_law_labels(Path(reports) / LAW_LABELS))
     union = union_problems(found, total, os.environ["HEAD_SHA"]) if context == "ci/nightly" else []
     if union:
         failing.add("shard:union")

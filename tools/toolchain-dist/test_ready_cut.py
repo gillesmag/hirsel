@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from archive_members import pack
 import linux_cut
-from pre_evidence import verify_selected_tests
+import pre_evidence
 import release_failure
 import release_prepare
 import release_publish
@@ -90,15 +90,15 @@ class ReadyCutTest(unittest.TestCase):
 
         with patch.object(release_prepare, "prepare", interrupt):
             with self.assertRaises(KeyboardInterrupt):
-                self.main("prepare", "canary", self.first, tag)
+                self.main("prepare", self.first, tag)
             with self.assertRaises(KeyboardInterrupt):
-                self.main("prepare", "canary", self.first, tag)
+                self.main("prepare", self.first, tag)
             with self.assertRaisesRegex(ValueError, "full source commit"):
-                self.main("prepare", "canary", self.first[:10], tag)
+                self.main("prepare", self.first[:10], tag)
             self.git("checkout", "--quiet", "-b", "outside")
             outside = self.commit("outside", "only on branch")
             with self.assertRaisesRegex(ValueError, "origin ancestry"):
-                self.main("prepare", "canary", outside, self.tag(outside))
+                self.main("prepare", outside, self.tag(outside))
 
         self.assertEqual(len(calls), 2)
         self.assertEqual(*calls)
@@ -162,12 +162,12 @@ class ReadyCutTest(unittest.TestCase):
         tag = self.tag(self.first)
         with patch.object(release_prepare, "build_candidate", side_effect=ValueError("build failed")):
             with self.assertRaisesRegex(ValueError, "build failed"):
-                self.main("prepare", "canary", self.first, tag)
+                self.main("prepare", self.first, tag)
         directory, request = self.queue.get(tag)
         self.assertEqual(read_json(directory / "preparation.json")["result"], "failed")
         self.assertFalse((directory / "ready.json").exists())
         with patch.object(release_prepare, "build_candidate", return_value={"candidate": request}):
-            self.main("prepare", "canary", self.first, tag)
+            self.main("prepare", self.first, tag)
         self.assertEqual(self.queue.get(tag)[1], request)
         self.assertEqual(read_json(directory / "preparation.json")["result"], "ready")
 
@@ -347,21 +347,25 @@ class EvidenceTest(unittest.TestCase):
             self.assertIn(f"{name} differs from SHA256SUMS", refused.exception.stderr)
             self.assertFalse((work / "qualified.json").exists())
 
-    def test_prerelease_requires_actual_unsharded_fresh_passes(self):
+    def test_prerelease_requires_a_fresh_verdict_for_every_unsharded_leaf(self):
         commit = "a" * 40
         result = dict(version=1, sha=commit, local_changes=False, partial=False,
                       configured={"a": "test-floor#42", "b": "test-floor#42"},
                       universe=["a", "b"], total_targets=2, selected_targets=2, shard=None,
                       buck_exit_code=0, errors=[], verdicts={"a": "pass", "b": "pass"},
                       executions={"a": "fresh", "b": "fresh"})
-        verify_selected_tests(json.dumps(result), commit)
+        self.assertEqual(pre_evidence.selected_reds(json.dumps(result), commit), [])
+        red = dict(result, verdicts={"a": "pass", "b": "timeout"}, executions={"a": "fresh"},
+                   buck_exit_code=32, errors=["Action failed: b"])
+        self.assertEqual(pre_evidence.selected_reds(json.dumps(red), commit), ["b"])
         for change in ({"executions": {"a": "fresh"}}, {"executions": {"a": "fresh", "b": "remote_cache"}},
                        {"sha": "b" * 40}, {"local_changes": True}, {"configured": {"a": "test-floor#42"}},
-                       {"verdicts": {"a": "pass"}}, {"shard": "1/2"}, {"errors": ["missing producer"]}):
+                       {"verdicts": {"a": "pass"}}, {"verdicts": {"a": "pass", "b": "unknown"}},
+                       {"shard": "1/2"}, {"errors": ["missing producer"]}, {"buck_exit_code": 3}):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                verify_selected_tests(json.dumps(dict(result, **change)), commit)
+                pre_evidence.selected_reds(json.dumps(dict(result, **change)), commit)
         with self.assertRaises(ValueError):
-            verify_selected_tests(json.dumps(result)[:-5], commit)
+            pre_evidence.selected_reds(json.dumps(result)[:-5], commit)
 
     def test_streaming_and_system_tar_see_every_fragment_and_reuse_only_identical_inputs(self):
         with TemporaryDirectory() as raw:
@@ -402,6 +406,73 @@ class EvidenceTest(unittest.TestCase):
             part.write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "fragment .* has changed"):
                 pack(prefix, three, cache, "x86")
+
+
+
+class PrereleaseRedsTest(unittest.TestCase):
+    """A `-pre` gate passes a red only with a known-reds entry and names it in the notes; stable is strict."""
+    BASELINE = """[areas]
+"//:core-" = "Compiler"
+"law:" = "S&R"
+
+[reds."//:core-listed"]
+ticket = "lane-1/TICKET.md#listed"
+owner = "Compiler"
+first_red = "aaaa"
+
+[reds."law:runner@1/runner/listed_law"]
+ticket = "lane-2/TICKET.md"
+owner = "S&R"
+first_red = "bbbb"
+"""
+    COMMIT = "c" * 40
+
+    def gates(self, tag, leaves, laws):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        checkout, directory = root / "checkout", root / "candidate"
+        (checkout / "tools/ci").mkdir(parents=True)
+        (checkout / "tools/ci/known-reds.toml").write_text(self.BASELINE)
+        directory.mkdir()
+        reds = [label for label, verdict in leaves.items() if verdict != "pass"]
+        report = dict(version=1, sha=self.COMMIT, local_changes=False, partial=False, shard=None,
+                      universe=sorted(leaves), total_targets=len(leaves), selected_targets=len(leaves),
+                      configured=dict.fromkeys(leaves, "test-floor#42"), verdicts=leaves,
+                      executions={label: "fresh" for label, verdict in leaves.items() if verdict == "pass"},
+                      buck_exit_code=32 if reds else 0, errors=["Action failed"] if reds else [])
+
+        def run(where, lock, *args, **kwargs):
+            if args[0] == release_prepare.DIST / "full-tests":
+                self.assertIs(kwargs["check"], False)
+                Path(args[args.index("--verdict-report") + 1]).write_text(json.dumps(report))
+                Path(args[args.index("--law-labels") + 1]).write_text(json.dumps(laws))
+
+        with patch.object(release_prepare, "run_in", run):
+            return release_prepare.gates(directory, dict(kind="pre", tag=tag, commit=self.COMMIT), checkout, 0)
+
+    def test_an_unlisted_red_fails_a_prerelease_beside_a_listed_one(self):
+        with self.assertRaisesRegex(ValueError, r"not in tools/ci/known-reds.toml: //:core-unlisted$"):
+            self.gates("v0.4.5-pre", {"//:core-listed": "fail", "//:core-unlisted": "fail", "//:core-ok": "pass"}, [])
+
+    def test_only_listed_reds_pass_a_prerelease_and_the_notes_name_each(self):
+        proof = self.gates("v0.4.5-pre", {"//:core-listed": "timeout", "//:core-ok": "pass"},
+                           ["law:runner@1/runner/listed_law"])
+        self.assertEqual(proof["known_reds"], [
+            {"label": "//:core-listed", "ticket": "lane-1/TICKET.md#listed", "owner": "Compiler"},
+            {"label": "law:runner@1/runner/listed_law", "ticket": "lane-2/TICKET.md", "owner": "S&R"},
+        ])
+        notes = pre_evidence.release_notes("# v0.4.5-pre\n", proof["known_reds"]).splitlines()
+        self.assertIn("| `//:core-listed` | lane-1/TICKET.md#listed | Compiler |", notes)
+        self.assertIn("| `law:runner@1/runner/listed_law` | lane-2/TICKET.md | S&R |", notes)
+
+    def test_a_board_that_wrote_no_labels_is_an_unlisted_red(self):
+        with self.assertRaisesRegex(ValueError, r"law:board:infra$"):
+            self.gates("v0.4.5-pre", {"//:core-ok": "pass"}, "not a list")
+
+    def test_a_listed_red_fails_a_stable_release(self):
+        with self.assertRaisesRegex(ValueError, r"not in tools/ci/known-reds.toml: //:core-listed$"):
+            self.gates("v0.4.5", {"//:core-listed": "fail", "//:core-ok": "pass"}, [])
 
 
 if __name__ == "__main__":

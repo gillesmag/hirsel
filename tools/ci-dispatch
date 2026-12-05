@@ -9,8 +9,8 @@
     tools/ci-dispatch release-macos.yml REF -f candidate_tag=TAG -f candidate_commit=SHA
     tools/ci-dispatch WORKFLOW REF -R hirsel-lang/NAME [-f KEY=VALUE ...] [--dry-run]
 
-A prerelease tag does not start a hosted build. Run `tools/toolchain-dist/cut-linux-pre`
-from this same checkout on the signing host after the dispatcher creates the tag.
+A prerelease tag does not start a hosted build. Run `tools/toolchain-dist/cut pre TAG`
+on the signing host after the dispatcher creates the tag.
 
 Run it from a checkout whose HEAD is the commit the run will build (REF's commit
 on origin, or for --push-tag the head of origin's release/X.Y.Z) with no tracked
@@ -211,7 +211,7 @@ def main(argv):
         elif not tag:
             return refuse('release-macos.yml requires an existing tag or an exact candidate')
     if workflow == 'release.yml' and prerelease and not args.push_tag:
-        return refuse('run tools/toolchain-dist/cut-linux-pre on the signing host for a prerelease')
+        return refuse('run tools/toolchain-dist/cut pre TAG on the signing host for a prerelease')
     if args.push_tag and workflow == EDITOR_WORKFLOW:
         version = json.loads((ROOT / 'editors/vscode/package.json').read_text())['version']
         if not EDITOR_TAG.fullmatch(args.ref) or args.ref != f'editor-v{version}':

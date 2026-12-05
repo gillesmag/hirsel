@@ -12,6 +12,7 @@ import time
 from urllib.request import Request, urlopen
 
 import linux_cut
+from pre_evidence import release_notes
 from release_queue import read_json, sync_directory, sync_files, version_core, write_bytes
 from release_record import check, checksums, encode, sha
 
@@ -153,7 +154,8 @@ def github_stage(queue, directory, request, ready):
         notes = queue.git("show", f"{commit}:docs/releases/{tag}.md")
         check(notes.strip(), f"missing release notes for {tag}")
         notes_path = directory / "github-notes.md"
-        write_bytes(notes_path, (notes + "\n\n" + marker + "\n").encode())
+        body = release_notes(notes, ready["gates"]["known_reds"])
+        write_bytes(notes_path, (body + "\n\n" + marker + "\n").encode())
         invoke("gh", "release", "create", tag, "--repo", REPOSITORY, "--verify-tag", "--target", commit,
                "--draft", "--prerelease", "--latest=false", "--notes-file", notes_path)
         metadata = github_metadata(tag)
@@ -200,7 +202,7 @@ def catalog(directory, *args):
     invoke(TOOLS / "catalog", "--tool", signer(directory), *args, env=catalog_env())
 
 
-def stranger_gate(directory, record, qualifier=None):
+def stranger_gate(directory, record):
     if version_core(record["tag"]) < (0, 4, 5):
         return
     receipt = directory / "stranger-staged.json"
@@ -218,7 +220,7 @@ def stranger_gate(directory, record, qualifier=None):
     if not qualified():
         invoke(TOOLS / "stranger-cold-start", record["tag"], "--candidate", directory / "candidate",
                "--release", directory / "release", "--qualifier",
-               qualifier or directory / target / "build/fault-worker", "--receipt", receipt)
+               directory / target / "build/fault-worker", "--receipt", receipt)
         check(qualified(), f"stranger walkthrough did not qualify the sealed inventory: {receipt}")
 
 

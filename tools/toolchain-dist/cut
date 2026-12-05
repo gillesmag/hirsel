@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Prepare exact Linux candidates and promote them manually from the signing host."""
+"""Prepare exact Linux candidates and promote them manually from the signing host.
+
+`cut pre TAG` is the one prerelease path: it prepares and qualifies the origin tag's exact
+candidate, and with `--key` it also publishes it.
+"""
 import argparse
 import json
 import os
@@ -142,8 +146,7 @@ def parse_args():
     parser.add_argument("--state-dir", type=Path, default=STATE, help="private state and retained builder worktrees")
     parser.add_argument("--verifier", type=Path, default=os.environ.get("HIRSEL_RELEASE_TOOL"))
     commands = parser.add_subparsers(dest="command", required=True)
-    exact = commands.add_parser("prepare", help="prepare and retain one exact candidate")
-    exact.add_argument("kind", choices=("canary", "pre"))
+    exact = commands.add_parser("prepare", help="prepare and retain one exact canary candidate")
     exact.add_argument("commit", help="full source commit")
     exact.add_argument("tag", help="exact version, including rolling timestamp and short commit")
     commands.add_parser("warm", help="coalesce main updates into a warm canary builder pass")
@@ -159,7 +162,9 @@ def parse_args():
         else:
             cut.set_defaults(tag=None, all_hosts=False)
         cut.add_argument("--commit", help="require this exact source commit")
-        cut.add_argument("--key", type=Path, required=True)
+        cut.add_argument("--key", type=Path, required=kind == "canary",
+                         help="publish with this host-held signing key" +
+                         ("; without it, prepare and qualify only" if kind == "pre" else ""))
     probe = commands.add_parser("probe", help="time fresh installs from a local ready candidate")
     probe.add_argument("tag")
     staging = commands.add_parser("stage-assets", help="pre-upload ready assets without publishing a release")
@@ -187,14 +192,17 @@ def main():
         warm(queue, args.verifier)
         return
     if args.command == "prepare":
-        directory, request = request_exact(queue, args.kind, args.commit, args.tag)
+        directory, request = request_exact(queue, "canary", args.commit, args.tag)
         ready = prepare(queue, directory, request)
         display(dict(candidate=request, evidence=ready))
         return
     if args.command in ("canary", "pre"):
-        key = args.key.resolve(strict=True)
         directory, request = select(queue, args.command, args.commit, args.tag, args.verifier)
-        promote(queue, directory, request, key, received_at, prepare_missing=True, all_hosts=args.all_hosts)
+        if args.key is None:
+            display(dict(candidate=request, evidence=prepare(queue, directory, request)))
+            return
+        promote(queue, directory, request, args.key.resolve(strict=True), received_at,
+                prepare_missing=True, all_hosts=args.all_hosts)
         return
     directory, request = queue.get(args.tag)
     if args.command == "promote":

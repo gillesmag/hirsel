@@ -310,11 +310,12 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
    plan refuse tags below the version in `docs/spec/package-minimum-base`.
 2. A stable tag starts the hosted Release workflow, which runs the full Linux
    qualification and uses `_dist-pipeline.yml` to build and smoke both Linux
-   bundles. A prerelease tag uses `tools/toolchain-dist/cut-linux-pre TAG
-   --work DIR --key KEY` on the signing host. It runs the release gates and
-   full Linux tests, builds both compilers on Kiln with the pinned glibc 2.28
-   sysroots and smokes both bundles before uploading, signing and promoting the
-   qualified inventory. For a stable tag, wait for `validate / repro` to pass. `sign-release` requires the stable rebuild to match the
+   bundles. A prerelease tag uses `tools/toolchain-dist/cut pre TAG --key KEY`
+   on the signing host. It runs the release gates and the full Linux tests and laws,
+   builds both compilers on Kiln with the pinned glibc 2.28 sysroots and smokes both
+   bundles before uploading, signing and promoting the qualified inventory. A prerelease
+   red passes only with a ticketed `tools/ci/known-reds.toml` entry, and the release notes
+   list each one; a stable release fails on any red. For a stable tag, wait for `validate / repro` to pass. `sign-release` requires the stable rebuild to match the
    published archive. Stable promotion rechecks the completed green Release workflow
    and its attested qualification receipt against the served Linux inventory.
 3. For a stable tag, build `//:hirsel-distribution-bin-hirsel-release` and run

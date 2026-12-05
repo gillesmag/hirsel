@@ -76,7 +76,7 @@ class LawBoard(unittest.TestCase):
                 path.parent.mkdir()
                 path.write_text(labels)
             failing, _ = tiers.failures({"law-board": {"result": result, "outputs": {}}}, {}, 0,
-                                        tiers.read_law_labels(reports))
+                                        tiers.read_law_labels(Path(reports) / tiers.LAW_LABELS))
         return tiers.evaluate(failing, [], self.BASELINE, self.AREAS, WINDOW, "ci/nightly")[:2]
 
     def test_a_red_law_outside_the_baseline_is_red_under_its_own_label(self):

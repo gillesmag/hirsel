@@ -149,8 +149,12 @@ verifies the published archive checksum before the stable reproducibility
 build with the published profiles.
 
 The signing host builds a tagged prerelease with
-`tools/toolchain-dist/cut-linux-pre TAG --work DIR --key KEY`. It runs the
-release gates, every selected Linux test leaf and the workspace law board.
+`tools/toolchain-dist/cut pre TAG --key KEY` (without `--key` it prepares and
+qualifies only). It runs the release gates, every selected Linux test leaf and
+the workspace law board. A red leaf or law passes only when it has a ticketed
+entry in `tools/ci/known-reds.toml`, matched as `ci/sentinel` matches it; the
+pre-release notes list each allowed red with its ticket and owner. Any other red
+fails the cut. Stable releases stay strict: every red fails.
 A canary checks notices and both exact clean install-and-run results.
 Prerelease and canary builds cross-link
 both Linux compilers on Kiln with `dist-floor-x86_64` and `dist-floor-aarch64`.
@@ -162,12 +166,13 @@ pointer. Signing keys remain on that host.
 
 The ready-candidate controller runs on the signing host. Start with a
 prepared controller checkout and state owned by the signing user. The
-`cut prepare canary COMMIT TAG` and `cut prepare pre COMMIT TAG` commands
+`cut prepare COMMIT TAG` (canary) and `cut pre TAG` commands
 persist the exact request before building. Run the same command after an
 interruption. It keeps two builder worktrees, retains completed host stages,
 and marks the candidate ready only after both exact installer smokes pass.
 Use `cut status TAG` for the stored result. The prerelease path requires the
-complete fresh selected-test report and a successful workspace law board.
+complete fresh selected-test report and the workspace law board's labels, with
+every red in the known-reds baseline.
 
 `cut warm` refreshes canary candidates from origin/main. It resumes the
 active generation and coalesces main updates that arrived while it ran. The builder cools down

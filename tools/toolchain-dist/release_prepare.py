@@ -12,7 +12,7 @@ import time
 
 import linux_cut
 from release_failure import build_failure, remember
-from pre_evidence import verify_selected_tests
+import pre_evidence
 from release_queue import read_json, sync_directory, sync_files, write_bytes, write_json
 from release_record import check, decode, sha
 
@@ -35,7 +35,8 @@ def run_in(checkout, lock, *args, **kwargs):
     env = {name: value for name, value in inherited.items()
            if not name.startswith(("AWS_", "CLOUDFLARE_", "HIRSEL_CONFIG_"))
            and name not in ("GH_TOKEN", "GITHUB_TOKEN")}
-    return subprocess.run(args, cwd=checkout, pass_fds=(lock,), check=True, env=env, **kwargs)
+    kwargs.setdefault("check", True)
+    return subprocess.run(args, cwd=checkout, pass_fds=(lock,), env=env, **kwargs)
 
 
 def checkout_at(queue, name, commit):
@@ -81,14 +82,15 @@ def gates(directory, request, checkout, lock):
         raise
     result = {"release_gates": "passed"}
     if request["kind"] == "pre":
-        verdict = directory / "selected-tests.json"
+        # Every leaf and law runs; the report and the board's labels decide, not the exit status.
+        verdict, laws = directory / "selected-tests.json", directory / "law-labels.json"
         verdict.unlink(missing_ok=True)
+        laws.unlink(missing_ok=True)
         with disk_tests(run) as env:
-            run(DIST / "full-tests", "--verdict-report", verdict, env=env)
-        data = verdict.read_bytes()
-        verify_selected_tests(data, request["commit"])
-        write_bytes(verdict, data)
-        result.update(selected_tests="passed", workspace_laws="passed", verdict_sha256=sha(verdict))
+            run(DIST / "full-tests", "--keep-going", "--verdict-report", verdict, "--law-labels", laws,
+                env=env, check=False)
+        known = pre_evidence.judge(verdict, laws, request["tag"], request["commit"], checkout)
+        result.update(selected_tests="passed", workspace_laws="passed", known_reds=known)
     result["seconds"] = round(time.monotonic() - started, 3)
     write_json(gate_path, result)
     return result
@@ -220,7 +222,6 @@ def evidence(directory, request):
     check(proof["release_gates"] == "passed", "release gates did not pass")
     if request["kind"] == "pre":
         check(all(proof.get(key) == "passed" for key in ("selected_tests", "workspace_laws"))
-              and proof["verdict_sha256"] == sha(directory / "selected-tests.json"),
+              and isinstance(proof.get("known_reds"), list),
               "prerelease requires complete selected tests and workspace laws")
-        verify_selected_tests((directory / "selected-tests.json").read_bytes(), request["commit"])
     return ready
