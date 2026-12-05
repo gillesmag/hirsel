@@ -149,8 +149,9 @@ pub enum RefusalDetail {
         call: Span,
         arity: usize,
     },
+    /// Each member a method call may mean, as a written qualified name.
     MethodEdit {
-        name: String,
+        names: Vec<String>,
         receiver: Span,
         callee_end: u32,
         call: Span,

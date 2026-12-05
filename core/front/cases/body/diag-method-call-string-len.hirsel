@@ -1,0 +1,8 @@
+fn size(s: String) -> u64 {
+    s.len()
+}
+
+// Ramshoot 14070: String has no `len`. A method call with no member of its name offers
+// the members of the receiver's module whose name ends in `_len`.
+// expect: refuse PROG-2 at 2:5
+// expect: fix PROG-2 at 2:5 maybe | string.byte_len(s)

@@ -667,6 +667,11 @@ pub fn next_scalar(s: String, at: u64) -> Option[(char, u64)] noalloc {
 
 pub fn byte_len(s: String) -> u64 noalloc
 
+/// Whether `s` has no bytes.
+pub fn is_empty(s: String) -> bool noalloc {
+    byte_len(s) == 0
+}
+
 pub fn push(mut s: String, t: String)
 
 pub fn push_char(mut s: String, c: char) {

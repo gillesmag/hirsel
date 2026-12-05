@@ -87,8 +87,12 @@ JSON, module-only sites, and other sites without a disk file are unchanged.
 
 For an unresolved qualified name, the compiler can return up to three ranked
 `maybe` fixes. It checks case-insensitive matches, nearby spellings including
-adjacent transpositions, module-head corrections, and exact member names in
-other visible modules. A qualifier edit can insert a package prefix such as
+adjacent transpositions, module-head corrections, members whose name ends in
+`_` and the written name (`string.byte_len` for `string.len`), and exact member
+names in other visible modules. A method call with no member of its name, such as
+`s.len()`, offers each such member of the receiver's module that takes the
+receiver and fits the call (`string.byte_len(s)`). A qualifying member of the
+module the user named ranks before a module-head correction. A qualifier edit can insert a package prefix such as
 `std.`. Each name fix has a `signature` string with the written interface of
 the suggested declaration. Without a close candidate, a module with up to five
 visible public members in the relevant namespace can return `available_members`.

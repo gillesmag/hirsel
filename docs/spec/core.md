@@ -282,7 +282,9 @@ Outcome: failure, primary cause `Fail("assert")` at 2:3.
   and returns `Ok(r)`, or returns `Error(ShortBuffer)` if a write was refused.
   When `f` returns `Error(e)`, it returns `Error(Refused(e))`. The original bytes,
   length and capacity survive either error. All tail operations are `noalloc`.
-- **Strings.** `string.into_bytes(take s)` transfers `s`'s owned storage unchanged, with its
+- **Strings.** A String's length is `string.byte_len(s)`, its UTF-8 byte count, and
+  `string.is_empty(s)` is `string.byte_len(s) == 0`; there is no `len`, since a String
+  is not a sequence of its scalars. `string.into_bytes(take s)` transfers `s`'s owned storage unchanged, with its
   length, capacity and charge; a static `s` is copied into newly admitted storage of capacity
   equal to its length; a refused copy has not taken `s`. `string.from_utf8` returns its
   argument when it is not UTF-8. `string.view_utf8(b)` checks the same UTF-8 rules and returns

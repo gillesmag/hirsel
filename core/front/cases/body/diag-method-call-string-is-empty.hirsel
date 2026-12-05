@@ -1,0 +1,7 @@
+fn none(s: String) -> bool {
+    s.is_empty()
+}
+
+// Ramshoot 14070: `is_empty` is a member of the string module.
+// expect: refuse PROG-2 at 2:5
+// expect: fix PROG-2 at 2:5 maybe | string.is_empty(s)

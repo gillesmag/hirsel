@@ -1,0 +1,8 @@
+fn size(s: String) -> u64 {
+    string.len(s)
+}
+
+// Ramshoot 14070: a member of the named module whose name ends in `_` and the written
+// name ranks before a correction of the module head (`span.len`).
+// expect: refuse LANG-7 at 2:5
+// expect: first-fix LANG-7 at 2:5 maybe | byte_len | pub fn byte_len(s: String) -> u64 noalloc

@@ -19,6 +19,9 @@
 // expect: run escapes(0) = true
 // expect: run viewed(0) = true
 // expect: run viewed(1) = false
+// expect: run empty(3) = true
+// expect: run empty(0) = false
+// expect: run empty(5) = false
 type N: key + ordered {
     name: String,
     k: u64
@@ -75,4 +78,9 @@ fn viewed(x: u64) -> bool {
     } else {
         s > "abc"
     }
+}
+
+// `string.is_empty(s)` is `string.byte_len(s) == 0`: only "" has no bytes.
+fn empty(x: u64) -> bool {
+    string.is_empty(pick(x))
 }

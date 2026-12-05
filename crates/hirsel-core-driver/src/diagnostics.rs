@@ -528,24 +528,8 @@ impl CheckProduct {
                 edits: vec![at(r.primary.span.start, "("), at(r.primary.span.end, ")")],
             }]);
         }
-        let edit = if r.rule == "LANG-8"
-            && r.declared.as_deref() == Some("waits")
-            && r.required.as_deref() == Some("not waits")
-            && span_text(r.primary.span) == Some("waits")
-        {
-            Some((Applicability::Safe, r.primary.span, String::new()))
-        } else if let Some(RefusalDetail::MissingPattern { pattern, close }) = r.detail.as_deref() {
-            let close = Span {
-                start: close.start,
-                end: close.start,
-            };
-            Some((
-                Applicability::Placeholder,
-                close,
-                format!("\n    {pattern} => fail(\"TODO: handle missing case\"),\n"),
-            ))
-        } else if let Some(RefusalDetail::MethodEdit {
-            name,
+        if let Some(RefusalDetail::MethodEdit {
+            names,
             receiver,
             callee_end,
             call,
@@ -563,16 +547,42 @@ impl CheckProduct {
             }) else {
                 return Ok(vec![]);
             };
-            let after_open = open.span.end as usize;
-            let rest = &source[after_open..end];
+            let rest = &source[open.span.end as usize..end];
+            let between = &source[start..open.span.start as usize];
             let separator = if *arity == 0 { "" } else { ", " };
+            let module = source_name(file.name.as_deref(), &self.index.module_path(file.module));
+            return Ok(names
+                .iter()
+                .map(|name| Fix {
+                    applicability: Applicability::Maybe,
+                    signature: None,
+                    edits: vec![Edit {
+                        module: module.clone(),
+                        span: Span {
+                            start: base + call.start,
+                            end: base + call.end,
+                        },
+                        old: String::new(),
+                        text: format!("{name}{between}({receiver_text}{separator}{rest}"),
+                    }],
+                })
+                .collect());
+        }
+        let edit = if r.rule == "LANG-8"
+            && r.declared.as_deref() == Some("waits")
+            && r.required.as_deref() == Some("not waits")
+            && span_text(r.primary.span) == Some("waits")
+        {
+            Some((Applicability::Safe, r.primary.span, String::new()))
+        } else if let Some(RefusalDetail::MissingPattern { pattern, close }) = r.detail.as_deref() {
+            let close = Span {
+                start: close.start,
+                end: close.start,
+            };
             Some((
-                Applicability::Maybe,
-                *call,
-                format!(
-                    "{name}{}({receiver_text}{separator}{rest}",
-                    &source[start..open.span.start as usize]
-                ),
+                Applicability::Placeholder,
+                close,
+                format!("\n    {pattern} => fail(\"TODO: handle missing case\"),\n"),
             ))
         } else if r.causal.iter().any(|c| c.role == CausalRole::OpenedHere)
             && let Some(close @ (")" | "]" | "}")) = r.required.as_deref()
@@ -668,43 +678,62 @@ pub(crate) fn resolve_method_edits(program: &hirsel_core_front::Program<'_>, row
         let Some(module) = index.module_at(&path.package, &modules) else {
             continue;
         };
-        let Some(symbol) = index.symbols.find(name) else {
-            continue;
+        // A member of the written name; with none, each member whose name qualifies
+        // it: `s.len()` reads `string.byte_len(s)`.
+        let in_module = |symbol| {
+            index
+                .members_named(row.primary.module, module, symbol, Namespace::Value, false)
+                .next()
+                .is_some()
         };
-        let mut members =
-            index.members_named(row.primary.module, module, symbol, Namespace::Value, false);
-        let Some(id) = members.next() else {
-            continue;
+        let suffix = format!("_{name}");
+        let symbols: Vec<_> = match index.symbols.find(name).filter(|&s| in_module(s)) {
+            Some(symbol) => vec![symbol],
+            None => index
+                .member_names_in(module)
+                .filter(|&symbol| index.symbols.text(symbol).ends_with(&suffix))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
         };
-        if members.next().is_some()
-            || !index.visible_from(index.get(id), row.primary.module)
-            || index.get(id).site.module != module
-        {
-            continue;
-        }
-        let Some(Def::Fn(f)) = program.by_definition[id.0 as usize] else {
-            continue;
+        // The one visible function of that name in the receiver's module whose first
+        // parameter views the receiver and whose arity fits the call.
+        let fits = |symbol| {
+            let mut members =
+                index.members_named(row.primary.module, module, symbol, Namespace::Value, false);
+            let id = members.next()?;
+            if members.next().is_some()
+                || !index.visible_from(index.get(id), row.primary.module)
+                || index.get(id).site.module != module
+            {
+                return None;
+            }
+            let Some(Def::Fn(f)) = program.by_definition[id.0 as usize] else {
+                return None;
+            };
+            let f = &program.fns[f as usize];
+            let first = f.params.first()?;
+            if f.params.len() != *arity + 1 || f.is_test || first.mode != Mode::View {
+                return None;
+            }
+            let TyKind::Adt(d, types) = program.types.kind(first.ty) else {
+                return None;
+            };
+            (&program.decls[d.index()].path == receiver_type
+                && types.iter().enumerate().all(
+                    |(i, ty)| matches!(program.types.kind(*ty), TyKind::Param(p) if *p as usize == i),
+                ))
+            .then(|| index.symbols.text(symbol).to_owned())
         };
-        let f = &program.fns[f as usize];
-        let Some(first) = f.params.first() else {
-            continue;
-        };
-        if f.params.len() != *arity + 1 || f.is_test || first.mode != Mode::View {
-            continue;
-        }
-        let TyKind::Adt(d, types) = program.types.kind(first.ty) else {
-            continue;
-        };
-        if &program.decls[d.index()].path != receiver_type
-            || !types.iter().enumerate().all(
-                |(i, ty)| matches!(program.types.kind(*ty), TyKind::Param(p) if *p as usize == i),
-            )
-        {
+        let mut members: Vec<String> = symbols.into_iter().filter_map(fits).collect();
+        members.sort();
+        members.truncate(3);
+        if members.is_empty() {
             continue;
         }
         // Find a written module path from this request's visible module heads.
         let qualified = [false, true].into_iter().find_map(|package_head| {
-            let mut names = if package_head {
+            let names = if package_head {
                 let mut qualified = vec![path.package.name.as_str()];
                 qualified.extend(modules.iter().map(String::as_str));
                 qualified
@@ -716,15 +745,14 @@ pub(crate) fn resolve_method_edits(program: &hirsel_core_front::Program<'_>, row
             for segment in &names[1..] {
                 resolved = index.child(resolved, index.symbols.find(segment)?)?;
             }
-            if resolved != module {
-                return None;
-            }
-            names.push(name);
-            Some(names.join("."))
+            (resolved == module).then(|| names.join("."))
         });
-        if let Some(name) = qualified {
+        if let Some(qualifier) = qualified {
             row.detail = Some(Box::new(RefusalDetail::MethodEdit {
-                name,
+                names: members
+                    .into_iter()
+                    .map(|member| format!("{qualifier}.{member}"))
+                    .collect(),
                 receiver: *receiver,
                 callee_end: member.end,
                 call: *call,

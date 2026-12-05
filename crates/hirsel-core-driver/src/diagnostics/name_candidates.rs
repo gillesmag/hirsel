@@ -29,6 +29,9 @@ impl From<DefinitionId> for Signature {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
     Case,
+    /// A member of the named module that qualifies the written name: `byte_len` for
+    /// `len`. It ranks before a correction of the module head the user wrote.
+    Qualified,
     ModuleHead(usize),
     ExactMember {
         distance: usize,
@@ -364,6 +367,9 @@ impl Search<'_> {
             self.candidates.push(Candidate {
                 rank: match rank {
                     Rank::Spelling(distance) => Rank::ModuleHead(distance),
+                    // A head that only ends in the written one is a module-head guess,
+                    // not a member of the module the user named.
+                    Rank::Qualified => Rank::ModuleHead(usize::MAX),
                     other => other,
                 },
                 span: head.span,
@@ -545,6 +551,9 @@ fn spelling_rank(written: &str, name: &str) -> Option<Rank> {
     let name = name.to_lowercase();
     if written == name {
         return Some(Rank::Case);
+    }
+    if name.ends_with(&format!("_{written}")) {
+        return Some(Rank::Qualified);
     }
     let limit = (written.chars().count() / 3).max(1);
     if written.chars().count().abs_diff(name.chars().count()) > limit {
