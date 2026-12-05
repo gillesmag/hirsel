@@ -129,16 +129,25 @@ impl AdmittedAnnex {
         }))
     }
 
+    /// Decodes the annex now and keeps no handle on its source.
+    fn read(source: &BodySource, code: &BodyRef, functions: usize) -> Self {
+        Self::decoded(Self::decode(source, code, functions))
+    }
+
+    fn decode(source: &BodySource, code: &BodyRef, functions: usize) -> Arc<Annex> {
+        let raw = source
+            .read_annex(code)
+            .expect("verified annex present in BodySource");
+        Arc::new(
+            Annex::read_frame(&raw, functions, &Debit::unlimited())
+                .expect("verified annex decodes"),
+        )
+    }
+
     pub(crate) fn shared(&self) -> &Arc<Annex> {
         self.0.decoded.get_or_init(|| {
             let (source, code, functions) = self.0.stored.as_ref().expect("stored annex");
-            let raw = source
-                .read_annex(code)
-                .expect("verified annex present in BodySource");
-            Arc::new(
-                Annex::read_frame(&raw, *functions, &Debit::unlimited())
-                    .expect("verified annex decodes"),
-            )
+            Self::decode(source, code, *functions)
         })
     }
 }
@@ -297,12 +306,10 @@ impl VerifiedRelease {
             let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
             let annex = if serve_id.as_ref() == Some(&identity) {
                 AdmittedAnnex::decoded(Arc::clone(&self.serve_entry.1))
+            } else if retained(&code.annex.hash) {
+                AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count)
             } else {
-                let annex = AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count);
-                if !retained(&code.annex.hash) {
-                    annex.shared();
-                }
-                annex
+                AdmittedAnnex::read(&self.source, &code, function_count)
             };
             let admitted = AdmittedModule::new(Arc::clone(&self.source), code, values.clone());
             units.insert(
