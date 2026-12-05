@@ -37,7 +37,6 @@ except ModuleNotFoundError:
 
 PROGRAMS = ROOT / "core/programs"
 VENDOR = ROOT / "core/vendor"
-REGISTRY = PROGRAMS / "registry"
 DOC_CANARY = ROOT / "bench/perf-canary/doc"
 
 
@@ -68,12 +67,8 @@ def toolchain_manifests(compiler, helpers):
 def pins(compiler, manifests):
     """Each pinned identity `(package, major)` with its root, refusing two roots for one."""
     found = {}
-    registry_manifest = REGISTRY / "hirsel.hcfg"
-    registry = hcfg.read(registry_manifest, "pkg_v1.Workspace", compiler)
     manifests = [*manifests, DOC_CANARY / "hirsel.hcfg"]
-    manifests += [REGISTRY / member / "hirsel.hcfg" for member in registry["members"]]
     packages = [(manifest, hcfg.read(manifest, "pkg_v1.Package", compiler)) for manifest in manifests]
-    packages.append((registry_manifest, hcfg.option(registry["root_package"])))
     for manifest, package in packages:
         for alias, binding in package["dependencies"]:
             if binding["case"] != "Published":
@@ -134,7 +129,7 @@ def main(argv):
         if not pinned:
             shutil.rmtree(VENDOR, ignore_errors=True)
             return
-        for workspace in (PROGRAMS, REGISTRY, DOC_CANARY):
+        for workspace in (PROGRAMS, DOC_CANARY):
             run([compiler, "fetch", workspace, "--locked", "--libraries", ROOT / "core", *store])
         for directory in standalone:
             run([compiler, "fetch", directory, "--locked", *store])

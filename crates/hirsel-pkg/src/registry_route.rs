@@ -60,8 +60,8 @@ struct Pin {
     quorum: Quorum,
 }
 
-/// The public image and the built-in route read pins from the same deployment.
-const PUBLIC: &str = include_str!("../../../deploy/pkg/config/registry.json");
+/// The built-in route's pins: a copy of `deploy/config/registry.json` in `hirsel-lang/registry`.
+const PUBLIC: &str = include_str!("public_registry.json");
 
 #[derive(Deserialize)]
 struct RegistryDeploy {

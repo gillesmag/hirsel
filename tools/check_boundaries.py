@@ -59,14 +59,12 @@ def source_violations(source, modules):
 
 
 def package_manifests(root, staged=False):
-    package_roots = (PROGRAMS, PROGRAMS / 'registry')
     if staged:
         paths = git_paths(root, 'ls-files', '-z', '--', str(PROGRAMS))
-        manifest_paths = {path for path in paths if Path(path).parent.parent in package_roots
+        manifest_paths = {path for path in paths if Path(path).parent.parent == PROGRAMS
                           and Path(path).name == 'hirsel.hcfg'}
     else:
-        manifest_paths = {str(path.relative_to(root)) for base in package_roots
-                          for path in (root / base).glob('*/hirsel.hcfg')}
+        manifest_paths = {str(path.relative_to(root)) for path in (root / PROGRAMS).glob('*/hirsel.hcfg')}
     revision = ':0' if staged else None
     manifests = snapshot(root, revision, manifest_paths)
     if missing := manifest_paths - manifests.keys():

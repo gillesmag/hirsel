@@ -177,7 +177,6 @@ def perf_board_kits():
             "node-types": "//tools/buck2:sdk-node-types",
             "undici-types": "//tools/buck2:sdk-undici-types",
         },
-        "compile-registry": {"toolchain": "//:hirsel-toolchain"},
         "checkbox": rust | {
             "node": "//tools/buck2:sdk-node",
             "git-f3e855fa55d6c1cc3e7a28e115a421b8ee5860bd": ":board-tokio",

@@ -4,7 +4,10 @@ Phase 1 specifies online publication and named selection. The registry service, 
 policy, log writer and bucket protocol are Hirsel programs. The Rust toolchain checks library
 content in a PACK-3 worker. A client needs only HTTPS GET on the static plane to verify a
 release. The public origin is `https://pkg.hirsel.ai`. An installation can serve its own
-origin with its own trust configuration. These are build contracts for Phase 1.
+origin with its own trust configuration. These are build contracts for Phase 1. The
+Registry program and its deployment live in
+[`hirsel-lang/registry`](https://github.com/hirsel-lang/registry), which is their source of
+truth.
 
 ## 1. Names, bytes and ownership
 
@@ -836,10 +839,10 @@ supplies the local projection size and selects public reads for the release Mach
 The installed CLI embeds the public deployment's trust pins. The image build derives
 the static enrollment document's origin and scope from the same trust record.
 
-**Edge ingress.** The deployment ingress proxy (`deploy/pkg/nginx.conf`) serves registry traffic
+**Edge ingress.** The deployment's Hirsel Registry front serves registry traffic
 only over the private Cloudflare Tunnel Unix socket (`unix:/run/registry-tunnel/origin.sock`),
-trusting `CF-Connecting-IP` only from `unix:` while exposing Fly's internal readiness check on a
-separate `:8081` health listener (`/v1/discovery/ready` only). On the tunnel socket it refuses
+trusting `CF-Connecting-IP` only on that socket. A separate private `:8081` listener serves
+Fly's `GET /healthz` check and `/v1/discovery/ready`. On the tunnel socket it refuses
 unknown hosts (`421`), unsupported methods (`405`), noncanonical paths (`400`), and unexpected or
 stray query parameters (`400`) before origin routing, strips `Cookie` headers on anonymous static
 routes before cache lookup and origin fetch, and enforces per-visitor and global rate and

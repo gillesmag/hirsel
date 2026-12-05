@@ -8,8 +8,8 @@ import awfy_measure
 from bench_cpus import sibling_cpus, smt_activity
 import build
 from comparison import SPECTRALNORM, SPECTRALNORM_CHECKSUM, spectralnorm_marker
-from perf_language import COUNTERS, PINS, RUNTIME, evidence, ordered_arms, runtime_metrics
-from perf_producer import metric, row, utc
+from perf_language import PINS, RUNTIME, evidence, ordered_arms, runtime_metrics
+from perf_producer import row, utc
 import receipt
 
 ROOT = build.ROOT
@@ -169,13 +169,6 @@ def catalog():
             ["deps-built", "Cargo 1.99.0 locked offline incremental release CGU=1", mode,
              SPECTRALNORM, SPECTRALNORM_CHECKSUM + (mode == "edit"), "whole compiler process"],
             pins={"rust": PINS["langarena"]})
-    registry = {"instructions": COUNTERS["instructions"], "wall": metric("s", gate={"maximum": 600}),
-                "peak_rss": metric("B", integer=True, gate={"maximum": 2 << 30, "percent": 5}),
-                "compiled_parts": metric("parts", integer=True)}
-    for profile, modes in (("dev", ("cold",)), ("release", ("cold", "edit"))):
-        for mode in modes:
-            rows[f"compile/registry/{profile}/{mode}"] = row(("hirsel",), registry,
-                ["shipping registry writer", profile, mode, "compiler-only", "4 jobs", "no std lowered"])
     return rows
 
 

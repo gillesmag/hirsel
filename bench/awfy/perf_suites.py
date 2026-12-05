@@ -20,7 +20,6 @@ from perf_language import (
     record_runtime_suite, runtime_suite, size_suite, startup_suite, structures, structures_suite,
 )
 from perf_producer import Producer, digest, utc
-from perf_registry import registry_suite
 from perf_sdk import catalog as sdk_catalog, sdk_suite, stage as stage_sdk
 import receipt
 
@@ -33,7 +32,7 @@ def catalog():
     return language_catalog() | {"compile": compile_catalog() | dev_catalog() | sdk_catalog()}
 
 
-COMPILE_SHARDS = {"main": 1, "registry": 4}
+COMPILE_SHARDS = {"main": 1}
 
 
 def compile_width(shard):
@@ -47,8 +46,7 @@ def shard_rows(suite, shard):
     if suite != "compile":
         return rows
     compile_width(shard)
-    return {name: spec for name, spec in rows.items()
-            if name.startswith("compile/registry/") == (shard == "registry")}
+    return rows
 
 
 def registration(hosts, assignments):
@@ -96,8 +94,7 @@ def stage_compile_assets(args, kit, track):
 
 
 def prepare(args):
-    registry = args.suite == "compile" and args.shard == "registry"
-    build_peers = () if registry else PEERS[args.suite]
+    build_peers = PEERS[args.suite]
     artifacts = receipt.read(args.artifacts)
     shipping = receipt.release_tools(artifacts)
     kit = args.kit
@@ -154,12 +151,6 @@ def prepare(args):
         structures.prepare(kit / "structures", args.artifacts)
         track.update({f"structures/{name}": build.sha256(kit / "structures" / name)
                       for name in structures.ARMS.values()})
-    elif registry:
-        if args.toolchain is None:
-            raise ValueError("Compile registry needs the shared shipping toolchain")
-        toolchain = kit / "toolchain"
-        shutil.copytree(args.toolchain, toolchain)
-        track.update({str(path.relative_to(kit)): build.sha256(path) for path in toolchain.rglob("*") if path.is_file()})
     else:
         path = kit / "run.js"
         shutil.copyfile(checkout["langarena"] / "run.js", path)
@@ -172,7 +163,7 @@ def prepare(args):
     if args.suite == "awfy":
         shutil.copy2(args.strip, kit / "strip")
         track["strip"] = build.sha256(kit / "strip")
-    clang_hash = None if registry else build.sha256(build.llvm_path() / "bin/clang")
+    clang_hash = build.sha256(build.llvm_path() / "bin/clang")
     evidence(kit / "kit.json", dict(suite=args.suite, shard=args.shard, files=track,
         peers={name: PINS[name] for name in build_peers}, release=shipping, tools=args.tools,
         identities=identities, source_root=str(ROOT), kit_root=str(kit), clang=clang_hash))
@@ -186,8 +177,7 @@ def locked_kit(kit, ticket):
     compile_shard = ticket["shard"] if suite == "compile" else None
     if compile_shard is not None and locked.get("shard") != compile_shard:
         raise ValueError("prepared kit does not match the Compile shard")
-    peers = () if compile_shard == "registry" else PEERS[suite]
-    if locked["peers"] != {name: PINS[name] for name in peers}:
+    if locked["peers"] != {name: PINS[name] for name in PEERS[suite]}:
         raise ValueError("prepared kit has wrong peer pins")
     for name, expected in locked["files"].items():
         if build.sha256(kit / name) != expected:
@@ -197,8 +187,6 @@ def locked_kit(kit, ticket):
 
 def hirsel_linker(locked):
     linker = locked.get("clang")
-    if linker is None and locked["suite"] == "compile" and locked.get("shard") == "registry":
-        linker = locked["files"].get("toolchain/bin/ld.lld") or locked["tools"].get("ld")
     if not linker:
         raise ValueError("prepared kit lacks a Hirsel linker digest")
     return linker
@@ -243,12 +231,6 @@ def check_affinity(request, raw):
     width = compile_width(ticket["shard"]) if ticket["suite"] == "compile" else 1
     if len(assigned) != width:
         raise ValueError(f"{ticket['suite']}/{ticket['shard']} requires {width} measurement CPUs")
-    if ticket["suite"] == "compile" and ticket["shard"] == "registry":
-        host_id = ticket.get("host_id")
-        reservation = request["reservation"]
-        if (not host_id or request["host"]["id"] != host_id or reservation.get("hostname") != host_id
-                or reservation.get("slice") != "hirsel_perf.slice" or reservation.get("physical") is not True):
-            raise ValueError("Compile registry requires the four-core Kiln reservation")
     siblings = sibling_cpus(assigned)
     if not assigned | set(siblings) <= reserved:
         raise ValueError("worker measures a CPU or SMT sibling outside its reservation")
@@ -287,9 +269,6 @@ def acquire(args, producer, cpu, locked, dispatched):
         shard = producer.ticket["shard"]
         if len(os.sched_getaffinity(0)) != compile_width(shard):
             raise ValueError(f"wrong measurement CPU count for Compile shard {shard}")
-        if shard == "registry":
-            registry_suite(producer, raw, provenance, kit / "toolchain")
-            return
         clang = kit / "probes/clang/bin/clang"
         if build.sha256(clang) != locked["clang"]:
             raise ValueError("release Clang differs from the build lock")

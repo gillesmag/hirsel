@@ -32,3 +32,10 @@ regexes = ['^place/41/journal$']
 [[allowlists]]
 description = "Public rustls test-ca leaf keys (ecdsa-p256, ecdsa-p384) for the loopback TLS E2E, not credentials"
 paths = ['^crates/hirsel-cli/tests/native_roots/(leaf|untrusted)\.key$']
+
+[[allowlists]]
+description = "Public Ed25519 legal-takedown verification key in the built-in registry trust pins, not a credential"
+condition = "AND"
+paths = ['^crates/hirsel-pkg/src/public_registry\.json$']
+regexTarget = "secret"
+regexes = ['^rwdIgW0t0iNMEmbGMP1ITHVmJQVikWfmpSF89kgMimA=$']

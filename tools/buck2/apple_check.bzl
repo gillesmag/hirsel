@@ -69,7 +69,7 @@ def apple_metadata_checks(targets):
         "docs/COOKBOOK.md",
         "docs/launch-settings.md",
         "docs/operator-settings.md",
-        "deploy/pkg/config/registry.json",
+        "crates/hirsel-pkg/src/public_registry.json",
         "tools/native-toolchain/llvm-23.lock",
         "tools/native-toolchain/native.lock.json",
         "//tools/decoder-fuzz:host_target.rs",

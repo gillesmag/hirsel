@@ -30,8 +30,8 @@ pub(super) fn route_row(prefix: &str, authority: &str, preview: bool, legal: u8)
     )
 }
 
-/// The source of the deployed trust pins and the built-in route.
-const DEPLOY: &str = include_str!("../../../../deploy/pkg/config/registry.json");
+/// The built-in route's trust pins (`deploy/config/registry.json` in `hirsel-lang/registry`).
+const DEPLOY: &str = include_str!("../../../hirsel-pkg/src/public_registry.json");
 
 /// A user `Global` row carrying the deployed trust pins.
 fn deployed_row() -> String {

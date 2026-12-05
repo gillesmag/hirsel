@@ -157,7 +157,7 @@ def build_kit(name, inputs, kit, work):
             suite=suite, shard=shard or None, artifacts=artifacts, kit=kit, work=work, jobs=2,
             sources={peer: inputs / peer for peer in ("awfy", "resid", "langarena", "goose-source")},
             goose=inputs / "goose/goose", tools=tools, strip=inputs / "strip",
-            toolchain=inputs / "toolchain", probe_bundle=inputs / "probe-bundle", packages=None,
+            probe_bundle=inputs / "probe-bundle", packages=None,
             sdk_node_dist=inputs / "node", sdk_tarballs=[inputs / key for key in ("typescript", "node-types", "undici-types")],
             rust_toolchain=rust, cargo=cargo, peer_tools=peer, vendor=lambda project: vendor(project, inputs),
         ))

@@ -44,7 +44,6 @@ TOP_PERMISSIONS = re.compile(r'^permissions:', re.M)
 USES_LINE = re.compile(r'^(\s*)(-\s+)?uses:\s*([^\s#]+)')
 BLOCK_SCALAR = re.compile(r'^(\s*)(?:-\s+)?([A-Za-z0-9_-]+):\s*[|>][+-]?\s*(?:#.*)?$')
 INLINE_RUN = re.compile(r'^(\s*)(?:-\s+)?run:\s*([^|>\s].*)$')
-DOCKER_FROM = re.compile(r'^FROM\s+(?:--\S+\s+)*(\S+)', re.I)
 SMOKE_IMAGE = re.compile(r'''^SMOKE_IMAGE\s*=\s*["']([^"']+)["']''')
 
 
@@ -143,16 +142,8 @@ def workflow_problems(path, text):
 
 
 def supply_chain_problems(root):
-    """Check release/deploy scripts and Dockerfiles for unverified curl|sh and mutable base images."""
+    """Check release scripts for unverified curl|sh and mutable base images."""
     found = []
-    dockerfile = root / 'deploy/pkg/Dockerfile'
-    if dockerfile.is_file():
-        for idx, line in enumerate(dockerfile.read_text().splitlines(), 1):
-            if match := DOCKER_FROM.match(line.strip()):
-                image = match.group(1)
-                if image.lower() != 'scratch' and not DIGEST_IMAGE.search(image):
-                    found.append(f'deploy/pkg/Dockerfile:{idx}: unpinned image `{image}` (pin by @sha256:...)')
-
     setup = root / 'tools/toolchain-dist/linux-release-setup.sh'
     if setup.is_file():
         numbered = list(enumerate(setup.read_text().splitlines(), 1))

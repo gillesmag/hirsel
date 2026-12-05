@@ -283,18 +283,6 @@ fn reviewed_entry_bundles() {
     use hirsel_core_ids::hex::{decode, encode};
 
     let reviewed = include_str!("../../../../core/tests/decoder-corpus/c2sp-bundle.json");
-    let projection = include_str!("../../../../core/programs/registry/entry_bundle_fixture.hirsel");
-    let literal = projection
-        .split_once("const C2SP_BUNDLE_JSON: String =")
-        .expect("C2SP corpus projection contains its JSON literal")
-        .1
-        .trim();
-    let projected: String = serde_json::from_str(literal).unwrap();
-    assert_eq!(
-        projected.as_bytes(),
-        reviewed.as_bytes(),
-        "stale C2SP corpus projection"
-    );
     let corpus: EntryBundleCorpus = serde_json::from_str(reviewed).unwrap();
     assert_eq!(corpus.schema_version, 1, "unsupported C2SP corpus version");
     assert_eq!(corpus.cases.len(), 5);

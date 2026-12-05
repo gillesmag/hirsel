@@ -24,31 +24,6 @@
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
-  "core/programs/registry/commit.hirsel": {
-    "lines": 2045,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
-  },
-  "core/programs/registry/commit_laws.hirsel": {
-    "lines": 2694,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
-  },
-  "core/programs/registry/directory_web.hirsel": {
-    "lines": 2529,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
-  },
-  "core/programs/registry/publish_laws.hirsel": {
-    "lines": 3353,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
-  },
-  "core/programs/registry/web_laws.hirsel": {
-    "lines": 2776,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
-  },
   "core/programs/runner/admission-laws.hirsel": {
     "lines": 2152,
     "raise_revision": 1,

@@ -68,12 +68,10 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertTrue(any('--require-hashes' in i for i in issues), issues)
         self.assertTrue(any('brew install' in i for i in issues), issues)
 
-    def test_supply_chain_scripts_and_dockerfile(self):
+    def test_supply_chain_scripts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'deploy/pkg').mkdir(parents=True)
             (root / 'tools/toolchain-dist').mkdir(parents=True)
-            (root / 'deploy/pkg/Dockerfile').write_text('FROM ubuntu:24.04\n')
             (root / 'tools/toolchain-dist/linux-release-setup.sh').write_text(
                 'curl --proto "=https" --tlsv1.2 -fsSL https://sh.rustup.rs |\n  sh -s -- -y\n'
             )
@@ -82,13 +80,11 @@ class WorkflowPolicyTests(unittest.TestCase):
                 '"RUN curl -fsSL https://sh.rustup.rs | sh"\n'
             )
             issues = check_workflows.supply_chain_problems(root)
-            self.assertTrue(any('Dockerfile:1' in i for i in issues), issues)
             self.assertTrue(any('linux-release-setup.sh:1' in i for i in issues), issues)
             self.assertTrue(any('canary:1' in i for i in issues), issues)
             self.assertTrue(any('canary:2' in i for i in issues), issues)
 
             # Now pin all of them and verify clean pass.
-            (root / 'deploy/pkg/Dockerfile').write_text(f'FROM ubuntu:24.04@{GOOD_DIGEST}\n')
             (root / 'tools/toolchain-dist/linux-release-setup.sh').write_text(
                 'curl --proto "=https" --tlsv1.2 -fsSL -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init\n'
             )

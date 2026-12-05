@@ -624,11 +624,10 @@ class PerfProducerLaw(unittest.TestCase):
                       "clang": build.sha256(clang), "tools": {}, "release": {}}
             for shard, cpus, owner, order in (
                 ("main", {2}, "boat-vm", ["langarena", "sdk", "dev"]),
-                ("registry", {2, 4, 6, 8}, "kiln-registry-fixture", ["registry"]),
             ):
                 with self.subTest(shard=shard):
                     observed = []
-                    ticket = {"suite": "compile", "shard": shard, "host_id": owner if shard == "registry" else None}
+                    ticket = {"suite": "compile", "shard": shard, "host_id": None}
                     reservation = {"hostname": owner, "slice": "hirsel_perf.slice", "physical": True}
                     producer = Producer()
                     producer.ticket = ticket
@@ -641,198 +640,10 @@ class PerfProducerLaw(unittest.TestCase):
                           patch("perf_suites.board_host.facts", return_value={}),
                           patch("perf_suites.measure_compile", side_effect=lambda *_: observed.append("langarena")),
                           patch("perf_suites.sdk_suite", side_effect=lambda *_: observed.append("sdk")),
-                          patch("perf_suites.dev_suite", side_effect=lambda *_: observed.append("dev")),
-                          patch("perf_suites.registry_suite", side_effect=lambda *_: observed.append("registry"))):
+                          patch("perf_suites.dev_suite", side_effect=lambda *_: observed.append("dev"))):
                         cpu = check_affinity(request, kit / "raw")
                         acquire(Namespace(kit=kit, out=kit, pmu="instructions:u"), producer, cpu, locked, {})
                         self.assertEqual(observed, order)
-                        with self.assertRaisesRegex(ValueError, "measurement CPUs"):
-                            other = {"suite": "compile", "shard": "registry" if shard == "main" else "main"}
-                            check_affinity(request | {"ticket": other}, kit / "raw")
-                        if shard == "registry":
-                            with self.assertRaisesRegex(ValueError, "Kiln reservation"):
-                                check_affinity(request | {"host": {"id": "boat-vm"}}, kit / "raw")
-
-    def test_registry_refuses_a_build_without_a_result_with_the_cli_error(self):
-        # Dispatch 0c5b6279 (i9 #1622): `build --json` printed a v1 document with
-        # a null `result` (docs/spec/cli.md, "Building packages") and the harness
-        # died on report["accepted"]. A missing report is a refused row carrying
-        # the CLI's error and stderr, never a crash or a pass.
-        import perf_registry
-
-        document = {"v": 1, "command": "build", "contract": "execute", "exit": 2, "result": None,
-                    "error": {"code": "InvalidInput", "detail": "entry grant Net is not admitted"}}
-
-        def run(command, target, **_):
-            target.mkdir(parents=True)
-            (target / "stdout").write_text(json.dumps(document) + "\n")
-            (target / "stderr").write_text("hirsel: grant refused before building\n")
-            return {"status": "exit:2"}
-
-        class Producer:
-            def __init__(self):
-                self.rows = []
-
-            def sample(self, key, engine, pins, start, end, path, values, reason=None):
-                self.rows.append((key, path, values, reason))
-
-        with tempfile.TemporaryDirectory() as temp:
-            toolchain = Path(temp) / "toolchain"
-            toolchain.mkdir()
-            (toolchain / "hirsel").write_bytes(b"fixture")
-            (toolchain / "hirsel-core-toolchain.json").write_text(
-                json.dumps({"products": {"std": "core-packages/std"}})
-            )
-            raw = Path(temp) / "raw"
-            raw.mkdir()
-            producer = Producer()
-            with (patch("perf_registry.os.sched_getaffinity", return_value={4, 6, 12, 14}),
-                  patch("perf_registry.sibling_cpus", return_value=[]),
-                  patch("perf_registry.sample", side_effect=run)):
-                perf_registry.registry_suite(producer, raw, lambda engine: {}, toolchain)
-            self.assertEqual([row[0] for row in producer.rows],
-                             ["compile/registry/dev/cold", "compile/registry/release/cold"])
-            for key, path, values, reason in producer.rows:
-                self.assertIsNone(values)
-                self.assertIn("InvalidInput: entry grant Net is not admitted", reason)
-                self.assertIn("grant refused before building", reason)
-                self.assertTrue(path.endswith("/cold/refusal.txt"))
-                self.assertEqual((raw / path.removeprefix("raw/")).read_text(), reason + "\n")
-
-    def test_registry_passes_toolchain_provenance_and_installed_std_image(self):
-        # Perf board #1804: core/programs/registry reaches runner@1 through path
-        # dependencies (mcp -> jwtbind -> runner), so every compile/registry/*
-        # phase must pass --libraries <source>/core for PACK-17 provenance while
-        # pinning --image to the installed toolchain's prebuilt std product so
-        # release builds keep release_std_lowered == 0.
-        import perf_registry
-
-        commands = []
-
-        def run(command, target, **_):
-            commands.append(list(command))
-            target.mkdir(parents=True)
-            image = Path(command[command.index("-o") + 1])
-            image.write_bytes(b"registry-image")
-            metrics = Path(command[command.index("--metrics") + 1])
-            metrics.write_text(json.dumps({"counters": {"check": 1}}))
-            document = {
-                "v": 1, "command": "build", "contract": "execute", "exit": 0,
-                "result": {
-                    "accepted": True, "stopped": None, "diagnostics": [],
-                    "incomplete": [], "resources": [],
-                    "native": {"linked": True, "compiled": 3, "executable": str(image),
-                               "reach": {"std_lowered": 0}},
-                },
-            }
-            (target / "stdout").write_text(json.dumps(document) + "\n")
-            return {"status": "ok", "instructions": 1000, "seconds": 1.0, "max_rss_kib": 1024,
-                    "pmu_times_ns": {"instructions:u": [[100, 100]]}}
-
-        class Producer:
-            def __init__(self):
-                self.rows = []
-
-            def sample(self, key, engine, pins, start, end, path, values, reason=None):
-                self.rows.append((key, path, values, reason))
-
-        with tempfile.TemporaryDirectory() as temp:
-            toolchain = Path(temp) / "toolchain"
-            std_product = toolchain / "core-packages/std-img"
-            std_product.mkdir(parents=True)
-            (toolchain / "hirsel").write_bytes(b"fixture")
-            (toolchain / "hirsel-core-toolchain.json").write_text(
-                json.dumps({"products": {"std": "core-packages/std-img"}})
-            )
-            raw = Path(temp) / "raw"
-            raw.mkdir()
-            producer = Producer()
-            with (patch("perf_registry.os.sched_getaffinity", return_value={4, 6, 12, 14}),
-                  patch("perf_registry.sibling_cpus", return_value=[]),
-                  patch("perf_registry.sample", side_effect=run)):
-                perf_registry.registry_suite(producer, raw, lambda engine: {}, toolchain)
-            self.assertEqual([row[0] for row in producer.rows],
-                             ["compile/registry/dev/cold", "compile/registry/release/cold",
-                              "compile/registry/release/edit"])
-            for key, _path, values, reason in producer.rows:
-                self.assertIsNone(reason, f"{key} failed: {reason}")
-                self.assertIsNotNone(values)
-            self.assertEqual(len(commands), 3)
-            for (key, *_), command in zip(producer.rows, commands, strict=True):
-                self.assertIn("--libraries", command, key)
-                self.assertIn("--image", command, key)
-                self.assertIn("Stderr", command, key)
-                libraries = Path(command[command.index("--libraries") + 1])
-                package = Path(command[command.index("build") + 1])
-                image_arg = Path(command[command.index("--image") + 1])
-                self.assertEqual(image_arg, std_product, key)
-                self.assertEqual(package, libraries / "programs/registry", key)
-                self.assertTrue((libraries / "core").is_dir(), key)
-                self.assertTrue((libraries / "std").is_dir(), key)
-                self.assertTrue((package / "registry_auth/hirsel.hcfg").is_file(), key)
-                self.assertTrue((package / "tlog/hirsel.hcfg").is_file(), key)
-                if key.endswith("/cold"):
-                    self.assertEqual(libraries, perf_registry.ROOT / "core", key)
-                else:
-                    self.assertNotEqual(libraries, perf_registry.ROOT / "core", key)
-                    self.assertEqual((libraries / "core").resolve(), (perf_registry.ROOT / "core/core").resolve())
-                    self.assertEqual((libraries / "std").resolve(), (perf_registry.ROOT / "core/std").resolve())
-                    self.assertIn('cache_control: "no-cache"',
-                                  (libraries / "programs/registry/main.hirsel").read_text())
-
-    def test_compile_registry_linker_pin_passes_wire_validation(self):
-        # Perf board #1861: compile/registry kits use the shipping toolchain's
-        # bundled ld.lld and record clang=None in kit.json. arm_provenance must
-        # still emit a valid 64-hex linker digest accepted by perf_board.wire.
-        from perf_suites import arm_provenance, shard_rows
-        from perf_board import wire
-        from perf_producer import Producer
-
-        commit = "a" * 40
-        host = {"class": "i9-13900-p-core-registry", "id": "kiln-registry-fixture",
-                "cpu_model": "13th Gen Intel(R) Core(TM) i9-13900", "core_kind": "p-core",
-                "kernel": "7.0.0-22-generic", "cpus": {"measure": [4, 6, 12, 14]}, "environment": "c" * 64}
-        ticket = {
-            "attempt_id": "e3e1579b-6413-42c2-928a-420efc3bbffc",
-            "cohort": "e3e1579b-6413-42c2-928a-420efc3bbffc",
-            "catalog_revision": "d" * 64, "suite": "compile", "shard": "registry", "commit": commit,
-        }
-        release = {"compiler_sha256": "1" * 64, "runtime_archive_sha256": "2" * 64}
-        staged_ld, tool_ld, clang_digest = "3" * 64, "4" * 64, "5" * 64
-        at = "2026-12-02T18:55:04.123764Z"
-        values = {"instructions": 1000, "wall": 1.25, "peak_rss": 4096, "compiled_parts": 12}
-
-        for label, files, tools, expected_linker in (
-            ("staged toolchain ld.lld", {"toolchain/bin/ld.lld": staged_ld}, {"ld": tool_ld}, staged_ld),
-            ("tools ld fallback", {}, {"ld": tool_ld}, tool_ld),
-        ):
-            with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
-                kit = Path(temp)
-                locked = {"suite": "compile", "shard": "registry", "commit": commit, "peers": {},
-                          "files": files, "release": release, "tools": tools, "clang": None}
-                pins = arm_provenance(kit, locked)("hirsel")
-                self.assertEqual(pins["linker"], expected_linker)
-                emitted = []
-                producer = Producer(ticket, shard_rows("compile", "registry"), kit / "events", host,
-                                    "dispatch/fixture/returned/perf-evidence", submit=emitted.append)
-                producer.sample("compile/registry/release/cold", "hirsel", pins | {"image": "6" * 64},
-                                at, at, "raw/registry-release/cold/qualification.json", values)
-                self.assertEqual(len(emitted), 1)
-                parsed = wire.event(emitted[0])
-                self.assertEqual(parsed["pins"]["linker"], expected_linker)
-
-        with tempfile.TemporaryDirectory() as temp:
-            kit = Path(temp)
-            base = {"commit": commit, "peers": {}, "files": {}, "release": release, "clang": None}
-            for locked in (
-                base | {"suite": "compile", "shard": "registry", "tools": {}},
-                base | {"suite": "compile", "shard": "main", "tools": {"ld": tool_ld}},
-                base | {"suite": "awfy", "shard": None, "tools": {"ld": tool_ld}},
-            ):
-                with self.assertRaisesRegex(ValueError, "linker digest"):
-                    arm_provenance(kit, locked)("hirsel")
-            main_locked = base | {"suite": "compile", "shard": "main", "tools": {"ld": tool_ld}, "clang": clang_digest}
-            self.assertEqual(arm_provenance(kit, main_locked)("hirsel")["linker"], clang_digest)
 
     def test_structures_rejects_repeat_checksum_and_preserves_the_metric_boundary(self):
         from perf_language import structures_metrics

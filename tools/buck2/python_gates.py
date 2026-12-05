@@ -305,7 +305,6 @@ def python_gates(out, reads, root):
     # source and fixture inputs independently of the host launcher's bind.
     event_log_source = "//tools/buck2:event_logs.py"
     source_checks = ["tools/check_file_lengths.py", "tools/file_length_ratchet.json"]
-    pkg = Raw('glob(["deploy/pkg/*.py", "deploy/pkg/*.conf", "deploy/pkg/*.json", "deploy/pkg/*.hcfg"])')
     vopr = Raw('glob(["core/tools/*.py", "core/tools/*.json", "core/programs/**/*.hirsel", '
                '"core/programs/**/*.hcfg", "core/programs/**/*.lock", "core/core/**", "core/std/**", "core/vendor/**", '
                '"tools/perf_board/*.py"]) + ["tools/nightly-vopr.sh", "tools/sim-campaign", '
@@ -333,8 +332,6 @@ def python_gates(out, reads, root):
           "tools/check_workflows.py", "tools/doc_gate.py", "tools/doc_constants.py", "tools/sanitizers/run.py"]),
         ("test-check-file-lengths", "tools/test_check_file_lengths.py", source_checks),
         ("test-check-boundaries", "tools/test_check_boundaries.py", ["tools/check_boundaries.py", *source_checks]),
-        ("test-pkg-nginx", "tools/tests/pkg_nginx.py", pkg),
-        ("test-pkg-qualify", "deploy/pkg/test_qualify.py", pkg),
         ("test-ignored-tests", "tools/tests/ignored_tests.py", ["tools/check_test_runners.py", event_log_source]),
         ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py", vopr),
         ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py", vopr),

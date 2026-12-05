@@ -1,8 +1,6 @@
 //! G2: the package-layer spans of 50 warm `hirsel build --locked` requests.
 //! Build this executable and the driver before timing. Set up outside the hold:
 //!   package_layer prepare WORK HIRSEL RUNTIME CC
-//! For the G3/G4 producer used by bench/wire/registry_fetch.py:
-//!   package_layer registry-fixture WORK CORE_STD
 //! Then measure the same fixture and compiler on a shielded CPU:
 //!   HIRSEL_MEMORY_LIMIT=2G HIRSEL_JOBS=1 python3 core/tools/timing_shield.py run -- \
 //!     taskset -c 16 tools/capped package_layer measure WORK HIRSEL RUNTIME CC
@@ -44,14 +42,9 @@ fn manifest(name: &str, deps: &str) -> String {
     )
 }
 
-fn producer(root: &Path, corpus: Option<&[u8]>) {
+fn producer(root: &Path) {
     fs::create_dir(root.join("producer")).unwrap();
-    let names: Vec<_> = (0..PACKAGES)
-        .map(|i| match (corpus, i) {
-            (Some(_), 0..4) => ["root", "left", "right", "base"][i].into(),
-            _ => format!("p{i:02}"),
-        })
-        .collect();
+    let names: Vec<_> = (0..PACKAGES).map(|i| format!("p{i:02}")).collect();
     fs::write(
         root.join("producer/hirsel.hcfg"),
         format!("pkg_v1.Workspace(members: {names:?})\n"),
@@ -60,11 +53,10 @@ fn producer(root: &Path, corpus: Option<&[u8]>) {
     for (i, name) in names.iter().enumerate() {
         let dir = root.join("producer").join(name);
         fs::create_dir(&dir).unwrap();
-        let deps: Vec<_> = match (corpus, i) {
-            (Some(_), 0) => names[1..].iter().filter(|n| *n != "base").collect(),
-            (Some(_), 1 | 2) => vec![&names[3]],
-            (None, 0) => names[1..].iter().collect(),
-            _ => vec![],
+        let deps: Vec<_> = if i == 0 {
+            names[1..].iter().collect()
+        } else {
+            vec![]
         };
         let edges: Vec<_> = deps.iter().map(|dep| format!(
             r#"("{dep}", Path(package: "fixture.test/{dep}", major: 1, path: "../{dep}", authority: []))"#)).collect();
@@ -76,36 +68,10 @@ fn producer(root: &Path, corpus: Option<&[u8]>) {
         }
         let size = SOURCE_BYTES / PACKAGES + usize::from(i < SOURCE_BYTES % PACKAGES);
         source.extend_from_slice(b"// ");
-        if let Some(text) = corpus {
-            // Use real standard-library text as comment payload with varied compression.
-            let offset = i * (SOURCE_BYTES / PACKAGES);
-            source.extend((offset..offset + size - 1 - source.len()).map(|j| text[j % text.len()]));
-        } else {
-            source.resize(size - 1, b'x');
-        }
+        source.resize(size - 1, b'x');
         source.push(b'\n');
         fs::write(dir.join("main.hirsel"), source).unwrap();
     }
-}
-
-fn registry_fixture(root: &Path, std: &Path) {
-    let mut files: Vec<_> = fs::read_dir(std)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "hirsel"))
-        .collect();
-    files.sort();
-    let mut text = Vec::new();
-    for path in files {
-        text.extend(
-            fs::read(path)
-                .unwrap()
-                .into_iter()
-                .map(|b| if b.is_ascii_graphic() { b } else { b' ' }),
-        );
-    }
-    assert!(!text.is_empty());
-    producer(root, Some(&text));
 }
 
 impl Fixture {
@@ -120,7 +86,7 @@ impl Fixture {
     }
 
     fn prepare(&self) {
-        producer(&self.root, None);
+        producer(&self.root);
 
         fs::create_dir(self.root.join("app")).unwrap();
         let packed = succeeded(
@@ -256,12 +222,6 @@ fn print_percentiles(label: &str, samples: &mut [u64]) {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let usage = "usage: package_layer prepare|measure WORK HIRSEL RUNTIME CC";
-    if let [action, root, std] = args.as_slice()
-        && action == "registry-fixture"
-    {
-        registry_fixture(Path::new(root), Path::new(std));
-        return;
-    }
     if args.is_empty() {
         eprintln!("{usage}");
         return;

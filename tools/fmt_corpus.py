@@ -18,9 +18,6 @@ SUFFIXES = ('.hirsel', '.hcfg')
 MODES = ('source', 'signatures', 'foreign', 'data')
 GENERATED = {
     'core/langarena/layout/graph_inputs.hirsel': 'core/langarena/layout/generate.py',
-    'core/programs/registry/entry_bundle_fixture.hirsel': 'core/tests/decoder-corpus/c2sp-bundle.json',
-    'core/programs/registry/publish_fixture.hirsel': 'core/programs/registry/fixtures/generate.py',
-    'core/programs/registry/registry_auth/auth_fixture.hirsel': 'core/programs/registry/fixtures/generate.py',
     'core/programs/runner/runner_wire.hirsel': 'core/tools/frame_vectors.py',
     'core/programs/store/store_corpus_format21.hirsel': 'tools/decoder-fuzz/fixtures.py',
     'core/std/char.hirsel': 'core/tools/unicode_tables.py',
