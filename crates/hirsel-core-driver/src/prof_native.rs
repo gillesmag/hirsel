@@ -9,7 +9,6 @@ fn capture_native_profile(
             executable: program,
             arguments: &[],
             record: None,
-            compiler_worker: None,
             observation: observation.map(|path| hirsel_prof::ObservationOptions {
                 path,
                 tasks: true,
@@ -599,6 +598,65 @@ fn run_logical_charge_report_selects_the_installed_observer() {
     assert_eq!(code, Some(2), "{error}");
     assert!(error.contains("unsupported core toolchain registration version 4"));
     assert!(error.contains("reinstall the toolchain in a fresh prefix"));
+}
+
+#[test]
+fn every_run_entry_binds_the_resolver_its_grants_need() {
+    // Bug: `hirsel prof run` handed the profiler only the compiler worker, so a
+    // program with a Resolve rule refused at startup (status 103) while
+    // `hirsel run` of the same package resolved.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("main.hirsel"),
+        r#"pub fn main(n: Net) -> Result[(), Exit] waits {
+    let mut ips: List[Ip] = list.with_capacity(4)
+    match host.resolve(n, "localhost", mut ips, Never) {
+        Ok(count) => if count == 0 { Error(Exit(status: 3)) } else { Ok(()) },
+        Error(_) => Error(Exit(status: 4)),
+    }
+}
+"#,
+    )
+    .unwrap();
+    let llvm = PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap());
+    let profiling = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_ARCHIVE").unwrap());
+    let profile = dir.path().join("resolve.hprof");
+    // `--tasks` lets the capture fall back to the runtime sampler on a host without perf.
+    let out = ["--tasks", "--out", profile.to_str().unwrap()];
+    for (entry, tail) in [(&["run"][..], &[][..]), (&["prof", "run"], &out)] {
+        let args = entry
+            .iter()
+            .copied()
+            .chain([
+                app.to_str().unwrap(),
+                "--backend",
+                "cranelift",
+                "--source-core",
+                "--libraries",
+                root.join("core").to_str().unwrap(),
+                "--cc",
+                llvm.join("bin/clang").to_str().unwrap(),
+                "--runtime",
+                profiling.to_str().unwrap(),
+                "--store",
+                dir.path().join("store").to_str().unwrap(),
+                "--grant",
+                "Net=Resolve localhost",
+            ])
+            .chain(tail.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let (code, _, error) = hirsel_native_fixtures::process::tape_request_output(
+            hirsel_native_fixtures::process::tape_request_command(&args, dir.path()),
+        );
+        assert_eq!(code, Some(0), "{entry:?}: {error}");
+    }
 }
 
 include!("prof_native_replay_memory.rs");

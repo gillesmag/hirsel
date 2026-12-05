@@ -119,7 +119,6 @@ fn capture(
         executable: &executable,
         arguments: &launch.arguments,
         record: launch.record.as_deref(),
-        compiler_worker: launch.compiler_worker.map(PathBuf::from),
         observation,
         source_roots: &sources,
         stdio: None,

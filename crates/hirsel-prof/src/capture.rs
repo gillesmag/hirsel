@@ -117,7 +117,6 @@ impl<'a> ObservationOptions<'a> {
 pub struct Launch<'a> {
     pub executable: &'a Path,
     pub arguments: &'a [String],
-    pub compiler_worker: Option<std::path::PathBuf>,
     pub record: Option<&'a OsStr>,
     pub observation: Option<ObservationOptions<'a>>,
     pub source_roots: &'a crate::SourceRoots,
@@ -126,12 +125,6 @@ pub struct Launch<'a> {
 
 impl Launch<'_> {
     pub(crate) fn redirect(&self, command: &mut std::process::Command) -> io::Result<()> {
-        let key = hirsel_core_ids::launch::COMPILER_WORKER_ENV;
-        if let Some(worker) = &self.compiler_worker {
-            command.env(key, worker);
-        } else {
-            command.env_remove(key);
-        }
         if let Some([stdout, stderr]) = self.stdio {
             command
                 .stdout(stdout.try_clone()?)

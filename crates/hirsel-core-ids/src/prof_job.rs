@@ -58,7 +58,6 @@ pub struct Launch {
     pub executable: OsString,
     pub arguments: Vec<String>,
     pub record: Option<OsString>,
-    pub compiler_worker: Option<OsString>,
     pub observation: Option<Observation>,
     pub sources: Sources,
 }

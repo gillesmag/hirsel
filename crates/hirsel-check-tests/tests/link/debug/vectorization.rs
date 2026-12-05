@@ -117,7 +117,6 @@ pub(crate) fn llvm_vectorization_case() {
                     executable: &executable,
                     arguments: &[],
                     record: None,
-                    compiler_worker: None,
                     observation: None,
                     source_roots: &hirsel_prof::SourceRoots {
                         explicit: Some(dir.path().to_owned()),

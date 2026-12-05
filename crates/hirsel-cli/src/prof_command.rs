@@ -212,9 +212,6 @@ impl Run {
                 executable: executable.as_os_str().to_owned(),
                 arguments: arguments.to_vec(),
                 record: record.map(OsString::from),
-                compiler_worker: hirsel_launch::services(executable)?
-                    .compiler_worker()?
-                    .map(PathBuf::into_os_string),
                 observation: raw.as_ref().map(|file| prof_job::Observation {
                     path: file.path().as_os_str().to_owned(),
                     tasks: self.tasks,
@@ -230,6 +227,10 @@ impl Run {
             outcome: outcome.path().as_os_str().to_owned(),
         };
         let mut profiler = profiler(&job)?;
+        // The profiler passes its environment and inherited descriptors to the
+        // program, so the program gets the services its image declares, as under
+        // `hirsel run`.
+        hirsel_launch::services(executable)?.direct(&mut profiler)?;
         if let Some([stdout, stderr]) = stdio {
             profiler
                 .stdout(Stdio::from(stdout.try_clone()?))
