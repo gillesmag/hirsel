@@ -12,14 +12,19 @@ type MixedRows = List[(u64, Option[Bytes])]
 fn mixed_apply(
     mut tx: Tx,
     image_table: Table[(u32, u64), Slot],
-    delta: Delta[u64, Bytes],
-) -> Result[u64, Error] {
-    let slot = match delta.value {
-        Some(value) => Present(list.len(value)),
-        None => Masked,
+    mut page: FoldPage[u64, Bytes],
+) -> Result[(), Error] {
+    let mut written = 0u64
+    // Unbounded: takes the page's changes until next_change ends it.
+    while let Some(delta) = next_change(mut page, written)? forever {
+        let slot = match delta.value {
+            Some(value) => Present(list.len(value)),
+            None => Masked,
+        }
+        put(mut tx, image_table, (delta.generation, delta.key), slot)?
+        written += 1
     }
-    put(mut tx, image_table, (delta.generation, delta.key), slot)?
-    Ok(1)
+    Ok(())
 }
 
 fn mixed_fixture(mut db: Db, mode: Mode) -> Result[MixedFixture, Error] waits {

@@ -123,19 +123,22 @@ fn generation_walk[V](
     Ok(GenerationWalk(walk: take walk, key: b"", value: None))
 }
 
-/// Visit at most `rows` distinct keys in byte order in a generation-keyed
-/// table using the canonical (u32, Bytes) key codec. Inputs are oldest first.
-/// The walks see writes staged before entry. The callback may stage output.
-/// A full page returns its last visited key, even if that key ends the input.
+/// Visit distinct keys in byte order in a generation-keyed table using the
+/// canonical (u32, Bytes) key codec. Inputs are oldest first. The walks see
+/// writes staged before entry. The callback may stage output and returns the
+/// postings it wrote. A page ends after `limits.rows` keys, or once the
+/// postings reach `limits.postings`, after at least one key (TEND-3). A full
+/// page returns its last visited key, even if that key ends the input.
 pub fn merge_generations[V](
     mut tx: Tx,
     t: Table[(u32, Bytes), V],
     inputs: List[u32],
     start: Bound[Bytes],
-    rows: u64,
-    visit: scoped[view] fn(mut Tx, Bytes, take V) -> Result[(), Error],
+    limits: Limits,
+    visit: scoped[view] fn(mut Tx, Bytes, take V) -> Result[u64, Error],
 ) -> Result[Option[Bytes], Error] {
     check_table_read(tx, t)?
+    let rows = limits.rows
     if rows == 0 || list.len(inputs) == 0 {
         return Ok(None)
     }
@@ -167,14 +170,15 @@ pub fn merge_generations[V](
         node -= 1
         winners[node] = generation_winner(runs, winners[node * 2], winners[node * 2 + 1])
     }
+    let mut written = 0u64
     for at in 0u64 .. rows {
         let Some(newest) = winners[1u64] else {
             return Ok(None)
         }
         let key: Bytes = clone(runs[newest].key)
         let value = option.unwrap(replace(mut runs[newest].value, None))
-        visit(mut tx, key, take value)?
-        if at + 1 == rows {
+        written = int.saturating_add(written, visit(mut tx, key, take value)?)
+        if at + 1 == rows || written >= limits.postings {
             return Ok(Some(take key))
         }
         advance_generation_group(tx, decoder, mut runs, mut winners, 1, key)?

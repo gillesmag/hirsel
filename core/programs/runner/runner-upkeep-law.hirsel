@@ -573,10 +573,14 @@ fn upkeep_law_serve(
 fn upkeep_law_apply(
     mut tx: store.Tx,
     images: store.Table[(u32, u64), Option[u64]],
-    d: store.Delta[u64, u64],
-) -> Result[u64, store.Error] {
-    store.put(mut tx, images, (d.generation, d.key), d.value)?
-    Ok(1)
+    mut page: store.FoldPage[u64, u64],
+) -> Result[(), store.Error] {
+    let mut written = 0u64
+    while let Some(d) = store.next_change(mut page, written)? {
+        store.put(mut tx, images, (d.generation, d.key), d.value)?
+        written += 1
+    }
+    Ok(())
 }
 
 fn upkeep_law_merge(

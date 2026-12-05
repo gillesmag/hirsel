@@ -112,18 +112,23 @@ fn projector_declaration(
 }
 
 // A put is a present row; a delete is a mask, which hides the key's row in
-// every older generation.
+// every older generation. Each change writes one posting.
 fn projector_apply_law(
     mut tx: Tx,
     image_table: Table[(u32, u64), Slot],
-    delta: Delta[u64, u64],
-) -> Result[u64, Error] {
-    let slot = match delta.value {
-        Some(value) => Present(value),
-        None => Masked,
+    mut page: FoldPage[u64, u64],
+) -> Result[(), Error] {
+    let mut written = 0u64
+    // Unbounded: takes the page's changes until next_change ends it.
+    while let Some(delta) = next_change(mut page, written)? forever {
+        let slot = match delta.value {
+            Some(value) => Present(value),
+            None => Masked,
+        }
+        put(mut tx, image_table, (delta.generation, delta.key), slot)?
+        written += 1
     }
-    put(mut tx, image_table, (delta.generation, delta.key), slot)?
-    Ok(1)
+    Ok(())
 }
 
 fn resume_key(k: u64) -> Bytes {

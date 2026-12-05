@@ -428,9 +428,11 @@ pub type Source = Local | Follower(Follower)
 pub opaque type ProjectionDecl: shareable + inert + send
 pub type Delta[K, V] { generation: u32, at: u64, key: K, value: Option[V] }
 pub type Fold[E: inert + send, K, V, A]: send { env: E,
-        apply: StaticFn[fn(mut Tx, E, Delta[K, V]) -> Result[u64, A]],
+        apply: StaticFn[fn(mut Tx, E, mut FoldPage[K, V]) -> Result[(), A]],
         merge: StaticFn[fn(mut Tx, E, Merge, Limits) -> Result[Option[Bytes], A]],
         drop: StaticFn[fn(mut Tx, E, u32, Limits) -> Result[bool, A]] }
+pub opaque type FoldPage[K, V]
+pub fn next_change[K, V](mut page: FoldPage[K, V], written: u64) -> Result[Option[Delta[K, V]], Error]
 pub type Stepped = Folded(u64) | Paged(u64) | Published(u64) | Merging | Merged(u32) | Dropped(u32) | Reloaded | Idle
 pub type ProjectError[A] = Store(Error) | Apply(A) | Stopped(OutOfTime) | Raised(Causes)
 pub fn projection(mut d: Declare, name: String) -> Result[ProjectionDecl, Error]
@@ -460,8 +462,12 @@ pub fn live(row: Projection, b: Binding) -> Option[Live]
   stage of a due cut, a removal, or a step of a registered projector, in rotation
   (STORE-SPEC TEND-1, TEND-9). A runner's head calls it on its idle turns, so a place
   needs no driver of its own; without a runner, call it yourself until `idle(debt)`. A
-  commit never plans a cut. A fold's `apply` returns the postings it wrote, and a fold
-  page stops once they reach `limits.postings`, after at least one row. A projector
+  commit never plans a cut. A fold's `apply` folds a whole page: it takes the page's
+  changes with `next_change(mut page, written)`, passing the postings it has written so
+  far, so it can read and write each derived row once per page. `next_change` ends the
+  page once they reach `limits.postings`, after at least one row, and the pass resumes at
+  the first change not taken. `merge_generations` takes the merge's `limits` and its
+  visitor returns each key's postings, so a merge page ends the same way. A projector
   whose fold is refused or traps is skipped until reopen or `rebuild`.
 - **The row binds its source.** The row records the source's StoreId, branch and table
   id. Registering it on another source retires every generation and rebuilds, and `live`

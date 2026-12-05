@@ -1,3 +1,8 @@
+// A page of `rows` keys whose postings never end it.
+fn merge_rows(rows: u64) -> Limits {
+    Limits(rows: rows, byte_limit: 1048576, postings: 18446744073709551615u64)
+}
+
 // The input list orders generations by age. Generation 2 wins over 7.
 // Its zero is a tombstone. The key b"a\0" is b"a"'s saved IVF successor.
 fn generation_merge_oracle(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Result[(), Error] {
@@ -7,20 +12,20 @@ fn generation_merge_oracle(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Result
         Bytes,
         take u32,
     ) -> Result[
-        (),
+        u64,
         Error,
-    ] = scoped fn(mut _tx: Tx, key: Bytes, take value: u32) -> Result[(), Error] {
+    ] = scoped fn(mut _tx: Tx, key: Bytes, take value: u32) -> Result[u64, Error] {
         log.append(seen, (clone(key), value))
-        Ok(())
+        Ok(0)
     }
     let mut inputs: List[u32] = list.new()
     for g in [7u32, 11u32, 2u32] {
         list.push(mut inputs, g)
     }
-    let first = merge_generations(mut tx, rows, inputs, Unbounded, 2, visit)?
+    let first = merge_generations(mut tx, rows, inputs, Unbounded, merge_rows(2), visit)?
     put(mut tx, rows, (2u32, b"b"), 23u32)?
-    let second = merge_generations(mut tx, rows, inputs, Excluded(b"a"), 4, visit)?
-    let third = merge_generations(mut tx, rows, inputs, Included(b"a\x00"), 1, visit)?
+    let second = merge_generations(mut tx, rows, inputs, Excluded(b"a"), merge_rows(4), visit)?
+    let third = merge_generations(mut tx, rows, inputs, Included(b"a\x00"), merge_rows(1), visit)?
     let expected = [
         (b"", 70u32),
         (b"a", 0u32),
@@ -70,13 +75,13 @@ fn generation_merge_staging(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Resul
         rows,
         inputs,
         Unbounded,
-        4,
-        scoped fn(mut out: Tx, key: Bytes, take value: u32) -> Result[(), Error] {
+        merge_rows(4),
+        scoped fn(mut out: Tx, key: Bytes, take value: u32) -> Result[u64, Error] {
             log.append(seen, value)
             if key == b"a" {
                 put(mut out, rows, (13u32, b"c"), 33u32)?
             }
-            Ok(())
+            Ok(0)
         },
     )?
     let actual = log.finish(take seen)
@@ -90,10 +95,10 @@ fn generation_merge_staging(mut tx: Tx, rows: Table[(u32, Bytes), u32]) -> Resul
         rows,
         inputs,
         Unbounded,
-        4,
-        scoped fn(mut _out: Tx, _key: Bytes, take value: u32) -> Result[(), Error] {
+        merge_rows(4),
+        scoped fn(mut _out: Tx, _key: Bytes, take value: u32) -> Result[u64, Error] {
             log.append(rest, value)
-            Ok(())
+            Ok(0)
         },
     )?
     let remaining = log.finish(take rest)
@@ -147,7 +152,9 @@ fn generation_merge_cold(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
 }
 
 // With disjoint runs, R consumed heads leave at most G - 1 prefetched
-// rows. Every decoded row contributes a read span, including lookahead.
+// rows. Every decoded row contributes a read span, including lookahead. A
+// page ends at its rows or, with each key writing one posting, at its
+// postings, whichever comes first (TEND-3).
 @test
 fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
     let mut db = test_db(c, 4194304)
@@ -177,7 +184,15 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
         for g in 0u64 .. width {
             list.push(mut inputs, int.narrow(g))
         }
-        for limit in [width, width * 2] {
+        for (
+            limit,
+            budget,
+        ) in [
+            (width, 18446744073709551615u64),
+            (width * 2, 18446744073709551615u64),
+            (width * 2, width - 1),
+        ] {
+            let ends = order.min(limit, budget)
             let Committed(
                 done,
             ) = execute(
@@ -192,8 +207,8 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
                         rows,
                         inputs,
                         Unbounded,
-                        limit,
-                        scoped fn(mut out: Tx, raw: Bytes, take v: u64) -> Result[(), Error] {
+                        Limits(rows: limit, byte_limit: 1048576, postings: budget),
+                        scoped fn(mut out: Tx, raw: Bytes, take v: u64) -> Result[u64, Error] {
                             // This point read marks delivery in the transaction read log.
                             let _ = fetch(out, rows, (99u32, b"visit"))?
                             let i = cell.get(ordinal)
@@ -201,14 +216,14 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
                                 fail("generation merge bound fixture visited the wrong row")
                             }
                             cell.set(ordinal, i + 1)
-                            Ok(())
+                            Ok(1)
                         },
                     )
                 },
             )? else {
                 fail("generation merge bound traversal did not commit")
             }
-            let end_slot = limit - 1
+            let end_slot = ends - 1
             if done.value != Some(types.key_word((end_slot / width) * 8 + end_slot % width)) {
                 fail("generation merge read beyond its one head per input")
             }
@@ -228,7 +243,7 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
                     },
                 }
             }
-            if delivered != limit || spans != width + limit - 1 {
+            if delivered != ends || spans != width + ends - 1 {
                 fail("generation merge advanced past its final delivery")
             }
         }
@@ -250,13 +265,13 @@ fn generation_merge_bound(c: Clock) -> Result[(), Error] waits {
                     rows,
                     inputs,
                     Unbounded,
-                    width,
-                    scoped fn(mut _out: Tx, raw: Bytes, take v: u64) -> Result[(), Error] {
+                    merge_rows(width),
+                    scoped fn(mut _out: Tx, raw: Bytes, take v: u64) -> Result[u64, Error] {
                         let row: u64 = list.word_be(raw, 0)
                         if v != row * 8 + width - 1 {
                             fail("generation merge chose an older equal head")
                         }
-                        Ok(())
+                        Ok(0)
                     },
                 )
             },

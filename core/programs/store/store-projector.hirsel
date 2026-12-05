@@ -100,18 +100,64 @@ pub type Delta[K, V] {
     value: Option[V]
 }
 
-// `apply` folds one change into a generation: a put, or a delete, which a
-// delta generation records as a mask. It returns the postings it wrote, and
-// a pass page stops before the next change once they reach `Limits.postings`
-// (TEND-3). `merge` writes one page of a merge's
+// `apply` folds one page of a pass into its generation: it takes the page's
+// changes with `next_change` and writes each put, or for a delete the mask a
+// delta generation records. The page ends once the postings it reports
+// reach `Limits.postings` (TEND-3). `merge` writes one page of a merge's
 // output and returns where the next page resumes, None when it is done.
 // `drop` deletes one page of a retired generation and returns whether rows
 // remain.
 pub type Fold[E: inert + send, K, V, A]: send {
     env: E,
-    apply: StaticFn[fn(mut Tx, E, Delta[K, V]) -> Result[u64, A]],
+    apply: StaticFn[fn(mut Tx, E, mut FoldPage[K, V]) -> Result[(), A]],
     merge: StaticFn[fn(mut Tx, E, Merge, Limits) -> Result[Option[Bytes], A]],
     drop: StaticFn[fn(mut Tx, E, u32, Limits) -> Result[bool, A]]
+}
+
+// One page of a pass's changes, which `apply` takes in key order through
+// `next_change`. The changes it took are the page: Store commits them and
+// resumes the pass at the first one it left (TEND-4).
+pub opaque type FoldPage[K, V] {
+    input: Table[K, V],
+    changes: List[Change],
+    generation: u32,
+    at: u64,
+    postings: u64,
+    taken: u64,
+    failed: Option[Error]
+}
+
+// The page's next change, or None once every change is taken or, after the
+// first, once `written`, the postings the fold has written for this page so
+// far, reaches `Limits.postings` (TEND-3, TEND-4).
+pub fn next_change[K, V](
+    mut page: FoldPage[K, V],
+    written: u64,
+) -> Result[Option[Delta[K, V]], Error] {
+    if page.taken == list.len(page.changes) || (page.taken > 0 && written >= page.postings) {
+        return Ok(None)
+    }
+    match fold_delta(page, page.changes[page.taken]) {
+        Ok(take delta) => {
+            page.taken += 1
+            Ok(Some(take delta))
+        },
+        Error(take problem) => {
+            page.failed = Some(clone(problem))
+            Error(take problem)
+        },
+    }
+}
+
+fn fold_delta[K, V](page: FoldPage[K, V], change: Change) -> Result[Delta[K, V], Error] {
+    let raw_key = list.slice(change.tree_key, 4, list.len(change.tree_key))
+    let key = failure_result_from_rep(catalog
+        .decoded(std.codec.decode_key(page.input.key, raw_key)))?
+    let value = match change.value {
+        Some(raw) => Some(row_value(page.input.readers, page.input.id, raw)?),
+        None => None,
+    }
+    Ok(Delta(generation: page.generation, at: page.at, key: take key, value: take value))
 }
 
 pub type Stepped =
@@ -615,30 +661,6 @@ type ProjectionWork[K, V, E: inert + send, A] {
 
 type ProjectionAbort[A] = ProjectionMoved | ProjectionFailed(ProjectError[A])
 
-fn apply_projection_change[K, V, E: inert + send, A](
-    mut tx: Tx,
-    input: Table[K, V],
-    fold: Fold[E, K, V, A],
-    change: Change,
-    generation: u32,
-    at: u64,
-) -> Result[u64, ProjectError[A]] {
-    let raw_key = list.slice(change.tree_key, 4, list.len(change.tree_key))
-    let key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(input.key, raw_key)))
-        ?=> Store
-    let value = match change.value {
-        Some(raw) => Some(row_value(input.readers, input.id, raw) ?=> Store),
-        None => None,
-    }
-    let wrote = (code.callable(fold.apply))(
-        mut tx,
-        fold.env,
-        Delta(generation: generation, at: at, key: take key, value: take value),
-    )
-        ?=> Apply
-    Ok(wrote)
-}
-
 fn write_projection[K, V, E: inert + send, A](
     mut tx: Tx,
     work: ProjectionWork[K, V, E, A],
@@ -651,33 +673,41 @@ fn write_projection[K, V, E: inert + send, A](
     match work.action {
         SetProjection => (),
         ApplyPage(page) => {
-            let mut written = 0u64
-            for i in 0u64 .. list.len(page.changes) {
-                // TEND-4: the first change always applies, so a page never
-                // livelocks on one row.
-                if i > 0 && written >= page.postings {
-                    let mut stopped: Projection = clone(page.paged)
-                    stopped
-                        .pass = Some(Pass(
-                        generation: page.generation,
-                        delta: page.delta,
-                        target: page.at,
-                        rows: int.saturating_add(page.folded, i),
-                        resume: Some(clone(page.changes[i].tree_key)),
-                    ))
-                    replacement = take stopped
-                    break
-                }
-                let wrote = apply_projection_change(
-                    mut tx,
-                    work.input,
-                    work.fold,
-                    page.changes[i],
-                    page.generation,
-                    page.at,
-                )
-                    ?=> ProjectionFailed
-                written = int.saturating_add(written, wrote)
+            let mut folding: FoldPage[
+                K,
+                V,
+            ] = FoldPage(
+                input: clone(work.input),
+                changes: clone(page.changes),
+                generation: page.generation,
+                at: page.at,
+                postings: page.postings,
+                taken: 0,
+                failed: None,
+            )
+            let outcome = (code.callable(work.fold.apply))(mut tx, work.fold.env, mut folding)
+            if let Some(take problem) = replace(mut folding.failed, None) {
+                return Error(ProjectionFailed(Store(take problem)))
+            }
+            outcome ?=> |problem| ProjectionFailed(Apply(take problem))
+            let taken = folding.taken
+            let n = list.len(page.changes)
+            // TEND-4: a page always folds its first change, so a fold that
+            // took none of a non-empty page would never progress.
+            if taken == 0 && n > 0 {
+                return Error(ProjectionFailed(Store(failure_from_rep(pages.malformed(0)))))
+            }
+            if taken < n {
+                let mut stopped: Projection = clone(page.paged)
+                stopped
+                    .pass = Some(Pass(
+                    generation: page.generation,
+                    delta: page.delta,
+                    target: page.at,
+                    rows: int.saturating_add(page.folded, taken),
+                    resume: Some(clone(page.changes[taken].tree_key)),
+                ))
+                replacement = take stopped
             }
         },
         MergePage(limits) => {
