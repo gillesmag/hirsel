@@ -233,6 +233,7 @@ fn class_name(class: Class) -> &'static str {
         Class::LifecycleUnknown => "LifecycleUnknown",
         Class::LifecycleMatch => "LifecycleMatch",
         Class::LifecycleDenied => "LifecycleDenied",
+        Class::ArchiveCutover => "ArchiveCutover",
         Class::Conflict => "conflict",
         Class::Busy => "busy",
         Class::Full => "full",

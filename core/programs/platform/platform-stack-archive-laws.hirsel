@@ -1,0 +1,548 @@
+// Stack roots that keep PITR history take Register's archive flow when they are created,
+// and a later release keeps the archive each root already has (fleet.md "Managed archive
+// enrollment", "A release keeps its archive across the cutover"). The law plays Fleet and
+// each root's Place: it assigns the root, signs each archive selection, opens the Store
+// with its activation receipt, signs the policy decision and returns the Place's receipt.
+// The founder's lifecycle inspection credential is the test's Cred, served by a loopback
+// IMDS endpoint at STACK_ARCHIVE_IMDS. The Cred grant is static in hirsel.hcfg and its
+// parser refuses port 0, so the address is fixed for this law; a second run of this law
+// at the same time fails to listen instead of sharing it.
+
+const STACK_ARCHIVE_IMDS_PORT: u16 = 47371
+
+// Every lifecycle inspection fetches the credential once: two at StackSave, then one per
+// root's Register, creation, signed creation selection and signed release selection.
+const STACK_ARCHIVE_INSPECTIONS: u64 = 10
+
+fn stack_archive_imds_address() -> Addr {
+    Addr(ip: V4(127, 93, 71, 1), port: STACK_ARCHIVE_IMDS_PORT)
+}
+
+// One IMDSv2 exchange per inspection: the session token, the role name, then the role's
+// credentials, which are the inspection fixture's example key and token. A run that
+// inspects fewer or more times fails with the count it saw.
+fn stack_archive_imds(take env: (Listener, Clock)) waits {
+    let (take incoming, wall) = take env
+    let mut listener = take incoming
+    let bodies = [
+        "imds-session",
+        "law-role",
+        "{\"Code\":\"Success\",\"Type\":\"AWS-HMAC\",\"AccessKeyId\":\"AKIAIOSFODNN7EXAMPLE\",\"SecretAccessKey\":\"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\",\"Token\":\"inspection-token\",\"Expiration\":\"2090-01-01T00:00:00Z\"}",
+    ]
+    for served in 0u64 .. STACK_ARCHIVE_INSPECTIONS {
+        for body in bodies {
+            let until = At(wall, std.clock.deadline_after_ms(host.mono_ns(wall), 120000u64))
+            let Ok((take socket, _)) = host.accept(mut listener, until) else {
+                fail("the IMDS endpoint served \(served) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections")
+            }
+            let (take input, take tx) = net.split(take socket)
+            let mut reading = take input
+            let mut wire: Bytes = list.with_capacity(4096u64)
+            let mut head = std.http1.head()
+            loop {
+                match std.http1.request(wire, mut head) {
+                    Complete => break,
+                    Partial => (),
+                    _ => fail("invalid IMDS request"),
+                }
+                let room = 4096u64 - list.len(wire)
+                assert(room > 0u64)
+                let read_count = result.unwrap(host.recv_bounded(mut reading, mut wire, room, until))
+                assert(read_count > 0u64)
+            }
+            let mut output = take tx
+            let raw = string.as_bytes("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)")
+            let mut sent = 0u64
+            while sent < list.len(raw) {
+                let wrote = result.unwrap(host.send_pair(mut output, list.slice(raw, sent,
+                    list.len(raw)), b"", until))
+                assert(wrote > 0u64)
+                sent += wrote
+            }
+        }
+    }
+    let quiet = At(wall, std.clock.deadline_after_ms(host.mono_ns(wall), 1000u64))
+    if let Ok(_) = host.accept(mut listener, quiet) {
+        fail("the IMDS endpoint saw more than \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections")
+    }
+}
+
+// Every lifecycle inspection finds no lifecycle rule under the root's archive prefix.
+fn stack_archive_provider(take env: (Listener, Clock)) waits {
+    let (take incoming, clock) = take env
+    let mut listener = take incoming
+    for inspected in 0u64 .. STACK_ARCHIVE_INSPECTIONS {
+        let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1000u64))
+        let Ok((take socket, _)) = host.accept(mut listener, until) else {
+            fail("the provider answered \(inspected) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections")
+        }
+        let (take input, take tx) = net.split(take socket)
+        let mut output = take tx
+        inspection_authorized(take input, until)
+        let body = "<Error><Code>NoSuchLifecycleConfiguration</Code></Error>"
+        let raw = string.as_bytes("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)")
+        let mut sent = 0u64
+        while sent < list.len(raw) {
+            let wrote = result.unwrap(host.send_pair(mut output, list.slice(raw, sent,
+                list.len(raw)), b"", until))
+            assert(wrote > 0u64)
+            sent += wrote
+        }
+    }
+}
+
+fn stack_archive_refusal(r: Rig, conn: u64, what: String) {
+    for frame in got_on(r, conn) {
+        if let ErrorAnswer(class, detail) = frame {
+            let mut encoded = string.new()
+            std.hex.encode(mut encoded, class_bytes(class))
+            fail("\(what) refused with \(encoded) \(detail)")
+        }
+    }
+}
+
+fn stack_archive_desired(name: String, days: Option[u32]) -> Bytes {
+    let keep = match days {
+        Some(n) => "{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[\(n)]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}",
+        None => "{\"case\":\"None\",\"fields\":[]}",
+    }
+    string.into_bytes("[\"hirsel.deploy.desired.v1\",{\"\(name)\":{\"package\":{\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":\(keep)}]}}}}]")
+}
+
+// A later Stack over both existing roots: each root a Begin of image three whose
+// registration keeps `days` of PITR history. Gives the StackSave and each root's Begin.
+fn stack_archive_release(
+    r: Rig,
+    stack: String,
+    first: u64,
+    days: Option[u32],
+) -> (operator.Ask, List[operator.Ask]) waits {
+    let mut roots: List[operator.StackRoot] = list.new()
+    let mut begins: List[operator.Ask] = list.new()
+    let mut i = 0u64
+    for name in ["control", "integrations"] {
+        let mut spec = registration(name, "archive-\(name)")
+        spec.pitr_days = days
+        spec.desired = stack_archive_desired(name, days)
+        let ask: operator.Ask = BeginAsk(request_id(first + i),
+            must(subject_of(r.h, name), "existing root"), AttestedBegin(image_three()), list.new(),
+            list.new(), take spec, false)
+        let frame = operator.ask_bytes(ask)
+        list.push(mut roots, operator.StackRoot(begin: clone(frame), intent_digest: digest_of(frame),
+            dependencies: list.new(), job: false))
+        list.push(mut begins, take ask)
+        i += 1u64
+    }
+    (StackSaveAsk(operator.StackPlan(name: clone(stack), previous: None, parallel: 2u64,
+        roots: take roots)), take begins)
+}
+
+// The Store root k's Place opens.
+fn stack_archive_store(k: u64) -> (u64, u64) {
+    (1u64, 2u64 + k)
+}
+
+fn release_three() -> Bytes {
+    bytes_of(32u64, 13u8)
+}
+
+// The Place's open of image `assembly` at `version` on Store `id`, presenting the archive
+// activation receipt for `binding`. A candidate's read names the prepared plan.
+fn stack_archive_opened(
+    assembly: Bytes,
+    id: (u64, u64),
+    version: u64,
+    binding: store.ArchiveBinding,
+    plan: Bytes,
+) -> runner.HostReply {
+    let description = describe_of(assembly)
+    let read = runner.PlaceRead(
+        store_hi: id.0,
+        store_lo: id.1,
+        binding: result.unwrap(runner.identity_digest(description)),
+        n_place: Some(description.n_place),
+        prepared: clone(plan),
+        witness_present: list.len(plan) != 0u64,
+        claim: None,
+    )
+    let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, read))
+    let release = if list.len(plan) != 0u64 {
+        release_three()
+    } else {
+        release_at(version)
+    }
+    PlaceOpened(runner.PlaceReady(
+        version: version,
+        store_hi: id.0,
+        store_lo: id.1,
+        release: take release,
+        ready_ns: 0u64,
+        ingress_sockets: 0u64,
+        read: take raw,
+        describe: list.new(),
+        archive: Some(store.ArchiveActivationReceipt(
+            binding: clone(binding),
+            store_id: store.StoreId(hi: id.0, lo: id.1),
+            base_ordinal: 1u64,
+            base_digest: 7u64,
+        )),
+    ))
+}
+
+// Fleet answers the creation's placement: root `name` is assigned to this node on its
+// archive's Place.
+fn stack_archive_assign(mut r: Rig, rnd: Random, name: String) waits {
+    let g = option.unwrap(must(group_row(r.h, name), "group"))
+    let Some(intent) = must(archive_intent(r.h, g.incarnation), "archive intent") else {
+        fail("\(name) has no archive intent")
+    }
+    let order = Assignment(
+        group: string.from(name),
+        place: intent.opening.binding.id,
+        node: 1u64,
+        incarnation: r.h.node.incarnation,
+        generation: 1u64,
+    )
+    let signature = fleet_signed_by_key(rnd, assignment_message(order))
+    let reqs = match assign(mut r.h, order, signature) {
+        Ok(take reqs) => take reqs,
+        Error(e) => fail("Fleet assignment of \(name) refused: \(refused_text(e))"),
+    }
+    pump(mut r, take reqs)
+}
+
+// Fleet signs the archive selection the Catalog holds for `name`'s incarnation, which
+// releases the withheld launch. Gives the plan Fleet signed.
+fn stack_archive_select(mut r: Rig, rnd: Random, name: String, conn: u64) -> ArchiveLaunchPlan waits {
+    let g = option.unwrap(must(group_row(r.h, name), "group"))
+    let Some(plan) = must(archive_plan(r.h, g.incarnation), "archive plan") else {
+        fail("\(name) has no archive launch plan")
+    }
+    if option.is_some(plan.signature) {
+        fail("\(name)'s archive launch plan was signed before Fleet signed it")
+    }
+    let signature = fleet_signed_by_key(rnd,
+        operator.archive_selection_message(archive_selection(plan), b""))
+    send(mut r, conn, ArchiveSelectionSignedAsk(clone(plan.request), take signature))
+    stack_archive_refusal(r, conn, "\(name)'s signed archive selection")
+    plan
+}
+
+fn stack_archive_decision(r: Rig, request: Bytes) -> PendingArchiveCut waits {
+    let reader = must(st(store.reader(r.h.db)), "reader")
+    let Some(pending) = must(st(store.get(reader, store.snapshot(r.h.db), r.h.t.archive_decisions,
+        request)), "archive decision") else {
+        fail("the first open committed no archive decision")
+    }
+    pending
+}
+
+// Fleet signs the decision the Catalog committed at the first open, and the Place installs
+// it and answers with its receipt.
+fn stack_archive_install(
+    mut r: Rig,
+    rnd: Random,
+    request: Bytes,
+    place: launcher.Child,
+    conn: u64,
+) waits {
+    let pending = stack_archive_decision(r, request)
+    let signature = fleet_signed_by_key(rnd,
+        store.archive_policy_decision_message(pending.cut.decision))
+    let proof = store.ArchivePolicyDecisionProof(decision: clone(pending.cut.decision),
+        signature: take signature)
+    send(mut r, conn, ArchivePolicyProofAsk(clone(pending.cut.serving), clone(proof)))
+    stack_archive_refusal(r, conn, "the archive policy proof")
+    old_says(mut r, place, PlaceArchivePolicy(Ok(store.ArchivePolicyReceipt(
+        decision: clone(pending.cut.decision),
+        head_revision: 1u64,
+        head_etag: b"etag-1",
+    ))))
+}
+
+// The launcher admits and assembles image `assembly` for the deploy on `conn`.
+fn stack_archive_assemble(mut r: Rig, name: String, conn: u64, assembly: Bytes) waits {
+    let Some(p) = phase_on(r, conn) else {
+        fail("\(name)'s deploy has no phase")
+    }
+    let Some(a) = attempt_of(p) else {
+        fail("\(name)'s deploy has no attempt")
+    }
+    r.a = a
+    let mut events: List[launcher.Event] = list.new()
+    list.push(mut events, Admitted(a, clone(assembly), summary_of(1u64, 1u64, launcher.no_grants()),
+        ""))
+    list.push(mut events, Assembled(a, clone(assembly), clone(assembly), 5u64, 6u64))
+    feed(mut r, take events)
+}
+
+fn serving_gen(c: launcher.Child) -> u64 {
+    let Serving(gen) = c.role else {
+        fail("not a serving child")
+    }
+    gen
+}
+
+// Root `name`'s release deploy, from its Begin on `conn` to OLD's import: admitted and
+// assembled as image three, OLD described, snapshotted and previewed, exported at head 1
+// and imported. Gives what OLD's import answer asked for.
+fn stack_archive_prepare(
+    mut r: Rig,
+    name: String,
+    ask: operator.Ask,
+    conn: u64,
+) -> List[launcher.Request] waits {
+    send(mut r, conn, ask)
+    stack_archive_refusal(r, conn, "\(name)'s release Begin")
+    let old = last(r, name)
+    stack_archive_assemble(mut r, name, conn, image_three())
+    let a = r.a
+    helper_answers(mut r, helper_child(old, DescribeMode(a)),
+        result.unwrap(runner.encode_describe(describe_of(image_two()))))
+    old_says(mut r, old, PlaceSnapshot(list.new()))
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image_three(), release_three()))
+    old_says(mut r, old, PlaceExported(1u64, "export-1"))
+    helper_answers(mut r, helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()))
+    apply(mut r, Got(Placed(clone(old), PlaceImported(image_three(), runner.ImportedMigration(
+        digest: digest_of(list.new()),
+        changes: list.new(),
+        plan_digest: image_three(),
+    )))))
+}
+
+// The archive intent of each root, in root order.
+fn stack_archive_intents(r: Rig) -> List[ArchiveIntent] waits {
+    let mut intents: List[ArchiveIntent] = list.new()
+    for name in ["control", "integrations"] {
+        let g = option.unwrap(must(group_row(r.h, name), "group"))
+        let Some(intent) = must(archive_intent(r.h, g.incarnation), "archive intent") else {
+            fail("\(name) has no archive intent")
+        }
+        list.push(mut intents, take intent)
+    }
+    intents
+}
+
+// 9365 and 9371: a two-root Stack whose roots keep 30 days of PITR history is admitted with
+// one archive registration and intent per root, and each creation settles its archive. A
+// later Stack over the same roots keeps their policy: it is admitted against those intents,
+// and each root's cutover completes with the candidate serving under its signed selection
+// and the incarnation's installed decision. A later Stack that changes or drops pitr_days
+// refuses ArchiveCutover and records nothing.
+@test
+fn stack_pitr_roots_keep_their_archive_across_releases(
+    rnd: Random,
+    tasks: Tasks,
+    loopback: Net,
+    wall: Clock,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let Ok((take imds_listener, _)) = host.listen(loopback, stack_archive_imds_address(), 4) else {
+        fail("the law's IMDS address is taken, by another run of this law")
+    }
+    let imds = task.spawn(tasks, bytes 1048576u64, (take imds_listener, wall), stack_archive_imds)
+    let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
+    let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
+    let (network, take port) = provide.net(bytes 65536u64)
+    let sim = task.spawn(tasks, bytes 4194304u64,
+        InspectionNetwork(port: take port, network, clock, tasks), serve_inspection_network)
+    let (take listener, _) = result.unwrap(host.listen(network, net.localhost(443), 4))
+    let peer = task.spawn(tasks, bytes 1048576u64, (take listener, clock), stack_archive_provider)
+    let mut cfg = settings(Some(4u64), Some(1000u64))
+    cfg.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("sealed:law-seat")))
+    let db = result.unwrap(store.memory(clock, rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings())))
+    let mut fx = rig_on(take db, rnd, launcher.fake(), cfg,
+        Now(wall_ms: 1369353600000u64, mono_ns: host.mono_ns(clock)))
+    let coordinates = operator.BucketCoordinates(endpoint: "https://s3.us-east-1.amazonaws.com",
+        aws_region: "us-east-1", name: "enrolled-bucket", prefix: "fleet/")
+    let inspection_scope = operator.ArchiveInspectionScope(attachment: b"0123456789abcdef",
+        coordinates: clone(coordinates), expected_owner: INSPECTION_TEST_OWNER)
+    let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
+    let rights = operator.ArchiveCatalogRights(scope: clone(inspection_scope),
+        roles: Some(operator.ArchiveRoles(read: clone(grant), write: clone(grant),
+            expire: clone(grant))))
+    attach_archive_inspector(mut fx.h, clock, network, credential, take rights)
+    let enrollment = operator.Seed(controller: b"\x01", fleet_key: fleet_key(),
+        bucket: Some(clone(coordinates)))
+    must(enroll(mut fx.h, 1u64, take enrollment), "enroll founder")
+    let table = store.copy_env(fx.h.t.bucket_attachment)
+    let committed = store.run(mut fx.h.db, None, (take table,
+        store.copy_env(inspection_scope.attachment)), fn(mut tx, e) -> Result[(), Refused] {
+        st(store.put(mut tx, e.0, 0u64, e.1))
+    })
+    must(decided(mut fx.h, take committed), "fixture Catalog attachment")
+    must(synced(mut fx.h), "sync fixture attachment")
+    let own = store.identity(fx.h.db)
+    let authority = operator.ArchiveAuthority(control: operator.CatalogStore(hi: 55, lo: 66),
+        catalog: operator.CatalogStore(hi: own.hi, lo: own.lo), epoch: 1u64,
+        scope: clone(inspection_scope))
+    send(mut fx, 400, ArchiveAuthorityAsk(clone(authority),
+        fleet_signed_by_key(rnd, operator.archive_authority_message(authority))))
+    let (take to, _inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
+    attach_placement(mut fx.h, take to)
+
+    let mut roots: List[operator.StackRoot] = list.new()
+    let mut asks: List[operator.Ask] = list.new()
+    let mut ids: List[Bytes] = list.new()
+    let mut i = 0u64
+    for name in ["control", "integrations"] {
+        i += 1u64
+        let mut spec = registration(name, "archive-\(name)")
+        spec.pitr_days = Some(30u32)
+        spec.desired = stack_archive_desired(name, Some(30u32))
+        let id = request_id(600u64 + i)
+        let ask: operator.Ask = RegisterAsk(clone(id), take spec, AttestedInput(image_two()), list.new(),
+            list.new(), must(subject_of(fx.h, name), "absence"), false)
+        let frame = operator.ask_bytes(ask)
+        list.push(mut roots, operator.StackRoot(begin: clone(frame), intent_digest: digest_of(frame),
+            dependencies: list.new(), job: false))
+        list.push(mut asks, take ask)
+        list.push(mut ids, take id)
+    }
+    send(mut fx, 410, StackSaveAsk(operator.StackPlan(name: "pitr", previous: None, parallel: 2u64,
+        roots: take roots)))
+    stack_archive_refusal(fx, 410, "StackSave")
+    let StackSavedAnswer(_) = got_on(fx, 410)[0u64] else {
+        fail("StackSave did not save the PITR Stack")
+    }
+    // Both roots hold their creation with a reviewed archive proposal before either is
+    // approved, so the second creation runs after the first took an incarnation.
+    for k in 0u64 .. 2u64 {
+        send(mut fx, 420u64 + k, clone(asks[k]))
+        stack_archive_refusal(fx, 420u64 + k, "Stack root Register")
+        let Some(AwaitDecision(_)) = phase_on(fx, 420u64 + k) else {
+            fail("Stack root \(k) did not hold its creation for review")
+        }
+        let reader = must(st(store.reader(fx.h.db)), "reader")
+        let proposal = must(st(store.get(reader, store.snapshot(fx.h.db), fx.h.t.archive_proposals,
+            ids[k])), "proposal")
+        assert(option.is_some(proposal))
+    }
+    for k in 0u64 .. 2u64 {
+        let row = option.unwrap(must(request_row(fx.h, ids[k]), "creation proposal"))
+        let Held(facts) = view row.status else {
+            fail("Stack root \(k) is not held")
+        }
+        let hash = digest_of(plan_bytes(deploy_plan(fx.h, ids[k], row, facts)))
+        send(mut fx, 430u64 + k, DecideAsk(clone(ids[k]), take hash, Approve(runner.fate.none())))
+        stack_archive_refusal(fx, 430u64 + k, "Stack root approval")
+    }
+    // Each creation settles: Fleet assigns the root and signs its selection, the Place opens
+    // with its activation receipt, and the policy decision is signed and installed.
+    let names = ["control", "integrations"]
+    for k in 0u64 .. 2u64 {
+        let name = names[k]
+        stack_archive_assemble(mut fx, name, 430u64 + k, image_two())
+        stack_archive_assign(mut fx, rnd, name)
+        let plan = stack_archive_select(mut fx, rnd, name, 460u64 + k)
+        let place = last(fx, name)
+        old_says(mut fx, place, stack_archive_opened(image_two(), stack_archive_store(k), 1u64,
+            plan.opening.binding, list.new()))
+        stack_archive_install(mut fx, rnd, plan.request, place, 470u64 + k)
+        if registering(fx.h, name) {
+            fail("\(name)'s creation did not complete after its archive receipt")
+        }
+    }
+    let created = stack_archive_intents(fx)
+    let mut seen: List[u64] = list.new()
+    let mut installed: List[Bytes] = list.new()
+    for k in 0u64 .. 2u64 {
+        let intent = view created[k]
+        let g = option.unwrap(must(group_row(fx.h, names[k]), "group"))
+        assert(intent.opening.binding.group_incarnation == g.incarnation)
+        assert(intent.opening.policy.pitr_days == Some(30u32))
+        for other in seen {
+            assert(other != intent.opening.binding.id)
+        }
+        list.push(mut seen, intent.opening.binding.id)
+        let reader = must(st(store.reader(fx.h.db)), "reader")
+        let proposal = must(st(store.get(reader, store.snapshot(fx.h.db), fx.h.t.archive_proposals,
+            ids[k])), "proposal")
+        assert(option.is_none(proposal))
+        let decision = stack_archive_decision(fx, intent.request)
+        if option.is_none(decision.receipt) {
+            fail("\(names[k])'s archive decision has no receipt")
+        }
+        list.push(mut installed, plan_bytes(decision))
+    }
+
+    // A release that keeps each root's policy is admitted against the recorded intents.
+    let (release, begins) = stack_archive_release(fx, "pitr-release", 700u64, Some(30u32))
+    send(mut fx, 440, release)
+    stack_archive_refusal(fx, 440, "a release keeping each root's pitr_days")
+    let StackSavedAnswer(_) = got_on(fx, 440)[0u64] else {
+        fail("StackSave did not save the release")
+    }
+    // Each root's candidate takes its archive selection inside the cutover: OLD is told to
+    // cut over only once Fleet signed the candidate's selection, and the candidate opens
+    // under the incarnation's installed decision.
+    for k in 0u64 .. 2u64 {
+        let name = names[k]
+        let go = stack_archive_prepare(mut fx, name, begins[k], 480u64 + k)
+        let old = last(fx, name)
+        let cutovers = asked_of(fx, 2u64)
+        pump(mut fx, take go)
+        if asked_of(fx, 2u64) != cutovers || !launcher.same_child(last(fx, name), old) {
+            fail("\(name)'s cutover or candidate started before Fleet signed its selection")
+        }
+        let plan = stack_archive_select(mut fx, rnd, name, 490u64 + k)
+        let candidate = last(fx, name)
+        if launcher.same_child(candidate, old) || asked_of(fx, 2u64) != cutovers + 1u64 {
+            fail("\(name)'s signed selection did not start the candidate and the cutover")
+        }
+        if plan.serving.serving_generation != serving_gen(candidate) {
+            fail("\(name)'s archive selection named another generation than the candidate")
+        }
+        old_says(mut fx, candidate, stack_archive_opened(image_three(), stack_archive_store(k), 2u64,
+            plan.opening.binding, image_three()))
+        answer(mut fx, old, CutInstalled(2u64, true))
+        if run_gen(fx.h, name) != Some(serving_gen(candidate))
+            || option.is_some(cut_of(fx.h, name)) {
+            fail("\(name)'s cutover did not commit to the candidate")
+        }
+        let g = option.unwrap(must(group_row(fx.h, name), "group"))
+        let Some(held) = must(archive_plan(fx.h, g.incarnation), "archive plan") else {
+            fail("\(name) lost its archive launch plan")
+        }
+        if held.serving.serving_generation != serving_gen(candidate)
+            || option.is_none(held.signature) {
+            fail("\(name)'s serving candidate has no signed archive selection")
+        }
+        if g.store_id != Some(stack_archive_store(k)) {
+            fail("\(name)'s release moved the group to another Store")
+        }
+        // The candidate rides the installed decision: no new decision, and the receipt holds.
+        if plan_bytes(stack_archive_decision(fx, created[k].request)) != installed[k] {
+            fail("\(name)'s release changed its installed archive decision")
+        }
+    }
+    // Byte-equal intents: the same binding, incarnation, policy and creation request.
+    if plan_bytes(stack_archive_intents(fx)) != plan_bytes(created) {
+        fail("the release changed a root's archive intent")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take imds))
+    // A release that changes or drops pitr_days needs a policy cutover and records nothing.
+    let mut first = 710u64
+    let mut conn = 450u64
+    let changes: List[Option[u32]] = [Some(7u32), None]
+    for days in changes {
+        let before = store.version(store.snapshot(fx.h.db))
+        let (cutover, _) = stack_archive_release(fx, "pitr-cutover-\(conn)", first, days)
+        send(mut fx, conn, cutover)
+        if !errored(fx, conn, ArchiveCutoverClass)
+            || store.version(store.snapshot(fx.h.db)) != before {
+            fail("a release changing pitr_days was not refused ArchiveCutover before recording")
+        }
+        first += 10u64
+        conn += 1u64
+    }
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}

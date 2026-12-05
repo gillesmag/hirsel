@@ -1987,7 +1987,7 @@ fn released(r: Rig, a: launcher.Attempt) -> bool {
 
 fn fixture_policy(r: Rig, name: String) -> operator.Registration waits {
     let g = option.unwrap(must(group_row(r.h, name), "read group policy"))
-    let mut spec = installed_policy(name, g)
+    let mut spec = must(installed_policy(r.h, name, g), "installed policy")
     spec.desired = b"test desired policy"
     take spec
 }

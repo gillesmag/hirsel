@@ -973,7 +973,8 @@ pub type Report: codec + send {
 // The error and failure classes. Tags 0 Protocol, 1 Denied, 2 UnknownRequest,
 // 3 UnknownGroup, 4 Conflict, 5 Busy, 6 Full, 7 Invalid, 8 Unassembled, 9 Store,
 // 10 Uncompiled, 11 NotInstalledAfterRecovery, 12 Exhausted, 13 Red (a gated source whose
-// tests were not all green).
+// tests were not all green), then the retention classes, ending with 21 ArchiveCutover (a
+// release changes a group's managed archive policy or attachment).
 pub type Class: codec + send =
     ProtocolClass
     | DeniedClass
@@ -996,6 +997,7 @@ pub type Class: codec + send =
     | LifecycleUnknownClass
     | LifecycleMatchClass
     | LifecycleDeniedClass
+    | ArchiveCutoverClass
 
 // Which facts a decision has computed: the admission facts only (grants, approvals), or
 // every fact after prepare. A class stage holds a deploy whose group document changes, adds

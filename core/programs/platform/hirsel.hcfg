@@ -165,6 +165,7 @@ pkg_v1.Package(
             ("platform_request_laws.hirsel", "platform"),
             ("platform-archive-lifecycle-laws.hirsel", "platform"),
             ("platform-stack-laws.hirsel", "platform"),
+            ("platform-stack-archive-laws.hirsel", "platform"),
             ("platform_backup_laws.hirsel", "platform"),
             ("platform_fleet_laws.hirsel", "platform"),
             ("platform_class_laws.hirsel", "platform"),
@@ -183,6 +184,8 @@ pkg_v1.Package(
                 "edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3",
             )),
             Dir("."),
+            // The founder's lifecycle inspection credential, served by the law's loopback IMDS.
+            Cred(parameter: "credential", source: "imds:127.93.71.1:47371", policy: "kdf"),
         ],
         runs: [
             (

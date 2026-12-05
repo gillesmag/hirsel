@@ -1602,20 +1602,24 @@ fn resume_cuts(
         let Ok(Some(g)) = group_row(h, name) else {
             continue
         }
-        if let Some(_) = cut_of(h, name) {
-            list.push(
-                mut out,
-                cutover_command(
-                    name,
-                    g.incarnation,
-                    d.old,
-                    option.is_some(d.cold_due),
-                    d.attempt,
-                    d.digest,
-                    d.cutover_pause_ms,
-                    option.is_some(d.retry_of) || option.is_some(d.row_history),
-                ),
-            )
+        if let Some(cut) = cut_of(h, name) {
+            // A candidate still waiting for its archive selection gets OLD's cutover when
+            // Fleet signs it.
+            if cut.control || !candidate_selection_pending(h, g, cut.candidate) {
+                list.push(
+                    mut out,
+                    cutover_command(
+                        name,
+                        g.incarnation,
+                        d.old,
+                        option.is_some(d.cold_due),
+                        d.attempt,
+                        d.digest,
+                        d.cutover_pause_ms,
+                        option.is_some(d.retry_of) || option.is_some(d.row_history),
+                    ),
+                )
+            }
         } else if run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old) {
             let Ok(cfg) = host_config(h) else {
                 continue
@@ -1638,35 +1642,32 @@ fn resume_cuts(
                 release: clone(d.release),
             )
             set_cut(mut h, name, Some(cut))
-            if option.is_none(d.cold_due) {
-                list.push(
-                    mut out,
-                    serving_launch(
-                        name,
-                        g,
-                        d.candidate,
-                        d.activation,
-                        d.assembly,
-                        cfg.idle_ms,
-                        Some(d.old),
-                        Some(d.activation),
-                        take seat,
-                    ),
-                )
-            }
-            list.push(
-                mut out,
-                cutover_command(
-                    name,
-                    g.incarnation,
-                    d.old,
-                    option.is_some(d.cold_due),
-                    d.attempt,
-                    d.digest,
-                    d.cutover_pause_ms,
-                    option.is_some(d.retry_of) || option.is_some(d.row_history),
-                ),
+            let cutover = cutover_command(
+                name,
+                g.incarnation,
+                d.old,
+                option.is_some(d.cold_due),
+                d.attempt,
+                d.digest,
+                d.cutover_pause_ms,
+                option.is_some(d.retry_of) || option.is_some(d.row_history),
             )
+            if option.is_some(d.cold_due) {
+                list.push(mut out, take cutover)
+            } else {
+                let launch = serving_launch(
+                    name,
+                    g,
+                    d.candidate,
+                    d.activation,
+                    d.assembly,
+                    cfg.idle_ms,
+                    Some(d.old),
+                    Some(d.activation),
+                    take seat,
+                )
+                start_candidate(mut h, name, g, take launch, take cutover, mut out)
+            }
         } else {
             let made = {
                 let t = view h.t

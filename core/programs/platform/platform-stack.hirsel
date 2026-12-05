@@ -340,7 +340,7 @@ fn stack_new_member(
             if let Some((kind, why)) = edit_policy_refusal(h, g.incarnation, spec) {
                 return Error(StackRegistration(kind, take why))
             }
-            if !same_bindings(subject.name, g, spec) {
+            if !same_bindings(h, subject.name, g, spec) {
                 return Error(StackConflict("the release changes an existing group binding"))
             }
             let rec: Bytes = clone(g.recipe)
@@ -1081,7 +1081,7 @@ fn group_registration(
     name: String,
     g: GroupRow,
 ) -> Result[operator.Registration, StackError] waits {
-    let mut reg = installed_policy(name, g)
+    let mut reg = installed_policy(h, name, g) ?=> |e| StackStore(take e)
     let live = live_classes(h, name) ?=> |e| StackStore(take e)
     let mut classes: List[operator.ClassLine] = list.with_capacity(list.len(live))
     for (param, c) in live {

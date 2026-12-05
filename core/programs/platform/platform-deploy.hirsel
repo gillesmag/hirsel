@@ -8,6 +8,15 @@ fn finish_ended_cut(
 ) waits {
     if cut.control && cut.old_ended && !cut.held {
         undecided(mut h, name, take cut, mut out)
+    } else if !cut.control && cut.old_ended && option.is_none(cut.candidate_end)
+        && candidate_waits_for_selection(h, name, cut.candidate) {
+        // OLD ended before Fleet signed the candidate's archive selection: OLD was never
+        // told to cut over, so the cutover aborts and OLD's end restarts it.
+        let Ok(Some(g)) = group_row(h, name) else {
+            set_cut(mut h, name, Some(take cut))
+            return
+        }
+        abort_cut(mut h, name, g, take cut, "OLD ended before the candidate's archive selection", now, mut out)
     } else if !cut.held && cut.old_ended && cut.opened {
         commit_cut(mut h, name, take cut, now, mut out)
     } else if !cut.held && cut.old_ended && option.is_some(cut.candidate_end) {
@@ -72,24 +81,30 @@ fn commit_cut(
         return
     }
     let installed_child = child_of(name, cut.incarnation, candidate)
+    let mut withheld = false
     if cut.control {
         let Ok(cfg) = host_config(h) else {
             return
         }
-        list.push(
-            mut out,
-            serving_launch(
-                name,
-                installed,
-                candidate,
-                installed.activation,
-                installed.assembly,
-                cfg.idle_ms,
-                Some(cut.old),
-                Some(cut.activation),
-                (None, false),
-            ),
+        let launch = serving_launch(
+            name,
+            installed,
+            candidate,
+            installed.activation,
+            installed.assembly,
+            cfg.idle_ms,
+            Some(cut.old),
+            Some(cut.activation),
+            (None, false),
         )
+        // The control cut's first serving start takes the archive selection like a wake,
+        // and stays Requested until Fleet signs it.
+        match archive_start(mut h, name, candidate, installed, take launch) {
+            Ok(Some(take started)) => list.push(mut out, take started),
+            Ok(None) => { withheld = true }
+            // The group stays Started without a child; its next wake selects again.
+            Error(_) => (),
+        }
     }
     let routable = due_template_held(h, name) && option.is_none(installed.retiring)
     if routable {
@@ -101,7 +116,9 @@ fn commit_cut(
         list.push(mut out, SuspendServing(clone(installed_child)))
     }
     list.push(mut out, cutover_ack(name, cut))
-    let phase = if cut.opened && routable {
+    let phase = if withheld {
+        Requested
+    } else if cut.opened && routable {
         Ready(now.mono_ns)
     } else {
         Started
@@ -155,6 +172,13 @@ fn abort_cut(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
+    if !fail_deploy(mut h, name, why) {
+        return
+    }
+    discard_cut(mut h, name, g, take cut, now, mut out)
+}
+
+fn fail_deploy(mut h: Host, name: String, why: String) -> bool waits {
     let made = {
         let t = view h.t
         store.run(
@@ -169,10 +193,10 @@ fn abort_cut(
             },
         )
     }
-    if let Error(_) = decided(mut h, take made) {
-        return
+    match decided(mut h, take made) {
+        Ok(_) => true,
+        Error(_) => false,
     }
-    discard_cut(mut h, name, g, take cut, now, mut out)
 }
 
 // The failure is durable: OLD drops the attempt, and the candidate is stopped.
@@ -695,7 +719,9 @@ fn reattach(
     mut out: List[launcher.Request],
 ) waits {
     let p = phase_of(h, d, r)
-    if let AwaitStorePhase(_) = p {
+    // A creation waiting for its archive, or a release whose candidate waits for its
+    // archive selection, asks Fleet again.
+    if !operator.terminal(p) {
         retry_archive_open(h, r.group, d)
     }
     if let Some(other) = owner_of(h, d) {

@@ -766,7 +766,7 @@ fn group_already_at(
         || registering(h, name) {
         return None
     }
-    if !same_bindings(name, row, spec) {
+    if !same_bindings(h, name, row, spec) {
         return None
     }
     let Ok(live) = live_classes(h, name) else {

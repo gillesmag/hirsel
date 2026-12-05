@@ -30,21 +30,23 @@ fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] w
             Some((hi, lo)) => Some(operator.CatalogStore(hi: hi, lo: lo)),
             None => None,
         }
-        let mut current_policy = installed_policy(name, g)
-        if let Some(intent) = st(store.get(rd, snap, h.t.archive_intents, g.incarnation))? {
-            current_policy.pitr_days = intent.opening.policy.pitr_days
-        }
-        subject.policy_digest = digest_of(plan_bytes(current_policy))
+        subject.policy_digest = digest_of(plan_bytes(installed_policy(h, name, g)?))
     }
     Ok(take subject)
 }
 
-fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
+// The group's installed policy. Its retention is what the incarnation's archive intent
+// records, or none without one.
+fn installed_policy(h: Host, name: String, g: GroupRow) -> Result[operator.Registration, Refused] waits {
+    let pitr_days = match archive_intent(h, g.incarnation)? {
+        Some(intent) => intent.opening.policy.pitr_days,
+        None => None,
+    }
     let trusted = match g.author {
         Trusted => true,
         Untrusted => false
     }
-    operator.Registration(
+    Ok(operator.Registration(
         name: string.from(name),
         tenant: string.from(g.tenant),
         workdir: string.from(g.workdir),
@@ -59,16 +61,19 @@ fn installed_policy(name: String, g: GroupRow) -> operator.Registration {
         classes: list.new(),
         desired: clone(g.desired),
         assets: None,
-        pitr_days: None,
-    )
+        pitr_days: pitr_days,
+    ))
 }
 
 // Classes have their own approval. A Begin can replace the desired revision only
 // when the existing host bindings will still implement its group policy.
-fn same_bindings(name: String, g: GroupRow, spec: operator.Registration) -> bool {
+fn same_bindings(h: Host, name: String, g: GroupRow, spec: operator.Registration) -> bool waits {
+    let Ok(installed) = installed_policy(h, name, g) else {
+        return false
+    }
     let mut proposed = group_policy(spec)
     proposed.desired = clone(g.desired)
-    plan_bytes(proposed) == plan_bytes(installed_policy(name, g))
+    plan_bytes(proposed) == plan_bytes(installed)
 }
 
 // A registration's group policy: its Place classes are the class table's facts, not the

@@ -162,7 +162,7 @@ fn archive_attachment(h: Host, challenge: Bytes) -> Result[operator.Answer, Refu
 
 fn verify_archive_open(
     h: Host,
-    spec: operator.Registration,
+    pitr_days: Option[u32],
     group: GroupRow,
     take selected: store.ArchiveOpen,
 ) -> Result[store.ArchiveOpen, operator.Class] waits {
@@ -195,7 +195,7 @@ fn verify_archive_open(
             || binding.fleet != enrollment.seed.fleet_key
             || binding.attachment_epoch != active.epoch
             || sink != operator.archive_sink(coordinates, binding.id)
-            || selected.policy.pitr_days != spec.pitr_days
+            || selected.policy.pitr_days != pitr_days
             || selected.read != roles.read
             || selected.write != roles.write
             || roles.expire.recipient != roles.read.recipient

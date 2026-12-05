@@ -35,14 +35,35 @@ fn archive_opened(
     let Some(activation) = view ready.archive else {
         return Error(Missing("archive activation receipt"))
     }
+    // The running generation's open replayed after a later start took the plan: it is
+    // checked against the incarnation's installed decision, not the plan.
+    if plan.serving.serving_generation != gen && run_gen(h, c.group.name) == Some(gen) {
+        let reader = st(store.reader(h.db))?
+        let decision = st(store.get(reader, store.snapshot(h.db), h.t.archive_decisions,
+            plan.request))? ?=> |_| Denied("archive activation differs from the serving selection")
+        if option.is_none(decision.receipt)
+            || g.incarnation != plan.opening.binding.group_incarnation
+            || activation.store_id != decision.cut.decision.store_id
+            || activation.store_id.hi != ready.store_hi
+            || activation.store_id.lo != ready.store_lo
+            || !store.same_archive_lineage(
+                decision.cut.decision.binding,
+                activation.binding,
+                activation.store_id,
+            ) {
+            return Error(Denied("archive activation differs from the installed decision"))
+        }
+        return Ok(true)
+    }
     let active = committed_archive_scope(h)? ?=> |_| Missing("archive inspection scope")
     let reader = st(store.reader(h.db))?
     let a = st(store.get(reader, store.snapshot(h.db), h.t.assignments, c.group.name))?
         ?=> |_| Missing("archive assignment")
     let serving = view plan.serving
+    let candidate = run_gen(h, serving.group) != Some(gen)
     if option.is_none(plan.signature)
         || serving.serving_generation != gen
-        || run_gen(h, serving.group) != Some(gen)
+        || !archive_live(h, serving.group, gen)
         || serving.group != c.group.name
         || serving.node != 1u64
         || serving.catalog_incarnation != h.node.incarnation
@@ -73,11 +94,22 @@ fn archive_opened(
         store.run(
             mut h.db,
             None,
-            (store.copy_env(tables), store.copy_env(cut), store.copy_env(ready)),
+            (store.copy_env(tables), store.copy_env(cut), store.copy_env(ready), candidate),
             fn(mut tx, env) -> Result[bool, Refused] {
                 let d = view env.1.decision.request
-                if let Some(found) = st(store.fetch(tx, env.0.archive_decisions, d))? {
-                    let mut prior = found
+                let found = st(store.fetch(tx, env.0.archive_decisions, d))?
+                // A cutover candidate opens under the incarnation's installed decision and
+                // never commits or proves one of its own.
+                if env.3 {
+                    let Some(prior) = view found else {
+                        return Error(Denied("a cutover candidate needs the installed archive decision"))
+                    }
+                    if option.is_none(prior.receipt) {
+                        return Error(Denied("a cutover candidate needs the installed archive decision"))
+                    }
+                }
+                if let Some(take decision) = take found {
+                    let mut prior = take decision
                     if prior.cut.serving.group != env.1.serving.group
                         || prior.cut.activation.store_id != env.1.activation.store_id
                         || prior.cut.decision.policy != env.1.decision.policy
@@ -121,6 +153,88 @@ fn archive_opened(
         queue_archive_signing(h, plan.request)
     }
     Ok(settled)
+}
+
+// A generation is live for the archive while it runs the group, or while it is the open
+// cutover's candidate. Any other generation's selection or open is stale.
+fn archive_live(h: Host, name: String, gen: u64) -> bool {
+    if run_gen(h, name) == Some(gen) {
+        return true
+    }
+    match cut_of(h, name) {
+        Some(cut) => !cut.control && cut.candidate == gen,
+        None => false,
+    }
+}
+
+// The cutover OLD receives once the candidate's archive selection is signed.
+fn candidate_cutover(h: Host, name: String, g: GroupRow, cut: Cut) -> Option[launcher.Request] waits {
+    let Ok(Some(d)) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys,
+        name) else {
+        return None
+    }
+    if d.old != cut.old || d.candidate != cut.candidate {
+        return None
+    }
+    Some(cutover_command(
+        name,
+        g.incarnation,
+        cut.old,
+        false,
+        cut.attempt,
+        d.digest,
+        d.cutover_pause_ms,
+        option.is_some(d.retry_of) || option.is_some(d.row_history),
+    ))
+}
+
+fn candidate_waits_for_selection(h: Host, name: String, candidate: u64) -> bool waits {
+    match group_row(h, name) {
+        Ok(Some(g)) => candidate_selection_pending(h, g, candidate),
+        _ => false,
+    }
+}
+
+// Whether the cutover candidate still waits for its signed archive selection: OLD is told
+// to cut over only after it.
+fn candidate_selection_pending(h: Host, g: GroupRow, candidate: u64) -> bool waits {
+    match archive_plan(h, g.incarnation) {
+        Ok(Some(plan)) => plan.serving.serving_generation == candidate
+            && option.is_none(plan.signature),
+        _ => false,
+    }
+}
+
+// Start a cutover candidate and tell OLD to cut over. A group with a managed archive
+// withholds both until Fleet signs the candidate's selection. When the selection cannot be
+// written, nothing was started or sent to OLD: the deploy fails and OLD drops the attempt.
+fn start_candidate(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    take launch: launcher.Request,
+    take cutover: launcher.Request,
+    mut out: List[launcher.Request],
+) waits {
+    let Some(cut) = cut_of(h, name) else {
+        return
+    }
+    match archive_start(mut h, name, cut.candidate, g, take launch) {
+        Ok(Some(take started)) => {
+            list.push(mut out, take started)
+            list.push(mut out, take cutover)
+        },
+        Ok(None) => (),
+        Error(_) => {
+            if fail_deploy(mut h, name, "the candidate's archive selection failed") {
+                list.push(mut out, Command(
+                    deploy_owner(name, g.incarnation, cut.old, false),
+                    abort_command(cut.attempt, None),
+                ))
+                set_cut(mut h, name, None)
+            }
+        },
+    }
 }
 
 fn queue_archive_signing(h: Host, request: Bytes) {
@@ -260,17 +374,85 @@ fn register_archive_admission(
     }
 }
 
-// Begin's policy admission for an existing group: a managed archive holds every release
-// until its policy cutover, and retention changes refuse as for Register without an archive.
+// The policy admission of a release for an existing group, shared by Begin and both Stack
+// edit paths. The group's retention is what its archive intent records, or none without one.
+// A release that keeps it, under the attachment the archive was selected on, is admitted
+// against that intent with no new selection. Changing it needs a policy cutover, which the
+// Catalog does not run, so that release refuses ArchiveCutover. A release before the
+// creation's decision has its receipt refuses Busy: its candidate opens under that decision.
 fn edit_policy_refusal(
     h: Host,
     incarnation: u64,
     spec: operator.Registration,
 ) -> Option[(operator.Class, String)] waits {
-    if let Ok(Some(_)) = archive_intent(h, incarnation) {
-        return Some((BusyClass, "a managed archive requires a verified policy cutover"))
+    if let Some(policy) = registration_policy_refusal(h, spec, true) {
+        return Some(take policy)
     }
-    registration_policy_refusal(h, spec, false)
+    let Ok(recorded) = archive_intent(h, incarnation) else {
+        return Some((StoreClass, "the catalog could not be read"))
+    }
+    let held = match recorded {
+        Some(intent) => intent.opening.policy.pitr_days,
+        None => None,
+    }
+    if held != spec.pitr_days {
+        let remedy = match held {
+            Some(days) => "keep pitr_days \(days)",
+            None => "keep the group without pitr_days",
+        }
+        return Some((
+            ArchiveCutoverClass,
+            "changing a group's pitr_days needs a policy cutover, which this host does not run: \(remedy), or retire the group and register it again",
+        ))
+    }
+    let Some(intent) = recorded else {
+        return None
+    }
+    let settled = match store.reader(h.db) {
+        Ok(reader) => match store.get(reader, store.snapshot(h.db), h.t.archive_decisions,
+            intent.request) {
+            Ok(Some(found)) => option.is_some(found.receipt),
+            _ => false,
+        },
+        Error(_) => false,
+    }
+    if !settled {
+        return Some((BusyClass, "the group's archive is still being installed"))
+    }
+    if let Some(class) = archive_spec_refusal(spec) {
+        return Some((class, "a managed archive keeps the release's retention constraints"))
+    }
+    let scope = match committed_archive_scope(h) {
+        Ok(Some(take found)) => take found,
+        Ok(None) => return Some((LifecycleUnknownClass, "the archive inspection rights are not attached")),
+        Error(_) => return Some((
+            ArchiveCutoverClass,
+            "the committed Fleet bucket attachment differs from the group's archive",
+        )),
+    }
+    let Ok(reader) = store.reader(h.db) else {
+        return Some((StoreClass, "the catalog could not be read"))
+    }
+    let Ok(Some(active)) = store.cell_get(reader, store.snapshot(h.db), h.t.archive_authority) else {
+        return Some((LifecycleUnknownClass, "the archive attachment is not selected"))
+    }
+    if active.scope != scope || active.epoch != intent.opening.binding.attachment_epoch {
+        return Some((
+            ArchiveCutoverClass,
+            "the committed Fleet bucket attachment differs from the group's archive",
+        ))
+    }
+    None
+}
+
+// The registration shapes a managed archive cannot serve, for a creation and each release.
+fn archive_spec_refusal(spec: operator.Registration) -> Option[operator.Class] {
+    if option.is_some(spec.record)
+        || list.len(spec.classes) != 0u64
+        || requires_archive_region(spec) {
+        return Some(InvalidRetentionClass)
+    }
+    None
 }
 
 fn archive_intent(h: Host, incarnation: u64) -> Result[Option[ArchiveIntent], Refused] waits {
@@ -287,10 +469,8 @@ fn archive_register_intent(
     let Some(days) = spec.pitr_days else {
         return Ok(None)
     }
-    if option.is_some(spec.record)
-        || list.len(spec.classes) != 0u64
-        || requires_archive_region(spec) {
-        return Error(InvalidRetentionClass)
+    if let Some(class) = archive_spec_refusal(spec) {
+        return Error(class)
     }
     if let RecoveredInput(_) = input {
         return Error(InvalidRetentionClass)
@@ -330,7 +510,7 @@ fn archive_register_intent(
         op_ms: h.policy.admission_ms,
     )
     let target = registered_row(spec, counts.next_incarnation)
-    let verified = verify_archive_open(h, spec, target, take opening)?
+    let verified = verify_archive_open(h, spec.pitr_days, target, take opening)?
     Ok(Some(ArchiveIntent(request: clone(request), opening: take verified)))
 }
 
@@ -368,6 +548,13 @@ fn retry_archive_open(h: Host, group: launcher.Group, request: Bytes) waits {
         return
     }
     if intent.request != request {
+        // A release whose candidate still waits for its signed selection asks Fleet again.
+        if let Ok(Some(plan)) = archive_plan(h, group.incarnation) {
+            if option.is_none(plan.signature)
+                && archive_live(h, group.name, plan.serving.serving_generation) {
+                queue_archive_selection(h, intent.request)
+            }
+        }
         return
     }
     let Ok(Some(plan)) = archive_plan(h, group.incarnation) else {
@@ -482,7 +669,7 @@ fn current_archive_plan(
     let serving = view plan.serving
     if plan.request != request
         || serving.group != row.group.name
-        || run_gen(h, serving.group) != Some(serving.serving_generation)
+        || !archive_live(h, serving.group, serving.serving_generation)
         || serving.catalog_incarnation != h.node.incarnation {
         return Error(Denied("archive selection is stale"))
     }
@@ -536,15 +723,15 @@ fn archive_selection_signed(
         }
         return Ok(ArchiveSelectionDelivered)
     }
-    let Some(RegisterAsk(_, spec, _, _, _, _, _)) = operator.decode_ask(row.begin) else {
-        return Error(Denied("archive selection requires an approved creation request"))
-    }
+    // Every generation start of the incarnation is selected under its intent's retention,
+    // whichever request started it.
+    let intent = archive_intent(h, row.group.incarnation)? ?=> |_| Missing("archive intent")
     let observed = group_row(h, row.group.name)? ?=> |_| Unknown
     let mut g: GroupRow = clone(observed)
     if let Existing(id) = selected.opening.binding.target {
         g.store_id = Some((id.hi, id.lo))
     }
-    let _ = verify_archive_open(h, spec, g, clone(selected.opening))
+    let _ = verify_archive_open(h, intent.opening.policy.pitr_days, g, clone(selected.opening))
         ?=> |_| Denied("the selected archive sink could not be verified")
     let mut plan = selected
     plan.signature = Some(clone(signature))
@@ -558,5 +745,12 @@ fn archive_selection_signed(
     )
     decided(mut h, take made)?
     list.push(mut out, Start(clone(plan.launch)))
+    if let Some(cut) = cut_of(h, row.group.name) {
+        if !cut.control && cut.candidate == plan.serving.serving_generation {
+            if let Some(take cutover) = candidate_cutover(h, row.group.name, observed, cut) {
+                list.push(mut out, take cutover)
+            }
+        }
+    }
     Ok(ArchiveSelectionDelivered)
 }

@@ -134,6 +134,12 @@ fn capture_ask(
         refuse(mut h, conn, DeniedClass, "an open class child requires a packed start")
         return
     }
+    // Every serving generation of a managed archive opens under a Fleet-selected archive;
+    // a capture generation has none.
+    if let Ok(Some(_)) = archive_intent(h, g.incarnation) {
+        refuse(mut h, conn, DeniedClass, "a group with a managed archive cannot be captured")
+        return
+    }
     match serving_seat(h, name, g.incarnation) {
         Ok((None, _)) => (),
         Ok(_) => {

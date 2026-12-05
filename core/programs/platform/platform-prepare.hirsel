@@ -1184,35 +1184,32 @@ fn prep_pending(
     v.cut = Some(cut)
     v.prep = None
     vol_put(mut h, name, take v)
-    if !p.control {
-        list.push(
-            mut out,
-            serving_launch(
-                name,
-                g,
-                c,
-                activation,
-                p.assembly,
-                cfg.idle_ms,
-                Some(p.old),
-                Some(activation),
-                take seat,
-            ),
-        )
-    }
-    list.push(
-        mut out,
-        cutover_command(
-            name,
-            g.incarnation,
-            p.old,
-            p.control,
-            p.attempt,
-            digest,
-            pause_ms,
-            retried,
-        ),
+    let cutover = cutover_command(
+        name,
+        g.incarnation,
+        p.old,
+        p.control,
+        p.attempt,
+        digest,
+        pause_ms,
+        retried,
     )
+    if p.control {
+        list.push(mut out, take cutover)
+        return
+    }
+    let launch = serving_launch(
+        name,
+        g,
+        c,
+        activation,
+        p.assembly,
+        cfg.idle_ms,
+        Some(p.old),
+        Some(activation),
+        take seat,
+    )
+    start_candidate(mut h, name, g, take launch, take cutover, mut out)
 }
 
 // A deploy checks OLD's describe and snapshot, then NEW's preview before export.
