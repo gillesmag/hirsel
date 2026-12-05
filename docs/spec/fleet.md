@@ -1745,6 +1745,89 @@ Store and reports the deployment installed. A retry of an unsettled request uses
 the original decision and commit time. Replay of a completed request returns the
 recorded receipt without contacting the archive.
 
+### Every generation start takes the archive selection
+
+A managed archive belongs to the group incarnation. Its archive intent records
+the creation request, the binding and the retention policy, and its first
+policy decision is the one installed through Fleet above. Every serving
+generation that opens the Store takes the same path to its archive: the
+creation's first start, a wake, a restart, a release's cutover candidate
+(also when a Catalog restart resumes the cutover) and a control cut's first
+serving start. A group with a managed archive has no capture generation, and
+capture is refused.
+
+1. The Catalog writes the incarnation's archive launch plan: the intent's
+   binding aimed at the Store the incarnation already has, the serving cut
+   (assignment, attachment and the starting generation) and the withheld
+   launch. The plan is keyed by incarnation and names one generation. A later
+   start replaces it. Every start's selection is named by the incarnation's
+   creation request, whichever request started the generation. The creation's
+   request row is kept for the incarnation's life.
+2. Fleet reads the selection with a fresh challenge, checks it against the
+   committed attachment and the Place's assignment, and signs it.
+3. The Catalog checks the signature and inspects lifecycle again under the
+   retention the intent records. It never decodes the request's original ask.
+   It then records the signature and releases the launch. A redelivered
+   signature releases nothing new.
+4. The first open of the generation the plan names must present an activation
+   receipt for the plan's binding and the Store the incarnation already holds.
+   Without a receipted decision the Catalog commits the cut, and Fleet signs and
+   Runner installs the decision as above. With one, the open is checked against
+   that decision's Store, policy and lineage, and no decision is minted. A second
+   decision at the same policy revision would be a policy change, and the
+   archive refuses it.
+
+A generation may take a selection, a signature or a first open while it is the
+group's running generation or the open cutover's candidate. Only the running
+generation commits, proves or installs a decision. When the plan already names
+a later start, an open replayed by the running generation, for example after a
+Catalog restart, is checked against the incarnation's receipted decision
+instead of the plan. Any other generation's selection, signature or open is
+refused as stale, and a stale open kills that child.
+
+### A release keeps its archive across the cutover
+
+A later release of the Place, by Begin or as a Stack root, is admitted when it
+keeps the incarnation's `pitr_days` under the committed attachment the archive
+was selected on. The release takes no new registration, intent or decision. Its
+group policy carries the intent's `pitr_days`, so a release that keeps them
+keeps the group's bindings. A release of the same image and desired revision
+already active changes nothing and starts no candidate. A release of a new image
+starts a candidate.
+
+The candidate is a generation start, so it takes the selection above, inside
+the cutover (RUNNER-SPEC §14.3):
+
+- The cutover's records (deploy row, candidate generation) are written first.
+  The Catalog sends OLD the cutover only after Fleet's signature on the
+  candidate's selection releases the candidate's launch. Until then OLD serves
+  unpaused.
+- If the selection is refused or lost, OLD keeps serving and the request stays
+  pending. A retry of the same Begin, in any non-terminal phase, asks Fleet
+  again. If OLD ends before the signature, the cutover aborts and OLD's end
+  restarts it through the ordinary path, which takes its own selection. If the
+  selection cannot be written, the deploy fails and OLD drops the attempt.
+- The cutover commits only after the candidate's signed selection, and the
+  incarnation's decision is receipted before the release is admitted. The
+  candidate's activation receipt is checked at its first open, before or after
+  commit. A failed check kills the candidate, and the restart takes the
+  selection again.
+- OLD cannot restart while the cutover is open. Its end is held by the cutover
+  and applied after commit or abort. A restart after an abort starts a later
+  generation and replaces the candidate's plan.
+- If the candidate crashes, is killed or the cutover aborts, the Catalog's
+  archive records (intent, decision, receipt and the group row) are unchanged.
+  OLD's archive lane follows the Store's writer epoch like every other writer
+  handoff, and a lost Store is handled by RUNNER-SPEC §14.6.
+
+A control cut, for a cold group, has no serving generation during the cut.
+After `commit_cut` its first serving start is the candidate generation. That
+start stays Requested and takes the selection like a wake.
+
+A release is refused `Busy` while the creation's decision has no receipt. A
+release that adds, changes or drops `pitr_days`, or follows a change of
+attachment, is refused `ArchiveCutover`. A policy cutover is not implemented.
+
 ## Fleet time used for managed archive expiry
 
 A maintenance owner can issue `ReadFleetTime` on the controller socket. The
