@@ -48,6 +48,12 @@ fn join_seed() -> operator.Seed {
     join_seed_under(fleet_key(), "f/")
 }
 
+// The Fleet's seed with no Place bucket: its places keep their Stores in the host's
+// Directory, so an unordered group still wakes and holds a slot.
+fn directory_join_seed() -> operator.Seed {
+    operator.Seed(controller: b"\x01", fleet_key: fleet_key(), bucket: None)
+}
+
 // The same Fleet's key with the bucket at another prefix.
 fn moved_join_seed() -> operator.Seed {
     join_seed_under(fleet_key(), "g/")
@@ -210,7 +216,7 @@ fn assignment_wake(c: Clock, rnd: Random) -> Result[(), ()] waits {
         unpinned && launches(r, "a") == before,
         "assignment: a host with no pinned fleet key accepted an assignment",
     )
-    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
     let forged = match assign(
         mut r.h,
         Assignment(group: "a", place: 1u64, node: 7u64, incarnation: 1u64, generation: 2u64),
@@ -487,7 +493,7 @@ fn reservation_slot(g: u64, c: u64) -> Reservation {
 @test
 fn reservation_generations(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = rig(c, rnd, 3u64)
-    must(enroll(mut r.h, 7u64, join_seed()), "enroll")
+    must(enroll(mut r.h, 7u64, directory_join_seed()), "enroll")
     let wide = Reservation(
         group: "n",
         node: 7u64,
