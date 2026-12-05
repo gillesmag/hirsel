@@ -39,8 +39,12 @@ fn group_shown(r: Result[Bytes, Error]) -> String {
 
 // `expected`: None when the result must refuse as malformed, else the exact
 // bytes it must write.
-fn group_expect(mut failures: String, take case: String, take got: Result[Bytes, Error],
-    expected: Option[Bytes]) {
+fn group_expect(
+    mut failures: String,
+    take case: String,
+    take got: Result[Bytes, Error],
+    expected: Option[Bytes],
+) {
     let ok = match (view got, view expected) {
         (Ok(raw), Some(want)) => raw == want,
         (Error(e), None) => group_malformed(e),
@@ -51,14 +55,26 @@ fn group_expect(mut failures: String, take case: String, take got: Result[Bytes,
     }
 }
 
-fn group_merge(mut failures: String, take case: String, encoding: indexes.GroupFormat, kept: Bytes,
-    again: Bytes, expected: Option[Bytes]) {
+fn group_merge(
+    mut failures: String,
+    take case: String,
+    encoding: indexes.GroupFormat,
+    kept: Bytes,
+    again: Bytes,
+    expected: Option[Bytes],
+) {
     let got = hot_combine(GroupKeys(encoding), string.from("by_term"), clone(kept), again)
     group_expect(mut failures, take case, take got, expected)
 }
 
-fn group_encoded(mut failures: String, take case: String, encoding: indexes.GroupFormat, members: u64,
-    sum: u64, expected: Option[Bytes]) {
+fn group_encoded(
+    mut failures: String,
+    take case: String,
+    encoding: indexes.GroupFormat,
+    members: u64,
+    sum: u64,
+    expected: Option[Bytes],
+) {
     let got = failure_result_from_rep(indexes.totals_bytes(encoding, members, sum))
     group_expect(mut failures, take case, take got, expected)
 }
@@ -69,25 +85,65 @@ fn group_merge_refuses_overlapping_posting_parts() -> Result[(), String] {
     let word_0_7 = b"\xff\x00\x00\x00\x00\x00\x00\x00"
     // Overlapping parts.
     group_merge(mut failures, string.from("mask {0} + {0}"), PostingMask, b"\x00", b"\x00", None)
-    group_merge(mut failures, string.from("mask {0..6} + {6}"), PostingMask,
-        b"\x00\x01\x02\x03\x04\x05\x06", b"\x06", None)
-    group_merge(mut failures, string.from("mask word {0..7} + {0}"), PostingMask, word_0_7,
-        b"\x00", None)
+    group_merge(
+        mut failures,
+        string.from("mask {0..6} + {6}"),
+        PostingMask,
+        b"\x00\x01\x02\x03\x04\x05\x06",
+        b"\x06",
+        None,
+    )
+    group_merge(
+        mut failures,
+        string.from("mask word {0..7} + {0}"),
+        PostingMask,
+        word_0_7,
+        b"\x00",
+        None,
+    )
     group_merge(mut failures, string.from("mask {63} + {63}"), PostingMask, b"\x3f", b"\x3f", None)
-    group_merge(mut failures, string.from("singleton + singleton"), PostingSingleton, b"", b"",
-        None)
+    group_merge(
+        mut failures,
+        string.from("singleton + singleton"),
+        PostingSingleton,
+        b"",
+        b"",
+        None,
+    )
     // Disjoint parts, across the 7-slot to 8-byte-word boundary and inside a word.
-    group_merge(mut failures, string.from("mask {0,2} + {1}"), PostingMask, b"\x00\x02", b"\x01",
-        Some(clone(b"\x00\x01\x02")))
-    group_merge(mut failures, string.from("mask {0..3} + {4..7}"), PostingMask, b"\x00\x01\x02\x03",
-        b"\x04\x05\x06\x07", Some(clone(word_0_7)))
-    group_merge(mut failures, string.from("mask word {0..7} + {63}"), PostingMask, word_0_7,
-        b"\x3f", Some(clone(b"\xff\x00\x00\x00\x00\x00\x00\x80")))
+    group_merge(
+        mut failures,
+        string.from("mask {0,2} + {1}"),
+        PostingMask,
+        b"\x00\x02",
+        b"\x01",
+        Some(clone(b"\x00\x01\x02")),
+    )
+    group_merge(
+        mut failures,
+        string.from("mask {0..3} + {4..7}"),
+        PostingMask,
+        b"\x00\x01\x02\x03",
+        b"\x04\x05\x06\x07",
+        Some(clone(word_0_7)),
+    )
+    group_merge(
+        mut failures,
+        string.from("mask word {0..7} + {63}"),
+        PostingMask,
+        word_0_7,
+        b"\x3f",
+        Some(clone(b"\xff\x00\x00\x00\x00\x00\x00\x80")),
+    )
     // Count-sum groups add sums whose bits overlap: (3, 6) + (2, 3) = (5, 9).
-    group_merge(mut failures, string.from("count-sum (3, 6) + (2, 3)"), CountSum,
+    group_merge(
+        mut failures,
+        string.from("count-sum (3, 6) + (2, 3)"),
+        CountSum,
         b"\x03\x00\x00\x00\x00\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00",
-        b"\x02\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00", Some(clone(
-        b"\x05\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00")))
+        b"\x02\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00",
+        Some(clone(b"\x05\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00")),
+    )
     // The encoder refuses a member count that is not the mask's popcount:
     // eight slot bytes would read back as a word, and a word with seven bits
     // set is refused by the reader.
@@ -99,10 +155,23 @@ fn group_merge_refuses_overlapping_posting_parts() -> Result[(), String] {
     list.push(mut parts, indexes.GroupPart(key: clone(b"g"), value: 1))
     list.push(mut parts, indexes.GroupPart(key: clone(b"g"), value: 1))
     match indexes.merged_groups(take parts) {
-        Ok((_, counts, sums)) => group_encoded(mut failures, string.from(
-            "batch {0} twice"), PostingMask, counts[0], sums[0], None),
-        Error(_) => group_failed(mut failures, string.from("batch {0} twice"), string.from(
-            "merged_groups refused")),
+        Ok(
+            (_, counts, sums),
+        ) => group_encoded(
+            mut failures,
+            string.from("batch {0} twice"),
+            PostingMask,
+            counts[0],
+            sums[0],
+            None,
+        ),
+        Error(
+            _,
+        ) => group_failed(
+            mut failures,
+            string.from("batch {0} twice"),
+            string.from("merged_groups refused"),
+        ),
     }
     if string.byte_len(failures) != 0 {
         return Error(take failures)
@@ -123,8 +192,14 @@ fn group_le(mut raw: Bytes, x: u64) {
     }
 }
 
-fn group_round_trip(mut failures: String, take case: String, encoding: indexes.GroupFormat,
-    members: u64, sum: u64, expected: Bytes) {
+fn group_round_trip(
+    mut failures: String,
+    take case: String,
+    encoding: indexes.GroupFormat,
+    members: u64,
+    sum: u64,
+    expected: Bytes,
+) {
     let wrote = failure_result_from_rep(indexes.totals_bytes(encoding, members, sum))
     let read = failure_result_from_rep(indexes.group_totals(encoding, expected))
     let ok = match (view wrote, view read) {
@@ -169,11 +244,17 @@ fn group_slots(m: u64, seed: u64) -> List[u64] {
     take chosen
 }
 
-fn group_rejected(mut failures: String, take case: String, encoding: indexes.GroupFormat,
-    raw: Bytes) {
+fn group_rejected(
+    mut failures: String,
+    take case: String,
+    encoding: indexes.GroupFormat,
+    raw: Bytes,
+) {
     match failure_result_from_rep(indexes.group_totals(encoding, raw)) {
         Error(e) if group_malformed(e) => (),
-        Error(_) => group_failed(mut failures, take case, string.from("refused with another error")),
+        Error(
+            _,
+        ) => group_failed(mut failures, take case, string.from("refused with another error")),
         Ok(_) => group_failed(mut failures, take case, string.from("read as a group")),
     }
 }
@@ -207,8 +288,10 @@ fn group_formats_round_trip_and_refuse_malformed() -> Result[(), String] {
     group_round_trip(mut failures, string.from("singleton"), PostingSingleton, 1, 1, list.new())
     // CountSum: any count and sum, the edges, values whose bits would be
     // ambiguous as a posting mask, and seeded draws.
-    let edges: Inline[(u64, u64), 6] = [(0, 0), (1, 1), (7, 0xff), (8, 0x7f), (3, 6),
-        (0xffffffffffffffff, 0xffffffffffffffff)]
+    let edges: Inline[
+        (u64, u64),
+        6,
+    ] = [(0, 0), (1, 1), (7, 0xff), (8, 0x7f), (3, 6), (0xffffffffffffffff, 0xffffffffffffffff)]
     let mut sums: List[(u64, u64)] = list.with_capacity(38)
     for pair in edges {
         list.push(mut sums, pair)
@@ -232,24 +315,41 @@ fn group_formats_round_trip_and_refuse_malformed() -> Result[(), String] {
     }
     // Malformed groups the reader must refuse, never decode.
     group_rejected(mut failures, string.from("empty mask"), PostingMask, b"")
-    group_rejected(mut failures, string.from("word with seven bits"), PostingMask,
-        b"\x7f\x00\x00\x00\x00\x00\x00\x00")
-    group_rejected(mut failures, string.from("nine slot bytes"), PostingMask,
-        b"\x00\x01\x02\x03\x04\x05\x06\x07\x08")
+    group_rejected(
+        mut failures,
+        string.from("word with seven bits"),
+        PostingMask,
+        b"\x7f\x00\x00\x00\x00\x00\x00\x00",
+    )
+    group_rejected(
+        mut failures,
+        string.from("nine slot bytes"),
+        PostingMask,
+        b"\x00\x01\x02\x03\x04\x05\x06\x07\x08",
+    )
     group_rejected(mut failures, string.from("slots [3, 2]"), PostingMask, b"\x03\x02")
     group_rejected(mut failures, string.from("slot 64"), PostingMask, b"\x40")
     group_rejected(mut failures, string.from("singleton with one byte"), PostingSingleton, b"\x00")
-    group_rejected(mut failures, string.from("count-sum of 15 bytes"), CountSum,
-        b"\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00")
+    group_rejected(
+        mut failures,
+        string.from("count-sum of 15 bytes"),
+        CountSum,
+        b"\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00",
+    )
     // Eight increasing slot bytes are always a word with at least eight bits
     // set, so the reader cannot refuse them: [0..7] reads as the word
     // 0x0706050403020100, twelve members. Only the encoder's exact-count
     // refusal keeps a store from writing them.
-    match failure_result_from_rep(indexes.group_totals(PostingMask,
-        b"\x00\x01\x02\x03\x04\x05\x06\x07")) {
+    match failure_result_from_rep(indexes.group_totals(
+        PostingMask,
+        b"\x00\x01\x02\x03\x04\x05\x06\x07",
+    )) {
         Ok((m, s)) if m == 12 && s == 0x0706050403020100 => (),
-        _ => group_failed(mut failures, string.from("eight slot bytes"), string.from(
-            "did not read as the twelve-member word")),
+        _ => group_failed(
+            mut failures,
+            string.from("eight slot bytes"),
+            string.from("did not read as the twelve-member word"),
+        ),
     }
     if string.byte_len(failures) != 0 {
         return Error(take failures)
