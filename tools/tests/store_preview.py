@@ -32,9 +32,13 @@ def check_preview(hirsel, probe, server, work, descriptor):
     mount = Path(created["mount"])
     assert (mount / "MANIFEST.a").is_file() and (mount / "MANIFEST.b").is_file()
     assert created["version"] == "3" and child != descriptor["parent"]
+    # The probe's Net grant has a Resolve rule, so it needs the launcher's
+    # resolver and starts only under `hirsel launcher run` (launch.md
+    # "Launcher services").
     def check_rows(directory, mode):
-        subprocess.run([probe, descriptor["endpoint"], mode], cwd=directory,
-                       env={"PREVIEW_READER_SECRET": KEYS["reader"].decode()}, check=True)
+        subprocess.run([hirsel, "launcher", "run", probe, "--", descriptor["endpoint"], mode],
+                       cwd=directory, check=True,
+                       env=dict(os.environ, PREVIEW_READER_SECRET=KEYS["reader"].decode()))
 
     check_rows(mount, "write")
     check_rows(mount, "after")
