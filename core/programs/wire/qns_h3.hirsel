@@ -19,44 +19,15 @@ fn log(out: Stdout, take line: String) -> Result[(), ()] waits {
     }
 }
 
-// `server-goaway` drains on the first accepted request: the handler pings a loopback watcher,
-// which starts the Front's Stop(D) two-phase GOAWAY drain (RFC 9114 §5.2) with a deadline far
-// past a 1 MiB transfer, so the drain ends on quiescence.
-// Hirsel gap: router handler state must be shareable, and a Sender is a resource with no
-// shareable one-shot signal, so the handler signals the watcher with a loopback datagram.
-const GOAWAY_WATCH_PORT: u16 = 4433u16
-
-const GOAWAY_PING_PORT: u16 = 4434u16
-
+// `server-goaway` drains on the first accepted request: the connection's handler state carries
+// the place's stop sender and starts the Front's Stop(D) two-phase GOAWAY drain (RFC 9114 §5.2)
+// with a deadline far past a 1 MiB transfer, so the drain ends on quiescence.
 const GOAWAY_STOP_NS: u64 = 30000000000u64
 
-type Files: shareable + send {
+type Files: send {
     www: Dir,
-    goaway: Option[Net],
-}
-
-fn goaway_ping(n: Net) waits {
-    let opts = UdpOptions(slots: 1u32, slot_bytes: 1536u32, recv_bytes: 0u32, send_bytes: 0u32)
-    let Ok((take sock, _)) = host.udp_bind(n, std.net.localhost(GOAWAY_PING_PORT), opts) else {
-        return
-    }
-    let mut s = take sock
-    let data: Bytes = [1u8]
-    let to = std.net.localhost(GOAWAY_WATCH_PORT)
-    let tx: List[UdpTx] = [UdpTx(to, at: 0u64, len: 1u64, ecn: 0u8, dscp: 0u8)]
-    let _ = host.udp_send(mut s, data, tx, Never)
-}
-
-fn goaway_watch(take job: (UdpSocket, Sender[u64], Clock)) waits {
-    let (take sock, take stop, clock) = take job
-    let mut s = take sock
-    let mut buf: Bytes = list.with_capacity(1536u64)
-    let mut packets: List[UdpPacket] = list.with_capacity(1u64)
-    if let Ok(n) = host.udp_recv(mut s, mut buf, mut packets, Never) {
-        if n > 0u64 {
-            let _ = channel.try_send(stop, int.saturating_add(host.mono_ns(clock), GOAWAY_STOP_NS))
-        }
-    }
+    stop: Option[Sender[u64]],
+    clock: Clock,
 }
 
 fn argument(a: Args, i: u64) -> Option[String] {
@@ -72,8 +43,11 @@ fn serve_file(
     mut _out: std.http.Responder,
     files: Files,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
-    if let Some(n) = files.goaway {
-        goaway_ping(n)
+    if let Some(stop) = files.stop {
+        let _ = channel.try_send(
+            stop,
+            int.saturating_add(host.mono_ns(files.clock), GOAWAY_STOP_NS),
+        )
     }
     let www = files.www
     let segs = std.http.segments(req)
@@ -215,18 +189,48 @@ fn run_place(
         Stderr,
         std.http.Config,
         std.router.Router[Files],
-        Files,
+        Dir,
+        Option[Sender[u64]],
     ),
 ) -> Result[(), std.http.ServeError] waits {
-    let (take front, clock, tasks, err, take cfg, take routes, files) = take job
-    std.http.serve(
+    let (take front, clock, tasks, err, take cfg, take routes, www, take stop_tx) = take job
+    let plan: scoped[view] fn() -> std.http.ConnectionPlan[
+        Files,
+        (),
+    ] = fn() -> std.http.ConnectionPlan[Files, ()] {
+        let stop = match stop_tx {
+            Some(s) => Some(channel.sender(s)),
+            None => None,
+        }
+        std.http.ConnectionPlan(state: Files(www, stop, clock), retire: None)
+    }
+    let done: fn(Files, std.http.RequestEnd) waits = fn(_s: Files, _e: std.http.RequestEnd) {}
+    let needs: fn(()) -> bool = fn(_r: ()) -> bool {
+        false
+    }
+    let retire: fn(take ()) waits = fn(take _r: ()) {}
+    let sess: scoped[view] fn(
+        u64,
+        Option[()],
+    ) -> Option[
+        std.upgrade.Session[()],
+    ] = fn(_k: u64, _c: Option[()]) -> Option[std.upgrade.Session[()]] {
+        None
+    }
+    std.http.serve_connection_ingress(
         runner.http_front.ingress(take front),
         clock,
         tasks,
         err,
         take cfg,
         take routes,
-        files,
+        0u64,
+        plan,
+        done,
+        needs,
+        retire,
+        sess,
+        None,
     )
 }
 
@@ -305,36 +309,17 @@ pub fn serve(
     let Ok(take routes) = std.router.build(take built) else {
         return Error(())
     }
-    // The watcher is bound before any request can reach the handler.
     let mut stop: Option[Receiver[u64]] = None
-    let mut watcher: Option[Task[()]] = None
+    let mut stop_tx: Option[Sender[u64]] = None
     if goaway {
-        let opts = UdpOptions(slots: 1u32, slot_bytes: 1536u32, recv_bytes: 0u32, send_bytes: 0u32)
-        let watch_addr = std.net.localhost(GOAWAY_WATCH_PORT)
-        let Ok((take watch_sock, _)) = host.udp_bind(n, watch_addr, opts) else {
-            return Error(())
-        }
-        let (stop_tx, stop_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
-        stop = Some(take stop_rx)
-        watcher = Some(task.spawn(
-            tasks,
-            bytes 1048576u64,
-            (take watch_sock, take stop_tx, clock),
-            goaway_watch,
-        ))
+        let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+        stop = Some(take rx)
+        stop_tx = Some(take tx)
     }
-    let files = Files(
-        www,
-        goaway: if goaway {
-            Some(n)
-        } else {
-            None
-        },
-    )
     let place = task.spawn(
         tasks,
         bytes 67108864u64,
-        (take front, clock, tasks, err, clone(cfg), take routes, files),
+        (take front, clock, tasks, err, clone(cfg), take routes, www, take stop_tx),
         run_place,
     )
     let addr = if local {
@@ -385,9 +370,6 @@ pub fn serve(
     string.push_u64(mut ready, int.widen(local_addr.port))
     log(out, take ready)?
     let _ = task.join(take serving)
-    if let Some(take w) = take watcher {
-        let _ = task.join(take w)
-    }
     let _ = task.join(take place)
     Ok(())
 }
