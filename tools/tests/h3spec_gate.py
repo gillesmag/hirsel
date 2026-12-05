@@ -44,12 +44,7 @@ UPSTREAM_H3SPEC_0_1_15_BUGS = frozenset({
 # Real Front reds, each a //:core-h3spec-<slug> leaf with a tools/ci/known-reds.toml entry. The fix
 # that turns one green deletes it here, its leaf in tools/buck2/runner_gates.py and its entry, so
 # the case rejoins //:core-h3spec.
-REAL_REDS = {
-    'keyupdate-handshake': 'QUIC servers/MUST send unexpected_message TLS alert if KeyUpdate in '
-                           'Handshake is received [TLS 6]',
-    # Racy: fails in about one run in three (see the known-reds entry).
-    'zero-rtt-close': 'QUIC servers/MUST send PROTOCOL_VIOLATION if CRYPTO in 0-RTT is received [TLS 8.3]',
-}
+REAL_REDS = {}
 RED_RUNS = 20
 
 GROUPS = ('QUIC servers', 'HTTP/3 servers')

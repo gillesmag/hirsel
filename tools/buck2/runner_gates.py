@@ -271,8 +271,7 @@ def runner_gates(out):
     # real reds executes, all pass except the exact upstream h3spec bugs. Each real red is its own
     # //:core-h3spec-<slug> target, run alone, with a tools/ci/known-reds.toml entry.
     h3spec_data = Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + '], exclude = ["core/std/tests/**"]) + ["tools/tests/h3spec_gate.py", "tools/tests/qns_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py", "//tools/toolchain-dist:hcfg.py"]')
-    for name, red in [("core-h3spec", None)] + [("core-h3spec-" + slug, slug) for slug in
-                                                ("keyupdate-handshake", "zero-rtt-close")]:
+    for name, red in [("core-h3spec", None)] + [("core-h3spec-" + slug, slug) for slug in ()]:
         out.append("\n" + call("hirsel_script_test", name=name, script="tools/tests/h3spec_gate.py",
                                 host=True,
                                 args=["--compiler", f"buck-out/tmp/cargo-bin-exe/{name}/hirsel"] + (["--red", red] if red else []),

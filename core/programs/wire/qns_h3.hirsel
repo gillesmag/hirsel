@@ -268,8 +268,7 @@ pub fn serve(
     let Ok(count) = parsed_count else {
         return Error(())
     }
-    let conformance = role == "server-h3spec"
-    let local = conformance || role == "server-local"
+    let local = role == "server-h3spec" || role == "server-local"
     let goaway = role == "server-goaway"
     let Ok((take directory, _dir_task)) = runner.front_directory(tasks, None) else {
         return Error(())
@@ -353,23 +352,15 @@ pub fn serve(
         return Error(())
     }
     let mut h3_limits = runner.edge_h3_limits()
-    if conformance {
-        // h3spec opens a connection per case, back to back, and each one its QUIC cases fail in
-        // the handshake holds its slot through the closing period (3 PTO, RFC 9000 §10.2), which
-        // fills a 32-slot cap. Small windows buy 96 slots inside the 512 MiB root limit.
-        h3_limits.connections_max = 96u32
-        h3_limits.unvalidated_max = 96u32
-        h3_limits.max_streams_bidi = 100u64
-        h3_limits.initial_max_data = 1048576u64
-        h3_limits.send_bytes = 1048576u64
-    } else {
-        h3_limits.connections_max = 32u32
-        h3_limits.unvalidated_max = 32u32
-        h3_limits.max_streams_bidi = 100u64
-        h3_limits.initial_max_data = 4194304u64
-        h3_limits.initial_max_stream_data = 1048576u64
-        h3_limits.send_bytes = 4194304u64
-    }
+    // h3spec opens a connection per case, back to back. A closed connection frees its slot at
+    // once (QUIC keeps only a closing record, RFC 9000 §10.2), so the edge's 32-slot cap serves
+    // it as it serves any client.
+    h3_limits.connections_max = 32u32
+    h3_limits.unvalidated_max = 32u32
+    h3_limits.max_streams_bidi = 100u64
+    h3_limits.initial_max_data = 4194304u64
+    h3_limits.initial_max_stream_data = 1048576u64
+    h3_limits.send_bytes = 4194304u64
     let Some(h3_bytes) = runner.edge_h3_task_bytes(h3_limits) else {
         return Error(())
     }
