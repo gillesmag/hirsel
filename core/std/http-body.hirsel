@@ -34,7 +34,7 @@ type WireBody: send {
     fields_max: u64,
     clock: Clock,
     stop: Option[DrainSignal],
-    body_deadline: u64,
+    body_idle_ms: u64,
     handler_deadline: u64,
     write_ms: u64,
     pipeline_max: u64,
@@ -252,17 +252,14 @@ fn begin_body(mut b: WireBody) -> Result[(u64, u16), BodyError] waits {
         return Error(e)
     }
     let handler = clamp_deadline(b.stop, b.handler_deadline)
-    let until = order.min(b.body_deadline, handler)
-    let timeout_status: u16 = if handler < b.body_deadline {
-        503
-    } else {
-        408
-    }
-    if host.mono_ns(b.clock) >= until {
-        return Error(body_fault(mut b, timeout_status))
+    if host.mono_ns(b.clock) >= handler {
+        return Error(body_fault(mut b, 503))
     }
     if b.expect_continue {
-        let write_end = order.min(until, clock.deadline_after_ms(host.mono_ns(b.clock), b.write_ms))
+        let write_end = order.min(
+            handler,
+            clock.deadline_after_ms(host.mono_ns(b.clock), b.write_ms),
+        )
         let result = write_wire_until(
             mut b.writer,
             string.as_bytes("HTTP/1.1 100 Continue\r\n\r\n"),
@@ -277,7 +274,19 @@ fn begin_body(mut b: WireBody) -> Result[(u64, u16), BodyError] waits {
             return Error(body_fault(mut b, 408))
         }
     }
-    Ok((until, timeout_status))
+    // Each granted pull starts its own progress clock, capped by the handler deadline.
+    let now = host.mono_ns(b.clock)
+    let progress = clock.deadline_after_ms(now, b.body_idle_ms)
+    let until = order.min(progress, handler)
+    let status: u16 = if handler <= progress {
+        503
+    } else {
+        408
+    }
+    if now >= until {
+        return Error(body_fault(mut b, status))
+    }
+    Ok((until, status))
 }
 
 fn pull_body(mut b: WireBody, mut into: Bytes) -> Result[u64, BodyError] waits {

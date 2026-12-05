@@ -1229,7 +1229,10 @@ fn handle_reply[S: send, E: send](
         } else {
             Keep(
                 host.mono_ns(b.clock),
-                order.min(b.body_deadline, clock.deadline_after_ms(returned, cfg.drain_ms)),
+                order.min(
+                    b.handler_deadline,
+                    clock.deadline_after_ms(returned, order.min(cfg.body_ms, cfg.drain_ms)),
+                ),
             )
         },
         ClosingReply(true) => RepliedAndClose(Completed),

@@ -877,6 +877,136 @@ fn a_head_dispatches_through_its_state_router(n: Net, c: Clock, tasks: Tasks) ->
     true
 }
 
+// A handler that withholds its pull sleeps this long before each read.
+type PullClock: shareable + send {
+    time: Clock
+}
+
+fn paced_pull(
+    req: http.Request,
+    _region: Region,
+    mut body: http.Responder,
+    state: PullClock,
+) -> Result[http.Outcome, http.HandlerError] waits {
+    let withheld = http.path(req) == b"/hold"
+    let mut out: Bytes = list.with_capacity(3)
+    while list.len(out) < 3 {
+        if withheld {
+            host.sleep_until(state.time, clock.deadline_after_ms(host.mono_ns(state.time), 40))
+        }
+        let count = http.read(mut body, mut out)
+        if let Error(e) = count {
+            return http.empty_reply(e.status, true)
+        }
+        if count == Ok(0) {
+            break
+        }
+    }
+    http.empty_reply(
+        if out == b"xyz" {
+            204
+        } else {
+            409
+        },
+        true,
+    )
+}
+
+type PaceServer: send {
+    listener: Listener,
+    c: Clock,
+    tasks: Tasks
+}
+
+fn run_pace(take job: PaceServer) waits {
+    let PaceServer(listener: take l, c, tasks) = take job
+    let mut cfg = admission_config()
+    cfg.ip_sockets_max = 4
+    cfg.body_ms = 25
+    cfg.handler_ms = 100
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take l)
+    let mut routes: router.Builder[PullClock] = router.builder()
+    result.unwrap(router.add(mut routes, "POST", "/hold", router.raw(paced_pull)))
+    result.unwrap(router.add(mut routes, "POST", "/pull", router.raw(paced_pull)))
+    let (err, _) = provide.stderr(bytes 0, None)
+    result
+        .unwrap(http.serve(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        result.unwrap(router.build(take routes)),
+        PullClock(time: c),
+    ))
+}
+
+// HTTP-5: body_ms runs from each granted pull, not from the head; the handler deadline stays
+// fixed at head completion.
+// expect: run request_progress_starts_with_pull_and_expires_at_total(network) = true
+fn request_progress_starts_with_pull_and_expires_at_total(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> bool waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 4))
+    let server = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        PaceServer(listener: take listener, c, tasks),
+        run_pace,
+    )
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 2000))
+    // The first pull starts 40 ms after the head, past a head-anchored 25 ms body deadline.
+    assert(
+        cap_status(
+            n,
+            addr,
+            b"POST /hold HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nxyz",
+            until,
+        )
+            == 204,
+    )
+    // Three 15 ms gaps total 45 ms; each fits one 25 ms progress allowance.
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(
+        mut output,
+        b"POST /pull HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n",
+        until,
+    )
+    assert(status(mut input, until) == 100)
+    for part in [b"x", b"y", b"z"] {
+        host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 15))
+        send_request(mut output, part, until)
+    }
+    assert(status(mut input, until) == 204)
+    // A pull that sees no bytes expires its progress allowance before the handler deadline.
+    assert(
+        cap_status(n, addr, b"POST /pull HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\n", until)
+            == 408,
+    )
+    // Supplied bytes never extend the handler deadline: the third withheld pull starts at
+    // 120 ms, past the 100 ms total.
+    let (take delayed, take write) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut final_input = take delayed
+    let mut final_out = take write
+    send_request(
+        mut final_out,
+        b"POST /hold HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n",
+        until,
+    )
+    assert(status(mut final_input, until) == 100)
+    send_request(mut final_out, b"x", until)
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 15))
+    send_request(mut final_out, b"y", until)
+    assert(status(mut final_input, until) == 503)
+    let _ = task.cancel_join(take server)
+    true
+}
+
 // G-57 §4: one Front admission credit rides an ordinary response or a stream
 // spec until its last wire owner settles. The Front owns the bounded return
 // channel; its capacity covers every outstanding credit.

@@ -297,18 +297,19 @@ close. Their numbers also identify the checks used by handlers and bindings.
 
 ### HTTP-5: Absolute deadlines
 
-Phase and output deadlines are absolute on the monotonic `Clock`. Progress never extends
-them. Durations below are relative to the stated start.
+Phase and output deadlines use the monotonic `Clock`. The handler deadline is fixed at head
+completion. Each granted request-body pull has a fresh progress deadline. Durations below are
+relative to the stated start.
 
 | Phase | Start | Duration or deadline |
 |---|---|---|
 | First head | Accept | `first_head_ms` |
 | Idle | End of previous response | `idle_ms` until first byte |
 | Later head | Its first byte | `head_ms` |
-| Body (including drain) | Complete head | `body_ms` |
+| Request-body progress | Granted pull, after Continue | `body_ms`, capped by the handler deadline |
 | Handler | Complete head | `handler_ms`, exposed by `http.handler_deadline(req)` |
 | Output unit | Before first send | `write_ms` for the whole response, or one stream event or control item |
-| Drain | Handler returns with unread body | Earlier of body deadline and return + `drain_ms` |
+| Drain | Handler returns with unread body | Earliest of handler deadline, return + `body_ms` and return + `drain_ms` |
 | Linger | Start of close | `linger_ms` for `net.finish` |
 
 Each read and write carries its deadline. Between successful operations the task checks the
