@@ -545,6 +545,7 @@ pkg_v1.Package(
             ("archive-walk-budget-laws.hirsel", "store"),
             ("store_archive_stream_laws.hirsel", "store"),
             ("cell_log_laws.hirsel", "store"),
+            ("cell_log_twin_laws.hirsel", "store"),
             ("store_blobs_laws.hirsel", "store"),
             ("store_prior_laws.hirsel", "store"),
             ("store_locations_disk_laws.hirsel", "manifest"),
@@ -1617,6 +1618,9 @@ pkg_v1.Package(
             ("store@1/store/test_la7_expiry_fences", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_changes_follower", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_k7_warm_hints", TestRun(root_limit: Some(1073741824))),
+            ("store@1/store/log_trim_bounded_and_dense", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/log_retain_sweep", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/log_tiered_bucket_readback", TestRun(root_limit: Some(1073741824))),
             (
                 "store@1/store/test_bucket_drain_with_warm_hint",
                 TestRun(root_limit: Some(1073741824)),

@@ -703,116 +703,16 @@ fn trim_law_min_children(root: Arc[page_layout.Page]) -> bool {
     true
 }
 
+// §14.5 trim on the three-leg twin (cell_log_twin_laws.hirsel): a nested
+// trim masks an outer append and seals one journal op, then a join trim of a
+// level-2 Log on Memory, log@1 and Tiered legs, the disk legs also cut by a
+// power failure before each write or barrier of the trim and its checkpoint,
+// keeps exactly [floor, 602) at 1078 a row, leaves no unary branch, and reads
+// at most 2h - 1 and touches at most 4h pages.
 @test
-fn log_trim_bounded_and_dense(
-    d: Dir,
-    c: Clock,
-    r: Random,
-    tasks: Tasks,
-) -> Result[(), Error] waits {
-    let dir = disk_test_directory(d)
-    let options = journal_crash_options()
-    let mut db = open_funded(tasks, dir, c, r, options)?
-    let mut declaring = declare(db, Migrate)?
-    let target = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
-    let _ = seal(mut db, take declaring)?
-    let baseline = db.accounting.resident
-    let start = file_end(db)
-    let receipt = trim_law_receipt(run(mut db, None, copy_env(target), trim_law_nested)?)?
-    durable(mut db, receipt)?
-    cell_law_require(
-        db.accounting.resident == baseline + 110 && file_end(db) == start + 42 + 21 + 55,
-        "masked append charge and frame",
-    )?
-    let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db), "")))?
-    let wire = read_journal_prefix(dir, path, file_end(db))?
-    cell_law_require(
-        wire[start + 42] == 3
-            && format.word_be(wire, start + 47) == 1
-            && format.word_be(wire, start + 55) == 0
-            && wire[start + 63] == 1,
-        "trim sorts before append and drops zero head rows",
-    )?
-    let written = run(
-        mut db,
-        None,
-        copy_env(target),
-        fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
-            let payload = cell_law_value(994, 9)
-            for seq in 2u64 .. 602 {
-                cell_law_require(append(mut tx, l, payload)? == seq, "trim join fixture sequence")?
-            }
-            Ok(())
-        },
-    )?
-    durable(mut db, trim_law_receipt(take written)?)?
-    let id_key = failure_result_from_rep(catalog.prefix(target.binding.id))?
-    let held = snapshot(db)
-    let Some(before) = page_layout.collection_child(held.roots.collections.root, id_key) else {
-        return Error(Missing("pretrim root"))
-    }
-    let before_image = page_layout.image_of(before)
-    cell_law_require(
-        page_layout.level(before_image) == 2,
-        "trim join fixture needs a branch donor",
-    )?
-    let left = option.unwrap(page_layout.child(before, 0))
-    let left_image = page_layout.image_of(left)
-    let final_leaf = option.unwrap(page_layout.child(left, page_layout.count(left_image) - 1))
-    let mut trim_key: Bytes = list.new()
-    assert(page_layout.key_at(mut trim_key, page_layout.image_of(final_leaf), 0))
-    let floor = decode_word(trim_key)
-    let offset = file_end(db)
-    let changed = run(
-        mut db,
-        None,
-        (copy_env(target), floor),
-        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
-            trim_before(mut tx, env.0, env.1 - 1)?
-            trim_before(mut tx, env.0, env.1)
-        },
-    )?
-    durable(mut db, trim_law_receipt(take changed)?)?
-    cell_law_require(file_end(db) == offset + 63, "replacement trims seal one op")?
-    let captured = snapshot(db)
-    let Some(root) = page_layout.collection_child(captured.roots.collections.root, id_key) else {
-        return Error(Missing("trim root"))
-    }
-    cell_law_require(trim_law_min_children(root), "trim left no unary branch")?
-    cell_law_require(
-        db.accounting.resident == baseline + (602 - floor) * 1078,
-        "trim subtracted exactly once",
-    )?
-    let suffix_wire = read_journal_prefix(dir, path, file_end(db))?
-    cell_law_require(
-        format.word_be(suffix_wire, offset + 55) == 110 + (floor - 2) * 1078,
-        "trim dropped wire charge",
-    )?
-    let mut bad = pages.share_page_tree(held.roots.collections)
-    let mut draw = pages.holder_next_node(db.holders) + 1
-    match failure_result_from_rep(txn.trim_log_page(mut bad, id_key, floor, Some(1), 0, mut draw)) {
-        Error(Corrupt(Fault(why: Malformed, ..))) => (),
-        _ => return Error(Missing("wrong dropped charge refused")),
-    }
-    close(take db)?
-    let reopened = open_funded(tasks, dir, c, r, options)?
-    let seen = reader(reopened)?
-    let now = snapshot(reopened)
-    let limits = log_bounds(seen, now, target)?
-    cell_law_require(limits.first == floor && limits.next == 602, "replayed trim bounds")?
-    cell_law_require(
-        reopened.accounting.resident == baseline + (602 - floor) * 1078,
-        "replayed trim charge",
-    )?
-    cell_law_require(
-        log_get(seen, now, target, floor - 1)? == None,
-        "replayed trim removed prefix",
-    )?
-    let Some(value) = log_get(seen, now, target, floor)? else {
-        return Error(Missing("replayed trim boundary"))
-    }
-    cell_law_require(value == cell_law_value(994, 9), "replayed trim kept boundary")?
-    close(take reopened)
+fn log_trim_bounded_and_dense(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let _ = twin_trim_law(c, provide.random(30321), tasks)?
+    Ok(())
 }
 
 fn published_test_word(word: u64) -> Bytes {
@@ -1033,91 +933,33 @@ fn log_changes_and_tail_window(c: Clock) -> Result[(), Error] waits {
     )
 }
 
-// §14.4a retention: after each sweep slice every Log's bounds equal the hand
-// table, and every entry of a Log is readable exactly from that table's first
-// on, so no entry inside the newest n is ever removed.
-fn retain_law_check(
-    db: Db,
-    l: Log[u64],
-    offset: u64,
-    first: u64,
-    end: u64,
-    message: String,
-) -> Result[(), Error] waits {
-    let r = reader(db)?
-    let s = snapshot(db)
-    let held = log_bounds(r, s, l)?
-    cell_law_require(held.first == first && held.next == end, message)?
-    for seq in 0u64 .. end {
-        let got = log_get(r, s, l, seq)?
-        let want = if seq >= first {
-            Some(seq + offset)
-        } else {
-            None
-        }
-        cell_law_require(got == want, message)?
-    }
-    Ok(())
-}
-
-fn retain_law_slice(
-    mut db: Db,
-    limit: u64,
-    swept: bool,
-    message: String,
-) -> Result[(), Error] waits {
-    let got = option.is_some(retain_step(mut db, limit)?)
-    cell_law_require(got == swept, message)
-}
-
+// §14.4a retention on the three-leg twin (cell_log_twin_laws.hirsel): four
+// Logs, `Keep(3)` over 10 then 12 entries, `Keep(5)` over 2, `Forever` over 6
+// and `Keep(2)` over 4, swept two entries a slice, then kept re-declared
+// `Forever`, `Keep(5)`, `Forever` and `Keep(2)`. After each step every Log's
+// bounds equal a hand table and every seq is readable exactly from that
+// table's first, on Memory, log@1 and Tiered legs alike, each disk commit
+// and its checkpoint also cut by a power failure inside their writes.
 @test
-fn log_retain_sweep(c: Clock) -> Result[(), Error] waits {
-    let mut db = test_db(c, 1073741824)
-    let mut declaring = declare(db, Migrate)?
-    // Declared in id order: kept, short, forever, second.
-    let kept = declare_log(mut declaring, "kept", std.codec.of_u64(), Keep(3))?
-    let short = declare_log(mut declaring, "short", std.codec.of_u64(), Keep(5))?
-    let forever = declare_log(mut declaring, "forever", std.codec.of_u64(), Forever)?
-    let second = declare_log(mut declaring, "second", std.codec.of_u64(), Keep(2))?
-    let _ = seal(mut db, take declaring)?
-    log_diff_write(mut db, None, kept, 0, 10, 100, 0)?
-    log_diff_write(mut db, None, short, 0, 2, 200, 0)?
-    log_diff_write(mut db, None, forever, 0, 6, 300, 0)?
-    log_diff_write(mut db, None, second, 0, 4, 400, 0)?
-    // Over by kept 10 - 3 = 7 and second 4 - 2 = 2; short (2 <= 5) and
-    // forever are not. Two entries a slice, lowest id first.
-    retain_law_slice(mut db, 2, true, "slice 1 sweeps")?
-    retain_law_check(db, kept, 100, 2, 10, "slice 1: kept [2, 10)")?
-    retain_law_check(db, second, 400, 0, 4, "slice 1: second untouched")?
-    retain_law_slice(mut db, 2, true, "slice 2 sweeps")?
-    retain_law_check(db, kept, 100, 4, 10, "slice 2: kept [4, 10)")?
-    retain_law_slice(mut db, 2, true, "slice 3 sweeps")?
-    retain_law_check(db, kept, 100, 6, 10, "slice 3: kept [6, 10)")?
-    // Two appends between slices: kept is [6, 12), over by 3.
-    log_diff_write(mut db, None, kept, 10, 12, 100, 0)?
-    retain_law_slice(mut db, 2, true, "slice 4 sweeps")?
-    retain_law_check(db, kept, 100, 8, 12, "slice 4: kept [8, 12)")?
-    retain_law_check(db, second, 400, 0, 4, "slice 4: second untouched")?
-    // kept takes 1 of the 2; second takes the other.
-    retain_law_slice(mut db, 2, true, "slice 5 sweeps")?
-    retain_law_check(db, kept, 100, 9, 12, "slice 5: kept [9, 12)")?
-    retain_law_check(db, second, 400, 1, 4, "slice 5: second [1, 4)")?
-    retain_law_slice(mut db, 2, true, "slice 6 sweeps")?
-    retain_law_check(db, second, 400, 2, 4, "slice 6: second [2, 4)")?
-    retain_law_slice(mut db, 2, false, "slice 7: nothing over its retention")?
-    retain_law_check(db, kept, 100, 9, 12, "kept holds its newest 3")?
-    retain_law_check(db, short, 200, 0, 2, "short is under its retention")?
-    retain_law_check(db, forever, 300, 0, 6, "forever is never swept")?
-    // A release that declares kept Forever stops its sweep.
-    let mut reopened = declare(db, Open)?
-    let _ = declare_log(mut reopened, "kept", std.codec.of_u64(), Forever)?
-    let _ = declare_log(mut reopened, "short", std.codec.of_u64(), Keep(5))?
-    let _ = declare_log(mut reopened, "forever", std.codec.of_u64(), Forever)?
-    let _ = declare_log(mut reopened, "second", std.codec.of_u64(), Keep(2))?
-    let _ = seal(mut db, take reopened)?
-    log_diff_write(mut db, None, kept, 12, 17, 100, 0)?
-    retain_law_slice(mut db, 2, false, "kept declared Forever is not swept")?
-    retain_law_check(db, kept, 100, 9, 17, "kept keeps every entry")
+fn log_retain_sweep(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    twin_retain_law(c, provide.random(30321), tasks)
+}
+
+// The Tiered retention leg with its packs on `s3.sim`, read back after the
+// cache is evicted: the reopen fetches packs from the bucket and every Log
+// equals the model.
+@test
+fn log_tiered_bucket_readback(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let (d, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(5), CSIM_ROOM)
+    let model = df_complete_expired_sim(tasks, c, 30321)
+    let outcome = twin_bucket_case(d, model, provide.random(30321), tasks)
+    let report = s3.bucket.finish(take model)
+    let _ = sim_disk_unmount(take d, take server)
+    outcome?
+    cell_law_require(
+        twin_pack_gets(report, "cl-open", "cl-end") > 0,
+        "the evicted reopen fetched its packs from the bucket",
+    )
 }
 
 @test

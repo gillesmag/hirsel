@@ -1,0 +1,1163 @@
+// §14.13 twin harness for Log trim and retention. The same calls run on a
+// `memory` store, on a log@1 Directory store under std.sim.fs, and on that
+// Directory store with its Logs made Tiered by `set_residency`;
+// `log_tiered_bucket_readback` adds a Tiered Log whose packs live on
+// `s3.sim`. Every disk-leg commit also runs with a power cut armed inside it:
+// the stopped image is crashed (the CrashClone), and the recovered store must
+// equal the model either before or after the commit, and after it whenever
+// `durable` acknowledged. The oracles are a dense ordered-map model of each
+// Log, (first, next, value = seq + offset), checked against the §14.4a hand
+// table at every sweep, the three legs' observations compared step by step,
+// and the §14.5 page-visit bound counted on a cold mirror of the tree.
+
+type TwinLeg: key = TwinMemory | TwinDirectory | TwinTiered
+
+type TwinOp: key =
+    Fill(log: u64, from: u64, to: u64)
+    | Sweep(swept: bool, kept: u64, second: u64)
+    | Tier()
+    | Redeclare(log: u64, keep: Option[u64])
+
+type TwinModel: send {
+    first: List[u64],
+    next: List[u64],
+    offsets: List[u64],
+    retains: List[Option[u64]]
+}
+
+// Recovery outcomes of a disk leg: stops that fired, stops that fired after
+// the commit's first gated write or barrier had been served, commits a cut
+// rolled back, and commits that survived their cut.
+type TwinCuts: key {
+    fired: u64,
+    mid: u64,
+    rolled: u64,
+    kept: u64
+}
+
+// What a leg observes of the trimmed Log.
+type TwinTrimSeen: key {
+    floor: u64,
+    first: u64,
+    next: u64,
+    rows: u64,
+    row_bytes: u64
+}
+
+type TwinWork: key = RetainWork(op: TwinOp) | TrimWork(floor: u64)
+
+const TWIN_LOGS: u64 = 4
+
+const TWIN_RUN_STEPS: u64 = 100000000
+
+const TWIN_TRIM_END: u64 = 602
+
+const TWIN_ROW: u64 = 1078
+
+// A stop index no commit reaches: the dry run that counts a commit's gated
+// writes and barriers.
+const TWIN_NO_CUT: u64 = 1000000000
+
+fn twin_name(log: u64) -> String {
+    if log == 0 {
+        "kept"
+    } else if log == 1 {
+        "short"
+    } else if log == 2 {
+        "forever"
+    } else {
+        "second"
+    }
+}
+
+fn twin_initial_keep(log: u64) -> Option[u64] {
+    if log == 0 {
+        Some(3)
+    } else if log == 1 {
+        Some(5)
+    } else if log == 2 {
+        None
+    } else {
+        Some(2)
+    }
+}
+
+fn twin_model() -> TwinModel {
+    let mut first: List[u64] = list.new()
+    let mut nexts: List[u64] = list.new()
+    let mut offsets: List[u64] = list.new()
+    let mut retains: List[Option[u64]] = list.new()
+    for log in 0u64 .. TWIN_LOGS {
+        list.push(mut first, 0u64)
+        list.push(mut nexts, 0u64)
+        list.push(mut offsets, 100 * (log + 1))
+        list.push(mut retains, twin_initial_keep(log))
+    }
+    TwinModel(first: take first, next: take nexts, offsets: take offsets, retains: take retains)
+}
+
+// §14.4a's sweep written from the spec: Logs in id order, each `Keep(n)` Log
+// over n trimmed towards next - n, at most `limit` entries in all.
+fn twin_model_sweep(mut m: TwinModel, limit: u64) -> bool {
+    let mut budget = limit
+    let mut swept = false
+    for log in 0u64 .. TWIN_LOGS {
+        if budget == 0 {
+            break
+        }
+        let Some(keep) = m.retains[log] else {
+            continue
+        }
+        let rows = m.next[log] - m.first[log]
+        if rows <= keep {
+            continue
+        }
+        let removed = order.min(rows - keep, budget)
+        budget -= removed
+        m.first[log] += removed
+        swept = true
+    }
+    swept
+}
+
+// The model after `op`, checked against the hand table a Sweep carries.
+fn twin_model_step(mut m: TwinModel, op: TwinOp) -> Result[(), Error] {
+    match op {
+        Fill(log, from, to) => {
+            cell_law_require(m.next[log] == from, "twin fill starts at the model's next")?
+            m.next[log] = to
+        },
+        Sweep(swept, kept, second) => {
+            let got = twin_model_sweep(mut m, 2)
+            cell_law_require(
+                got == swept && m.first[0u64] == kept && m.first[3u64] == second,
+                "twin model sweep equals the hand table",
+            )?
+        },
+        Tier() => (),
+        Redeclare(log, keep) => {
+            m.retains[log] = keep
+        },
+    }
+    Ok(())
+}
+
+fn twin_declare(mut db: Db, mode: Mode, m: TwinModel) -> Result[List[Log[u64]], Error] waits {
+    let mut declaring = declare(db, mode)?
+    let mut logs: List[Log[u64]] = list.with_capacity(TWIN_LOGS)
+    for log in 0u64 .. TWIN_LOGS {
+        let retain = match m.retains[log] {
+            Some(n) => Keep(n),
+            None => Forever,
+        }
+        list.push(mut logs, declare_log(mut declaring, twin_name(log), std.codec.of_u64(), retain)?)
+    }
+    let _ = seal(mut db, take declaring)?
+    Ok(take logs)
+}
+
+// Every Log's bounds and every seq below next, flattened, so the legs can be
+// compared step by step.
+fn twin_observe(db: Db, logs: List[Log[u64]], mut seen: List[u64]) -> Result[(), Error] waits {
+    let r = reader(db)?
+    let s = snapshot(db)
+    for log in 0u64 .. TWIN_LOGS {
+        let held = log_bounds(r, s, logs[log])?
+        list.push(mut seen, held.first)
+        list.push(mut seen, held.next)
+        for seq in 0u64 .. held.next {
+            list.push(mut seen, option.unwrap_or(log_get(r, s, logs[log], seq)?, 0u64))
+        }
+    }
+    Ok(())
+}
+
+// The model's observation: what `twin_observe` reads from a store equal to
+// it, with an absent seq read as 0 (no Log here stores a 0 value).
+fn twin_expected(m: TwinModel) -> List[u64] {
+    let mut seen: List[u64] = list.new()
+    for log in 0u64 .. TWIN_LOGS {
+        list.push(mut seen, m.first[log])
+        list.push(mut seen, m.next[log])
+        for seq in 0u64 .. m.next[log] {
+            list.push(
+                mut seen,
+                if seq >= m.first[log] {
+                    seq + m.offsets[log]
+                } else {
+                    0u64
+                },
+            )
+        }
+    }
+    take seen
+}
+
+fn twin_matches(db: Db, logs: List[Log[u64]], m: TwinModel) -> Result[bool, Error] waits {
+    let mut seen: List[u64] = list.new()
+    twin_observe(db, logs, mut seen)?
+    Ok(seen == twin_expected(m))
+}
+
+fn twin_tiered_log(db: Db, id: u32) -> Result[(), Error] {
+    let Some(
+        mode,
+    ) = pages.collection_by_id(
+        pages.holder_heads(db.holders)[0u64].roots.collections.root,
+        id,
+    ) else {
+        return Error(Missing("twin Tiered Log descriptor"))
+    }
+    cell_law_require(
+        mode.kind == LogCollection && mode.residency == ResidentTiered,
+        "twin Tiered leg keeps its Logs Tiered",
+    )
+}
+
+fn twin_tiered(db: Db, logs: List[Log[u64]]) -> Result[(), Error] {
+    for log in logs {
+        twin_tiered_log(db, log.binding.id)?
+    }
+    Ok(())
+}
+
+fn twin_fill(
+    mut db: Db,
+    l: Log[u64],
+    from: u64,
+    to: u64,
+    offset: u64,
+) -> Result[Ticket, Error] waits {
+    let outcome = run(
+        mut db,
+        Some(TWIN_RUN_STEPS),
+        (copy_env(l), from, to, offset),
+        fn(mut tx: Tx, args: (Log[u64], u64, u64, u64)) -> Result[(), Error] {
+            for seq in args.1 .. args.2 {
+                cell_law_require(append(mut tx, args.0, seq + args.3)? == seq, "twin dense append")?
+            }
+            Ok(())
+        },
+    )?
+    trim_law_receipt(take outcome)
+}
+
+// Runs `op` and waits for it to be durable.
+fn twin_apply(
+    mut db: Db,
+    logs: List[Log[u64]],
+    m: TwinModel,
+    op: TwinOp,
+    leg: TwinLeg,
+) -> Result[(), Error] waits {
+    match op {
+        Fill(log, from, to) => {
+            let ticket = twin_fill(mut db, logs[log], from, to, m.offsets[log])?
+            durable(mut db, ticket)?
+        },
+        Sweep(swept, ..) => {
+            let got = retain_step(mut db, 2)?
+            cell_law_require(option.is_some(got) == swept, "twin sweep commits exactly when over")?
+            if let Some(ticket) = got {
+                durable(mut db, ticket)?
+            }
+        },
+        Tier() => if leg == TwinTiered {
+            for log in logs {
+                set_residency(mut db, log.binding.id, Tiered)?
+            }
+        },
+        Redeclare(..) => (),
+    }
+    Ok(())
+}
+
+fn twin_retain_ops() -> List[TwinOp] {
+    let mut ops: List[TwinOp] = list.new()
+    list.push(mut ops, Fill(log: 0, from: 0, to: 10))
+    list.push(mut ops, Fill(log: 1, from: 0, to: 2))
+    list.push(mut ops, Fill(log: 2, from: 0, to: 6))
+    list.push(mut ops, Fill(log: 3, from: 0, to: 4))
+    // The residency cut leaves every row written so far Cold; later appends
+    // are Hot, so floors 2..11 land in Cold rows and 13..19 in Hot ones.
+    list.push(mut ops, Tier())
+    // Over by kept 10 - 3 = 7 and second 4 - 2 = 2. Two a slice, lowest id first.
+    list.push(mut ops, Sweep(swept: true, kept: 2, second: 0))
+    list.push(mut ops, Sweep(swept: true, kept: 4, second: 0))
+    list.push(mut ops, Sweep(swept: true, kept: 6, second: 0))
+    // Two appends between slices: kept has had 12 appends under Keep(3).
+    list.push(mut ops, Fill(log: 0, from: 10, to: 12))
+    list.push(mut ops, Sweep(swept: true, kept: 8, second: 0))
+    list.push(mut ops, Sweep(swept: true, kept: 9, second: 1))
+    list.push(mut ops, Sweep(swept: true, kept: 9, second: 2))
+    list.push(mut ops, Sweep(swept: false, kept: 9, second: 2))
+    // A release that declares kept Forever stops its sweep.
+    list.push(mut ops, Redeclare(log: 0, keep: None))
+    list.push(mut ops, Fill(log: 0, from: 12, to: 17))
+    list.push(mut ops, Sweep(swept: false, kept: 9, second: 2))
+    // Keep(5): [9, 17) is over by 3.
+    list.push(mut ops, Redeclare(log: 0, keep: Some(5)))
+    list.push(mut ops, Sweep(swept: true, kept: 11, second: 2))
+    list.push(mut ops, Fill(log: 0, from: 17, to: 19))
+    list.push(mut ops, Sweep(swept: true, kept: 13, second: 2))
+    list.push(mut ops, Sweep(swept: true, kept: 14, second: 2))
+    list.push(mut ops, Sweep(swept: false, kept: 14, second: 2))
+    list.push(mut ops, Redeclare(log: 0, keep: None))
+    list.push(mut ops, Fill(log: 0, from: 19, to: 21))
+    list.push(mut ops, Sweep(swept: false, kept: 14, second: 2))
+    // Keep(2): [14, 21) is over by 5.
+    list.push(mut ops, Redeclare(log: 0, keep: Some(2)))
+    list.push(mut ops, Sweep(swept: true, kept: 16, second: 2))
+    list.push(mut ops, Sweep(swept: true, kept: 18, second: 2))
+    list.push(mut ops, Sweep(swept: true, kept: 19, second: 2))
+    list.push(mut ops, Sweep(swept: false, kept: 19, second: 2))
+    take ops
+}
+
+// The Memory leg: no journal and no power cut.
+fn twin_retain_memory(c: Clock) -> Result[List[u64], Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let mut m = twin_model()
+    let mut logs = twin_declare(mut db, Migrate, m)?
+    let mut history: List[u64] = list.new()
+    for op in twin_retain_ops() {
+        twin_model_step(mut m, op)?
+        if let Redeclare(..) = op {
+            logs = twin_declare(mut db, Open, m)?
+        }
+        twin_apply(mut db, logs, m, op, TwinMemory)?
+        cell_law_require(twin_matches(db, logs, m)?, "Memory leg equals the model")?
+        twin_observe(db, logs, mut history)?
+    }
+    Ok(take history)
+}
+
+fn twin_trim_declare(mut db: Db, mode: Mode) -> Result[Log[Bytes], Error] waits {
+    let mut declaring = declare(db, mode)?
+    let target = declare_log(mut declaring, "events", std.codec.of_bytes(), Forever)?
+    let _ = seal(mut db, take declaring)?
+    Ok(target)
+}
+
+fn twin_trim_commit(mut db: Db, target: Log[Bytes], floor: u64) -> Result[(), Error] waits {
+    let changed = run(
+        mut db,
+        Some(TWIN_RUN_STEPS),
+        (copy_env(target), floor),
+        fn(mut tx: Tx, env: (Log[Bytes], u64)) -> Result[(), Error] {
+            trim_before(mut tx, env.0, env.1 - 1)?
+            trim_before(mut tx, env.0, env.1)
+        },
+    )?
+    durable(mut db, trim_law_receipt(take changed)?)
+}
+
+// Phase A: `work` and then a checkpoint on a gated mount with a stop armed
+// `k` writes or barriers in. A Directory commit is one direct journal write,
+// so the checkpoint is what puts cuts among the trimmed pages' writes and
+// barriers. Returns the stopped, not yet crashed, image, whether the work's
+// `durable` acknowledged, whether the stop fired, and how many writes or
+// barriers the work and checkpoint had served.
+fn twin_cut_run(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    take image: std.sim.fs.Fs,
+    options: OpenPlan,
+    m: TwinModel,
+    work: TwinWork,
+    leg: TwinLeg,
+    k: u64,
+) -> Result[(std.sim.fs.Fs, bool, bool, u64), Error] waits {
+    let (
+        tap,
+        _taps,
+    ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
+    let (
+        gates,
+        gated,
+    ): (Sender[std.sim.fs.ServeGate], Receiver[std.sim.fs.ServeGate]) = channel.new(1)
+    let counter = latest
+        .new(arc.new(std.sim.fs.GateCounts(all: 0, writes: 0, barriers: 0, sync_dirs: 0)))
+    let (
+        d,
+        server,
+    ) = sim_disk_mount_tapped_gated(
+        tasks,
+        c,
+        take image,
+        std.sim.world.plan(k + 7),
+        CSIM_ROOM,
+        take tap,
+        take gated,
+        latest.handle(counter),
+    )
+    let dir = host.open_dir(d, "s") ?=> Io
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let (fired, stop): (Sender[bool], Receiver[bool]) = channel.new(1)
+    let mut armed = 0u64
+    let outcome = match work {
+        RetainWork(op) => {
+            let logs = twin_declare(mut db, Open, m)?
+            armed = latest.read(counter).writes
+            let _ = channel.try_send(
+                gates,
+                ArmStop(after: k, scope: WriteOrBarrier, fired: take fired),
+            )
+            twin_apply(mut db, logs, m, op, leg)
+        },
+        TrimWork(floor) => {
+            let target = twin_trim_declare(mut db, Open)?
+            armed = latest.read(counter).writes
+            let _ = channel.try_send(
+                gates,
+                ArmStop(after: k, scope: WriteOrBarrier, fired: take fired),
+            )
+            twin_trim_commit(mut db, target, floor)
+        },
+    }
+    let mut failure: Option[Error] = None
+    let acked = match take outcome {
+        Ok(()) => true,
+        Error(e) => {
+            failure = Some(e)
+            false
+        },
+    }
+    if acked {
+        let settled = match checkpoint(mut db) {
+            Ok(ticket) => durable(mut db, ticket),
+            Error(e) => Error(e),
+        }
+        if let Error(e) = take settled {
+            failure = Some(e)
+        }
+    }
+    let stopped = match channel.try_receive(stop) {
+        Ok(true) => true,
+        _ => false,
+    }
+    let served = int.saturating_sub(latest.read(counter).writes, armed)
+    if let Some(e) = take failure {
+        if !stopped {
+            return Error(e)
+        }
+    }
+    if stopped {
+        trust_opt_out("crash-sim/fault", mut db)
+    }
+    drop(take db)
+    Ok((sim_disk_unmount(take d, take server), acked, stopped, served))
+}
+
+fn twin_crash(mut image: std.sim.fs.Fs, seed: u64) {
+    let mut cut = std.sim.world.plan(seed)
+    std.sim.fs.crash(mut image, mut cut)
+}
+
+// A new sim disk with an empty store directory "s".
+fn twin_new_disk(tasks: Tasks, c: Clock) -> Result[std.sim.fs.Fs, Error] waits {
+    let (
+        clean,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), CSIM_ROOM)
+    host.mkdir(clean, "s") ?=> Io
+    host.sync_dir(clean) ?=> Io
+    Ok(sim_disk_unmount(take clean, take server))
+}
+
+// One disk leg of the retention twin. Every commit is counted on a dry run,
+// then run under a stop armed inside its `n` gated writes and barriers and
+// crashed; the recovered store must equal the model before or after it. A
+// rolled-back commit is run again uncut.
+fn twin_retain_disk(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    leg: TwinLeg,
+) -> Result[(List[u64], TwinCuts), Error] waits {
+    let options = csim_index_options()
+    let mut image = twin_new_disk(tasks, c)?
+    let mut pre = twin_model()
+    {
+        let (d, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(2), CSIM_ROOM)
+        let dir = host.open_dir(d, "s") ?=> Io
+        let mut db = open_funded(tasks, dir, c, r, clone(options))?
+        let _ = twin_declare(mut db, Migrate, pre)?
+        close(take db)?
+        image = sim_disk_unmount(take d, take server)
+    }
+    let mut history: List[u64] = list.new()
+    let mut cuts = TwinCuts(fired: 0, mid: 0, rolled: 0, kept: 0)
+    let mut tiered = false
+    let ops = twin_retain_ops()
+    for i in 0u64 .. list.len(ops) {
+        let op = ops[i]
+        let mut post = clone(pre)
+        twin_model_step(mut post, op)?
+        let commits = match op {
+            Fill(..) => true,
+            Sweep(swept, ..) => swept,
+            _ => false,
+        }
+        if commits {
+            let (
+                _,
+                dry_acked,
+                dry_fired,
+                n,
+            ) = twin_cut_run(
+                tasks,
+                c,
+                r,
+                clone(image),
+                clone(options),
+                pre,
+                RetainWork(op: op),
+                leg,
+                TWIN_NO_CUT,
+            )?
+            cell_law_require(
+                dry_acked && !dry_fired && n >= 1,
+                "a dry commit writes and acknowledges",
+            )?
+            let k = i % n
+            let (
+                take stopped,
+                acked,
+                fired,
+                _,
+            ) = twin_cut_run(
+                tasks,
+                c,
+                r,
+                take image,
+                clone(options),
+                pre,
+                RetainWork(op: op),
+                leg,
+                k,
+            )?
+            image = take stopped
+            twin_crash(mut image, 30321 + i)
+            cell_law_require(fired, "a stop inside the commit's writes fires")?
+            cuts.fired += 1
+            if k >= 1 {
+                cuts.mid += 1
+            }
+            let (
+                d,
+                server,
+            ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(3 + i), CSIM_ROOM)
+            let dir = host.open_dir(d, "s") ?=> Io
+            let mut db = open_funded(tasks, dir, c, r, clone(options))?
+            let logs = twin_declare(mut db, Open, post)?
+            if !twin_matches(db, logs, post)? {
+                cell_law_require(!acked, "an acknowledged commit survives its power cut")?
+                cell_law_require(
+                    twin_matches(db, logs, pre)?,
+                    "a cut commit recovers to the model before it",
+                )?
+                cuts.rolled += 1
+                twin_apply(mut db, logs, post, op, leg)?
+                cell_law_require(
+                    twin_matches(db, logs, post)?,
+                    "the rerun commit equals the model",
+                )?
+            } else {
+                cuts.kept += 1
+            }
+            if tiered {
+                twin_tiered(db, logs)?
+            }
+            twin_observe(db, logs, mut history)?
+            close(take db)?
+            image = sim_disk_unmount(take d, take server)
+        } else {
+            let (
+                d,
+                server,
+            ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(3 + i), CSIM_ROOM)
+            let dir = host.open_dir(d, "s") ?=> Io
+            let mut db = open_funded(tasks, dir, c, r, clone(options))?
+            let logs = twin_declare(mut db, Open, post)?
+            twin_apply(mut db, logs, post, op, leg)?
+            if let Tier() = op {
+                tiered = leg == TwinTiered
+            }
+            if tiered {
+                twin_tiered(db, logs)?
+            }
+            cell_law_require(twin_matches(db, logs, post)?, "an uncut step equals the model")?
+            twin_observe(db, logs, mut history)?
+            close(take db)?
+            image = sim_disk_unmount(take d, take server)
+        }
+        pre = take post
+    }
+    Ok((take history, cuts))
+}
+
+// The §14.4a scenario on all three legs: 12 appends then Keep(3), swept two
+// a slice with two appends between slices, then Keep(5), Forever and
+// Keep(2). Each leg equals the model after every step, the legs' step-by-step
+// observations are equal, and each disk leg saw a cut land after a commit's
+// first write, roll a commit back and let one survive.
+fn twin_retain_law(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let on_memory = twin_retain_memory(c)?
+    let (directory, plain) = twin_retain_disk(tasks, c, r, TwinDirectory)?
+    let (tiered, tier_cuts) = twin_retain_disk(tasks, c, r, TwinTiered)?
+    cell_law_require(on_memory == directory, "Directory leg observes what Memory observes")?
+    cell_law_require(on_memory == tiered, "Tiered leg observes what Memory observes")?
+    for cuts in [plain, tier_cuts] {
+        cell_law_require(
+            cuts.mid >= 1 && cuts.rolled >= 1 && cuts.kept >= 1,
+            "each disk leg cut after a commit's first write, rolled one back and kept one",
+        )?
+    }
+    Ok(())
+}
+
+// The trim fixture: the nested trim leaves [1, 2), then 600 appends of a
+// 994-byte payload, charged 1078 each, give a level-2 tree.
+fn twin_trim_fill(mut db: Db, target: Log[Bytes]) -> Result[(), Error] waits {
+    let written = run(
+        mut db,
+        Some(TWIN_RUN_STEPS),
+        copy_env(target),
+        fn(mut tx: Tx, l: Log[Bytes]) -> Result[(), Error] {
+            let payload = cell_law_value(994, 9)
+            for seq in 2u64 .. TWIN_TRIM_END {
+                cell_law_require(append(mut tx, l, payload)? == seq, "trim join fixture sequence")?
+            }
+            Ok(())
+        },
+    )?
+    durable(mut db, trim_law_receipt(take written)?)
+}
+
+// The floor that forces a join: the first key of the last leaf under the
+// root's first child, so the cut empties every earlier leaf of that child.
+fn twin_join_floor(db: Db, target: Log[Bytes]) -> Result[(u64, Arc[page_layout.Page]), Error] {
+    let id_key = failure_result_from_rep(catalog.prefix(target.binding.id))?
+    let held = snapshot(db)
+    let Some(before) = page_layout.collection_child(held.roots.collections.root, id_key) else {
+        return Error(Missing("pretrim root"))
+    }
+    cell_law_require(
+        page_layout.level(page_layout.image_of(before)) == 2,
+        "trim join fixture needs a branch donor",
+    )?
+    let left = option.unwrap(page_layout.child(before, 0))
+    let final_leaf = option
+        .unwrap(page_layout.child(left, page_layout.count(page_layout.image_of(left)) - 1))
+    let mut trim_key: Bytes = list.new()
+    assert(page_layout.key_at(mut trim_key, page_layout.image_of(final_leaf), 0))
+    Ok((decode_word(trim_key), arc.share(before)))
+}
+
+fn twin_trim_seen(db: Db, target: Log[Bytes], floor: u64) -> Result[TwinTrimSeen, Error] waits {
+    let seen = reader(db)?
+    let now = snapshot(db)
+    let limits = log_bounds(seen, now, target)?
+    let Some(mode) = pages.collection_by_id(now.roots.collections.root, target.binding.id) else {
+        return Error(Missing("trimmed Log descriptor"))
+    }
+    if limits.first == floor {
+        cell_law_require(log_get(seen, now, target, floor - 1)? == None, "trim removed the prefix")?
+    }
+    let Some(value) = log_get(seen, now, target, floor)? else {
+        return Error(Missing("trim boundary"))
+    }
+    cell_law_require(value == cell_law_value(994, 9), "trim kept the boundary value")?
+    let Some(tail) = log_get(seen, now, target, TWIN_TRIM_END - 1)? else {
+        return Error(Missing("trim tail"))
+    }
+    cell_law_require(tail == cell_law_value(994, 9), "trim kept the tail value")?
+    Ok(TwinTrimSeen(
+        floor,
+        first: limits.first,
+        next: limits.next,
+        rows: mode.rows,
+        row_bytes: mode.row_bytes,
+    ))
+}
+
+// The hand values after the join trim: [floor, 602), every row charged 1078.
+fn twin_trim_expected(floor: u64) -> TwinTrimSeen {
+    TwinTrimSeen(
+        floor,
+        first: floor,
+        next: TWIN_TRIM_END,
+        rows: TWIN_TRIM_END - floor,
+        row_bytes: (TWIN_TRIM_END - floor) * TWIN_ROW,
+    )
+}
+
+// A cold mirror of a resident tree: every branch re-encoded with synthetic
+// page pointers that `held` resolves, leaves shared as they are. Loading
+// through it counts each page a cut reads.
+fn twin_mirror(
+    page: Arc[page_layout.Page],
+    mut held: Map[page_layout.PagePtr, Arc[page_layout.Page]],
+    mut n: u64,
+) -> Result[Arc[page_layout.Page], Error] {
+    let image = page_layout.image_of(page)
+    let lvl = page_layout.level(image)
+    if lvl == 0 {
+        return Ok(arc.share(page))
+    }
+    let mut rows: List[page_layout.Entry] = list.with_capacity(page_layout.count(image))
+    for slot in 0u64 .. page_layout.count(image) {
+        let Some(row) = page_layout.entry(image, slot) else {
+            return Error(Missing("mirror branch row"))
+        }
+        let kid = twin_mirror(option.unwrap(page_layout.child(page, slot)), mut held, mut n)?
+        n += 1
+        let (kid_rows, charge) = page_layout.totals(kid)
+        let ptr = page_layout.PagePtr(
+            pack: 1,
+            offset: 72 + n,
+            len: 1,
+            checksum: n,
+            stamp: page_layout.stamp(page_layout.image_of(kid)),
+        )
+        map.insert(mut held, ptr, take kid)
+        list.push(
+            mut rows,
+            page_layout.Entry(
+                key: clone(row.key),
+                cell: Child(page_layout.Branch(child: ptr, rows: kid_rows, charge)),
+            ),
+        )
+    }
+    let encoded = failure_result_from_rep(pages
+        .page_result(page_layout.encode(rows, lvl, page_layout.stamp(image), Collection)))?
+    failure_result_from_rep(pages.page_result(page_layout.attach_cold(take encoded)))
+}
+
+// Pages of a cut's result written by the cut (stamp at least `unstamped`), and
+// every stamp the result still names.
+fn twin_result_walk(
+    page: Arc[page_layout.Page],
+    unstamped: u64,
+    mut writes: u64,
+    mut names: Map[u64, ()],
+) {
+    let image = page_layout.image_of(page)
+    if page_layout.stamp(image) >= unstamped {
+        writes += 1
+    }
+    map.insert(mut names, page_layout.stamp(image), ())
+    if page_layout.level(image) == 0 {
+        return
+    }
+    for slot in 0u64 .. page_layout.count(image) {
+        match page_layout.child_slot(page, slot) {
+            Some(HotPage(kid)) => twin_result_walk(kid, unstamped, mut writes, mut names),
+            Some(ColdPage(ptr)) => map.insert(mut names, ptr.stamp, ()),
+            None => (),
+        }
+    }
+}
+
+fn twin_mirror_join(
+    mirror: Arc[page_layout.Page],
+    held: Map[page_layout.PagePtr, Arc[page_layout.Page]],
+) -> Result[u64, Error] {
+    let Some(ColdPage(left)) = page_layout.child_slot(mirror, 0) else {
+        return Error(Missing("mirror first child"))
+    }
+    let Some(left_page) = map.get(held, left) else {
+        return Error(Missing("mirror first child page"))
+    }
+    let final_slot = page_layout.count(page_layout.image_of(left_page)) - 1
+    let Some(ColdPage(leaf)) = page_layout.child_slot(left_page, final_slot) else {
+        return Error(Missing("mirror final leaf"))
+    }
+    let Some(leaf_page) = map.get(held, leaf) else {
+        return Error(Missing("mirror final leaf page"))
+    }
+    let mut key: Bytes = list.new()
+    assert(page_layout.key_at(mut key, page_layout.image_of(leaf_page), 0))
+    Ok(decode_word(key))
+}
+
+// §14.5's visit bound, counted on the cut itself: a trim of a height-h Log
+// reads at most 2h - 1 pages and touches at most 4h, a rewritten page
+// counted once. h is the tree's own height; the bounds are the spec's, never
+// the store's own counters. Returns the worst reads and touches seen.
+fn twin_visit_law(before: Arc[page_layout.Page], unstamped: u64) -> Result[(u64, u64, u64), Error] {
+    let h: u64 = int.widen(page_layout.level(page_layout.image_of(before))) + 1
+    let mut held: Map[page_layout.PagePtr, Arc[page_layout.Page]] = map.new()
+    let mut n = 0u64
+    let mirror = twin_mirror(before, mut held, mut n)?
+    let (total, _) = page_layout.totals(mirror)
+    cell_law_require(total == TWIN_TRIM_END - 1, "the mirror holds the fixture")?
+    let mut worst_reads = 0u64
+    let mut worst_touched = 0u64
+    let join = twin_mirror_join(mirror, held)?
+    let floors: Inline[u64, 6] = [2, 301, TWIN_TRIM_END - 1, join - 1, join, join + 1]
+    for floor in floors {
+        let mut loads: List[u64] = list.new()
+        let mut cursor = unstamped
+        let cut = page_layout.cut_before_resolved(
+            mirror,
+            types.key_word(floor),
+            mut cursor,
+            scoped fn(
+                ptr: page_layout.PagePtr,
+            ) -> Result[Arc[page_layout.Page], page_layout.Error] {
+                list.push(mut loads, ptr.stamp)
+                match map.get(held, ptr) {
+                    Some(page) => Ok(arc.share(page)),
+                    None => Error(MalformedPage),
+                }
+            },
+        )
+        let kept = failure_result_from_rep(pages.page_result(take cut))?
+        cell_law_require(
+            page_layout.totals(kept) == (TWIN_TRIM_END - floor, (TWIN_TRIM_END - floor) * TWIN_ROW),
+            "a mirrored cut keeps exactly [floor, 602)",
+        )?
+        let reads = 1 + list.len(loads)
+        let mut writes = 0u64
+        let mut names: Map[u64, ()] = map.new()
+        twin_result_walk(kept, unstamped, mut writes, mut names)
+        let mut replaced = 0u64
+        if !map.contains(names, page_layout.stamp(page_layout.image_of(mirror))) {
+            replaced += 1
+        }
+        for stamp in loads {
+            if !map.contains(names, stamp) {
+                replaced += 1
+            }
+        }
+        let touched = reads + writes - order.min(writes, replaced)
+        cell_law_require(reads <= 2 * h - 1, "a trim reads at most 2h - 1 pages")?
+        cell_law_require(touched <= 4 * h, "a trim touches at most 4h pages")?
+        worst_reads = order.max(worst_reads, reads)
+        worst_touched = order.max(worst_touched, touched)
+    }
+    Ok((h, worst_reads, worst_touched))
+}
+
+// The Memory leg of the trim twin, with the visit count on its tree.
+fn twin_trim_memory(c: Clock) -> Result[(TwinTrimSeen, (u64, u64, u64)), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let target = twin_trim_declare(mut db, Migrate)?
+    let baseline = db.accounting.resident
+    let receipt = trim_law_receipt(run(mut db, None, copy_env(target), trim_law_nested)?)?
+    durable(mut db, receipt)?
+    cell_law_require(db.accounting.resident == baseline + 110, "Memory masked append charge")?
+    twin_trim_fill(mut db, target)?
+    let (floor, before) = twin_join_floor(db, target)?
+    let unstamped = pages.holder_next_node(db.holders) + 1
+    let visits = twin_visit_law(before, unstamped)?
+    let held = snapshot(db)
+    twin_trim_commit(mut db, target, floor)?
+    let id_key = failure_result_from_rep(catalog.prefix(target.binding.id))?
+    let captured = snapshot(db)
+    let Some(root) = page_layout.collection_child(captured.roots.collections.root, id_key) else {
+        return Error(Missing("trim root"))
+    }
+    cell_law_require(trim_law_min_children(root), "trim left no unary branch")?
+    cell_law_require(
+        db.accounting.resident == baseline + (TWIN_TRIM_END - floor) * TWIN_ROW,
+        "Memory trim subtracted exactly once",
+    )?
+    let mut bad = pages.share_page_tree(held.roots.collections)
+    let mut draw = pages.holder_next_node(db.holders) + 1
+    match failure_result_from_rep(txn.trim_log_page(mut bad, id_key, floor, Some(1), 0, mut draw)) {
+        Error(Corrupt(Fault(why: Malformed, ..))) => (),
+        _ => return Error(Missing("wrong dropped charge refused")),
+    }
+    let seen = twin_trim_seen(db, target, floor)?
+    Ok((seen, visits))
+}
+
+// The shared disk fixture, built once on log@1: the nested trim with its
+// journal frame checked, then the 602-entry fixture. Returns the closed
+// image, the join floor and the resident baseline.
+fn twin_trim_setup(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(std.sim.fs.Fs, u64, u64), Error] waits {
+    let options = csim_index_options()
+    let (
+        d,
+        server,
+    ) = sim_disk_mount(tasks, c, twin_new_disk(tasks, c)?, std.sim.world.plan(4), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> Io
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let target = twin_trim_declare(mut db, Migrate)?
+    let baseline = db.accounting.resident
+    let start = file_end(db)
+    let receipt = trim_law_receipt(run(mut db, None, copy_env(target), trim_law_nested)?)?
+    durable(mut db, receipt)?
+    cell_law_require(
+        db.accounting.resident == baseline + 110 && file_end(db) == start + 42 + 21 + 55,
+        "masked append charge and frame",
+    )?
+    let path = failure_result_from_rep(types.capacity(manifest.disk_path("j-", file_seq(db), "")))?
+    let wire = read_journal_prefix(dir, path, file_end(db))?
+    cell_law_require(
+        wire[start + 42] == 3
+            && format.word_be(wire, start + 47) == 1
+            && format.word_be(wire, start + 55) == 0
+            && wire[start + 63] == 1,
+        "trim sorts before append and drops zero head rows",
+    )?
+    twin_trim_fill(mut db, target)?
+    let (floor, _) = twin_join_floor(db, target)?
+    close(take db)?
+    Ok((sim_disk_unmount(take d, take server), floor, baseline))
+}
+
+// One uncut trim on a disk leg, with log@1's journal checks on the Directory
+// leg, then a reopen.
+fn twin_trim_uncut(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    take image: std.sim.fs.Fs,
+    floor: u64,
+    baseline: u64,
+    leg: TwinLeg,
+) -> Result[TwinTrimSeen, Error] waits {
+    let options = csim_index_options()
+    let (d, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(5), CSIM_ROOM)
+    let dir = host.open_dir(d, "s") ?=> Io
+    let mut db = open_funded(tasks, dir, c, r, clone(options))?
+    let target = twin_trim_declare(mut db, Open)?
+    let id_key = failure_result_from_rep(catalog.prefix(target.binding.id))?
+    let held = snapshot(db)
+    let offset = file_end(db)
+    twin_trim_commit(mut db, target, floor)?
+    if leg == TwinDirectory {
+        cell_law_require(file_end(db) == offset + 63, "replacement trims seal one op")?
+        let captured = snapshot(db)
+        let Some(
+            root,
+        ) = page_layout.collection_child(captured.roots.collections.root, id_key) else {
+            return Error(Missing("trim root"))
+        }
+        cell_law_require(trim_law_min_children(root), "trim left no unary branch")?
+        cell_law_require(
+            db.accounting.resident == baseline + (TWIN_TRIM_END - floor) * TWIN_ROW,
+            "trim subtracted exactly once",
+        )?
+        let path = failure_result_from_rep(types
+            .capacity(manifest.disk_path("j-", file_seq(db), "")))?
+        let suffix_wire = read_journal_prefix(dir, path, file_end(db))?
+        cell_law_require(
+            format.word_be(suffix_wire, offset + 55) == 110 + (floor - 2) * TWIN_ROW,
+            "trim dropped wire charge",
+        )?
+        let mut bad = pages.share_page_tree(held.roots.collections)
+        let mut draw = pages.holder_next_node(db.holders) + 1
+        match failure_result_from_rep(txn.trim_log_page(
+            mut bad,
+            id_key,
+            floor,
+            Some(1),
+            0,
+            mut draw,
+        )) {
+            Error(Corrupt(Fault(why: Malformed, ..))) => (),
+            _ => return Error(Missing("wrong dropped charge refused")),
+        }
+    } else {
+        twin_tiered_log(db, target.binding.id)?
+    }
+    close(take db)?
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
+    let replayed = twin_trim_declare(mut reopened, Open)?
+    if leg == TwinDirectory {
+        cell_law_require(
+            reopened.accounting.resident == baseline + (TWIN_TRIM_END - floor) * TWIN_ROW,
+            "replayed trim charge",
+        )?
+    } else {
+        twin_tiered_log(reopened, replayed.binding.id)?
+    }
+    let seen = twin_trim_seen(reopened, replayed, floor)?
+    close(take reopened)?
+    let _ = sim_disk_unmount(take d, take server)
+    Ok(seen)
+}
+
+// One disk leg of the trim twin: the uncut trim, then the same trim on
+// CrashClones of the pre-trim image with a stop armed before each of the
+// trim's gated writes and barriers, counted on a dry run.
+fn twin_trim_disk(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    base: std.sim.fs.Fs,
+    floor: u64,
+    baseline: u64,
+    leg: TwinLeg,
+) -> Result[(TwinTrimSeen, TwinCuts), Error] waits {
+    let options = csim_index_options()
+    let mut image: std.sim.fs.Fs = clone(base)
+    if leg == TwinTiered {
+        let (d, server) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(6), CSIM_ROOM)
+        let dir = host.open_dir(d, "s") ?=> Io
+        let mut db = open_funded(tasks, dir, c, r, clone(options))?
+        let target = twin_trim_declare(mut db, Open)?
+        set_residency(mut db, target.binding.id, Tiered)?
+        twin_tiered_log(db, target.binding.id)?
+        close(take db)?
+        image = sim_disk_unmount(take d, take server)
+    }
+    let seen = twin_trim_uncut(tasks, c, r, clone(image), floor, baseline, leg)?
+    let (
+        _,
+        dry_acked,
+        dry_fired,
+        n,
+    ) = twin_cut_run(
+        tasks,
+        c,
+        r,
+        clone(image),
+        clone(options),
+        twin_model(),
+        TrimWork(floor: floor),
+        leg,
+        TWIN_NO_CUT,
+    )?
+    cell_law_require(dry_acked && !dry_fired && n >= 2, "a dry trim writes and acknowledges")?
+    let mut cuts = TwinCuts(fired: 0, mid: 0, rolled: 0, kept: 0)
+    for k in 0u64 .. n {
+        let (
+            take stopped,
+            acked,
+            fired,
+            _,
+        ) = twin_cut_run(
+            tasks,
+            c,
+            r,
+            clone(image),
+            clone(options),
+            twin_model(),
+            TrimWork(floor: floor),
+            leg,
+            k,
+        )?
+        let mut crashed = take stopped
+        twin_crash(mut crashed, 40000 + k)
+        cell_law_require(fired, "a stop inside the trim's writes fires")?
+        cuts.fired += 1
+        if k >= 1 {
+            cuts.mid += 1
+        }
+        let (
+            d,
+            server,
+        ) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(8 + k), CSIM_ROOM)
+        let dir = host.open_dir(d, "s") ?=> Io
+        let mut db = open_funded(tasks, dir, c, r, clone(options))?
+        let target = twin_trim_declare(mut db, Open)?
+        let recovered = twin_trim_seen(db, target, floor)?
+        if recovered.first == floor {
+            cuts.kept += 1
+        } else {
+            cell_law_require(!acked, "an acknowledged trim survives its power cut")?
+            cell_law_require(
+                recovered.first == 1
+                    && recovered.next == TWIN_TRIM_END
+                    && recovered.rows == TWIN_TRIM_END - 1,
+                "a cut trim recovers to the untrimmed Log",
+            )?
+            cuts.rolled += 1
+            twin_trim_commit(mut db, target, floor)?
+        }
+        if leg == TwinTiered {
+            twin_tiered_log(db, target.binding.id)?
+        }
+        cell_law_require(
+            twin_trim_seen(db, target, floor)? == seen,
+            "a recovered trim equals the uncut one",
+        )?
+        close(take db)?
+        let _ = sim_disk_unmount(take d, take server)
+    }
+    Ok((seen, cuts))
+}
+
+// The join trim on all three legs: each equals the hand values, the legs
+// agree, every disk-leg cut recovers before or after the trim, and the
+// Memory tree's trims stay within §14.5's visit bound. Returns (h, worst
+// reads, worst touches).
+fn twin_trim_law(c: Clock, r: Random, tasks: Tasks) -> Result[(u64, u64, u64), Error] waits {
+    let (on_memory, visits) = twin_trim_memory(c)?
+    let (base, floor, baseline) = twin_trim_setup(tasks, c, r)?
+    cell_law_require(floor == on_memory.floor, "the legs pick the same join floor")?
+    cell_law_require(on_memory == twin_trim_expected(floor), "Memory leg equals the hand values")?
+    let (directory, plain) = twin_trim_disk(tasks, c, r, base, floor, baseline, TwinDirectory)?
+    let (tiered, tier_cuts) = twin_trim_disk(tasks, c, r, base, floor, baseline, TwinTiered)?
+    cell_law_require(directory == on_memory, "Directory leg observes what Memory observes")?
+    cell_law_require(tiered == on_memory, "Tiered leg observes what Memory observes")?
+    for cuts in [plain, tier_cuts] {
+        cell_law_require(
+            cuts.mid >= 1 && cuts.rolled >= 1 && cuts.kept >= 1,
+            "each disk leg cut inside the trim's writes, rolled it back and kept it",
+        )?
+    }
+    Ok(visits)
+}
+
+// Pack GETs under the "cl/" prefix between two marker keys.
+fn twin_pack_gets(report: s3.sim.Report, from: String, to: String) -> u64 {
+    let mut inside = false
+    let mut gets = 0u64
+    for request in report.requests {
+        if request.key == from {
+            inside = true
+        } else if request.key == to {
+            inside = false
+        } else if inside && request.method == "GET" && string.starts_with(request.key, "cl/p-") {
+            gets += 1
+        }
+    }
+    gets
+}
+
+// The retention scenario on a Tiered store whose packs live on `s3.sim`,
+// then a reopen on an empty cache directory: every Log reads back from the
+// bucket and equals the model.
+fn twin_bucket_case(
+    d: Dir,
+    model: s3.bucket.Bucket,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut db = k7_open_at(model, tasks, r, disk_test_directory(d), K7_CACHE, true, "cl/")?
+    let mut m = twin_model()
+    let mut logs = twin_declare(mut db, Migrate, m)?
+    for op in twin_retain_ops() {
+        twin_model_step(mut m, op)?
+        if let Redeclare(..) = op {
+            logs = twin_declare(mut db, Open, m)?
+        }
+        twin_apply(mut db, logs, m, op, TwinTiered)?
+        cell_law_require(twin_matches(db, logs, m)?, "bucket leg equals the model")?
+    }
+    twin_tiered(db, logs)?
+    let _ = checkpoint(mut db)?
+    close(take db)?
+    df_marker(model, tasks, "spare.test", "cl-open")?
+    let mut evicted = k7_open_at(model, tasks, r, disk_test_directory(d), K7_CACHE, false, "cl/")?
+    let reread = twin_declare(mut evicted, Open, m)?
+    twin_tiered(evicted, reread)?
+    cell_law_require(
+        twin_matches(evicted, reread, m)?,
+        "the evicted bucket leg reads back the model",
+    )?
+    df_marker(model, tasks, "spare.test", "cl-end")?
+    close(take evicted)
+}
