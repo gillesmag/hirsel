@@ -18,6 +18,8 @@ type ServeInput: send =
     | ServeStart
     | ServeWake
     | Regenerated(Sender[()])
+    // The switch's cut came back: the rows take the activated generation.
+    | RenewRows(Sender[()])
     | RowRenewed(u64)
     // A connection state of the app HTTP front ended after its generation was replaced.
     | FrontReleased
@@ -1176,13 +1178,15 @@ fn serve_rows_loop(
     let mut idle = false
     let mut checking_idle = false
     let mut deferred: Option[ServeInput] = None
-    // A drain reaches the rows only behind every Close the Front sent before it: the
-    // session task asks the Front for a cut and tells the rows when it comes back, or
-    // when the Front's relay has ended and so can carry no earlier Close.
+    // A drain or a generation switch reaches the rows only behind every Close the Front
+    // sent before it: the session task asks the Front for a cut and acts when it comes
+    // back, or when the Front's relay has ended and so can carry no earlier Close. The
+    // cuts come back in the order they were asked.
+    let mut cuts: Deque[CutWait] = deque.new()
+    let mut relay_live = true
     let mut drain_told = false
     let mut cut_asked = false
-    // True while no Front relay is running.
-    let mut cut_reached = false
+    let mut drain_cut = false
     // The replaced generation's handle and the rows that may still hold it. The last
     // one to end or to answer that it holds nothing releases the generation.
     let mut renewing: Option[(u64, Map[u64, ()])] = None
@@ -1219,7 +1223,7 @@ fn serve_rows_loop(
                     }
                     let (next_taken, next_wait): (Sender[()], Receiver[()]) = channel.new(1u64)
                     front_taken = take next_taken
-                    cut_reached = false
+                    relay_live = true
                     accepting = Some(task.spawn(
                         tasks,
                         bytes 8192u64,
@@ -1270,14 +1274,11 @@ fn serve_rows_loop(
             // the last owner is gone; an arrival it brings now is dropped below.
             if !cut_asked {
                 cut_asked = true
-                if !cut_reached {
-                    cut_reached = !queue_front_output(
-                        front_fence.responses,
-                        CutSessions(front_fence.generation),
-                    )
+                if let Some(take wait) = cut_ask(mut cuts, relay_live, front_fence, DrainCut) {
+                    cut_reached(take wait, mut drain_cut, mut effects)
                 }
             }
-            if cut_reached && !drain_told {
+            if drain_cut && !drain_told {
                 drain_told = true
                 let _ = replace(mut refusing, map.new())
                 let closing_ids = serve_row_ids(
@@ -1402,6 +1403,13 @@ fn serve_rows_loop(
             Regenerated(
                 take applied,
             ) => if let Some(
+                take wait,
+            ) = cut_ask(mut cuts, relay_live, front_fence, RenewCut(take applied)) {
+                cut_reached(take wait, mut drain_cut, mut effects)
+            },
+            RenewRows(
+                take applied,
+            ) => if let Some(
                 (retired, take holding, lookup),
             ) = serve_row_regenerated(
                 step_ops(
@@ -1458,10 +1466,13 @@ fn serve_rows_loop(
                 }
             },
             FrontCut(generation) => {
-                if generation != front_fence.generation || !cut_asked || cut_reached {
+                if generation != front_fence.generation {
                     return Error(Network(Denied))
                 }
-                cut_reached = true
+                let Some(take wait) = deque.pop_front(mut cuts) else {
+                    return Error(Network(Denied))
+                }
+                cut_reached(take wait, mut drain_cut, mut effects)
             },
             FrontParked(generation, heads, active) => {
                 let Some(control) = view lifecycle else {
@@ -1504,7 +1515,10 @@ fn serve_rows_loop(
                 replacement = Some(box.unbox(take front))
             },
             AcceptEnded => {
-                cut_reached = true
+                relay_live = false
+                while let Some(take wait) = deque.pop_front(mut cuts) {
+                    cut_reached(take wait, mut drain_cut, mut effects)
+                }
                 if !can_replace {
                     if !retiring && !serve_closing(lifecycle, time) {
                         return Error(Network(Reset))

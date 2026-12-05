@@ -2244,38 +2244,46 @@ fn front_malformed_message_drops_only_its_session(
     Ok(())
 }
 
-// Law 1b: the Front answers a drain's CutSessions behind every Closed it sent before it,
-// so the Place tells its rows of the drain only after an earlier violation has arrived.
+// Law 1b: the Front answers each CutSessions behind every Closed it sent before it, so the
+// Place tells its rows of a drain, or renews them on a generation switch, only after an
+// earlier violation has arrived. The cut is asked again for each: a second answer follows a
+// later violation too.
 @test
 fn front_cut_follows_an_earlier_close(n: Net, c: Clock, tasks: Tasks) -> Result[(), u64] waits {
     let mut law = framed_law(n, c, tasks)
-    let (broken, take bad_source, take bad_sink) = framed_law_client(mut law, n)
-    let mut bad_writer = take bad_sink
-    let mut bad_reader = take bad_source
-    result
-        .unwrap(host.send_pair(
-        mut bad_writer,
-        framed_law_frame(130u8, b"\x07\x00\x00\x00evil"),
-        b"",
-        Never,
-    ))
-    // The peer holds its 1007, so the Front has already sent this session's Closed.
-    let mut close: Bytes = list.with_capacity(4u64)
-    if !read_exact(mut bad_reader, mut close, 4u64, Never) || close != b"\x88\x02\x03\xef" {
-        return Error(1u64)
-    }
-    framed_law_send(mut law, CutSessions(1u64))
-    let Closed(ended, Violation(1007u16)) = framed_law_receive(mut law) else {
-        return Error(2u64)
-    }
-    if ended != broken {
-        return Error(3u64)
-    }
-    let SessionsCut(1u64) = framed_law_receive(mut law) else {
-        return Error(4u64)
+    // Every peer stays open to the end, so the Front sends nothing more for a closed session.
+    let mut peers: List[(ReadHalf, WriteHalf)] = list.with_capacity(2u64)
+    for pass in 0u64 .. 2u64 {
+        let (broken, take bad_source, take bad_sink) = framed_law_client(mut law, n)
+        let mut bad_writer = take bad_sink
+        let mut bad_reader = take bad_source
+        result
+            .unwrap(host.send_pair(
+            mut bad_writer,
+            framed_law_frame(130u8, b"\x07\x00\x00\x00evil"),
+            b"",
+            Never,
+        ))
+        // The peer holds its 1007, so the Front has already sent this session's Closed.
+        let mut close: Bytes = list.with_capacity(4u64)
+        if !read_exact(mut bad_reader, mut close, 4u64, Never) || close != b"\x88\x02\x03\xef" {
+            return Error(1u64 + 4u64 * pass)
+        }
+        framed_law_send(mut law, CutSessions(1u64))
+        let Closed(ended, Violation(1007u16)) = framed_law_receive(mut law) else {
+            return Error(2u64 + 4u64 * pass)
+        }
+        if ended != broken {
+            return Error(3u64 + 4u64 * pass)
+        }
+        let SessionsCut(1u64) = framed_law_receive(mut law) else {
+            return Error(4u64 + 4u64 * pass)
+        }
+        list.push(mut peers, (take bad_reader, take bad_writer))
     }
     let FramedLaw(group: take group, ..) = take law
     let _ = task.cancel_join(take group)
+    drop(take peers)
     Ok(())
 }
 

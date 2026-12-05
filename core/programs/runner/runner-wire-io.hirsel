@@ -553,6 +553,36 @@ fn renew_settle(mut renewing: Option[(u64, Map[u64, ()])], row: Option[u64]) {
     }
 }
 
+// Work in the session task that waits on a Front cut. The Front answers each CutSessions
+// behind every Closed it sent before it, so a drain or a generation switch reaches the rows
+// only after those Closes and cannot take a session's cause from them.
+type CutWait: send = DrainCut | RenewCut(Sender[()])
+
+// Asks the Front for a cut on behalf of `wait`. Answers `wait` back when no Front relay can
+// carry an earlier Close, so it is reached at once.
+fn cut_ask(
+    mut cuts: Deque[CutWait],
+    relay_live: bool,
+    fence: FrontFence,
+    take wait: CutWait,
+) -> Option[CutWait] waits {
+    if relay_live && queue_front_output(fence.responses, CutSessions(fence.generation)) {
+        deque.push_back(mut cuts, take wait)
+        return None
+    }
+    Some(take wait)
+}
+
+// A reached drain cut lets the session task tell its rows; a reached switch renews them.
+fn cut_reached(take wait: CutWait, mut drain_cut: bool, mut effects: Deque[ServeInput]) {
+    match take wait {
+        DrainCut => {
+            drain_cut = true
+        },
+        RenewCut(take applied) => deque.push_back(mut effects, RenewRows(take applied)),
+    }
+}
+
 // Takes the activated generation's allocator. Returns its stamp and the handle of
 // the generation it replaced.
 fn shared_regenerate[C: send](
