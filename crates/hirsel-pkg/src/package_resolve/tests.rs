@@ -105,6 +105,43 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
         .find(|package| package.package == jwtbind.compiler_id())
         .unwrap();
     assert!(supplied.toolchain);
+
+    // bug: the library root lost to the installed copy for a toolchain package only a
+    // published library binds. An app outside the root binds mcp alone; the root's
+    // jwtbind source, not the installed archive, answers mcp's toolchain binding.
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("hirsel.hcfg"),
+        format!(
+            r#"pkg_v1.Package(name: "fixture.test/outside", version: "1.0.0", min_hirsel: "0.4.4",
+                charge: ChargeV1, sources: [("main.hirsel", "main")], dependencies: [
+                ("mcp", Published(package: "fixture.test/mcp", major: 1, root: "{root}",
+                    locator: Store, authority: [])),
+            ])"#
+        ),
+    )
+    .unwrap();
+    fs::write(outside.join("main.hirsel"), "").unwrap();
+    let workspace = Workspace::discover(&outside)
+        .unwrap()
+        .unwrap()
+        .with_library_root(Some(dir.path()));
+    let selected = workspace.selected().unwrap().clone();
+    let store = PackageStore::new(Some(dir.path().join("store"))).unwrap();
+    let resolution = super::Resolution::resolve(workspace, store, true).unwrap();
+    let request = resolution
+        .package_dir(&selected, false, || {
+            panic!("the library root supplies jwtbind")
+        })
+        .unwrap();
+    let supplied = request
+        .dependencies
+        .iter()
+        .find(|package| package.package == jwtbind.compiler_id())
+        .unwrap();
+    assert!(supplied.toolchain);
+    assert_eq!(supplied.sources[0].file, jwtbind_dir.join("api.hirsel"));
 }
 
 #[test]

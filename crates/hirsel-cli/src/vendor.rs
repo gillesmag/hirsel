@@ -53,7 +53,10 @@ fn release_record() -> Option<String> {
 fn info(workspace: Option<&Workspace>, lock: Option<&[u8]>) -> Result<Info, Failure> {
     let release_record_sha256 = release_record();
     let workspace = workspace.map(|workspace| {
-        let members: Vec<String> = workspace.members.keys().map(ToString::to_string).collect();
+        let members: Vec<String> = (workspace.members.iter())
+            .filter(|(_, member)| !member.supplied())
+            .map(|(id, _)| id.to_string())
+            .collect();
         hex(archive_digest(members.join("\n").as_bytes()))
     });
     let lock_sha256 = lock.map(|lock| hex(archive_digest(lock)));

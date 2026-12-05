@@ -62,3 +62,60 @@ pub(super) fn archive_entries(
     }
     Ok(reached)
 }
+
+/// A member's root by section 6: its member bindings encoded as their roots, after them.
+pub(super) fn member_root(
+    members: &Members,
+    encoded: &mut Encoded,
+    id: &Id,
+) -> Result<Root, String> {
+    let mut pending = vec![(id, false)];
+    while let Some((current, ready)) = pending.pop() {
+        if encoded.contains_key(current) {
+            continue;
+        }
+        let member = &members[current];
+        if crate::package_manifest::name::identifier(&current.name) && !member.toolchain {
+            return Err(format!(
+                "{}: {current} can only be packed from the invoker's library root",
+                member.manifest_path.display()
+            ));
+        }
+        if !ready {
+            pending.push((current, true));
+            for (dep, edge) in &member.edges {
+                if matches!(edge, Edge::Member) {
+                    pending.push((dep, false));
+                }
+            }
+            continue;
+        }
+        member.check_pins()?;
+        let mut content = member.content.clone();
+        content.bindings = member
+            .aliases
+            .iter()
+            .map(|(alias, id)| {
+                let binding = match &member.edges[id] {
+                    Edge::Toolchain => Binding::Toolchain,
+                    Edge::Member if members[id].toolchain => Binding::Toolchain,
+                    Edge::Member => Binding::Exact(encoded[id].0),
+                    Edge::Published(pin, _) => Binding::Exact(*pin),
+                };
+                (alias.clone(), (id.clone(), binding))
+            })
+            .collect();
+        let (root, bytes) = content.inventory()?.encode()?;
+        encoded.insert(
+            current.clone(),
+            (
+                root,
+                Library {
+                    content,
+                    encoded: bytes.into(),
+                },
+            ),
+        );
+    }
+    Ok(encoded[id].0)
+}

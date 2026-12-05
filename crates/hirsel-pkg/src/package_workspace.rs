@@ -19,6 +19,7 @@ pub enum Edge {
 
 mod cache;
 mod capture;
+mod library;
 pub use cache::WorkspaceCache;
 use cache::{Layout, MemberPlan, Trace};
 use capture::{CaptureBudget, capture_member};
@@ -27,7 +28,11 @@ pub use capture::{WorkspaceRootRefusal, archive_path, cycles};
 pub struct Member {
     pub directory: PathBuf,
     pub(crate) directory_id: Option<FileId>,
+    /// Bound where the toolchain would be: the library root supplies this package's source.
     pub(crate) toolchain: bool,
+    /// Brought in from the invoker's library root for a toolchain binding; not a workspace
+    /// member. Its `directory` is absolute.
+    pub(crate) supplied: bool,
     pub manifest_path: PathBuf,
     pub package: Package,
     pub edges: BTreeMap<Id, Edge>,
@@ -56,6 +61,9 @@ pub struct Workspace {
     pub workspace_dependencies: BTreeMap<String, Dependency>,
     pub incomplete: bool,
     root_refusal: Option<WorkspaceRootRefusal>,
+    /// The invoker's library root (`--libraries`): every toolchain package it holds is built
+    /// from its source there, never from the installed copy.
+    pub(crate) library_root: Option<PathBuf>,
     inputs: BTreeSet<FileId>,
     manifests: Manifests,
 }
@@ -229,7 +237,8 @@ fn discover(
 impl Workspace {
     /// Use the invoker's library root to identify source members supplied by the
     /// toolchain. Match the directory captured during discovery, including when
-    /// the selected library root supplies a member through a symlink.
+    /// the selected library root supplies a member through a symlink. Resolution
+    /// supplies every other toolchain package the root holds from its source.
     pub fn with_library_root(mut self, root: Option<&Path>) -> Self {
         let held: BTreeSet<_> = root
             .and_then(|root| std::fs::read_dir(root.join("programs")).ok())
@@ -244,6 +253,7 @@ impl Workspace {
             member.toolchain = member.directory_id.is_some_and(|id| held.contains(&id))
                 && crate::package_content::toolchain_major(&id.name) == Some(id.major);
         }
+        self.library_root = root.map(Path::to_owned);
         self
     }
 
@@ -802,6 +812,7 @@ impl Workspace {
                 directory,
                 directory_id: Some(directory_id),
                 toolchain: false,
+                supplied: false,
                 manifest_path,
                 package,
                 edges,
@@ -859,6 +870,7 @@ impl Workspace {
             workspace_dependencies,
             incomplete,
             root_refusal,
+            library_root: None,
             inputs,
             manifests,
         }))
@@ -899,6 +911,12 @@ impl Workspace {
 }
 
 impl Member {
+    /// Whether the library root supplied this toolchain package to resolution; it is not a
+    /// member of the workspace.
+    pub fn supplied(&self) -> bool {
+        self.supplied
+    }
+
     pub fn check_pins(&self) -> Result<(), String> {
         for (module, foreign) in &self.content.foreign {
             let rows: Vec<(String, &ArchiveRow)> = match &foreign.code {

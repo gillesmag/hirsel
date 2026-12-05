@@ -336,7 +336,9 @@ refusal stops it:
 4. **Binding.** Bind each `name@major` once. Builds never solve: every identity's root is
    fixed by the manifests alone, and this step only checks it.
    - Toolchain packages bind to the toolchain. A toolchain package's published binding is an
-     exact edge to the root the toolchain pins.
+     exact edge to the root the toolchain pins. Under an invoker's library root, a toolchain
+     package the root holds under `programs/` binds to that source, and a held package that
+     cannot stand in for the binding is refused ([library sources](cli.md#library-sources)).
      In a toolchain source workspace, a published pin's `Toolchain(X@1)` edge binds to
      the matching bare-named member supplied by the invoker's library root. The closure
      uses that member's own bindings.

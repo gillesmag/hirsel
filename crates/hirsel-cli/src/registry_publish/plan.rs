@@ -184,6 +184,9 @@ fn registry_roots(resolution: &Resolution) -> BTreeSet<Root> {
     let active = |id, root| resolution.published.get(id) == Some(root);
     let mut roots = BTreeSet::new();
     for member in resolution.workspace.members.values() {
+        if member.supplied() {
+            continue;
+        }
         for (id, edge) in &member.edges {
             if let Edge::Published(root, Some(SourceLocation::Registry(_))) = edge
                 && active(id, root)

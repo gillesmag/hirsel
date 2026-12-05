@@ -853,6 +853,26 @@ Workspace JSON is available for tests. It cannot be combined with
 `--logical-charge-report` and `--coverage-out`, which
 name one package or one output.
 
+### Library sources
+
+`--libraries ROOT` names a library root: `ROOT/core`, `ROOT/std` and, under
+`ROOT/programs`, toolchain package sources. `--source-core` and `--source-std` check core
+and std from those sources, from `./core` when `--libraries` is absent. Every command that
+resolves a package (`check`, `build`, `run`, `test`, `inspect`, `lock`, `pack`, `vendor`,
+`publish` and the others that take `--libraries`) binds toolchain packages by one rule:
+
+- A toolchain package the closure binds, whether a member's `Toolchain` dependency or a
+  published library's toolchain binding, resolves to `ROOT/programs/NAME` when that
+  directory exists, with its path dependencies there. Only a package the root does not
+  hold resolves to the installed copy. `ROOT/programs/hirsel.hcfg` names its source
+  workspace; without one, the packages `ROOT/programs` holds form it.
+- A held package that cannot stand in for the binding is refused, naming the package and
+  the reason, and the request exits 2: a directory without a readable package manifest,
+  a manifest of another package or another major, or a path dependency on a package the
+  toolchain does not supply. The installed copy never answers in its place.
+
+A package supplied this way keeps its toolchain lock row and is not a workspace member.
+
 ## Native build options
 
 `hirsel run` uses a temporary executable in the request's store by default.

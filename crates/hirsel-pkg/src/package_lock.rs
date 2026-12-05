@@ -231,6 +231,9 @@ pub fn make_rows(resolution: &Resolution) -> Rows {
         }))
         .collect();
     for (id, member) in &resolution.workspace.members {
+        if member.supplied {
+            continue;
+        }
         let dir = if member.directory.as_os_str().is_empty() {
             "."
         } else {

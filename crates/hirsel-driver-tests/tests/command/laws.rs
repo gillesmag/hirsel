@@ -310,25 +310,7 @@ fn refusal_cases_keep_their_corpus_rules() {
     // them and the runner binds its private PACK-17 operations; a `runner@1` anywhere
     // else is a plain package (launch.md, "Private prefix").
     let law = PackageLaw::new();
-    let libraries = law.path("work");
-    std::fs::create_dir(&libraries).unwrap();
-    for entry in std::fs::read_dir(&law.libraries).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_name() != "programs" {
-            std::os::unix::fs::symlink(entry.path(), libraries.join(entry.file_name())).unwrap();
-        }
-    }
-    let programs = law.libraries.join("programs");
-    for package in ["store", "runner"] {
-        copy_tree(
-            &programs.join(package),
-            &law.path(&format!("work/programs/{package}")),
-        );
-    }
-    law.write(
-        "work/programs/hirsel.hcfg",
-        "pkg_v1.Workspace(members: [\"store\", \"runner\"])\n",
-    );
+    let libraries = library_tree(&law, &["store", "runner"]);
     let cases = [
         ("refusals/ctx-escape.hirsel", "OWN-20", "3:49"),
         ("refusals/ctx-send.hirsel", "CONC-2", "6:46"),
@@ -390,6 +372,77 @@ fn refusal_cases_keep_their_corpus_rules() {
         format!("// expect: refuse {rule} at {}:{column}", line + 1)
     });
     assert_eq!(rows(Some(1)), all(false));
+}
+
+/// A library root at `work`: the law's own libraries, with editable copies of `packages`
+/// as its `programs` workspace.
+fn library_tree(law: &PackageLaw, packages: &[&str]) -> std::path::PathBuf {
+    let libraries = law.path("work");
+    std::fs::create_dir(&libraries).unwrap();
+    for entry in std::fs::read_dir(&law.libraries).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != "programs" {
+            std::os::unix::fs::symlink(entry.path(), libraries.join(entry.file_name())).unwrap();
+        }
+    }
+    let programs = law.libraries.join("programs");
+    for package in packages {
+        copy_tree(
+            &programs.join(package),
+            &law.path(&format!("work/programs/{package}")),
+        );
+    }
+    law.write(
+        "work/programs/hirsel.hcfg",
+        format!("pkg_v1.Workspace(members: {packages:?})\n"),
+    );
+    libraries
+}
+
+#[test]
+fn libraries_supply_a_toolchain_dependency_from_source() {
+    // bug: `--libraries` lost to a `Toolchain` dependency, so a mutant in the supplied
+    // store passed against the installed copy (S&R 30325, 30326). The oracle is the
+    // mutant itself: only store's source in the library root calls `fail`.
+    let law = PackageLaw::new();
+    let libraries = library_tree(&law, &["store"]);
+    let layout = "work/programs/store/store-api-layout.hirsel";
+    let source = std::fs::read_to_string(law.path(layout)).unwrap();
+    let body = "    option.unwrap(charge.seq(bytes[pages.PageTree], pages.KEYED_TREE_COUNT))\n";
+    assert_eq!(source.matches(body).count(), 1);
+    law.write(
+        layout,
+        source.replace(body, "    fail(\"supplied store mutant\")\n"),
+    );
+    law.app(
+        "app",
+        r#"dependencies: [("std", Toolchain(package: "std", major: 1, authority: [])), ("store", Toolchain(package: "store", major: 1, authority: []))], tests: Some(Tests(sources: [("laws.hirsel", "main")], root_limit: Some(67108864), grants: [], runs: [])),"#,
+    );
+    law.write(
+        "app/laws.hirsel",
+        "@test\nfn snapshot_backing() -> Result[(), ()] {\n    if store.snapshot_backing_bytes() > 0u64 { Ok(()) } else { Error(()) }\n}\n",
+    );
+    let libraries = libraries.to_str().unwrap();
+    let (status, out, err) = law.run(&["test", "app", "--libraries", libraries]);
+    assert_eq!(status, Some(1), "{out}\n{err}");
+    assert!(
+        format!("{out}{err}").contains("supplied store mutant"),
+        "{out}\n{err}"
+    );
+
+    // A supplied package of another major cannot stand in for the binding.
+    let manifest = "work/programs/store/hirsel.hcfg";
+    let text = std::fs::read_to_string(law.path(manifest)).unwrap();
+    law.write(
+        manifest,
+        text.replacen("version: \"1.0.0\"", "version: \"2.0.0\"", 1),
+    );
+    PackageLaw::refuse(
+        law.run(&["test", "app", "--libraries", libraries]),
+        &format!(
+            "store@1: --libraries {libraries} cannot supply it: {libraries}/programs/store/hirsel.hcfg is store@2, but the toolchain binding requires major 1"
+        ),
+    );
 }
 
 fn copy_tree(from: &std::path::Path, to: &std::path::Path) {

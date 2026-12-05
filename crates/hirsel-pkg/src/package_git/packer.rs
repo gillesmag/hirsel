@@ -596,6 +596,7 @@ impl Graph<'_> {
                     directory: PathBuf::from(draft.relative),
                     directory_id: None,
                     toolchain: false,
+                    supplied: false,
                     manifest_path: draft.manifest_path,
                     package: draft.package,
                     edges,

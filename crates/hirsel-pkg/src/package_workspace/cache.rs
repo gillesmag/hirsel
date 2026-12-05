@@ -175,6 +175,7 @@ impl WorkspaceCache {
                         directory: plan.directory.clone(),
                         directory_id: Some(plan.id),
                         toolchain: false,
+                        supplied: false,
                         manifest_path: plan.manifest.clone(),
                         package: plan.package.clone(),
                         edges: plan.edges.clone(),
@@ -195,6 +196,7 @@ impl WorkspaceCache {
                 workspace_dependencies: layout.workspace_dependencies.clone(),
                 incomplete: false,
                 root_refusal: None,
+                library_root: None,
                 inputs,
                 manifests,
             }));

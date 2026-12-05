@@ -11,7 +11,8 @@ mod archive;
 mod guest_archives;
 mod minimums;
 mod pins;
-use archive::{archive_entries, assemble};
+mod supply;
+use archive::{archive_entries, assemble, member_root};
 pub(crate) use pins::via;
 use pins::{incoming, source, toolchain_bound};
 
@@ -151,8 +152,9 @@ fn best_paths(graph: &Graph, libraries: &Libraries) -> Paths {
         })
         .collect();
     let mut queue: BTreeSet<_> = members
-        .keys()
-        .filter(|id| !bound.contains(*id))
+        .iter()
+        .filter(|(id, member)| !bound.contains(*id) && !member.supplied)
+        .map(|(id, _)| id)
         .map(|id| (1, vec![id.clone()], Node::Member(id.clone())))
         .collect();
     let mut paths = BTreeMap::new();
@@ -268,8 +270,16 @@ fn acquire(
     mut cached: Libraries,
     fetch: &mut Fetch<'_>,
 ) -> Result<(Libraries, Declarations), Failure> {
+    // A supplied package's sources fetch what it binds, but its lock rows name it as the
+    // toolchain package that pins them, so they stay out of `declared`.
     let mut declared = BTreeMap::new();
+    let mut carried = BTreeMap::new();
     for member in graph.members.values() {
+        let declared = if member.supplied {
+            &mut carried
+        } else {
+            &mut declared
+        };
         for (id, edge) in &member.edges {
             if let Edge::Published(root, Some(source)) = edge
                 && !graph.members.contains_key(id)
@@ -332,7 +342,10 @@ fn acquire(
                         Some(library) => Entry::Present(library?),
                         None => match entries.remove(&root) {
                             Some(entry) => {
-                                let source = declared.get(&root).map(|(_, source)| source);
+                                let source = declared
+                                    .get(&root)
+                                    .or_else(|| carried.get(&root))
+                                    .map(|(_, source)| source);
                                 match entry? {
                                     Entry::Present(_) if !store.supplies(source, root)? => {
                                         Entry::Missing
@@ -369,6 +382,7 @@ fn acquire(
         fill_sources(&pending, &mut cached, fetch, |root| {
             declared
                 .get(&root)
+                .or_else(|| carried.get(&root))
                 .map(|(id, source)| (id, root, source, None))
         })?;
         let mut acquired = opened;
@@ -691,59 +705,6 @@ fn pack_displaced(binder: &Id, id: &Id, recorded: Root, effective: Root) -> Stri
     )
 }
 
-/// A member's root by section 6: its member bindings encoded as their roots, after them.
-fn member_root(members: &Members, encoded: &mut Encoded, id: &Id) -> Result<Root, String> {
-    let mut pending = vec![(id, false)];
-    while let Some((current, ready)) = pending.pop() {
-        if encoded.contains_key(current) {
-            continue;
-        }
-        let member = &members[current];
-        if crate::package_manifest::name::identifier(&current.name) && !member.toolchain {
-            return Err(format!(
-                "{}: {current} can only be packed from the invoker's library root",
-                member.manifest_path.display()
-            ));
-        }
-        if !ready {
-            pending.push((current, true));
-            for (dep, edge) in &member.edges {
-                if matches!(edge, Edge::Member) {
-                    pending.push((dep, false));
-                }
-            }
-            continue;
-        }
-        member.check_pins()?;
-        let mut content = member.content.clone();
-        content.bindings = member
-            .aliases
-            .iter()
-            .map(|(alias, id)| {
-                let binding = match &member.edges[id] {
-                    Edge::Toolchain => Binding::Toolchain,
-                    Edge::Member if members[id].toolchain => Binding::Toolchain,
-                    Edge::Member => Binding::Exact(encoded[id].0),
-                    Edge::Published(pin, _) => Binding::Exact(*pin),
-                };
-                (alias.clone(), (id.clone(), binding))
-            })
-            .collect();
-        let (root, bytes) = content.inventory()?.encode()?;
-        encoded.insert(
-            current.clone(),
-            (
-                root,
-                Library {
-                    content,
-                    encoded: bytes.into(),
-                },
-            ),
-        );
-    }
-    Ok(encoded[id].0)
-}
-
 /// Packs member `id` of a member graph read from a commit (GIT-2 steps 5 and 6): acquires
 /// what it reaches through `fetch`, checks the graph as resolution does, and returns the
 /// archive bytes and the decoded bundle, verified by the caller.
@@ -829,13 +790,20 @@ impl Resolution {
         packing: Option<&Id>,
     ) -> Result<Self, Failure> {
         let manifest = workspace.directory.join(crate::package_dir::MANIFEST);
-        let graph = Graph {
-            manifest: &manifest,
-            members: &workspace.members,
-            selections: &workspace.selections,
-        };
         let mut inputs = Vec::new();
-        let (libraries, declarations) = {
+        let direct: Vec<_> = (workspace.members.values())
+            .flat_map(|member| member.edges.iter())
+            .filter(|(_, edge)| matches!(edge, Edge::Toolchain))
+            .map(|(id, _)| id.clone())
+            .collect();
+        supply::supply(&mut workspace, &direct)?;
+        let mut cached = cached;
+        let (libraries, declarations) = loop {
+            let graph = Graph {
+                manifest: &manifest,
+                members: &workspace.members,
+                selections: &workspace.selections,
+            };
             let directory = &workspace.root;
             let mut fetch = |request: FetchRequest<'_>| match request {
                 FetchRequest::Bundle(id, root, source) => {
@@ -845,7 +813,13 @@ impl Resolution {
                 }
                 FetchRequest::Frames(frames) => store.fetch_frames(frames, fetched),
             };
-            acquire(&graph, &store, offline, cached, &mut fetch)?
+            let (libraries, declarations) = acquire(&graph, &store, offline, cached, &mut fetch)?;
+            // A published library can bind a toolchain package the members do not.
+            let bound = toolchain_bound(&graph, &libraries);
+            if !supply::supply(&mut workspace, &bound)? {
+                break (libraries, declarations);
+            }
+            cached = libraries;
         };
         let mut encoded = BTreeMap::new();
         let pins = guest_archives::expand(
@@ -861,6 +835,7 @@ impl Resolution {
         };
         let (toolchain, published) = settle(&graph, &libraries, &mut encoded, packing)?;
         guest_archives::check(pins, &published)?;
+        let toolchain = supply::with_supplied(&workspace, toolchain);
         for identity in inputs {
             workspace.record_input(identity);
         }
@@ -880,8 +855,18 @@ impl Resolution {
     /// their pin checks. Local packed roots still depend on the files captured
     /// from disk and must be checked again against the resolved libraries.
     pub fn refresh_editor_sources(&mut self, mut workspace: Workspace) -> Result<(), Failure> {
+        let supplied: Vec<_> = (self.workspace.members.iter())
+            .filter(|(_, member)| member.supplied)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in supplied {
+            let member = self.workspace.members.remove(&id).unwrap();
+            workspace.members.entry(id).or_insert(member);
+        }
+        workspace.library_root = self.workspace.library_root.clone();
         if self.encoded.is_empty() {
-            for (id, member) in &mut workspace.members {
+            // A carried supplied member already holds its generated sources.
+            for (id, member) in workspace.members.iter_mut().filter(|(_, m)| !m.supplied) {
                 for module in member.package.guest_archives.keys() {
                     let path = format!("{module}.hirsel");
                     let generated = self.workspace.members[id].content.files[&path].clone();
@@ -904,7 +889,7 @@ impl Resolution {
             };
             let (toolchain, published) = settle(&graph, &self.libraries, &mut encoded, None)?;
             guest_archives::check(pins, &published)?;
-            self.toolchain = toolchain;
+            self.toolchain = supply::with_supplied(&workspace, toolchain);
             self.published = published;
             self.encoded = encoded;
         }
