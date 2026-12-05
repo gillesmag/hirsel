@@ -331,6 +331,8 @@ jobs:
   proofs-tla:
     # Every Store, Runner and Fleet model cell with its mutants, holes, witnesses and traces.
     uses: ./.github/workflows/formal-proofs.yml
+    with:
+      tier: N
 
   verdict:
     # Posts ci/nightly on the main commit it tested; never issues or comments.

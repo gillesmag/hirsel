@@ -166,6 +166,12 @@ BASELINES = [
     ("retention-v2164-export", "StoreRetention", "v2164", "retention_export", True),
 ]
 
+# Baselines that are their own proofs-tla cell (`--module StoreRetention-<suffix>`): one TLC run
+# each, 34, 22, 16 and 8 minutes on 4 hosted workers (run 47545522852), against about 5 minutes for
+# the rest of StoreRetention. The deep baselines are the cell StoreRetention-deep.
+OWN_CELL = {"retention-count3157": "count3157", "retention-v2164": "v2164",
+            "retention-v2164-build": "build", "retention-v2164-tail": "tail"}
+
 # (trace name, module, rules, bounds, invariant): v2.157 as written must violate it.
 HOLES = [
     ("tiered-idle-v2157", "StoreRetention", "v2157", "retention", "RetainReachable"),
@@ -519,7 +525,8 @@ def trace_text(out):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--save-traces", action="store_true", help="write known-hole counterexamples to traces/")
-    ap.add_argument("--deep", action="store_true", help="also run the fork and export-lease baselines")
+    ap.add_argument("--deep", action="store_true",
+                    help="also run the fork and export-lease baselines (alone: --module StoreRetention-deep)")
     ap.add_argument("--skip-python", action="store_true", help="skip the §3.9 Python models")
     ap.add_argument("--trace", default=str(TRACE_GREEN), help="retention or archive NDJSON trace that must conform")
     ap.add_argument("--trace-from-tests", metavar="JSON",
@@ -544,11 +551,13 @@ def main():
 
         print("== baselines (every invariant holds)", flush=True)
         for name, module, rules, bounds, deep in BASELINES:
-            if deep and not args.deep:
-                if not checks.listing:
-                    print(f"  skip  {name} (--deep)", flush=True)
+            # The deep baselines are their own cell, StoreRetention-deep (tier N only); a whole run
+            # takes them with --deep.
+            cell = f"{module}-deep" if deep else f"{module}-{OWN_CELL[name]}" if name in OWN_CELL else module
+            if deep and checks.module is None and not checks.listing and not args.deep:
+                print(f"  skip  {name} (--deep)", flush=True)
                 continue
-            if not checks.want(module, f"baseline/{name}"):
+            if not checks.want(cell, f"baseline/{name}"):
                 continue
             invariants = ARCHIVE_INVARIANTS if bounds == "archive" else INVARIANTS[module]
             ok, violated, stats, out = tlc(module, rules, "none", bounds, invariants, tmp,

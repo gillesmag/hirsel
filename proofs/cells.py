@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The hosted proofs-tla matrix: one cell per module of the Store, Runner and Fleet models.
 
-    python3 proofs/cells.py plan [--base SHA]          the cells to run, as a JSON list
+    python3 proofs/cells.py plan --tier M|N [--base SHA]   the cells to run, as a JSON list
     python3 proofs/cells.py run CELL --report FILE     run one cell, write its verdict report
     python3 proofs/cells.py verdict PLAN REPORTS OUT   per-cell gates and the run summary
 
@@ -15,8 +15,9 @@ EXTENDS or INSTANCEs, nor that cell's trace wrapper `Trace<Module>`. A new model
 matrix that way.
 
 Tier N (linux-full.yml) plans every cell. Tier M (linux-ci.yml) plans the cells of each area that
-`git diff BASE..HEAD` touches (AREA_PATHS, or SHARED for all areas). An empty BASE plans every cell.
-The models of an area EXTEND one another, so gating is by area, not by file.
+`git diff BASE..HEAD` touches (AREA_PATHS, or SHARED for all areas), except the NIGHTLY cells; an
+empty BASE plans every tier M cell. The models of an area EXTEND one another, so gating is by area,
+not by file.
 """
 
 import argparse
@@ -39,6 +40,11 @@ AREA_PATHS = {
 SHARED = ["proofs/formal_tools.py", "proofs/cells.py", ".github/workflows/formal-proofs.yml"]
 # The tools a cell installs besides Java and the TLC jars.
 TOOLS = {"Quint": "quint", "Veil": "veil", "python": "none"}
+# Cells only tier N runs, and their job timeout in minutes (others take TIMEOUT). The deep Store
+# baselines (the fork row and the export lease, S&R review on lane 5369) are 5-25 minutes each on
+# 8 workers; the timeout grows for them, never the bounds shrink.
+NIGHTLY = {"store-StoreRetention-deep": 240}
+TIMEOUT = 120
 COUNTS = re.compile(r"^\s*(\d+)/(\d+) (?:head )?mutants (?:caught|refused)$", re.MULTILINE)
 
 
@@ -60,8 +66,8 @@ def cells():
         modules = list(dict.fromkeys(module for module, _ in listed(area)))
         if not modules:
             raise SystemExit(f"proofs/{area}/check_proofs.py --list names no check")
-        out += [{"cell": f"{area}-{module}", "area": area, "module": module, "tools": TOOLS.get(module, "tlc")}
-                for module in modules]
+        out += [{"cell": f"{area}-{module}", "area": area, "module": module, "tools": TOOLS.get(module, "tlc"),
+                 "timeout": NIGHTLY.get(f"{area}-{module}", TIMEOUT)} for module in modules]
     return out
 
 
@@ -108,8 +114,11 @@ def plan(args):
         print(f"cells: {problem}", file=sys.stderr)
     if problems:
         return 1
+    if args.tier == "N":
+        print(json.dumps(all_cells))
+        return 0
     areas = touched(args.base)
-    print(json.dumps([c for c in all_cells if c["area"] in areas]))
+    print(json.dumps([c for c in all_cells if c["area"] in areas and c["cell"] not in NIGHTLY]))
     return 0
 
 
@@ -172,6 +181,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
+    p.add_argument("--tier", choices=("M", "N"), required=True)
     p.add_argument("--base", default="")
     p.set_defaults(func=plan)
     r = sub.add_parser("run")

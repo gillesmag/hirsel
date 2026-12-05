@@ -4,17 +4,26 @@ name: Formal proofs
 # its Veil proof. One matrix cell per module (proofs/cells.py). A surviving mutant, an unreached
 # witness or a cell that ran no check is red.
 # Tier M (linux-ci.yml) passes TESTED as `base` and runs the cells of each area the diff touches;
-# tier N (linux-full.yml) passes no base and runs every cell. A dispatch with no base runs every cell.
+# tier N (linux-full.yml, and a dispatch by default) runs every cell, including the nightly-only
+# StoreRetention-deep baselines.
 # `gates` maps `tla-<cell>` to its outcome for ci/main and ci/nightly.
 on:
   workflow_dispatch:
     inputs:
+      tier:
+        description: M runs the areas changed since base; N runs every cell
+        type: choice
+        options: [N, M]
+        default: N
       base:
         description: Run only the areas changed since this commit; empty runs every cell
         type: string
         default: ''
   workflow_call:
     inputs:
+      tier:
+        type: string
+        required: true
       base:
         type: string
         required: false
@@ -46,8 +55,9 @@ jobs:
         id: plan
         env:
           BASE: ${{ inputs.base }}
+          TIER: ${{ inputs.tier }}
         run: |
-          cells=$(python3 proofs/cells.py plan --base "$BASE")
+          cells=$(python3 proofs/cells.py plan --tier "$TIER" --base "$BASE")
           echo "cells=$cells" >> "$GITHUB_OUTPUT"
           jq -r '"Planned \(length) cell(s): \(map(.cell) | join(", "))"' <<< "$cells" >> "$GITHUB_STEP_SUMMARY"
 
@@ -56,7 +66,7 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.cells != '[]' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:

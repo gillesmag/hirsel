@@ -659,7 +659,7 @@ def briefs_root(root):
 
 def proof_gates(root):
     """The gates formal-proofs.yml reports: `tla-<cell>` for each proofs/cells.py cell, and `tla-plan`."""
-    listed = subprocess.run([sys.executable, str(root / 'proofs/cells.py'), 'plan'], capture_output=True, text=True)
+    listed = subprocess.run([sys.executable, str(root / 'proofs/cells.py'), 'plan', '--tier', 'N'], capture_output=True, text=True)
     if listed.returncode:
         return {'tla-plan'}
     return {'tla-plan'} | {f"tla-{cell['cell']}" for cell in json.loads(listed.stdout)}
