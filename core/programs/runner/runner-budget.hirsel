@@ -70,12 +70,14 @@ fn charged_task(n: u64) -> u64 {
 }
 
 // What the head spends beyond its Registry, publisher and mints: its wake helpers (the
-// forwarder, the park and sync relays at 64 KiB and the claim timer at 4 KiB, with their
-// forwarding inbox of 65 inputs), its pause and wall alarms (4 KiB each), its state, and
-// the largest entry it runs with that entry's call reserve (store.call_reserves: n and
-// one block charge). An attempt watcher can run alongside that entry.
+// park and sync relays at 64 KiB each, and the inbox of 65 inputs operate makes for it),
+// its pause and wall alarms (4 KiB each), its state, and the largest entry it runs with
+// that entry's call reserve (store.call_reserves: n and one block charge). An attempt
+// watcher can run alongside that entry. An operated head drains through operate's inbox,
+// so head_wakes spawns no forwarder for it, and the claim timer is the claims term's
+// (claim_recovery_bytes).
 fn head_own_bytes(rooms: RoomPlan, attempting: bool) -> Result[u64, Capacity] {
-    let relays = add_place_bytes(3u64 * charged_task(65536u64), charged_task(4096u64))?
+    let relays = 2u64 * charged_task(65536u64)
     let inbox = option.unwrap(charge.channel(bytes[HeadInput], 65u64))
     let wakes = add_place_bytes(relays, inbox)?
     let timers = 2u64 * charged_task(4096u64)

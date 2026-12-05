@@ -40,14 +40,19 @@ fn small_dialed_place(
     Ok(take config)
 }
 
-// Reserve 64 KiB per Registry and for publisher staging, and 1 MiB for the wire pool.
+// Reserve 64 KiB per Registry and for publisher staging, and the exact wire pool that funds
+// one default call window (Runner §3.1 "The place window W").
 fn funded_small_place(
     take supplied: local.Supplied,
 ) -> Result[runner.PlaceConfig[(), Hd, (), ()], Capacity] {
     let mut config = small_dialed_place(take supplied)?
     config.n_place = 65536u64
     config.publisher_bytes = Some(65536u64)
-    config.session.n_pool = 1048576u64
+    let window = runner.operator.call_window(runner.operator.defaults())
+    let Ok(floor) = runner.wire_pool_floor(config.session, config.max_sessions, window) else {
+        return Error(Capacity(requested: int.U64_MAX, available: 0u64))
+    }
+    config.session.n_pool = floor
     Ok(take config)
 }
 

@@ -288,8 +288,7 @@ fn budget_front_bytes() -> u64 {
 /// oracle: RUNNER-SPEC §12 "WebSocket serving memory": admission funds the Front's
 /// transport rows, scratch and link.
 fn keyed_budget_runner_bytes(config: PlaceConfig[(), (), (), ()]) -> u64 {
-    let head_own = 3u64 * budget_task(65536u64)
-        + budget_task(4096u64)
+    let head_own = 2u64 * budget_task(65536u64)
         + option.unwrap(charge.channel(bytes[HeadInput], 65u64))
         + 2u64 * budget_task(4096u64)
         + 262144u64
