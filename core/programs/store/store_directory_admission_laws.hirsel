@@ -19,7 +19,7 @@ fn directory_admission_serve(take fixture: AdmissionPort) -> u64 waits {
                     WindowsBacked(true)
                 }
             },
-                Open(mode: Read, ..) | Stat(..) => Failed(NotFound),
+            Open(mode: Read, ..) | Stat(..) => Failed(NotFound),
             Released(..) => continue,
             _ => fail(
                 "a refused Store directory received a mutation or a probe of the wrong handle",

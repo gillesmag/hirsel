@@ -285,7 +285,7 @@ fn host_refusal(why: store.DeployError) -> String {
             push_describe_refusal(mut refusal, found, supported)
             take refusal
         },
-            Store(ValidationFailed(text))
+        Store(ValidationFailed(text))
             | Store(WindowsBacked(text))
             | Scratch(WindowsBacked(text)) => string.from(text),
         Store(_) => "Store",

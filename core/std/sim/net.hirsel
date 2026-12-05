@@ -1019,7 +1019,7 @@ fn dispatch_directly(n: Network, pending: Deque[Call[NetOp]], incoming: NetOp) -
     }
     if count == 1 && !interrupted(n) {
         match incoming {
-                Ready(..) | Recv(..) => {
+            Ready(..) | Recv(..) => {
                 if let Some(c) = deque.front(pending) {
                     if let Send(..) = provide.net_op(c) {
                         return true

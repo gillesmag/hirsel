@@ -392,11 +392,11 @@ fn open_grant_kind(k: operator.OpenKind) -> launcher.GrantKind {
 fn binding_text(b: launcher.Binding) -> String {
     let mut text = kind_name(b.kind)
     match b.kind {
-            Secret | Cred => {
+        Secret | Cred => {
             string.push(mut text, ":\(b.param)=")
             string.join(mut text, b.values, " ")
         },
-            Dir | Env | Exec | Foreign | Loader | Net => {
+        Dir | Env | Exec | Foreign | Loader | Net => {
             string.push(mut text, "=")
             string.join(mut text, b.values, ";")
         },

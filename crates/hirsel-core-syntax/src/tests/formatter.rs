@@ -86,6 +86,23 @@ fn formatter_spaces_list_literals_and_attaches_postfix_brackets() {
 }
 
 #[test]
+fn formatter_starts_an_or_pattern_arm_at_the_indent_of_every_arm() {
+    // Bug: an or-pattern arm started one level deeper than the arms around it.
+    let long = "x".repeat(50);
+    assert_eq!(
+        formatted(
+            &format!(
+                "fn f(x: E) -> u64 {{ match x {{ B | C => 1, D => {{ 2 }}, F | G => {{ 3 }}, {long} | {long} => 4 }} }}"
+            ),
+            ParseMode::Source
+        ),
+        format!(
+            "fn f(x: E) -> u64 {{\n    match x {{\n        B | C => 1,\n        D => {{\n            2\n        }},\n        F | G => {{\n            3\n        }},\n        {long}\n            | {long} => 4\n    }}\n}}\n"
+        )
+    );
+}
+
+#[test]
 fn formatter_canonicalizes_optional_commas() {
     for (input, expected, mode) in [
         (

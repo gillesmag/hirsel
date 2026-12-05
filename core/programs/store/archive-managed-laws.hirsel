@@ -815,7 +815,7 @@ fn race_holds(case: ExpiryTakeover, head_key: String, f: RaceFixture) -> List[s3
                 race_hold(clone(head_key), 3, Applied("PUT", clone(head_key), 2), Apply),
             )
         },
-            Stalled
+        Stalled
             | CutStandby => list.push(
             mut holds,
             race_hold(clone(head_key), 2, take release, Apply),
@@ -1149,7 +1149,7 @@ fn race_audit(
         fail("D-3: an owner other than the winner deleted archive objects")
     }
     let fence = match case {
-            Stalled | Isolated => last_applied,
+        Stalled | Isolated => last_applied,
         _ => incumbent_at,
     }
     for i in deletes {

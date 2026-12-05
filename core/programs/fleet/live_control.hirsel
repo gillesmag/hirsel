@@ -842,7 +842,7 @@ pub fn operator(
     let incarnation = host_links.local_incarnation(hub)
     match ask {
         // The controller process checks this request against its open authority.
-            SignArchiveDecision(_) | SelectArchiveLaunch(_) => MaintenanceFenced,
+        SignArchiveDecision(_) | SelectArchiveLaunch(_) => MaintenanceFenced,
         ReadFleetTime => {
             if !host_links.can_configure(hub) {
                 return NotController

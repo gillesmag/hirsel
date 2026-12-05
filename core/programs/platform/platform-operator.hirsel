@@ -519,7 +519,7 @@ pub fn asked(
             let observed = accept_archive_authority(mut h, authority, signature)
             answer_observation(mut h, conn, take observed)
         },
-            ArchiveSignAsk(_)
+        ArchiveSignAsk(_)
             | ArchiveSelectAsk(
                 _,
             ) => refuse(mut h, conn, DeniedClass, "archive signing is a Fleet operation"),

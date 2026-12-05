@@ -109,7 +109,7 @@ pkg fn terminal_live(
             let _ = hold_conflict_abandon(mut done)
             false
         },
-            HistoryUndecided | HistoryRefused(Retriable(Status(409, _))) => return Error(Undecided),
+        HistoryUndecided | HistoryRefused(Retriable(Status(409, _))) => return Error(Undecided),
         HistoryRefused(take why) => return Error(Remote(take why)),
     }
     let Disarmed(client: take c, buffers: take b, ..) = take done

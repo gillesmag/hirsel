@@ -965,7 +965,7 @@ pub fn write(mut c: Connection, data: Bytes) -> Result[(), Error] waits {
     }
     if let Error(e) = written {
         match e {
-                InvalidRequest | State | TooLarge => {
+            InvalidRequest | State | TooLarge => {
                 c.phase = Upload
             },
             _ => {},

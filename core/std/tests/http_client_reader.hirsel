@@ -448,7 +448,7 @@ fn http_client_rewritten_head_budget() -> bool {
         )
         let actual = http_client.preflight("local", req, true)
         match (extra, actual) {
-                (0, Ok(8192)) | (1, Error(FieldsTooLarge)) => {},
+            (0, Ok(8192)) | (1, Error(FieldsTooLarge)) => {},
             _ => return false,
         }
     }

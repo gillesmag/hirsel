@@ -565,7 +565,7 @@ fn terminal_install(
                 }
                 exists = true
             },
-                Error(Uncertain(_)) | Error(Retriable(Status(409, _))) => return Error(Undecided),
+            Error(Uncertain(_)) | Error(Retriable(Status(409, _))) => return Error(Undecided),
             Error(take why) => return Error(Remote(take why)),
         }
     }

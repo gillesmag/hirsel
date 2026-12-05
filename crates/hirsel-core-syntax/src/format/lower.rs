@@ -409,11 +409,14 @@ impl Lower<'_> {
     }
 
     fn alternatives(&mut self, variants: bool, parts: &[Piece]) -> Piece {
+        // The printer indents a line when its first text is written, so only what follows
+        // a break inside the alternatives is nested: an or-pattern's first alternative
+        // keeps the indent of the line it starts, as every match arm does.
         let mut docs = SmallVec::<[Doc; 16]>::new();
         if variants {
             docs.push(self.arena.soft(" "));
+            docs.push(parts[0].doc);
         }
-        docs.push(parts[0].doc);
         for pair in parts.windows(2) {
             let [left, right] = [pair[0], pair[1]];
             let layout = if self.token_kind(right.first) == TokenKind::Pipe {
@@ -425,7 +428,10 @@ impl Lower<'_> {
             docs.push(right.doc);
         }
         let body = self.arena.concat(docs);
-        let body = self.arena.nest(body);
+        let mut body = self.arena.nest(body);
+        if !variants {
+            body = self.arena.concat([parts[0].doc, body]);
+        }
         let doc = self.arena.group(body, None);
         Piece::new(doc, parts[0].first, parts.last().unwrap().last)
     }
