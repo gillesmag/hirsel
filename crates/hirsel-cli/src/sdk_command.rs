@@ -372,7 +372,7 @@ mod tests {
             "exec python3 -c 'import threading; threading.Event().wait()'",
             4096,
             Duration::from_millis(100),
-            "PlaceTimedOut",
+            "PlaceTimedOut (signal: 9 (SIGKILL))",
         );
     }
 }
