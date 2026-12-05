@@ -33,12 +33,21 @@ pub unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
     }
     #[cfg(feature = "record")]
     if !ended.replay_survivors.is_empty() {
+        use hirsel_tape_format::SurvivorKind::{Agreement, Designation, Sealed};
         use hirsel_tape_format::SurvivorKind::{Connection, GroupQueue, Shared, UdpPool};
         let mut named = Vec::new();
         for s in &ended.replay_survivors {
             let payer = held.partition(s.amount);
             if matches!(s.name.kind, Connection | Shared | UdpPool | GroupQueue) {
                 named.push((s.name, payer, s.amount));
+            } else if matches!(s.name.kind, Designation { .. } | Sealed { .. } | Agreement)
+                && let Some(group) = u.tape()
+            {
+                // A counted charge the owner pays from now on: released at
+                // the `refund` take that names it (recording.md, "Charges
+                // released by a run-wide count").
+                let charge = crate::funding::charge::Charge::new(payer, s.amount);
+                group.count(crate::funding::charge::ChargeCell::new(charge));
             }
         }
         if !named.is_empty() {

@@ -25,7 +25,7 @@ struct Entry<Charge> {
     /// None for `secret.agree`, whose Secret can stand for either side.
     side: Option<Side>,
     count: u64,
-    _charge: Charge,
+    charge: Charge,
 }
 
 /// Held by a share and moved into its constructor at issue. The charge of the
@@ -89,6 +89,17 @@ impl<Charge> ShareTicket<Charge> {
 
     /// A `side` of None (`secret.agree`) collides with both sides.
     pub fn resolve(self, side: Option<Side>, shared: &[u8; 32], charge: Charge) -> RegistryVerdict {
+        self.admit(side, shared, &mut Some(charge))
+    }
+
+    /// `resolve`, keeping the ticket, which its holder retires later, and
+    /// taking the charge only into an entry it admits.
+    pub fn admit(
+        &self,
+        side: Option<Side>,
+        shared: &[u8; 32],
+        charge: &mut Option<Charge>,
+    ) -> RegistryVerdict {
         let mut hash = digest::Context::new(&digest::SHA256);
         hash.update(b"hirsel agreement 1\0");
         hash.update(shared);
@@ -112,7 +123,7 @@ impl<Charge> ShareTicket<Charge> {
             fingerprint: None,
             side,
             count,
-            _charge: charge,
+            charge: charge.take().expect("a registry charge to admit"),
         });
         entry.fingerprint = Some(fingerprint);
         state.entries.push(entry);
@@ -121,11 +132,13 @@ impl<Charge> ShareTicket<Charge> {
 
     /// Replay has the recorded verdict. A replayed admission still lives
     /// until the last eligible share's verdict, even when the key is opaque.
-    pub fn replay(
-        self,
+    /// The holder keeps the ticket and retires it later; the charge goes
+    /// only into an entry the verdict admits.
+    pub fn admit_replayed(
+        &self,
         side: Option<Side>,
         verdict: RegistryVerdict,
-        charge: Charge,
+        charge: &mut Option<Charge>,
     ) -> RegistryVerdict {
         if verdict == RegistryVerdict::Accepted {
             let mut state = self.registry.state.lock().unwrap();
@@ -134,27 +147,39 @@ impl<Charge> ShareTicket<Charge> {
                 fingerprint: None,
                 side,
                 count,
-                _charge: charge,
+                charge: charge.take().expect("a registry charge to admit"),
             }));
         }
         verdict
     }
 }
 
+impl<Charge> ShareTicket<Charge> {
+    /// Drop the ticket, and give the charges of the entries no share is
+    /// still eligible for, which its drop retires: the caller releases them.
+    pub fn retire(mut self) -> Vec<Charge> {
+        self.retired()
+    }
+
+    fn retired(&mut self) -> Vec<Charge> {
+        let Some(ordinal) = self.ordinal.take() else {
+            return Vec::new();
+        };
+        let mut state = self.registry.state.lock().unwrap();
+        state.outstanding.remove(&ordinal);
+        let oldest = state.outstanding.first().copied();
+        state
+            .entries
+            .extract_if(.., |entry| oldest.is_none_or(|id| id >= entry.count))
+            .map(|entry| entry.charge)
+            .collect()
+    }
+}
+
 impl<Charge> Drop for ShareTicket<Charge> {
     fn drop(&mut self) {
-        let Some(ordinal) = self.ordinal else { return };
-        let retired = {
-            let mut state = self.registry.state.lock().unwrap();
-            state.outstanding.remove(&ordinal);
-            let oldest = state.outstanding.first().copied();
-            state
-                .entries
-                .extract_if(.., |entry| oldest.is_none_or(|id| id >= entry.count))
-                .collect::<Vec<_>>()
-        };
         // A refund can notify another unit. Only the registry owns its lock.
-        drop(retired);
+        drop(self.retired());
     }
 }
 

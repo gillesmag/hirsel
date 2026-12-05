@@ -306,7 +306,7 @@ fn steps_helper_residual_replays() {
         });
         let taken = streams[0].1.iter().find_map(|f| match f {
             Frame::Take { body, .. } => match body.arrival() {
-                Arrival::HelperEnd(_, _, residual, _) => Some(residual),
+                Arrival::HelperEnd(_, _, residual, _, _) => Some(residual),
                 _ => None,
             },
             _ => None,

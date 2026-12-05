@@ -98,9 +98,10 @@ impl Helper {
     /// the outcome for the parent's end `TAKE`, or why it has none. The
     /// result's capabilities and `Secret` words resolve through `context`, the
     /// helper's, and its registry. `residual` is its step grant's unused
-    /// part (MEM-30), which the owner's take carries back to the donor, and
+    /// part (MEM-30), which the owner's take carries back to the donor,
     /// `charge` what its limit holds before the owner takes its survivors
-    /// over, which replay compares.
+    /// over, which replay compares, and `run_grants` what the owner keeps
+    /// charged through its own end, which the owner's take carries.
     /// # Safety
     /// `result` holds an initialized `R` of `bytes` bytes, with `owners`,
     /// when `failed` is false; `context` and its host files are live.
@@ -113,7 +114,7 @@ impl Helper {
         owners: &[[u64; 4]],
         context: *const hirsel_rt_kernel::Context,
         sockets: Option<&CrossingSockets>,
-        (residual, charge): (u64, u64),
+        (residual, charge, run_grants): (u64, u64, u64),
     ) -> Result<EndTake, &'static str> {
         let mut handles = Vec::new();
         let mut grants = Vec::new();
@@ -178,6 +179,7 @@ impl Helper {
         });
         let take = |ending, written| EndTake {
             ending,
+            run_grants,
             written,
             handles,
             grants,
@@ -280,7 +282,7 @@ impl hirsel_rt_kernel::recording::units::Helper for Helper {
         owners: &[[u64; 4]],
         context: *const hirsel_rt_kernel::Context,
         sockets: Option<&CrossingSockets>,
-        accounts: (u64, u64),
+        accounts: (u64, u64, u64),
     ) -> Result<hirsel_rt_kernel::recording::units::EndTake, &'static str> {
         // SAFETY: by the contract.
         unsafe {
@@ -298,6 +300,8 @@ impl hirsel_rt_kernel::recording::units::Helper for Helper {
 /// grants.
 pub(crate) struct EndTake {
     pub(super) ending: HelperEnding,
+    /// The run grants the owner keeps charged through its own end.
+    pub(super) run_grants: u64,
     pub(super) written: Option<Vec<u8>>,
     pub(super) handles: Vec<(u64, u64)>,
     pub(super) grants: Vec<units::item_grants::Granted>,

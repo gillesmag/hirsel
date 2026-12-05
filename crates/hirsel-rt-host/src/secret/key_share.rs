@@ -9,13 +9,64 @@ use hirsel_rt_kernel::cause;
 
 pub struct Share {
     pub key: Option<KeyShare>,
-    pub ticket: ShareTicket<crate::media::Payment>,
+    pub ticket: RegistryTicket,
     pub origin: (u8, u64),
     /// None for a share that arrived in a replaying unit.
     pub charge: Option<crate::media::Payment>,
     pub tape: crate::media::Origin,
     #[cfg(feature = "record")]
     pub group: Group,
+}
+
+/// A share's registry ticket. Its drop retires the entries no share is still
+/// eligible for, and is a take point: a registry entry's charge is released
+/// by a run-wide count (recording.md, "Charges released by a run-wide
+/// count"), so the paying unit's stream holds its `refund` take at the drop
+/// that retires it there, and a replay releases it at that take.
+pub struct RegistryTicket(Option<ShareTicket<crate::media::Payment>>);
+
+impl RegistryTicket {
+    pub fn new(ticket: ShareTicket<crate::media::Payment>) -> Self {
+        Self(Some(ticket))
+    }
+
+    pub fn get(&self) -> &ShareTicket<crate::media::Payment> {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl Drop for RegistryTicket {
+    fn drop(&mut self) {
+        let Some(ticket) = self.0.take() else { return };
+        #[cfg(not(feature = "record"))]
+        drop(ticket);
+        #[cfg(feature = "record")]
+        {
+            use hirsel_rt_kernel::recording::group::Group;
+            let group = hirsel_rt_kernel::tasks::running::current_group();
+            Group::reach(group);
+            let retired = ticket.retire();
+            let context = hirsel_rt_kernel::tasks::current_context();
+            match group {
+                Some(group) if group.replaying() => {
+                    drop(retired);
+                    group.replay_counted();
+                }
+                // A drop outside a running task (a unit's teardown) refunds
+                // as any charge's drop does, in both modes.
+                Some(group) if !context.is_null() => {
+                    // SAFETY: the running task pins its context and its limit.
+                    let local = unsafe { (*context).current.payer() };
+                    for payment in retired {
+                        if let Some(credit) = payment.release_paid(local) {
+                            group.take_refund(credit);
+                        }
+                    }
+                }
+                _ => drop(retired),
+            }
+        }
+    }
 }
 
 pub struct Generation {
@@ -152,7 +203,7 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
         (*public).len = buffer.len;
         let value = crate::media::hold(Share {
             key: call.key,
-            ticket,
+            ticket: RegistryTicket::new(ticket),
             origin,
             charge: Some(charge),
             tape,

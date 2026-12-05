@@ -50,6 +50,12 @@ pub(super) struct Takes {
     /// take (`LastRelease`, `SharedRelease` or `RETIRED`).
     pub(in super::super) survivors:
         BTreeMap<format::SurvivorName, (hirsel_rt_kernel::funding::Payer, u64)>,
+    /// Replay: the counted charges' cells the unit made or took over, each
+    /// released only at the `refund` take that names its charge, and the
+    /// rest at the unit's end (recording.md, "Charges released by a
+    /// run-wide count").
+    pub(in super::super) counted:
+        Vec<std::sync::Arc<hirsel_rt_kernel::funding::charge::ChargeCell>>,
     /// Replay: waiting sends indexed by their `ISSUE` frame position, holding
     /// `(synthetic_send_id, canonical_item)`.
     pub(super) replay_sends: HashMap<u64, (u32, Vec<u8>)>,
@@ -923,6 +929,7 @@ pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>
                     ordinal,
                     outcome,
                     end.ending.residual(),
+                    end.run_grants,
                     named,
                 ))
             }

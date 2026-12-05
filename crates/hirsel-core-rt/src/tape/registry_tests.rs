@@ -27,7 +27,8 @@ impl Drop for Paid {
 
 struct Constructor {
     share: Option<KeyShare>,
-    pending: Option<(ShareTicket<Paid>, Paid)>,
+    ticket: Option<ShareTicket<Paid>>,
+    charge: Option<Paid>,
     peer: [u8; 32],
     input: [u8; 66],
     decisions: usize,
@@ -49,7 +50,8 @@ unsafe extern "C" fn construct(
             context,
             &job.input,
             Some(Side::Client),
-            &mut job.pending,
+            job.ticket.as_ref().unwrap(),
+            &mut job.charge,
             || {
                 job.decisions += 1;
                 job.share.take().unwrap().agree(&peer)
@@ -58,6 +60,7 @@ unsafe extern "C" fn construct(
         )
     };
     job.delivered = (answer.value, answer.written);
+    drop((job.charge.take(), job.ticket.take()));
     0
 }
 
@@ -81,10 +84,10 @@ fn root_virtual_agreement_verdicts_are_recorded_and_replayed() {
         let mut input = [0x5e; 66];
         input[..2].copy_from_slice(&[0, ordinal]); // TLS 1.3, client; share origin.
         input[2..34].copy_from_slice(&peer);
-        let pending = Some((registry.new_share().unwrap(), Paid::admit(&payer)));
         Constructor {
             share: Some(share),
-            pending,
+            ticket: registry.new_share(),
+            charge: Some(Paid::admit(&payer)),
             peer,
             input,
             decisions: 0,
@@ -167,7 +170,7 @@ fn root_virtual_agreement_verdicts_are_recorded_and_replayed() {
                 assert_ne!(first.delivered.1, second.delivered.1);
                 assert!(delivered.iter().all(|(_, origin)| *origin != 0));
                 for job in [&first, &second] {
-                    assert!(job.pending.is_none());
+                    assert!(job.ticket.is_none() && job.charge.is_none());
                     assert_eq!(job.payer.load(Relaxed), 0);
                     assert_eq!(job.decisions, usize::from(mode == Mode::Record));
                 }

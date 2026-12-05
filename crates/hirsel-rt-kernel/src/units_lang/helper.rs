@@ -637,6 +637,12 @@ fn helper_end(
         } else {
             None
         };
+        let run_grants = payer.run_owned()
+            + kept
+                .run_grants
+                .drain(..)
+                .map(|held| held.bytes())
+                .sum::<u64>();
         let ended = Ended {
             failed: failed != 0,
             causes: CrossedCause::pack_chain(&context.causes),
@@ -646,12 +652,7 @@ fn helper_end(
                 0
             },
             survivors,
-            run_grants: payer.run_owned()
-                + kept
-                    .run_grants
-                    .drain(..)
-                    .map(|held| held.bytes())
-                    .sum::<u64>(),
+            run_grants,
             charges,
             residual,
             #[cfg(feature = "record")]
@@ -665,7 +666,7 @@ fn helper_end(
                     ro,
                     &raw const context,
                     sockets.as_ref(),
-                    (residual, charge),
+                    (residual, charge, run_grants),
                 )
             }),
             #[cfg(feature = "record")]

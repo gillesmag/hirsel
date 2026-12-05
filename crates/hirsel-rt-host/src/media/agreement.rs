@@ -253,7 +253,7 @@ impl Constructor<'_> {
         let registry_charge = track_as(
             unsafe { &*context },
             schedule_charge.partition(REGISTRY_CHARGE),
-            crate::media::REGISTRY_ENTRY,
+            crate::media::AGREEMENT_ENTRY,
         );
         let Share {
             mut key,
@@ -268,7 +268,7 @@ impl Constructor<'_> {
         #[cfg(not(feature = "record"))]
         let _ = tape;
         drop(charge);
-        let mut pending = Some((ticket, registry_charge));
+        let mut registry_charge = Some(registry_charge);
         let opaque = origin.0 != 0;
         let canonical = {
             #[cfg(feature = "record")]
@@ -299,11 +299,13 @@ impl Constructor<'_> {
                 context,
                 &canonical,
                 Some(side),
-                &mut pending,
+                ticket.get(),
+                &mut registry_charge,
                 || key.take().and_then(|key| key.agree(peer)),
                 site,
             )
         };
+        retire(ticket, registry_charge);
         if answer.status != 0 || answer.error != IoError::OK {
             return answer;
         }
@@ -382,7 +384,7 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
     let registry_charge = track_as(
         unsafe { &*context },
         charge.partition(REGISTRY_CHARGE),
-        crate::media::REGISTRY_ENTRY,
+        crate::media::AGREEMENT_ENTRY,
     );
     let Share {
         mut key,
@@ -397,7 +399,7 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
     #[cfg(not(feature = "record"))]
     let _ = tape;
     drop(share_charge);
-    let mut pending = Some((ticket, registry_charge));
+    let mut registry_charge = Some(registry_charge);
     let opaque = origin.0 != 0;
     let canonical = {
         #[cfg(feature = "record")]
@@ -421,11 +423,13 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
             context,
             &canonical,
             None,
-            &mut pending,
+            ticket.get(),
+            &mut registry_charge,
             || key.take().and_then(|key| key.agree(peer)),
             site,
         )
     };
+    retire(ticket, registry_charge);
     if answer.status != 0 || answer.error != IoError::OK {
         return answer;
     }
@@ -447,4 +451,13 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
     // virtual `sign_key` is. A host or arrived share's never is.
     let origin = opaque.then(|| Origin::here(Made::Agreed(answer.written)));
     unsafe { store_sealed(context, policy, bytes, charge, origin) }
+}
+
+/// After the verdict, in both modes: refund a registry charge no entry
+/// admitted, then drop the share's ticket, whose retirement is a take point.
+fn retire(ticket: crate::secret::key_share::RegistryTicket, unused: Option<crate::media::Payment>) {
+    if let Some(unused) = unused {
+        unused.refund();
+    }
+    drop(ticket);
 }

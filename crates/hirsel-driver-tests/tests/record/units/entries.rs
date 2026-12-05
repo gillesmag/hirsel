@@ -61,7 +61,11 @@ fn spawn_entries_start_each_helper_as_its_spawn_does() {
             // The result, then the residual: 0, as the helper had no bound.
             // The charge follows; replay checks it against the run.
             let r = [r.as_slice(), &[0]].concat();
-            assert_eq!(&ending.body()[..r.len()], r.as_slice(), "{backend:?} root.{spawn}");
+            assert_eq!(
+                &ending.body()[..r.len()],
+                r.as_slice(),
+                "{backend:?} root.{spawn}"
+            );
         }
     }
 }

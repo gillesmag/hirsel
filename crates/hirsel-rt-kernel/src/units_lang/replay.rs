@@ -78,7 +78,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit, directory: Option<&tasks::Contin
     // SAFETY: the context that bound the recording pins its host files,
     // which live with the unit.
     let due = unsafe { tape::due(group, u.pumping, &layout, u.files.cast()) };
-    let (key, outcome, residual, survivors) = match due {
+    let (key, outcome, residual, run_grants, survivors) = match due {
         None => return false,
         Some(Due::Cancel) => {
             // SAFETY: this take runs on the live dispatcher or its guest.
@@ -89,8 +89,9 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit, directory: Option<&tasks::Contin
             key,
             outcome,
             residual,
+            run_grants,
             survivors,
-        }) => (key, outcome, residual, survivors),
+        }) => (key, outcome, residual, run_grants, survivors),
         Some(Due::Item { conn, mut flat }) => {
             let Some(ih) = u.inbox_handle(conn) else {
                 tape::refuse_take(Some(group), "an item for a dropped inbox");
@@ -208,7 +209,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit, directory: Option<&tasks::Contin
                 causes: Vec::new(),
                 result,
                 survivors: Vec::new(),
-                run_grants: 0,
+                run_grants,
                 charges: Vec::new(),
                 residual,
                 tape_end: None,
@@ -220,7 +221,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit, directory: Option<&tasks::Contin
             causes: causes.into_iter().map(CrossedCause::replayed).collect(),
             result: 0,
             survivors: Vec::new(),
-            run_grants: 0,
+            run_grants,
             charges: Vec::new(),
             residual,
             tape_end: None,
@@ -237,6 +238,7 @@ pub(crate) unsafe fn take_one(u: &mut LangUnit, directory: Option<&tasks::Contin
         .iter()
         .try_fold(0u64, |acc, s| acc.checked_add(s.amount))
         .and_then(|s| s.checked_add(r_size))
+        .and_then(|s| s.checked_add(run_grants))
         .and_then(|s| s.checked_add(ended.result))
         .and_then(|s| s.checked_add(causes_bytes));
     if total.is_none_or(|t| t > held_bytes) {

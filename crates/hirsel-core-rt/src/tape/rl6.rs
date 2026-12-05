@@ -9,12 +9,12 @@ const ID: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 fn root_header() -> Vec<u8> {
     // The published example, including the published check.
     [
-        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x1d\0\x01".as_slice(),
+        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x1e\0\x01".as_slice(),
         &ID,
         &[0; 37],
         b"\0\0\x01\0\0\0\0\0",
         &[0; 11],
-        b"\xaf\x93\x6c\x7b\x8f\xf8\x34\x7a",
+        b"\xcd\x0b\xab\xd9\xec\xfc\x10\x20",
     ]
     .concat()
 }
@@ -196,10 +196,11 @@ fn take_cases() {
         (&[7, 5, 0, 0, 0, 6], Arrival::SharedRelease(5, 6)),
         (
             // Helper 3 Failed: a Fail at site 5 saying "no", then a Capacity at
-            // site 6 asking 64 with 16 available; residual 0; no survivors.
+            // site 6 asking 64 with 16 available; residual 0; run grants 32;
+            // no survivors.
             &[
                 4, 3, 1, 2, 4, 5, 0, 0, 0, 0, 0, 0, 0, 2, b'n', b'o', 8, 6, 6, 0, 0, 0, 0, 0, 0, 0,
-                64, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                64, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0,
             ],
             Arrival::HelperEnd(
                 3,
@@ -222,6 +223,7 @@ fn take_cases() {
                     },
                 ]),
                 0,
+                32,
                 vec![],
             ),
         ),
@@ -353,8 +355,8 @@ fn take_cases() {
 
     // Each survivor names its stream before its ordinal, so one kept from a
     // grandchild (stream 5) differs from the helper's own ordinal 4. The
-    // byte before the survivor count is the residual.
-    let mut survivor = vec![4, 3, 0, 0, 0, 0, 3];
+    // two bytes before the survivor count are the residual and the run grants.
+    let mut survivor = vec![4, 3, 0, 0, 0, 0, 0, 3];
     for (kind, origin, stream) in [(2, Some(1), 3u32), (7, Some(2), 3), (1, None, 5)] {
         survivor.push(kind);
         survivor.extend(origin);
@@ -368,7 +370,8 @@ fn take_cases() {
     let Frame::Take { body, .. } = &decoded[0] else {
         panic!("{decoded:?}")
     };
-    let Arrival::HelperEnd(3, HelperOutcome::Returned(value), _, survivors) = body.arrival() else {
+    let Arrival::HelperEnd(3, HelperOutcome::Returned(value), _, _, survivors) = body.arrival()
+    else {
         panic!("{body:?}");
     };
     assert_eq!(value.bytes(), &[0, 0]);
@@ -389,7 +392,7 @@ fn take_cases() {
             (1, None, 5, 4, 48)
         ]
     );
-    survivor[8] = 7;
+    survivor[9] = 7;
     assert_eq!(
         Decoder::default().block(&take(0, &survivor), false),
         Err(Corrupt)
@@ -541,12 +544,12 @@ fn designation_and_returned_value() {
     assert_eq!(Value::decode(&full).unwrap().canonical(), canonical);
     assert_ne!(canonical, sealed);
 
-    let body = [vec![4, 3, 0], full.clone(), vec![0, 0]].concat();
+    let body = [vec![4, 3, 0], full.clone(), vec![0, 0, 0]].concat();
     let taken = Decoder::default().block(&take(1, &body), false).unwrap();
     let Frame::Take { body, .. } = &taken[0] else {
         panic!("{taken:?}")
     };
-    let Arrival::HelperEnd(_, HelperOutcome::Returned(result), _, _) = body.arrival() else {
+    let Arrival::HelperEnd(_, HelperOutcome::Returned(result), _, _, _) = body.arrival() else {
         panic!("{body:?}")
     };
     assert_eq!(result.bytes(), full);
@@ -634,7 +637,7 @@ fn entry_and_end() {
 }
 
 #[test]
-fn format_29_bytes_rl6() {
+fn format_30_bytes_rl6() {
     let root = root_header();
     let source = [root.clone(), EXAMPLE_END.to_vec()].concat();
     let (mut index, header) = Index::open(read(&source)).unwrap();
@@ -673,7 +676,7 @@ fn format_29_bytes_rl6() {
         .collect();
     assert_eq!(block(&ID, 2, 1, &reencoded), EXAMPLE_END);
 
-    for version in [20, 21, 24, 25, 26, 27, 28] {
+    for version in [20, 21, 24, 25, 26, 27, 28, 29] {
         let mut old = root[..root.len() - 8].to_vec();
         old[20] = version;
         assert!(matches!(

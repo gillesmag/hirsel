@@ -79,7 +79,10 @@ impl Operations for Cell {
             return;
         }
         while let Some((limit, amount, frame)) = units::replay::refund_due(group) {
-            if let Err(why) = apply(format::Credit { limit, amount }) {
+            let credit = format::Credit { limit, amount };
+            if let Some(charge) = units::replay::take_counted(group, &credit) {
+                drop(charge);
+            } else if let Err(why) = apply(credit) {
                 units::replay::refund_mismatch(group, &frame, why);
                 return;
             }
@@ -87,6 +90,14 @@ impl Operations for Cell {
                 return;
             }
         }
+    }
+
+    fn count(
+        &self,
+        group: Group,
+        cell: std::sync::Arc<hirsel_rt_kernel::funding::charge::ChargeCell>,
+    ) {
+        units::replay::count(group, cell);
     }
 
     fn provider_state(&self) -> *mut u8 {

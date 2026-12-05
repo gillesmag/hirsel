@@ -35,8 +35,11 @@ unsafe extern "C" fn issue(_: *mut u8, request: *mut Request, _: u64) -> Step {
     }
 }
 
-/// The registry charge and ticket remain in pending until issue. A replay
-/// consumes a recorded verdict and applies its charge without invoking agree.
+/// The registry charge stays in `charge` until the issue admits it into an
+/// entry. A replay consumes a recorded verdict and applies its charge without
+/// invoking agree. The caller holds the ticket through the call, and drops it
+/// after, where both modes retire it (recording.md, "Charges released by a
+/// run-wide count"); a charge not admitted is the caller's to refund.
 ///
 /// # Safety
 /// Context is the running task. The caller pins the public constructor
@@ -45,17 +48,19 @@ pub unsafe fn decide<C>(
     context: *mut Context,
     canonical: &[u8],
     side: Option<Side>,
-    pending: &mut Option<(ShareTicket<C>, C)>,
+    ticket: &ShareTicket<C>,
+    charge: &mut Option<C>,
     mut agree: impl FnMut() -> Option<Zeroizing<[u8; 32]>>,
     site: u64,
 ) -> (Outcome, Option<Zeroizing<[u8; 32]>>) {
     let mut accepted = None;
+    let mut decided = false;
     let mut live = || {
-        let (ticket, charge) = pending.take().unwrap();
+        decided = true;
         let Some(shared) = agree() else {
             return INVALID;
         };
-        match ticket.resolve(side, &shared, charge) {
+        match ticket.admit(side, &shared, charge) {
             RegistryVerdict::Accepted => {
                 accepted = Some(shared);
                 ACCEPTED
@@ -84,16 +89,14 @@ pub unsafe fn decide<C>(
     let result = unsafe {
         crate::secret::sink::drive_secret_sink(context, AGREEMENT_PROVIDER, &mut request)
     };
-    if result.status == 0
-        && let Some((ticket, charge)) = pending.take()
-    {
+    if result.status == 0 && !decided {
         let verdict = match result.value {
             INVALID => return (result, None),
             ACCEPTED => RegistryVerdict::Accepted,
             ISSUED => RegistryVerdict::Issued,
             _ => unreachable!("the tape decoder validates the verdict"),
         };
-        ticket.replay(side, verdict, charge);
+        ticket.admit_replayed(side, verdict, charge);
     }
     (result, accepted)
 }

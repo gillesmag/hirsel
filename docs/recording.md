@@ -848,7 +848,12 @@ ever left the unit:
   from its holder count.
 - replay applies each release at its take and never releases any of the five from a count
   the replaying units read, since they share the count objects and a count read there
-  follows replay timing.
+  follows replay timing. The paying unit's replay keeps each registry entry, designation
+  and sealed-bytes charge it admitted or took over as counted, and a `refund` take releases
+  the counted charge with its limit and amount; a `refund` take at a counted drop that
+  names no charge the unit holds is `Diverged(Take)`, and a charge a tape fails to refund
+  stays held, which a helper's `END` charge shows. A registry entry's drop is the drop of the last share
+  ticket eligible for its verdict, so its take is at that share's drop or at a drain.
 
 So a unit that seals, shares to a helper and drops records one `refund` take for its
 designation and one for the bytes, at its own drop or at the drain after the helper's
@@ -1009,7 +1014,7 @@ changes no program observation ([Laws](#laws)). Its body is one of:
 | close | the inbox's ordinal (its last client was cleaned in another unit) |
 | seal answer | the ordinal of the connection whose inbox this unit cleaned. When it comes depends on how many sends other units had accepted before the seal, so the replaying unit takes the recorded answer and makes none of its own |
 | settlement of a waiting send | the send's issue position in this stream; `Accepted`, `Closed` with the returned item in full, or `Withdrawn` |
-| helper end | the helper handle's ordinal; the result in full with its handle snapshots, or the causes; the helper's residual steps (Step accounts, below); and each survivor charge the owner keeps ([units](spec/tasks.md#conc-15-units)): every open connection, `Shared` node, held `Secret` designation, held sealed bytes, live key object or unretired agreement registry entry ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)), and unretired `UdpSocket` pool or group queue the helper paid for, each with its ordinal and amount |
+| helper end | the helper handle's ordinal; the result in full with its handle snapshots, or the causes; the helper's residual steps (Step accounts, below); the bytes of the helper's run grants the owner keeps charged through its own end; and each survivor charge the owner keeps ([units](spec/tasks.md#conc-15-units)): every open connection, `Shared` node, held `Secret` designation, held sealed bytes, live key object or unretired agreement registry entry ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)), and unretired `UdpSocket` pool or group queue the helper paid for, each with its ordinal and amount |
 | last release | the connection's making stream and its ordinal there, its retained header and its unused room |
 | shared release | the `Shared` node's home stream and its ordinal there |
 | cancel | nothing: a cancellation request for this unit's root |
@@ -1503,7 +1508,7 @@ task bit. The head is followed by these fields in order:
 | 1 | close | inbox ordinal `varint` |
 | 2 | seal answer | connection ordinal `varint` |
 | 3 | settlement | the send's `ISSUE` position `varint`; outcome `u8`: 0 `Accepted` and nothing, 1 `Closed` and the returned item as a value, 2 `Withdrawn` and nothing |
-| 4 | helper end | helper ordinal `varint`; outcome `u8`: 0 a result and the result as a value, 1 `Failed` and its causes, 2 `Cancelled` and its causes; residual `varint`, at most the grant the owner took; survivor count `varint`, then the survivors in ascending (kind, origin kind, stream, ordinal, amount) order |
+| 4 | helper end | helper ordinal `varint`; outcome `u8`: 0 a result and the result as a value, 1 `Failed` and its causes, 2 `Cancelled` and its causes; residual `varint`, at most the grant the owner took; run grants `varint`, the bytes of the helper's run grants the owner keeps charged through its own end; survivor count `varint`, then the survivors in ascending (kind, origin kind, stream, ordinal, amount) order |
 | 6 | last release | making stream `u32`; connection ordinal `varint` in that stream; retained header `u64`; unused room `u64` |
 | 7 | shared release | home stream `u32`; node ordinal `varint` |
 | 8 | cancel | nothing |
@@ -1726,7 +1731,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-1d 00                      format version
+1e 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1737,7 +1742,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-af 93 6c 7b 8f f8 34 7a    check
+cd 0b ab d9 ec fc 10 20    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:

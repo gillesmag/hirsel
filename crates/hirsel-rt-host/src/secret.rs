@@ -433,7 +433,7 @@ impl Secrets {
             identity_id: designation,
             unwrap_cached: false,
             holders: Some(1),
-            charge: charge.map(ChargeCell::new),
+            charge: charge.map(ChargeCell::counted),
         })
     }
 
@@ -449,7 +449,7 @@ impl Secrets {
             identity_id,
             unwrap_cached: true,
             holders: Some(1),
-            charge: charge.map(ChargeCell::new),
+            charge: charge.map(ChargeCell::counted),
         })
     }
 
@@ -567,13 +567,11 @@ pub unsafe extern "C" fn hirsel_core_secret_drop(context: *mut Context, handle: 
     // SAFETY: the running task pins its context and its limit.
     #[cfg(feature = "record")]
     let local = unsafe { (*context).current.payer() };
+    // A replay releases what this drop refunds only at its `refund` takes,
+    // from the charges the unit keeps counted.
     #[cfg(feature = "record")]
     if let Some(group) = group.filter(|group| group.replaying()) {
-        let cells = match run.secrets().lock().unwrap().try_entry(handle) {
-            Ok(entry) => [entry.charge.clone(), entry.secret.seal.clone()],
-            Err(stop) => hirsel_rt_kernel::run_stop::raise(stop),
-        };
-        replay_release(group, local, &cells);
+        group.replay_counted();
     }
     let result = run.secrets().lock().unwrap().try_release(handle);
     match result {
@@ -604,39 +602,14 @@ fn record_release(group: hirsel_rt_kernel::recording::group::Group, local: Payer
         ..
     } = entry;
     let last_seal = seal.and_then(Arc::into_inner);
-    for cell in [charge.as_deref(), last_seal.as_ref()].into_iter().flatten() {
+    for cell in [charge.as_deref(), last_seal.as_ref()]
+        .into_iter()
+        .flatten()
+    {
         if let Some(credit) = cell.release_paid(local) {
             group.take_refund(credit);
         }
     }
-}
-
-/// A replayed drop: each `refund` take at this take point releases the
-/// charge it names from the holder's designation or sealed bytes. A holder
-/// that arrived from another unit holds neither: its charges stay with the
-/// unit that paid them, and an owner that kept them as a helper's survivors
-/// released them at its end take, since replay keeps no `Secret` survivor
-/// by name.
-#[cfg(feature = "record")]
-fn replay_release(
-    group: hirsel_rt_kernel::recording::group::Group,
-    local: Payer,
-    cells: &[Option<Arc<ChargeCell>>; 2],
-) {
-    let held = cells.iter().flatten().any(|cell| cell.holds());
-    group.replay_credits(&mut |credit| {
-        if cells
-            .iter()
-            .flatten()
-            .any(|cell| cell.release_taken(local, &credit))
-        {
-            Ok(())
-        } else if held {
-            Err("a refund at a Secret drop for a charge the holder does not hold")
-        } else {
-            Ok(())
-        }
-    });
 }
 
 /// `secret.share`: one more holder of the same designation.
@@ -794,7 +767,7 @@ pub unsafe fn store_sealed(
             .unwrap()
     };
     let value = secrets.push(
-        Secret::new(origin, policy, bytes, Some(ChargeCell::new(charge))),
+        Secret::new(origin, policy, bytes, Some(ChargeCell::counted(charge))),
         None,
     );
     Outcome {

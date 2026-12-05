@@ -112,8 +112,9 @@ pub trait Helper {
     /// the outcome for the parent's end `TAKE`, or why it has none. The
     /// result's capabilities and `Secret` words resolve through `context`, the
     /// helper's, and its registry. `accounts` is its step grant's unused
-    /// part (MEM-30), which the owner's take carries back to the donor, and
-    /// what its limit holds before the hand-over, which replay compares.
+    /// part (MEM-30), which the owner's take carries back to the donor,
+    /// what its limit holds before the hand-over, which replay compares,
+    /// and the run grants the owner keeps charged through its own end.
     /// # Safety
     /// `result` holds an initialized `R` of `bytes` bytes, with `owners`,
     /// when `failed` is false; `context` and its host files are live.
@@ -127,7 +128,7 @@ pub trait Helper {
         owners: &[[u64; 4]],
         context: *const Context,
         sockets: Option<&CrossingSockets>,
-        accounts: (u64, u64),
+        accounts: (u64, u64, u64),
     ) -> Result<EndTake, &'static str>;
 }
 
@@ -293,6 +294,7 @@ pub enum Due {
         key: usize,
         outcome: Result<Vec<u8>, Vec<DueCause>>,
         residual: u64,
+        run_grants: u64,
         survivors: Vec<hirsel_tape_format::Survivor>,
     },
     /// A cancellation request for the unit's root.

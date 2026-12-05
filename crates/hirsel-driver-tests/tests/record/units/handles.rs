@@ -843,7 +843,7 @@ fn rl9_helper_secret_charges_survive_by_designation() {
             .iter()
             .filter_map(|f| match f {
                 Frame::Take { body, .. } => match body.arrival() {
-                    Arrival::HelperEnd(_, _, _, survivors) => Some(survivors),
+                    Arrival::HelperEnd(_, _, _, _, survivors) => Some(survivors),
                     _ => None,
                 },
                 _ => None,

@@ -355,14 +355,14 @@ pub(in crate::tape) fn due(
             unreachable!("the peeked TAKE")
         };
         live.schedule.last = events;
-        let (ordinal, value, residual, survivors) = match body.arrival() {
-            Arrival::HelperEnd(ordinal, outcome, residual, survivors) => {
+        let (ordinal, value, residual, run_grants, survivors) = match body.arrival() {
+            Arrival::HelperEnd(ordinal, outcome, residual, run_grants, survivors) => {
                 let value = match outcome {
                     HelperOutcome::Returned(value) => Ok(value.bytes().to_vec()),
                     HelperOutcome::Failed(c) | HelperOutcome::Cancelled(c) => Err(due_causes(&c)),
                     HelperOutcome::Deadlock(_) => unreachable!("decoding rejects it"),
                 };
-                (ordinal, value, residual, survivors)
+                (ordinal, value, residual, run_grants, survivors)
             }
             Arrival::Cancel => return Some(Due::Cancel),
             Arrival::Item(ordinal, value) => {
@@ -547,6 +547,7 @@ pub(in crate::tape) fn due(
                     key,
                     outcome,
                     residual,
+                    run_grants,
                     survivors,
                 })
             }
@@ -649,18 +650,51 @@ fn take_arrived_sockets(group: Option<Group>) -> Vec<(u64, hirsel_rt_host::net::
     .unwrap_or_default()
 }
 
-/// Refund any kept survivor charges still held when a replaying unit ends.
+/// Refund any kept survivor charges, and any counted charges, still held
+/// when a replaying unit ends.
 #[unsafe(export_name = "hirsel_rt_replay_drain_survivors")]
 pub(crate) fn drain_survivors(group: Option<Group>) {
-    let remaining: Vec<_> = replaying(group, |live| {
-        std::mem::take(&mut live.takes.survivors)
-            .into_values()
-            .collect()
+    let (remaining, counted): (Vec<_>, _) = replaying(group, |live| {
+        (
+            std::mem::take(&mut live.takes.survivors)
+                .into_values()
+                .collect(),
+            std::mem::take(&mut live.takes.counted),
+        )
     })
     .unwrap_or_default();
     for (payer, bytes) in remaining {
         payer.settle_at_unit(bytes);
     }
+    for cell in counted {
+        drop(cell.take());
+    }
+}
+
+/// Keep a counted charge's cell in the replaying unit's state.
+pub(crate) fn count(
+    group: Group,
+    cell: std::sync::Arc<hirsel_rt_kernel::funding::charge::ChargeCell>,
+) {
+    replaying(Some(group), |live| live.takes.counted.push(cell));
+}
+
+/// The charge a counted cell of the replaying unit holds that `credit`
+/// names, taken with its cell out of the unit's state.
+pub(crate) fn take_counted(
+    group: Group,
+    credit: &format::Credit,
+) -> Option<hirsel_rt_kernel::funding::charge::Charge> {
+    replaying(Some(group), |live| {
+        let counted = &mut live.takes.counted;
+        let (index, charge) = counted
+            .iter()
+            .enumerate()
+            .find_map(|(index, cell)| Some((index, cell.take_credit(credit)?)))?;
+        counted.swap_remove(index);
+        Some(charge)
+    })
+    .flatten()
 }
 
 /// Whether a replaying waiting send `id` settled `Withdrawn` at the next frame,

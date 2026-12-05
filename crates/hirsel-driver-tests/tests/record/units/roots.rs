@@ -500,7 +500,7 @@ fn rl9_shared_crosses_into_a_helper() {
             unreachable!()
         };
         match body.arrival() {
-            Arrival::HelperEnd(ordinal, HelperOutcome::Returned(v), _, survivors) => {
+            Arrival::HelperEnd(ordinal, HelperOutcome::Returned(v), _, _, survivors) => {
                 assert_eq!(ordinal, g as u64 + 2, "{backend:?}: helper ordinal");
                 assert_eq!(v.bytes(), [8, 7, 0, 0, 0, 0, 0, 0, 0, 0], "{backend:?}");
                 assert!(survivors.is_empty(), "{backend:?}: {survivors:?}");

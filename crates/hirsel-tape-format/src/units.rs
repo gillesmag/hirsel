@@ -62,9 +62,10 @@ pub enum Arrival<'a> {
     Close(u64),
     SealAnswer(u64),
     Settlement(u64, Settlement<'a>),
-    /// The helper's ordinal, its outcome, its unused step grant (MEM-30)
-    /// and its survivors.
-    HelperEnd(u64, HelperOutcome<'a>, u64, Vec<Survivor>),
+    /// The helper's ordinal, its outcome, its unused step grant (MEM-30),
+    /// the run grants its owner keeps charged through its own end, and its
+    /// survivors.
+    HelperEnd(u64, HelperOutcome<'a>, u64, u64, Vec<Survivor>),
     /// Making stream, connection ordinal there, retained header, unused room.
     LastRelease(u32, u64, u64, u64),
     /// Home stream and node ordinal there.
@@ -664,10 +665,11 @@ fn read_arrival<'a>(c: &mut Cursor<'a>) -> Result<Arrival<'a>, Corrupt> {
             let kind = tag(c, 2)?;
             let outcome = outcome(c, kind, read_value)?;
             let residual = c.varint()?;
+            let run_grants = c.varint()?;
             let survivors = (0..c.varint()?)
                 .map(|_| Survivor::read(c))
                 .collect::<Result<_, Corrupt>>()?;
-            Arrival::HelperEnd(ordinal, outcome, residual, survivors)
+            Arrival::HelperEnd(ordinal, outcome, residual, run_grants, survivors)
         }
         5 => Arrival::SharedReady(c.varint()?),
         6 => Arrival::LastRelease(c.u32()?, c.varint()?, c.u64()?, c.u64()?),
@@ -747,12 +749,13 @@ impl TakeBody {
                     Settlement::Withdrawn => out.push(2),
                 }
             }
-            Arrival::HelperEnd(ordinal, outcome, residual, survivors) => {
+            Arrival::HelperEnd(ordinal, outcome, residual, run_grants, survivors) => {
                 out.push(4);
                 put_varint(&mut out, *ordinal);
                 out.push(outcome.kind());
                 outcome.put(&mut out, |v| v.bytes());
                 put_varint(&mut out, *residual);
+                put_varint(&mut out, *run_grants);
                 let mut survivors = survivors.clone();
                 survivors.sort_unstable();
                 put_varint(&mut out, survivors.len() as u64);

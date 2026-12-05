@@ -279,7 +279,7 @@ fn media(
     Ok(hirsel_rt_host::media::hold(
         hirsel_rt_host::secret::key_share::Share {
             key: None,
-            ticket,
+            ticket: hirsel_rt_host::secret::key_share::RegistryTicket::new(ticket),
             origin: (2, ordinal),
             charge: None,
             tape: origin,

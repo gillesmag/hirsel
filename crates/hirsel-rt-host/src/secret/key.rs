@@ -388,13 +388,13 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
                     origin,
                     requested,
                     Some(bytes),
-                    Some(ChargeCell::new(charge)),
+                    Some(ChargeCell::counted(charge)),
                 ),
                 None,
                 identity_id,
             ),
             None => secrets.push(
-                Secret::new(origin, requested, None, Some(ChargeCell::new(charge))),
+                Secret::new(origin, requested, None, Some(ChargeCell::counted(charge))),
                 None,
             ),
         };

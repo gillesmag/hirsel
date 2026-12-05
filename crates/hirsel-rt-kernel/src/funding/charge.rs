@@ -108,27 +108,46 @@ impl ChargeCell {
         Some(credit)
     }
 
-    /// Replay of a counted release: refund the charge the `refund` take at
-    /// this drop names, if this cell holds it.
-    #[cfg(feature = "record")]
-    pub fn release_taken(&self, local: Payer, credit: &hirsel_tape_format::Credit) -> bool {
-        let mut charge = self.charge.lock().unwrap();
-        if !charge
-            .as_ref()
-            .is_some_and(|c| c.0.same_domain(local) && c.credit() == *credit)
-        {
-            return false;
-        }
-        let previous = charge.take();
-        drop(charge);
-        drop(previous);
-        true
+    /// A counted charge's cell (recording.md, "Charges released by a
+    /// run-wide count"). A replay releases the charge only at the `refund`
+    /// take that names it, never at its last holder's drop: the unit
+    /// replaying keeps the cell until then.
+    pub fn counted(charge: Charge) -> Arc<Self> {
+        Self::count(Self::new(charge))
     }
 
-    /// Whether the cell still holds a charge.
+    /// `named`, for a counted charge.
     #[cfg(feature = "record")]
-    pub fn holds(&self) -> bool {
-        self.charge.lock().unwrap().is_some()
+    pub fn named_counted(
+        charge: Charge,
+        made: Option<hirsel_tape_format::SurvivorName>,
+    ) -> Arc<Self> {
+        Self::count(Self::named(charge, made))
+    }
+
+    fn count(cell: Arc<Self>) -> Arc<Self> {
+        #[cfg(feature = "record")]
+        if let Some(group) = crate::tasks::running::current_group().filter(|g| g.replaying()) {
+            group.count(cell.clone());
+        }
+        cell
+    }
+
+    /// Replay of a counted release: the charge the `refund` take names, if
+    /// this cell holds it.
+    #[cfg(feature = "record")]
+    pub fn take_credit(&self, credit: &hirsel_tape_format::Credit) -> Option<Charge> {
+        let mut charge = self.charge.lock().unwrap();
+        if charge.as_ref().is_some_and(|c| c.credit() == *credit) {
+            charge.take()
+        } else {
+            None
+        }
+    }
+
+    /// The charge the cell still holds.
+    pub fn take(&self) -> Option<Charge> {
+        self.charge.lock().unwrap().take()
     }
 
     #[cfg(feature = "record")]

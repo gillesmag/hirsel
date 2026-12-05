@@ -70,32 +70,41 @@ impl Payment {
 pub enum Tracked {
     KeyObject,
     RegistryEntry,
+    /// An agreement registry entry: a counted charge (recording.md,
+    /// "Charges released by a run-wide count").
+    AgreementEntry,
 }
 pub const KEY_OBJECT: Tracked = Tracked::KeyObject;
 pub(crate) const REGISTRY_ENTRY: Tracked = Tracked::RegistryEntry;
+pub(crate) const AGREEMENT_ENTRY: Tracked = Tracked::AgreementEntry;
 
 impl Charges {
     /// Track `charge`, naming it as a survivor of `kind`.
     pub fn track(self: &Arc<Self>, charge: Charge, kind: Tracked) -> Payment {
         #[cfg(not(feature = "record"))]
-        let cell = {
-            let _ = kind;
-            ChargeCell::new(charge)
+        let cell = match kind {
+            Tracked::AgreementEntry => ChargeCell::counted(charge),
+            Tracked::KeyObject | Tracked::RegistryEntry => ChargeCell::new(charge),
         };
         #[cfg(feature = "record")]
-        let cell = ChargeCell::named(
-            charge,
-            crate::recording::next_made().map(|(stream, ordinal)| {
+        let cell = {
+            let made = crate::recording::next_made().map(|(stream, ordinal)| {
                 hirsel_tape_format::SurvivorName {
                     kind: match kind {
                         Tracked::KeyObject => hirsel_tape_format::SurvivorKind::KeyObject,
-                        Tracked::RegistryEntry => hirsel_tape_format::SurvivorKind::Agreement,
+                        Tracked::RegistryEntry | Tracked::AgreementEntry => {
+                            hirsel_tape_format::SurvivorKind::Agreement
+                        }
                     },
                     stream,
                     ordinal,
                 }
-            }),
-        );
+            });
+            match kind {
+                Tracked::AgreementEntry => ChargeCell::named_counted(charge, made),
+                Tracked::KeyObject | Tracked::RegistryEntry => ChargeCell::named(charge, made),
+            }
+        };
         self.0
             .lock()
             .unwrap()
@@ -117,6 +126,22 @@ impl Charges {
             }
         }
         (handed, refunds)
+    }
+}
+
+impl Payment {
+    /// Refund the charge now: a counted charge that never became the
+    /// holder's, so no count releases it.
+    pub fn refund(self) {
+        if let Some((_, cell)) = &self.tracked {
+            drop(cell.take());
+        }
+    }
+
+    /// A counted release of a tracked charge: `ChargeCell::release_paid`.
+    #[cfg(feature = "record")]
+    pub fn release_paid(self, local: Payer) -> Option<hirsel_tape_format::Credit> {
+        self.tracked.as_ref()?.1.release_paid(local)
     }
 }
 
