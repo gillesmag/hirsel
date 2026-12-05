@@ -1,0 +1,162 @@
+name: Lean extraction proofs
+# proofs-lean-extract: `build` compiles `hirsel` and the contract evaluator once, and `extract` runs
+# tools/lean/check.py on them (extraction, the Lean proofs with their axiom audit and sensitivity
+# breaks, and the evaluator differentials).
+# Tier M (linux-ci.yml) passes TESTED as `base` and runs only when an extracted source, the
+# extractor, the evaluator or the proofs changed since then; tier N (linux-full.yml) passes no base
+# and runs every night, so a compiler change outside those paths that breaks extraction is seen
+# the next morning.
+# `gates` maps `lean-build` and `proofs-lean-extract` to their outcomes for ci/main and ci/nightly.
+on:
+  workflow_call:
+    inputs:
+      base:
+        type: string
+        required: false
+        default: ''
+    outputs:
+      gates:
+        description: lean-build or proofs-lean-extract to its outcome
+        # The extract job's gates when it ran; otherwise the build's (a red or skipped compile).
+        value: ${{ jobs.extract.outputs.gates || jobs.build.outputs.gates }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # The path gate lives here so an unrelated landing pays no compile.
+    name: Build the Lean extraction inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The path gate diffs BASE..HEAD; an empty BASE runs it.
+      BASE: ${{ inputs.base }}
+    outputs:
+      lean: ${{ steps.lean.outputs.run }}
+      gates: ${{ steps.gates.outputs.gates }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the Lean extraction proofs
+        id: lean
+        run: |
+          # Without a base it runs; otherwise when an extracted source, the extractor, the evaluator
+          # or the proofs change. Compiler changes elsewhere are caught by tier N's ungated run.
+          if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
+              tools/lean core/programs/runner core/programs/store core/std/omap.hirsel \
+              core/tools/store_tests.py crates/hirsel-cli/src/request/lean.rs \
+              crates/hirsel-cli/src/request/lean crates/hirsel-core-contract-eval \
+              .github/workflows/lean-extract.yml | grep -q .; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install host dependencies
+        if: ${{ steps.lean.outputs.run == 'true' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld python3-venv zstd
+      - name: Cache Cargo downloads
+        if: ${{ steps.lean.outputs.run == 'true' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Build the compiler and contract evaluator
+        id: lean-build
+        if: ${{ steps.lean.outputs.run == 'true' }}
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+          .buck2/bin/buck2 build -j4 --show-json-output //:hirsel-cli-bin-hirsel \
+            //:hirsel-core-contract-eval-bin-hirsel-core-contract-eval > "$RUNNER_TEMP/build.json"
+          mkdir "$RUNNER_TEMP/lean-inputs"
+          cp "$(jq -er '."root//:hirsel-cli-bin-hirsel"' "$RUNNER_TEMP/build.json")" "$RUNNER_TEMP/lean-inputs/hirsel"
+          cp "$(jq -er '."root//:hirsel-core-contract-eval-bin-hirsel-core-contract-eval"' "$RUNNER_TEMP/build.json")" \
+            "$RUNNER_TEMP/lean-inputs/evaluator"
+          # check.py reads package configs through the projections prepare.py wrote for this checkout.
+          cp .buck2/config-projections.json "$RUNNER_TEMP/lean-inputs/"
+          # A tarball keeps the executable bits that upload-artifact drops.
+          tar -C "$RUNNER_TEMP/lean-inputs" -cf "$RUNNER_TEMP/lean-inputs.tar" .
+      - name: Keep the built inputs for the Lean job
+        if: ${{ steps.lean-build.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lean-extract-inputs
+          path: ${{ runner.temp }}/lean-inputs.tar
+          retention-days: 1
+      - name: Record each gate's outcome for ci/main and ci/nightly
+        id: gates
+        if: ${{ always() }}
+        env:
+          OUTCOMES: >-
+            {"lean-build": "${{ steps.lean-build.outcome }}"}
+        run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
+
+  extract:
+    name: Lean extraction, proofs and evaluator differentials
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.lean == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      ELAN_VERSION: 4.2.4
+      ELAN_SHA256: 42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63
+    outputs:
+      gates: ${{ steps.gates.outputs.gates }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch the built compiler and evaluator
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: lean-extract-inputs
+          path: ${{ runner.temp }}
+      - name: Unpack the built inputs
+        run: |
+          mkdir "$RUNNER_TEMP/lean-inputs"
+          tar -C "$RUNNER_TEMP/lean-inputs" -xf "$RUNNER_TEMP/lean-inputs.tar"
+          mkdir -p .buck2
+          mv "$RUNNER_TEMP/lean-inputs/config-projections.json" .buck2/
+      - name: Cache the Lean toolchain
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.elan
+          key: linux-ci-lean-v1-${{ runner.arch }}-elan-${{ env.ELAN_VERSION }}-${{ hashFiles('tools/lean/lean-toolchain') }}
+      - name: Install elan and the pinned Lean toolchain
+        run: |
+          if [[ ! -x "$HOME/.elan/bin/elan" ]]; then
+            curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/elan.tar.gz" \
+              "https://github.com/leanprover/elan/releases/download/v$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+            echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum --check
+            tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+            "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          # Installed here, not on first use, so a download failure is never read as a proof red.
+          "$HOME/.elan/bin/elan" toolchain install "$(< tools/lean/lean-toolchain)"
+      - name: Extract, prove and compare with the evaluator
+        id: proofs-lean-extract
+        run: |
+          python3 -I -B tools/lean/check.py --hirsel "$RUNNER_TEMP/lean-inputs/hirsel" \
+            --evaluator "$RUNNER_TEMP/lean-inputs/evaluator" --scratch "$RUNNER_TEMP/lean"
+      - name: Record each gate's outcome for ci/main and ci/nightly
+        id: gates
+        if: ${{ always() }}
+        env:
+          OUTCOMES: >-
+            {"proofs-lean-extract": "${{ steps.proofs-lean-extract.outcome }}"}
+        run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"

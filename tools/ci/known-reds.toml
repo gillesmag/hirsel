@@ -96,7 +96,6 @@
 "job:release-records" = "Verification"
 "job:cargo" = "Compiler"
 "job:proofs" = "Verification"
-"job:build" = "Verification"
 "job:proofs-lean-extract" = "Verification"
 "job:core" = "Verification"
 "job:qns-quinn" = "S&R"

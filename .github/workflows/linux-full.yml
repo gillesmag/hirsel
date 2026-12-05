@@ -2,7 +2,8 @@ name: Linux full
 # Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board (one
 # `law:` label per red law, or per member that failed with none to name) and
 # native differential, ownership shape and resolver seed campaigns on new windows each night, every
-# formal model cell (formal-proofs.yml, its mutants included), then
+# formal model cell (formal-proofs.yml, its mutants included), the Lean extraction proofs without
+# their path gate (lean-extract.yml), then
 # `ci/nightly` on that SHA: green iff every failing label is in tools/ci/known-reds.toml and the
 # shard reports cover the universe exactly once, and red with known-reds:rot when a known red passed
 # here and on the previous nightly.
@@ -334,10 +335,14 @@ jobs:
     with:
       tier: N
 
+  proofs-lean-extract:
+    # Extraction, the Lean proofs and the evaluator differentials on every night's compiler.
+    uses: ./.github/workflows/lean-extract.yml
+
   verdict:
     # Posts ci/nightly on the main commit it tested; never issues or comments.
     name: Universe verdict
-    needs: [shards, law-board, differential-campaign, own-shapes-campaign, resolver-campaign, proofs-tla]
+    needs: [shards, law-board, differential-campaign, own-shapes-campaign, resolver-campaign, proofs-tla, proofs-lean-extract]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
