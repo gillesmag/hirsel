@@ -18,6 +18,8 @@ test = false
 hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-guard = { path = "../hirsel-guard" }
+hirsel-launch = { path = "../hirsel-launch" }
+hirsel-mod = { path = "../hirsel-mod" }
 hirsel-native-link = { path = "../hirsel-native-link" }
 hirsel-observation-format = { path = "../hirsel-observation-format" }
 addr2line = { version = "=0.26.1", default-features = false, features = ["std", "rustc-demangle"] }

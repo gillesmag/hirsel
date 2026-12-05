@@ -39,6 +39,8 @@ pub(crate) struct Image {
     dwarf: Option<addr2line::Context<Reader>>,
     symbols: Vec<Symbol>,
     segments: Vec<Segment>,
+    /// A slab image's text (Gavel CS-3), which its host maps anonymously.
+    slab: bool,
 }
 
 /// Definition, instance, source file, line, column, kind, outcome, count and LLVM details.
@@ -58,6 +60,8 @@ struct Symbol {
     name: String,
     start: u64,
     end: u64,
+    /// The definition a slab image names for this symbol; DWARF names it otherwise.
+    definition: Option<String>,
 }
 
 struct Segment {
@@ -122,6 +126,7 @@ fn text_symbols(file: &object::File<'_>) -> Vec<Symbol> {
                 .to_owned(),
                 start: symbol.address(),
                 end,
+                definition: None,
             });
         }
     }
@@ -278,10 +283,63 @@ impl Image {
             dwarf,
             symbols,
             segments,
+            slab: false,
         })
     }
 
+    /// A slab image's text (Gavel CS-3) as its host installed it: one executable
+    /// band at address zero whose symbols name their definitions. It carries no
+    /// unwind tables, so stacks above a slab frame follow frame pointers.
+    pub(crate) fn slab(script: &[u8], image: &hirsel_mod::slab::Image) -> Self {
+        Self {
+            build_id: None,
+            digest: hirsel_core_ids::hex::encode(&Sha256::digest(script)),
+            unwind: UnwindInfo::new(None, None, None, 0, 0),
+            main: false,
+            entry: None,
+            remarks: Vec::new(),
+            source_digests: BTreeMap::new(),
+            dwarf: None,
+            symbols: image
+                .symbols
+                .iter()
+                .map(|symbol| Symbol {
+                    name: symbol.name.clone(),
+                    start: symbol.start.into(),
+                    end: u64::from(symbol.start) + u64::from(symbol.len),
+                    definition: Some(symbol.definition.clone()).filter(|d| !d.is_empty()),
+                })
+                .collect(),
+            segments: vec![Segment {
+                offset: 0,
+                len: image.text.len() as u64,
+                address: 0,
+                align: 1,
+            }],
+            slab: true,
+        }
+    }
+
+    /// Whether `mapping` is the anonymous text a slab host installed for this
+    /// slab image: perf reports it as `//anon` and procfs by its name, both only
+    /// as large as the text's pages.
+    pub(crate) fn installs(&self, mapping: &Mapping) -> bool {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = mapping.path.as_os_str().as_bytes();
+        // SAFETY: sysconf reads a constant of this host.
+        let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+        self.slab
+            && (path.is_empty() || path == b"//anon" || path.starts_with(b"[anon:"))
+            && mapping.end.checked_sub(mapping.start)
+                == Some(self.segments[0].len.next_multiple_of(page).max(page))
+    }
+
     pub(crate) fn virtual_start(&self, mapping: &Mapping) -> Option<u64> {
+        // A slab's text mapping is exactly its text, whatever offset perf reports
+        // for an anonymous mapping.
+        if self.slab {
+            return Some(0);
+        }
         self.segments.iter().find_map(|segment| {
             let alignment = segment.align.max(1);
             let lower = segment.offset - segment.offset % alignment;
@@ -310,14 +368,15 @@ impl Image {
                 .is_some_and(|entry| name(entry).is_some() && name(entry) == name(address))
     }
 
-    pub(crate) fn physical_name(&self, address: u64) -> Option<&str> {
+    fn symbol(&self, address: u64) -> Option<&Symbol> {
         let before = self
             .symbols
             .partition_point(|symbol| symbol.start <= address);
-        self.symbols[..before]
-            .last()
-            .filter(|s| address < s.end)
-            .map(|s| s.name.as_str())
+        self.symbols[..before].last().filter(|s| address < s.end)
+    }
+
+    pub(crate) fn physical_name(&self, address: u64) -> Option<&str> {
+        self.symbol(address).map(|s| s.name.as_str())
     }
 
     pub(crate) fn frames(&self, address: u64) -> Result<Vec<Symbolized>> {
@@ -395,7 +454,10 @@ impl Image {
             }
         }
         Ok(vec![Symbolized {
-            function: physical.map(physical_function),
+            function: self.symbol(address).map(|symbol| match &symbol.definition {
+                Some(definition) => function(&symbol.name, definition, Some(definition), true),
+                None => physical_function(&symbol.name),
+            }),
             ..Symbolized::default()
         }])
     }

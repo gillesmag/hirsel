@@ -246,6 +246,17 @@ pub(crate) fn cmdline(path: &Path, arguments: &[String]) -> Result<String> {
     )?)
 }
 
+/// The slab image of a development slab script (Gavel CS-3), which its host
+/// installs in anonymous memory. None when `script` is not a slab script.
+pub(crate) fn slab(script: &Path) -> Result<Option<Image>> {
+    let bytes = std::fs::read(script)?;
+    let Some(start) = hirsel_mod::slab::image_start(&bytes) else {
+        return Ok(None);
+    };
+    let image = hirsel_mod::slab::Image::parse(&bytes[start..])?;
+    Ok(Some(Image::slab(&bytes, &image)))
+}
+
 pub(crate) struct Provenance {
     pub(crate) main: Rc<Image>,
     pub(crate) identity: Identity,

@@ -276,6 +276,7 @@ fn dev_slab_keeps_the_callers_environment() {
         text_fixups: Vec::new(),
         data_fixups: Vec::new(),
         launch: Vec::new(),
+        symbols: Vec::new(),
     };
     let prefix = hirsel_mod::slab::script_prefix(host.as_os_str().as_encoded_bytes());
     fs::write(&program, image.encode_with_prefix(&prefix)).unwrap();

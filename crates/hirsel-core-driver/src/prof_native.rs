@@ -890,3 +890,5 @@ pub fn main(tasks: Tasks, c: Clock) -> Result[(), Exit] waits {
         "churn retained {churn_live}"
     );
 }
+
+include!("prof_slab_native.rs");

@@ -8,6 +8,9 @@
 
 use hirsel_mod::slab::Image;
 
+/// The name of a slab's text in `/proc/PID/maps`: `[anon:hirsel-slab]`.
+const SLAB_TEXT_NAME: &std::ffi::CStr = c"hirsel-slab";
+
 /// Map `image`, fill its import slots and words from `resolve`, apply its fixups and
 /// return the address of its entry.
 pub fn install_slab(
@@ -97,6 +100,19 @@ pub fn install_slab(
             "making slab text executable: {}",
             std::io::Error::last_os_error()
         ));
+    }
+    // Name the text in /proc/PID/maps so a profiler can find it and read the
+    // image's symbols from the script (`hirsel_prof`). A kernel built without
+    // anonymous mapping names refuses; the program runs the same either way.
+    // SAFETY: the range is this mapping's text, and the name is NUL-terminated.
+    unsafe {
+        libc::prctl(
+            libc::PR_SET_VMA,
+            libc::PR_SET_VMA_ANON_NAME as libc::c_ulong,
+            t as libc::c_ulong,
+            text_bytes.max(page) as libc::c_ulong,
+            SLAB_TEXT_NAME.as_ptr() as libc::c_ulong,
+        );
     }
     Ok(t + image.entry as usize)
 }

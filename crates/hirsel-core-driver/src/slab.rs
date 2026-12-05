@@ -111,7 +111,7 @@ pub(super) fn host(
     recipe: &LinkRecipe,
 ) -> Result<Option<Vec<u8>>, NativeStop> {
     let key = super::key(
-        "hirsel.slab-host.v1",
+        "hirsel.slab-host.v2",
         &(
             options.compiler.0,
             toolchain,
@@ -191,6 +191,7 @@ fn script(
     target: &str,
     entry: &[u8],
     members: Vec<Arc<[u8]>>,
+    instances: &[ObjectProduct],
 ) -> Result<Vec<u8>, NativeStop> {
     let _phase = crate::meter::trace::span("slab link");
     let target = Target::from_triple(target)
@@ -211,9 +212,22 @@ fn script(
     raw.extend(members);
     let objects = hirsel_native_link::module_link::LinkMember::read_all_shared(raw)
         .map_err(|e| NativeStop::Link(format!("slab member: {e}")))?;
-    let image = hirsel_native_link::module_link::link_slab(target, &objects, launch)
+    let mut image = hirsel_native_link::module_link::link_slab(target, &objects, launch)
         .map_err(|e| NativeStop::Link(format!("slab link: {e}")))?;
     drop(objects);
+    // An instance's C bridge is its identity's link name and its body that name
+    // plus `.body`. A slab has no detached debug file, so these names are how a
+    // profiler finds definitions.
+    let definitions: std::collections::HashMap<String, String> = instances
+        .iter()
+        .map(|o| (o.instance.symbol(), o.instance.definition.to_string()))
+        .collect();
+    for symbol in &mut image.symbols {
+        let link = symbol.name.strip_suffix(".body").unwrap_or(&symbol.name);
+        if let Some(definition) = definitions.get(link) {
+            symbol.definition.clone_from(definition);
+        }
+    }
     crate::working_sets::release_unused_pages();
     Ok(image.encode_with_prefix(prefix))
 }
@@ -263,5 +277,5 @@ pub(super) fn link(
             )
             .map_err(|error| NativeStop::Link(format!("entry object: {error}")))?
     };
-    script(prefix, &options.target, &entry, members.into_vec()).map(Ok)
+    script(prefix, &options.target, &entry, members.into_vec(), objects).map(Ok)
 }

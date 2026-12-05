@@ -6,13 +6,14 @@
 //! Layout, all integers little-endian:
 //! `MAGIC`, then the words target, text alignment, data alignment, entry text
 //! offset, and the lengths of text, data, the import name table, import words,
-//! text fixups, data fixups and the launch section; then each of those in order.
+//! text fixups, data fixups, the launch section and the symbol table; then each
+//! of those in order.
 
 use crate::{FIXUP, Fixup, Kind};
 use hirsel_core_layout::Target;
 
-pub const MAGIC: [u8; 8] = *b"HIRSLAB\x01";
-pub const HEADER: usize = 8 + 4 * 11;
+pub const MAGIC: [u8; 8] = *b"HIRSLAB\x02";
+pub const HEADER: usize = 8 + 4 * 12;
 /// The bytes of one import word: site, import, addend.
 const WORD: usize = 4 + 4 + 8;
 
@@ -125,6 +126,68 @@ pub struct Image {
     pub data_fixups: Vec<Fixup>,
     /// The program's launch section (`hirsel_launch`), which its launcher reads.
     pub launch: Vec<u8>,
+    /// The text's functions by start, which a profiler names samples by: the
+    /// host maps the text anonymously, so no file symbol table covers it.
+    pub symbols: Vec<Symbol>,
+}
+
+/// One function in the text band.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Symbol {
+    pub start: u32,
+    pub len: u32,
+    /// The link name.
+    pub name: String,
+    /// The Hirsel definition the function is an instance of; empty for runtime
+    /// and generated code.
+    pub definition: String,
+}
+
+fn symbol_table(symbols: &[Symbol]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for symbol in symbols {
+        out.extend_from_slice(&symbol.start.to_le_bytes());
+        out.extend_from_slice(&symbol.len.to_le_bytes());
+        for text in [&symbol.name, &symbol.definition] {
+            out.extend_from_slice(text.as_bytes());
+            out.push(0);
+        }
+    }
+    out
+}
+
+fn parse_symbols(mut bytes: &[u8], text: usize) -> Result<Vec<Symbol>, &'static str> {
+    let mut symbols = Vec::new();
+    let mut previous = 0u64;
+    while !bytes.is_empty() {
+        let head = bytes.get(..8).ok_or("a slab symbol of a partial row")?;
+        let start = u32::from_le_bytes(head[..4].try_into().unwrap());
+        let len = u32::from_le_bytes(head[4..].try_into().unwrap());
+        bytes = &bytes[8..];
+        let mut string = || {
+            let end = bytes
+                .iter()
+                .position(|&b| b == 0)
+                .ok_or("an unterminated slab symbol name")?;
+            let text = std::str::from_utf8(&bytes[..end])
+                .map_err(|_| "a slab symbol name that is not UTF-8")?;
+            bytes = &bytes[end + 1..];
+            Ok::<_, &'static str>(text.to_owned())
+        };
+        let (name, definition) = (string()?, string()?);
+        let end = u64::from(start) + u64::from(len);
+        if len == 0 || u64::from(start) < previous || end > text as u64 {
+            return Err("a slab symbol out of order or past the text");
+        }
+        previous = end;
+        symbols.push(Symbol {
+            start,
+            len,
+            name,
+            definition,
+        });
+    }
+    Ok(symbols)
 }
 
 impl Image {
@@ -155,6 +218,8 @@ impl Image {
         drop(self.text_fixups);
         let data_fixups = crate::write::fixups(&self.data_fixups);
         drop(self.data_fixups);
+        let symbols = symbol_table(&self.symbols);
+        drop(self.symbols);
         let lens = [
             self.text.len(),
             self.data.len(),
@@ -163,6 +228,7 @@ impl Image {
             text_fixups.len(),
             data_fixups.len(),
             self.launch.len(),
+            symbols.len(),
         ];
         let mut out =
             Vec::with_capacity(prefix.len() + HEADER + lens.iter().copied().sum::<usize>());
@@ -192,6 +258,7 @@ impl Image {
         out.extend_from_slice(&data_fixups);
         drop(data_fixups);
         out.extend_from_slice(&self.launch);
+        out.extend_from_slice(&symbols);
         out
     }
 
@@ -209,7 +276,8 @@ impl Image {
         }
         let text_fixups = crate::write::fixups(&self.text_fixups);
         let data_fixups = crate::write::fixups(&self.data_fixups);
-        let sections: [&[u8]; 7] = [
+        let symbols = symbol_table(&self.symbols);
+        let sections: [&[u8]; 8] = [
             &self.text,
             &self.data,
             &names,
@@ -217,6 +285,7 @@ impl Image {
             &text_fixups,
             &data_fixups,
             &self.launch,
+            &symbols,
         ];
         let mut out = Vec::with_capacity(
             prefix.len() + HEADER + sections.iter().map(|s| s.len()).sum::<usize>(),
@@ -270,6 +339,7 @@ impl Image {
         let text_fixups = take(word(8))?;
         let data_fixups = take(word(9))?;
         let launch = take(word(10))?.to_vec();
+        let symbols = parse_symbols(take(word(11))?, text.len())?;
         if !rest.is_empty() {
             return Err("bytes after a slab image");
         }
@@ -305,6 +375,7 @@ impl Image {
             text_fixups: fixups(text_fixups)?,
             data_fixups: fixups(data_fixups)?,
             launch,
+            symbols,
         };
         let data_len = image.data_len() as u64;
         let in_data = |site: u32| u64::from(site) + 8 <= data_len;

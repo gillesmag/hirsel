@@ -5,7 +5,8 @@ use super::*;
 /// Link a development program's objects into a slab image whose entry is the
 /// generated `main`. Every name no object defines is a host import, which the slab
 /// host resolves against its own symbols at load. `launch` is the program's launch
-/// section, which its launcher reads before the host runs.
+/// section, which its launcher reads before the host runs. Its symbols name no
+/// definitions; the caller knows which link name is which instance.
 pub fn link_slab(
     target: hirsel_core_layout::Target,
     objects: &[Arc<LinkMember>],
@@ -55,5 +56,16 @@ pub fn link_slab(
         text_fixups: image.text_fixups,
         data_fixups: image.data_fixups,
         launch,
+        symbols: image
+            .spans
+            .iter()
+            .zip(image.names)
+            .map(|(span, name)| hirsel_mod::slab::Symbol {
+                start: span.start,
+                len: span.length,
+                name,
+                definition: String::new(),
+            })
+            .collect(),
     })
 }

@@ -1058,7 +1058,7 @@ fn link_objects(
     let bind = |key| crate::store::remote::bind(options, key);
     let link_key = match (&assembly, &slab) {
         (Some(assembly), _) => assembly.key(options)?,
-        (None, Some(prefix)) => bind(key("hirsel.core-slab.v1", &(build, entry_plan, prefix))?),
+        (None, Some(prefix)) => bind(key("hirsel.core-slab.v2", &(build, entry_plan, prefix))?),
         (None, None) => bind(key("hirsel.core-executable.v11", &(build, entry_plan))?),
     };
     let slot_key = options.slot_key(link_key)?;

@@ -95,6 +95,13 @@ pub fn attach(
         provenance.main.clone(),
         provenance.identity,
     );
+    // A slab host's script names its text; one gone or rewritten since the start
+    // leaves the text unresolved, as any image the profiler cannot read.
+    import.slab = procfs::slab_script(pid, &maps)
+        .ok()
+        .flatten()
+        .and_then(|script| crate::capture::slab(&script).ok().flatten())
+        .map(std::rc::Rc::new);
     import.source_remarks()?;
     let mut snapshot = Some((threads, maps));
     let apply =

@@ -44,6 +44,8 @@ pub(crate) struct Import<'a> {
     mapping: BTreeMap<u64, ActiveMapping>,
     images: HashMap<Identity, Rc<Image>>,
     vdso: Option<Rc<Image>>,
+    /// The slab image a slab host runs, whose text it maps anonymously.
+    pub(crate) slab: Option<Rc<Image>>,
     pub(crate) kernel_symbols: Option<KernelSymbols>,
     threads: HashMap<u32, Thread>,
     functions: HashMap<Function, i64>,
@@ -72,6 +74,7 @@ impl<'a> Import<'a> {
             mapping: BTreeMap::new(),
             images: HashMap::new(),
             vdso: None,
+            slab: None,
             kernel_symbols: None,
             threads: HashMap::new(),
             functions: HashMap::new(),
@@ -370,6 +373,9 @@ impl<'a> Import<'a> {
         }
         if Identity::mapping(mapping) == Some(self.main_identity) {
             return Some(self.main.clone());
+        }
+        if let Some(slab) = self.slab.as_ref().filter(|slab| slab.installs(mapping)) {
+            return Some(slab.clone());
         }
         let mut fd = host::mapped_file(self.pid, mapping).ok()?;
         let identity = Identity::read(&fd).ok()?;

@@ -96,6 +96,7 @@ PERF_TEST_CASES = {
         "native::tests::profiler_attach_uses_snapshot_before_sampling_existing_mappings",
         "native::tests::profiler_keeps_interleaved_fibers_and_source_lines_on_both_backends",
         "native::tests::profiler_labels_foreign_callback_as_host_stack",
+        "native::tests::profiler_resolves_a_slab_programs_hot_definition_launched_and_attached",
     ],
 }
 

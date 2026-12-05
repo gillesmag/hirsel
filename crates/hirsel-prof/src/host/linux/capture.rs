@@ -1,7 +1,8 @@
 use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
+use std::rc::Rc;
 
 use super::launch::SuspendedLaunchedProcess;
 use super::perf::{self, Event, PerfGroup, PerfSettings};
@@ -25,15 +26,26 @@ pub fn run(
     }
     perf::validate_settings(options.freq, options.stack_bytes)?;
     let path = launch.executable.canonicalize()?;
-    let mut executable = File::open(&path)?;
-    let provenance = Provenance::load(&path, &mut executable, resolve)?;
+    // A development slab script runs as `HOST SCRIPT ARGS...`, as Hirsel starts
+    // every slab: the host is the executable and the script's image its text.
+    let command = hirsel_launch::command(&path)?;
+    let program = PathBuf::from(command.get_program());
+    let mut arguments = command
+        .get_args()
+        .map(|arg| arg.to_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("a slab script path that is not UTF-8")?;
+    arguments.extend_from_slice(launch.arguments);
+    let slab = crate::capture::slab(&path)?.map(Rc::new);
+    let mut executable = File::open(&program)?;
+    let provenance = Provenance::load(&program, &mut executable, resolve)?;
     let profile = ProfileWriter::create(options.out)?;
     // Validate an explicit event list even when the runtime stream can
     // carry on without perf.
     perf::events(options.pmu.unwrap_or("cycles"))?;
     let mut child = SuspendedLaunchedProcess::fork(
-        &path,
-        launch.arguments,
+        &program,
+        &arguments,
         launch.record,
         launch.observation,
         launch.stdio,
@@ -59,7 +71,7 @@ pub fn run(
     let start = perf::monotonic_ns()?;
     child
         .resume()
-        .map_err(|err| format!("exec {}: {err}", path.display()))?;
+        .map_err(|err| format!("exec {}: {err}", program.display()))?;
     let mut import = Import::new(
         profile.connection(),
         pid,
@@ -67,6 +79,7 @@ pub fn run(
         provenance.main.clone(),
         provenance.identity,
     );
+    import.slab = slab;
     import.source_remarks()?;
     let status = loop {
         if let Some(group) = &mut group {

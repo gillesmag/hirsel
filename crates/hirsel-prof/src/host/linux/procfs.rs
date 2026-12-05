@@ -11,6 +11,9 @@ use crate::capture::SymbolSource;
 use crate::profile::Result;
 use crate::record::{Identity, Mapping, parse_mappings};
 
+/// The `/proc/PID/maps` name of a slab host's text (`hirsel_code::host::slab_linux`).
+const SLAB_TEXT: &str = "[anon:hirsel-slab]";
+
 pub(crate) fn process(pid: u32) -> PathBuf {
     PathBuf::from(format!("/proc/{pid}"))
 }
@@ -170,6 +173,28 @@ fn detached_debug(root: &Path, path: &Path, image: &[u8]) -> Option<Vec<u8>> {
             crc32fast::hash(bytes) == crc
         })
     })
+}
+
+/// The script a slab host runs, when the process maps a slab host's named text
+/// (`[anon:hirsel-slab]`): the host's first argument, resolved in the process's
+/// own root and working directory.
+pub(crate) fn slab_script(pid: u32, maps: &[Mapping]) -> Result<Option<PathBuf>> {
+    if !maps.iter().any(|map| map.path == Path::new(SLAB_TEXT)) {
+        return Ok(None);
+    }
+    let proc = process(pid);
+    let cmdline = fs::read(proc.join("cmdline"))?;
+    let script = cmdline
+        .split(|&byte| byte == 0)
+        .nth(1)
+        .filter(|path| !path.is_empty())
+        .map(|path| Path::new(OsStr::from_bytes(path)))
+        .ok_or("a slab host without a script argument")?;
+    Ok(Some(if script.is_absolute() {
+        proc.join("root").join(image_path(script))
+    } else {
+        proc.join("cwd").join(script)
+    }))
 }
 
 pub(crate) fn vdso(pid: u32, mapping: &Mapping) -> Result<Vec<u8>> {
