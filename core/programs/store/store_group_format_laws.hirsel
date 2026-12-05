@@ -109,3 +109,150 @@ fn group_merge_refuses_overlapping_posting_parts() -> Result[(), String] {
     }
     Ok(())
 }
+
+// ---- encodings round trip and the rejection corpus --------------------------
+// The model is a set of slot numbers drawn per case, never a store mask: the
+// expected bytes are laid out from it by hand, `totals_bytes` must write
+// them, and `group_totals` must read them back as the model's (count, mask).
+// A PostingMask with fewer than eight members is its slots, one byte each in
+// increasing order; eight or more is the mask as one little-endian word.
+// CountSum is the count then the sum, each eight little-endian bytes.
+fn group_le(mut raw: Bytes, x: u64) {
+    for i in 0u64 .. 8 {
+        list.push(mut raw, int.truncate((x >> (i * 8)) & 0xff))
+    }
+}
+
+fn group_round_trip(mut failures: String, take case: String, encoding: indexes.GroupFormat,
+    members: u64, sum: u64, expected: Bytes) {
+    let wrote = failure_result_from_rep(indexes.totals_bytes(encoding, members, sum))
+    let read = failure_result_from_rep(indexes.group_totals(encoding, expected))
+    let ok = match (view wrote, view read) {
+        (Ok(raw), Ok((m, s))) => raw == expected && m == members && s == sum,
+        _ => false,
+    }
+    if !ok {
+        let mut got = group_shown(take wrote)
+        match read {
+            Ok((m, s)) => {
+                string.push(mut got, ", read (")
+                string.push_u64(mut got, m)
+                string.push(mut got, ", ")
+                string.push_u64(mut got, s)
+                string.push(mut got, ")")
+            },
+            Error(_) => string.push(mut got, ", read refused"),
+        }
+        group_failed(mut failures, take case, take got)
+    }
+}
+
+// `m` distinct slots of 0..64, drawn by a partial Fisher-Yates shuffle.
+fn group_slots(m: u64, seed: u64) -> List[u64] {
+    let mut deck: List[u64] = list.with_capacity(64)
+    for slot in 0u64 .. 64 {
+        list.push(mut deck, slot)
+    }
+    let mut state = seed
+    for i in 0u64 .. m {
+        state = splitmix64(state)
+        let j = i + state % (64 - i)
+        let held = deck[i]
+        deck[i] = deck[j]
+        deck[j] = held
+    }
+    let mut chosen: List[u64] = list.with_capacity(m)
+    for i in 0u64 .. m {
+        list.push(mut chosen, deck[i])
+    }
+    list.sort_ordered(mut chosen)
+    take chosen
+}
+
+fn group_rejected(mut failures: String, take case: String, encoding: indexes.GroupFormat,
+    raw: Bytes) {
+    match failure_result_from_rep(indexes.group_totals(encoding, raw)) {
+        Error(e) if group_malformed(e) => (),
+        Error(_) => group_failed(mut failures, take case, string.from("refused with another error")),
+        Ok(_) => group_failed(mut failures, take case, string.from("read as a group")),
+    }
+}
+
+@test
+fn group_formats_round_trip_and_refuse_malformed() -> Result[(), String] {
+    let mut failures = string.new()
+    // PostingMask: every member count 1..=64, three drawn slot sets each.
+    for m in 1u64 .. 65 {
+        for draw in 0u64 .. 3 {
+            let slots = group_slots(m, m * 1000 + draw)
+            let mut mask = 0u64
+            let mut expected: Bytes = list.new()
+            for slot in slots {
+                mask = mask | (1u64 << slot)
+                if m < 8 {
+                    list.push(mut expected, int.truncate(slot))
+                }
+            }
+            if m >= 8 {
+                group_le(mut expected, mask)
+            }
+            let mut case = string.from("mask m=")
+            string.push_u64(mut case, m)
+            string.push(mut case, " draw ")
+            string.push_u64(mut case, draw)
+            group_round_trip(mut failures, take case, PostingMask, m, mask, expected)
+        }
+    }
+    // PostingSingleton holds exactly one member in zero bytes.
+    group_round_trip(mut failures, string.from("singleton"), PostingSingleton, 1, 1, list.new())
+    // CountSum: any count and sum, the edges, values whose bits would be
+    // ambiguous as a posting mask, and seeded draws.
+    let edges: Inline[(u64, u64), 6] = [(0, 0), (1, 1), (7, 0xff), (8, 0x7f), (3, 6),
+        (0xffffffffffffffff, 0xffffffffffffffff)]
+    let mut sums: List[(u64, u64)] = list.with_capacity(38)
+    for pair in edges {
+        list.push(mut sums, pair)
+    }
+    let mut state = 0x5eed0001u64
+    for _ in 0u64 .. 32 {
+        let members = splitmix64(state)
+        state = splitmix64(members)
+        list.push(mut sums, (members, state))
+    }
+    for (members, sum) in sums {
+        let mut expected: Bytes = list.new()
+        group_le(mut expected, members)
+        group_le(mut expected, sum)
+        let mut case = string.from("count-sum (")
+        string.push_u64(mut case, members)
+        string.push(mut case, ", ")
+        string.push_u64(mut case, sum)
+        string.push(mut case, ")")
+        group_round_trip(mut failures, take case, CountSum, members, sum, expected)
+    }
+    // Malformed groups the reader must refuse, never decode.
+    group_rejected(mut failures, string.from("empty mask"), PostingMask, b"")
+    group_rejected(mut failures, string.from("word with seven bits"), PostingMask,
+        b"\x7f\x00\x00\x00\x00\x00\x00\x00")
+    group_rejected(mut failures, string.from("nine slot bytes"), PostingMask,
+        b"\x00\x01\x02\x03\x04\x05\x06\x07\x08")
+    group_rejected(mut failures, string.from("slots [3, 2]"), PostingMask, b"\x03\x02")
+    group_rejected(mut failures, string.from("slot 64"), PostingMask, b"\x40")
+    group_rejected(mut failures, string.from("singleton with one byte"), PostingSingleton, b"\x00")
+    group_rejected(mut failures, string.from("count-sum of 15 bytes"), CountSum,
+        b"\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00")
+    // Eight increasing slot bytes are always a word with at least eight bits
+    // set, so the reader cannot refuse them: [0..7] reads as the word
+    // 0x0706050403020100, twelve members. Only the encoder's exact-count
+    // refusal keeps a store from writing them.
+    match failure_result_from_rep(indexes.group_totals(PostingMask,
+        b"\x00\x01\x02\x03\x04\x05\x06\x07")) {
+        Ok((m, s)) if m == 12 && s == 0x0706050403020100 => (),
+        _ => group_failed(mut failures, string.from("eight slot bytes"), string.from(
+            "did not read as the twelve-member word")),
+    }
+    if string.byte_len(failures) != 0 {
+        return Error(take failures)
+    }
+    Ok(())
+}
