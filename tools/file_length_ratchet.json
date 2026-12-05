@@ -159,11 +159,6 @@
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
-  "core/std/http-ingress.hirsel": {
-    "lines": 2461,
-    "raise_revision": 4,
-    "reason": "lane 30307: the ingress stamps each request's absolute relay lifetime"
-  },
   "core/std/json-typed.hirsel": {
     "lines": 2198,
     "raise_revision": 1,

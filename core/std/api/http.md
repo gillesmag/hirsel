@@ -127,11 +127,13 @@ plan, and `connection` is the connection's own `C: send`. The supervisor calls
 `make_connection` once per admitted connection, within `connection_bytes`, so `C` can
 hold a `channel.sender` to an owning task, a lease slot or any other resource.
 `C` stays with the connection across heads and plan publications; between heads the
-connection holds only `C`, never a plan. `request_done`, when set, runs after each
-request's reply is written or abandoned and sees the same `PlannedState`, so it can
-release what the handler parked in `C`. `C` lives as long as the socket: when a head
-becomes a stream or an upgrade, `request_done` sees `Transferred` and the promoted owner
-holds `C`, with the head's plan, until it ends. `connection_bytes` also covers one `C`
+connection holds only `C`, never a plan. `request_done: Option[fn(C, RequestEnd) waits]`,
+when set, runs once per head, after its reply is written or abandoned and after the head
+has dropped its plan and router, and sees the connection's `C`, so it can release what
+the handler parked there. A hook that waits never holds a replaced generation. `C` lives
+as long as the socket: when a head becomes a stream or an upgrade, `request_done` sees
+`Transferred` before the promoted owner takes `C` and the head's plan, which it holds
+until it ends. `connection_bytes` also covers one `C`
 in the connection's promotion slot. If the handler traps, `C` drops with the
 connection. Use `C = ()`, `connection_bytes: 0`, `make_connection: fn() {}` and
 `request_done: None` when a plan's shared state is enough.

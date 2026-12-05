@@ -158,168 +158,6 @@ fn retire_connection[R: send](take job: RetireConnection[R]) waits {
     run(take context)
 }
 
-fn upgraded[U: send, K: send](take job: UpgradeJob[U, K]) waits {
-    let UpgradeJob(
-        tasks,
-        reports: take reports,
-        route: take route,
-        plan: take _plan,
-        reserve,
-        transfer: take transfer,
-        run: take driver,
-        notice: take notice,
-        completion: take done,
-    ) = take job
-    let mut completion = take done
-    completion.armed = true
-    let run: fn(take upgrade.Taken, take UpgradeDriver[U]) waits = protocol_entry
-    match upgrade.drive(tasks, take transfer, take notice, reserve, take driver, run) {
-        Trapped(take chain) => {
-            let _ = channel.send(reports, Promoted(take route, take chain))
-        },
-        BeforeStart => {
-            let _ = channel.send(reports, Selected(take route, None, Returned(InvalidUpgrade)))
-        },
-        Finished => (),
-    }
-}
-
-fn protocol_entry[U: send](take socket: upgrade.Taken, take run: UpgradeDriver[U]) waits {
-    match take run {
-        Direct(entry) => entry(take socket),
-        Session(take session) => {
-            let upgrade.Session(state: take state, run: entry) = take session
-            entry(take socket, take state)
-        },
-    }
-}
-
-fn streaming[Q: send, K: send](take job: StreamJob[Q, K]) waits {
-    let StreamJob(
-        reports: take reports,
-        route: take route,
-        plan: take _plan,
-        work: take work,
-        completion: take done,
-        state: take state,
-        drive_managed,
-    ) = take job
-    let mut completion = take done
-    completion.armed = true
-    if let Some(take causes) = stream.serve(take work, take state, drive_managed) {
-        let _ = channel.send(reports, Promoted(take route, take causes))
-    }
-}
-
-fn decline_handover(
-    take reader: ReadHalf,
-    take write_half: WriteHalf,
-    c: Clock,
-    ms: u64,
-    linger: u64,
-    signal: Option[DrainSignal],
-) waits {
-    let mut writer = take write_half
-    let _ = write_promotion_refusal(mut writer, c, host.mono_ns(c), ms, signal)
-    let _ = net.finish(
-        take writer,
-        take reader,
-        c,
-        clamp_deadline(signal, clock.deadline_after_ms(host.mono_ns(c), linger)),
-    )
-}
-
-fn decline_upgrade(
-    take transfer: upgrade.Transfer,
-    cfg: Config,
-    signal: Option[DrainSignal],
-) waits {
-    let upgrade.Transfer(
-        reader: take reader,
-        writer: take writer,
-        input: _,
-        tail_at: _,
-        head: _,
-        argument: _,
-        clock,
-        pre_head: _,
-        write_ms: ms,
-        notify: _,
-        linger_ms: _,
-    ) = take transfer
-    decline_handover(take reader, take writer, clock, ms, cfg.linger_ms, signal)
-}
-
-fn decline_stream(take transfer: stream.Transfer, signal: Option[DrainSignal]) waits {
-    let stream.Transfer(
-        reader: take reader,
-        writer: take writer,
-        offer: _,
-        buffered: _,
-        clock,
-        out_cap: _,
-        pipeline_max: _,
-        write_ms: ms,
-        linger_ms: linger,
-        heartbeat_ms: _,
-        lease: _,
-    ) = take transfer
-    decline_handover(take reader, take writer, clock, ms, linger, signal)
-}
-
-fn send_upgrade_promotion(
-    inbox: Sender[ConnectionSignal],
-    slot: u64,
-    take route: RouteLease,
-    take transfer: upgrade.Transfer,
-    reserve: u64,
-    run: upgrade.ProtocolEntry,
-    cfg: Config,
-    signal: Option[DrainSignal],
-) waits {
-    let (
-        tx,
-        rx,
-    ): (Sender[Option[upgrade.Transfer]], Receiver[Option[upgrade.Transfer]]) = channel.new(1)
-    let request = UpgradeRequest(
-        route: take route,
-        source_slot: slot,
-        transfer: take transfer,
-        reserve,
-        run,
-        reply: take tx,
-    )
-    if let Ok(()) = channel.send(inbox, PromoteUpgrade(take request)) {
-        if let Ok(Some(take denied)) = channel.receive(rx) {
-            decline_upgrade(take denied, cfg, signal)
-        }
-    }
-}
-
-fn send_stream_promotion(
-    inbox: Sender[ConnectionSignal],
-    slot: u64,
-    take route: RouteLease,
-    take transfer: stream.Transfer,
-    signal: Option[DrainSignal],
-) waits {
-    let (
-        tx,
-        rx,
-    ): (Sender[Option[stream.Transfer]], Receiver[Option[stream.Transfer]]) = channel.new(1)
-    let request = StreamRequest(
-        route: take route,
-        source_slot: slot,
-        transfer: take transfer,
-        reply: take tx,
-    )
-    if let Ok(()) = channel.send(inbox, PromoteStream(take request)) {
-        if let Ok(Some(take denied)) = channel.receive(rx) {
-            decline_stream(take denied, signal)
-        }
-    }
-}
-
 type ConnectionStart[S: send, P: shareable + send]: send {
     tasks: Tasks,
     reports: Sender[http_diagnostics.Note],
@@ -668,7 +506,7 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             scratch = list.with_capacity(8192)
         }
         list.clear(mut scratch)
-        let (reuse, input_at, scratch_at, route_claimed, offer) = {
+        let (reuse, input_at, scratch_at, route_claimed, offer, ending) = {
             let wire_body = WireBody(
                 input: arc.new(take input),
                 input_at: head.end,
@@ -729,15 +567,15 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                 },
                 take other => take other,
             }
+            let ending: RequestEnd = match step {
+                MoveSocket(..) => Transferred,
+                _ if stop_deadline(signal) != None => Draining,
+                Keep(..) => Completed,
+                RepliedAndClose(cause) => cause,
+                CloseConnection(cause) => cause,
+                BudgetRefused(_) => PeerLost,
+            }
             if let Some(finished_request) = request_done {
-                let ending: RequestEnd = match step {
-                    MoveSocket(..) => Transferred,
-                    _ if stop_deadline(signal) != None => Draining,
-                    Keep(..) => Completed,
-                    RepliedAndClose(cause) => cause,
-                    CloseConnection(cause) => cause,
-                    BudgetRefused(_) => PeerLost,
-                }
                 if let Some(active) = state {
                     notify(finished_request, active, ending)
                 }
@@ -776,15 +614,19 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             writer = take next_writer
             reader = take next_reader
             scratch = take s
-            (reuse, input_at, scratch_at, route_claimed, take offer)
+            (reuse, input_at, scratch_at, route_claimed, take offer, ending)
         }
         if let Some((take route, take accepted_offer)) = take offer {
             if let Some(head_state) = binding {
-                // The promoted owner holds the plan and the context until it ends.
+                // The promoted owner holds the plan and the context until it ends, so the
+                // head's hook sees the context before the plan is handed over.
                 let Some(take bound) = replace(mut state, None) else {
                     fail("missing head state")
                 }
                 let leaving = (head_state.unbind)(take bound)
+                if let Some(done) = head_state.done {
+                    done(leaving, ending)
+                }
                 let handed = Promoted(plan: option.unwrap(take plan), connection: take leaving)
                 if let Error(_) = channel.try_send(head_state.promotion, take handed) {
                     return completed_replies
@@ -850,6 +692,20 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
             }
             return completed_replies
         }
+        if let Some(head_state) = binding {
+            // HTTP-11: the head's plan and router go before its hook runs, so a hook that
+            // waits never holds a replaced generation; the connection's context stays for
+            // the next head.
+            let _ = take plan
+            let _ = take selected_routes
+            if let Some(take bound) = replace(mut state, None) {
+                let own = (head_state.unbind)(take bound)
+                if let Some(done) = head_state.done {
+                    done(own, ending)
+                }
+                context = Some(take own)
+            }
+        }
         if !reuse {
             break
         }
@@ -869,12 +725,6 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
         list.drop_prefix(mut input, input_at)
         let _ = list.append(mut input, list.slice(scratch, scratch_at, list.len(scratch)))
         first = false
-        if let Some(head_state) = binding {
-            // The head's plan goes; the connection's context stays for the next head.
-            if let Some(take bound) = replace(mut state, None) {
-                context = Some((head_state.unbind)(take bound))
-            }
-        }
         batch += 1
         if batch == 16 {
             task.check_cancel()
@@ -1142,22 +992,6 @@ fn refuse(mut slots: List[RefusalSlot], take socket: Socket, at: u64) noalloc {
     }
 }
 
-fn bytes_for_connection(cfg: Config) -> u64 noalloc {
-    let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
-    // List carriers are inline. MEM-24 rounds their allocations to 8.
-    let read_bytes = (input + 7) / 8 * 8
-    let write_bytes = (cfg.out_cap + 7) / 8 * 8
-    // Only one exchange or promotion occupies a connection slot at a time.
-    let exchange = 32u64
-        + 64
-        + bytes[Demand]
-        + 64
-        + bytes[Pull]
-        + 288
-        + bytes[(Box[()], Result[Answer, HandlerError])]
-    read_bytes + write_bytes + 8192 + 1024 + order.max(exchange, 248u64) + cfg.handler_bytes
-}
-
 /// HTTP-15 supervisor reservation (caller owns routes/ingress/listeners; kernel buffers outside).
 pub fn supervisor_bytes(
     cfg: Config,
@@ -1183,120 +1017,6 @@ pub fn supervisor_bytes(
         upgrade_limit,
         stream_group,
     )
-}
-
-fn serving_bytes(
-    cfg: Config,
-    router_charge: u64,
-    retirement_slot: u64,
-    listeners: u64,
-    factory_bytes: u64,
-    stream_context: u64,
-    upgrade_retained: u64,
-    upgrade_limit: Option[u64],
-    stream_group: Option[u64],
-) -> Option[u64] noalloc {
-    if !valid_config(cfg) {
-        return None
-    }
-    let conns = order.min(cfg.http_max, cfg.sockets_max)
-    let streams = order.min(cfg.streams_max, cfg.sockets_max)
-    let upgrades = order.min(cfg.upgrades_max, cfg.sockets_max)
-    let promoted = int.checked_add(streams, upgrades)?
-    let complete = charge.block(
-        bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot, bool)],
-        0u64,
-    )?
-    let conn = int.checked_add(
-        complete,
-        int.checked_add(factory_bytes, charge.task(bytes[()], bytes_for_connection(cfg))?)?,
-    )?
-    let mut total = 0u64
-    for term in [
-        charge.channel(bytes[http_diagnostics.Note], 1u64)?,
-        charge.task(bytes[()], 256u64)?,
-        router_charge,
-        charge.counted(bytes[Config])?,
-        charge.channel(bytes[ConnectionSignal], cfg.inbox_cap)?,
-        charge.channel(bytes[ChildSlot], order.max(1u64, int.checked_add(conns, promoted)?))?,
-        charge.latest()?,
-        charge.counted(bytes[Option[u64]])?,
-        charge.task(bytes[()], 64u64)?,
-        charge.seq(bytes[Option[HttpSlot]], conns)?,
-        charge.seq(retirement_slot, conns)?,
-        charge.seq(bytes[Option[PromotedSlot]], promoted)?,
-        charge.seq(bytes[RefusalSlot], cfg.refuse_max)?,
-        charge.seq(bytes[Task[()]], listeners)?,
-        int.checked_mul(listeners, charge.task(bytes[()], 64u64)?)?,
-        charge.block(
-            bytes[
-                (
-                    List[Option[HttpSlot]],
-                    List[Option[PromotedSlot]],
-                    List[RefusalSlot],
-                    List[Task[()]],
-                )
-            ],
-            0u64,
-        )?,
-        int.checked_mul(
-            cfg.refuse_max,
-            int.checked_add(
-                charge.task(bytes[()], 8256u64)?,
-                charge.channel(bytes[RefusalJob], 1u64)?,
-            )?,
-        )?,
-        int.checked_mul(conns, conn)?,
-    ] {
-        total = int.checked_add(total, term)?
-    }
-    if let Some(n) = stream_group {
-        if streams != 0 {
-            let group = int.checked_add(charge.task(bytes[()], n)?, complete)?
-            let survivors = int.checked_add(cfg.handler_bytes, stream_context)?
-            total = int.checked_add(
-                total,
-                int.checked_mul(streams, int.checked_add(group, survivors)?)?,
-            )?
-        }
-    }
-    if let Some(n) = upgrade_limit {
-        if upgrades != 0 {
-            let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
-            let mut upgraded_bytes = int.checked_add(
-                charge.task(bytes[()], upgrade.owner_bytes(n))?,
-                complete,
-            )?
-            for term in [
-                charge.round(input)?,
-                charge.round(cfg.out_cap)?,
-                charge.round(cfg.state_max)?,
-                upgrade_retained,
-            ] {
-                upgraded_bytes = int.checked_add(upgraded_bytes, term)?
-            }
-            total = int.checked_add(total, int.checked_mul(upgrades, upgraded_bytes)?)?
-        }
-    }
-    Some(total)
-}
-
-fn valid_config(cfg: Config) -> bool noalloc {
-    let valid_head = cfg.head_max > 0
-        && cfg.head_max <= http1.HEAD_MAX
-        && cfg.fields_max <= 64
-        && cfg.inbox_cap > 0
-    let valid_stream = cfg.streams_max == 0 || cfg.heartbeat_ms > 0
-    let input_size = int.saturating_add(
-        cfg.head_max,
-        int.saturating_add(cfg.pipeline_max, cfg.body_inline),
-    )
-    let with_output = int.saturating_add(input_size, cfg.out_cap)
-    let total = int.saturating_add(with_output, cfg.handler_bytes)
-    valid_head
-        && valid_stream
-        && total <= 18446744073709551615 - 32768
-        && cfg.state_max <= 18446744073709551608
 }
 
 // Requests and promotions count against a route by name, whichever router admitted them.
@@ -1344,246 +1064,6 @@ fn promotion_slot(slots: List[Option[PromotedSlot]], start: u64, end: u64) -> u6
         }
     }
     end
-}
-
-fn promote_upgrade[U: send, R: send, K: send](
-    mut group: ServerTasks,
-    tasks: Tasks,
-    reports: Sender[http_diagnostics.Note],
-    tx: Sender[ConnectionSignal],
-    done: Sender[ChildSlot],
-    end: u64,
-    mut generation: u64,
-    signal: Option[DrainSignal],
-    state_max: u64,
-    make_session: scoped[view] fn(u64, Option[R], Option[K]) -> Option[upgrade.Session[U]],
-    states: List[Option[R]],
-    snapshot: fn(Option[R]) -> Option[K],
-    take request: UpgradeRequest,
-) {
-    let UpgradeRequest(
-        route: RouteLease(name: take route, ..),
-        source_slot: slot,
-        transfer: take transfer,
-        reserve,
-        run,
-        reply: take reply,
-    ) = take request
-    let vacant = promotion_slot(group.promoted, 0, end)
-    if vacant == end {
-        let _ = channel.try_send(reply, Some(take transfer))
-        return
-    }
-    let completion = match Completion(
-        done: channel.sender(done),
-        wake: channel.sender(tx),
-        slot: PromotedChild(vacant),
-        armed: false,
-    ) {
-        Ok(take x) => take x,
-        Error(_) => {
-            let _ = channel.try_send(reply, Some(take transfer))
-            return
-        },
-    }
-    let mark = EstablishedNotice(
-        inbox: channel.sender(tx),
-        slot: vacant,
-        generation,
-        marked: false,
-        stop: share_signal(signal),
-    )
-    let origin = replace(mut group.connections[slot], None)
-    let mut source = match take origin {
-        Some(take present) => take present,
-        None => {
-            let _ = channel.try_send(reply, Some(take transfer))
-            return
-        },
-    }
-    let plan = if slot < list.len(states) {
-        snapshot(states[slot])
-    } else {
-        None
-    }
-    let driver: UpgradeDriver[U] = match run {
-        Direct(entry) => Direct(entry),
-        Context(key) => {
-            let offered = bound bytes state_max {
-                if slot < list.len(states) {
-                    make_session(key, states[slot], plan)
-                } else {
-                    make_session(key, None, plan)
-                }
-            }
-            match take offered {
-                Ok(Some(take session)) => Session(take session),
-                _ => {
-                    group.connections[slot] = Some(take source)
-                    let _ = channel.try_send(reply, Some(take transfer))
-                    return
-                },
-            }
-        },
-    }
-    let job = UpgradeJob(
-        tasks,
-        reports: channel.sender(reports),
-        route: arc.share(route),
-        plan: take plan,
-        reserve,
-        transfer: take transfer,
-        run: take driver,
-        notice: take mark,
-        completion: take completion,
-    )
-    let start: fn(take UpgradeJob[U, K]) waits = upgraded
-    match task.try_spawn(tasks, bytes upgrade.owner_bytes(reserve), take job, start) {
-        Ok(take child) => {
-            group.promoted[
-                vacant
-            ] = Some(PromotedSlot(
-                child: take child,
-                first: source.first,
-                ip: source.ip,
-                route: take route,
-                generation,
-                stop: None,
-                managed: false,
-            ))
-            source.first = false
-            source.route = None
-            source.promoted = true
-            generation = int.wrapping_add(generation, 1)
-            let _ = channel.try_send(reply, None)
-        },
-        Error((_, take refused)) => {
-            let UpgradeJob(transfer: take returned, ..) = take refused
-            let _ = channel.try_send(reply, Some(take returned))
-        },
-    }
-    group.connections[slot] = Some(take source)
-}
-
-fn promote_stream[Q: send, R: send, K: send](
-    mut group: ServerTasks,
-    tasks: Tasks,
-    reports: Sender[http_diagnostics.Note],
-    tx: Sender[ConnectionSignal],
-    done: Sender[ChildSlot],
-    from: u64,
-    mut in_first_phase: u64,
-    mut generation: u64,
-    signal: Option[DrainSignal],
-    hooks: StreamHooks[Q, R, K],
-    states: List[Option[R]],
-    take request: StreamRequest,
-) {
-    let StreamRequest(
-        route: RouteLease(name: take route, ..),
-        source_slot: slot,
-        transfer: take transfer,
-        reply: take reply,
-    ) = take request
-    let end = list.len(group.promoted)
-    let vacant = promotion_slot(group.promoted, from, end)
-    if vacant == end {
-        let _ = channel.try_send(reply, Some(take transfer))
-        return
-    }
-    let completion = match Completion(
-        done: channel.sender(done),
-        wake: channel.sender(tx),
-        slot: PromotedChild(vacant),
-        armed: false,
-    ) {
-        Ok(take x) => take x,
-        Error(_) => {
-            let _ = channel.try_send(reply, Some(take transfer))
-            return
-        },
-    }
-    let origin = replace(mut group.connections[slot], None)
-    let mut source = match take origin {
-        Some(take present) => take present,
-        None => {
-            let _ = channel.try_send(reply, Some(take transfer))
-            return
-        },
-    }
-    let plan = if slot < list.len(states) {
-        (hooks.snapshot)(states[slot])
-    } else {
-        None
-    }
-    let needs_context = stream.needs_context(transfer.offer)
-    let context: Option[Q] = if needs_context {
-        let offered = if slot < list.len(states) {
-            (hooks.make)(states[slot], plan)
-        } else {
-            (hooks.make)(None, plan)
-        }
-        match take offered {
-            Ok(Some(take state)) => Some(take state),
-            _ => {
-                group.connections[slot] = Some(take source)
-                let _ = channel.try_send(reply, Some(take transfer))
-                return
-            },
-        }
-    } else {
-        None
-    }
-    let reserve = stream.reservation(transfer.offer, transfer.out_cap)
-    let control: Option[StreamControl] = if let Some(_) = signal {
-        Some(StreamControl(
-            inbox: channel.sender(tx),
-            slot: vacant,
-            generation,
-            stop: share_signal(signal),
-        ))
-    } else {
-        None
-    }
-    let job = StreamJob(
-        reports: channel.sender(reports),
-        route: arc.share(route),
-        plan: take plan,
-        work: stream.Transport(transport: take transfer, tasks, control: take control),
-        completion: take completion,
-        state: take context,
-        drive_managed: hooks.drive,
-    )
-    let run: fn(take StreamJob[Q, K]) waits = streaming
-    match task.try_spawn(tasks, bytes reserve, take job, run) {
-        Ok(take child) => {
-            group.promoted[
-                vacant
-            ] = Some(PromotedSlot(
-                child: take child,
-                first: false,
-                ip: source.ip,
-                route: take route,
-                generation,
-                stop: None,
-                managed: needs_context,
-            ))
-            generation = int.wrapping_add(generation, 1)
-            if source.first {
-                in_first_phase -= 1
-                source.first = false
-            }
-            source.route = None
-            source.promoted = true
-            let _ = channel.try_send(reply, None)
-        },
-        Error((_, take refused)) => {
-            let StreamJob(work: take work, ..) = take refused
-            let stream.Transport(transport: take returned, tasks: _, control: _) = take work
-            let _ = channel.try_send(reply, Some(take returned))
-        },
-    }
-    group.connections[slot] = Some(take source)
 }
 
 type StopJob: send {
@@ -1676,6 +1156,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     hooks: StreamHooks[Q, R, K],
     make_session: scoped[view] fn(u64, Option[R], Option[K]) -> Option[upgrade.Session[U]],
     request_done: Option[fn(S, RequestEnd) waits],
+    hooked: bool,
     needs_retirement: fn(R) -> bool,
     retire: fn(take R) waits,
     take incoming: Option[Receiver[u64]],
@@ -1723,7 +1204,8 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
         None => (None, None),
     }
     let http_slots = order.min(settings.http_max, settings.sockets_max)
-    let has_retirement = option.is_some(request_done)
+    // A server with request or connection hooks joins its owners at the stop deadline.
+    let has_retirement = hooked
     let has_context = has_retirement
         || match routing {
             Published(..) => true,

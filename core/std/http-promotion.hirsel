@@ -1,0 +1,401 @@
+fn upgraded[U: send, K: send](take job: UpgradeJob[U, K]) waits {
+    let UpgradeJob(
+        tasks,
+        reports: take reports,
+        route: take route,
+        plan: take _plan,
+        reserve,
+        transfer: take transfer,
+        run: take driver,
+        notice: take notice,
+        completion: take done,
+    ) = take job
+    let mut completion = take done
+    completion.armed = true
+    let run: fn(take upgrade.Taken, take UpgradeDriver[U]) waits = protocol_entry
+    match upgrade.drive(tasks, take transfer, take notice, reserve, take driver, run) {
+        Trapped(take chain) => {
+            let _ = channel.send(reports, Promoted(take route, take chain))
+        },
+        BeforeStart => {
+            let _ = channel.send(reports, Selected(take route, None, Returned(InvalidUpgrade)))
+        },
+        Finished => (),
+    }
+}
+
+fn protocol_entry[U: send](take socket: upgrade.Taken, take run: UpgradeDriver[U]) waits {
+    match take run {
+        Direct(entry) => entry(take socket),
+        Session(take session) => {
+            let upgrade.Session(state: take state, run: entry) = take session
+            entry(take socket, take state)
+        },
+    }
+}
+
+fn streaming[Q: send, K: send](take job: StreamJob[Q, K]) waits {
+    let StreamJob(
+        reports: take reports,
+        route: take route,
+        plan: take _plan,
+        work: take work,
+        completion: take done,
+        state: take state,
+        drive_managed,
+    ) = take job
+    let mut completion = take done
+    completion.armed = true
+    if let Some(take causes) = stream.serve(take work, take state, drive_managed) {
+        let _ = channel.send(reports, Promoted(take route, take causes))
+    }
+}
+
+fn decline_handover(
+    take reader: ReadHalf,
+    take write_half: WriteHalf,
+    c: Clock,
+    ms: u64,
+    linger: u64,
+    signal: Option[DrainSignal],
+) waits {
+    let mut writer = take write_half
+    let _ = write_promotion_refusal(mut writer, c, host.mono_ns(c), ms, signal)
+    let _ = net.finish(
+        take writer,
+        take reader,
+        c,
+        clamp_deadline(signal, clock.deadline_after_ms(host.mono_ns(c), linger)),
+    )
+}
+
+fn decline_upgrade(
+    take transfer: upgrade.Transfer,
+    cfg: Config,
+    signal: Option[DrainSignal],
+) waits {
+    let upgrade.Transfer(
+        reader: take reader,
+        writer: take writer,
+        input: _,
+        tail_at: _,
+        head: _,
+        argument: _,
+        clock,
+        pre_head: _,
+        write_ms: ms,
+        notify: _,
+        linger_ms: _,
+    ) = take transfer
+    decline_handover(take reader, take writer, clock, ms, cfg.linger_ms, signal)
+}
+
+fn decline_stream(take transfer: stream.Transfer, signal: Option[DrainSignal]) waits {
+    let stream.Transfer(
+        reader: take reader,
+        writer: take writer,
+        offer: _,
+        buffered: _,
+        clock,
+        out_cap: _,
+        pipeline_max: _,
+        write_ms: ms,
+        linger_ms: linger,
+        heartbeat_ms: _,
+        lease: _,
+    ) = take transfer
+    decline_handover(take reader, take writer, clock, ms, linger, signal)
+}
+
+fn send_upgrade_promotion(
+    inbox: Sender[ConnectionSignal],
+    slot: u64,
+    take route: RouteLease,
+    take transfer: upgrade.Transfer,
+    reserve: u64,
+    run: upgrade.ProtocolEntry,
+    cfg: Config,
+    signal: Option[DrainSignal],
+) waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Option[upgrade.Transfer]], Receiver[Option[upgrade.Transfer]]) = channel.new(1)
+    let request = UpgradeRequest(
+        route: take route,
+        source_slot: slot,
+        transfer: take transfer,
+        reserve,
+        run,
+        reply: take tx,
+    )
+    if let Ok(()) = channel.send(inbox, PromoteUpgrade(take request)) {
+        if let Ok(Some(take denied)) = channel.receive(rx) {
+            decline_upgrade(take denied, cfg, signal)
+        }
+    }
+}
+
+fn send_stream_promotion(
+    inbox: Sender[ConnectionSignal],
+    slot: u64,
+    take route: RouteLease,
+    take transfer: stream.Transfer,
+    signal: Option[DrainSignal],
+) waits {
+    let (
+        tx,
+        rx,
+    ): (Sender[Option[stream.Transfer]], Receiver[Option[stream.Transfer]]) = channel.new(1)
+    let request = StreamRequest(
+        route: take route,
+        source_slot: slot,
+        transfer: take transfer,
+        reply: take tx,
+    )
+    if let Ok(()) = channel.send(inbox, PromoteStream(take request)) {
+        if let Ok(Some(take denied)) = channel.receive(rx) {
+            decline_stream(take denied, signal)
+        }
+    }
+}
+
+fn promote_upgrade[U: send, R: send, K: send](
+    mut group: ServerTasks,
+    tasks: Tasks,
+    reports: Sender[http_diagnostics.Note],
+    tx: Sender[ConnectionSignal],
+    done: Sender[ChildSlot],
+    end: u64,
+    mut generation: u64,
+    signal: Option[DrainSignal],
+    state_max: u64,
+    make_session: scoped[view] fn(u64, Option[R], Option[K]) -> Option[upgrade.Session[U]],
+    states: List[Option[R]],
+    snapshot: fn(Option[R]) -> Option[K],
+    take request: UpgradeRequest,
+) {
+    let UpgradeRequest(
+        route: RouteLease(name: take route, ..),
+        source_slot: slot,
+        transfer: take transfer,
+        reserve,
+        run,
+        reply: take reply,
+    ) = take request
+    let vacant = promotion_slot(group.promoted, 0, end)
+    if vacant == end {
+        let _ = channel.try_send(reply, Some(take transfer))
+        return
+    }
+    let completion = match Completion(
+        done: channel.sender(done),
+        wake: channel.sender(tx),
+        slot: PromotedChild(vacant),
+        armed: false,
+    ) {
+        Ok(take x) => take x,
+        Error(_) => {
+            let _ = channel.try_send(reply, Some(take transfer))
+            return
+        },
+    }
+    let mark = EstablishedNotice(
+        inbox: channel.sender(tx),
+        slot: vacant,
+        generation,
+        marked: false,
+        stop: share_signal(signal),
+    )
+    let origin = replace(mut group.connections[slot], None)
+    let mut source = match take origin {
+        Some(take present) => take present,
+        None => {
+            let _ = channel.try_send(reply, Some(take transfer))
+            return
+        },
+    }
+    let plan = if slot < list.len(states) {
+        snapshot(states[slot])
+    } else {
+        None
+    }
+    let driver: UpgradeDriver[U] = match run {
+        Direct(entry) => Direct(entry),
+        Context(key) => {
+            let offered = bound bytes state_max {
+                if slot < list.len(states) {
+                    make_session(key, states[slot], plan)
+                } else {
+                    make_session(key, None, plan)
+                }
+            }
+            match take offered {
+                Ok(Some(take session)) => Session(take session),
+                _ => {
+                    group.connections[slot] = Some(take source)
+                    let _ = channel.try_send(reply, Some(take transfer))
+                    return
+                },
+            }
+        },
+    }
+    let job = UpgradeJob(
+        tasks,
+        reports: channel.sender(reports),
+        route: arc.share(route),
+        plan: take plan,
+        reserve,
+        transfer: take transfer,
+        run: take driver,
+        notice: take mark,
+        completion: take completion,
+    )
+    let start: fn(take UpgradeJob[U, K]) waits = upgraded
+    match task.try_spawn(tasks, bytes upgrade.owner_bytes(reserve), take job, start) {
+        Ok(take child) => {
+            group.promoted[
+                vacant
+            ] = Some(PromotedSlot(
+                child: take child,
+                first: source.first,
+                ip: source.ip,
+                route: take route,
+                generation,
+                stop: None,
+                managed: false,
+            ))
+            source.first = false
+            source.route = None
+            source.promoted = true
+            generation = int.wrapping_add(generation, 1)
+            let _ = channel.try_send(reply, None)
+        },
+        Error((_, take refused)) => {
+            let UpgradeJob(transfer: take returned, ..) = take refused
+            let _ = channel.try_send(reply, Some(take returned))
+        },
+    }
+    group.connections[slot] = Some(take source)
+}
+
+fn promote_stream[Q: send, R: send, K: send](
+    mut group: ServerTasks,
+    tasks: Tasks,
+    reports: Sender[http_diagnostics.Note],
+    tx: Sender[ConnectionSignal],
+    done: Sender[ChildSlot],
+    from: u64,
+    mut in_first_phase: u64,
+    mut generation: u64,
+    signal: Option[DrainSignal],
+    hooks: StreamHooks[Q, R, K],
+    states: List[Option[R]],
+    take request: StreamRequest,
+) {
+    let StreamRequest(
+        route: RouteLease(name: take route, ..),
+        source_slot: slot,
+        transfer: take transfer,
+        reply: take reply,
+    ) = take request
+    let end = list.len(group.promoted)
+    let vacant = promotion_slot(group.promoted, from, end)
+    if vacant == end {
+        let _ = channel.try_send(reply, Some(take transfer))
+        return
+    }
+    let completion = match Completion(
+        done: channel.sender(done),
+        wake: channel.sender(tx),
+        slot: PromotedChild(vacant),
+        armed: false,
+    ) {
+        Ok(take x) => take x,
+        Error(_) => {
+            let _ = channel.try_send(reply, Some(take transfer))
+            return
+        },
+    }
+    let origin = replace(mut group.connections[slot], None)
+    let mut source = match take origin {
+        Some(take present) => take present,
+        None => {
+            let _ = channel.try_send(reply, Some(take transfer))
+            return
+        },
+    }
+    let plan = if slot < list.len(states) {
+        (hooks.snapshot)(states[slot])
+    } else {
+        None
+    }
+    let needs_context = stream.needs_context(transfer.offer)
+    let context: Option[Q] = if needs_context {
+        let offered = if slot < list.len(states) {
+            (hooks.make)(states[slot], plan)
+        } else {
+            (hooks.make)(None, plan)
+        }
+        match take offered {
+            Ok(Some(take state)) => Some(take state),
+            _ => {
+                group.connections[slot] = Some(take source)
+                let _ = channel.try_send(reply, Some(take transfer))
+                return
+            },
+        }
+    } else {
+        None
+    }
+    let reserve = stream.reservation(transfer.offer, transfer.out_cap)
+    let control: Option[StreamControl] = if let Some(_) = signal {
+        Some(StreamControl(
+            inbox: channel.sender(tx),
+            slot: vacant,
+            generation,
+            stop: share_signal(signal),
+        ))
+    } else {
+        None
+    }
+    let job = StreamJob(
+        reports: channel.sender(reports),
+        route: arc.share(route),
+        plan: take plan,
+        work: stream.Transport(transport: take transfer, tasks, control: take control),
+        completion: take completion,
+        state: take context,
+        drive_managed: hooks.drive,
+    )
+    let run: fn(take StreamJob[Q, K]) waits = streaming
+    match task.try_spawn(tasks, bytes reserve, take job, run) {
+        Ok(take child) => {
+            group.promoted[
+                vacant
+            ] = Some(PromotedSlot(
+                child: take child,
+                first: false,
+                ip: source.ip,
+                route: take route,
+                generation,
+                stop: None,
+                managed: needs_context,
+            ))
+            generation = int.wrapping_add(generation, 1)
+            if source.first {
+                in_first_phase -= 1
+                source.first = false
+            }
+            source.route = None
+            source.promoted = true
+            let _ = channel.try_send(reply, None)
+        },
+        Error((_, take refused)) => {
+            let StreamJob(work: take work, ..) = take refused
+            let stream.Transport(transport: take returned, tasks: _, control: _) = take work
+            let _ = channel.try_send(reply, Some(take returned))
+        },
+    }
+    group.connections[slot] = Some(take source)
+}

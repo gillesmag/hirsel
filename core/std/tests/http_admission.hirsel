@@ -335,9 +335,17 @@ type TestStatus: shareable + send {
     code: u16
 }
 
-// What one planned connection owns: where its handlers and request_done report.
+// What one planned connection owns: where its handlers and request_done report, and
+// where the law parks its request_done.
 type PlanConnection: send {
-    heard: Sender[u16]
+    heard: Sender[u16],
+    park: Receiver[Receiver[()]]
+}
+
+// The law's ends of one connection's context.
+type PlanProbe: send {
+    heard: Receiver[u16],
+    park: Sender[Receiver[()]]
 }
 
 type Selected = http.PlannedState[TestStatus, PlanConnection]
@@ -375,10 +383,14 @@ fn note_plan(
     http.empty_reply(selected.shared.code, false)
 }
 
-// Marks each completed request on the connection's channel after its reply is written.
-fn plan_request_done(selected: Selected, end: http.RequestEnd) {
+// Marks each completed request on the connection's channel after its reply is written,
+// then waits on a gate when the law has parked one.
+fn plan_request_done(own: PlanConnection, end: http.RequestEnd) waits {
     if let Completed = end {
-        let _ = channel.try_send(selected.connection.heard, 0)
+        let _ = channel.try_send(own.heard, 0)
+        if let Ok(take gate) = channel.try_receive(own.park) {
+            let _ = channel.receive(gate)
+        }
     }
 }
 
@@ -515,7 +527,7 @@ type PlannedServer: send {
     plans: Latest[TestPlan],
     entered: Sender[(u16, Sender[()])],
     retired: Sender[()],
-    minted: Sender[Receiver[u16]],
+    minted: Sender[PlanProbe],
     stop: Receiver[u64]
 }
 
@@ -559,8 +571,9 @@ fn run_plans(take job: PlannedServer) waits {
         connection_bytes: PLAN_CONNECTION_BYTES,
         make_connection: fn() -> PlanConnection {
             let (heard, told): (Sender[u16], Receiver[u16]) = channel.new(4)
-            let _ = channel.try_send(minted, take told)
-            PlanConnection(heard: take heard)
+            let (gates, park): (Sender[Receiver[()]], Receiver[Receiver[()]]) = channel.new(1)
+            let _ = channel.try_send(minted, PlanProbe(heard: take told, park: take gates))
+            PlanConnection(heard: take heard, park: take park)
         },
         request_done: Some(plan_request_done),
         stream_bytes: 0,
@@ -600,7 +613,7 @@ fn launch_plans(
     Addr,
     Receiver[(u16, Sender[()])],
     Receiver[()],
-    Receiver[Receiver[u16]],
+    Receiver[PlanProbe],
     Sender[u64],
 ) waits {
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
@@ -609,7 +622,7 @@ fn launch_plans(
         observed,
     ): (Sender[(u16, Sender[()])], Receiver[(u16, Sender[()])]) = channel.new(1)
     let (retired, joined): (Sender[()], Receiver[()]) = channel.new(1)
-    let (minted, connections): (Sender[Receiver[u16]], Receiver[Receiver[u16]]) = channel.new(4)
+    let (minted, connections): (Sender[PlanProbe], Receiver[PlanProbe]) = channel.new(4)
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
     let funding = option
         .unwrap(http.planned_supervisor_bytes(
@@ -669,7 +682,7 @@ fn published_plan_spans_head_and_promotion(n: Net, c: Clock, tasks: Tasks) -> bo
     )
     assert(status(mut stream_input, until) == 100)
     let _ = result.unwrap(channel.try_receive(connections))
-    let streamed = result.unwrap(channel.try_receive(connections))
+    let PlanProbe(heard: take streamed, ..) = result.unwrap(channel.try_receive(connections))
     latest.publish(root, test_plan(202, false))
     send_request(mut request, query, until)
     assert(status(mut client, until) == 202)
@@ -744,7 +757,7 @@ fn planned_context_is_per_connection_across_publications(
     let mut first_output = take first_out
     send_request(mut first_output, note, until)
     assert(status(mut first_input, until) == 201)
-    let first = result.unwrap(channel.receive_until(connections, until))
+    let PlanProbe(heard: take first, ..) = result.unwrap(channel.receive_until(connections, until))
     assert(result.unwrap(channel.receive_until(first, until)) == 201)
     assert(result.unwrap(channel.receive_until(first, until)) == 0)
     latest.publish(root, test_plan(202, false))
@@ -757,7 +770,7 @@ fn planned_context_is_per_connection_across_publications(
     let mut second_output = take second_out
     send_request(mut second_output, note, until)
     assert(status(mut second_input, until) == 202)
-    let second = result.unwrap(channel.receive_until(connections, until))
+    let PlanProbe(heard: take second, ..) = result.unwrap(channel.receive_until(connections, until))
     assert(result.unwrap(channel.receive_until(second, until)) == 202)
     assert(result.unwrap(channel.receive_until(second, until)) == 0)
     assert(
@@ -775,6 +788,60 @@ fn planned_context_is_per_connection_across_publications(
             _ => false,
         },
     )
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    true
+}
+
+// A head's request_done runs after the head has dropped its plan and router: while the
+// hook waits on an idle keep-alive, a replaced generation is already free, and the next
+// head on that connection binds the new plan.
+// expect: run planned_request_done_follows_plan_release(network) = true
+fn planned_request_done_follows_plan_release(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let old = test_plan(201, true)
+    let root = latest.new(arc.share(old))
+    let (
+        take server,
+        addr,
+        take _observed,
+        take _joined,
+        take connections,
+        take halt,
+    ) = launch_plans(n, c, tasks, latest.handle(root))
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let note = b"GET /note HTTP/1.1\r\nHost: a\r\n\r\n"
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(mut output, note, until)
+    assert(status(mut input, until) == 201)
+    let PlanProbe(
+        heard: take heard,
+        park: take park,
+    ) = result.unwrap(channel.receive_until(connections, until))
+    assert(result.unwrap(channel.receive_until(heard, until)) == 201)
+    assert(result.unwrap(channel.receive_until(heard, until)) == 0)
+    let (release, gate): (Sender[()], Receiver[()]) = channel.new(1)
+    result.unwrap(channel.send(park, take gate))
+    send_request(mut output, note, until)
+    assert(status(mut input, until) == 201)
+    assert(result.unwrap(channel.receive_until(heard, until)) == 201)
+    latest.publish(root, test_plan(202, false))
+    // The hook has started and is parked; nothing but this law may still hold the old plan.
+    assert(result.unwrap(channel.receive_until(heard, until)) == 0)
+    let released = match arc.try_unwrap(take old) {
+        Ok(take plan) => take plan,
+        Error(_) => fail("request_done ran while its head held the plan"),
+    }
+    let TestPlan(routes: take routes, status: _) = take released
+    if let Error(_) = arc.try_unwrap(take routes) {
+        fail("request_done ran while its head held the router")
+    }
+    result.unwrap(channel.send(release, ()))
+    send_request(mut output, note, until)
+    assert(status(mut input, until) == 202)
+    assert(result.unwrap(channel.receive_until(heard, until)) == 202)
+    assert(result.unwrap(channel.receive_until(heard, until)) == 0)
     result.unwrap(channel.send(halt, host.mono_ns(c)))
     result.unwrap(task.join(take server))
     true

@@ -144,6 +144,7 @@ fn serve_without_managed[S: send, E: send](
         hooks,
         no_plan_session,
         None,
+        false,
         no_connection_retirement,
         ignore_retirement,
         take incoming,
@@ -456,6 +457,7 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](
         hooks,
         session,
         Some(promotion.lifecycle.request_done),
+        true,
         promotion.lifecycle.needs_retirement,
         promotion.lifecycle.retire,
         take incoming,
@@ -520,6 +522,7 @@ type HeadState[P: shareable + send, X: shareable + send, C: send, E: send]: send
     state: fn(P) -> Arc[X] noalloc,
     bind: fn(take Arc[X], take C) -> E,
     unbind: fn(take E) -> C,
+    done: Option[fn(C, RequestEnd) waits],
     promotion: Sender[Promoted[P, C]]
 }
 
@@ -623,19 +626,152 @@ pub type BodyPolicy[P: shareable + send, S: send]: send {
 /// promotion slot. Put what every connection reads in `S`, and what one connection owns
 /// or sends with (a `Sender`, a resource released on drop) in `C`. `C` lives as long as
 /// the socket: a promoted stream or upgrade holds it until its owner ends.
-/// `request_done` runs after each request's reply is written or abandoned.
+/// `request_done` runs once per head with the connection's context, after the reply is
+/// written or abandoned and after the head has dropped its plan and router, so a hook that
+/// waits holds no replaced generation. A head that promotes runs it with `Transferred`
+/// before its context and plan pass to the promoted owner.
 pub scoped type PlanServing[P: shareable + send, S: shareable + send, C: send, Q: send, U: send] {
     routes: fn(P) -> Arc[router.Router[PlannedState[S, C]]] noalloc,
     body_policy: Option[BodyPolicy[P, PlannedState[S, C]]],
     state: fn(P) -> Arc[S] noalloc,
     connection_bytes: u64,
     make_connection: scoped[view] fn() -> C,
-    request_done: Option[fn(PlannedState[S, C], RequestEnd) waits],
+    request_done: Option[fn(C, RequestEnd) waits],
     stream_bytes: u64,
     make_stream: scoped[view] fn(Arc[P]) -> Option[Q],
     drive: fn(take stream.Work, take Q) waits,
     retired: Option[scoped[view] fn()],
     make_session: Option[scoped[view] fn(u64, Arc[P]) -> Option[upgrade.Session[U]]]
+}
+
+fn bytes_for_connection(cfg: Config) -> u64 noalloc {
+    let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
+    // List carriers are inline. MEM-24 rounds their allocations to 8.
+    let read_bytes = (input + 7) / 8 * 8
+    let write_bytes = (cfg.out_cap + 7) / 8 * 8
+    // Only one exchange or promotion occupies a connection slot at a time.
+    let exchange = 32u64
+        + 64
+        + bytes[Demand]
+        + 64
+        + bytes[Pull]
+        + 288
+        + bytes[(Box[()], Result[Answer, HandlerError])]
+    read_bytes + write_bytes + 8192 + 1024 + order.max(exchange, 248u64) + cfg.handler_bytes
+}
+
+fn serving_bytes(
+    cfg: Config,
+    router_charge: u64,
+    retirement_slot: u64,
+    listeners: u64,
+    factory_bytes: u64,
+    stream_context: u64,
+    upgrade_retained: u64,
+    upgrade_limit: Option[u64],
+    stream_group: Option[u64],
+) -> Option[u64] noalloc {
+    if !valid_config(cfg) {
+        return None
+    }
+    let conns = order.min(cfg.http_max, cfg.sockets_max)
+    let streams = order.min(cfg.streams_max, cfg.sockets_max)
+    let upgrades = order.min(cfg.upgrades_max, cfg.sockets_max)
+    let promoted = int.checked_add(streams, upgrades)?
+    let complete = charge.block(
+        bytes[(Sender[ChildSlot], Sender[ConnectionSignal], ChildSlot, bool)],
+        0u64,
+    )?
+    let conn = int.checked_add(
+        complete,
+        int.checked_add(factory_bytes, charge.task(bytes[()], bytes_for_connection(cfg))?)?,
+    )?
+    let mut total = 0u64
+    for term in [
+        charge.channel(bytes[http_diagnostics.Note], 1u64)?,
+        charge.task(bytes[()], 256u64)?,
+        router_charge,
+        charge.counted(bytes[Config])?,
+        charge.channel(bytes[ConnectionSignal], cfg.inbox_cap)?,
+        charge.channel(bytes[ChildSlot], order.max(1u64, int.checked_add(conns, promoted)?))?,
+        charge.latest()?,
+        charge.counted(bytes[Option[u64]])?,
+        charge.task(bytes[()], 64u64)?,
+        charge.seq(bytes[Option[HttpSlot]], conns)?,
+        charge.seq(retirement_slot, conns)?,
+        charge.seq(bytes[Option[PromotedSlot]], promoted)?,
+        charge.seq(bytes[RefusalSlot], cfg.refuse_max)?,
+        charge.seq(bytes[Task[()]], listeners)?,
+        int.checked_mul(listeners, charge.task(bytes[()], 64u64)?)?,
+        charge.block(
+            bytes[
+                (
+                    List[Option[HttpSlot]],
+                    List[Option[PromotedSlot]],
+                    List[RefusalSlot],
+                    List[Task[()]],
+                )
+            ],
+            0u64,
+        )?,
+        int.checked_mul(
+            cfg.refuse_max,
+            int.checked_add(
+                charge.task(bytes[()], 8256u64)?,
+                charge.channel(bytes[RefusalJob], 1u64)?,
+            )?,
+        )?,
+        int.checked_mul(conns, conn)?,
+    ] {
+        total = int.checked_add(total, term)?
+    }
+    if let Some(n) = stream_group {
+        if streams != 0 {
+            let group = int.checked_add(charge.task(bytes[()], n)?, complete)?
+            let survivors = int.checked_add(cfg.handler_bytes, stream_context)?
+            total = int.checked_add(
+                total,
+                int.checked_mul(streams, int.checked_add(group, survivors)?)?,
+            )?
+        }
+    }
+    if let Some(n) = upgrade_limit {
+        if upgrades != 0 {
+            let input = cfg.head_max + cfg.pipeline_max + cfg.body_inline
+            let mut upgraded_bytes = int.checked_add(
+                charge.task(bytes[()], upgrade.owner_bytes(n))?,
+                complete,
+            )?
+            for term in [
+                charge.round(input)?,
+                charge.round(cfg.out_cap)?,
+                charge.round(cfg.state_max)?,
+                upgrade_retained,
+            ] {
+                upgraded_bytes = int.checked_add(upgraded_bytes, term)?
+            }
+            total = int.checked_add(total, int.checked_mul(upgrades, upgraded_bytes)?)?
+        }
+    }
+    Some(total)
+}
+
+fn valid_config(cfg: Config) -> bool noalloc {
+    let valid_head = cfg.head_max > 0
+        && cfg.head_max <= http1.HEAD_MAX
+        && cfg.fields_max <= 64
+        && cfg.inbox_cap > 0
+    let valid_stream = cfg.streams_max == 0 || cfg.heartbeat_ms > 0
+    let input_size = int.saturating_add(
+        cfg.head_max,
+        int.saturating_add(cfg.pipeline_max, cfg.body_inline),
+    )
+    let with_output = int.saturating_add(input_size, cfg.out_cap)
+    let total = int.saturating_add(with_output, cfg.handler_bytes)
+    valid_head
+        && valid_stream
+        && total <= 18446744073709551615 - 32768
+        && cfg.state_max <= 18446744073709551608
 }
 
 /// HTTP-15 reservation for serve_planned. The publisher separately funds its plan generations.
@@ -705,6 +841,7 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send,
             state: serving.state,
             bind: bind_planned,
             unbind: unbind_planned,
+            done: serving.request_done,
             promotion: take tx,
         )
         Ok(ConnectionPlan(
@@ -777,7 +914,8 @@ pub fn serve_planned[P: shareable + send, S: shareable + send, C: send, Q: send,
         run,
         hooks,
         session,
-        serving.request_done,
+        None,
+        option.is_some(serving.request_done),
         no_connection_retirement,
         ignore_retirement,
         take incoming,

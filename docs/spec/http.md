@@ -541,7 +541,9 @@ A planned handler's state is `PlannedState[S, C]`: the head's `Arc[S]` beside th
 connection's own `C: send`. The supervisor makes `C` once per admitted connection under
 `connection_bytes`, the connection carries it across heads and publications, and between
 heads the connection holds `C` alone, so an idle connection pins no plan generation.
-`request_done` sees the same pair after each request ends on the wire. A promoted stream
+`request_done` sees `C` after each request ends on the wire, once the head has dropped its
+plan and router, so a waiting hook pins no replaced generation. A promoting head runs it
+with `Transferred` before handing over `C` and its plan. A promoted stream
 or upgrade holds `C` and the head's plan until its owner ends, so `C` lives as long as
 the socket. A trap or cancel drops `C` with the connection.
 
