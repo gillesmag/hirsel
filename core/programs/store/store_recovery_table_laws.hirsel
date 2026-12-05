@@ -414,6 +414,14 @@ fn table_serve(take fixture: TablePort) waits {
                     },
                 )
             },
+            DirWindowsBacked(
+                ..,
+            ) => follower_deadline_reply(
+                host.dir_windows_backed(directory),
+                fn(take yes) {
+                    WindowsBacked(yes)
+                },
+            ),
             SyncDir(..) => follower_deadline_reply(
                 host.sync_dir(directory),
                 fn(take ignored) {

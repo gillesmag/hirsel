@@ -60,6 +60,7 @@ fn local_batch_serve(take fixture: LocalBatchFixture) -> LocalBatchCounts waits 
                 counts.closes += 1
                 Done
             },
+            DirWindowsBacked(..) => WindowsBacked(false),
             Released(..) => continue,
             _ => fail("local batch: unexpected Directory operation"),
         }

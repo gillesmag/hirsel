@@ -130,6 +130,14 @@ fn follower_deadline_serve(take fixture: FollowerDeadlinePort) waits {
                     },
                 )
             },
+            DirWindowsBacked(
+                ..,
+            ) => follower_deadline_reply(
+                host.dir_windows_backed(directory),
+                fn(take yes) {
+                    WindowsBacked(yes)
+                },
+            ),
             SyncDir(..) => follower_deadline_reply(
                 host.sync_dir(directory),
                 fn(take ignored) {
@@ -691,6 +699,14 @@ fn follower_pause_serve(take fixture: FollowerPausePort) -> bool waits {
                     },
                 )
             },
+            DirWindowsBacked(
+                ..,
+            ) => follower_deadline_reply(
+                host.dir_windows_backed(directory),
+                fn(take yes) {
+                    WindowsBacked(yes)
+                },
+            ),
             SyncDir(..) => {
                 if let Ok(()) = channel.try_receive(refuse) {
                     refusing = !refusing
