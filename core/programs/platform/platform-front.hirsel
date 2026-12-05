@@ -295,8 +295,16 @@ fn bound_listener(
 ) waits {
     if let Ok(Some(row)) = group_row(h, g.name) {
         if row.incarnation == g.incarnation {
+            // The table routes to this endpoint (see `routes_at`); a Bound that leaves it
+            // unchanged leaves the table unchanged, so a restart's binds do not each rebuild it.
+            let unchanged = match map.get(h.listeners, g.name) {
+                Some((inc, prior)) if inc == g.incarnation => prior == address,
+                _ => row.listen == address,
+            }
             map.insert(mut h.listeners, string.from(g.name), (g.incarnation, string.from(address)))
-            sync_edge_routes(mut h, false, mut out)
+            if !unchanged {
+                sync_edge_routes(mut h, false, mut out)
+            }
         }
     }
 }
