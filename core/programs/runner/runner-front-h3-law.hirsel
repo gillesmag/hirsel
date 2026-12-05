@@ -427,8 +427,8 @@ fn front_h3_edge_cold_stream_wave(r: Random, tasks: Tasks) -> Result[(), String]
         address,
     ) = result.unwrap(host.udp_bind(n, std.net.localhost(443u16), h3_law_udp_opts()))
     let mut limits = edge_h3_limits()
-    limits.connections_max = 8u32
-    limits.unvalidated_max = 4u32
+    limits.connections_max = 1u32
+    limits.unvalidated_max = 1u32
     let server = task.spawn(
         tasks,
         bytes option.unwrap(edge_h3_task_bytes(limits)),
