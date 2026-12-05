@@ -20,7 +20,12 @@ release branch. An editor tag must match the extension version on origin/main.
 Dispatch requires these gates in order:
 
 1. the pinned actionlint passes on that commit's workflows (tools/check_workflows.py);
-2. no run of WORKFLOW for REF is queued or in progress;
+2. no run of WORKFLOW is queued or in progress at REF's commit; when one is, whatever
+   started it (a push, a schedule or an earlier dispatch), ci-dispatch prints that run's
+   id, URL, event and status, tells the caller to wait on it, and exits 0 without
+   dispatching. A completed run does not block: a release on an existing tag or a
+   second Mac CI mode at the same commit still dispatches. A --push-tag cut is refused
+   instead of reused;
 3. for release.yml and nightly.yml, the ARM64 link probe passes at that commit
    (tools/toolchain-dist/link-probe/check), so a link, glibc or BOLT failure
    shows here in about a minute instead of on a runner after 50.
@@ -31,8 +36,12 @@ tag. `--dry-run` runs every gate and stops before dispatching.
 `-R hirsel-lang/NAME` dispatches a workflow of another hirsel-lang repository,
 which has no checkout here. It refuses --push-tag and release workflows, which
 stay with this repository's gates, and instead requires that WORKFLOW exists at
-REF in that repository and declares workflow_dispatch, and that no run of
-WORKFLOW for REF is queued or in progress there.
+REF in that repository and declares workflow_dispatch. A sibling dispatch is
+idempotent for each (repository, WORKFLOW, REF's head commit): when any run of
+WORKFLOW already exists at that commit, in flight or completed and however it was
+started, ci-dispatch prints it, exits 0 and dispatches nothing. Only a commit with no
+run of WORKFLOW gets a new one. A landing push usually starts that run itself, so
+wait on the printed run id.
 """
 import argparse
 import base64
@@ -99,19 +108,31 @@ def is_ancestor(older, newer):
                           capture_output=True).returncode == 0
 
 
-def in_flight(workflow, ref, repo=()):
+def run_at(workflow, commit, repo=(), completed=False):
+    """Return the run of WORKFLOW at COMMIT a dispatch would duplicate, or None.
+
+    An in-flight run wins over a completed one; among equals the newest wins. Completed
+    runs count only when COMPLETED is set.
+    """
     runs = json.loads(subprocess.check_output(
-        ['gh', 'run', 'list', *repo, '--workflow', workflow, '--branch', ref, '--limit', '50',
-         '--json', 'databaseId,status,headSha,createdAt'], cwd=ROOT, text=True))
-    return [run for run in runs if run['status'] in IN_FLIGHT]
+        ['gh', 'run', 'list', *repo, '--workflow', workflow, '--commit', commit, '--limit', '50',
+         '--json', 'databaseId,status,conclusion,event,headSha,url,createdAt'], cwd=ROOT, text=True))
+    runs = [run for run in runs if run['headSha'] == commit and (completed or run['status'] in IN_FLIGHT)]
+    runs.sort(key=lambda run: (run['status'] in IN_FLIGHT, run['createdAt']), reverse=True)
+    return runs[0] if runs else None
 
 
-def refuse_in_flight(workflow, ref, repo=()):
-    running = in_flight(workflow, ref, repo)
-    if running:
-        ids = ', '.join(str(run['databaseId']) for run in running)
-        return refuse(f'{workflow} already has a run in flight for {ref}: {ids}')
-    return None
+def reuse(run, workflow, commit, fields):
+    """Report RUN as the run of this dispatch instead of starting a duplicate."""
+    state = run['status'] if run['status'] in IN_FLIGHT else f"{run['status']} ({run['conclusion']})"
+    print(f"ci-dispatch: {workflow} already has run {run['databaseId']} at {commit[:12]}; "
+          'reusing it, nothing dispatched', flush=True)
+    print(f"ci-dispatch: run {run['databaseId']} {run['url']} event={run['event']} status={state}", flush=True)
+    if fields:
+        print('ci-dispatch: the -f inputs were not compared with that run\'s', flush=True)
+    if run['status'] in IN_FLIGHT:
+        print(f"ci-dispatch: in flight; wait on run {run['databaseId']}", flush=True)
+    return 0
 
 
 def dispatch_sibling(args, workflow):
@@ -129,16 +150,21 @@ def dispatch_sibling(args, workflow):
     content = base64.b64decode(json.loads(found.stdout)['content']).decode()
     if not re.search(r'^\s*workflow_dispatch\b|[\[,{]\s*workflow_dispatch\b', content, re.M):
         return refuse(f'{repo} {path} at {args.ref} does not declare workflow_dispatch')
-    print(f'ci-dispatch: {repo} {workflow} at {args.ref}', flush=True)
-    if failure := refuse_in_flight(workflow, args.ref, ('-R', repo)):
-        return failure
+    head = subprocess.run(['gh', 'api', f'repos/{repo}/commits/{quote(args.ref, safe="")}', '--jq', '.sha'],
+                          cwd=ROOT, capture_output=True, text=True)
+    commit = head.stdout.strip()
+    if head.returncode or not re.fullmatch(r'[0-9a-f]{40}', commit):
+        return refuse(f'cannot resolve {args.ref} in {repo}: {head.stderr.strip()}')
+    print(f'ci-dispatch: {repo} {workflow} at {args.ref} ({commit[:12]})', flush=True)
+    if run := run_at(workflow, commit, ('-R', repo), completed=True):
+        return reuse(run, workflow, commit, args.field)
     if args.dry_run:
         print('ci-dispatch: every gate passed; --dry-run, nothing dispatched', flush=True)
         return 0
     fields = [token for field in args.field for token in ('-f', field)]
     subprocess.run(['gh', 'workflow', 'run', workflow, '--ref', args.ref, '-R', repo, *fields],
                    cwd=ROOT, check=True)
-    print(f'ci-dispatch: dispatched {repo} {workflow} at {args.ref}', flush=True)
+    print(f'ci-dispatch: dispatched {repo} {workflow} at {args.ref} ({commit[:12]})', flush=True)
     return 0
 
 
@@ -223,8 +249,11 @@ def main(argv):
     print(f'ci-dispatch: {workflow} at {args.ref} ({commit[:12]})', flush=True)
     if not check_workflows(ROOT):
         return refuse('actionlint')
-    if failure := refuse_in_flight(workflow, args.ref):
-        return failure
+    if run := run_at(workflow, commit):
+        if args.push_tag:
+            return refuse(f"{workflow} run {run['databaseId']} is in flight at {commit[:12]}; "
+                          'cut the tag after it ends')
+        return reuse(run, workflow, commit, args.field)
     if workflow in PROBED:
         args_floor = ['--floor'] if workflow == 'release.yml' and prerelease else []
         probe = subprocess.run([str(ROOT / 'tools/toolchain-dist/link-probe/check'), *args_floor], cwd=ROOT)
