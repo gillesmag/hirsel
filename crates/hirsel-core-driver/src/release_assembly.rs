@@ -157,7 +157,7 @@ impl Publication {
         limits: &AdmissionLimits,
     ) -> Result<Self, AdmissionError> {
         let mut verified = admit_local(compiler, store, root, limits, &NativeSemantics)?;
-        let export = verified.serving();
+        let export = verified.serving(|_| false);
         let source = verified.source();
         let archives = std::mem::take(&mut verified.link_archives);
         let (_, recipe, ..) = verified.into_parts();
@@ -198,7 +198,7 @@ impl Publication {
                                 .map(|(path, v)| (path, Arc::unwrap_or_clone(v)))
                                 .collect()
                         }),
-                        annex: unit.annex,
+                        annex: Arc::clone(unit.annex.shared()),
                         builtins: unit.builtins,
                         memo: None,
                         coverage: None,
@@ -264,7 +264,7 @@ impl Publication {
                         code: unit.code,
                         module,
                         values,
-                        annex: Arc::clone(&unit.annex),
+                        annex: Arc::clone(unit.annex.shared()),
                         builtins: unit.builtins.clone(),
                         memo: None,
                         coverage: None,

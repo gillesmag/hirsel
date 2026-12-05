@@ -202,7 +202,7 @@ pub(super) fn project_place(
                 code: unit.code,
                 module,
                 values: unit.values.clone(),
-                annex: Arc::clone(&unit.annex),
+                annex: unit.annex.clone(),
                 builtins: unit.builtins.clone(),
                 dependencies: unit.dependencies.clone(),
             },

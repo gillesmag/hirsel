@@ -31,7 +31,10 @@ impl PendingUnit<'_> {
 
     fn into_parts(self) -> Result<(Module, Arc<Annex>, BodyRef), NativeStop> {
         let (source, code, values) = match self {
-            Self::Decoded(unit) => return Ok((unit.module.into_module(), unit.annex, unit.code)),
+            Self::Decoded(unit) => {
+                let annex = Arc::clone(unit.annex.shared());
+                return Ok((unit.module.into_module(), annex, unit.code));
+            }
             Self::Stored {
                 source,
                 code,
@@ -117,6 +120,14 @@ pub struct PlaceLink {
     cleanup_environment: Option<ContentHash>,
     definitions: BTreeMap<(bool, ContentHash), Member>,
     pub(super) layout: Layout,
+}
+
+impl PlaceLink {
+    /// Whether the last build bound a unit of this annex, so its shape and
+    /// sites are taken from here by hash.
+    pub(super) fn holds_annex(&self, annex: &ContentHash) -> bool {
+        self.shapes.contains_key(annex)
+    }
 }
 
 /// Source ordinals depend on the bound identity and sites of every member.

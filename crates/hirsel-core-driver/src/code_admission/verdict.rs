@@ -104,11 +104,58 @@ impl AdmittedModule {
     }
 }
 
+/// An admitted annex, decoded from its verified bytes when first read. A unit
+/// whose retained product answers for its annex hash never reads it.
+#[derive(Clone)]
+pub(crate) struct AdmittedAnnex(Arc<AnnexCell>);
+
+struct AnnexCell {
+    stored: Option<(Arc<BodySource>, BodyRef, usize)>,
+    decoded: std::sync::OnceLock<Arc<Annex>>,
+}
+
+impl AdmittedAnnex {
+    pub(crate) fn decoded(annex: Arc<Annex>) -> Self {
+        Self(Arc::new(AnnexCell {
+            stored: None,
+            decoded: std::sync::OnceLock::from(annex),
+        }))
+    }
+
+    fn stored(source: Arc<BodySource>, code: BodyRef, functions: usize) -> Self {
+        Self(Arc::new(AnnexCell {
+            stored: Some((source, code, functions)),
+            decoded: std::sync::OnceLock::new(),
+        }))
+    }
+
+    pub(crate) fn shared(&self) -> &Arc<Annex> {
+        self.0.decoded.get_or_init(|| {
+            let (source, code, functions) = self.0.stored.as_ref().expect("stored annex");
+            let raw = source
+                .read_annex(code)
+                .expect("verified annex present in BodySource");
+            Arc::new(
+                Annex::read_frame(&raw, *functions, &Debit::unlimited())
+                    .expect("verified annex decodes"),
+            )
+        })
+    }
+}
+
+impl std::ops::Deref for AdmittedAnnex {
+    type Target = Annex;
+
+    fn deref(&self) -> &Annex {
+        self.shared()
+    }
+}
+
 pub(crate) struct AssemblyUnit<M> {
     pub code: BodyRef,
     pub module: M,
     pub values: Vec<(hirsel_core_ids::DefPath, Arc<hirsel_core_ir::StaticValue>)>,
-    pub annex: Arc<Annex>,
+    pub annex: AdmittedAnnex,
     pub builtins: Vec<u32>,
     pub dependencies: Vec<ContentHash>,
 }
@@ -131,14 +178,17 @@ impl VerifiedRelease {
         &self.recipe
     }
 
-    pub(crate) fn serving(&mut self) -> ExportClosure<()> {
+    /// The Serve closure. A member whose annex hash `retained` answers for
+    /// keeps its annex unread; every other annex is decoded here, in pack order.
+    pub(crate) fn serving(&mut self, retained: impl Fn(&ContentHash) -> bool) -> ExportClosure<()> {
         let main = self
             .recipe
             .exports
             .iter()
             .position(|e| e.is_serve())
             .expect("verified Serve");
-        self.project(main, |_| ())
+        let groups = std::mem::take(&mut self.export_groups[main]);
+        self.project_groups(groups, |_| (), retained)
     }
 
     fn place_bodies_with(
@@ -179,7 +229,7 @@ impl VerifiedRelease {
         module: impl FnMut(AdmittedModule) -> M,
     ) -> ExportClosure<M> {
         let groups = std::mem::take(&mut self.export_groups[export]);
-        self.project_groups(groups, module)
+        self.project_groups(groups, module, |_| false)
     }
 
     pub(crate) fn serve_body(&self) -> (&DecodedBody, &Annex) {
@@ -191,13 +241,14 @@ impl VerifiedRelease {
         module: impl FnMut(AdmittedModule) -> M,
     ) -> Option<ExportClosure<M>> {
         let groups = self.place_groups.take()?;
-        Some(self.project_groups(groups, module))
+        Some(self.project_groups(groups, module, |_| false))
     }
 
     fn project_groups<M>(
         &mut self,
         groups: Vec<usize>,
         mut module: impl FnMut(AdmittedModule) -> M,
+        retained: impl Fn(&ContentHash) -> bool,
     ) -> ExportClosure<M> {
         let serve_id = self.recipe.serve().map(|e| e.identity.clone());
         let mut bodies: BTreeMap<_, _> = self
@@ -245,16 +296,13 @@ impl VerifiedRelease {
             }
             let values: Vec<_> = constant_slots.into_iter().zip(values).collect();
             let annex = if serve_id.as_ref() == Some(&identity) {
-                Arc::clone(&self.serve_entry.1)
+                AdmittedAnnex::decoded(Arc::clone(&self.serve_entry.1))
             } else {
-                let raw = self
-                    .source
-                    .read_annex(&code)
-                    .expect("verified annex present in BodySource");
-                Arc::new(
-                    Annex::read_frame(&raw, function_count, &Debit::unlimited())
-                        .expect("verified annex decodes"),
-                )
+                let annex = AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count);
+                if !retained(&code.annex.hash) {
+                    annex.shared();
+                }
+                annex
             };
             let admitted = AdmittedModule::new(Arc::clone(&self.source), code, values.clone());
             units.insert(
@@ -457,7 +505,7 @@ impl AdmissionStore {
                     let pass = Arc::new(ServingClosure {
                         root,
                         limits: *limits,
-                        export: verified.serving(),
+                        export: verified.serving(|_| false),
                         place,
                         requirements: observed.1.into_inner(),
                     });

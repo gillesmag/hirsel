@@ -269,7 +269,11 @@ impl VerifiedRelease {
             .identity
             .clone();
         let source = self.source();
-        let serving = self.serving();
+        let serving = self.serving(|annex| {
+            retained
+                .as_deref()
+                .is_some_and(|link| link.holds_annex(annex))
+        });
         let mut export = class_install::ordinary(&serving, &ordinary, &source);
         let helpers = class_install::project(
             &main,
@@ -525,7 +529,7 @@ fn assemble_place_closure(
                     code: unit.code,
                     module,
                     values,
-                    annex: unit.annex,
+                    annex: Arc::clone(unit.annex.shared()),
                     builtins: unit.builtins,
                     memo: None,
                     coverage: None,

@@ -27,7 +27,7 @@ pub use types::{AdmissionError, Limit, LimitContext};
 pub(crate) use types::{BodySource, SlotContract};
 use types::{BodySummary, bind_module_constants};
 mod verdict;
-pub(crate) use verdict::{AdmittedModule, AssemblyUnit, ExportClosure};
+pub(crate) use verdict::{AdmittedAnnex, AdmittedModule, AssemblyUnit, ExportClosure};
 pub use verdict::{RuntimeRelease, Verdicts};
 #[cfg(test)]
 mod wf_laws;

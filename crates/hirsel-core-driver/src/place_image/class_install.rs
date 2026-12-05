@@ -323,7 +323,7 @@ fn project_helper(
             AssemblyUnit {
                 code,
                 module: AdmittedModule::owned(module),
-                annex: Arc::new(annex),
+                annex: crate::code_admission::AdmittedAnnex::decoded(Arc::new(annex)),
                 values: unit.values.clone(),
                 builtins: unit.builtins.clone(),
                 dependencies: Vec::new(),
