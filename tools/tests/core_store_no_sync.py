@@ -334,8 +334,14 @@ class StoreNoSync(unittest.TestCase):
     def assert_publication_syncs(self, calls, root, *, staging=None):
         objects = {}
         pending_directories = {}
+        # A kind directory exists once an object of that kind is published. A
+        # recipe inlines its 1-member non-recursive groups and may carry bodies
+        # with their annexes in a pack (`release_recipe.rs`, packed closure v10),
+        # so a small release has no loose group or annex.
         for kind in ("bodies", "annexes", "groups", "recipes"):
             directory = root / kind
+            if not directory.exists():
+                continue
             files = list(directory.iterdir())
             self.assertTrue(files, f"no objects published in {directory}")
             pending_directories[directory] = set()
@@ -348,6 +354,7 @@ class StoreNoSync(unittest.TestCase):
                 objects[identity] = path
 
         published = set(objects.values())
+        self.assertTrue(published, f"no objects published in {root}")
         pending_root = set()
         for call in calls:
             self.assertEqual((call.operation, call.result), ("fsync", 0), call)
