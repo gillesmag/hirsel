@@ -7,8 +7,9 @@ Lanes land by pushing to main, so a gate that runs only on `pull_request` never 
 This reads the `full-tests` universe with one `buck2 uquery` and the workflow text under
 `.github/workflows`, and fails when:
 
-- a universe target is not run whole by any step reachable on a landed event (`schedule`, or `push`
-  to main, directly or through `workflow_call`) and is not a `[[gap]]` in `tools/ci/reach.toml`;
+- a universe target is not run whole by any step reachable on a landed event (`schedule`, `push`
+  to main, or `workflow_dispatch` of the workflow tools/ci/cadence.py's host timer dispatches on
+  main, directly or through `workflow_call`) and is not a `[[gap]]` in `tools/ci/reach.toml`;
 - a `[[gap]]` entry is stale: it matches no universe target, or only targets a landed step reaches;
 - a workflow, job or step runs on `pull_request` but on no landed event (a PR-only trigger, a
   `pull_request: paths:` workflow without a schedule, or an `if:` guard on the event), unless it is
@@ -38,11 +39,12 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
+# The workflow the tier-M host timer dispatches on main (tools/ci/cadence.py WORKFLOW).
+TIMED = 'linux-ci.yml'
 WORKFLOWS = '.github/workflows'
 REACH = 'tools/ci/reach.toml'
 KNOWN_REDS = 'tools/ci/known-reds.toml'
 FULL_TESTS = 'tools/toolchain-dist/full-tests'
-LANDED = ('schedule', 'push')
 LABEL_FILTER = re.compile(r'attrfilter\(\s*labels\s*,\s*["\']([^"\']+)["\']')
 
 
@@ -292,8 +294,8 @@ def triggers(workflow):
     return on or {}
 
 
-def landed_events(on):
-    events = []
+def landed_events(on, name):
+    events = ['workflow_dispatch'] if name == TIMED and 'workflow_dispatch' in on else []
     if 'schedule' in on:
         events.append('schedule')
     push = on.get('push')
@@ -327,7 +329,7 @@ def walk(workflows):
     work = []
     for name, workflow in workflows.items():
         on = triggers(workflow)
-        for event in landed_events(on) + (['pull_request'] if 'pull_request' in on else []):
+        for event in landed_events(on, name) + (['pull_request'] if 'pull_request' in on else []):
             work.append((name, event, ()))
     while work:
         name, event, inputs = work.pop()
@@ -542,7 +544,7 @@ def census(universe, workflows, reach, query, filters, suites=None, default=None
 
     for name, workflow in sorted(workflows.items()):
         on = triggers(workflow)
-        if 'pull_request' in on and not landed_events(on) and 'workflow_call' not in on \
+        if 'pull_request' in on and not landed_events(on, name) and 'workflow_call' not in on \
                 and (None, None, None) not in declared_pr and (name, None, None) not in declared_pr:
             problems.append(f'{WORKFLOWS}/{name}: triggers on pull_request but not on schedule or push to main; '
                             f'it never runs on landed code')

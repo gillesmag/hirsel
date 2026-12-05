@@ -63,6 +63,20 @@ class StatusRule(unittest.TestCase):
                 tiers.load_baseline(baseline.name)
 
 
+class TestedBase(unittest.TestCase):
+    def test_the_newest_ci_main_is_found_however_far_back_it_is(self):
+        # 130 untested landings after the last ci/main (main on 2026-12-05) once shrank tier M to
+        # the fixed set.
+        history = [f"{i:040x}" for i in range(400)]
+        real_run, real_completed = tiers.run, tiers.completed
+        tiers.run = lambda *command: "\n".join(history)
+        tiers.completed = lambda repo, shas: {history[130]} & set(shas)
+        try:
+            self.assertEqual(tiers.tested("o/r", history[0]), history[130])
+        finally:
+            tiers.run, tiers.completed = real_run, real_completed
+
+
 class TierMPlan(unittest.TestCase):
     FIXED = {"//:f1", "//:f2"}
 
@@ -83,7 +97,7 @@ class TierMPlan(unittest.TestCase):
         selected, _ = tiers.select(self.FIXED, affected, "c0ffee" * 7)
         self.assertEqual(set(selected), affected | self.FIXED)
 
-    def test_no_tested_base_never_runs_the_universe(self):
+    def test_an_unplannable_affected_set_never_runs_the_universe(self):
         self.assertEqual(tiers.select(self.FIXED, None, "")[0], ["//:f1", "//:f2"])
 
 

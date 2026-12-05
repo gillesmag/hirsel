@@ -1,0 +1,11 @@
+# Installed by tools/ci/cadence.py install.
+[Unit]
+Description=Dispatch Linux CI tier M on origin/main through tools/ci-dispatch
+
+[Service]
+Type=oneshot
+Nice=19
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+TimeoutStartSec=15min
+ExecStart=/usr/bin/python3 %h/.local/share/hirsel-tier-m/checkout/tools/ci/cadence.py tick

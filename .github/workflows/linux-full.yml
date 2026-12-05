@@ -380,6 +380,15 @@ jobs:
           fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=ci/nightly -f state="$state" \
             -f description="$description" -f target_url="$RUN_URL" > /dev/null
+      # The independent clock for ci/watchdog: GitHub's schedule, not tier M's host timer.
+      - name: Post ci/watchdog on main's head
+        if: ${{ always() && env.POST == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git fetch --quiet origin main
+          python3 tools/ci/tiers.py watchdog "$GITHUB_REPOSITORY" "$(git rev-parse FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - name: Fail a strict release run on any red
         if: ${{ always() && inputs.strict }}
         run: |

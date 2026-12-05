@@ -1,11 +1,11 @@
 name: Linux CI
-# Tier M: hourly over `<TESTED>..HEAD`, where TESTED is the newest first-parent ancestor with a
-# completed `ci/main` status. Adding `push: branches: [main]` beside the schedule is the whole
-# change to run it per landing; every job already keys off TESTED, not the event. Tier M runs the
-# fixed set plus a small affected set; the whole universe is tier N's (linux-full.yml, ci/nightly).
+# Tier M: over `<TESTED>..HEAD`, where TESTED is the newest first-parent ancestor with a completed
+# `ci/main` status. The host timer in tools/ci/cadence.py dispatches it on main whenever no main run
+# is in flight and HEAD has no ci/main; GitHub's `schedule` fired hours late or not at all. Adding
+# `push: branches: [main]` is the whole change to run it per landing; every job keys off TESTED, not
+# the event. Tier M runs the fixed set plus a small affected set; the whole universe is tier N's
+# (linux-full.yml, ci/nightly). The status job also posts ci/watchdog on main's head.
 on:
-  schedule:
-    - cron: '23 * * * *'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,7 +39,6 @@ jobs:
       run:
         shell: bash
     outputs:
-      skip: ${{ steps.base.outputs.skip }}
       base: ${{ steps.base.outputs.base }}
       tested: ${{ steps.base.outputs.tested }}
       source: ${{ steps.plan.outputs.source }}
@@ -66,24 +65,20 @@ jobs:
           tested=$(python3 tools/ci/tiers.py tested "$GITHUB_REPOSITORY" "$HEAD_SHA")
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
           echo "base=$tested" >> "$GITHUB_OUTPUT"
-          if [[ "$EVENT" == schedule && "$tested" == "$HEAD_SHA" ]]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "HEAD $HEAD_SHA already carries ci/main" >> "$GITHUB_STEP_SUMMARY"
-          fi
       - name: Install host dependencies
-        if: ${{ !inputs.release_cut && steps.base.outputs.skip != 'true' }}
+        if: ${{ !inputs.release_cut }}
         run: |
           sudo apt-get update
           sudo apt-get install -y lld python3-venv zstd
       - name: Prepare pinned build tools
-        if: ${{ !inputs.release_cut && steps.base.outputs.skip != 'true' }}
+        if: ${{ !inputs.release_cut }}
         run: |
           rustup toolchain install --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
       - name: Plan the fixed and affected test leaves
         id: plan
-        if: ${{ !inputs.release_cut && steps.base.outputs.skip != 'true' }}
+        if: ${{ !inputs.release_cut }}
         env:
           BASE: ${{ steps.base.outputs.base }}
         run: |
@@ -96,7 +91,7 @@ jobs:
   shards:
     name: Laws shard ${{ matrix.shard }}/6
     needs: plan
-    if: ${{ !inputs.release_cut && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !inputs.release_cut }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -169,7 +164,7 @@ jobs:
     name: Release notices and reproducibility
     needs: plan
     # A plan failure still runs these; ci/main then reports job:plan.
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     defaults:
@@ -221,7 +216,7 @@ jobs:
     name: Core build and laws
     needs: plan
     # A plan failure still runs these; ci/main then reports job:plan.
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -396,7 +391,7 @@ jobs:
             --run-number "$RUN_NUMBER"
       - name: Recheck provisional native-only laws on the evaluator
         id: evaluator-probe
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'schedule' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'workflow_dispatch' }}
         run: .buck2/bin/buck2 test -j4 //:core-evaluator -- --test-arg=--probe-native-only
       - name: Check the scalar compute SDK release ceiling
         id: sdk-ceiling
@@ -457,7 +452,7 @@ jobs:
     name: Cargo release build and laws
     needs: plan
     # A plan failure still runs these; ci/main then reports job:plan.
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -501,7 +496,7 @@ jobs:
     name: CoreIR ownership proof and Store/Runner trace laws
     needs: plan
     # A plan failure still runs these; ci/main then reports job:plan.
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -579,10 +574,11 @@ jobs:
     needs: [plan, shards, release-records, core, cargo, proofs]
     if: >-
       ${{ always() && !inputs.release_cut && github.event_name != 'pull_request'
-      && github.ref == 'refs/heads/main' && needs.plan.outputs.skip != 'true' }}
+      && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       statuses: write
     defaults:
@@ -592,6 +588,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # ci/watchdog walks main's first-parent history back to the newest ci/main.
+          fetch-depth: 0
       - name: Fetch the shard verdicts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -603,7 +601,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           SHARDS: '6'
           HEAD_SHA: ${{ github.sha }}
-          WINDOW: ${{ needs.plan.outputs.tested && format('{0}..{1}', needs.plan.outputs.tested, github.sha) || format('(no tested base)..{0}', github.sha) }}
+          WINDOW: ${{ format('{0}..{1}', needs.plan.outputs.tested, github.sha) }}
         run: python3 tools/ci/tiers.py status ci/main "$RUNNER_TEMP/verdicts" "$RUNNER_TEMP/status.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Post ci/main on the tested commit
         if: ${{ always() }}
@@ -621,3 +619,11 @@ jobs:
           fi
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=ci/main -f state="$state" \
             -f description="$description" -f target_url="$RUN_URL" > /dev/null
+      - name: Post ci/watchdog on main's head
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git fetch --quiet origin main
+          python3 tools/ci/tiers.py watchdog "$GITHUB_REPOSITORY" "$(git rev-parse FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"

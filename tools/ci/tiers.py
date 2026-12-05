@@ -2,13 +2,20 @@
 """Plan Linux CI tiers M and N and post their `ci/main` and `ci/nightly` commit statuses.
 
     tiers.py tested REPO HEAD            # newest first-parent ancestor with a completed ci/main
+    tiers.py watchdog REPO HEAD          # post ci/watchdog on HEAD (RUN_URL from the environment)
     tiers.py plan BASE OUT               # tier M: the fixed set, plus the affected set since BASE when small
     tiers.py shard PLAN I/N              # the shard's leaf labels, one per line
     tiers.py status CONTEXT REPORTS OUT  # read NEEDS/WINDOW/SHARDS (STRICT, HEAD_SHA) from the environment
 
-Tier M never runs the whole universe: without a tested base, when `tools/affected` fails, or when
-more than CAP leaves beyond the fixed set are affected, it runs the fixed set (plus the affected
+`tested` searches the whole first-parent history; a HEAD with no tested ancestor at all fails the
+plan job, so its ci/main is red (job:plan) rather than a silently smaller run. Tier M never runs the whole universe: when `tools/affected` fails, or
+when more than CAP leaves beyond the fixed set are affected, it runs the fixed set (plus the affected
 PAST_CAP leaves) and leaves the rest to tier N, which runs every universe leaf nightly in 16 `full-tests --shard` jobs at one SHA.
+
+`ci/watchdog` is red when the newest `ci/nightly` on main is older than NIGHTLY_HOURS (or there is
+none), or when a first-parent main commit older than CADENCE_HOURS has no tested descendant-or-self,
+that is, it is newer than the newest commit carrying a completed `ci/main`. A commit's age is its
+committer date, which `land-main.sh`'s rebase sets at landing.
 
 A status is green iff every failing label is in `tools/ci/known-reds.toml`. Known reds still run
 and are listed; a label outside the baseline turns it red, naming the label, the window and the
@@ -19,6 +26,7 @@ intermittent red does not drop it. The summary names each rotted entry's owner a
 With STRICT (a release call) the baseline is empty: every red fails.
 """
 
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -33,7 +41,10 @@ CONTEXT = "ci/main"
 # Artifact name prefix of each tier's shard verdict reports.
 REPORTS = {"ci/main": "tier-m-verdicts", "ci/nightly": "tier-n-verdicts"}
 COMPLETED = {"success", "failure", "error"}
-ANCESTORS = 100
+# Commits per GraphQL status lookup.
+BATCH = 100
+NIGHTLY_HOURS = 30
+CADENCE_HOURS = 2
 # Every tier-M run runs these suites' leaves, whatever changed.
 FIXED = (
     "//:hirsel-core-front-unittest", "//:hirsel-core-diag-unittest", "//:hirsel-core-ir-unittest",
@@ -57,13 +68,76 @@ def run(*command):
     return subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True).stdout
 
 
+def completed(repo, shas):
+    """The SHAs among SHAS that carry a completed ci/main status, in one GraphQL request."""
+    owner, name = repo.split("/")
+    fields = " ".join(f'c{i}: object(oid: "{sha}") {{ ... on Commit {{ oid status {{ context(name: "{CONTEXT}") '
+                      f'{{ state }} }} }} }}' for i, sha in enumerate(shas))
+    query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
+    found = json.loads(run("gh", "api", "graphql", "-f", f"query={query}"))["data"]["repository"]
+    return {commit["oid"] for commit in found.values()
+            if commit and ((commit.get("status") or {}).get("context") or {}).get("state", "").lower() in COMPLETED}
+
+
 def tested(repo, head):
-    """The newest first-parent ancestor-or-self of HEAD with a completed ci/main status."""
-    for sha in run("git", "rev-list", "--first-parent", f"--max-count={ANCESTORS}", head).split():
+    """The newest first-parent ancestor-or-self of HEAD with a completed ci/main status, or None."""
+    shas = run("git", "rev-list", "--first-parent", head).split()
+    for start in range(0, len(shas), BATCH):
+        batch = shas[start:start + BATCH]
+        done = completed(repo, batch)
+        for sha in batch:
+            if sha in done:
+                return sha
+    return None
+
+
+def newest_nightly(repo):
+    """(sha, posted) of the newest ci/nightly status on a linux-full main run, or None."""
+    shas = run("gh", "api", f"repos/{repo}/actions/workflows/linux-full.yml/runs?branch=main&per_page=30",
+               "--jq", ".workflow_runs[].head_sha").split()
+    for sha in dict.fromkeys(shas):
         statuses = json.loads(run("gh", "api", f"repos/{repo}/commits/{sha}/statuses?per_page=100"))
-        if any(s["context"] == CONTEXT and s["state"] in COMPLETED for s in statuses):
-            return sha
-    return ""
+        posted = [s["created_at"] for s in statuses if s["context"] == "ci/nightly"]
+        if posted:
+            return sha, datetime.fromisoformat(max(posted).replace("Z", "+00:00"))
+    return None
+
+
+def cadence_problems(repo, head, now):
+    problems = []
+    nightly = newest_nightly(repo)
+    if nightly is None:
+        problems.append("no ci/nightly on any Linux full main run")
+    elif (hours := (now - nightly[1]).total_seconds() / 3600) > NIGHTLY_HOURS:
+        problems.append(f"newest ci/nightly ({nightly[0][:12]}) is {hours:.0f} h old, over {NIGHTLY_HOURS} h")
+    base = tested(repo, head)
+    if base is None:
+        problems.append(f"no first-parent ancestor of {head[:12]} carries a completed {CONTEXT}")
+        return problems
+    untested = run("git", "rev-list", "--first-parent", "--reverse", f"{base}..{head}").split()
+    if untested:
+        landed = datetime.fromtimestamp(int(run("git", "show", "-s", "--format=%ct", untested[0])), timezone.utc)
+        if (hours := (now - landed).total_seconds() / 3600) > CADENCE_HOURS:
+            problems.append(f"{untested[0][:12]} landed {hours:.1f} h ago with no {CONTEXT} on it or a descendant "
+                            f"(newest tested {base[:12]}, {len(untested)} untested)")
+    return problems
+
+
+def watchdog(repo, head):
+    """Post ci/watchdog on HEAD: red when tier N or tier M has stopped covering main."""
+    try:
+        problems = cadence_problems(repo, head, datetime.now(timezone.utc))
+        state = "failure" if problems else "success"
+        description = "; ".join(problems) if problems else \
+            f"ci/nightly within {NIGHTLY_HOURS} h; every main commit over {CADENCE_HOURS} h old is tested"
+    except (subprocess.CalledProcessError, KeyError, ValueError) as error:
+        problems = [f"could not read the statuses: {error}"]
+        state, description = "error", problems[0]
+    print("\n".join(["## ci/watchdog", ""] + [f"- {line}" for line in problems or [description]]))
+    if len(description) > DESCRIPTION:
+        description = description[:DESCRIPTION - 1] + "…"
+    run("gh", "api", f"repos/{repo}/statuses/{head}", "-f", "context=ci/watchdog", "-f", f"state={state}",
+        "-f", f"description={description}", "-f", f"target_url={os.environ['RUN_URL']}")
 
 
 def universe():
@@ -86,8 +160,6 @@ def fixed_leaves(leaves):
 
 def affected(base, leaves):
     """Affected leaves since BASE, or None when they cannot be planned."""
-    if not base:
-        return None
     found = subprocess.run([sys.executable, "tools/affected", "--dry-run", "--base", base],
                            cwd=ROOT, stdout=subprocess.PIPE, text=True)
     if found.returncode:
@@ -99,8 +171,7 @@ def affected(base, leaves):
 def select(fixed, extra, base):
     """(sorted leaves, source) for tier M: the fixed set, plus the affected set when it is small."""
     if extra is None:
-        return sorted(fixed), "fixed set only: " + ("tools/affected failed" if base else "no tested base") + \
-            f"; {DEFERRED}"
+        return sorted(fixed), f"fixed set only: tools/affected failed; {DEFERRED}"
     added = extra - fixed
     if len(added) > CAP:
         kept = added & set(PAST_CAP)
@@ -318,7 +389,12 @@ def status(context, reports, out):
 def main(argv):
     command, *rest = argv
     if command == "tested":
-        print(tested(*rest))
+        base = tested(*rest)
+        if base is None:
+            raise SystemExit(f"tier-m: no first-parent ancestor of {rest[1][:12]} carries a completed {CONTEXT}")
+        print(base)
+    elif command == "watchdog":
+        watchdog(*rest)
     elif command == "plan":
         plan(*rest)
     elif command == "shard":

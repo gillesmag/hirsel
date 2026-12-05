@@ -1,0 +1,11 @@
+[Unit]
+Description=Start Linux CI tier M on origin/main when it is idle and main is untested
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=15min
+AccuracySec=1min
+Unit=hirsel-tier-m.service
+
+[Install]
+WantedBy=timers.target
