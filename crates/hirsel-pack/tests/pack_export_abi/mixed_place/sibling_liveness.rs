@@ -2,9 +2,9 @@
 //! of a pack host's two workers, the other worker goes on serving every sibling
 //! Execution, including one whose ready Unit was queued on the computing worker.
 use super::*;
+use crate::host_pool::{Ended, admit, in_child};
 use hirsel_rt_kernel::units::HostPool;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 const SOURCE: &str = r#"
@@ -43,64 +43,6 @@ const TURNS: u64 = 61;
 const PASSED_OVER: u64 = 16 * TURNS;
 /// Only a pool that serves nobody reaches this.
 const STALLED: Duration = Duration::from_secs(120);
-
-type Ended = Receiver<Result<u8, EndReason>>;
-
-/// Admit `body` as the root Unit of `execution`.
-fn admit<F>(pool: &HostPool, execution: &Arc<Execution>, body: F) -> Ended
-where
-    F: FnOnce(*mut Context) -> u8 + Send + 'static,
-{
-    unsafe extern "C" fn trampoline<F: FnOnce(*mut Context) -> u8>(
-        ctx: *mut Context,
-        config: *const hirsel_rt_kernel::process::Config,
-        _: *mut MainResult,
-    ) -> u8 {
-        // SAFETY: `state` is the boxed body, live until retirement.
-        let body = unsafe { &mut *(*config).state.cast::<Option<F>>() };
-        body.take().expect("a root runs once")(ctx)
-    }
-    struct Body(*mut u8);
-    // SAFETY: the admitted root alone calls the body, and retirement alone frees it.
-    unsafe impl Send for Body {}
-    let held = Body(Box::into_raw(Box::new(Some(body))).cast());
-    let (ended, end) = channel();
-    let config = hirsel_rt_kernel::process::Config {
-        launch: std::ptr::null(),
-        describe_output: None,
-        root_limit: 8 << 20,
-        args: std::ptr::null(),
-        args_len: 0,
-        grants: std::ptr::null(),
-        grants_len: 0,
-        provider: std::ptr::null(),
-        state: held.0,
-        diagnostic: report,
-        describe: None,
-        scheduler: SchedulerProvider::default(),
-        stop_fd: 2,
-        capabilities: std::ptr::null(),
-        capabilities_len: 0,
-        close_grants: None,
-    };
-    // SAFETY: the entry takes no grants; its code and state outlive retirement.
-    unsafe {
-        pool.admit_entry(
-            execution.clone(),
-            config,
-            trampoline::<F>,
-            move |_, result| {
-                let held = held;
-                // SAFETY: every Unit of the execution has retired.
-                drop(unsafe { Box::from_raw(held.0.cast::<Option<F>>()) });
-                // The test may have failed and gone.
-                let _ = ended.send(result);
-            },
-        )
-    }
-    .unwrap();
-    end
-}
 
 struct Sibling {
     rounds: Arc<AtomicU64>,
@@ -153,24 +95,10 @@ fn serve_on(siblings: &[Sibling], more: u64, during: &str) {
 
 #[test]
 fn a_computing_execution_leaves_its_pool_siblings_served() {
-    const CHILD: &str = "HIRSEL_SIBLING_LIVENESS_HOST_POOL";
-    if std::env::var_os(CHILD).is_none() {
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "mixed_place::sibling_liveness::a_computing_execution_leaves_its_pool_siblings_served",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
-            "{child:?}"
-        );
-        return;
-    }
-    HostPool::scope(2, 128 << 20, exercise).unwrap();
+    in_child(
+        "mixed_place::sibling_liveness::a_computing_execution_leaves_its_pool_siblings_served",
+        || HostPool::scope(2, 128 << 20, exercise).unwrap(),
+    );
 }
 
 fn exercise(pool: &HostPool) {
@@ -201,7 +129,7 @@ fn exercise(pool: &HostPool) {
         .map(|_| {
             let rounds = Arc::new(AtomicU64::new(0));
             let (released, served) = (release.0.clone(), rounds.clone());
-            let end = admit(pool, &execution(), move |ctx| {
+            let end = admit(pool, &execution(), 8 << 20, move |ctx| {
                 // SAFETY: the loaded export has this ABI and outlives the pool.
                 let round: Served = unsafe { std::mem::transmute(round) };
                 while !released.load(Ordering::SeqCst) {
@@ -224,7 +152,7 @@ fn exercise(pool: &HostPool) {
         release.1.push(computing.clone());
         let entered = Arc::new(AtomicBool::new(false));
         let started = entered.clone();
-        let end = admit(pool, &computing, move |ctx| {
+        let end = admit(pool, &computing, 8 << 20, move |ctx| {
             // SAFETY: as for `round`.
             let spin: Rooted = unsafe { std::mem::transmute(spin) };
             started.store(true, Ordering::SeqCst);

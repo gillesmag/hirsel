@@ -206,6 +206,14 @@ pub fn load_and_call_both(
 
 #[test]
 fn law_4_slot_activate_dispatch_and_pinning_on_both_backends() {
+    crate::host_pool::in_child(
+        "slot_laws::law_4_slot_activate_dispatch_and_pinning_on_both_backends",
+        law_4,
+    );
+}
+
+/// `run_unit_end_pinning` spawns a Unit, so each backend runs on an untied pool.
+fn law_4() {
     let _alone = alone();
     let (loader_a, id_a) = primary_loader();
     let (loader_b, id_b) = secondary_loader();
@@ -495,42 +503,47 @@ fn unit_local(take x: u64) -> u64 waits {
         let id_w2 = v2_mod.entry_identity("waiter").0;
         let id_unit = v1_mod.entry_identity("unit_body").0;
 
-        let mut slot_res = (0u8, 999u64, 0u32);
-        let mut suspend_res = (0u8, 999u64, 0u32);
-        let mut unit_res = (0u8, 999u64);
-        let st = run_in_worker(2 << 20, |ctx| {
-            let mut out = 999u64;
-            let s1 = unsafe {
-                slot_fn(
-                    ctx, &mut out, id_a, id_b, &k1, &k2, &id_c1, &id_c2, &id_boom, &id_nested,
-                )
-            };
-            slot_res = (
-                s1,
-                out,
-                hirsel_pack::runtime::current_thread_active_borrows(),
-            );
-            if s1 != 0 || out != 0 {
-                return 0;
-            }
-
-            out = 999;
-            let s2 = unsafe { suspend_fn(ctx, &mut out, 0, id_a, &k1, &k2, &id_w1, &id_w2) };
-            suspend_res = (
-                s2,
-                out,
-                hirsel_pack::runtime::current_thread_active_borrows(),
-            );
-            if s2 != 0 || out != 0 {
-                return 0;
-            }
-
-            out = 999;
-            let s3 = unsafe { unit_fn(ctx, &mut out, 0, id_a, &k1, &id_unit) };
-            unit_res = (s3, out);
-            0
-        });
-        assert_eq!(st, Ok(0), "{backend:?}: law 4 worker exit");
+        let (results, received) = std::sync::mpsc::channel();
+        // Each pool's workers exit, dropping their dispatch tables, before reclaim.
+        let st = hirsel_rt_kernel::units::HostPool::scope(2, 128 << 20, |pool| {
+            let execution = Arc::new(Execution::contained());
+            let ended = crate::host_pool::admit(pool, &execution, 2 << 20, move |ctx| {
+                let mut suspend_res = (0u8, 999u64, 0u32);
+                let mut unit_res = (0u8, 999u64);
+                let mut out = 999u64;
+                let s1 = unsafe {
+                    slot_fn(
+                        ctx, &mut out, id_a, id_b, &k1, &k2, &id_c1, &id_c2, &id_boom, &id_nested,
+                    )
+                };
+                let slot_res = (
+                    s1,
+                    out,
+                    hirsel_pack::runtime::current_thread_active_borrows(),
+                );
+                if s1 == 0 && out == 0 {
+                    out = 999;
+                    let s2 =
+                        unsafe { suspend_fn(ctx, &mut out, 0, id_a, &k1, &k2, &id_w1, &id_w2) };
+                    suspend_res = (
+                        s2,
+                        out,
+                        hirsel_pack::runtime::current_thread_active_borrows(),
+                    );
+                    if s2 == 0 && out == 0 {
+                        out = 999;
+                        let s3 = unsafe { unit_fn(ctx, &mut out, 0, id_a, &k1, &id_unit) };
+                        unit_res = (s3, out);
+                    }
+                }
+                results.send((slot_res, suspend_res, unit_res)).unwrap();
+                0
+            });
+            ended.recv().unwrap()
+        })
+        .unwrap();
+        assert_eq!(st, Ok(0), "{backend:?}: law 4 root exit");
+        let (slot_res, suspend_res, unit_res) = received.recv().unwrap();
         assert_eq!(slot_res.0, 0, "{backend:?}: run_slot_and_reflection status");
         assert_eq!(
             slot_res.1, 0,
@@ -561,11 +574,10 @@ fn unit_local(take x: u64) -> u64 waits {
             unit_res.1
         );
 
-        // Drop all handles and park worker tables -> 100% of RX reclaims cleanly!
+        // Drop all handles; the pool's tables went with its workers -> 100% of RX reclaims cleanly!
         drop(slot_fn_code);
         drop(suspend_fn_code);
         drop(unit_fn_code);
-        hirsel_rt_kernel::code::worker_park();
         loader_a.reclaim().unwrap();
         loader_b.reclaim().unwrap();
         assert_eq!(

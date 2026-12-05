@@ -283,6 +283,7 @@ pub fn call_via_bind() -> Big {
     }
 }
 
+mod host_pool;
 mod loader_client;
 mod mixed_place;
 mod parity_law;
