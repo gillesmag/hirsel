@@ -24,6 +24,7 @@ pkg_v1.Package(
         ("runner-wire-owner.hirsel", "runner"),
         ("runner-wire-row.hirsel", "runner"),
         ("runner-wire-listener.hirsel", "runner"),
+        ("runner-wire-deadlines.hirsel", "runner"),
         ("runner-charge-probe.hirsel", "runner"),
         ("runner-wire-opening.hirsel", "runner"),
         ("runner-wire-service.hirsel", "runner"),
@@ -302,6 +303,7 @@ pkg_v1.Package(
             ("runner-call-reply-laws.hirsel", "runner"),
             ("admission-board-laws.hirsel", "runner"),
             ("runner-http-laws.hirsel", "runner"),
+            ("runner-http-law-exchange.hirsel", "runner"),
             ("runner-http-json-laws.hirsel", "runner"),
             ("runner-http-status-law.hirsel", "runner"),
             ("runner-http-op-law.hirsel", "runner"),
@@ -840,6 +842,14 @@ pkg_v1.Package(
             ),
             (
                 "runner@1/runner/switched_http_serves_route_only_successor_binds",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "runner@1/runner/switched_http_holds_generation_for_open_exchange",
+                TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "runner@1/runner/switched_http_serves_early_state_from_replaced_generation",
                 TestRun(root_limit: Some(268435456)),
             ),
         ],

@@ -10,6 +10,45 @@ fn http_switch_added(take _arg: ()) -> Result[u64, Capacity] {
     Ok(3u64)
 }
 
+type HttpSwitchHoldInput: codec {
+    name: String,
+}
+
+fn http_switch_old_hold(take _arg: HttpSwitchHoldInput) -> Result[u64, Capacity] {
+    Ok(11u64)
+}
+
+fn http_switch_new_hold(take _arg: HttpSwitchHoldInput) -> Result[u64, Capacity] {
+    Ok(12u64)
+}
+
+// A POST route whose body names the argument of the entry this registration exported
+// last, so its exchange stays open until the body arrives.
+fn http_switch_hold_route(
+    mut reg: Registry[TriggerContext, TriggerLawTables],
+) -> Result[(), RegisterError] {
+    let key = http_law_key(reg.t.exported[list.len(reg.t.exported) - 1u64])
+    let mut fields: List[FieldSource] = list.with_capacity(1u64)
+    list.push(mut fields, FieldSource(field: "name", source: Body))
+    bind(
+        mut reg,
+        HttpBinding(
+            op: "hold",
+            method: Post,
+            path: "/hold",
+            entry: take key,
+            fields: take fields,
+            mode: Read,
+            ok_status: 200u16,
+            error_status: 422u16,
+            body_max: 1024u64,
+            arg_max: 4096u64,
+            deadline_ms: 1000u64,
+            steps: DEFAULT_STEPS,
+        ),
+    )
+}
+
 // A GET route over the entry this registration exported last.
 fn http_switch_route(
     mut reg: Registry[TriggerContext, TriggerLawTables],
@@ -46,7 +85,9 @@ fn http_switch_old(
         },
     )
     compute(mut reg, code.describe(http_switch_old_value), 65536u64, DEFAULT_STEPS)?
-    http_switch_route(mut reg, "value", "/value")
+    http_switch_route(mut reg, "value", "/value")?
+    compute(mut reg, code.describe(http_switch_old_hold), 65536u64, DEFAULT_STEPS)?
+    http_switch_hold_route(mut reg)
 }
 
 // The successor binds `/value` to another body and adds `/added`.
@@ -61,15 +102,146 @@ fn http_switch_new(
     )
     compute(mut reg, code.describe(http_switch_new_value), 65536u64, DEFAULT_STEPS)?
     http_switch_route(mut reg, "value", "/value")?
+    compute(mut reg, code.describe(http_switch_new_hold), 65536u64, DEFAULT_STEPS)?
+    http_switch_hold_route(mut reg)?
     compute(mut reg, code.describe(http_switch_added), 65536u64, DEFAULT_STEPS)?
     http_switch_route(mut reg, "added", "/added")
 }
 
-fn http_switch_get(n: Net, c: Clock, addr: Addr, path: String) -> HttpLawReply waits {
+// The app HTTP front the law plays: each exchange is a loopback stream it hands the Place
+// with its method and target, as the Front does, and the app state signals `made` once
+// the Place has made the exchange's connection state.
+type HttpSwitchFront {
+    listener: Listener,
+    addr: Addr,
+    exchanges: Sender[std.http.Exchange],
+    responses: Sender[Bytes],
+    made: Receiver[()],
+}
+
+fn http_switch_decided(
+    _session: u64,
+    _responses: Sender[Bytes],
+    _decision: std.http.ExchangeDecision,
+) -> bool {
+    true
+}
+
+fn http_switch_connect(made: Sender[()]) -> Sender[()] {
+    let _ = channel.try_send(made, ())
+    channel.sender(made)
+}
+
+// Opens an exchange for `method` and `target` and waits until the Place has made its
+// state. The request is the caller's to write.
+fn http_switch_open(
+    n: Net,
+    c: Clock,
+    mut front: HttpSwitchFront,
+    method: String,
+    target: String,
+) -> (ReadHalf, WriteHalf) waits {
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 4000u64))
+    let client = result.unwrap(host.connect(n, front.addr, until))
+    let (take served, peer) = result.unwrap(host.accept(mut front.listener, until))
+    let notice = std.http.ExchangeNotice(
+        session: 1u64,
+        responses: channel.sender(front.responses),
+        acknowledge: http_switch_decided,
+    )
+    result
+        .unwrap(channel.send(
+        front.exchanges,
+        std.http.Exchange(
+            peer,
+            target: std.http.ExchangeTarget(
+                method: std.http.copy_bytes(string.as_bytes(method)),
+                target: std.http.copy_bytes(string.as_bytes(target)),
+                notice: take notice,
+            ),
+            stream: take served,
+            accepted_ns: host.mono_ns(c),
+        ),
+    ))
+    result.unwrap(channel.receive(front.made))
+    net.split(take client)
+}
+
+fn http_switch_send(c: Clock, mut output: WriteHalf, request: String) waits {
+    let until = At(c, std.clock.deadline_after_ms(host.mono_ns(c), 4000u64))
+    http_law_write(mut output, std.http.copy_bytes(string.as_bytes(request)), until)
+}
+
+fn http_switch_reply(c: Clock, take input: ReadHalf) -> HttpLawReply waits {
+    http_law_answer(take input, At(c, std.clock.deadline_after_ms(host.mono_ns(c), 4000u64)))
+}
+
+fn http_switch_get_request(path: String) -> String {
     let mut request = string.from("GET ")
     string.push(mut request, path)
     string.push(mut request, " HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
-    http_law_exchange(n, c, addr, std.http.copy_bytes(string.as_bytes(request)))
+    take request
+}
+
+fn http_switch_get(
+    n: Net,
+    c: Clock,
+    mut front: HttpSwitchFront,
+    path: String,
+) -> HttpLawReply waits {
+    let (take input, take output) = http_switch_open(n, c, mut front, "GET", path)
+    let mut writer = take output
+    http_switch_send(c, mut writer, http_switch_get_request(path))
+    let reply = http_switch_reply(c, take input)
+    let _ = take writer
+    take reply
+}
+
+// What the replaced generation's `/value` entry answers on `handle`: none once the
+// handle is released.
+fn http_switch_answers(handle: u64) -> Option[u64] {
+    let arg: Bytes = list.new()
+    let ran = isolate(
+        scoped fn() -> Outcome {
+            installed_compute(handle, 0u64, arg)
+        },
+    )
+    match take ran {
+        Ok(Ok(Returned(reply))) => match std.codec.decode(std.codec.of_u64(), reply) {
+            Ok(v) => Some(v),
+            Error(_) => None,
+        },
+        _ => None,
+    }
+}
+
+// Waits a bounded time for `handle` to be released.
+fn http_switch_released(c: Clock, handle: u64) -> bool waits {
+    let mut rounds = 0u64
+    while option.is_some(http_switch_answers(handle)) {
+        rounds += 1u64
+        if rounds > 500u64 {
+            return false
+        }
+        std.clock.sleep_ns(c, 10000000u64)
+    }
+    true
+}
+
+// A user of the replaced generation that the law holds across the cut. `OpenExchange`
+// sends a POST head before the cut and its body after; `EarlyState` has its state made
+// before the cut and sends its GET head after.
+type HttpSwitchHold = NoHold | OpenExchange | EarlyState
+
+type HttpSwitchSeen {
+    before: HttpLawReply,
+    after: HttpLawReply,
+    // With a hold: what the replaced generation answered after the cut while the hold
+    // was open, the hold's own reply, and whether the replaced generation was then
+    // released.
+    held: Option[u64],
+    holding: Option[HttpLawReply],
+    released: bool,
 }
 
 fn http_switch_seen(when: String, reply: HttpLawReply) -> String {
@@ -84,7 +256,7 @@ fn http_switch_seen(when: String, reply: HttpLawReply) -> String {
 // A resident head with app HTTP and its serving task switch from `http_switch_old` to
 // `http_switch_new`. With `holder`, a Wire session said Hello on the replaced generation
 // and has not answered its close when the switch is applied. Returns what GET `path`
-// answered before and after the applied switch.
+// answered before and after the applied switch, and what `hold` saw.
 fn http_switch_law(
     d: Dir,
     c: Clock,
@@ -94,7 +266,8 @@ fn http_switch_law(
     trace_sink: Telemetry,
     holder: bool,
     path: String,
-) -> (HttpLawReply, HttpLawReply) waits {
+    hold: HttpSwitchHold,
+) -> HttpSwitchSeen waits {
     let dir = triggers.law_directory(d)
     let options = triggers.law_options()
     let n_place = 1048576u64
@@ -134,13 +307,14 @@ fn http_switch_law(
         Sender[Box[PublisherGeneration[TriggerContext, TriggerLawTables]]],
         PublisherGenerations[TriggerContext, TriggerLawTables],
     ) = channel.new(1u64)
+    let (made_to, made): (Sender[()], Receiver[()]) = channel.new(1u64)
     let app: PlaceHttp[
         TriggerContext,
         TriggerLawTables,
-        (),
+        Sender[()],
     ] = PlaceHttp(
         raw: std.router.builder(),
-        app: no_http_app(),
+        app: HttpApp(seed: take made_to, connect: http_switch_connect, drive: None),
         managed: list.new(),
         http: app_http_law_http(),
         err: http_law_log(),
@@ -179,7 +353,7 @@ fn http_switch_law(
         TriggerContext,
         TriggerLawTables,
         (),
-        (),
+        Sender[()],
     ] = ManagedHead(
         recorder: None,
         backing: disk_backing(dir),
@@ -234,11 +408,23 @@ fn http_switch_law(
     result.unwrap(channel.send(head_to, HeadContinue))
     let (take app_listener, app_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (
-        take app_front,
-        take app_owner,
-    ) = http_law_front(take app_listener, tasks, c, app_http_law_http())
+        routes_to,
+        _routes,
+    ): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) = channel.new(8u64)
+    let (
+        exchanges_to,
+        exchanges,
+    ): (Sender[std.http.Exchange], Receiver[std.http.Exchange]) = channel.new(4u64)
+    let (responses_to, _responses): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
+    let mut front = HttpSwitchFront(
+        listener: take app_listener,
+        addr: app_addr,
+        exchanges: take exchanges_to,
+        responses: take responses_to,
+        made: take made,
+    )
     let mut serving_http = take serve_http
-    serving_http.front = Some(take app_front)
+    serving_http.front = Some(http_front.Front(routes: take routes_to, exchanges: take exchanges))
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
     config.socket.max_frame = 65536u64
     config.socket.idle_ms = 60000u64
@@ -312,7 +498,7 @@ fn http_switch_law(
     let Ok(take pool) = channel.receive(pool_from) else {
         fail("the serving task announced no pool")
     }
-    let before = http_switch_get(n, c, app_addr, path)
+    let before = http_switch_get(n, c, mut front, path)
     let session = if holder {
         let replaced = result.unwrap(placed(code.describe(http_switch_old), n_place))
         let mut keys: List[Bytes] = list.with_capacity(1u64)
@@ -361,13 +547,47 @@ fn http_switch_law(
     let Ok(Ok(_)) = channel.receive(verdict) else {
         fail("the head did not activate the successor")
     }
+    let opened = match hold {
+        NoHold => None,
+        OpenExchange => {
+            let (take input, take output) = http_switch_open(n, c, mut front, "POST", "/hold")
+            let mut request_out = take output
+            http_switch_send(
+                c,
+                mut request_out,
+                "POST /hold HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 15\r\n\r\n",
+            )
+            Some((take input, take request_out))
+        },
+        EarlyState => {
+            let (take input, take output) = http_switch_open(n, c, mut front, "GET", "/value")
+            Some((take input, take output))
+        },
+    }
+    if option.is_some(opened) && http_switch_answers(old_handle) != Some(1u64) {
+        fail("the replaced generation did not answer before the switch")
+    }
     let (applied, did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(publish_to, take applied))
     result.unwrap(channel.receive(did_apply))
-    let after = http_switch_get(n, c, app_addr, path)
+    let mut held: Option[u64] = None
+    let mut holding: Option[HttpLawReply] = None
+    let mut released = false
+    if let Some((take input, take output)) = take opened {
+        held = http_switch_answers(old_handle)
+        let mut request_out = take output
+        match hold {
+            OpenExchange => http_switch_send(c, mut request_out, "{\"name\":\"held\"}"),
+            _ => http_switch_send(c, mut request_out, http_switch_get_request("/value")),
+        }
+        holding = Some(http_switch_reply(c, take input))
+        let _ = take request_out
+        released = http_switch_released(c, old_handle)
+    }
+    let after = http_switch_get(n, c, mut front, path)
     let _ = take session
     let _ = std.task.cancel_join(take serving)
-    let _ = (take app_owner, take wire_owner)
+    let _ = (take front, take wire_owner)
     result.unwrap(channel.send(head_to, HeadClose))
     loop {
         match next_life_event(events) {
@@ -385,7 +605,7 @@ fn http_switch_law(
     result.unwrap(task.join(take server))
     release_activation(take made_new)
     release_activation(take made_old)
-    (take before, take after)
+    HttpSwitchSeen(before: take before, after: take after, held, holding: take holding, released)
 }
 
 // Bug (a): after a switch with no Wire session left on the replaced generation, the
@@ -399,7 +619,11 @@ fn switched_http_route_answers_from_successor(
     tasks: Tasks,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    let (before, after) = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/value")
+    let HttpSwitchSeen(
+        before: take before,
+        after: take after,
+        ..,
+    ) = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/value", NoHold)
     if before.status != 200u16 || before.body != b"\"1\"" {
         return Error(http_switch_seen("before the switch", before))
     }
@@ -420,7 +644,11 @@ fn switched_http_route_answers_from_successor_while_a_session_holds(
     tasks: Tasks,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    let (before, after) = http_switch_law(d, c, r, n, tasks, trace_sink, true, "/value")
+    let HttpSwitchSeen(
+        before: take before,
+        after: take after,
+        ..,
+    ) = http_switch_law(d, c, r, n, tasks, trace_sink, true, "/value", NoHold)
     if before.status != 200u16 || before.body != b"\"1\"" {
         return Error(http_switch_seen("before the switch", before))
     }
@@ -440,7 +668,11 @@ fn switched_http_serves_route_only_successor_binds(
     tasks: Tasks,
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
-    let (before, after) = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/added")
+    let HttpSwitchSeen(
+        before: take before,
+        after: take after,
+        ..,
+    ) = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/added", NoHold)
     if before.status != 404u16 {
         return Error(http_switch_seen("before the switch", before))
     }
@@ -448,4 +680,58 @@ fn switched_http_serves_route_only_successor_binds(
         return Error(http_switch_seen("after the switch", after))
     }
     Ok(())
+}
+
+fn http_switch_held_seen(seen: HttpSwitchSeen, body: Bytes) -> Result[(), String] {
+    if seen.held != Some(1u64) {
+        return Error(string.from(
+            "the replaced generation stopped answering while its user was open",
+        ))
+    }
+    let Some(reply) = view seen.holding else {
+        return Error(string.from("the held exchange did not answer"))
+    }
+    if reply.status != 200u16 || reply.body != body {
+        return Error(http_switch_seen("the held exchange", reply))
+    }
+    if !seen.released {
+        return Error(string.from(
+            "the replaced generation was not released after its last user ended",
+        ))
+    }
+    if seen.after.status != 200u16 || seen.after.body != b"\"2\"" {
+        return Error(http_switch_seen("after the switch", seen.after))
+    }
+    Ok(())
+}
+
+// An exchange open across the cut keeps the replaced generation: its handle still
+// answers until the exchange ends, the exchange is answered by the replaced generation's
+// body, and the handle is released after.
+@test
+fn switched_http_holds_generation_for_open_exchange(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let seen = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/value", OpenExchange)
+    http_switch_held_seen(seen, b"\"11\"")
+}
+
+// A state made before the cut whose request head arrives after it is served by the
+// replaced generation, which is released once that exchange ends.
+@test
+fn switched_http_serves_early_state_from_replaced_generation(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    let seen = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/value", EarlyState)
+    http_switch_held_seen(seen, b"\"1\"")
 }

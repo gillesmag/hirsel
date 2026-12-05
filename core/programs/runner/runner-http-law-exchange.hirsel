@@ -1,0 +1,83 @@
+// One HTTP law exchange: a request written to the front and its whole reply read back.
+fn http_law_exchange(n: Net, clock: Clock, addr: Addr, request: Bytes) -> HttpLawReply waits {
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 4000u64))
+    let (take read_half, take write_half) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut output = take write_half
+    http_law_write(mut output, request, until)
+    http_law_answer(take read_half, until)
+}
+
+// Reads a response to its close and parses it.
+fn http_law_answer(take read_half: ReadHalf, until: Until) -> HttpLawReply waits {
+    let mut input = take read_half
+    let mut received: Bytes = list.with_capacity(8192u64)
+    loop {
+        if list.len(received) == list.capacity(received) {
+            list.reserve(mut received, 8192u64)
+        }
+        let available = list.capacity(received) - list.len(received)
+        let size = result.unwrap(host.recv_bounded(mut input, mut received, available, until))
+        if size == 0u64 {
+            break
+        }
+    }
+    let mut parsed = std.http1.head()
+    if std.http1.response(received, mut parsed) != Complete {
+        fail("HTTP law response head was incomplete")
+    }
+    let mut replayed = false
+    let mut committed = false
+    let mut retry_after: Option[u64] = None
+    let mut dedup_until: Option[Bytes] = None
+    let mut marker: Option[Bytes] = None
+    let mut position: Option[Bytes] = None
+    let mut served = false
+    for field in parsed.fields {
+        let name = list.slice(received, field.name.start, field.name.end)
+        if std.http1.equal_ascii(name, b"Idempotent-Replayed") {
+            replayed = list.slice(received, field.value.start, field.value.end) == b"true"
+        }
+        if std.http1.equal_ascii(name, b"Idempotent-Outcome") {
+            committed = list.slice(received, field.value.start, field.value.end) == b"committed"
+        }
+        if std.http1.equal_ascii(name, b"Retry-After") {
+            retry_after = http_law_decimal(list.slice(received, field.value.start, field.value.end))
+        }
+        if std.http1.equal_ascii(name, b"Hirsel-Dedup-Until") {
+            dedup_until = Some(std
+                .http
+                .copy_bytes(list.slice(received, field.value.start, field.value.end)))
+        }
+        if std.http1.equal_ascii(name, b"Hirsel-Served") {
+            served = list.slice(received, field.value.start, field.value.end) == b"holder"
+        }
+        if std.http1.equal_ascii(name, b"Hirsel-Position") {
+            position = Some(std
+                .http
+                .copy_bytes(list.slice(received, field.value.start, field.value.end)))
+        }
+        if std.http1.equal_ascii(name, b"Hirsel-Refused") {
+            marker = Some(std
+                .http
+                .copy_bytes(list.slice(received, field.value.start, field.value.end)))
+        }
+    }
+    let codec: std.codec.Codec[Outcome] = std.codec.of()
+    let payload = list.slice(received, parsed.end, list.len(received))
+    let decoded = match std.codec.decode(codec, payload) {
+        Ok(take value) => Some(take value),
+        _ => None
+    }
+    HttpLawReply(
+        status: parsed.status,
+        outcome: take decoded,
+        replayed: replayed,
+        committed: committed,
+        retry_after: retry_after,
+        body: std.http.copy_bytes(payload),
+        dedup_until: take dedup_until,
+        refused: take marker,
+        position: take position,
+        served,
+    )
+}

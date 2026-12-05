@@ -230,6 +230,25 @@ type HttpGeneration[G: send, H: shareable + inert + send, A: send]: shareable + 
     labels: Arc[Map[u32, String]],
 }
 
+// A connection state's hold on the generation it was made with. A state that ends after
+// its generation was replaced wakes the serving task, which releases that generation once
+// it holds the last reference.
+resource type HttpHold[G: send, H: shareable + inert + send, A: send]: send {
+    generation: Option[Arc[HttpGeneration[G, H, A]]],
+    published: Latest[HttpGeneration[G, H, A]],
+    released: Sender[ServeInput],
+} drop(hold) {
+    // The reference goes before the read, so a serving task that still counted it read
+    // the replaced generation as published no later than this read sees the successor.
+    if let Some(held) = replace(mut hold.generation, None) {
+        let handle = held.handle
+        let _ = take held
+        if latest.read(hold.published).handle != handle {
+            let _ = channel.try_send(hold.released, FrontReleased)
+        }
+    }
+}
+
 // A bound generation over its Template, its session registration's seed and the
 // catalog's labels. A cold start and a switch both build theirs here.
 fn seeded_generation[G: send, H: shareable + inert + send, A: send](
@@ -268,7 +287,7 @@ fn seeded_generation[G: send, H: shareable + inert + send, A: send](
 fn http_generation_routes[G: send, H: shareable + inert + send, A: send](
     state: HttpConnection[G, H, A],
 ) -> Arc[std.router.Router[HttpConnection[G, H, A]]] noalloc {
-    let Some(current) = view state.generation else {
+    let Some(HttpHold(generation: Some(current), ..)) = view state.generation else {
         fail("runner: HTTP state without a generation")
     }
     arc.share(current.routes)
@@ -550,13 +569,34 @@ fn send_place_http[G: send, H: shareable + inert + send, A: send](
 }
 
 // Runs at the sessions' regenerate, before any row renews: publishes the activated
-// generation to the front, so each connection made after it binds the successor.
+// generation to the front, so each connection made after it binds the successor, and
+// keeps the generation it replaced. Answers whether a connection state still holds it.
 fn publish_place_http[G: send, H: shareable + inert + send, A: send](
-    running: PlaceHttpTasks[G, H, A],
-) {
+    mut running: PlaceHttpTasks[G, H, A],
+) -> bool {
     if let Ok(take next) = channel.try_receive(running.successors) {
         let HttpSuccessor(generation: take generation) = box.unbox(take next)
+        let replaced = latest.read(running.generations)
         latest.publish(running.generations, arc.new(take generation))
+        running.replaced = Some(take replaced)
+    }
+    place_http_holds(mut running)
+}
+
+// Whether a connection state still holds the replaced generation. Once none does, the
+// serving task drops its own reference, the last one.
+fn place_http_holds[G: send, H: shareable + inert + send, A: send](
+    mut running: PlaceHttpTasks[G, H, A],
+) -> bool {
+    let Some(take kept) = replace(mut running.replaced, None) else {
+        return false
+    }
+    match arc.try_unwrap(take kept) {
+        Ok(_) => false,
+        Error(take shared) => {
+            running.replaced = Some(take shared)
+            true
+        },
     }
 }
 
@@ -885,6 +925,8 @@ type PlaceHttpTasks[G: send, H: shareable + inert + send, A: send] {
     // The serving task publishes each generation the front serves here.
     generations: Latest[HttpGeneration[G, H, A]],
     successors: Receiver[Box[HttpSuccessor[G, H, A]]],
+    // The generation the last publication replaced, until no connection state holds it.
+    replaced: Option[Arc[HttpGeneration[G, H, A]]],
 }
 
 // Runs in the serving task before it publishes the route table. The app router
@@ -895,6 +937,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
     handle: u64,
     session_hooks: bool,
     head: Sender[HeadInput],
+    released: Sender[ServeInput],
     pub_to: PublisherPost,
     clock: Clock,
     tasks: Tasks,
@@ -968,6 +1011,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         http: take http,
         err,
         generations: latest.handle(generations),
+        released: channel.sender(released),
         reads: take reads,
         rooms,
         session_hooks,
@@ -1005,6 +1049,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         stopping: take stopping,
         generations: take generations,
         successors: take successors,
+        replaced: None,
     ))
 }
 
@@ -1198,6 +1243,8 @@ type HttpPlaceFront[G: send, H: shareable + inert + send, A: send]: send {
     http: std.http.Config,
     err: Stderr,
     generations: Latest[HttpGeneration[G, H, A]],
+    // Where a connection state that ends after its generation was replaced says so.
+    released: Sender[ServeInput],
     reads: HttpReadAccess,
     rooms: RoomPlan,
     session_hooks: bool,
@@ -1224,6 +1271,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         http: take http,
         err,
         generations: take generations,
+        released: take released,
         reads: take reads,
         rooms,
         session_hooks,
@@ -1251,7 +1299,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
     } else {
         None
     }
-    // One read of the published generation per connection: the state keeps what it read,
+    // One read of the published generation per connection: the state holds what it read,
     // and its router, plans, handler table and projection all come from that one value.
     let make: scoped[view] fn() -> HttpConnection[G, H, A] = fn() -> HttpConnection[G, H, A] {
         let current = latest.read(generations)
@@ -1271,7 +1319,13 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
             request_bytes,
         )
         client.managed = Some(arc.share(current.managed))
-        client.generation = Some(take current)
+        client
+            .generation = Some(result
+            .unwrap(HttpHold(
+            generation: Some(take current),
+            published: latest.handle(generations),
+            released: channel.sender(released),
+        )))
         if let Some((to, _, _)) = view sessions {
             client
                 .sessions = Some(box
@@ -1283,15 +1337,20 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         }
         take client
     }
-    let first = latest.read(generations)
+    // Each state dispatches on its own generation's router, so the front keeps no
+    // generation of its own.
+    let (first_routes, first_plans) = {
+        let first = latest.read(generations)
+        (arc.share(first.routes), arc.share(first.plans))
+    }
     let served = serve_http_planned(
         take front,
         clock,
         tasks,
         err,
         take http,
-        StateRoutes(arc.share(first.routes), http_generation_routes),
-        first.plans,
+        StateRoutes(take first_routes, http_generation_routes),
+        first_plans,
         reads,
         state_bytes,
         make,

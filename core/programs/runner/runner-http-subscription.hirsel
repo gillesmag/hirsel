@@ -831,8 +831,10 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
     ] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A], HttpConnectionRetirement[A]] {
         let mut state = make_state()
         let endpoint = match view state.generation {
-            Some(current) => http_read_labelled(reads, arc.share(current.labels)),
-            None => http_read_endpoint(reads),
+            Some(
+                HttpHold(generation: Some(current), ..),
+            ) => http_read_labelled(reads, arc.share(current.labels)),
+            _ => http_read_endpoint(reads),
         }
         http_enable_reads(mut state, take endpoint)
         http_connection_plan(take state, option.is_some(raw))

@@ -1,0 +1,91 @@
+// The serving task's deadline heap, one entry per armed seat.
+// Moving a deadline updates its existing position.
+type ServeDeadlines {
+    heap: List[(u64, u64)],
+    positions: Map[u64, u32]
+}
+
+fn serve_deadlines(capacity: u64) -> ServeDeadlines {
+    let mut positions: Map[u64, u32] = map.new()
+    map.reserve(mut positions, capacity)
+    ServeDeadlines(heap: list.with_capacity(capacity), positions: take positions)
+}
+
+fn deadline_first(due: ServeDeadlines) -> Option[(u64, u64)] noalloc {
+    if list.len(due.heap) == 0u64 {
+        None
+    } else {
+        Some(due.heap[0u64])
+    }
+}
+
+fn deadline_swap(mut due: ServeDeadlines, a: u64, b: u64) {
+    list.swap(mut due.heap, a, b)
+    map.insert(mut due.positions, due.heap[a].1, int.narrow(a))
+    map.insert(mut due.positions, due.heap[b].1, int.narrow(b))
+}
+
+fn deadline_restore(mut due: ServeDeadlines, index: u64) {
+    let mut i = index
+    let at = due.heap[i].0
+    while i != 0u64 {
+        let parent = (i - 1u64) / 2u64
+        if due.heap[parent].0 <= at {
+            break
+        }
+        deadline_swap(mut due, i, parent)
+        i = parent
+    }
+    loop {
+        let left = 2u64 * i + 1u64
+        let n = list.len(due.heap)
+        if left >= n {
+            break
+        }
+        let right = left + 1u64
+        let child = if right < n && due.heap[right].0 < due.heap[left].0 {
+            right
+        } else {
+            left
+        }
+        if due.heap[child].0 >= at {
+            break
+        }
+        deadline_swap(mut due, i, child)
+        i = child
+    }
+}
+
+fn deadline_set(mut due: ServeDeadlines, id: u64, at: u64) {
+    let found = option.copied(map.get(due.positions, id))
+    let i: u64 = match found {
+        Some(index_word) => {
+            let index: u64 = int.widen(index_word)
+            if due.heap[index].0 == at {
+                return
+            }
+            let _ = list.set(mut due.heap, index, (at, id))
+            index
+        },
+        None => {
+            let index = list.len(due.heap)
+            map.insert(mut due.positions, id, int.narrow(index))
+            list.push(mut due.heap, (at, id))
+            index
+        },
+    }
+    deadline_restore(mut due, i)
+}
+
+fn deadline_remove(mut due: ServeDeadlines, id: u64) {
+    let Some(index_word) = map.remove(mut due.positions, id) else {
+        return
+    }
+    let i: u64 = int.widen(index_word)
+    let (at, tail) = option.unwrap(list.pop(mut due.heap))
+    if i < list.len(due.heap) {
+        let _ = list.set(mut due.heap, i, (at, tail))
+        map.insert(mut due.positions, tail, index_word)
+        deadline_restore(mut due, i)
+    }
+}

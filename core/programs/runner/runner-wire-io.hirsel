@@ -519,6 +519,18 @@ fn regenerate_sessions[C: send](
     release_bindings(retired)
 }
 
+// The holder key the app HTTP front takes in the replaced generation's holders. Row ids
+// count up from zero, so none reaches it.
+const APP_HTTP_HOLDER: u64 = 18446744073709551615u64
+
+// Whether `row` still holds the replaced generation.
+fn renew_holds(renewing: Option[(u64, Map[u64, ()])], row: u64) -> bool {
+    match renewing {
+        Some((_, holding)) => map.contains(holding, row),
+        None => false,
+    }
+}
+
 // Forgets a row of the replaced generation, and releases that generation once no
 // row holds it.
 fn renew_settle(mut renewing: Option[(u64, Map[u64, ()])], row: Option[u64]) {

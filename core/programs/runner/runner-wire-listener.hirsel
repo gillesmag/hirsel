@@ -19,6 +19,8 @@ type ServeInput: send =
     | ServeWake
     | Regenerated(Sender[()])
     | RowRenewed(u64)
+    // A connection state of the app HTTP front ended after its generation was replaced.
+    | FrontReleased
     | ServeRetire
     | OpeningWorkers(Sender[u64])
     | CheckServeIdle
@@ -137,97 +139,6 @@ fn deliver_row_event[C: send, S: send](
     )
     if delivered == Some(true) {
         deque.push_back(mut ready, id)
-    }
-}
-
-// One entry per armed seat. Moving a deadline updates its existing position.
-type ServeDeadlines {
-    heap: List[(u64, u64)],
-    positions: Map[u64, u32]
-}
-
-fn serve_deadlines(capacity: u64) -> ServeDeadlines {
-    let mut positions: Map[u64, u32] = map.new()
-    map.reserve(mut positions, capacity)
-    ServeDeadlines(heap: list.with_capacity(capacity), positions: take positions)
-}
-
-fn deadline_first(due: ServeDeadlines) -> Option[(u64, u64)] noalloc {
-    if list.len(due.heap) == 0u64 {
-        None
-    } else {
-        Some(due.heap[0u64])
-    }
-}
-
-fn deadline_swap(mut due: ServeDeadlines, a: u64, b: u64) {
-    list.swap(mut due.heap, a, b)
-    map.insert(mut due.positions, due.heap[a].1, int.narrow(a))
-    map.insert(mut due.positions, due.heap[b].1, int.narrow(b))
-}
-
-fn deadline_restore(mut due: ServeDeadlines, index: u64) {
-    let mut i = index
-    let at = due.heap[i].0
-    while i != 0u64 {
-        let parent = (i - 1u64) / 2u64
-        if due.heap[parent].0 <= at {
-            break
-        }
-        deadline_swap(mut due, i, parent)
-        i = parent
-    }
-    loop {
-        let left = 2u64 * i + 1u64
-        let n = list.len(due.heap)
-        if left >= n {
-            break
-        }
-        let right = left + 1u64
-        let child = if right < n && due.heap[right].0 < due.heap[left].0 {
-            right
-        } else {
-            left
-        }
-        if due.heap[child].0 >= at {
-            break
-        }
-        deadline_swap(mut due, i, child)
-        i = child
-    }
-}
-
-fn deadline_set(mut due: ServeDeadlines, id: u64, at: u64) {
-    let found = option.copied(map.get(due.positions, id))
-    let i: u64 = match found {
-        Some(index_word) => {
-            let index: u64 = int.widen(index_word)
-            if due.heap[index].0 == at {
-                return
-            }
-            let _ = list.set(mut due.heap, index, (at, id))
-            index
-        },
-        None => {
-            let index = list.len(due.heap)
-            map.insert(mut due.positions, id, int.narrow(index))
-            list.push(mut due.heap, (at, id))
-            index
-        },
-    }
-    deadline_restore(mut due, i)
-}
-
-fn deadline_remove(mut due: ServeDeadlines, id: u64) {
-    let Some(index_word) = map.remove(mut due.positions, id) else {
-        return
-    }
-    let i: u64 = int.widen(index_word)
-    let (at, tail) = option.unwrap(list.pop(mut due.heap))
-    if i < list.len(due.heap) {
-        let _ = list.set(mut due.heap, i, (at, tail))
-        map.insert(mut due.positions, tail, index_word)
-        deadline_restore(mut due, i)
     }
 }
 
@@ -420,7 +331,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         measure_charge,
     ) = take seed
     let registered = take source
-    let app_tasks = match take app_http {
+    let mut app_tasks = match take app_http {
         Some(
             take routes,
         ) => Some(
@@ -430,6 +341,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
                 handle,
                 rooms.session_hooks,
                 head_to,
+                to,
                 pub_to,
                 clock,
                 tasks,
@@ -532,9 +444,16 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
     let site_lookup = registered.site_lookup
     // The app HTTP front moves to the activated generation in the same step as the
     // sessions, so no connection made after it binds the replaced one.
-    let regenerating: scoped[view] fn() = fn() {
-        if let Some(running_app) = app_tasks {
-            publish_place_http(running_app)
+    // With `cut`, it publishes the activated generation first. Answers whether a front
+    // connection state still holds the replaced one.
+    let front_holds: scoped fn(bool) -> bool = fn(cut: bool) -> bool {
+        match app_tasks {
+            Some(mut running_app) => if cut {
+                publish_place_http(mut running_app)
+            } else {
+                place_http_holds(mut running_app)
+            },
+            None => false,
         }
     }
     let served = serve_rows(
@@ -558,7 +477,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         site_lookup,
         wire_park_service,
         resume,
-        regenerating,
+        front_holds,
         false,
     )
     if let Some(take driver) = take limiter {
@@ -596,7 +515,9 @@ fn serve_sockets[C: send](
         None,
         fn(mut _row: WireRow[C]) -> () {},
         fn(mut _row: WireRow[C], take _stored: ()) {},
-        fn() {},
+        fn(_cut: bool) -> bool {
+            false
+        },
         false,
     )
 }
@@ -613,6 +534,7 @@ type ServeRowOp =
     | RemoveOwner(u64)
     | MeasureStatus
     | RegenerateRows
+    | FrontHolds
     | WakeSeated(WireNudge, bool)
     | SeatRow(u64, bool)
     | DeliverEvent(u64, Box[WireEvent])
@@ -1410,6 +1332,14 @@ fn serve_rows_loop(
                 }
             }
         }
+        // The app HTTP front holds the replaced generation until no connection state made
+        // from it is left. A state's end wakes this loop, and every pass checks.
+        if renew_holds(renewing, APP_HTTP_HOLDER)
+            && !serve_row_flag(
+                step_ops(front_fence, FrontHolds, mut due, mut wall_due, mut effects, mut ready)?,
+            ) {
+            renew_settle(mut renewing, Some(APP_HTTP_HOLDER))
+        }
         let message = match replace(mut deferred, None) {
             Some(take queued) => take queued,
             None => match deque.pop_front(mut effects) {
@@ -1472,6 +1402,8 @@ fn serve_rows_loop(
                 let _ = channel.try_send(applied, ())
             },
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),
+            // The check before the next input settles the front.
+            FrontReleased => (),
             CheckServeIdle => if let Some(control) = lifecycle {
                 if idle
                     && option.is_some(accepting)
@@ -1974,8 +1906,9 @@ fn serve_rows[C: send, S: send](
     site_lookup: Option[AssetLookup],
     park_service: scoped[view] fn(mut WireRow[C]) -> S,
     resume_service: scoped[view] fn(mut WireRow[C], take S),
-    // Runs when the sessions take an activated generation, before any row renews.
-    regenerating: scoped[view] fn(),
+    // With true, runs when the sessions take an activated generation, before any row
+    // renews. Answers whether the app HTTP front still holds the replaced generation.
+    front_holds: scoped fn(bool) -> bool,
     one_read: bool,
 ) -> Result[u64, std.wsock.Error] waits {
     let hooked = option.is_some(sessions)
@@ -2097,8 +2030,10 @@ fn serve_rows[C: send, S: send](
             RegenerateRows => if let Some(
                 (generation, retired, lookup),
             ) = shared_regenerate(mut shared, regenerated) {
-                regenerating()
                 let mut holding: Map[u64, ()] = map.new()
+                if front_holds(true) {
+                    map.insert(mut holding, APP_HTTP_HOLDER, ())
+                }
                 seat_walk(
                     owners,
                     scoped fn(id: u64, owner_task: SessionTask[C, S]) {
@@ -2112,6 +2047,7 @@ fn serve_rows[C: send, S: send](
             } else {
                 Ok(RowRegenerated(None))
             },
+            FrontHolds => Ok(RowFlag(front_holds(false))),
             WakeSeated(nudge, include_unseated) => {
                 seat_walk(
                     owners,

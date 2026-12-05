@@ -36,8 +36,9 @@ pub opaque type HttpConnection[G: send, H: shareable + inert + send, A: send]: s
     reads: Option[HttpReadAccess],
     retire: Latest[Option[Bytes]],
     sessions: Option[Box[HttpSessions]],
-    // The generation a Place front's connection bound when its state was made.
-    generation: Option[Arc[HttpGeneration[G, H, A]]],
+    // The generation a Place front's connection bound when its state was made, held until
+    // the state ends.
+    generation: Option[HttpHold[G, H, A]],
 }
 
 pub fn http_connection[G: send, H: shareable + inert + send, A: send](
