@@ -600,7 +600,14 @@ fn plan_quantum(
                 flight.generation,
                 basis.next_stamp,
             ))?
-            let banks = prepare_cut_banks(db, flight.delta, basis.staged.roots, flight.slots)?
+            // An empty Tiered stage leaves every head its live roots
+            // (`install_tiered_holders`), so each keeps the bank its commits
+            // patched. A bank of the pinned roots would miss their keys.
+            let banks = if pager.tiered_cut_stage_empty(basis.staged) {
+                prepare_cut_banks(db, flight.delta, list.new(), flight.slots)?
+            } else {
+                prepare_cut_banks(db, flight.delta, basis.staged.roots, flight.slots)?
+            }
             let tail_bases = prepare_sealed_tail_bases(db, flight.delta, basis.staged, basis.heads)?
             // The records name exactly the frames reachable from the
             // participants and the two list roots, so their running charge is
