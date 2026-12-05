@@ -297,11 +297,6 @@ ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"
 first_red = "585c2a94"
 
-[reds."gate:evaluator-probe"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "b5ea3bf8"
-
 [reds."gate:fmt-full-tree"]
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"

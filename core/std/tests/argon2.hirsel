@@ -21,7 +21,6 @@ fn phc_case(password: Bytes, m: u32, t: u32, p: u32, expected: String) -> bool {
     }
 }
 
-// test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 68157440
 // expect: run ar2_libargon2_1() = true
 fn ar2_libargon2_1() -> bool {
@@ -34,7 +33,6 @@ fn ar2_libargon2_1() -> bool {
     )
 }
 
-// test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 269484032
 // expect: run ar2_libargon2_2() = true
 fn ar2_libargon2_2() -> bool {
@@ -69,7 +67,6 @@ fn ar2_libargon2_4() -> bool {
     )
 }
 
-// test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 68157440
 // expect: run ar2_libargon2_5() = true
 fn ar2_libargon2_5() -> bool {
@@ -82,7 +79,6 @@ fn ar2_libargon2_5() -> bool {
     )
 }
 
-// test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 68157440
 // expect: run ar2_libargon2_6() = true
 fn ar2_libargon2_6() -> bool {
@@ -95,7 +91,6 @@ fn ar2_libargon2_6() -> bool {
     )
 }
 
-// test-native-only: budget: AR2 runs the larger libargon2 costs on native engines.
 // test-limit: 68157440
 // expect: run ar2_libargon2_7() = true
 fn ar2_libargon2_7() -> bool {
