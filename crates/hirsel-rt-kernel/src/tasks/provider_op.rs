@@ -273,6 +273,33 @@ impl Scheduler {
     }
 }
 
+/// Settle `task`'s issued served call before its stack or frame record goes
+/// (FAIL-17). The call's request lives there, and its server may read the
+/// request until the call is settled under the port lock: settling here waits
+/// out a read in progress, and a later read finds the call settled.
+/// # Safety
+/// The dispatcher has exited and still owns the task, whose stack is mapped.
+pub(super) unsafe fn settle_served_at_end(task: *mut Task) {
+    // SAFETY: a task parked in Provider pins its operation and request.
+    unsafe {
+        if (*task).state != State::Provider {
+            return;
+        }
+        let op = (*task).operation;
+        if !matches!((*op).state, OperationState::Issued { .. }) {
+            return;
+        }
+        let (request, token) = ((*op).request, (*op).token);
+        if let Some((cell, handle)) = (*op).provider.served_target(&*request) {
+            let _callback = CallbackTask::new(task);
+            let original = (*request).handle;
+            (*request).handle = handle;
+            (cell.abort)(cell.state, request, token, ABORT_CANCEL);
+            (*request).handle = original;
+        }
+    }
+}
+
 /// The end of operation `token`'s profile span.
 #[cfg(feature = "prof")]
 fn prof_io_end(token: u64, outcome: &crate::provider::Outcome) {
@@ -798,8 +825,10 @@ unsafe fn alone(
                 STEP_DONE => return Some(step.outcome),
                 STEP_PENDING => {
                     // A call on a served port waits on its server, and no
-                    // other task runs to serve it (FAIL-15).
+                    // other task runs to serve it (FAIL-15). The stop leaves
+                    // this stack, so the call is settled first (FAIL-17).
                     if p.is_served() {
+                        provider_callback!(token, Abort, p.abort(request, token, ABORT_CANCEL));
                         crate::run_stop::stop_static(b"Deadlock");
                     }
                     let deadline = (step.deadline_ns != 0).then_some(step.deadline_ns);

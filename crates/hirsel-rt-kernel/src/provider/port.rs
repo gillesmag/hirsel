@@ -45,6 +45,20 @@ impl ProviderPort {
         self.is_served() && self.0.state == cell.state
     }
 
+    /// The cell a served call on this provider is queued on, with the call's
+    /// handle there: the provider itself, or during capture the served source
+    /// it records.
+    pub(crate) fn served_target(&self, request: &Request) -> Option<(Provider, u64)> {
+        if self.is_served() {
+            return Some((self.0, request.handle));
+        }
+        #[cfg(feature = "record")]
+        if let Some(source) = self.cell_source(request.handle) {
+            return Some(source);
+        }
+        None
+    }
+
     /// During capture a taped clock still waits on its real cell. Replay
     /// obtains the wake from the stream and has no such source.
     #[cfg(feature = "record")]

@@ -223,3 +223,97 @@ fn a_call_issued_into_freed_storage_keeps_issue_order_and_identity() {
     }
     lock(port).calls = Calls::default();
 }
+
+#[path = "task_test_layout.rs"]
+mod task_test_layout;
+
+/// FAIL-17 on a served port: a run stop releases the stack of a caller
+/// parked in an issued call that its server has taken. The call's request
+/// lives on that stack, so teardown settles the call first, and a server
+/// that reads the call's payload afterwards finds it settled (no bytes),
+/// never the released request. Lane 9376: `field_bytes` read an unmapped
+/// Dir Request after a run stop. The root is the caller, since teardown
+/// treats the root's stack apart from its children's.
+#[test]
+fn a_run_stop_settles_the_served_calls_of_the_stacks_it_releases() {
+    use hirsel_rt_kernel::run_stop::{EndReason, Execution, ExecutionScope, Stop};
+    struct Fixture {
+        served: u64,
+        call: u64,
+    }
+    unsafe extern "C" fn server(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+        // SAFETY: the root pins the fixture through the run.
+        unsafe {
+            let fixture = &mut *input.cast::<*mut Fixture>().read();
+            let next = hirsel_core_port_next(context, fixture.served, 0);
+            assert_eq!((next.status, next.written), (0, 1), "the Open is queued");
+            fixture.call = next.value;
+        }
+        run_stop::record(Stop::from_static(b"Probe"));
+        0
+    }
+    unsafe extern "C" fn caller(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
+        // SAFETY: the test pins the fixture; the request lives on this stack.
+        unsafe {
+            let mut fixture = input.cast::<*mut Fixture>().read();
+            let port = hirsel_core_provide_dir(context, 4096, 0);
+            (*fixture).served = port.written;
+            let task = tasks::hirsel_core_spawn(
+                context,
+                0,
+                4096,
+                (&raw mut fixture).cast(),
+                server,
+                task_test_layout::layout::<*mut Fixture, ()>(0),
+                0,
+            )
+            .task;
+            assert!(!task.is_null());
+            let (provider, root) = files(context).registry.resolve(port.written);
+            let path = b"probe";
+            let mut request = Request {
+                path: path.as_ptr(),
+                path_len: path.len(),
+                ..empty_request(OPEN, root, 0)
+            };
+            hirsel_rt_host::host_file::hirsel_core_host_file_open(context, &provider, &mut request);
+        }
+        1
+    }
+    let execution = Execution::contained();
+    // SAFETY: the execution outlives the scope, which leaves on this thread.
+    let _scope = unsafe { ExecutionScope::enter(&execution) };
+    let mut context = hirsel_rt_kernel::context::new(1 << 20);
+    let mut files = host_file::Files::default();
+    context.host_files = files.handle().into();
+    causes::task_start(&mut context).unwrap();
+    let mut fixture = Fixture { served: 0, call: 0 };
+    let mut input = &raw mut fixture;
+    // SAFETY: the context and fixture outlive the run.
+    let ended = unsafe {
+        tasks::run_root_contained(
+            &mut context,
+            caller,
+            (&raw mut input).cast(),
+            ptr::null_mut(),
+            size_of::<*mut Fixture>(),
+            0,
+            Default::default(),
+        )
+    };
+    assert!(matches!(ended, Err(EndReason::RunStop(stop)) if stop.name() == "Probe"));
+    let mut out = [0u8; 8];
+    let mut buffer = Buffer {
+        data: out.as_mut_ptr(),
+        len: 0,
+        capacity: out.len(),
+    };
+    // SAFETY: the server's Call key stays live in the context's registry.
+    let read =
+        unsafe { payload::hirsel_core_call_payload(&mut context, fixture.call, 1, &mut buffer, 0) };
+    assert_eq!(
+        (read.status, read.written, buffer.len),
+        (0, 0, 0),
+        "the torn-down caller's call is settled before its request goes"
+    );
+}

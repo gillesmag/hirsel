@@ -200,6 +200,13 @@ pub(super) unsafe fn teardown_ended(run: &mut Scheduler, root: *mut Task) -> End
     }
     // SAFETY: exclusive ownership after dispatch_serial exited.
     unsafe {
+        // A served call's request is on its caller's stack: settle every one
+        // before any stack goes, the root's included (FAIL-17).
+        let mut calling = run.tasks.first_task();
+        while !calling.is_null() {
+            super::provider_op::settle_served_at_end(calling);
+            calling = Task::older_task(calling);
+        }
         let mut waiting = run.tasks.first_task();
         while !waiting.is_null() {
             if (*Task::continuation(waiting)).waiting_on.is_null() {
