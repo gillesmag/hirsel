@@ -1266,7 +1266,12 @@ fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
     match replace(mut db.tend.flight, None) {
         Some(take flight) => {
             let ran = work_stage(flight.work)
-            let _ = cut_quantum(mut db, take flight, seal_page_manifest_file, mut none, units)?
+            let asked = projector_pin_of(flight.delta)
+            if let Error(
+                take problem,
+            ) = cut_quantum(mut db, take flight, seal_page_manifest_file, mut none, units) {
+                return Error(refuse_requested_pin(mut db, take asked, take problem))
+            }
             Ok(ran)
         },
         None => {
@@ -1278,8 +1283,11 @@ fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
             if !pinning && !cut_due(db) {
                 return Ok(Pin)
             }
+            let asked = projector_pin_of(requested)
             if !is_disk(db) || object_writer_open(db) || db.accounting.tiered != 0 {
-                let _ = cut_install(mut db, take requested)?
+                if let Error(take problem) = cut_install(mut db, take requested) {
+                    return Error(refuse_requested_pin(mut db, take asked, take problem))
+                }
                 return Ok(Install)
             }
             let target = db_target(db)
@@ -1288,8 +1296,14 @@ fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
                 None => disk_state(db).options.pack_bytes,
             }
             let limit = cut_output_bytes(pack_bytes, db.limits)
-            let flight = pin_cut(mut db, take requested, target, pack_bytes, limit)?
-            db.tend.flight = Some(take flight)
+            match pin_cut(mut db, take requested, target, pack_bytes, limit) {
+                Ok(take flight) => {
+                    db.tend.flight = Some(take flight)
+                },
+                Error(
+                    take problem,
+                ) => return Error(refuse_requested_pin(mut db, take asked, take problem)),
+            }
             Ok(Pin)
         },
     }
@@ -1300,11 +1314,38 @@ fn pin_in_flight(db: Db, name: String) -> bool {
     let Some(flight) = db.tend.flight else {
         return false
     }
-    match flight.delta {
-        AddPin(added) => added.owner == ProjectorPin && pages.same_name(added.name, name),
-        ReplacePin(_, added) => added.owner == ProjectorPin && pages.same_name(added.name, name),
-        _ => false,
+    match projector_pin_of(flight.delta) {
+        Some(asked) => pages.same_name(asked, name),
+        None => false,
     }
+}
+
+// The projector pin a holder change installs.
+fn projector_pin_of(delta: HolderDelta) -> Option[String] {
+    match delta {
+        AddPin(added) if added.owner == ProjectorPin => Some(clone(added.name)),
+        ReplacePin(_, added) if added.owner == ProjectorPin => Some(clone(added.name)),
+        _ => None,
+    }
+}
+
+// A refused cut that carried a requested projector pin is that projector's
+// refusal too, so the pin is not requested again at once: a request makes a
+// cut due, and a refused cut is due again only after another
+// `checkpoint_bytes` (C-5, TEND-9).
+fn refuse_requested_pin(mut db: Db, take asked: Option[String], take problem: Error) -> Error {
+    if let Some(take name) = take asked {
+        match problem {
+            Full(_) => {
+                db.tend.pin_refusal = Some((take name, clone(problem)))
+            },
+            Limit(Ids) => {
+                db.tend.pin_refusal = Some((take name, clone(problem)))
+            },
+            _ => (),
+        }
+    }
+    take problem
 }
 
 // The holder change of a requested projector pin, or NoHolderChange. A pin
