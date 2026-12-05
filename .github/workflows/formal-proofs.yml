@@ -1,36 +1,162 @@
 name: Formal proofs
-# The full Store and Runner TLA+ runs: every baseline, known hole, mutant and reachability
-# witness. Linux CI's proofs job replays only their traces, when a model, spec or trace law changes.
+# proofs-tla: real TLC per Store, Runner and Fleet module, each with its mutants, known holes,
+# reachability witnesses and trace replays, plus the Store Python models, Fleet's Quint model and
+# its Veil proof. One matrix cell per module (proofs/cells.py). A surviving mutant, an unreached
+# witness or a cell that ran no check is red.
+# Tier M (linux-ci.yml) passes TESTED as `base` and runs the cells of each area the diff touches;
+# tier N (linux-full.yml) passes no base and runs every cell. A dispatch with no base runs every cell.
+# `gates` maps `tla-<cell>` to its outcome for ci/main and ci/nightly.
 on:
-  schedule:
-    - cron: '50 2 * * *'
   workflow_dispatch:
+    inputs:
+      base:
+        description: Run only the areas changed since this commit; empty runs every cell
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      base:
+        type: string
+        required: false
+        default: ''
+    outputs:
+      gates:
+        description: tla-<cell> to its outcome
+        value: ${{ jobs.verdict.outputs.gates }}
+
 permissions:
   contents: read
-concurrency:
-  group: formal-proofs
-  cancel-in-progress: false
+
 jobs:
-  tla:
-    name: ${{ matrix.model }} models
-    if: github.ref == 'refs/heads/main'
+  plan:
+    name: Plan the proof cells
     runs-on: ubuntu-latest
-    # Measured under TLC v1.8.0 on the shared dev host: store 2032 s, runner 324 s.
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      cells: ${{ steps.plan.outputs.cells }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan the cells of the touched areas
+        id: plan
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          cells=$(python3 proofs/cells.py plan --base "$BASE")
+          echo "cells=$cells" >> "$GITHUB_OUTPUT"
+          jq -r '"Planned \(length) cell(s): \(map(.cell) | join(", "))"' <<< "$cells" >> "$GITHUB_STEP_SUMMARY"
+
+  tla:
+    name: ${{ matrix.cell }}
+    needs: plan
+    if: ${{ needs.plan.outputs.cells != '[]' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        model: [store, runner]
+        include: ${{ fromJSON(needs.plan.outputs.cells) }}
     defaults:
       run:
         shell: bash
+    env:
+      FORMAL_TOOLS: ${{ github.workspace }}/.formal/tools
+      VEIL_DIR: ${{ github.workspace }}/.formal/veil
+      ELAN_VERSION: 4.2.4
+      ELAN_SHA256: 42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Cache the pinned TLC jars
+        if: ${{ matrix.tools != 'none' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.FORMAL_TOOLS }}/*.jar
+          key: formal-tools-v1-${{ hashFiles('proofs/formal_tools.py') }}
       - name: Fetch the pinned TLC and CommunityModules jars
-        run: python3 proofs/formal_tools.py --fetch
-      - name: Run every check of the ${{ matrix.model }} models
+        if: ${{ matrix.tools != 'none' }}
+        run: python3 proofs/formal_tools.py --fetch tlc
+      - name: Install the pinned Quint
+        if: ${{ matrix.tools == 'quint' }}
+        run: python3 proofs/formal_tools.py --fetch quint
+      - name: Cache the Lean toolchain and the Veil build
+        if: ${{ matrix.tools == 'veil' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.elan
+            ${{ env.VEIL_DIR }}
+          key: formal-veil-v1-elan-${{ env.ELAN_VERSION }}-${{ hashFiles('proofs/formal_tools.py') }}
+      - name: Install elan and clone the pinned Veil
+        if: ${{ matrix.tools == 'veil' }}
+        run: |
+          if [[ ! -x "$HOME/.elan/bin/elan" ]]; then
+            curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/elan.tar.gz" \
+              "https://github.com/leanprover/elan/releases/download/v$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+            echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum --check
+            tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+            "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          python3 proofs/formal_tools.py --fetch veil
+      - name: Run the ${{ matrix.cell }} checks
         env:
-          MODEL: ${{ matrix.model }}
-        run: python3 "proofs/$MODEL/check_proofs.py"
+          CELL: ${{ matrix.cell }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/report"
+          python3 proofs/cells.py run "$CELL" --report "$RUNNER_TEMP/report/$CELL.json"
+      - name: Keep the cell's report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: proofs-tla-${{ matrix.cell }}
+          path: ${{ runner.temp }}/report/${{ matrix.cell }}.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  verdict:
+    name: proofs-tla verdict
+    needs: [plan, tla]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      gates: ${{ steps.gates.outputs.gates }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch the cell reports
+        if: ${{ needs.plan.outputs.cells != '[]' && needs.plan.outputs.cells != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: proofs-tla-*
+          path: ${{ runner.temp }}/reports
+      - name: Record each cell's outcome
+        id: gates
+        env:
+          CELLS: ${{ needs.plan.outputs.cells }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+        run: |
+          if [[ "$PLAN_RESULT" != success ]]; then
+            echo 'gates={"tla-plan": "failure"}' >> "$GITHUB_OUTPUT"
+            echo "The proof plan failed; see the plan job." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/reports"
+          printf '%s' "$CELLS" > "$RUNNER_TEMP/plan.json"
+          python3 proofs/cells.py verdict "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/gates.json" >> "$GITHUB_STEP_SUMMARY"
+          echo "gates=$(jq -c . "$RUNNER_TEMP/gates.json")" >> "$GITHUB_OUTPUT"
+      - name: Fail on any red cell
+        env:
+          GATES: ${{ steps.gates.outputs.gates }}
+        run: jq -e 'all(.[]; . == "success")' <<< "$GATES" > /dev/null

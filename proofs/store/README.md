@@ -14,9 +14,11 @@ python3 proofs/store/check_proofs.py --trace-only   # retention and archive trac
 TLC is the TLA+ v1.8.0 `tla2tools.jar` plus `CommunityModules-deps.jar` under `~/.local/opt/fleet-formal`
 (or `$FORMAL_TOOLS`), as for `proofs/fleet`; nothing is vendored here. `proofs/formal_tools.py` pins
 both by sha256 and the runner refuses any other jar; `python3 proofs/formal_tools.py --fetch`
-downloads them from their releases. The nightly `store-proofs` board job and the `formal-proofs.yml`
-workflow run the default checks; Linux CI replays the traces (`--trace-only`) when a model, its spec
-or the trace law changes.
+downloads them from their releases. `--module M` runs one module's checks and `--list` names them
+all. Hosted CI runs each module as its own `proofs-tla` cell (`proofs/cells.py`,
+`.github/workflows/formal-proofs.yml`): Linux CI runs every Store cell when `proofs/store/**`,
+`core/programs/store/**` or the shared proof tooling changes since the tested base, and Linux full
+runs every cell nightly. A surviving mutant or an unreached witness is red. `--deep` runs by hand only.
 
 **Standing rule (STORE-SPEC §3.9).** A STORE-SPEC revision that touches retention (the probe,
 deadlists and Tiered-idle cuts, promotion, leases, export and catch-up, archive holds, retirement, the
@@ -116,7 +118,7 @@ Counts are from one run with 8 workers. `check_proofs.py` prints them and never 
 | Mutants | 56 of 56 caught (19 `StoreRetention`, 8 `StoreInPlace`, 5 each `StoreBucketFollower`, `StoreDirectPack` and `StorePreviewHold`, 4 each `StoreCatchUp` and `StoreFollowerCapture`, 2 each `StoreDirectReplay`, `StoreJanitor` and `StorePreviewPack`), each in under 5 s; `idle_predicts_drain` is review 3177 F1's broken reading (`traces/idle-predicts-drain-f1.txt`) |
 | Reachability witnesses | 42 of 42 reached with `Track = TRUE`, each in under 8 s: 11 on `retention_fork`, 3 on `retention_build` (a build cut's probe moves U, the graft leaves a pin frame out, a holder-free cut drops an orphan pin), 2 on `retention_tail` (an image-only pack retires under a live capture, and its file goes after expiry), and the replay, bucket, follower-capture, direct and foreign pack witnesses |
 | Python models (§3.9) | 7 of 7 pass; `model_v221_scope.py` takes about 28 s |
-| Whole default run | 2,020 s on 2026-11-30 (shared host; the two retention baselines are most of it). The nightly `store-proofs` board job reruns it |
+| Whole default run | 2,020 s on 2026-11-30 (shared host; the two retention baselines are most of it). Hosted CI splits it into one cell per module |
 
 **The Tiered-idle hole (v2157).** A plain cut writes pack P1 with two frames. Overwrite the second row, then capture Snapshot S.
 A Tiered → Memory cut hands the head's Cold root to the queue. A cut pins S (promotion copies S's

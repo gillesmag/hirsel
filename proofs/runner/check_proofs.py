@@ -37,7 +37,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from formal_tools import tlc_classpath  # noqa: E402
+from formal_tools import Checks, tlc_classpath  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 WORKERS = str(min(8, os.cpu_count() or 1))
@@ -229,13 +229,17 @@ def check_traces(green, tmp, failures):
     for gap in gaps:
         failures.append("trace/green-shape")
         print(f"        vacuous trace: {gap}", flush=True)
-    for mutant, path in head_mutants():
+    heads = head_mutants()
+    refused = 0
+    for mutant, path in heads:
         ok, stuck, rows, stats = trace_tlc(path, tmp)
+        refused += not ok
         print(f"  {'REFUSED' if not ok else 'ADMITTED'}  head mutant {mutant} ({path.name}): {stats}", flush=True)
         if stuck:
             print(f"        no RunnerGate action admits {row_name(rows, stuck)}", flush=True)
         if ok:
             failures.append(f"trace/{mutant}")
+    print(f"  {refused}/{len(heads)} head mutants refused", flush=True)
 
 
 def main():
@@ -244,18 +248,23 @@ def main():
     ap.add_argument("--trace-from-tests", metavar="JSON",
                     help=f"take the trace from a `hirsel test --json` report of {TRACE_TEST}")
     ap.add_argument("--trace-only", action="store_true", help="run only the gate trace checks")
+    checks = Checks.from_args(ap)
     args = ap.parse_args()
+    checks.configure(args)
     failures = []
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="tlc-runner-") as tmp:
-        check_traces(trace_from_tests(args.trace_from_tests, tmp) if args.trace_from_tests else args.trace,
-                     tmp, failures)
+        if args.trace_only or checks.want("RunnerGate", "traces"):
+            check_traces(trace_from_tests(args.trace_from_tests, tmp) if args.trace_from_tests else args.trace,
+                         tmp, failures)
         if args.trace_only:
             print(f"== {'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'} "
                   f"({time.monotonic() - started:.0f}s)", flush=True)
             return 1 if failures else 0
         print("== baselines (every invariant holds)", flush=True)
         for name, module, bounds, props in BASELINES:
+            if not checks.want(module, f"baseline/{name}"):
+                continue
             ok, _, stats, out = tlc(module, "none", bounds, INVARIANTS[module] + props, tmp)
             print(f"  {'PASS' if ok else 'FAIL'}  {name}: {stats}", flush=True)
             if not ok:
@@ -268,6 +277,8 @@ def main():
             if not raw.strip() or raw.startswith("#") or raw.split()[0] == "TraceRunnerGate":
                 continue
             module, mutant, bounds, inv = raw.split()[:4]
+            if not checks.want(module, f"mutant/{mutant}"):
+                continue
             seeded += 1
             _, violated, stats, _ = tlc(module, mutant, bounds, [inv], tmp)
             hit = inv in violated
@@ -279,15 +290,15 @@ def main():
 
         print("== reachability witnesses", flush=True)
         for inv, module, bounds in COVERS:
+            if not checks.want(module, f"cover/{inv}"):
+                continue
             _, violated, stats, _ = tlc(module, "none", bounds, [inv], tmp)
             hit = inv in violated
             print(f"  {'REACHED' if hit else 'UNREACHED'}  {inv}; {stats}", flush=True)
             if not hit:
                 failures.append(f"cover/{inv}")
 
-    print(f"== {'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'} "
-          f"({time.monotonic() - started:.0f}s)", flush=True)
-    return 1 if failures else 0
+    return checks.finish(failures, started)
 
 
 if __name__ == "__main__":

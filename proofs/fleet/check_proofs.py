@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standalone runner for Fleet T1/T2 formal specs and proofs (opt-in, not pre-push).
 
-Checks:
+Checks, by module (--module, a proofs/cells.py cell; --list prints them):
   1. TLC bounded model checks with a witness and a negative control each: FleetMove
      (competing-permit witness, stale-ORIGIN control) and FleetControl (Adopt witness,
      pair-only claim control).
@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import formal_tools  # noqa: E402
@@ -37,19 +38,23 @@ def run(cmd, cwd):
         raise SystemExit(res.returncode)
 
 
-def check_tlc():
+# module: (witness the bounded run must reach, the only invariant its negative control violates)
+TLC_MODULES = {
+    "FleetMove": ("NoCompetingPermitWinner", "OriginEpochMatchesHead"),
+    "FleetControl": ("NoAdoptApplied", "AdoptReplacesWatchedHead"),
+}
+
+
+def check_tlc(module):
+    witness, negative = TLC_MODULES[module]
     with tempfile.TemporaryDirectory(prefix="tlc-fleet-") as meta:
         command = ["java", "-Xmx1g", "-XX:+UseParallelGC", "-cp", formal_tools.tlc_classpath(),
                    "tlc2.TLC", "-noGenerateSpecTE", "-deadlock"]
-        for module, witness, negative in (
-            ("FleetMove", "NoCompetingPermitWinner", "OriginEpochMatchesHead"),
-            ("FleetControl", "NoAdoptApplied", "AdoptReplacesWatchedHead"),
-        ):
-            run([*command, "-workers", "4", "-metadir", f"{meta}/{module}",
-                 "-config", f"{module}.cfg", f"{module}.tla"], cwd=HERE)
-            print(f"PASS {module} bounded exploration", flush=True)
-            expect_invariant(command, meta, module, "Witness", witness)
-            expect_invariant(command, meta, module, "Negative", negative, exhaustive=True)
+        run([*command, "-workers", "4", "-metadir", f"{meta}/{module}",
+             "-config", f"{module}.cfg", f"{module}.tla"], cwd=HERE)
+        print(f"PASS {module} bounded exploration", flush=True)
+        expect_invariant(command, meta, module, "Witness", witness)
+        expect_invariant(command, meta, module, "Negative", negative, exhaustive=True)
 
 
 def expect_invariant(command, meta, module, config, invariant, exhaustive=False):
@@ -199,25 +204,30 @@ def check_veil():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("tlc", "trace", "quint", "veil", "all"), default="all")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     trace = parser.add_mutually_exclusive_group()
     trace.add_argument("--trace", type=Path, help="NDJSON trace for TraceFleetMove")
     trace.add_argument("--trace-from-tests", type=Path, help="JSON report of a fresh three-host SM1 law run")
+    parser.add_argument("--trace-only", action="store_true", help="run only the SM1 trace replay")
+    checks = formal_tools.Checks.from_args(parser)
     args = parser.parse_args()
-    if (args.trace or args.trace_from_tests) and args.only not in ("trace", "all"):
-        parser.error("trace inputs require --only trace or --only all")
-    if args.only in ("tlc", "all"):
-        check_tlc()
-    if args.only in ("trace", "all"):
+    checks.configure(args)
+    started = time.monotonic()
+    if args.trace_only:
         check_trace(args.trace or HERE / "sample_trace.ndjson", args.trace_from_tests)
-    if args.only in ("quint", "all"):
+        return 0
+    for module in TLC_MODULES:
+        if checks.want(module, f"tlc/{module}"):
+            check_tlc(module)
+    if checks.want("FleetMove", "trace"):
+        check_trace(args.trace or HERE / "sample_trace.ndjson", args.trace_from_tests)
+    if checks.want("Quint", "quint/fleet_move.qnt"):
         check_quint()
-    if args.only in ("veil", "all"):
+    if checks.want("Veil", "veil/FleetMoveVeil.lean"):
         check_veil()
-    if args.only == "all":
-        print("ALL FLEET PROOFS PASSED", flush=True)
+    # Each check exits on its first red, so reaching here means every selected check passed.
+    return checks.finish([], started)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

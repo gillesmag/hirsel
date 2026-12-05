@@ -4,7 +4,9 @@ The tools live outside the repository, under FORMAL_TOOLS (default
 ~/.local/opt/fleet-formal) and VEIL_DIR (default /tmp/ref-veil). A runner
 refuses a tool whose bytes or revision differ from its pin here.
 
-    python3 proofs/formal_tools.py --fetch   download the pinned TLC jars into FORMAL_TOOLS
+    python3 proofs/formal_tools.py --fetch [tlc] [quint] [veil]
+        install each named tool (default tlc): the TLC and CommunityModules jars from their
+        release URLs into FORMAL_TOOLS, Quint from npm into FORMAL_TOOLS, Veil cloned into VEIL_DIR
 """
 
 import functools
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import urllib.request
 
 TOOLS = Path(os.environ.get("FORMAL_TOOLS", Path.home() / ".local" / "opt" / "fleet-formal"))
@@ -29,6 +32,43 @@ SOURCES = {
 }
 QUINT = ("0.34.0", "sha512-+lErYsupIixqctj52iu1ddw+0zQ5P9JUff66XjgNvxCVGht+SXT9OFuHVRbW5Wv25jYSe/A+w/lEar+Tu3SJbg==")
 VEIL = "b1128cc5e0df337443b268e3c78dd2aaabf2706e"
+VEIL_REPO = "https://github.com/verse-lab/veil"
+
+
+class Checks:
+    """Which of a runner's checks run: every one, one module's (--module, a cell of proofs/cells.py), or
+    none while --list prints each as `check<TAB>module<TAB>name`. A selection that runs nothing fails."""
+
+    def __init__(self):
+        self.module, self.listing, self.ran = None, False, 0
+
+    @classmethod
+    def from_args(cls, parser):
+        parser.add_argument("--module", help="run only this module's checks (a proofs/cells.py cell)")
+        parser.add_argument("--list", action="store_true", help="print every check and its module; run none")
+        return cls()
+
+    def configure(self, args):
+        self.module, self.listing = args.module, args.list
+
+    def want(self, module, name):
+        if self.listing:
+            print(f"check\t{module}\t{name}", flush=True)
+            return False
+        if self.module is not None and module != self.module:
+            return False
+        self.ran += 1
+        return True
+
+    def finish(self, failures, started):
+        """Print the summary line and return the exit status."""
+        if self.listing:
+            return 0
+        if not self.ran:
+            failures.append(f"no check selected (--module {self.module})")
+        print(f"== {'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'} "
+              f"({time.monotonic() - started:.0f}s)", flush=True)
+        return 1 if failures else 0
 
 
 def pinned_file(name, sha256):
@@ -41,7 +81,7 @@ def pinned_file(name, sha256):
     return path
 
 
-def fetch():
+def fetch_tlc():
     """Download each pinned jar FORMAL_TOOLS lacks from its release and check its bytes."""
     TOOLS.mkdir(parents=True, exist_ok=True)
     for (name, sha256), url in SOURCES.items():
@@ -87,7 +127,26 @@ def veil():
     return VEIL_DIR
 
 
+def fetch_quint():
+    """Install the pinned Quint under FORMAL_TOOLS; quint() then checks its version and npm integrity."""
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["npm", "install", "--prefix", str(TOOLS), "--no-audit", "--no-fund", "--save-exact",
+                    f"@informalsystems/quint@{QUINT[0]}"], check=True)
+    print(quint())
+
+
+def fetch_veil():
+    """Clone Veil at its pinned commit into VEIL_DIR; veil() then checks the revision."""
+    if not VEIL_DIR.is_dir():
+        subprocess.run(["git", "clone", "--filter=blob:none", "--no-checkout", VEIL_REPO, str(VEIL_DIR)], check=True)
+        subprocess.run(["git", "checkout", "--detach", VEIL], cwd=VEIL_DIR, check=True)
+    print(veil())
+
+
+FETCH = {"tlc": fetch_tlc, "quint": fetch_quint, "veil": fetch_veil}
+
 if __name__ == "__main__":
-    if sys.argv[1:] != ["--fetch"]:
-        raise SystemExit("usage: formal_tools.py --fetch")
-    fetch()
+    if sys.argv[1:2] != ["--fetch"] or not set(sys.argv[2:]) <= set(FETCH):
+        raise SystemExit(f"usage: formal_tools.py --fetch [{'] ['.join(FETCH)}]")
+    for tool in sys.argv[2:] or ["tlc"]:
+        FETCH[tool]()

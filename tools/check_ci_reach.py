@@ -18,7 +18,7 @@ This reads the `full-tests` universe with one `buck2 uquery` and the workflow te
 - a selector that filters on a Buck `labels` value (an attrfilter over labels) or an `except` clause of the
   universe query is not declared, or a declaration no longer matches anything;
 - a `tools/ci/known-reds.toml` entry names a target outside the universe, a gate or job no workflow
-  has, a law label not of the law board's form (`law:<package>@<major>/<path>`,
+  has (a gate is a step id, or `tla-<cell>` of a proofs/cells.py cell), a law label not of the law board's form (`law:<package>@<major>/<path>`,
   `law:<package>@<major>:infra`, `law:board:infra`), or a ticket that is not a ticket tree reference
   (`<path>.md` or `<path>.md#<heading slug>`). Which laws a package
   has needs the compiler, so a law entry is checked for its form only;
@@ -657,6 +657,14 @@ def briefs_root(root):
     return configured.stdout.strip()
 
 
+def proof_gates(root):
+    """The gates formal-proofs.yml reports: `tla-<cell>` for each proofs/cells.py cell, and `tla-plan`."""
+    listed = subprocess.run([sys.executable, str(root / 'proofs/cells.py'), 'plan'], capture_output=True, text=True)
+    if listed.returncode:
+        return {'tla-plan'}
+    return {'tla-plan'} | {f"tla-{cell['cell']}" for cell in json.loads(listed.stdout)}
+
+
 def load_workflows(root):
     return {path.name: parse_yaml(path.read_text()) for path in sorted((root / WORKFLOWS).glob('*.y*ml'))}
 
@@ -683,6 +691,7 @@ def check(root=ROOT):
                 briefs = None
             else:
                 briefs = Path(briefs)
+        gates |= proof_gates(root)
         problems += known_red_problems(tomllib.loads(reds.read_text()), universe, gates, jobs, briefs)
     for problem in problems:
         print(f'check_ci_reach: {problem}', file=sys.stderr, flush=True)

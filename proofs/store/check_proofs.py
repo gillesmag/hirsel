@@ -47,7 +47,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from formal_tools import tlc_classpath  # noqa: E402
+from formal_tools import Checks, tlc_classpath  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 WORKERS = str(min(8, os.cpu_count() or 1))
@@ -525,7 +525,9 @@ def main():
     ap.add_argument("--trace-from-tests", metavar="JSON",
                     help=f"take the trace from a `hirsel test --json` report of {TRACE_TEST}")
     ap.add_argument("--trace-only", action="store_true", help="run only the retention trace checks")
+    checks = Checks.from_args(ap)
     args = ap.parse_args()
+    checks.configure(args)
     failures = []
     started = time.monotonic()
 
@@ -537,12 +539,16 @@ def main():
         return 1 if failures else 0
 
     with tempfile.TemporaryDirectory(prefix="tlc-store-") as tmp:
-        check_traces(green_trace(args, tmp), tmp, failures, from_test=bool(args.trace_from_tests))
+        if checks.want("StoreRetention", "traces"):
+            check_traces(green_trace(args, tmp), tmp, failures, from_test=bool(args.trace_from_tests))
 
         print("== baselines (every invariant holds)", flush=True)
         for name, module, rules, bounds, deep in BASELINES:
             if deep and not args.deep:
-                print(f"  skip  {name} (--deep)", flush=True)
+                if not checks.listing:
+                    print(f"  skip  {name} (--deep)", flush=True)
+                continue
+            if not checks.want(module, f"baseline/{name}"):
                 continue
             invariants = ARCHIVE_INVARIANTS if bounds == "archive" else INVARIANTS[module]
             ok, violated, stats, out = tlc(module, rules, "none", bounds, invariants, tmp,
@@ -554,6 +560,8 @@ def main():
 
         print("== known holes (v2.157 as written must fail)", flush=True)
         for name, module, rules, bounds, inv in HOLES:
+            if not checks.want(module, f"hole/{name}"):
+                continue
             ok, violated, stats, out = tlc(module, rules, "none", bounds, [inv], tmp)
             hit = inv in violated
             print(f"  {'PASS' if hit else 'FAIL'}  {name}: {inv} {'violated' if hit else 'NOT violated'}; {stats}", flush=True)
@@ -570,6 +578,8 @@ def main():
                 continue
             module, rules, mutant, bounds, inv = raw.split()[:5]
             rules = None if rules == "-" else rules
+            if not checks.want(module, f"mutant/{mutant}"):
+                continue
             seeded += 1
             ok, violated, stats, out = tlc(module, rules, mutant, bounds, [inv], tmp)
             hit = inv in violated
@@ -581,19 +591,24 @@ def main():
 
         print("== reachability witnesses (retention, replay and Preview pack reads)", flush=True)
         for inv, bounds in COVERS:
-            ok, violated, stats, out = tlc(COVER_MODULE.get(bounds, "StoreRetention"),
-                                           None if bounds in UNRULED else "tend" if bounds == "tend" else "v2164", "none",
-                                           bounds, [inv], tmp, track=True)
+            module = COVER_MODULE.get(bounds, "StoreRetention")
+            if not checks.want(module, f"cover/{inv}"):
+                continue
+            ok, violated, stats, out = tlc(module, None if bounds in UNRULED else "tend" if bounds == "tend" else "v2164",
+                                           "none", bounds, [inv], tmp, track=True)
             hit = inv in violated
             print(f"  {'REACHED' if hit else 'UNREACHED'}  {inv}; {stats}", flush=True)
             if not hit:
                 failures.append(f"cover/{inv}")
 
-        check_preview(tmp, failures)
+        if checks.want("StorePreviewHold", "preview"):
+            check_preview(tmp, failures)
 
     if not args.skip_python:
         print("== STORE-SPEC §3.9 Python models", flush=True)
         for f in PYTHON_MODELS:
+            if not checks.want("python", f"python/{f}"):
+                continue
             t0 = time.monotonic()
             res = subprocess.run([sys.executable, "-I", f], cwd=HERE / "python", capture_output=True, text=True)
             secs = time.monotonic() - t0
@@ -603,9 +618,7 @@ def main():
                 failures.append(f)
                 print(res.stdout[-4000:] + res.stderr[-4000:], file=sys.stderr)
 
-    print(f"== {'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'} "
-          f"({time.monotonic() - started:.0f}s)", flush=True)
-    return 1 if failures else 0
+    return checks.finish(failures, started)
 
 
 if __name__ == "__main__":

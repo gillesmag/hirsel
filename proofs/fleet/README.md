@@ -40,14 +40,18 @@ permit set and checks fencing without relying on that cap.
 
 External tools live outside the repository (`~/.local/opt/fleet-formal` for TLC/CommunityModules/Quint
 and `/tmp/ref-veil` or `$VEIL_DIR` for Veil). `proofs/formal_tools.py` pins each: the TLC and
-CommunityModules jars by sha256, Quint by version and npm integrity, Veil by commit. The nightly
-`fleet-proofs` board job runs `--only all`:
+CommunityModules jars by sha256, Quint by version and npm integrity, Veil by commit, and
+`--fetch tlc quint veil` installs them. Hosted CI runs each module as its own `proofs-tla` cell
+(`proofs/cells.py`, `.github/workflows/formal-proofs.yml`): Linux CI when `proofs/fleet/**`,
+`core/programs/fleet/**`, `docs/spec/fleet.md` or the shared proof tooling changes since the
+tested base, and Linux full nightly.
 
 ```sh
-python3 proofs/fleet/check_proofs.py --only all
-python3 proofs/fleet/check_proofs.py --only tlc
-python3 proofs/fleet/check_proofs.py --only trace
-python3 proofs/fleet/check_proofs.py --only trace --trace-from-tests tests.json
-python3 proofs/fleet/check_proofs.py --only quint
-python3 proofs/fleet/check_proofs.py --only veil
+python3 proofs/fleet/check_proofs.py                      # every check
+python3 proofs/fleet/check_proofs.py --list               # each check and its module
+python3 proofs/fleet/check_proofs.py --module FleetMove   # TLC FleetMove, its witness and control, the SM1 trace
+python3 proofs/fleet/check_proofs.py --module FleetControl
+python3 proofs/fleet/check_proofs.py --module Quint
+python3 proofs/fleet/check_proofs.py --module Veil
+python3 proofs/fleet/check_proofs.py --trace-only --trace-from-tests tests.json
 ```
