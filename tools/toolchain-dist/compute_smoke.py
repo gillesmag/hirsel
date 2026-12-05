@@ -279,8 +279,8 @@ def check_dx(compiler, scratch, node, tsc):
     package_json = json.loads((scratch / 'map-free/package.json').read_text())
     assert package_json['name'] == 'my-pkg' and package_json['type'] == 'module'
     decl = (scratch / 'sdk/index.d.ts').read_text()
-    assert re.search(r'\(shard: Arg\d+_0, debit: Arg\d+_1, credit: Arg\d+_2, '
-                     r'\$limits: Arg\d+_3, \$class: Arg\d+_4, limits: Limits\)', decl), decl
+    assert re.search(r'\[shard: Arg\d+_0, debit: Arg\d+_1, credit: Arg\d+_2, '
+                     r'\$limits: Arg\d+_3, \$class: Arg\d+_4, limits: Limits\]', decl), decl
     subprocess.run([node, tsc, '--strict', '--noEmit', '--target', 'es2022', scratch / 'sdk/index.d.ts'], check=True)
     labels.write_text(source.replace('shard', 'lane_'))
     manifest(selected[::-1])

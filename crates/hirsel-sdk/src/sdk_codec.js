@@ -264,7 +264,7 @@ function readParts(parts, r) {
   for (const part of parts) values.push(part(r));
   return values;
 }
-function compileReader(root, definitions, key, bounded = false) {
+function compileReader(root, definitions, key, bounded = false, borrow = false) {
   const readers = [];
 
   function definition(index) {
@@ -321,7 +321,7 @@ function compileReader(root, definitions, key, bounded = false) {
       case 12: return readF64;
       case 13: return r => decodeString(readBytes(r, key, true));
       case 14: {
-        if (t[1][0] === 3) return r => readBytes(r, key);
+        if (t[1][0] === 3) return r => readBytes(r, key, borrow);
         const item = compile(t[1]);
         return r => {
           const n = r.count(), out = [];
@@ -467,8 +467,9 @@ export function makeCodec(root, definitions = [], key = false) {
     decode(bytes) { const r = new Reader(bytes); const value = read(r); r.done(); return value; }
   });
 }
-export function boundedDecoder({root, definitions}, {maxNodes, maxDepth}) {
-  const read = compileReader(root, definitions, false, true);
+// A borrowing decoder returns byte fields as views into its input.
+export function boundedDecoder({root, definitions}, {maxNodes, maxDepth}, borrow = false) {
+  const read = compileReader(root, definitions, false, true, borrow);
   return bytes => {
     const r = new Reader(bytes);
     Object.assign(r, {remaining:maxNodes, depth:0, maxDepth});

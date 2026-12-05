@@ -50,7 +50,15 @@ function ownedLength(bytes, message) {
 // Built once per instance and reused, so an encoded call allocates nothing.
 function instance(made, descriptor) {
   const guest = made.exports;
-  const buffer = guest.memory.buffer;
+  let buffer, dv, memory, outAt, outN, outView;
+  // `grow(0)` detaches the buffer, so every view made into it so far reads as empty.
+  function revoke() {
+    guest.memory.grow(0);
+    buffer = guest.memory.buffer;
+    dv = new DataView(buffer);
+    self.memory = memory = new Uint8Array(buffer);
+    outAt = undefined;
+  }
   const e = none();
   for (const name of names) {
     const f = guest[name];
@@ -60,8 +68,8 @@ function instance(made, descriptor) {
       catch (error) { throw fault(name + ' trapped', error); }
     };
   }
-  const dv = new DataView(buffer);
-  const memory = new Uint8Array(buffer);
+  const self = {revoke};
+  revoke();
   const base = e.hc_control() >>> 0;
   abi(base > 0 && base + 40 <= buffer.byteLength, 'invalid control address');
   const words = new Uint32Array(10);
@@ -90,7 +98,6 @@ function instance(made, descriptor) {
     return new Uint8Array(buffer, at, n);
   }
   // Rebuilt only when the result span moves, so a steady encoded call allocates nothing.
-  let outAt, outN, outView;
   const out = (at, n) => at === outAt && n === outN ? outView : (outAt = at, outN = n, outView = new Uint8Array(buffer, at, n));
   abi(rest() === 0, 'invalid idle control');
   function details(status) {
@@ -131,7 +138,7 @@ function instance(made, descriptor) {
     }
     throw fault('unterminated detail sequence');
   }
-  return {e, memory, control, checkSpan, span, out, rest, held, details};
+  return Object.assign(self, {e, control, checkSpan, span, out, rest, held, details});
 }
 
 export async function load(source, {crypto = globalThis.crypto} = {}) {
@@ -183,12 +190,21 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
     retire(seat);
     return {tag:'Stopped',reason:'HostMemory'};
   }
+  // A scoped call hands the outcome to `use` before the release, and revokes its views after it.
+  function give(seat, use, outcome) {
+    if (!use) return outcome;
+    seat.lent = 1;
+    const value = use(outcome);
+    if (typeof value?.then === 'function') seat.lent = 2;
+    return value;
+  }
   // `args` is null for an encoded call, which writes into `dest` and returns the length.
-  function execute(seat, entry, limits, frame, args, dest, result) {
+  function execute(seat, entry, limits, frame, args, dest, result, use) {
     if (seat.busy) throw new Error('reentrant compute call');
     if (seat.machine && !seat.live) throw new Error('compute machine is not held');
     seat.busy = true;
-    let staged = false, returned = false;
+    seat.lent = 0;
+    let staged = false, returned = false, live;
     try {
       const bytes = counter(limits?.bytes), steps = counter(limits?.steps);
       let plan, size;
@@ -200,8 +216,8 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
         plan = planArguments(entry.parameters, args, wire);
         size = plan.size;
       }
-      seat.live ??= now(seat);
-      const {e, memory, control, checkSpan, span, details} = seat.live;
+      live = seat.live ??= now(seat);
+      const {e, memory, control, checkSpan, span, details} = live;
       let keyLo = 0n, keyHi = 0n;
       // A machine keeps the key it opened with.
       if (descriptor.mapKey && !seat.machine) {
@@ -210,11 +226,11 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
         keyHi = keyWords.getBigUint64(8,true);
       }
       let status = e.hc_begin(entry.id,size,bytes,steps,keyLo,keyHi);
-      if (status === 3) return stop(seat);
+      if (status === 3) return give(seat, use, stop(seat));
       if (status === 4 && seat.machine) {
-        const required = seat.live.held();
+        const required = live.held();
         abi(required > bytes, 'invalid begin status');
-        return {tag:'Refused',error:{kind:'Held',required}};
+        return give(seat, use, {tag:'Refused',error:{kind:'Held',required}});
       }
       abi(status === 0, 'invalid begin status');
       staged = true;
@@ -225,20 +241,21 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
       if (plan) plan.writeInto(span(inputAt, size));
       else memory.set(frame, inputAt);
       status = e.hc_run();
-      if (status === 3) { staged = false; return stop(seat); }
-      if (status === 1 || status === 2 || status === 5) return details(status);
+      if (status === 3) { staged = false; return give(seat, use, stop(seat)); }
+      if (status === 1 || status === 2 || status === 5) return give(seat, use, details(status));
       abi(status === 0, 'invalid run status');
       returned = true;
       const row = control(2);
       const at = row[4], n = row[5];
       abi(row[2] === 0 && row[3] === 0 && n <= descriptor.wireBytes && row[6] === 0 && row[7] === 0, 'invalid result header');
       checkSpan(at, n);
-      if (plan) return {tag:'Returned',value:result(span(at, n))};
+      if (plan) return give(seat, use, {tag:'Returned',value:result(span(at, n))});
       if (n > typedLength.call(dest)) return {tag:'Refused',error:{kind:'Destination',required:n}};
-      dest.set(seat.live.out(at, n));
+      dest.set(live.out(at, n));
       return n;
     } catch (error) {
-      if (error instanceof EngineFault) {
+      // A fault thrown by `use` belongs to another instance.
+      if (error instanceof EngineFault && !seat.lent) {
         staged = false;
         retire(seat);
         throw fault('compute instance retired',error);
@@ -256,7 +273,11 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
       } catch (error) {
         retire(seat);
         throw fault('compute release failed',error);
-      } finally { seat.busy = false; }
+      } finally {
+        if (seat.lent) live.revoke();
+        seat.busy = false;
+      }
+      if (seat.lent === 2) throw new TypeError('a scoped compute call cannot lend its views to a promise');
     }
   }
   const bind = (tree, path, f) => {
@@ -268,8 +289,15 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
   function members(seat, role, typed, raw) {
     for (const entry of descriptor.entries) {
       if (entry.role !== role) continue;
-      const result = decoders[entry.id];
-      bind(typed, entry.path, (...args) => execute(seat, entry, args.pop(), null, args, null, result));
+      const result = decoders[entry.id], lent = boundedDecoder(entry.result,descriptor,true);
+      const f = (...args) => execute(seat, entry, args.pop(), null, args, null, result);
+      // `<entry>.scoped(...arguments, limits, use)`: byte fields are views valid only during `use`.
+      f.scoped = (...args) => {
+        const use = args.pop();
+        if (typeof use !== 'function') throw new TypeError('expected a use callback');
+        return execute(seat, entry, args.pop(), null, args, null, lent, use);
+      };
+      bind(typed, entry.path, f);
       bind(raw, entry.path, (dest, frame, limits) => execute(seat, entry, limits, frame, null, dest, null));
     }
   }

@@ -1374,8 +1374,11 @@ bytes it returns on an idle instance.
   value answers status 4. A call entry on an idle instance reads its own seed
   words, and on a held machine it uses the state's. The key is engine state
   and affects neither a result nor byte or step accounting.
-- **No borrowed views.** Every result is copied out of the instance. No span
-  the ABI publishes outlives its release, and none points into the state.
+- **Borrowed views are scoped.** A result is copied out of the instance,
+  except in a [scoped call](#scoped-calls), which lends its byte fields as
+  views into linear memory for the length of one synchronous callback and
+  revokes them before the call returns. No span the ABI publishes outlives its
+  release, and none points into the state.
 - **Fragmentation.** The heap of a long-lived machine can fragment until an
   allocation the byte budget admits finds no block, which is the HostMemory
   run stop and retires the machine. Opening a fresh instance from a snapshot
@@ -1488,6 +1491,34 @@ refused.
 Run [`hirsel compute parity`](cli.md#checking-compute-parity) to compare
 these encoded calls on the host native target and Wasm32.
 
+### Scoped calls
+
+Each typed call, step and view also has a scoped form,
+`<entry>.scoped(...arguments, {bytes, steps}, use)`. It runs the same call,
+passes the outcome to `use` and returns what `use` returned. Every outcome
+reaches `use`, not only `Returned`. Each byte field of a returned value is a
+`Uint8Array` view into the instance's linear memory, not a copy. The binding
+calls `use` before the release, while the call is still live. A compute call on
+the same binding or machine from inside `use` is refused as reentry.
+
+When `use` returns or throws, the binding releases the call, then calls
+`memory.grow(0)` on the instance and rebuilds its own views. `grow(0)` detaches
+the old buffer, so a view that `use` kept or passed on has length zero and
+reads nothing. Its buffer can no longer be copied. The revocation is part of
+the call and does not depend on the caller. `use` must be synchronous: if it
+returns a promise or another thenable, the scoped call throws a `TypeError`
+after the revocation. A consumer that copies before it returns, such as
+`device.queue.writeBuffer(buffer, 0, view)`, can use a view directly.
+
+Revocation bounds how long a borrow lasts, not what it can reach. During `use`,
+`view.buffer` is the instance's whole linear memory, and JavaScript has no
+read-only view, so it is writable. A host that writes through it breaks the
+[machine laws](#machine-laws) for that instance. An error that `use` throws
+reaches the caller unchanged, even an `EngineFault` from another binding, and
+retires nothing. The copying form stays the default, and it is unchanged. The
+`index.d.ts` type of each typed member is `Entry<A, O>`. It is callable as
+before and declares `scoped<R>(...args: [...A, use: (outcome: O) => R]): R`.
+
 The outcome tags are `Returned`, `Failed`, `Refused` and `Stopped`. Details
 preserve the primary cause and its cleanup causes in order. Ordinary release
 clears the invocation even when a caller conversion throws. HostMemory retires
@@ -1543,6 +1574,7 @@ compute.call.doc.digest(bytes, limits);                      // a call entry
 | --- | --- |
 | `machine.step.<module>.<name>(...arguments, limits)` | Runs a step. The arguments are the export's parameters after the state. |
 | `machine.view.<module>.<name>(...arguments, limits)` | Runs a view, with the same argument rule. |
+| `machine.step.<module>.<name>.scoped(...arguments, limits, use)` and `machine.view.<module>.<name>.scoped(...arguments, limits, use)` | The [scoped](#scoped-calls) forms. |
 | `machine.rawInto.step.<module>.<name>(dest, encodedTuple, limits)` and `machine.rawInto.view.<module>.<name>(dest, encodedTuple, limits)` | The encoded forms. They follow the rules of `binding.rawInto`, and the tuple leaves out the state. |
 | `machine.held` | Held bytes as a bigint, read from the control record at rest. `0n` once the machine is closed or retired. |
 | `machine.retired` | `true` once a step has failed, a run stop has ended a call or an `EngineFault` was raised. It never returns to `false`. |

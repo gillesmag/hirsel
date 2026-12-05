@@ -1,13 +1,13 @@
 import {load} from './sdk/index.js';
-import {fixtures, runFixtures} from './fixtures.mjs';
+import {fixtures, runFixtures, scopedLaw} from './fixtures.mjs';
 
 async function execute({digest, docGolden}, context) {
     const artifact = new URL('./sdk/compute.wasm', import.meta.url);
     const binary = await (await fetch(artifact)).arrayBuffer();
     const cases = fixtures(digest, docGolden);
     return [
-        {name: context + ' reused', results: await runFixtures(load, binary, cases, digest, false)},
-        {name: context + ' independent', results: await runFixtures(load, binary, cases, digest, true)},
+        {name: context + ' reused', results: await runFixtures(load, binary, cases, digest, false), scoped: await scopedLaw(load, binary)},
+        {name: context + ' independent', results: await runFixtures(load, binary, cases, digest, true), scoped: await scopedLaw(load, binary)},
     ];
 }
 

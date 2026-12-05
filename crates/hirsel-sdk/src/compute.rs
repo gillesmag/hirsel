@@ -147,7 +147,7 @@ pub fn files(
             }
             other => return Err(format!("unknown compute role {other}").into()),
         };
-        typed[at].insert(&e.path, format!("({params}) => Outcome<{name}>{held}"));
+        typed[at].insert(&e.path, format!("Entry<[{params}], Outcome<{name}>{held}>"));
         raw[at].insert(
             &e.path,
             format!(

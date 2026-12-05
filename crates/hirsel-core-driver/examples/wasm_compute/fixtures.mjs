@@ -170,3 +170,66 @@ export async function runFixtures(load, binary, cases, nativeDigest, independent
     }
     return results;
 }
+
+// A view of a detached buffer is empty, and its buffer refuses to be copied.
+function dead(view, label) {
+    if (view.byteLength !== 0 || view.length !== 0 || view[0] !== undefined) throw new Error(label + ': the view still reads memory');
+    try { view.buffer.slice(0); } catch (error) {
+        if (error instanceof TypeError) return;
+        throw error;
+    }
+    throw new Error(label + ': the view kept its buffer');
+}
+
+// The scoped borrow law: a byte view `use` keeps is dead once the call returns, whatever
+// `use` did, and the binding's own views are rebuilt for the next call.
+export async function scopedLaw(load, binary) {
+    const binding = await load(binary);
+    const {abi0_empty, abi1_steps, abi8_bytes} = binding.call.compute;
+    const bound = limits();
+    const payload = new Uint8Array(65536).fill(0xa5);
+    const frame = fromHex('00000100' + 'a5'.repeat(65536));
+    const dest = new Uint8Array(65540);
+    // An encoded call before and after a scoped one copies the same span: a stale cached view would copy nothing.
+    const copied = label => {
+        dest.fill(0);
+        const n = binding.rawInto.compute.abi8_bytes(dest, frame, bound);
+        if (n !== frame.length || dest.some((b, i) => b !== frame[i])) throw new Error(label + ': the encoded call after a scoped call lost its result');
+    };
+    copied('warm-up');
+    let kept;
+    const used = abi8_bytes.scoped(payload, bound, outcome => {
+        if (outcome.tag !== 'Returned') throw new Error('scoped echo returned ' + outcome.tag);
+        kept = outcome.value;
+        if (kept.byteLength !== payload.length || kept.buffer.byteLength === kept.byteLength) throw new Error('scoped bytes are not a view into the instance');
+        if (kept.some(b => b !== 0xa5)) throw new Error('scoped echo bytes differ');
+        return 'used';
+    });
+    equal(used, 'used', 'scoped echo');
+    dead(kept, 'returned use');
+    copied('returned use');
+
+    const marker = new Error('use threw');
+    try {
+        abi8_bytes.scoped(payload, bound, outcome => { kept = outcome.value; throw marker; });
+        throw new Error('a throwing use returned');
+    } catch (error) { if (error !== marker) throw error; }
+    dead(kept, 'throwing use');
+    copied('throwing use');
+
+    let promise;
+    try {
+        abi8_bytes.scoped(payload, bound, outcome => (promise = Promise.resolve(outcome.value)));
+        throw new Error('a promise from use was accepted');
+    } catch (error) { if (!(error instanceof TypeError)) throw error; }
+    dead(await promise, 'promised use');
+
+    try {
+        abi8_bytes.scoped(payload, bound, () => abi0_empty(bound));
+        throw new Error('a compute call inside use ran');
+    } catch (error) { if (error.message !== 'reentrant compute call') throw error; }
+    // An outcome that is not `Returned` reaches `use` too.
+    equal(abi1_steps.scoped(limits({steps: 13}), outcome => outcome.tag), 'Failed', 'scoped OutOfTime');
+    copied('after the cases');
+    return 'revoked';
+}

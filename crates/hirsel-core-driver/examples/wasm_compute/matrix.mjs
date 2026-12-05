@@ -4,7 +4,7 @@ import {copyFile, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {fixtures, readDocGolden, runFixtures, toHex} from './fixtures.mjs';
+import {fixtures, readDocGolden, runFixtures, scopedLaw, toHex} from './fixtures.mjs';
 
 const [mode, sdkArg, fingerprintArg, workArg] = process.argv.slice(2);
 if (mode === 'payer-scopes') {
@@ -26,7 +26,8 @@ if (mode === 'consumer') {
     const results = await runFixtures(load, binary, cases, digest, false);
     await writeFile(join(work, 'results.json'), JSON.stringify(results));
     const version = globalThis.Deno?.version.deno ?? process.versions.bun ?? process.version;
-    console.log(JSON.stringify({version, fixtureCount: cases.length, invocations: results.length}));
+    const scoped = await scopedLaw(load, binary);
+    console.log(JSON.stringify({version, fixtureCount: cases.length, invocations: results.length, scoped}));
 } else if (mode === 'matrix') {
     await matrix();
 } else {
@@ -51,7 +52,8 @@ async function matrix() {
     const baseline = await runFixtures(source => load(source, {crypto: provider}), binary, cases, digest, false);
     const keyed = cases.filter(test => !test.machine || test.role === 'open').length;
     if (docGolden) assert.equal(keys.size, keyed, 'fresh Map key for each call entry and open');
-    console.log(JSON.stringify({engine: 'Node', version: process.version, fixtureCount: cases.length, invocations: baseline.length}));
+    const scoped = await scopedLaw(load, binary);
+    console.log(JSON.stringify({engine: 'Node', version: process.version, fixtureCount: cases.length, invocations: baseline.length, scoped}));
     for (const [engine, command, flags] of [
         ['Deno', deno, ['run', '--allow-read', '--allow-write']],
         ['Bun', bun, []],
@@ -81,8 +83,9 @@ async function matrix() {
         bytes: returned(payload),
         nested: returned({label: 'é', value: {tag: 'Present', value: payload}, number: -0}),
         wire: {tag: 'Refused', error: {kind: 'Truncated', offset: 0n}},
+        scoped: 0xff,
     });
-    console.log('TypeScript consumer executed 4 calls');
+    console.log('TypeScript consumer executed 5 calls');
 
     const tools = await import(pathToFileURL(resolve(playwright)));
     const sources = new Map([
@@ -114,9 +117,11 @@ async function matrix() {
                 await page.goto(origin);
                 const arms = await page.evaluate(data => globalThis.runMatrix(data), {digest, docGolden});
                 for (const arm of arms) assert.deepEqual(arm.results, baseline, engine + ' ' + arm.name);
+                const scoped = arms.map(arm => arm.scoped);
+                assert.deepEqual(scoped, ['revoked', 'revoked', 'revoked', 'revoked'], engine + ' scoped borrow');
                 assert.deepEqual(external, [], engine + ' made an external request');
                 console.log(JSON.stringify({engine, version: browser.version(), fixtureCount: cases.length,
-                    invocations: arms.reduce((count, arm) => count + arm.results.length, 0)}));
+                    invocations: arms.reduce((count, arm) => count + arm.results.length, 0), scoped: scoped[0]}));
             } finally {
                 await browser.close();
             }

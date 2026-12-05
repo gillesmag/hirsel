@@ -9,7 +9,9 @@ export async function echo(source: ArrayBuffer, payload: Uint8Array) {
         label: 'é', value: {tag: 'Present', value: payload}, number: -0
     }, limits);
     const wire: IntoOutcome = binding.rawInto.compute.abi7_nested(new Uint8Array(64), payload, limits);
-    return {number, bytes, nested, wire};
+    const scoped: number = binding.call.compute.abi8_bytes.scoped(payload, limits,
+        outcome => outcome.tag === 'Returned' ? outcome.value[0] : -1);
+    return {number, bytes, nested, wire, scoped};
 }
 
 // A trap narrows to the exported class with its fields typed.

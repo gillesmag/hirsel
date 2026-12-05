@@ -11,8 +11,8 @@ export interface CodecLimits {maxBytes: number; maxNodes: number; maxDepth: numb
 /** @internal */
 export interface WirePlan {readonly size: number; writeInto(bytes: Uint8Array): void}
 /** @internal */
-export function boundedDecoder(descriptor: CodecDescriptor, limits: Pick<CodecLimits, 'maxNodes' | 'maxDepth'>):
-  (bytes: Uint8Array) => unknown;
+export function boundedDecoder(descriptor: CodecDescriptor, limits: Pick<CodecLimits, 'maxNodes' | 'maxDepth'>,
+  borrow?: boolean): (bytes: Uint8Array) => unknown;
 /** @internal */
 export function planArguments(parameters: CodecDescriptor[], values: unknown[], limits: CodecLimits): WirePlan;
 /** @internal */
