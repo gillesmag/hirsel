@@ -144,14 +144,16 @@ fn capability(
 fn served_dir(live: &mut Live, at: Receiver<'_>, c: &mut Cursor<'_>) -> Result<u64, Unpacked> {
     let ordinal = c.varint()?;
     let grant = format::ServedDirGrant::read(c)?;
-    let mount = grant.mount;
-    let word = if let Some(binding) = live.takes.dir_bindings.get(&mount) {
+    let dir = grant.dir;
+    let word = if let Some(binding) = live.takes.dir_bindings.get(&dir) {
         if ordinal != binding.ordinal as u64 {
             return Err(Unpacked::Layout);
         }
         binding.word
     } else {
-        if mount.stream == at.stream || ordinal != live.objects.len() as u64 + 1 {
+        // A Dir's home binds it before any other Unit can hold it, so an
+        // unbound one never arrives there (recorded alike in `arrived`).
+        if dir.home() == at.stream || ordinal != live.objects.len() as u64 + 1 {
             return Err(Unpacked::Layout);
         }
         let registry = at.registry.ok_or(Unpacked::Unsupported(NO_FILES))?;
@@ -159,7 +161,7 @@ fn served_dir(live: &mut Live, at: Receiver<'_>, c: &mut Cursor<'_>) -> Result<u
         let word = registry.grant(at.provider, handle(at.generation, ordinal));
         dir_grants::mounts::bind(
             live,
-            mount,
+            dir,
             dir_grants::mounts::DirBinding { ordinal, word },
             None,
         );

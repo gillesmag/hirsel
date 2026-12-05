@@ -134,34 +134,93 @@ pub(crate) fn parked_dir_nexts(
     })?
 }
 
+/// Any live Dir handle of a served Dir port: its mount and its name there,
+/// the root or a Dir the server answered, by the server's handle id.
 #[cfg(feature = "record")]
-pub(crate) fn dir_crossable(provider: &Provider, root: u64) -> bool {
-    with_dir_mount(provider, root, |port, _| {
-        port.calls.iter().next().is_none() && dir_files(port).is_some()
+pub(crate) fn served_dir(
+    provider: &Provider,
+    handle: u64,
+) -> Option<(crate::tape::dir_grants::Mount, Option<std::num::NonZeroU64>)> {
+    with_dir_handle(provider, handle, |_, mount, id| (mount, id))
+}
+
+/// A served Dir handle's port, locked while `read` looks at it.
+#[cfg(feature = "record")]
+fn with_dir_handle<R>(
+    provider: &Provider,
+    handle: u64,
+    read: impl FnOnce(&Port, crate::tape::dir_grants::Mount, Option<std::num::NonZeroU64>) -> R,
+) -> Option<R> {
+    if !owns(provider) || handle == 0 {
+        return None;
+    }
+    // SAFETY: the cell provider's slot is pinned for the run.
+    let Cell::Port(port) = (unsafe { cell(provider.state) }) else {
+        return None;
+    };
+    let port = lock(port);
+    if port.vocab != Vocab::Dir || !live(provider.state, port.root) {
+        return None;
+    }
+    let id = if handle == port.root {
+        None
+    } else {
+        let id = *port.keys.get(&handle)?;
+        if !port.live(id, Kind::Dir) {
+            return None;
+        }
+        Some(std::num::NonZeroU64::new(id)?)
+    };
+    Some(read(&port, port.mount?, id))
+}
+
+/// Whether a served Dir handle can cross now: no call is outstanding and
+/// every live object of its port can move to the mount's home tape.
+#[cfg(feature = "record")]
+pub(crate) fn dir_crossable(provider: &Provider, handle: u64) -> bool {
+    with_dir_handle(provider, handle, |port, _, _| {
+        port.calls.iter().next().is_none() && dir_objects(port).is_some()
     })
     .unwrap_or(false)
 }
 
-/// Source file keys sorted by the port's logical handle ids. Numeric
-/// registry keys belong to this execution and never enter the tape.
+/// A live object of a served Dir port that moves to the home tape when the
+/// mount crosses: its source key, and for a Dir its server handle id.
 #[cfg(feature = "record")]
-fn dir_files(port: &Port) -> Option<Vec<u64>> {
-    let mut files: Vec<_> = port
+#[derive(Clone, Copy)]
+pub(crate) struct DirObject {
+    pub key: u64,
+    pub dir: Option<std::num::NonZeroU64>,
+}
+
+/// The port's live Files, listings and derived Dirs, sorted by the port's
+/// logical handle ids. Numeric registry keys belong to this execution and
+/// never enter the tape.
+#[cfg(feature = "record")]
+fn dir_objects(port: &Port) -> Option<Vec<DirObject>> {
+    let mut objects: Vec<_> = port
         .keys
         .iter()
         .map(|(&key, &id)| {
             let handle = port.handles.get(&id)?;
-            (handle.state == State::Live && matches!(handle.kind, Kind::File | Kind::Entries))
-                .then_some((id, key))
+            if handle.state != State::Live {
+                return None;
+            }
+            let dir = match handle.kind {
+                Kind::File | Kind::Entries => None,
+                Kind::Dir => Some(std::num::NonZeroU64::new(id)?),
+                _ => return None,
+            };
+            Some((id, DirObject { key, dir }))
         })
         .collect::<Option<_>>()?;
-    files.sort_unstable_by_key(|&(id, _)| id);
-    Some(files.into_iter().map(|(_, key)| key).collect())
+    objects.sort_unstable_by_key(|&(id, _)| id);
+    Some(objects.into_iter().map(|(_, object)| object).collect())
 }
 
 #[cfg(feature = "record")]
-pub(crate) fn dir_file_keys(provider: &Provider, root: u64) -> Option<Vec<u64>> {
-    with_dir_mount(provider, root, |port, _| dir_files(port))?
+pub(crate) fn dir_objects_of(provider: &Provider, root: u64) -> Option<Vec<DirObject>> {
+    with_dir_mount(provider, root, |port, _| dir_objects(port))?
 }
 
 impl Cells {

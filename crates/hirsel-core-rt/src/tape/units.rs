@@ -25,7 +25,7 @@ pub(super) struct Takes {
     events: u64,
     pub(super) dir_mounts: u64,
     pub(super) local_dirs: BTreeMap<dir_grants::Mount, dir_grants::mounts::LocalDir>,
-    pub(super) dir_bindings: BTreeMap<dir_grants::Mount, dir_grants::mounts::DirBinding>,
+    pub(super) dir_bindings: BTreeMap<dir_grants::Dir, dir_grants::mounts::DirBinding>,
     pub(super) dir_objects: std::collections::BTreeSet<usize>,
     pub(super) dir_calls: dir_calls::DirCalls,
     pub(super) virtual_clocks: BTreeMap<clock_grants::Home, clock_grants::Binding>,

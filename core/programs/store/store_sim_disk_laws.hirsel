@@ -463,3 +463,61 @@ fn idle_answers_past_refused_second_open(
     assert(result.unwrap(task.join(take worker)) == false)
     close(take held)
 }
+
+// A Dir derived from a served mount crosses to a helper Unit and is recorded
+// and replayed on the same served port, as the mount's root is (30329 red 2).
+fn r2_writer(take d: Dir) -> u64 waits {
+    let mut f = result.unwrap(host.open(d, "w", CreateNew))
+    result.unwrap(host.write(mut f, string.as_bytes("w")))
+    result.unwrap(host.close(take f))
+    7
+}
+
+@test
+fn test_r2_derived(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {
+    let _ = std.sim.world.test_seed(seed_grant)
+    let (c, _hand) = provide.clock(0, 0)
+    let (root, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 1048576)
+    result.unwrap(host.mkdir(root, "s"))
+    let sub = result.unwrap(host.open_dir(root, "s"))
+    let w = result.unwrap(task.spawn_unit(tasks, bytes 65536, sub, r2_writer))
+    if result.unwrap(task.join(take w)) != 7 { return Error("writer") }
+    let _ = sim_disk_unmount(take root, take server)
+    Ok(())
+}
+
+type R2Relay: send {
+    tasks: Tasks,
+    d: Dir
+}
+
+// Derive a Dir through the crossed one and send it on to another Unit.
+fn r2_relay(take relay: R2Relay) -> u64 waits {
+    let R2Relay(tasks, d) = take relay
+    result.unwrap(host.mkdir(d, "u"))
+    let u = result.unwrap(host.open_dir(d, "u"))
+    let w = result.unwrap(task.spawn_unit(tasks, bytes 65536, u, r2_writer))
+    result.unwrap(task.join(take w))
+}
+
+// Two levels deep: the home derives s/t through the port before the mount
+// crosses, and the helper derives s/t/u through it and sends that on.
+@test
+fn test_r2_derived_deep(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {
+    let _ = std.sim.world.test_seed(seed_grant)
+    let (c, _hand) = provide.clock(0, 0)
+    let (root, server) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(1), 1048576)
+    result.unwrap(host.mkdir(root, "s"))
+    let s = result.unwrap(host.open_dir(root, "s"))
+    result.unwrap(host.mkdir(s, "t"))
+    let t = result.unwrap(host.open_dir(s, "t"))
+    let w = result.unwrap(task.spawn_unit(tasks, bytes 131072, R2Relay(tasks, d: t), r2_relay))
+    if result.unwrap(task.join(take w)) != 7 { return Error("relay") }
+    let mut f = result.unwrap(host.open(s, "t/u/w", Read))
+    let mut got: Bytes = list.with_capacity(8)
+    let _ = result.unwrap(host.read(mut f, mut got))
+    result.unwrap(host.close(take f))
+    if string.as_bytes("w") != got { return Error("read back") }
+    let _ = sim_disk_unmount(take root, take server)
+    Ok(())
+}

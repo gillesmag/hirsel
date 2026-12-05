@@ -115,8 +115,8 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
                 let grant = resolve(port.value | DIR_READ_ONLY, &source, root).unwrap();
                 let other = hirsel_core_provide_dir(context, 64, 0);
                 let (other_source, other_root) = registry.resolve(other.written);
-                assert!(parked_dir_nexts(&other_source, other_root, grant.mount).is_none());
-                assert!(parked_dir_nexts(&source, other_root, grant.mount).is_none());
+                assert!(parked_dir_nexts(&other_source, other_root, grant.dir.mount).is_none());
+                assert!(parked_dir_nexts(&source, other_root, grant.dir.mount).is_none());
                 let lock = if rename {
                     let mut served = port.written;
                     let task = hirsel_core_spawn(
@@ -169,7 +169,7 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
                     assert!(task_waits_for_provider(task));
                     task
                 });
-                let tokens = parked_dir_nexts(&source, root, grant.mount).unwrap();
+                let tokens = parked_dir_nexts(&source, root, grant.dir.mount).unwrap();
                 assert_eq!(tokens.len(), 2);
 
                 let home = tape.group();
@@ -222,7 +222,7 @@ fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
                     (0, u64::from(rename)),
                 );
                 assert!(
-                    parked_dir_nexts(&source, root, grant.mount)
+                    parked_dir_nexts(&source, root, grant.dir.mount)
                         .unwrap()
                         .is_empty()
                 );

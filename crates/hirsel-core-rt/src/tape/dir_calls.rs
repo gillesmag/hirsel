@@ -45,8 +45,10 @@ pub(super) fn replay_taken(
     if !live
         .takes
         .dir_bindings
-        .values()
-        .any(|binding| binding.ordinal as u64 == mount)
+        .iter()
+        .any(|(dir, binding)| {
+            dir.name == super::dir_grants::Name::Root && binding.ordinal as u64 == mount
+        })
         || out.status != OK
         || out.written != 1
     {

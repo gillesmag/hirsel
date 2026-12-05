@@ -19,10 +19,10 @@ mod quiet;
 use calls::{Calls, PortCall, collect, settle};
 use cells::{Cells, cell, live, provide_port};
 #[cfg(feature = "record")]
-pub(crate) use cells::{dir_mount, live_clock};
-
-#[cfg(feature = "record")]
-pub(crate) use cells::{dir_crossable, dir_file_keys, parked_dir_nexts, retire_dir_next};
+pub(crate) use cells::{
+    dir_crossable, dir_mount, dir_objects_of, live_clock, parked_dir_nexts, retire_dir_next,
+    served_dir,
+};
 use hirsel_rt_kernel::{readiness, run_stop, tasks};
 use quiet::{IDLE, SERVERS, register};
 #[cfg(feature = "record")]

@@ -443,7 +443,7 @@ fn scan_value(
                     skip_ordinal(ordinal, c.at);
                 }
                 if kind == super::SERVED_DIR_CAPABILITY {
-                    mount(super::ServedDirGrant::read(c)?.mount);
+                    mount(super::ServedDirGrant::read(c)?.dir.mount);
                     continue;
                 }
                 if snapshot(c, kind)? {

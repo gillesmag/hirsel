@@ -1432,7 +1432,7 @@ receiving stream as a `varint`, then:
 | 11 `Opener` | media origin; profile; space `u8` |
 | 12 `HeaderMask` | media origin; profile; space `u8`; `local` `u8` |
 | 13 homed capability | grant kind `u8`, currently 2 (`Clock`); home stream `u32`; nonzero home object ordinal `varint` bounded by `u32` |
-| 14 served Dir | home stream `u32`; nonzero mount ordinal `varint`; access byte 0 for writable or 1 for read-only |
+| 14 served Dir | home stream `u32`; nonzero mount ordinal `varint`; name: `u8` 0 for the mount's root, 1 followed by the nonzero server handle id `varint` of a Dir the home derived through the port before the mount crossed, or 2 followed by the stream `u32` and nonzero object ordinal `varint` that derived it through a crossed Dir (`OPEN_DIR` or `MKDTEMP`), other values `Corrupt`; access byte 0 for writable or 1 for read-only |
 
 A **profile** is two bytes: the family `u8` (`Quic` 0, `Dtls13` 1, `Tls13` 2,
 `QuicMultipath` 3, `dtls12` 4, SRTP 5, `quic_initial` 6, SFrame 7), then the suite `u8`, the case's
@@ -1638,6 +1638,13 @@ An explicit close of a recorded served File uses `CLOSE` with literal byte
 `0x70`. It stays in the sequential stream and may park. Dropping a served File
 or Entries issues `RELEASE`. The mount's stream delivers its Released notice
 through `PORT_NEXT` in port order.
+
+Any Dir of a mount crosses, the root or a derived one. When the mount first
+crosses, its home binds the root, then each live File, listing and derived Dir
+of the port in server handle id order, each to the next object ordinal of its
+stream. A Dir a Unit derives through a crossed Dir is named by that Unit's
+stream and the new object's ordinal. A Dir that arrives at its own home stream
+unbound is refused: the recorder truncates and the replayer reports `Layout`.
 
 **`END`.** The root stream's `END` uses the root outcome layout. A helper stream's `END` (any stream number
 other than 0) uses kind 10, the gap `varint`, the status `u8` 0, the kind `u8`

@@ -26,7 +26,7 @@ mod served_call;
 mod served_dir;
 pub use port::PortCall;
 pub use served_call::{CallAction, CallObservation, CallResult};
-pub use served_dir::{DirMount, SERVED_DIR_CAPABILITY, ServedDirGrant};
+pub use served_dir::{DirMount, DirName, SERVED_DIR_CAPABILITY, ServedDir, ServedDirGrant};
 #[cfg(test)]
 mod port_tests;
 mod units;
@@ -48,7 +48,7 @@ pub use units::{
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 28;
+pub const FORMAT: u16 = 29;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;

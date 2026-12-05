@@ -20,6 +20,22 @@ impl Registry {
             .collect()
     }
 
+    /// Each run designation of a Dir the port answered, by its source handle,
+    /// in designation order. A word this Unit already designates elsewhere
+    /// is not the port's.
+    pub fn served_dir_words(&self, port: &Provider) -> BTreeMap<u64, Vec<u64>> {
+        let mut words = BTreeMap::<u64, Vec<u64>>::new();
+        let Some(designations) = self.run.designations.existing() else {
+            return words;
+        };
+        for (&word, grant) in &designations.grants {
+            if grant.provider.state == port.state && !self.unit_grants.contains_key(&word) {
+                words.entry(grant.handle).or_default().push(word);
+            }
+        }
+        words
+    }
+
     /// Move a served end, file or listing to its home tape. The carrier
     /// keeps its original mode, restriction, generation and drop operation.
     pub fn retarget_served(&self, key: u64, provider: Provider, handle: u64) {

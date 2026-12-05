@@ -16,17 +16,25 @@ pub(in crate::tape) struct DirBinding {
 
 pub(in crate::tape) fn bind(
     live: &mut Live,
-    mount: dir_grants::Mount,
+    dir: dir_grants::Dir,
     binding: DirBinding,
     source: Option<Inner>,
 ) {
     live.objects[binding.ordinal - 1].inner = source;
     live.grants.insert(
         binding.ordinal,
-        units::item_grants::CrossGrant::ServedDir(mount),
+        units::item_grants::CrossGrant::ServedDir(dir),
     );
-    live.takes.dir_bindings.insert(mount, binding);
+    live.takes.dir_bindings.insert(dir, binding);
     live.takes.dir_objects.insert(binding.ordinal);
+}
+
+/// A live object of the port that moves to the home tape with the mount: a
+/// File or listing by its source and registry keys, or a derived Dir by its
+/// source key, server handle id and the run's words that designate it.
+enum Carried {
+    File(u64, u64),
+    Dir(u64, std::num::NonZeroU64, Vec<u64>),
 }
 
 pub(in crate::tape) fn created(mount: dir_grants::Mount, source: Inner, word: u64, served: u64) {
@@ -75,7 +83,9 @@ pub(in crate::tape) fn crossed(
     for &mount in mounts {
         let local = group
             .with(|live| {
-                if live.takes.dir_bindings.contains_key(&mount) || live.fault.is_some() {
+                if live.takes.dir_bindings.contains_key(&dir_grants::Dir::root(mount))
+                    || live.fault.is_some()
+                {
                     return None;
                 }
                 live.takes.local_dirs.get(&mount).copied()
@@ -97,12 +107,22 @@ pub(in crate::tape) fn crossed(
         // SAFETY: the active home task owns its live file registry.
         let registry = unsafe { &mut (*hirsel_rt_host::host_file::files(context)).registry };
         let keys = registry.served_file_keys(&local.source.provider);
-        let Some(files) =
-            crate::provide::dir_file_keys(&local.source.provider, local.source.handle).and_then(
-                |files| {
-                    files
+        let mut words = registry.served_dir_words(&local.source.provider);
+        let Some(objects) =
+            crate::provide::dir_objects_of(&local.source.provider, local.source.handle).and_then(
+                |objects| {
+                    objects
                         .into_iter()
-                        .map(|source| Some((source, *keys.get(&source)?)))
+                        .map(|object| {
+                            Some(match object.dir {
+                                None => Carried::File(object.key, *keys.get(&object.key)?),
+                                Some(id) => Carried::Dir(
+                                    object.key,
+                                    id,
+                                    words.remove(&object.key).unwrap_or_default(),
+                                ),
+                            })
+                        })
                         .collect::<Option<Vec<_>>>()
                 },
             )
@@ -115,6 +135,7 @@ pub(in crate::tape) fn crossed(
         };
         let mut bound = None;
         let mut carried = Vec::new();
+        let mut designated = Vec::new();
         // SAFETY: the home is running on its scheduler and tokens came from
         // this exact root in port order. The closure only checks/writes tape.
         let promoted = unsafe {
@@ -132,18 +153,31 @@ pub(in crate::tape) fn crossed(
                                 word: local.word,
                             };
                             let source = (live.mode == Mode::Record).then_some(local.source);
-                            bind(live, mount, binding, source);
-                            for &(source_handle, key) in &files {
-                                let object = live.unit_object() as usize;
-                                live.takes.dir_objects.insert(object);
-                                live.objects[object - 1] = Object {
-                                    inner: source.map(|source| Inner {
-                                        handle: source_handle,
-                                        ..source
-                                    }),
-                                    open_resource: true,
-                                };
-                                carried.push((key, handle(group.generation, object)));
+                            bind(live, dir_grants::Dir::root(mount), binding, source);
+                            for object in &objects {
+                                let ordinal = live.unit_object() as usize;
+                                let h = handle(group.generation, ordinal);
+                                let from = |handle| source.map(|source| Inner { handle, ..source });
+                                match object {
+                                    &Carried::File(source_handle, key) => {
+                                        live.takes.dir_objects.insert(ordinal);
+                                        live.objects[ordinal - 1] = Object {
+                                            inner: from(source_handle),
+                                            open_resource: true,
+                                        };
+                                        carried.push((key, h));
+                                    }
+                                    Carried::Dir(source_handle, id, words) => {
+                                        let dir = dir_grants::Dir {
+                                            mount,
+                                            name: dir_grants::Name::Port(*id),
+                                        };
+                                        let word = words.first().copied().unwrap_or(0);
+                                        let binding = DirBinding { ordinal, word };
+                                        bind(live, dir, binding, from(*source_handle));
+                                        designated.extend(words.iter().map(|&word| (word, h)));
+                                    }
+                                }
                             }
                             let args = Args::Literal(Vec::new());
                             for (wait, &token) in waits.iter().zip(&tokens) {
@@ -209,6 +243,9 @@ pub(in crate::tape) fn crossed(
         registry.retarget_served(local.served, *provider, h);
         for (key, handle) in carried {
             registry.retarget_served(key, *provider, handle);
+        }
+        for (word, handle) in designated {
+            registry.designate_in_unit(word, provider, handle);
         }
     }
 }

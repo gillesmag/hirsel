@@ -8,11 +8,17 @@ use std::num::NonZeroU64;
 #[path = "dir_grants/mounts.rs"]
 pub(super) mod mounts;
 pub(crate) use hirsel_tape_format::DirMount as Mount;
-pub(super) use hirsel_tape_format::ServedDirGrant as Grant;
+pub(super) use hirsel_tape_format::{DirName as Name, ServedDir as Dir, ServedDirGrant as Grant};
 
-pub(super) fn resolve(word: u64, provider: &Provider, root: u64) -> Option<Grant> {
+/// A served Dir word's grant as its port names it: the root, or a Dir the
+/// home derived through the port before the mount crossed.
+pub(super) fn resolve(word: u64, provider: &Provider, handle: u64) -> Option<Grant> {
+    let (mount, id) = crate::provide::served_dir(provider, handle)?;
     Some(Grant {
-        mount: crate::provide::dir_mount(provider, root)?,
+        dir: Dir {
+            mount,
+            name: id.map_or(Name::Root, Name::Port),
+        },
         read_only: word & DIR_READ_ONLY != 0,
     })
 }
@@ -126,14 +132,14 @@ mod tests {
                     assert_eq!(
                         super::resolve(a, &port, root),
                         Some(Grant {
-                            mount: expected,
+                            dir: Dir::root(expected),
                             read_only: false,
                         }),
                     );
                     assert_eq!(
                         super::resolve(alias, &port, root),
                         Some(Grant {
-                            mount: expected,
+                            dir: Dir::root(expected),
                             read_only: true,
                         }),
                     );
@@ -151,7 +157,7 @@ mod tests {
                         assert_eq!(
                             Grant::read(&mut cursor),
                             Ok(Grant {
-                                mount: expected,
+                                dir: Dir::root(expected),
                                 read_only
                             })
                         );
