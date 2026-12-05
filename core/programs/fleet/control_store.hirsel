@@ -345,11 +345,10 @@ fn current_archive_owner(
         Some(mut client) => match store.head_view(mut client, Some(pinned.control), 5000) {
             Ok(
                 head,
-            ) if Some((clone(head.claim) : store.Claim))
-                == pinned.writer => MaintenanceCurrent(clone(pinned)),
+            ) if Some((clone(head.claim) : store.Claim)) == pinned.writer => MaintenanceCurrent,
             _ => MaintenanceFenced,
         },
-        None => MaintenanceCurrent(clone(pinned)),
+        None => MaintenanceCurrent,
     }
 }
 

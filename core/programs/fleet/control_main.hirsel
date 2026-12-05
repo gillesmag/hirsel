@@ -390,8 +390,6 @@ fn run_controller(
     }
     let pinned = live.MaintenanceClaim(
         control: store.identity(db),
-        node,
-        incarnation,
         writer: match observer {
             None => None,
             Some(_) => match store.claim_of(db) {
@@ -693,7 +691,7 @@ fn run_controller(
             let answer: live.OperatorAnswer = match asked {
                 SelectArchiveLaunch(request) if host_links.can_configure(hub) => {
                     let claim_answer = current_archive_owner(mut observer, pinned)
-                    if let MaintenanceCurrent(_) = claim_answer {
+                    if let MaintenanceCurrent = claim_answer {
                         live.select_archive_launch(control, deliveries, mut db, request)
                     } else {
                         MaintenanceFenced
@@ -701,7 +699,7 @@ fn run_controller(
                 },
                 SignArchiveDecision(request) if host_links.can_configure(hub) => {
                     let claim_answer = current_archive_owner(mut observer, pinned)
-                    if let MaintenanceCurrent(_) = claim_answer {
+                    if let MaintenanceCurrent = claim_answer {
                         live.sign_archive_decision(control, deliveries, mut db, request)
                     } else {
                         MaintenanceFenced

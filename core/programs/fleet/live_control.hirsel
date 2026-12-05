@@ -768,8 +768,6 @@ pub type DrainReceipt: codec + key + send {
 // writer claim against a fresh head.
 pub type MaintenanceClaim: codec + key + send {
     control: store.StoreId,
-    node: u64,
-    incarnation: u64,
     writer: Option[store.Claim]
 }
 
@@ -821,7 +819,7 @@ pub type OperatorAnswer: codec + send =
     | FleetTime(store.FleetTimeProof)
     | TimeUnavailable
     | PendingStream(Option[platform.operator.StreamEntry])
-    | MaintenanceCurrent(MaintenanceClaim)
+    | MaintenanceCurrent
     | MaintenanceFenced
     | ArchiveDecisionSigned(store.ArchivePolicyDecisionProof)
     | ArchiveLaunchSelected

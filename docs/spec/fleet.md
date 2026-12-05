@@ -1774,7 +1774,9 @@ stops, and a later pass mints a fresh plan from the head it reads.
 The controller scans committed archive inventory by binding ID and attachment
 epoch. Retiring a Place leaves its archive row available to the scan. Each
 launch names the signed decision's sink and source StoreId, sealed expiry-role
-generation, and per-operation budget.
+generation, and per-operation budget. The scan does not check the claim. A
+deposed controller that has not yet noticed may still start a process, and
+the archive head tag fences that process like any other.
 The launcher runs one expiry process at a time and resolves that generation
 for its own vault recipient. The process opens the archive with its designated
 expiry credential and network grant. A subsequent pass starts a new process,
