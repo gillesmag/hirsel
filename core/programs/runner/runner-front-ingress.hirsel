@@ -1530,11 +1530,6 @@ fn run_front_group(
             }
             needs_ack = false
         }
-        if (released || unlistened)
-            && map.len(group.connections) == 0u64
-            && group.refusing == 0u64 {
-            break
-        }
         let refusal_room = group.refusing < list.len(group.refusals)
         let normal_room = !front_sockets_full(group)
             && map.len(group.connections) < group.cfg.sockets_max
@@ -1566,6 +1561,13 @@ fn run_front_group(
         let wake = match admission_cut {
             Some(cut) if !intake_closed => order.min(cut, earliest),
             _ => earliest,
+        }
+        // Checked last: the pumps, flush and deadlines above can close the last connection,
+        // and nothing would wake the wait below after that.
+        if (released || unlistened)
+            && map.len(group.connections) == 0u64
+            && group.refusing == 0u64 {
+            break
         }
         let arrived = if wake == 18446744073709551615u64 {
             match channel.receive(inbox) {
