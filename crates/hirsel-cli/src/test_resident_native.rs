@@ -80,8 +80,11 @@ fn error() -> Result[(), ()] { Error(()) }
     let elsewhere = law.path("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
     let runtime = law.path("runtime");
+    // The test launcher exports LD_LIBRARY_PATH for LLVM; the pass planner reads
+    // any LD_ variable as an ambient runtime override and runs every test live.
     let shared = |command: &mut std::process::Command| {
         command
+            .env_remove("LD_LIBRARY_PATH")
             .env("XDG_CACHE_HOME", law.path("cache"))
             .env("XDG_RUNTIME_DIR", &runtime)
             .env("HIRSEL_TRACE_REQUEST_PHASES", "1");
