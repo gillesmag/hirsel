@@ -365,10 +365,17 @@ fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] w
 // ---- O5: a power cut inside a projector's merge and retire -------------------
 // The points: 0 after merge page 2, 1 at the merge's (unawaited) publish, 2
 // between a durable publish and the first retire page, 3 after the first
-// retire page.
-const O5_PROJECTOR_POINTS: u64 = 4
+// retire page, 4 after the cut class installed a requested publishing pin and
+// before the publishing page, with commits landing between the request and
+// the install.
+const O5_PROJECTOR_POINTS: u64 = 5
+// Seeded crashes each point may try for one that leaves its work open.
+const O5_PROJECTOR_CRASHES: u64 = 8
 
-fn o5_projector_hit(point: u64, stepped: Stepped, mut merge_pages: u64) -> bool {
+fn o5_projector_hit(db: Db, point: u64, stepped: Stepped, mut merge_pages: u64) -> bool {
+    if point == 4 {
+        return option.is_some(db.tend.pin_request)
+    }
     match stepped {
         Merging => {
             merge_pages += 1
@@ -421,7 +428,7 @@ fn o5_publish_cut_held(torn: Projection, published: Projection, merged: Option[u
     }
 }
 
-fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
+fn o5_projector_point(tasks: Tasks, point: u64, attempt: u64) -> Result[bool, Error] waits {
     let (c, _) = provide.clock(0, 0)
     let r = provide.random(3700 + point)
     let mut options = csim_publication_options()
@@ -445,7 +452,7 @@ fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
         churn(mut db, fixture.source_table, round)?
         for _ in 0u64 .. 256 {
             let stepped = project_step_law(mut db, narrow)?
-            if o5_projector_hit(point, stepped, mut merge_pages) {
+            if o5_projector_hit(db, point, stepped, mut merge_pages) {
                 if let Merged(into) = stepped {
                     merged_into = Some(into)
                 }
@@ -469,9 +476,29 @@ fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
     if point == 2 {
         o5_barrier(mut db, fixture.source_table)?
     }
+    if point == 4 {
+        // TEND-5: the projector quantum only requested the pin. Commits land
+        // between the cut's quanta, and power is cut right after its install.
+        let mut installed = false
+        for round in 0u64 .. 4096 {
+            churn(mut db, fixture.source_table, 1000 + round)?
+            let debt = tend(mut db, narrow) ?=> projector_refusal
+            // A due cut already in flight may install first.
+            if let Cut(Install) = debt.did {
+                if o5_pin_ahead_of_image(db, read_projection(db, fixture.decl)?) {
+                    installed = true
+                    break
+                }
+            }
+        }
+        if !installed {
+            fail("O5: the requested pin's cut never installed")
+        }
+        o5_barrier(mut db, fixture.source_table)?
+    }
     drop(take db)
     let mut image = sim_disk_unmount(take root, take server)
-    let mut plan = std.sim.world.plan(3720 + point)
+    let mut plan = std.sim.world.plan(3720 + point + 16 * attempt)
     std.sim.fs.crash(mut image, mut plan)
     let (
         again,
@@ -482,15 +509,19 @@ fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
     let mut reopened = open_funded(tasks, dir_again, c, r, options)?
     let loaded = projector_fixture(mut reopened, Open, Own, quick)?
     // The cut left work open: a merge before its publish, retiring
-    // generations after it. Otherwise the point exercised no resume.
+    // generations after it, a pin ahead of the image. Otherwise this crash
+    // exercised no resume.
     let torn = read_projection(reopened, loaded.decl)?
     let open_work = match point {
         0 => torn.merge != None,
-        1 => o5_publish_cut_held(torn, published, merged_into),
+        1 => {
+            if !o5_publish_cut_held(torn, published, merged_into) {
+                fail("O5: the power cut tore the merge's publish")
+            }
+            true
+        },
+        4 => o5_pin_ahead_of_image(reopened, torn),
         _ => list.len(torn.retiring) != 0,
-    }
-    if !open_work {
-        fail("O5: the power cut left no projector work open to resume, or tore the merge's publish")
     }
     project_until_idle(mut reopened, narrow)?
     if let Error(_) = tend_until_idle(mut reopened) {
@@ -510,17 +541,43 @@ fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
     }
     close(take reopened)?
     let _ = sim_disk_unmount(take again, take restarted)
-    Ok(())
+    Ok(open_work)
 }
 
-// O5 (STORE-SPEC TEND-4, TEND-8; L72): a power cut after merge page n, at the
-// merge's publish, between a durable publish and the first retire page, and
-// mid-retire. Oracle: the source table at the recovered head (O2) and the
+// The recovered store holds the requested pin in the slot the image does
+// not use, past the image: the cut published it and the page never did.
+fn o5_pin_ahead_of_image(db: Db, row: Projection) -> bool {
+    let (slot, imaged) = match row.image {
+        Some(image) => (1u8 - image.slot, image.position),
+        None => (0u8, 0u64),
+    }
+    match owned_pin(db, ProjectorPin, pages.projector_pin_name("fixture", slot)) {
+        Some(held) => version(held) > imaged,
+        None => false,
+    }
+}
+
+// O5 (STORE-SPEC TEND-4, TEND-5, TEND-8; L72): a power cut after merge page
+// n, at the merge's publish, between a durable publish and the first retire
+// page, mid-retire, and between a requested pin's install and its publishing
+// page. Oracle: the source table at the recovered head (O2) and the
 // directory listing.
 @test
 fn projector_survives_power_cut_in_merge_and_retire(tasks: Tasks) -> Result[(), Error] waits {
     for point in 0u64 .. O5_PROJECTOR_POINTS {
-        o5_projector_point(tasks, point)?
+        // Which unsynced writes a crash keeps is drawn from its plan, so each
+        // point tries seeded crashes until one leaves its work open to
+        // resume. Every recovery must match the oracle.
+        let mut opened = false
+        for attempt in 0u64 .. O5_PROJECTOR_CRASHES {
+            if o5_projector_point(tasks, point, attempt)? {
+                opened = true
+                break
+            }
+        }
+        if !opened {
+            fail("O5: no power cut left projector work open at point \(point)")
+        }
     }
     Ok(())
 }

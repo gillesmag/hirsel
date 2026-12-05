@@ -56,7 +56,13 @@ type TendState {
     // until the Db changes again.
     quiet: Map[String, u64],
     // Projectors whose step was refused; skipped until reopen or `rebuild`.
-    refused: Map[String, ()]
+    refused: Map[String, ()],
+    // A Local projector's publishing pin (§1.14 "Publishing"): its quantum
+    // requests the pin and ends, and the cut class takes it (TEND-5).
+    pin_request: Option[(String, Snapshot)],
+    // A requested pin the cut class could not prepare, returned once to the
+    // projector that asked for it.
+    pin_refusal: Option[(String, Error)]
 }
 
 fn tend_state() -> TendState {
@@ -68,6 +74,8 @@ fn tend_state() -> TendState {
         next_projector: 0,
         quiet: map.new(),
         refused: map.new(),
+        pin_request: None,
+        pin_refusal: None,
     )
 }
 
@@ -187,12 +195,16 @@ fn work_stage(work: CutWork) -> CutStage {
 }
 
 // C-5 and §13.7: a cut is due while none is in flight and `since` passed
-// `checkpoint_bytes`, or open left a replay overlay. Due is a level.
+// `checkpoint_bytes`, or open left a replay overlay, or a projector requested
+// its publishing pin. Due is a level.
 fn cut_due(db: Db) -> bool {
-    if !is_disk(db) {
+    if let Some(_) = db.tend.flight {
         return false
     }
-    if let Some(_) = db.tend.flight {
+    if let Some(_) = db.tend.pin_request {
+        return true
+    }
+    if !is_disk(db) {
         return false
     }
     queue_accounting(disk_state(db)).since_cut > disk_state(db).options.checkpoint_bytes
@@ -1021,8 +1033,16 @@ fn tend_cut(mut db: Db) -> Result[CutStage, Error] waits {
             Ok(ran)
         },
         None => {
-            if object_writer_open(db) || db.accounting.tiered != 0 {
-                let _ = cut_install(mut db, NoHolderChange)?
+            let requested = requested_pin(mut db)
+            let pinning = match requested {
+                NoHolderChange => false,
+                _ => true,
+            }
+            if !pinning && !cut_due(db) {
+                return Ok(Pin)
+            }
+            if !is_disk(db) || object_writer_open(db) || db.accounting.tiered != 0 {
+                let _ = cut_install(mut db, take requested)?
                 return Ok(Install)
             }
             let target = db_target(db)
@@ -1031,9 +1051,37 @@ fn tend_cut(mut db: Db) -> Result[CutStage, Error] waits {
                 None => disk_state(db).options.pack_bytes,
             }
             let limit = cut_output_bytes(pack_bytes, db.limits)
-            let flight = pin_cut(mut db, NoHolderChange, target, pack_bytes, limit)?
+            let flight = pin_cut(mut db, take requested, target, pack_bytes, limit)?
             db.tend.flight = Some(take flight)
             Ok(Pin)
+        },
+    }
+}
+
+// The cut in flight installs the projector pin `name`.
+fn pin_in_flight(db: Db, name: String) -> bool {
+    let Some(flight) = db.tend.flight else {
+        return false
+    }
+    match flight.delta {
+        AddPin(added) => added.owner == ProjectorPin && pages.same_name(added.name, name),
+        ReplacePin(_, added) => added.owner == ProjectorPin && pages.same_name(added.name, name),
+        _ => false,
+    }
+}
+
+// The holder change of a requested projector pin, or NoHolderChange. A pin
+// that cannot be prepared is the projector's refusal, never the cut's, so it
+// is kept for that projector's next quantum and this cut runs without it.
+fn requested_pin(mut db: Db) -> HolderDelta {
+    let Some((take name, take target)) = replace(mut db.tend.pin_request, None) else {
+        return NoHolderChange
+    }
+    match pin_delta(mut db, ProjectorPin, name, target) {
+        Ok(take delta) => take delta,
+        Error(take problem) => {
+            db.tend.pin_refusal = Some((take name, take problem))
+            NoHolderChange
         },
     }
 }

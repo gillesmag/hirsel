@@ -531,6 +531,8 @@ fn law_projector_memory(c: Clock) -> Result[(), Error] waits {
             Paged(3) => {
                 stopped_pages += 1
             },
+            // The publishing page's quantum requests its pin (TEND-5).
+            Paged(0) => (),
             Paged(_) => return Error(MigrationFault),
             Idle => break,
             _ => (),

@@ -414,7 +414,11 @@ fn read_projection(db: Db, decl: ProjectionDecl) -> Result[Projection, Error] wa
 
 fn project_target[K, V](mut p: Projector[K, V], db: Db) -> Result[Snapshot, Error] waits {
     match p.from {
-        Local => Ok(snapshot(db)),
+        // A target held across a requested pin (pin_projection_target).
+        Local => match p.target {
+            Some(held) => Ok(clone(held)),
+            None => Ok(snapshot(db)),
+        },
         Follower(mut remote) => fresh(mut remote, 18446744073709551615u64),
     }
 }
@@ -531,12 +535,16 @@ fn projection_page[K, V](
     Ok(take page)
 }
 
+// The image slot the publishing page names, once its pin holds the target.
+// A Local projector's pin is a holder change, so its quantum only requests it
+// and returns None; the cut class takes it and a later quantum publishes
+// (TEND-5). A pin the cut class could not prepare is this step's refusal.
 fn pin_projection_target[K, V](
     p: Projector[K, V],
     mut db: Db,
     row: Projection,
     target: Snapshot,
-) -> Result[u8, Error] waits {
+) -> Result[Option[u8], Error] {
     let slot = match row.image {
         Some(image) => {
             if image.slot > 1 {
@@ -546,14 +554,42 @@ fn pin_projection_target[K, V](
         },
         None => 0u8,
     }
-    match p.from {
-        Local => {
-            let name = pages.projector_pin_name(p.decl.name, slot)
-            let _ = replace_projector_pin(mut db, name, target)?
-            Ok(slot)
-        },
-        Follower(_) => Ok(0),
+    let Local = p.from else {
+        return Ok(Some(0))
     }
+    let name = pages.projector_pin_name(p.decl.name, slot)
+    if projector_pin_holds(db, name, target) {
+        return Ok(Some(slot))
+    }
+    if pin_in_flight(db, name) {
+        return Ok(None)
+    }
+    if let Some((take refused, take problem)) = replace(mut db.tend.pin_refusal, None) {
+        if refused == name {
+            return Error(take problem)
+        }
+        db.tend.pin_refusal = Some((take refused, take problem))
+    }
+    // One request at a time: another projector's waits for its cut.
+    let free = match db.tend.pin_request {
+        Some((asked, _)) => asked == name,
+        None => true,
+    }
+    if free {
+        db.tend.pin_request = Some((take name, clone(target)))
+    }
+    Ok(None)
+}
+
+// The projector pin `name` holds `target`: its branch at its version. A
+// cut may seal or promote the pin's roots, so their stamps are not compared.
+fn projector_pin_holds(db: Db, name: String, target: Snapshot) -> bool {
+    let k = pin_index(db, ProjectorPin, name)
+    if k == list.len(pages.holder_pins(db.holders)) {
+        return false
+    }
+    let held = pages.holder_pins(db.holders)[k]
+    held.branch == target.branch && held.version == target.head
 }
 
 fn generations_contiguous(row: Projection) -> bool {
@@ -909,7 +945,12 @@ fn publish_projection_page[K, V, E: inert + send, A](
         ))
         Paged(n)
     } else {
-        let slot = pin_projection_target(p, mut db, row, target) ?=> Store
+        let Some(slot) = pin_projection_target(p, mut db, row, target) ?=> Store else {
+            // The target stays held, so the next quantum publishes the page
+            // the pin was requested for.
+            p.target = Some(clone(target))
+            return Ok(Paged(0))
+        }
         ready.pass = None
         if delta {
             let Some(image) = row.image else {
@@ -1273,6 +1314,8 @@ pub fn set_pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] w
     cut_install(mut db, take delta)
 }
 
+// A projector pin as its own cut-made operation; the tended projector takes
+// its pin through the cut class instead (pin_projection_target).
 fn replace_projector_pin(mut db: Db, name: String, s: Snapshot) -> Result[Ticket, Error] waits {
     change_pin(mut db, ProjectorPin, name, s)
 }
