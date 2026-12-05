@@ -243,3 +243,61 @@ fn dev_start_records_only_when_asked() {
         );
     }
 }
+
+/// A development slab Hirsel starts sees the caller's environment and working
+/// directory unchanged, as an executable does: `/bin/sh` on the script's line
+/// would replace a `PWD` naming another directory and drop `A.B`. This test
+/// binary is the slab's host; started as `HOST SCRIPT LAW`, it reports what it saw.
+#[test]
+fn dev_slab_keeps_the_callers_environment() {
+    const LAW: &str = "launcher::laws::dev_slab_keeps_the_callers_environment";
+    const REPORT: &str = "HIRSEL_SLAB_ENVIRONMENT_LAW_REPORT";
+    if let Some(report) = std::env::var_os(REPORT) {
+        let seen = |name| std::env::var(name).unwrap_or_else(|_| "unset".into());
+        fs::write(report, format!("{} {}", seen("PWD"), seen("A.B"))).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let program = dir.path().join("place");
+    let host = std::env::current_exe().unwrap();
+    // An empty image: the launcher reads its (empty) launch section; the host,
+    // this test binary, never maps it.
+    let image = hirsel_mod::slab::Image {
+        target: hirsel_core_layout::Target::X86_64Linux,
+        text_align: 16,
+        data_align: 16,
+        entry: 0,
+        text: Vec::new(),
+        data: Vec::new(),
+        imports: Vec::new(),
+        words: Vec::new(),
+        text_fixups: Vec::new(),
+        data_fixups: Vec::new(),
+        launch: Vec::new(),
+    };
+    let prefix = hirsel_mod::slab::script_prefix(host.as_os_str().as_encoded_bytes());
+    fs::write(&program, image.encode_with_prefix(&prefix)).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let report = dir.path().join("report");
+    let elsewhere = dir.path().display().to_string();
+    let mut command =
+        super::dev::plain(&program, &[LAW, "--exact", "--nocapture"].map(String::from));
+    command
+        .env(REPORT, &report)
+        .env("PWD", &elsewhere)
+        .env("A.B", "1");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
+    let mut child = super::dev::start_plain(command, &work, &listener, timing, None, None).unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    while child.exited().unwrap().is_none() {
+        assert!(Instant::now() < end, "dev slab did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        fs::read_to_string(&report).unwrap(),
+        format!("{elsewhere} 1")
+    );
+}

@@ -104,12 +104,26 @@ pub fn read_services(file: &std::fs::File) -> io::Result<Services> {
         .map(Option::unwrap_or_default)
 }
 
-/// The slab host a development slab script at `path` names, for a launcher that
-/// runs `HOST SCRIPT ARGS...` itself instead of through the script's `/bin/sh`
-/// line, which resets an inherited `PWD` that does not name the working directory.
-/// None when `path` is not a slab script (or cannot be opened, as for a bare name
-/// a command looks up on `PATH`).
-pub fn slab_host(path: &Path) -> io::Result<Option<std::path::PathBuf>> {
+/// The command that starts the program at `path`, for every program Hirsel starts.
+/// A development slab script runs as `HOST SCRIPT`, the command its `/bin/sh` line
+/// would exec, so the program sees the caller's environment and working directory
+/// unchanged, as an executable does: sh would replace a `PWD` that names another
+/// directory and drop variables whose names are not shell names (`A.B`). Anything
+/// else (an executable, or a bare name a command looks up on `PATH`) runs as itself.
+pub fn command(path: &Path) -> io::Result<Command> {
+    Ok(match slab_host(path)? {
+        Some(host) => {
+            let mut command = Command::new(host);
+            command.arg(path);
+            command
+        }
+        None => Command::new(path),
+    })
+}
+
+/// The slab host a development slab script at `path` names. None when `path` is
+/// not a slab script (or cannot be opened, as for a bare name on `PATH`).
+fn slab_host(path: &Path) -> io::Result<Option<std::path::PathBuf>> {
     use hirsel_mod::slab;
     use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::FileExt as _;
@@ -215,7 +229,7 @@ pub fn run(image: &Path, arguments: impl IntoIterator<Item = OsString>) -> io::R
             "launcher run requires a built Hirsel executable",
         ));
     }
-    let mut command = Command::new(&image);
+    let mut command = self::command(&image)?;
     command.args(arguments);
     let status = execute(&mut command, &image)
         .map_err(|e| io::Error::new(e.kind(), format!("run execution {image:?}: {e}")))?;

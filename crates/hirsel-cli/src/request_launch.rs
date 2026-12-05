@@ -430,7 +430,7 @@ pub(super) fn finish(
         env.result = json!({"build":output,"guest":null});
         if let Some(native) = &output.native {
             let path = std::fs::canonicalize(&native.executable)?;
-            let mut guest = runner.command(&path);
+            let mut guest = runner.command(&path)?;
             guest.args(run_args).stdout(std::process::Stdio::null());
             crate::tape_cli::verdict::execute(
                 &mut guest,
@@ -584,7 +584,7 @@ pub(super) fn finish(
                     status.code().unwrap_or(1)
                 })
             } else {
-                let program = runner.command(&path);
+                let program = runner.command(&path)?;
                 let mut argv = vec![program.get_program().to_owned()];
                 argv.extend(program.get_args().map(ToOwned::to_owned));
                 argv.extend(run_args.into_iter().map(Into::into));
@@ -759,7 +759,7 @@ fn structured_run(
             return profile.capture(&path, args, record_path, Some(streams));
         }
         let [stdout, stderr] = streams;
-        let mut program = runner.command(&path);
+        let mut program = runner.command(&path)?;
         program
             .args(args)
             .stdout(stdout.try_clone()?)

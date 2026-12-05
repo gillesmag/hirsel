@@ -10,6 +10,7 @@ use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::{self, Seek, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -122,7 +123,15 @@ pub(super) fn start<D: Destination>(
     cgroup: Option<&std::fs::File>,
     serving: bool,
 ) -> io::Result<Spawned> {
-    let prepared = prepare(command, FdTable::program(slots)?)?;
+    let mut prepared = prepare(command, FdTable::program(slots)?)?;
+    // A development slab runs as `HOST SCRIPT` (`hirsel_launch::command`); the
+    // script path is already absolute, since the child changes directory first.
+    let script = Path::new(OsStr::from_bytes(prepared.program.as_bytes()));
+    let host = hirsel_launch::command(script)?;
+    if host.get_program() != script.as_os_str() {
+        prepared.program = cstring(host.get_program())?;
+        prepared.argv.insert(0, prepared.program.clone());
+    }
     platform::start(&prepared, workdir, cgroup, serving)
 }
 

@@ -23,6 +23,14 @@ pub const SCRIPT_HEADER: usize = LAUNCHER.len() + OFFSET_LEN + 1;
 /// A shell launcher for an absolute host path. The path is one literal word
 /// even when it contains spaces, quotes or newlines. Only the fixed interpreter
 /// path goes on the kernel's shebang line.
+///
+/// Every slab Hirsel starts runs as `HOST SCRIPT ARGS...` itself
+/// (`hirsel_launch::command`), with the environment and working directory untouched.
+/// A Place release launch execs its verified image by descriptor and is never a slab.
+/// A person who runs the script directly gets `/bin/sh` semantics instead: sh may
+/// replace an inherited `PWD` that names a directory other than the working one, and
+/// may drop inherited variables whose names are not shell names (`A.B`, `X-Y`), as
+/// dash does. The prefix stays a shell line because this image is development-only.
 pub fn script_prefix(host: &[u8]) -> Vec<u8> {
     let mut command = b"exec '".to_vec();
     for &byte in host {
@@ -41,8 +49,7 @@ pub fn script_prefix(host: &[u8]) -> Vec<u8> {
 }
 
 /// The host path a [`script_prefix`] names, so a launcher can run
-/// `HOST SCRIPT ARGS...` itself. Running the script through `/bin/sh` resets an
-/// inherited `PWD` that does not name the working directory; an executable keeps it.
+/// `HOST SCRIPT ARGS...` itself instead of through `/bin/sh`.
 pub fn script_host(script: &[u8]) -> Option<Vec<u8>> {
     let command = script.get(SCRIPT_HEADER..script_offset(script)?)?;
     let quoted = command

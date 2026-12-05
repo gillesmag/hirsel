@@ -144,19 +144,19 @@ impl Runner {
         Ok(Self::Qemu { emulator, sysroot })
     }
 
-    pub fn command(&self, executable: &std::path::Path) -> Command {
-        match self {
-            Self::Native => Command::new(executable),
+    pub fn command(&self, executable: &std::path::Path) -> io::Result<Command> {
+        Ok(match self {
+            Self::Native => hirsel_launch::command(executable)?,
             Self::Qemu { emulator, sysroot } => {
                 let mut command = Command::new(emulator);
                 command.arg("-L").arg(sysroot).arg(executable);
                 command
             }
-        }
+        })
     }
 
-    pub fn test_command(&self, executable: &Path) -> Command {
-        let mut command = self.command(executable);
+    pub fn test_command(&self, executable: &Path) -> io::Result<Command> {
+        let mut command = self.command(executable)?;
         // Tests are standalone runs. A place launcher owns its descriptor
         // numbers, parent PID, scratch path, socket activation and tape.
         for name in [
@@ -183,7 +183,7 @@ impl Runner {
         ] {
             command.env_remove(name);
         }
-        command
+        Ok(command)
     }
 }
 
@@ -438,7 +438,7 @@ fn finish_test_launch(
     timeout: Option<Duration>,
 ) -> Result<TestLaunch, NativeStop> {
     let executable = std::fs::canonicalize(&built.executable)?;
-    let mut command = runner.test_command(&executable);
+    let mut command = runner.test_command(&executable)?;
     if options.manifest_test_grants {
         command.env(hirsel_core_ids::launch::TEST_MANIFEST_GRANTS_ENV, "1");
     }

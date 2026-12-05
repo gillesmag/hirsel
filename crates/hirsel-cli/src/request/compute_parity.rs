@@ -382,7 +382,7 @@ fn native_trace(executable: &Path, frames: &[Frame<'_>]) -> Result<Vec<Outcome>,
     }
     input.rewind()?;
     let output = Runner::Native
-        .test_command(executable)
+        .test_command(executable)?
         .stdin(input)
         .output()?;
     let stopped = || {

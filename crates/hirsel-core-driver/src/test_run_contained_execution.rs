@@ -196,7 +196,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
         let image = build_image("1");
         let image_two = build_image("2");
         let run = |mode: &str, binary: &Path| {
-            let command = execution.runner.command(binary);
+            let command = execution.runner.command(binary).unwrap();
             Command::new("timeout")
                 .arg("120s")
                 .arg(command.get_program())
@@ -210,6 +210,7 @@ fn contained_calls_run_in_the_tasks_own_instance() {
             let out = execution
                 .runner
                 .command(&image)
+                .unwrap()
                 .arg(format!("--hirsel-set=host.foreign.wasm_stack={bytes}"))
                 .arg("stack")
                 .output()
@@ -560,6 +561,7 @@ fn contained_recipes_pin_their_module() {
             let run = execution
                 .runner
                 .command(&law.path("sealed-program"))
+                .unwrap()
                 .output()
                 .unwrap();
             assert!(run.status.success(), "{engine}: {run:?}");

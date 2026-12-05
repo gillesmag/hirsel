@@ -37,7 +37,7 @@ impl TestProduct<'_> {
         record_options.replay = None;
         let slots = super::InheritedSlots::take(&mut record_options);
         let built = self.0.build(test, &record_options)?;
-        let mut cmd = runner.test_command(&std::fs::canonicalize(&built.executable)?);
+        let mut cmd = runner.test_command(&std::fs::canonicalize(&built.executable)?)?;
         if record_options.manifest_test_grants {
             cmd.env(hirsel_core_ids::launch::TEST_MANIFEST_GRANTS_ENV, "1");
         }
@@ -131,7 +131,7 @@ impl TestProduct<'_> {
             diagnose: false,
         });
         let replay_built = self.0.build(test, &replay_options)?;
-        let replay = runner.test_command(&std::fs::canonicalize(&replay_built.executable)?);
+        let replay = runner.test_command(&std::fs::canonicalize(&replay_built.executable)?)?;
         let observe = Observe {
             laws: None,
             coverage: None,
