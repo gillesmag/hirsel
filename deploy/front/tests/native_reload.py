@@ -9,7 +9,8 @@ mount, the over-cap 413 with nothing forwarded, the control-socket trigger, a
 refusal while the previous epoch still drains, an ungranted file route, the
 `rollback` manifest, forwarded-header stripping, recovery from the
 committed record after a restart, response gzip in the shape of nginx-tests
-`gzip.t`, and admission in the shape of `limit_req.t` and `limit_conn.t`. The
+`gzip.t`, replies of unknown length in the shape of `proxy_chunked.t`, and
+admission in the shape of `limit_req.t` and `limit_conn.t`. The
 transform and the admission are taken from `fixtures/registry.hcfg`, and
 `--check-config` must accept that file and refuse what a reload refuses.
 """
@@ -69,6 +70,10 @@ TEXTS = {
     "/text/ceiling": NOISE[:MAX_BYTES],
     "/text/over": NOISE,
 }
+# Upstream bodies whose length the head does not give: chunked, ended by close, or a
+# chunked body cut before its last chunk. Each block is one upstream chunk or write.
+BLOCKS = [b"first block\n", b"second block\n" * 40, b"third\n"]
+UNMEASURED = b"".join(BLOCKS)
 
 
 def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
@@ -113,6 +118,9 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
         ("submit", Route(table: "public", paths: [Exact("/v1/submit")], methods: Some([Post]),
             admission: Some("submit"), action: Proxy(upstream: "old", failure: Gateway),
             request_body_max: Some(1), response_body_max: Some(64))),
+        ("unmeasured", Route(table: "public", paths: [Exact("/unmeasured/chunked"),
+            Exact("/unmeasured/eof"), Exact("/unmeasured/cut")],
+            action: Proxy(upstream: "old", failure: Gateway))),
         ("text", Route(table: "public", paths: [Exact("/text/large"), Exact("/text/small"),
             Exact("/text/ceiling"), Exact("/text/over")],
             action: Proxy(upstream: "old", failure: Gateway), transform: Some("text-gzip"))),
@@ -227,7 +235,29 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.text(False)
 
+    def unmeasured(self, body):
+        """An unknown-length reply: chunked, close-delimited, or chunked and cut mid-body."""
+        kind = self.path.rsplit("/", 1)[1]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        if kind == "eof":
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        else:
+            self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        if not body:
+            return
+        for block in BLOCKS[:1] if kind == "cut" else BLOCKS:
+            self.wfile.write(block if kind == "eof" else b"%x\r\n%s\r\n" % (len(block), block))
+            self.wfile.flush()
+        if kind == "chunked":
+            self.wfile.write(b"0\r\n\r\n")
+        self.close_connection = kind != "chunked"
+
     def text(self, body):
+        if self.path.startswith("/unmeasured/"):
+            return self.unmeasured(body)
         payload = TEXTS[self.path]
         self.send_response(200)
         self.send_header("Content-Type", f"{MEDIA}plain; charset=utf-8")
@@ -329,6 +359,53 @@ def compression(origin):
     assert (status, body) == (200, TEXTS["/text/small"]), status
     assert "Content-Encoding" not in headers, headers
 
+
+def read_chunked(incoming):
+    """A chunked body (RFC 9112 7.1) and whether it ended with its last chunk."""
+    body = b""
+    while (line := incoming.readline()).endswith(b"\r\n"):
+        size = int(line.split(b";")[0], 16)
+        if size == 0:
+            return body, incoming.readline() == b"\r\n"
+        data = incoming.read(size + 2)
+        if len(data) < size + 2:
+            return body + data[:size], False
+        assert data.endswith(b"\r\n"), data[-8:]
+        body += data[:size]
+    return body, False
+
+
+def unmeasured(origin):
+    """nginx-tests proxy_chunked.t: a reply of unknown length."""
+    def send(sock, method, path, version="1.1"):
+        sock.sendall(f"{method} /unmeasured/{path} HTTP/{version}\r\n".encode() + ADDRESS + b"\r\n")
+
+    def head(incoming, version="1.1"):
+        line = incoming.readline().split()
+        assert line and line[0] == f"HTTP/{version}".encode(), line
+        return int(line[1]), http.client.parse_headers(incoming)
+
+    # HEAD sends the GET's framing field and no body; the connection reads on.
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        send(sock, "HEAD", "chunked")
+        status, headers = head(incoming)
+        assert status == 200 and headers["Transfer-Encoding"] == "chunked", dict(headers)
+        assert "Content-Length" not in headers, dict(headers)
+        assert request(sock, incoming) == (200, b"old\n")
+    # HTTP/1.0 cannot carry chunked: no framing field, and the close ends the body.
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        send(sock, "GET", "chunked", "1.0")
+        status, headers = head(incoming, "1.0")
+        assert status == 200, status
+        assert "Transfer-Encoding" not in headers and "Content-Length" not in headers, dict(headers)
+        assert incoming.read() == UNMEASURED
+    # An upstream cut mid-body gets no last chunk, and the connection closes.
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        send(sock, "GET", "cut")
+        status, headers = head(incoming)
+        assert status == 200 and headers["Transfer-Encoding"] == "chunked", dict(headers)
+        assert read_chunked(incoming) == (BLOCKS[0], False)
+        assert incoming.read() == b""
 
 def source(ip):
     return f"Host: front.example\r\nCF-Connecting-IP: {ip}\r\n".encode()
@@ -489,6 +566,7 @@ def run(hirsel, binary, work, libraries, server):
             assert request(keep, reading) == (200, b"old\n")
             assert request(keep, reading, path="/static/asset.txt") == (200, b"static asset\n")
             compression(origin)
+            unmeasured(origin)
             with unix(origin) as limited, limited.makefile("rb") as limiting:
                 start_upload(limited, 2)
                 assert read_response(limiting)[0] == 413

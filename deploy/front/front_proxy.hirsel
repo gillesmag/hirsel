@@ -216,10 +216,11 @@ fn finish(
         }
     }
     if head || frame == Empty || frame == ContentLength(0) {
+        // A HEAD sends the GET's framing: its length when advertised, else chunked on 1.1.
         let mut response = if std.http.method(req) == b"HEAD" {
             match advertised {
                 Some(n) => std.http.response_measured(status, n, no_body)?,
-                None => std.http.response(status, list.new(), false)?,
+                None => std.http.response_unmeasured(status, no_body)?,
             }
         } else {
             std.http.response(status, list.new(), false)?
