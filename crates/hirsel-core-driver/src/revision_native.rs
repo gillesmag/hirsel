@@ -311,8 +311,8 @@ fn revision_cases() -> Vec<RevisionCase> {
                 Std::Tree,
                 Std::Edit(
                     "codec.hirsel",
-                    "code.describe(describe_u64), 8,",
-                    "code.describe(describe_u64), 9,",
+                    "code.describe(describe_u64),\n        8,",
+                    "code.describe(describe_u64),\n        9,",
                 ),
             ),
             expect: Differ,
