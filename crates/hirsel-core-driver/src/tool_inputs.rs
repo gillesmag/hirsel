@@ -610,8 +610,30 @@ pub(crate) fn keyed_environment(children: &[(&str, &[u8])]) -> ContentHash {
 /// process (main), so a child inherits none.
 pub(crate) fn tool_command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
+    hirsel_guard::toolchain(&mut command);
     command.env_clear().stdin(Stdio::null());
     command
+}
+
+/// The failure of a [`tool_command`] that ran as `shown` and returned `output`:
+/// the memory-limit refusal naming the tool when the limit stopped it, else its
+/// exit status or signal and its standard error.
+pub(crate) fn tool_failure(
+    shown: impl std::fmt::Display,
+    program: &OsStr,
+    output: &std::process::Output,
+) -> String {
+    let tool = Path::new(program).file_name().unwrap_or(program);
+    if let Some(refusal) =
+        hirsel_guard::toolchain_exhausted(&tool.to_string_lossy(), &output.stderr)
+    {
+        return refusal;
+    }
+    format!(
+        "{shown}: {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim_end()
+    )
 }
 
 /// What an input contributes to an identity: its path and bytes. Its stat is

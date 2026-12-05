@@ -87,10 +87,10 @@ pub(crate) fn command(command: &mut Command) -> Result<Vec<u8>, NativeStop> {
         .output()
         .map_err(|e| NativeStop::Link(format!("launch {command:?}: {e}")))?;
     if !result.status.success() {
-        return Err(NativeStop::Link(format!(
-            "{command:?}: {}\n{}",
-            result.status,
-            String::from_utf8_lossy(&result.stderr)
+        return Err(NativeStop::Link(crate::tool_inputs::tool_failure(
+            format_args!("{command:?}"),
+            command.get_program(),
+            &result,
         )));
     }
     Ok(result.stdout)

@@ -7,8 +7,10 @@
 //! limit refuses ends the process at once with exit status [`EXIT_STATUS`] and
 //! `hirsel: memory limit 4G reached (HIRSEL_MEMORY_LIMIT); ...` on stderr,
 //! instead of growing until the host thrashes. Child processes, native
-//! executables included, inherit the limit. The hard limit stays as inherited
-//! so that [`sanitized`] can lift the soft one for a sanitizer's child alone:
+//! executables included, inherit the limit; a compiler or linker Hirsel starts
+//! for the user has it set again in the child ([`toolchain`]). The hard limit
+//! stays as inherited so that [`sanitized`] can lift the soft one for a
+//! sanitizer's child alone:
 //! AddressSanitizer reserves terabytes of shadow address space that the data
 //! limit counts, and the run's cgroup or pool reservation still bounds it.
 //!
@@ -358,6 +360,64 @@ pub fn parse_limit(text: &[u8]) -> Option<u64> {
 pub fn sanitized(command: &mut std::process::Command) -> &mut std::process::Command {
     host::lift_for_sanitizer(command);
     command
+}
+
+/// `command` as a toolchain child: a compiler, linker or archiver Hirsel starts
+/// on the user's behalf. It runs under [`toolchain_limit`], set in the child
+/// itself rather than left to inheritance, and writes no core file.
+pub fn toolchain(command: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::unix::process::CommandExt;
+    host::limit_toolchain(command, toolchain_limit());
+    let mut core = libc::rlimit {
+        rlim_cur: libc::RLIM_INFINITY,
+        rlim_max: libc::RLIM_INFINITY,
+    };
+    // SAFETY: getrlimit writes one record.
+    unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut core) };
+    core.rlim_cur = 0;
+    // SAFETY: setrlimit is an async-signal-safe system call reading one record.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setrlimit(libc::RLIMIT_CORE, &core) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command
+}
+
+/// The memory limit a [`toolchain`] child runs under: this process's own
+/// [`limit`] on Linux. Darwin's limit is this process's allocator arena, which
+/// a child does not share, so there a toolchain child has none.
+pub fn toolchain_limit() -> Option<u64> {
+    if host::CHILD_LIMIT { limit() } else { None }
+}
+
+/// The memory-limit refusal for `tool`, a [`toolchain`] child that failed with
+/// `stderr`, when that shows the limit stopped it: LLVM's `out of memory` or
+/// `std::bad_alloc`, or a thread the limit refused (`std::system_error`,
+/// `Resource temporarily unavailable`). `None` when it failed some other way
+/// or ran with no limit.
+pub fn toolchain_exhausted(tool: &str, stderr: &[u8]) -> Option<String> {
+    let limit = toolchain_limit()?;
+    let stderr = String::from_utf8_lossy(stderr);
+    let thread =
+        stderr.contains("std::system_error") && stderr.contains("Resource temporarily unavailable");
+    if !thread && !stderr.contains("out of memory") && !stderr.contains("std::bad_alloc") {
+        return None;
+    }
+    let mut line = Line::new();
+    line.text(b"memory limit ")
+        .size(limit)
+        .text(b" reached (HIRSEL_MEMORY_LIMIT); ")
+        .text(tool.as_bytes())
+        .text(if thread {
+            b" could not start a thread".as_slice()
+        } else {
+            b" ran out of memory".as_slice()
+        });
+    Some(String::from_utf8_lossy(&line.bytes[..line.len]).into_owned())
 }
 
 /// The worker count allowed by the process's available CPUs and `HIRSEL_JOBS`,

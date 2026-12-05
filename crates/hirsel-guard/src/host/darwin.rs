@@ -150,6 +150,12 @@ pub(crate) fn limit() -> Option<u64> {
 /// Nothing to lift: a child holds no limit it did not set itself.
 pub(crate) fn lift_for_sanitizer(_command: &mut Command) {}
 
+/// The limit is this process's arena, which a child does not share.
+pub(crate) const CHILD_LIMIT: bool = false;
+
+/// Nothing to set: a child holds no limit it did not set itself.
+pub(crate) fn limit_toolchain(_command: &mut Command, _limit: Option<u64>) {}
+
 /// Thread stacks lie outside the arena, so the limit never refuses a thread.
 pub(crate) fn data_used() -> Option<u64> {
     None

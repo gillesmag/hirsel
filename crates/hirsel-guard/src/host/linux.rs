@@ -67,6 +67,26 @@ pub(crate) fn lift_for_sanitizer(command: &mut Command) {
     }
 }
 
+/// A child's data limit is its own `RLIMIT_DATA`, which [`limit_toolchain`] sets.
+pub(crate) const CHILD_LIMIT: bool = true;
+
+/// Set `limit` as the soft data limit in `command`'s child, never above the
+/// hard one; with no limit, the hard one.
+pub(crate) fn limit_toolchain(command: &mut Command, limit: Option<u64>) {
+    use std::os::unix::process::CommandExt;
+    let mut data = data_limit();
+    data.rlim_cur = limit.map_or(data.rlim_max, |limit| limit.min(data.rlim_max));
+    // SAFETY: setrlimit is an async-signal-safe system call reading one record.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setrlimit(libc::RLIMIT_DATA, &data) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// The private writable memory the limit counts (`VmData`), for a thread
 /// creation the limit may have refused. It allocates: the caller is not the
 /// allocator.

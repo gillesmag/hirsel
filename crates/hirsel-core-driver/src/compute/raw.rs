@@ -182,8 +182,7 @@ impl ComputeKit {
     }
 
     fn command(&self, program: &Path) -> Command {
-        let mut command = Command::new(program);
-        command.env_clear();
+        let mut command = crate::tool_inputs::tool_command(program);
         if !self.frontend_libraries().is_empty() {
             command.env("LD_LIBRARY_PATH", self.root.join("lib"));
         }
@@ -225,6 +224,7 @@ const CLANG_PROFILE: &[&str] = &[
     "-fvisibility=hidden",
     "-Oz",
     "-flto=full",
+    "-fno-crash-diagnostics",
     "-c",
 ];
 const LINK_PROFILE: &[&str] = &[
@@ -296,10 +296,10 @@ fn execute(program: &Path, command: &mut Command) -> io::Result<()> {
         .output()
         .map_err(|e| io::Error::other(format!("{}: {e}", program.display())))?;
     if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "{}: {}",
+        return Err(io::Error::other(crate::tool_inputs::tool_failure(
             program.display(),
-            String::from_utf8_lossy(&output.stderr)
+            program.as_os_str(),
+            &output,
         )));
     }
     Ok(())

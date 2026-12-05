@@ -1188,6 +1188,20 @@ server keeps serving. A server re-reads its executable's identity for each
 request, refuses the request and exits once the file holds another
 toolchain or is gone.
 
+A tool a compiler starts for the user (clang and `ld.lld` for compute, the
+link editor, `llvm-ar` and `llvm-objcopy`) runs under a limit the compiler
+sets in it, never one it inherits by accident. On Linux that is the
+compiler's own memory limit (`HIRSEL_MEMORY_LIMIT`, 4G when unset), set as
+the tool's soft `RLIMIT_DATA` when it starts. On macOS the compiler's limit
+is its own allocator's arena, which a tool does not share, so a tool runs
+with no memory limit. A tool writes no core file. A tool the limit stops
+fails the build with the memory-limit refusal in place of its own output,
+such as `memory limit 4G reached (HIRSEL_MEMORY_LIMIT); clang ran out of
+memory`, or `... ld.lld could not start a thread` when the limit refused a
+thread's stack. The compiler itself stayed within its limit, so the build
+fails with its usual status, not 71. Any other tool failure reports the
+tool's exit status or signal and its standard error.
+
 A request that panics fails alone: its client is answered with status 101,
 and the server drops every remembered derivation, since the request may
 have left one half made, and serves the next request. After each request,
