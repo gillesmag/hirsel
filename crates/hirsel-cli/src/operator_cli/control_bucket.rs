@@ -69,6 +69,17 @@ struct Identity<'a> {
     access: &'a str,
 }
 
+// The control writer must not be the Place writer: a shared key would let every
+// worker write the control prefix (fleet.md "Bare-Box").
+fn scoped(worker: &[u8], writer: &[u8]) -> Result<(), Error> {
+    if serde_json::from_slice::<Identity>(worker)?.access
+        == serde_json::from_slice::<Identity>(writer)?.access
+    {
+        return Err("give fleet_control_write its own restricted control-prefix credential".into());
+    }
+    Ok(())
+}
+
 pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
     let _launcher = crate::launcher::lock(state)?;
     let _bootstrap = crate::launcher::found::controller_lock(state)?;
@@ -99,12 +110,7 @@ pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
         .stdout(Stdio::piped());
     hirsel_launch::services(&program)?.direct(&mut cmd)?;
     let writer = bootstrap.configure(&mut cmd, state)?;
-    let worker = Vault::at(state).resolve(FLEET_WORKER)?;
-    if serde_json::from_slice::<Identity>(&worker)?.access
-        == serde_json::from_slice::<Identity>(&writer.material)?.access
-    {
-        return Err("give fleet_control_write its own restricted control-prefix credential".into());
-    }
+    scoped(&Vault::at(state).resolve(FLEET_WORKER)?, &writer.material)?;
     let bytes = secret_rights::encode(&[writer])?;
     let (reader, mut write) = io::pipe()?;
     let read = crate::launcher::above_launch_slots(reader.as_raw_fd())?;
@@ -150,4 +156,22 @@ pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
         return Err("failed to release the retired control writer".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    fn credential(access: &str) -> Vec<u8> {
+        format!(r#"{{"AccessKeyId":"{access}","SecretAccessKey":"s","Token":"","Expiration":""}}"#)
+            .into_bytes()
+    }
+
+    #[test]
+    fn control_writer_refuses_the_place_writer_key() {
+        let shared = super::scoped(&credential("AKIAPLACE"), &credential("AKIAPLACE"));
+        assert!(
+            shared.is_err_and(|e| e.to_string().contains("its own restricted")),
+            "a control writer sharing the Place writer's key was accepted"
+        );
+        super::scoped(&credential("AKIAPLACE"), &credential("AKIACONTROL")).unwrap();
+    }
 }

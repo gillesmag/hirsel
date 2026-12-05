@@ -339,3 +339,61 @@ fn release_seat_cutover(
     }
     fail("operator received no terminal deploy state")
 }
+
+// Whether a connection reached the law's operator socket within `wait_ms`.
+fn catalog_asked(mut l: UnixListener, clock: Clock, wait_ms: u64) -> bool waits {
+    let due = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), wait_ms))
+    match host.accept_unix(mut l, due) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+/// bug: A controller that is not the founding host's service enrolls itself as founder: it asks the Catalog at its own `operator.sock` for an attestation and signs a founder seed, so a standby takes over the founder's identity.
+/// oracle: FLT-4 and fleet.md "Bare-Box": only the founding host service enrolls the founder. The controller is the started one with a Fleet bucket and a head source, its own node Serving, and the law listens on `operator.sock` in the Fleet socket root. With no local Catalog `EnrollFounder` answers `DeployRefused(TargetNotServing)` and no connection reaches the socket. The same controller given the founder's local Catalog connects to the socket.
+@test
+fn non_founder_controller_never_asks_the_catalog(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(cl.port))
+    cl
+        .control = result
+        .unwrap(live.control_start(
+        cl.db,
+        0,
+        clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+        Some(live.FleetBucket(
+            net: network,
+            bucket: fleet_root(take endpoint),
+            access: "AKIAFLEETMOVE",
+            key: secret.share(cl.key),
+            session_token: "",
+        )),
+        tasks,
+        clock,
+        random,
+    ))
+    let mut catalog = result.unwrap(host.listen_unix(network, "fleet", "operator.sock", 4u16))
+    let DeployRefused(why) = operator_ask(mut cl, EnrollFounder) else {
+        fail("a controller with no local Catalog enrolled as founder")
+    }
+    if why != TargetNotServing || catalog_asked(mut catalog, clock, 0u64) {
+        fail("a controller with no local Catalog asked the Catalog to enroll it")
+    }
+    cl.deliveries.local_catalog_net = Some(network)
+    let _ = operator_ask(mut cl, EnrollFounder)
+    if !catalog_asked(mut catalog, clock, 0u64) {
+        fail("fixture: the founder's controller did not reach its local Catalog")
+    }
+    move_done(take cl)
+}
