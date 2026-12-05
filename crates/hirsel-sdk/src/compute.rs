@@ -111,15 +111,7 @@ pub fn files(
     if path_collision(&paths).is_some() {
         return Err("colliding compute stub paths".into());
     }
-    // Full-line comments document the template; the shipped loader leaves them out.
-    let mut js: String = include_str!("sdk_compute.js")
-        .lines()
-        .filter(|line| {
-            let line = line.trim_start();
-            !line.starts_with("//") || line.starts_with("// @")
-        })
-        .flat_map(|line| [line, "\n"])
-        .collect();
+    let mut js = shipped(include_str!("sdk_compute.js"));
     writeln!(
         js,
         "const artifactHash = {}, descriptorHash = {};",
@@ -186,7 +178,7 @@ pub fn files(
     }
     let mut files = BTreeMap::from([
         ("index.js", js),
-        ("codec.js", RUNTIME.to_owned()),
+        ("codec.js", shipped(RUNTIME)),
         ("codec.d.ts", DECLARATIONS.to_owned()),
         ("index.d.ts", ts),
     ]);
@@ -199,4 +191,15 @@ pub fn files(
     let inventory = crate::browser::module_manifest(names)?;
     files.insert("modules.json", inventory);
     Ok(files)
+}
+
+// Comments and indentation document a loader template; the shipped loader
+// leaves them out. The templates hold no multi-line string or template literal.
+fn shipped(template: &str) -> String {
+    template
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//") || line.starts_with("// @"))
+        .flat_map(|line| [line, "\n"])
+        .collect()
 }

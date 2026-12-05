@@ -48,8 +48,8 @@ function ownedLength(bytes, message) {
 }
 
 // Built once per instance and reused, so an encoded call allocates nothing.
-function instance(module, descriptor) {
-  const guest = new WebAssembly.Instance(module, {}).exports;
+function instance(made, descriptor) {
+  const guest = made.exports;
   const buffer = guest.memory.buffer;
   const e = none();
   for (const name of names) {
@@ -153,15 +153,29 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
   const exports = WebAssembly.Module.exports(module).map(e => e.name+'/'+e.kind).sort();
   if (exports.join() !== [...names.map(n => n+'/function'),'memory/memory'].sort().join()
       || WebAssembly.Module.imports(module).length) throw new Error('invalid compute ABI exports');
-  // One instance per seat.
-  const calls = {live:instance(module, descriptor)};
-  // An idle instance for the next open.
-  let spare;
+  // Instances are made asynchronously: Chrome refuses a synchronous one over 8 MB on the main thread.
+  const ready = async () => instance(await WebAssembly.instantiate(module, {}), descriptor);
+  // Only for a seat whose refill has not landed yet. An open seat draws from `pool`.
+  function now(seat) {
+    try { return instance(new WebAssembly.Instance(module, {}), descriptor); }
+    catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      refill(seat === calls ? calls : pool);
+      throw new Error('compute instance is not ready yet; retry on a later task', {cause:error});
+    }
+  }
+  function refill(seat) {
+    if (!seat.live && !seat.filling)
+      seat.filling = ready().then(made => { seat.live ??= made; }, () => {}).then(() => { seat.filling = undefined; });
+  }
+  // One instance per seat. `pool` holds an idle instance for the next open.
+  const calls = {live:await ready()}, pool = {};
   const wire = {maxBytes:descriptor.wireBytes, maxNodes:descriptor.maxNodes, maxDepth:descriptor.maxDepth};
   const key = new Uint8Array(16), keyWords = new DataView(key.buffer);
   function retire(seat) {
     seat.live = undefined;
     seat.retired = seat.machine;
+    if (seat === calls) refill(calls);
   }
   function stop(seat) {
     const row = seat.live.control(4);
@@ -186,7 +200,7 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
         plan = planArguments(entry.parameters, args, wire);
         size = plan.size;
       }
-      seat.live ??= instance(module, descriptor);
+      seat.live ??= now(seat);
       const {e, memory, control, checkSpan, span, details} = seat.live;
       let keyLo = 0n, keyHi = 0n;
       // A machine keeps the key it opened with.
@@ -262,21 +276,30 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
   const call = none(), rawInto = none();
   members(calls, 'call', call, rawInto);
   if (descriptor.state === null) return {call,rawInto};
+  pool.live = await ready();
   const open = none();
   for (const entry of descriptor.entries) {
     if (entry.role !== 'open') continue;
     const result = decoders[entry.id];
     bind(open, entry.path, (...args) => {
-      const seat = {live:spare};
-      spare = undefined;
-      const outcome = execute(seat, entry, args.pop(), null, args, null, result);
+      const seat = {live:pool.live};
+      pool.live = undefined;
       // `Result[S, E]` crossed as `Result[(), E]`, and `S` as the empty frame.
-      const whole = entry.result.root[0] === 0, made = seat.live?.rest() === 5;
-      abi(made === (outcome.tag === 'Returned' && (whole || outcome.value.tag === 'Ok')), 'invalid open result');
-      if (!made) {
-        spare = seat.live;
-        return outcome;
+      const whole = entry.result.root[0] === 0;
+      let made = false, outcome;
+      try {
+        outcome = execute(seat, entry, args.pop(), null, args, null, result);
+        made = seat.live?.rest() === 5;
+        abi(made === (outcome.tag === 'Returned' && (whole || outcome.value.tag === 'Ok')), 'invalid open result');
+      } catch (error) {
+        // An instance that broke the ABI is not reused.
+        if (error instanceof EngineFault) seat.live = undefined;
+        throw error;
+      } finally {
+        if (!made) pool.live ??= seat.live;
+        refill(pool);
       }
+      if (!made) return outcome;
       seat.machine = true;
       const rawInto = {}, value = {
         rawInto,
@@ -291,7 +314,7 @@ export async function load(source, {crypto = globalThis.crypto} = {}) {
           seat.retired = true;
           abi(live.e.hc_close() === 0 && live.rest() === 0, 'invalid close');
           seat.retired = false;
-          spare = live;
+          pool.live = live;
         },
       };
       for (const role of ['step','view']) members(seat, role, value[role] = none(), rawInto[role] = none());

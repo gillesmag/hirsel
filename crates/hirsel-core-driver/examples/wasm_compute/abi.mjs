@@ -374,23 +374,38 @@ if (process.argv[4]) {
     await assert.rejects(load(served(mismatch)), /digest mismatch/);
     assert.ok((await load(served(binary))).open);
     const limits = {bytes:1400000n,steps:10000000n};
-    const original = WebAssembly.Instance;
-    let memory, inject, instances = 0;
-    WebAssembly.Instance = new Proxy(original,{construct(ctor,args) {
-        const instance = Reflect.construct(ctor,args);
+    const original = WebAssembly.Instance, later = WebAssembly.instantiate;
+    // `instances` counts every instance made, `sync` those made by `new WebAssembly.Instance`.
+    let memory, inject, instances = 0, sync = 0;
+    // `memory` is the memory of the instance that began the latest call.
+    const wrap = instance => {
         instances++;
         const exports = instance.exports;
-        memory = exports.memory;
-        return {exports:{...exports,hc_run() {
+        return {exports:{...exports,hc_begin(...args) {
+            memory = exports.memory;
+            return exports.hc_begin(...args);
+        },hc_run() {
             if (inject === 'trap') throw new WebAssembly.RuntimeError('injected');
             const status = exports.hc_run();
             if (inject === 'bad status') return 99;
             if (inject === 'bad span') new DataView(memory.buffer).setUint32(exports.hc_control()+16,0xffffffff,true);
             return status;
         }}};
+    };
+    WebAssembly.Instance = new Proxy(original,{construct(ctor,args) {
+        sync++;
+        return wrap(Reflect.construct(ctor,args));
     }});
+    WebAssembly.instantiate = async (...args) => wrap(await later(...args));
+    // Background instances land after a few tasks.
+    const until = async n => {
+        for (let i = 0; i < 1000 && instances < n; i++) await new Promise(r => setTimeout(r,1));
+        assert.equal(instances,n);
+    };
     try {
         const binding = await load(binary);
+        // The call instance and the idle one for the first open, neither synchronous.
+        assert.deepEqual([instances,sync],[2,0]);
         const {call:{compute:call},rawInto:{compute:raw}} = binding;
         const dest = new Uint8Array(64);
         const ok = {tag:'Returned',value:undefined};
@@ -407,7 +422,7 @@ if (process.argv[4]) {
             empty();
         }
         assert.deepEqual(raw.abi6_echo(dest,new Uint8Array(9),limits),{tag:'Refused',error:{kind:'Trailing',offset:8n}});
-        assert.equal(instances,1);
+        assert.equal(instances,2);
         empty();
         const nestedValue = {label:'é',value:{tag:'Present',value:Uint8Array.of(255)},number:-0};
         assert.deepEqual(call.abi7_nested(nestedValue,limits),{tag:'Returned',value:nestedValue});
@@ -452,25 +467,31 @@ if (process.argv[4]) {
         try { assert.throws(() => raw.abi6_echo(dest,max64,limits),/caller staging error/); }
         finally { ar.prototype.set = set; }
         empty();
-        assert.equal(instances,1);
-        assert.deepEqual(call.abi4_memory({...limits,bytes:0xffffffffffffffffn}),{tag:'Stopped',reason:'HostMemory'});
-        empty();
         assert.equal(instances,2);
+        // A retire refills the call seat in the background.
+        assert.deepEqual(call.abi4_memory({...limits,bytes:0xffffffffffffffffn}),{tag:'Stopped',reason:'HostMemory'});
+        await until(3);
+        empty();
         for (const injection of ['trap','bad status','bad span']) {
             inject = injection;
             const before = instances;
             assert.throws(() => call.abi6_echo(1n,limits),e => e instanceof EngineFault && e.name === 'EngineFault'
                 && e.code === 'EngineFault' && e.cause instanceof EngineFault);
             inject = undefined;
+            await until(before+1);
             empty();
-            assert.equal(instances,before+1);
         }
+        assert.equal(sync,0);
         // Each machine owns an instance beside the binding's own.
         const {open:{compute:open}} = binding;
+        // The first open takes the idle instance. A second open that outruns its
+        // background refill makes one synchronously.
         let count = instances;
         const {value:first} = open.m0_open(4n,limits);
+        assert.deepEqual([instances,sync],[count,0]);
         const {value:other} = open.m0_open(2n,limits);
-        assert.equal(instances,count+2);
+        assert.deepEqual([instances,sync],[count+1,1]);
+        await until(count+2);
         assert.deepEqual([first.held,other.held],[32n,16n]);
         assert.deepEqual(first.step.compute.m2_push(5n,limits),{tag:'Returned',value:1n});
         assert.deepEqual(other.step.compute.m2_push(9n,limits),{tag:'Returned',value:1n});
@@ -484,7 +505,13 @@ if (process.argv[4]) {
         assert.equal(open.m1_restore([],limits).value.tag,'Error');
         const restored = open.m1_restore([1n,2n],limits).value;
         assert.equal(restored.tag,'Ok');
-        assert.equal(instances,count+1);
+        assert.equal(instances,count);
+        await until(count+1);
+        // An open that traps still refills the idle instance in the background.
+        inject = 'trap';
+        assert.throws(() => open.m0_open(1n,limits),e => e instanceof EngineFault);
+        inject = undefined;
+        await until(count+2);
         assert.deepEqual(restored.value.view.compute.m4_snapshot(limits),{tag:'Returned',value:[1n,2n]});
         // A failed step retires its machine and no other.
         const torn = first.step.compute.m3_take(0n,limits);
@@ -499,9 +526,12 @@ if (process.argv[4]) {
         assert.throws(() => other.step.compute.m2_push(1n,limits),/not held/);
         count = instances;
         const next = open.m0_open(1n,limits).value;
-        assert.equal(instances,count);
+        assert.deepEqual([instances,sync],[count,1]);
         assert.equal(next.held,8n);
         assert.deepEqual(next.view.compute.m4_snapshot(limits),{tag:'Returned',value:[]});
         console.log('SDK recovery, machines and 64 KiB byte echo passed, one payload crossing each way');
-    } finally { WebAssembly.Instance = original; }
+    } finally {
+        WebAssembly.Instance = original;
+        WebAssembly.instantiate = later;
+    }
 }

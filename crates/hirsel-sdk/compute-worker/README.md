@@ -53,4 +53,6 @@ if shutdown throws. A later `receive()` reports `closed`.
 
 To run the Chrome law, generate a TypeScript compute SDK for `tests/fixture`
 with `hirsel sdk ts --target wasm32 --output <sdk> tests/fixture`, then run
-`python3 tests/chrome.py <sdk>` using the host's Chrome for Testing pair.
+`python3 tests/chrome.py <sdk>` using the host's Chrome for Testing pair. It
+also loads and opens a copy of the fixture padded past 8 MB on the page's main
+thread, where Chrome refuses a synchronous instance.

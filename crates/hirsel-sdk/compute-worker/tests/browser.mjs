@@ -150,7 +150,32 @@ async function runWorker(id) {
     postMessage({epochs, ingressMs: ingress.monotonicMs, tickMs: tick.monotonicMs, pausedFor, turns});
 }
 
+// Chrome refuses a synchronous instance of a module over 8 MB on the main
+// thread, so the binding must make its instances asynchronously.
+async function runLarge() {
+    const {load} = await import('/large/index.js');
+    const binding = await load(await fetch('/large/compute.wasm'));
+    const limits = {bytes: 4n * 1024n * 1024n, steps: 100000n};
+    const start = () => binding.open.session.start(crypto.getRandomValues(new Uint8Array(16)), limits);
+    const machine = value(start());
+    check(value(machine.view.session.seed(limits)).length === 16, 'the first open of a large module');
+    let refused;
+    try { start(); } catch (error) { refused = error; }
+    check(refused?.message.includes('not ready') && refused.cause instanceof RangeError,
+        'an open that outruns the background instance is refused with the engine error as its cause');
+    let tries = 1;
+    for (; tries < 200; tries++) {
+        await delay(5);
+        try { value(start()); break; } catch (error) {
+            if (!error.message.includes('not ready')) throw error;
+        }
+    }
+    check(tries < 200, 'the refused open succeeds once the background instance is ready');
+    return {largeModuleBytes: (await (await fetch('/large/compute.wasm')).arrayBuffer()).byteLength, largeRetries: tries};
+}
+
 export async function runPage() {
+    const large = await runLarge();
     const worker = new Worker(import.meta.url, {type: 'module'});
     const id = crypto.randomUUID();
     const pageEpoch = clockEpoch(id);
@@ -178,7 +203,7 @@ export async function runPage() {
         check(from(0.125) - from(0) === 0.125, 'fractional monotonic precision survives translation');
         check(start < from(ingressMs) && from(ingressMs) < from(tickMs) && from(tickMs) < end,
             'packet and deadline steps must execute inside the page render stall');
-        return {renderStallMs: end - start, packetDuringStallMs: from(ingressMs) - start,
+        return {...large, renderStallMs: end - start, packetDuringStallMs: from(ingressMs) - start,
             deadlineDuringStallMs: from(tickMs) - start, pausedFor, turns};
     } finally {
         worker.terminate();

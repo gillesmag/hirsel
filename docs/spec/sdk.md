@@ -1496,8 +1496,8 @@ the instance. `index.js` exports the `EngineFault` class and `index.d.ts`
 declares it, so a caller can test `error instanceof EngineFault`. It extends
 `Error`. Its `name` and `code` are both `'EngineFault'`, and its `cause` holds
 the trap or the inner `EngineFault` that the retirement wraps. `binding.call` and `binding.rawInto` hold call entries only and
-run on an instance the binding owns. The next call on that binding after a
-retire creates a fresh instance. These two members are the whole binding of
+run on an instance the binding owns. A retire starts a fresh instance in the
+background, and the next call on that binding uses it. These two members are the whole binding of
 an artifact with no state type, and they behave the same in an artifact that
 has one: a call entry creates no machine, and its instance is never held.
 
@@ -1511,6 +1511,16 @@ open that returns `S` gives `Outcome<Machine>`, and one that returns
 form. Each machine has its own instance and its own fixed memory. An open that
 does not produce a machine leaves its instance idle, and the binding may use
 that instance for a later open.
+
+`load` instantiates with `WebAssembly.instantiate` only, never synchronously.
+It makes the instance for call entries and, in an artifact with a state type,
+an idle instance for the first open. When an open takes the idle instance, the
+binding starts the next one in the background. A call or open that runs before
+its background instance is ready makes one synchronously. Chrome refuses that
+on the main thread for a module over 8 MB. The binding then throws an `Error`,
+not an `EngineFault`, whose message says the instance is not ready yet and whose
+`cause` is the engine's `RangeError`. Nothing ran and no instance is retired, so
+the same call succeeds on a later task once the background instance is ready.
 
 ```ts
 import {load} from './index.js';
