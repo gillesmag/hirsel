@@ -301,14 +301,9 @@ owner = "Compiler"
 first_red = "b5ea3bf85da5"
 
 [reds."//:operator-remote"]
-ticket = "runtime/9357/REPORT.md: Runner Hello timer (HelloExpired) + genesis op decide >120 s on the 10 GB store"
+ticket = "runtime/9357/REPORT.md: genesis op decide >120 s on the 10 GB store (the HelloExpired 1008 is fixed by f32ff7cd, m1b2/30343)"
 owner = "S&R"
 first_red = "1b42855da54f"
-
-[reds."//:store-host-recovery"]
-ticket = "linux-ci run 47473359485 (B0)"
-owner = "S&R"
-first_red = "41e2cba6"
 
 [reds."gate:edge-prep"]
 ticket = "SENTINEL-REDS Runtime owner row"
