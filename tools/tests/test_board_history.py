@@ -141,7 +141,10 @@ class BoardHistoryTest(unittest.TestCase):
                     *([{"definition": "archive@1/archive/replay", "passed": False,
                         "timed_out": True}] if code else []),
                 ]}
-                (result / "tests.jsonl").write_bytes(b"\n".join(map(wire.canonical, (phase, report))) + b"\n")
+                # `hirsel test` times a package's refusal cases as their own phase.
+                refusals = {"phase": "refusal_cases", "pid": 1, "start_ns": 100, "end_ns": 120}
+                (result / "tests.jsonl").write_bytes(
+                    b"\n".join(map(wire.canonical, (phase, refusals, report))) + b"\n")
                 return code
 
             with patch.dict(os.environ, {"HIRSEL_PERF_EMIT": ""}):

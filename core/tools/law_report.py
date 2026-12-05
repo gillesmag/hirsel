@@ -8,8 +8,8 @@ import json
 # Earlier phases take precedence when the compiler and workers overlap. The
 # raw intervals retain concurrent work and the full duration of each phase.
 TIMING_ORDER = (
-    "pass_cache", "codegen", "link", "compile_check", "discovery", "test_planning",
-    "request_setup", "test_preparation", "body", "worker_startup",
+    "pass_cache", "codegen", "link", "compile_check", "refusal_cases", "discovery",
+    "test_planning", "request_setup", "test_preparation", "body", "worker_startup",
     "worker_preparation", "worker_cleanup", "worker_process", "reporting", "scheduler",
 )
 STORE_OUTCOMES = ("hit", "miss", "error", "write")
