@@ -100,6 +100,25 @@ impl Interval {
     }
 }
 
+/// The planner's decision that a checked `op` on `ty` operands in `a` and `b`
+/// never fails, so it may run wrapping. `ordered` says whether the state proves
+/// left >= right, which keeps an unsigned subtraction at or above zero.
+pub fn unchecked(
+    ty: Ty,
+    op: BinaryOp,
+    a: Option<Interval>,
+    b: Option<Interval>,
+    ordered: impl FnOnce() -> bool,
+) -> bool {
+    let Some(range) = Interval::of(ty) else {
+        return false;
+    };
+    a.zip(b)
+        .and_then(|(a, b)| a.binary(op, b))
+        .is_some_and(|r| range.contains(r))
+        || (op == BinaryOp::Sub && range.lo == 0 && ordered())
+}
+
 impl std::fmt::Display for Interval {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "[{}, {}]", self.lo, self.hi)

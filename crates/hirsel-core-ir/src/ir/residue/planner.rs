@@ -120,14 +120,13 @@ pub(super) fn proven_arithmetic(
     left: ValueId,
     right: ValueId,
 ) -> bool {
-    let Some(ty) = Interval::of(f.b.values[left.index()]) else {
-        return false;
-    };
-    s.range(f, left)
-        .zip(s.range(f, right))
-        .and_then(|(a, b)| a.binary(op, b))
-        .is_some_and(|r| ty.contains(r))
-        || (op == BinaryOp::Sub && ty.lo == 0 && s.implies(f, left, CompareOp::Ge, right))
+    domain::unchecked(
+        f.b.values[left.index()],
+        op,
+        s.range(f, left),
+        s.range(f, right),
+        || s.implies(f, left, CompareOp::Ge, right),
+    )
 }
 
 fn rewrite(b: &mut Body, mut edits: BTreeMap<usize, Rewrite>) {

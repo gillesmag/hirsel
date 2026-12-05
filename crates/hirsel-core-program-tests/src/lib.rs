@@ -253,6 +253,8 @@ mod float_simd;
 mod loops;
 
 #[cfg(test)]
+mod residue_soundness;
+#[cfg(test)]
 mod spec_tests;
 #[cfg(test)]
 mod std_seed;

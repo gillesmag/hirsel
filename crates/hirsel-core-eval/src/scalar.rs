@@ -6,7 +6,8 @@ pub(super) fn mul_high(a: u64, b: u64) -> u64 {
     ((u128::from(a) * u128::from(b)) >> 64) as u64
 }
 
-pub(super) fn int_binary(t: Ty, op: BinaryOp, a: u64, c: u64) -> Option<u64> {
+/// Checked integer semantics: None where the operation fails.
+pub fn int_binary(t: Ty, op: BinaryOp, a: u64, c: u64) -> Option<u64> {
     let (x, y) = (int(t, a), int(t, c));
     let w = width(t);
     match op {

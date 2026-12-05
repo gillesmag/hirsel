@@ -9,7 +9,7 @@ mod domain;
 pub(crate) mod loops;
 mod planner;
 pub mod reservation;
-pub use domain::Interval;
+pub use domain::{Interval, unchecked};
 pub use loops::{guarded_loops, version, version_unit};
 pub use planner::{specialize, specialize_unit};
 

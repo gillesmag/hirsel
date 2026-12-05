@@ -22,6 +22,7 @@ mod ordered_cost;
 #[path = "../../../core/front/support/refusals.rs"]
 #[allow(dead_code)]
 mod refusal_match;
+mod residue;
 mod targets;
 use case_source::DiagnosticExpectation;
 
@@ -387,11 +388,17 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
             failures.push(format!("a build from main does not refuse {rule} at {at}"));
         }
     }
-    if all_emitted && let Err(e) = wf::module(module) {
-        failures.push(format!("emitted CoreIR is not well formed: {e:?}"));
-    } else if all_emitted {
-        failures.extend(split_facts(module));
-    }
+    let well_formed = all_emitted
+        && match wf::module(module) {
+            Err(e) => {
+                failures.push(format!("emitted CoreIR is not well formed: {e:?}"));
+                false
+            }
+            Ok(()) => {
+                failures.extend(split_facts(module));
+                true
+            }
+        };
     // Bug: two slots share a home while one is still needed (an address taken and
     // kept, a value read after another slot's write). Law: the module engines see,
     // its slots shared (hirsel_core_ir::extent::share_slots), is well formed and
@@ -410,6 +417,11 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
             "CoreIR with shared slots is not well formed: {e:?}"
         ));
     }
+    // Bug: residue drops a check that can still fire or rewrites a value (the
+    // release native pass, otherwise run only in sentinel `llvm_source`). Law: the
+    // module residue::specialize plans is well formed and every run below reports
+    // what the unspecialized module reports.
+    let specialized = std::cell::OnceCell::new();
     // A cause in the case's own file is its line:column; one in a library module
     // is that module, whose lines the case does not own.
     let found: Vec<_> = refusals
@@ -714,6 +726,15 @@ fn run_source_case(path: &Path, source: String) -> Vec<String> {
                     run_expect(&shared, &functions, call, want, &site)
                         .map(|f| format!("with shared slots: {f}")),
                 );
+                if well_formed {
+                    failures.extend(
+                        match specialized.get_or_init(|| residue::plan(module)) {
+                            Ok(planned) => residue::same_run(module, planned, &functions, call),
+                            Err(e) => Some(e.clone()),
+                        }
+                        .map(|f| format!("residue-specialized: {f}")),
+                    );
+                }
             }
             ["on", t, "run", call, "=", want @ ..] => failures.extend(on.run(t, call, want)),
             ["on", _, "refuses", ..] => {}
@@ -817,32 +838,11 @@ pub(super) fn run_expect(
     want: &[&str],
     site: &dyn Fn(hirsel_core_ir::Anchor) -> String,
 ) -> Option<String> {
-    let (name, args) = call.strip_suffix(')')?.split_once('(')?;
-    let Some(&f) = functions.get(name) else {
-        return Some(format!("run {call}: `{name}` was not emitted"));
+    let (f, args) = match residue::call_args(module, functions, call)? {
+        Ok(call) => call,
+        Err(e) => return Some(e),
     };
     let sig = &module.signatures[module.functions[f.index()].signature.index()];
-    let params: Vec<Ty> = sig
-        .params
-        .iter()
-        .map(|p| match p {
-            Param::Value(t) => *t,
-            Param::Address { .. } => Ty::Ptr,
-        })
-        .collect();
-    let args: Vec<&str> = args.split(',').filter(|a| !a.is_empty()).collect();
-    if args.len() != params.len() {
-        return Some(format!(
-            "run {call}: {} arguments for {:?}",
-            args.len(),
-            params
-        ));
-    }
-    let args: Vec<u64> = params
-        .iter()
-        .zip(&args)
-        .map(|(&t, a)| eval::scalar(t, a))
-        .collect();
     let (want, used) = match want {
         [w @ .., "used", n] => match n.parse::<u64>() {
             Ok(n) => (w, n),
@@ -882,11 +882,7 @@ pub(super) fn run_expect(
     })) {
         Ok(report) => report,
         Err(stop) => {
-            let why = stop
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| stop.downcast_ref::<&str>().copied())
-                .unwrap_or("no message");
+            let why = residue::panic_text(&*stop);
             return Some(format!("run {call}: the evaluator stopped: {why}"));
         }
     };
