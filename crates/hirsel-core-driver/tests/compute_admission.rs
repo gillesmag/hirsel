@@ -479,7 +479,7 @@ pub fn probe() -> u64 { native.count(token()) }"#,
                 &roots,
                 &kit,
                 ComputeProfile {
-                    memory_pages: 1,
+                    memory_pages: 2,
                     stack_bytes: stack,
                     cleanup_bytes: 0,
                 },

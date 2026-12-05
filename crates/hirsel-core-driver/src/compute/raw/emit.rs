@@ -483,6 +483,12 @@ pub(super) fn program(
     .unwrap();
     out.push_str("#define HIRSEL_ABORT_FREESTANDING\n");
     out.push_str(hirsel_core_layout::show::PORTABLE_RENDERER);
+    writeln!(
+        out,
+        "_Static_assert(HIRSEL_ABORT_DEPTH == {}, \"the stack proof counts the abort renderer at this depth\");",
+        super::ABORT_DEPTH
+    )
+    .unwrap();
     out.push_str(include_str!("causes.h"));
     out.push_str(include_str!("steps.h"));
     out.push_str(include_str!("resource.h"));

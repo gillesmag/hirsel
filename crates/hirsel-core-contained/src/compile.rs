@@ -1,6 +1,7 @@
 mod compute;
 pub use compute::{
-    check_compute, check_compute_abi, check_compute_packet_fixture_abi, compute_descriptor,
+    C_STACK_BYTES, CallGraph, StackRefusal, StackStep, check_compute, check_compute_abi,
+    check_compute_packet_fixture_abi, compute_descriptor,
 };
 mod admission;
 

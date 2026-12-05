@@ -1,22 +1,44 @@
 //! Shape and feature policy on the bytes produced by LTO and section GC.
+use std::collections::HashMap;
 use wasmparser::{
-    ExternalKind, Operator, Parser, Payload, RefType, ValType, Validator, WasmFeatures,
+    ConstExpr, DataKind, ElementItems, ElementKind, ExternalKind, Operator, Parser, Payload,
+    RefType, ValType, Validator, WasmFeatures,
 };
 
-pub fn check_compute(bytes: &[u8], pages: u32) -> Result<(), String> {
+mod stack;
+pub use stack::{C_STACK_BYTES, CallGraph, StackRefusal, StackStep};
+
+/// Check a linked compute module and read its C stack call graph.
+pub fn check_compute(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
     check(bytes, pages, false, false)
 }
 
-pub fn check_compute_abi(bytes: &[u8], pages: u32) -> Result<(), String> {
+pub fn check_compute_abi(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
     check(bytes, pages, true, false)
 }
 
 /// The installed compiler's synthetic packet law has one extra private staging entry.
-pub fn check_compute_packet_fixture_abi(bytes: &[u8], pages: u32) -> Result<(), String> {
+pub fn check_compute_packet_fixture_abi(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
     check(bytes, pages, true, true)
 }
 
-fn check(bytes: &[u8], pages: u32, framed: bool, packet_fixture: bool) -> Result<(), String> {
+/// The `i32.const` a constant expression holds, read as an address.
+fn address(expr: &ConstExpr) -> Result<Option<u32>, String> {
+    let mut ops = expr.get_operators_reader();
+    let first = ops.read().map_err(|e| e.to_string())?;
+    let second = ops.read().map_err(|e| e.to_string())?;
+    Ok(match (first, second) {
+        (Operator::I32Const { value }, Operator::End) => Some(value as u32),
+        _ => None,
+    })
+}
+
+fn check(
+    bytes: &[u8],
+    pages: u32,
+    framed: bool,
+    packet_fixture: bool,
+) -> Result<CallGraph, String> {
     let features = WasmFeatures::WASM1
         | WasmFeatures::SIGN_EXTENSION
         | WasmFeatures::BULK_MEMORY
@@ -28,15 +50,21 @@ fn check(bytes: &[u8], pages: u32, framed: bool, packet_fixture: bool) -> Result
     let mut exports = Vec::new();
     let mut types = Vec::new();
     let mut functions = Vec::new();
+    let mut stack_pointer = None;
+    let mut globals = 0;
+    let mut table = Vec::new();
+    let mut frames = Vec::new();
+    let mut direct = Vec::new();
+    let mut indirect = Vec::new();
     for item in Parser::new(0).parse_all(bytes) {
         match item.map_err(|e| e.to_string())? {
-            Payload::TypeSection(section) if framed => {
+            Payload::TypeSection(section) => {
                 types = section
                     .into_iter_err_on_gc_types()
                     .collect::<Result<_, _>>()
                     .map_err(|e| e.to_string())?;
             }
-            Payload::FunctionSection(section) if framed => {
+            Payload::FunctionSection(section) => {
                 functions = section
                     .into_iter()
                     .collect::<Result<_, _>>()
@@ -75,6 +103,57 @@ fn check(bytes: &[u8], pages: u32, framed: bool, packet_fixture: bool) -> Result
                     }
                 }
             }
+            Payload::GlobalSection(section) => {
+                for global in section {
+                    let global = global.map_err(|e| e.to_string())?;
+                    if global.ty.mutable {
+                        if stack_pointer.is_some()
+                            || global.ty.content_type != ValType::I32
+                            || address(&global.init_expr)? != Some(C_STACK_BYTES)
+                        {
+                            return Err(
+                                "compute stack pointer differs from its fixed C stack".into()
+                            );
+                        }
+                        stack_pointer = Some(globals);
+                    }
+                    globals += 1;
+                }
+            }
+            Payload::DataSection(section) => {
+                for data in section {
+                    let placed = match data.map_err(|e| e.to_string())?.kind {
+                        DataKind::Active {
+                            memory_index: 0,
+                            offset_expr,
+                        } => address(&offset_expr)?.is_some_and(|at| at >= C_STACK_BYTES),
+                        _ => false,
+                    };
+                    if !placed {
+                        return Err("compute static data is not placed above the C stack".into());
+                    }
+                }
+            }
+            Payload::ElementSection(section) => {
+                for element in section {
+                    let element = element.map_err(|e| e.to_string())?;
+                    let (
+                        ElementKind::Active {
+                            table_index: None | Some(0),
+                            offset_expr,
+                        },
+                        ElementItems::Functions(items),
+                    ) = (element.kind, element.items)
+                    else {
+                        return Err("compute function table is not one placed list".into());
+                    };
+                    address(&offset_expr)?
+                        .ok_or("compute function table is not one placed list")?;
+                    for function in items {
+                        table.push(function.map_err(|e| e.to_string())?);
+                    }
+                }
+            }
             Payload::ExportSection(section) => {
                 for export in section {
                     let e = export.map_err(|e| e.to_string())?;
@@ -82,11 +161,17 @@ fn check(bytes: &[u8], pages: u32, framed: bool, packet_fixture: bool) -> Result
                 }
             }
             Payload::CodeSectionEntry(body) => {
-                for op in body.get_operators_reader().map_err(|e| e.to_string())? {
-                    if matches!(op.map_err(|e| e.to_string())?, Operator::MemoryGrow { .. }) {
-                        return Err("compute code grows memory".into());
-                    }
-                }
+                let ops = body
+                    .get_operators_reader()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?;
+                let (frame, calls, types) = stack::function(&ops, stack_pointer)
+                    .map_err(|e| format!("compute function {}: {e}", frames.len()))?;
+                frames.push(frame);
+                direct.push(calls);
+                indirect.push(types);
             }
             _ => {}
         }
@@ -122,6 +207,11 @@ fn check(bytes: &[u8], pages: u32, framed: bool, packet_fixture: bool) -> Result
     } else {
         signatures
     };
+    let roots = exports
+        .iter()
+        .filter(|e| e.1 == Func)
+        .map(|e| e.2)
+        .collect();
     exports.sort_by_key(|e| e.0);
     if memories != 1 || exports.len() != signatures.len() {
         return Err("unexpected compute exports or memory count".into());
@@ -139,7 +229,26 @@ fn check(bytes: &[u8], pages: u32, framed: bool, packet_fixture: bool) -> Result
             }
         }
     }
-    Ok(())
+    // A call through the table may reach every entry whose signature matches.
+    let mut reach: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut calls = direct;
+    for (callees, types_called) in calls.iter_mut().zip(indirect) {
+        for ty in types_called {
+            let entries = reach.entry(ty).or_insert_with(|| {
+                table
+                    .iter()
+                    .copied()
+                    .filter(|&f| {
+                        types.get(functions[f as usize] as usize) == types.get(ty as usize)
+                    })
+                    .collect()
+            });
+            callees.extend_from_slice(entries);
+        }
+        callees.sort_unstable();
+        callees.dedup();
+    }
+    Ok(CallGraph::new(frames, calls, roots))
 }
 
 /// Read the canonical compute descriptor for SDK generation.

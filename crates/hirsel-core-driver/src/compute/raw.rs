@@ -8,6 +8,8 @@ use std::process::Command;
 
 mod emit;
 pub(super) use emit::{Frames, sites};
+#[cfg(test)]
+mod tests;
 
 #[derive(Default)]
 pub(super) struct Units {
@@ -197,6 +199,19 @@ impl ComputeKit {
     }
 }
 
+/// The machine stack wasm-ld places first, below static data. The contained
+/// check holds the linked stack pointer to the same number.
+macro_rules! c_stack_bytes {
+    () => {
+        65536
+    };
+}
+const C_STACK_BYTES: u32 = c_stack_bytes!();
+const _: () = assert!(C_STACK_BYTES == hirsel_core_contained::compile::C_STACK_BYTES);
+/// Activations of the abort renderer's recursion: `HIRSEL_ABORT_DEPTH` levels
+/// below the call at depth 0. The emitted program asserts the renderer agrees.
+pub(super) const ABORT_DEPTH: u32 = 6;
+
 pub(super) const FEATURES: &[&str] = &["sign-ext", "bulk-memory", "nontrapping-fptoint"];
 const CLANG_PROFILE: &[&str] = &[
     "--no-default-config",
@@ -219,10 +234,13 @@ const LINK_PROFILE: &[&str] = &[
     "--compress-relocations",
     "--export-memory",
     "--lto-O2",
+    "--stack-first",
+    "-z",
+    concat!("stack-size=", c_stack_bytes!()),
 ];
 
-pub(super) fn preset() -> (&'static [&'static str], &'static [&'static str]) {
-    (CLANG_PROFILE, LINK_PROFILE)
+pub(super) fn preset() -> (&'static [&'static str], &'static [&'static str], u32) {
+    (CLANG_PROFILE, LINK_PROFILE, ABORT_DEPTH)
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -255,11 +273,12 @@ impl ComputeProfile {
             )));
         }
         let (stack, cleanup) = (self.stack_bytes, self.cleanup_bytes);
-        let needed = u64::from(stack) + u64::from(cleanup) + u64::from(wire);
+        let needed =
+            u64::from(C_STACK_BYTES) + u64::from(stack) + u64::from(cleanup) + u64::from(wire);
         let bytes = u64::from(pages) * 65536;
         if needed > bytes {
             return Err(io::Error::other(format!(
-                "compute.memory_pages: {pages} pages hold {bytes} bytes, fewer than compute.stack_bytes {stack} + compute.cleanup_bytes {cleanup} + the {wire}-byte wire buffer need"
+                "compute.memory_pages: {pages} pages hold {bytes} bytes, fewer than the {C_STACK_BYTES}-byte machine stack + compute.stack_bytes {stack} + compute.cleanup_bytes {cleanup} + the {wire}-byte wire buffer need"
             )));
         }
         Ok(())
@@ -376,15 +395,13 @@ pub(super) fn link(
         command.arg("--export=hc_fixture_grants");
     }
     let map = dir.path().join("compute.map");
-    if symbols.is_some() {
-        command.arg("--Map").arg(&map);
-    }
+    command.arg("--Map").arg(&map);
     execute(&linker, &mut command)
     // The linker places static data, so it is the one that knows the bytes needed.
     .map_err(|error| {
         match error.to_string().split_once("initial memory too small, ") {
             Some((_, needed)) => io::Error::other(format!(
-                "compute.memory_pages: {} pages hold {bytes} bytes, fewer than the stack, wire buffer and static data need: {}",
+                "compute.memory_pages: {} pages hold {bytes} bytes, fewer than the machine stack, activation stack, wire buffer and static data need: {}",
                 profile.memory_pages,
                 needed.trim()
             )),
@@ -395,7 +412,7 @@ pub(super) fn link(
     use hirsel_core_contained::compile::{
         check_compute, check_compute_abi, check_compute_packet_fixture_abi,
     };
-    match boundary {
+    let graph = match boundary {
         Boundary::Words => check_compute(&wasm, profile.memory_pages),
         Boundary::Frame {
             packet_fixture: true,
@@ -404,8 +421,69 @@ pub(super) fn link(
         Boundary::Frame { .. } => check_compute_abi(&wasm, profile.memory_pages),
     }
     .map_err(io::Error::other)?;
+    let map = std::fs::read_to_string(map)?;
+    let names = attribution::code_functions(&map)?;
+    if names.len() != graph.functions() {
+        return Err(io::Error::other(
+            "compute linker map differs from the linked code",
+        ));
+    }
+    let abort = |members: &[u32]| {
+        members
+            .iter()
+            .all(|&f| matches!(base(&names[f as usize]), "abort_value" | "abort_parts"))
+            .then_some(ABORT_DEPTH + 1)
+    };
+    graph
+        .deepest(abort)
+        .map_err(|refusal| io::Error::other(stack_refusal(refusal, &names, module)))?;
     if let Some(symbols) = symbols {
-        *symbols = attribution::symbols(&std::fs::read_to_string(map)?, module, wasm.len())?;
+        *symbols = attribution::symbols(&map, module, wasm.len())?;
     }
     Ok(wasm)
+}
+
+/// A linked function's source name, without the suffix LTO gives a copy.
+fn base(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(base, _)| base)
+}
+
+/// Name a refused stack path in the words of the program that grew it.
+fn stack_refusal(
+    refusal: hirsel_core_contained::compile::StackRefusal,
+    names: &[String],
+    module: &Module,
+) -> String {
+    use hirsel_core_contained::compile::StackRefusal;
+    let name = |f: u32| {
+        let base = base(&names[f as usize]);
+        match attribution::definition(base, module) {
+            Some(definition) => definition,
+            None if base == "drop_step" => "the drop glue".into(),
+            None => format!("runtime {base}"),
+        }
+    };
+    let names = |functions: &[u32]| {
+        functions
+            .iter()
+            .map(|&f| name(f))
+            .collect::<Vec<_>>()
+            .join(" and ")
+    };
+    match refusal {
+        StackRefusal::Deep { bytes, path } => {
+            let path = path
+                .iter()
+                .map(|step| format!("{} ({} bytes)", names(&step.functions), step.bytes))
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            format!(
+                "compute needs {bytes} bytes of Wasm32 machine stack, more than its fixed {C_STACK_BYTES}: {path}"
+            )
+        }
+        StackRefusal::Cycle(members) => format!(
+            "compute recursion has no stack bound: {} call each other",
+            names(&members)
+        ),
+    }
 }

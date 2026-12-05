@@ -21,6 +21,48 @@ pub struct RetainedSymbol {
     bytes: u32,
 }
 
+const HEADER: &str = "    Addr      Off     Size Out     In      Symbol";
+
+/// The Hirsel definition an emitted `step<N>` or `enter<N>` function lowers.
+pub(super) fn definition(name: &str, module: &Module) -> Option<String> {
+    name.strip_prefix("step")
+        .or_else(|| name.strip_prefix("enter"))
+        .and_then(|index| index.parse::<usize>().ok())
+        .and_then(|index| module.functions.get(index))
+        .map(|function| {
+            module.instances[function.instance.index()]
+                .definition
+                .to_string()
+        })
+}
+
+/// The input function each code body came from, in function index order. LLD
+/// lists one input row per body, indented eight columns, and under LTO each
+/// reads `<object>:(<function>)`.
+pub(super) fn code_functions(map: &str) -> io::Result<Vec<String>> {
+    let bad_map = || io::Error::other("unexpected compute linker map format");
+    let mut lines = map.lines();
+    if lines.next() != Some(HEADER) {
+        return Err(bad_map());
+    }
+    let columns = HEADER.find(" Out ").unwrap();
+    let mut code = false;
+    let mut names = Vec::new();
+    for line in lines {
+        let (_, rest) = line.split_at_checked(columns).ok_or_else(bad_map)?;
+        let name = rest.trim_start();
+        match rest.len() - name.len() {
+            1 => code = name == "CODE",
+            9 if code => {
+                let inner = name.rsplit_once(":(").map_or(name, |(_, n)| n);
+                names.push(inner.strip_suffix(')').unwrap_or(inner).to_owned());
+            }
+            _ => {}
+        }
+    }
+    Ok(names)
+}
+
 pub(super) fn symbols(
     map: &str,
     module: &Module,
@@ -28,11 +70,10 @@ pub(super) fn symbols(
 ) -> io::Result<Vec<RetainedSymbol>> {
     let bad_map = || io::Error::other("unexpected compute linker map format");
     let mut lines = map.lines();
-    let header = "    Addr      Off     Size Out     In      Symbol";
-    if lines.next() != Some(header) {
+    if lines.next() != Some(HEADER) {
         return Err(bad_map());
     }
-    let columns = header.find(" Out ").unwrap();
+    let columns = HEADER.find(" Out ").unwrap();
     // LLD indents input rows by eight columns and symbol rows by sixteen.
     let mut section = None;
     let mut output = Vec::new();
@@ -62,19 +103,9 @@ pub(super) fn symbols(
         {
             return Err(bad_map());
         }
-        let definition = if matches!(section, Section::Code) {
-            name.strip_prefix("step")
-                .or_else(|| name.strip_prefix("enter"))
-                .and_then(|index| index.parse::<usize>().ok())
-                .and_then(|index| module.functions.get(index))
-                .map(|function| {
-                    module.instances[function.instance.index()]
-                        .definition
-                        .to_string()
-                })
-        } else {
-            None
-        };
+        let definition = matches!(section, Section::Code)
+            .then(|| definition(name, module))
+            .flatten();
         output.push(RetainedSymbol {
             section,
             name: name.into(),

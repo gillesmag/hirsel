@@ -1,0 +1,173 @@
+//! Law: a linked compute module whose C stack can outgrow the stack wasm-ld
+//! places first is refused. Below address zero the stack pointer wraps to the top
+//! of a 65536-page memory, so without the proof an overflow writes over the heap
+//! instead of trapping. The modules are hand-encoded because Hirsel source no
+//! longer produces such frames; each expected byte count is the hand sum.
+use hirsel_core_contained::compile::{C_STACK_BYTES, StackRefusal, check_compute};
+
+const PAGES: u32 = 65536;
+
+/// One `() -> ()` function: its frame, its direct callees, and whether it calls
+/// table slot 0 indirectly.
+struct Function {
+    frame: Option<i32>,
+    calls: &'static [u32],
+    indirect: bool,
+}
+
+fn leb(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        out.push(byte | if value == 0 { 0 } else { 0x80 });
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+fn sleb(out: &mut Vec<u8>, mut value: i64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        let done = (value == 0 && byte & 0x40 == 0) || (value == -1 && byte & 0x40 != 0);
+        out.push(byte | if done { 0 } else { 0x80 });
+        if done {
+            break;
+        }
+    }
+}
+
+fn section(module: &mut Vec<u8>, id: u8, body: &[u8]) {
+    module.push(id);
+    leb(module, body.len() as u64);
+    module.extend_from_slice(body);
+}
+
+fn vector(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    leb(&mut out, items.len() as u64);
+    items.iter().for_each(|item| out.extend_from_slice(item));
+    out
+}
+
+/// A raw-call module: function 0 is `raw_call`; `table` fills table slot 0.
+fn module(functions: &[Function], table: u32, body: impl Fn(&Function) -> Vec<u8>) -> Vec<u8> {
+    let mut m = b"\0asm\x01\0\0\0".to_vec();
+    section(&mut m, 1, &vector(&[vec![0x60, 0, 0]]));
+    section(&mut m, 3, &vector(&vec![vec![0]; functions.len()]));
+    section(&mut m, 4, &vector(&[vec![0x70, 0x01, 1, 1]]));
+    let mut memory = vec![0x01];
+    leb(&mut memory, u64::from(PAGES));
+    leb(&mut memory, u64::from(PAGES));
+    section(&mut m, 5, &vector(&[memory]));
+    let global = |mutable: u8, value: i64| {
+        let mut g = vec![0x7f, mutable, 0x41];
+        sleb(&mut g, value);
+        g.push(0x0b);
+        g
+    };
+    section(
+        &mut m,
+        6,
+        &vector(&[global(1, i64::from(C_STACK_BYTES)), global(0, 0)]),
+    );
+    let export = |name: &str, kind: u8| {
+        let mut e = vec![name.len() as u8];
+        e.extend_from_slice(name.as_bytes());
+        e.extend([kind, if kind == 0x03 { 1 } else { 0 }]);
+        e
+    };
+    section(
+        &mut m,
+        7,
+        &vector(&[
+            export("memory", 0x02),
+            export("raw_call", 0x00),
+            export("raw_words", 0x03),
+        ]),
+    );
+    let mut elements = vec![0x00, 0x41, 0x00, 0x0b, 1];
+    leb(&mut elements, u64::from(table));
+    section(&mut m, 9, &vector(&[elements]));
+    let bodies: Vec<_> = functions
+        .iter()
+        .map(|function| {
+            let code = body(function);
+            let mut sized = Vec::new();
+            leb(&mut sized, code.len() as u64);
+            sized.extend(code);
+            sized
+        })
+        .collect();
+    section(&mut m, 10, &vector(&bodies));
+    m
+}
+
+/// The prologue and epilogue LLVM emits around a frame of `frame` bytes.
+fn framed(function: &Function) -> Vec<u8> {
+    let mut code = vec![1, 1, 0x7f];
+    let frame = function.frame.unwrap_or(0);
+    let constant = |code: &mut Vec<u8>| {
+        code.push(0x41);
+        sleb(code, i64::from(frame));
+    };
+    code.extend([0x23, 0]);
+    constant(&mut code);
+    code.extend([0x6b, 0x22, 0, 0x24, 0]);
+    for &callee in function.calls {
+        code.push(0x10);
+        leb(&mut code, u64::from(callee));
+    }
+    if function.indirect {
+        code.extend([0x41, 0, 0x11, 0, 0]);
+    }
+    code.extend([0x20, 0]);
+    constant(&mut code);
+    code.extend([0x6a, 0x24, 0, 0x0b]);
+    code
+}
+
+fn deepest(bytes: &[u8]) -> StackRefusal {
+    let graph = check_compute(bytes, PAGES).unwrap();
+    match graph.deepest(|_| None) {
+        Ok((bytes, _)) => panic!("a {bytes}-byte path was admitted"),
+        Err(refusal) => refusal,
+    }
+}
+
+#[test]
+fn c_stack_paths_past_the_placed_stack_are_refused() {
+    let f = |frame, calls, indirect| Function {
+        frame: Some(frame),
+        calls,
+        indirect,
+    };
+    // Neither frame alone reaches the stack; the chain does, directly and through
+    // the table the dispatcher calls step functions through.
+    for (functions, table, expected) in [
+        (
+            vec![f(40_000, &[1], false), f(40_000, &[], false)],
+            1,
+            80_000,
+        ),
+        (vec![f(1_024, &[], true), f(65_000, &[], false)], 1, 66_024),
+    ] {
+        match deepest(&module(&functions, table, framed)) {
+            StackRefusal::Deep { bytes, path } => {
+                assert_eq!(bytes, expected);
+                let functions: Vec<_> = path.iter().map(|step| step.functions.clone()).collect();
+                assert_eq!(functions, [vec![0], vec![1]]);
+            }
+            StackRefusal::Cycle(members) => panic!("unexpected cycle {members:?}"),
+        }
+    }
+    // Recursion through the table has no bound unless it is declared.
+    let cycle = module(&[f(16, &[], true), f(16, &[0], false)], 1, framed);
+    assert!(matches!(deepest(&cycle), StackRefusal::Cycle(members) if members == [0, 1]));
+    // A frame sized at run time cannot be summed.
+    let dynamic = module(&[f(0, &[], false)], 0, |_| {
+        vec![1, 1, 0x7f, 0x23, 0, 0x20, 0, 0x6b, 0x24, 0, 0x0b]
+    });
+    assert!(check_compute(&dynamic, PAGES).is_err());
+}
