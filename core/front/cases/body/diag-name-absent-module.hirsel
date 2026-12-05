@@ -1,0 +1,9 @@
+// library: std
+fn ip(text: String) -> Result[Ip, std.net.ParseIpError] {
+    std.ingress_policy.parse_ip(text)
+}
+
+// Network 4453: a member read through a module that does not exist is offered under
+// the same name in the visible module that holds it.
+// expect: refuse LANG-7 at 3:5
+// expect: first-fix LANG-7 at 3:5 maybe | std.net | pub fn parse_ip(text: String) -> Result[Ip, ParseIpError] noalloc

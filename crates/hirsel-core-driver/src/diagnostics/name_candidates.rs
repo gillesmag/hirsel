@@ -90,7 +90,13 @@ impl CheckProduct {
                     search.module_members(module, *namespace, *constructor);
                     let qualifier =
                         path_segments(file, base, refusal.primary.span.start, lookup.span.start);
-                    search.exact_members(Some(module), &qualifier, *namespace, *constructor);
+                    search.exact_members(
+                        Some(module),
+                        &qualifier,
+                        &lookup.written,
+                        *namespace,
+                        *constructor,
+                    );
                 }
             }
             NameScope::UnqualifiedPath {
@@ -101,7 +107,7 @@ impl CheckProduct {
                 let qualifier =
                     path_segments(file, base, refusal.primary.span.start, lookup.span.start);
                 search.module_heads(&qualifier, *namespace, *constructor);
-                search.exact_members(None, &qualifier, *namespace, *constructor);
+                search.exact_members(None, &qualifier, &lookup.written, *namespace, *constructor);
             }
             NameScope::ModulePrefix {
                 module,
@@ -110,6 +116,17 @@ impl CheckProduct {
             } => {
                 let tail = path_segments(file, base, lookup.span.end, refusal.primary.span.end);
                 search.module_prefix(module, children_of, *namespace, &tail);
+                // The member under its own name in another module: a module that
+                // moved or never held it (`std.net.parse_ip` for `std.ingress.parse_ip`).
+                let path = path_segments(
+                    file,
+                    base,
+                    refusal.primary.span.start,
+                    refusal.primary.span.end,
+                );
+                if let Some((member, qualifier)) = path.split_last() {
+                    search.exact_members(None, qualifier, member.text, *namespace, false);
+                }
             }
             NameScope::Field(path) | NameScope::Variant(path) => {
                 let field = matches!(lookup.scope, NameScope::Field(_));
@@ -383,13 +400,14 @@ impl Search<'_> {
         &mut self,
         original: Option<ModuleId>,
         qualifier: &[Segment<'_>],
+        member: &str,
         namespace: Namespace,
         constructor: bool,
     ) {
         let Some((first, last)) = qualifier.first().zip(qualifier.last()) else {
             return;
         };
-        let Some(name) = self.index.symbols.find(&self.lookup.written) else {
+        let Some(name) = self.index.symbols.find(member) else {
             return;
         };
         let written: Vec<_> = qualifier.iter().map(|segment| segment.text).collect();
