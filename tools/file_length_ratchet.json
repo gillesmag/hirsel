@@ -135,7 +135,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/store/store_crash_sim_laws.hirsel": {
-    "lines": 2369,
+    "lines": 2194,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
