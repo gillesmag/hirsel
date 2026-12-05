@@ -391,7 +391,7 @@ def first_party(meta: dict, fixture_deps) -> str:
         def test_attrs(binary: str, src: pathlib.Path) -> dict:
             sdk_manifest = binary == "hirsel-cli-test-sdk_manifest"
             program_cl = binary.startswith("hirsel-core-program-tests-test-cranelift_source")
-            program_llvm = binary == "hirsel-core-program-tests-test-llvm_source"
+            program_llvm = binary in ("hirsel-core-program-tests-test-llvm_source", "hirsel-core-program-tests-test-native_differential")
             arm = binary.endswith("cranelift_source_aarch64") or binary == "hirsel-cranelift-test-core_aarch64"
             core_native = program_cl or binary in ("hirsel-cranelift-test-core_native", "hirsel-cranelift-test-core_aarch64")
             files_env = ({"HIRSEL_CORE_RT_ARCHIVE": "//:core-cranelift-runtime-fixtures[aarch64]",

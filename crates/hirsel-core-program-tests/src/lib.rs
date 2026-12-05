@@ -259,6 +259,7 @@ mod spec_tests;
 #[cfg(test)]
 mod std_seed;
 
+pub mod differential;
 mod source;
 pub use source::{SourceProgram, combine, counted_loops, site_bindings};
 

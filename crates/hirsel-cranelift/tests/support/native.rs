@@ -302,6 +302,7 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
         );
     }
     let mut expected = Vec::new();
+    let mut expected_stderr = Vec::new();
     for (i, case) in cases.iter().enumerate() {
         let f = &case.function;
         let args = case.args;
@@ -320,6 +321,7 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
             computed = eval::run_injected(module, *f, args, limit, injection);
             &computed
         };
+        expected_stderr.extend_from_slice(&report.stderr);
         match &report.outcome {
             Outcome::Returned(values) => {
                 expected.push(0);
@@ -579,7 +581,15 @@ static void diagnostic(void *s,const uint8_t *p,size_t n) { __builtin_abort(); }
     }
     source.push_str("return 0; }\n");
     source.push_str(fixture_entry::main(module));
-    let actual = link_run_checked(&scratch, &source, matches!(check, NativeCheck::Memcheck));
+    let run = link_run_output(&scratch, &source, matches!(check, NativeCheck::Memcheck));
+    if matches!(check, NativeCheck::Differential) {
+        assert_eq!(
+            String::from_utf8_lossy(&run.stderr),
+            String::from_utf8_lossy(&expected_stderr),
+            "optimize={optimize}: stderr bytes"
+        );
+    }
+    let actual = output_words(&run.stdout);
     // Decode each report independently so a red row cannot hide later rows in
     // this executable. The count words include either results or causes, then
     // retained charge, the drop trace, and admission attempts.
@@ -713,26 +723,6 @@ fn link_program_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool)
     run
 }
 
-fn link_run(scratch: &NativeArtifacts, source: &str) -> Vec<u64> {
-    link_run_checked(scratch, source, false)
-}
-fn link_run_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool) -> Vec<u64> {
-    let binary = link_program_checked(scratch, source, memcheck);
-    let run = native_command(&binary, memcheck).output().unwrap();
-    assert!(
-        run.status.success()
-            && !String::from_utf8_lossy(&run.stderr).contains("checked allocator: leaked "),
-        "native execution: {:?}\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stderr)
-    );
-    let actual: Vec<_> = run
-        .stdout
-        .chunks_exact(8)
-        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
-        .collect();
-    actual
-}
 fn native_command(binary: &std::path::Path, memcheck: bool) -> Command {
     if memcheck && MEMCHECK_SUPPORTED {
         let mut command =

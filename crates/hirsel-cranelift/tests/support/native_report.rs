@@ -5,6 +5,9 @@ enum NativeCheck {
     Source,
     #[allow(dead_code)]
     Memcheck,
+    /// `Exact`, and the process's stderr bytes are the reports' `stderr`.
+    #[allow(dead_code)]
+    Differential,
 }
 
 type ReportWords<'a> = (&'a [u64], u64, &'a [u64], u64);
@@ -101,4 +104,33 @@ fn execute_cases_with_rows(
     debug_lines: bool,
 ) {
     execute_cases_with_bindings(input, optimize, cases, debug_lines, "", NativeCheck::Exact);
+}
+
+fn link_run(scratch: &NativeArtifacts, source: &str) -> Vec<u64> {
+    link_run_checked(scratch, source, false)
+}
+fn link_run_checked(scratch: &NativeArtifacts, source: &str, memcheck: bool) -> Vec<u64> {
+    output_words(&link_run_output(scratch, source, memcheck).stdout)
+}
+fn link_run_output(
+    scratch: &NativeArtifacts,
+    source: &str,
+    memcheck: bool,
+) -> std::process::Output {
+    let binary = link_program_checked(scratch, source, memcheck);
+    let run = native_command(&binary, memcheck).output().unwrap();
+    assert!(
+        run.status.success()
+            && !String::from_utf8_lossy(&run.stderr).contains("checked allocator: leaked "),
+        "native execution: {:?}\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    run
+}
+fn output_words(bytes: &[u8]) -> Vec<u64> {
+    bytes
+        .chunks_exact(8)
+        .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+        .collect()
 }

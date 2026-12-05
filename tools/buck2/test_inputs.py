@@ -186,6 +186,7 @@ TEST_DATA = {
         "crates/hirsel-core-driver/Cargo.toml", "crates/hirsel-core-rt/include/**",
     ],
     "hirsel-core-program-tests-test-llvm_source": ["core/front/**", "core/core/**", "core/std/**", "crates/hirsel-core-rt/include/**"],
+    "hirsel-core-program-tests-test-native_differential": ["core/core/**", "crates/hirsel-core-rt/include/**"],
     "hirsel-pkg-unittest": ["crates/hirsel-reviewed-corpus/fixtures/archive.json"],
     "hirsel-test-runner-unittest": ["core/core/**", "core/std/**", "core/front/cases/rules/FAIL-17-stack.hirsel"],
     "hirsel-core-driver-unittest": [
