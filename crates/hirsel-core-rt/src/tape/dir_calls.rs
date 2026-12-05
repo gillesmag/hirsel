@@ -42,14 +42,9 @@ pub(super) fn replay_taken(
     mount: u64,
     out: Out,
 ) -> Result<Outcome, Fault> {
-    if !live
-        .takes
-        .dir_bindings
-        .iter()
-        .any(|(dir, binding)| {
-            dir.name == super::dir_grants::Name::Root && binding.ordinal as u64 == mount
-        })
-        || out.status != OK
+    if !live.takes.dir_bindings.iter().any(|(dir, binding)| {
+        dir.name == super::dir_grants::Name::Root && binding.ordinal as u64 == mount
+    }) || out.status != OK
         || out.written != 1
     {
         return Err(Fault::Corrupt);

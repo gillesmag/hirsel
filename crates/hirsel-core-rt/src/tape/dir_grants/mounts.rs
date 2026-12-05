@@ -83,7 +83,10 @@ pub(in crate::tape) fn crossed(
     for &mount in mounts {
         let local = group
             .with(|live| {
-                if live.takes.dir_bindings.contains_key(&dir_grants::Dir::root(mount))
+                if live
+                    .takes
+                    .dir_bindings
+                    .contains_key(&dir_grants::Dir::root(mount))
                     || live.fault.is_some()
                 {
                     return None;

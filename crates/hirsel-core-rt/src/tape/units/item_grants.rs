@@ -42,10 +42,7 @@ struct Grant {
 #[derive(Clone)]
 pub(in crate::tape) enum CrossGrant {
     /// Tag 5: the grant snapshot's kind and its stored bytes.
-    Granted {
-        kind: u8,
-        stored: Vec<u8>,
-    },
+    Granted { kind: u8, stored: Vec<u8> },
     /// Tag 5 for a `Cred`: its snapshot, and the record the receiving unit
     /// binds to its own ordinal.
     Cred {
@@ -55,9 +52,7 @@ pub(in crate::tape) enum CrossGrant {
     },
     /// Tag 6: a narrowed `Exec`, of virtual construction, whose profile no
     /// snapshot holds; it names the stream it was narrowed in.
-    Homed {
-        stream: u32,
-    },
+    Homed { stream: u32 },
     /// Tag 13: read-only access to the Clock created at the named home.
     VirtualClock(clock_grants::Home),
     /// Tag 14: a Dir of a served mount, by its name there.
