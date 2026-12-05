@@ -301,7 +301,10 @@ fn terminal_diagnostics_resolve_the_served_request_file() {
         let mut line = String::new();
         while stderr_pipe.read_line(&mut line).unwrap() != 0 {
             text.push_str(&line);
-            if line.starts_with("hirsel dev:") {
+            // Progress precedes the build's result (docs/spec/launch.md, Output).
+            if line.starts_with("hirsel dev:")
+                && line != "hirsel dev: Building the first release...\n"
+            {
                 let stop = command(&["dev", "stop", "app"], None).output().unwrap();
                 if !stop.status.success() {
                     dev.kill().unwrap();
