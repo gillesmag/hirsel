@@ -69,6 +69,10 @@ pub fn place(mut reg: runner.Registry[(), Notes]) -> Result[(), runner.RegisterE
     let slots = runner.table_slot("notes", code.describe(notes_table))?
     runner.query(mut reg, code.describe(all_notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
 }
+
+fn notes_table(notes: Notes) -> Notes {
+    clone(notes)
+}
 ```
 
 A deterministic test that saves a note, survives a power cut, and watches it expire.
@@ -78,9 +82,9 @@ A deterministic test that saves a note, survives a power cut, and watches it exp
 fn a_note_survives_a_power_cut_then_expires(tasks: Tasks) -> Result[(), store.Error] waits {
     let (time, take control) = provide.clock(0u64, 1000u64)
     let mut hand = take control
-    let (d, disk) = sim_disk.mount(tasks, time, std.sim.fs.new())
+    let (d, disk) = mount(tasks, time, std.sim.fs.new())
     save_and_sync(tasks, d, time, Note(text: "buy milk", until_ms: 61000u64))?
-    let (root, _server) = sim_disk.mount(tasks, time, sim_disk.power_cut(take d, take disk, 42u64))
+    let (root, _server) = mount(tasks, time, power_cut(take d, take disk, 42u64))
     let (take db, notes) = open(tasks, root, time, Open)?
     let mut after = take db
     assert(text(after, notes)? == Some("buy milk"))
@@ -89,6 +93,112 @@ fn a_note_survives_a_power_cut_then_expires(tasks: Tasks) -> Result[(), store.Er
     assert(swept.rows == 1u64)
     assert(text(after, notes)? == None)
     store.close(take after)
+}
+
+// The Place above and the helpers the test calls.
+type Note: codec + send {
+    text: String,
+    until_ms: u64,
+}
+
+pub type Notes = store.Table[u32, Note]
+
+pub fn save(mut tx: store.Tx, notes: Notes, _who: runner.Caller, take note: (u32, Note)) -> Result[
+    (), String] {
+    Ok(store.put(mut tx, notes, note.0, note.1) ?=> |_| "could not save the note")
+}
+
+fn all_notes(_tx: store.Tx, notes: Notes, take _input: ()) -> Result[runner.Answer[()], Capacity] {
+    runner.table_answer("notes", notes, Unbounded, Unbounded)
+}
+
+pub fn place(mut reg: runner.Registry[(), Notes]) -> Result[(), runner.RegisterError] {
+    runner.transact_recovered(mut reg, code.describe(save), 65536u64, runner.DEFAULT_STEPS)?
+    let slots = runner.table_slot("notes", code.describe(notes_table))?
+    runner.query(mut reg, code.describe(all_notes), take slots, 1048576u64, runner.DEFAULT_STEPS)
+}
+
+fn notes_table(notes: Notes) -> Notes {
+    clone(notes)
+}
+
+fn expires(_id: u32, note: Note) -> Option[u64] {
+    Some(note.until_ms)
+}
+
+pub fn schema(mut d: store.Declare) -> Result[Notes, store.Error] {
+    let value: std.codec.Codec[Note] = std.codec.of()
+    let mut notes = store.declare_table(mut d, "notes", std.codec.key_u32(), value)?
+    store.expire_rows(mut d, mut notes, code.describe(expires))?
+    store.finish(mut d, take notes)
+}
+
+fn open(tasks: Tasks, d: Dir, time: Clock, mode: store.Mode) -> Result[(store.Db, Notes),
+    store.Error] waits {
+    let options = store.writer_opening(Directory, 67108864u64, store.default_settings())
+    let mut db = store.open(tasks, d, time, provide.random(7u64), options)?
+    let notes = store.bind_declaration(mut db, mode, schema)?
+    Ok((take db, notes))
+}
+
+// Saves a note as note 1 and waits until the commit is on disk.
+fn save_and_sync(tasks: Tasks, d: Dir, time: Clock, take note: Note) -> Result[(),
+    store.Error] waits {
+    let (take opened, notes) = open(tasks, d, time, Migrate)?
+    let mut db = take opened
+    let saved = store.run(mut db, None, (notes, take note), fn(mut tx, env) -> Result[(),
+        store.Error] {
+        let local = store.Caller(issuer: 2u8, subject: b"local")
+        Ok(result.unwrap(save(mut tx, env.0, local, (1u32, clone(env.1)))))
+    })?
+    let Committed(done) = saved else {
+        fail("the save did not commit")
+    }
+    store.durable(mut db, done.ticket)?
+    drop(take db)
+    Ok(())
+}
+
+fn text(db: store.Db, notes: Notes) -> Result[Option[String], store.Error] waits {
+    match store.get(store.reader(db)?, store.snapshot(db), notes, 1u32)? {
+        Some(note) => Ok(Some(clone(note.text))),
+        None => Ok(None),
+    }
+}
+
+type Mount: send {
+    image: std.sim.fs.Fs,
+    clock: Clock,
+    ready: Sender[Dir],
+}
+
+fn serve(take served: Mount) -> std.sim.fs.Fs waits {
+    let Mount(image: take saved, clock, ready: take ready) = take served
+    let (d, port) = provide.dir(bytes 131072u64)
+    let _ = channel.try_send(ready, d)
+    drop(take ready)
+    let mut image = take saved
+    let mut plan = std.sim.world.plan(1u64)
+    std.sim.fs.serve(mut image, mut plan, clock, take port)
+    take image
+}
+
+fn mount(tasks: Tasks, clock: Clock, take image: std.sim.fs.Fs) -> (Dir, Task[
+    std.sim.fs.Fs]) waits {
+    let (ready, wait_ready): (Sender[Dir], Receiver[Dir]) = channel.new(1u64)
+    let server = task.spawn(tasks, bytes 16777216u64,
+        Mount(image: take image, clock: clock, ready: take ready), serve)
+    (result.unwrap(channel.receive(wait_ready)), take server)
+}
+
+// Unmounts the disk and cuts its power: only synced writes, and a seeded
+// prefix of the rest, survive.
+fn power_cut(take d: Dir, take server: Task[std.sim.fs.Fs], seed: u64) -> std.sim.fs.Fs waits {
+    drop(take d)
+    let mut image = result.unwrap(task.join(take server))
+    let mut plan = std.sim.world.plan(seed)
+    std.sim.fs.crash(mut image, mut plan)
+    take image
 }
 ```
 

@@ -161,6 +161,7 @@ pub type Event =
     | Reset(c: ConnectionHandle, s: StreamId, code: u64, final_size: u64, early_data: bool)
     | Stopped(c: ConnectionHandle, s: StreamId, code: u64, early_data: bool)
     | Datagram(c: ConnectionHandle, data: PayloadSlice, early_data: bool)
+    | DatagramRoomChanged(c: ConnectionHandle, room: u64)
     | Closed(ConnectionHandle, CloseReason)
 pub type CloseReason = Transport(code: u64, frame: u64) | Application(code: u64) | Idle | Reset | Refused(Refusal)
 pub type Refusal = Version | Alpn | Pin | Limit(u32) | Token | Certificate
@@ -201,6 +202,9 @@ pub fn pto_ns(e: Endpoint, id: ConnectionHandle) -> u64 noalloc
 pub fn release_gate(mut e: Endpoint, c: ConnectionHandle, at: u64, grant: u64) -> Result[(), QuicError]
 pub fn release_grant(e: Endpoint, c: ConnectionHandle) -> Option[u64]
 ```
+
+`max_datagram_payload` is the largest application datagram that fits the peer's limit and the
+current path MTU. After `Connected`, each change to it is reported once as `DatagramRoomChanged`.
 
 `quic.handshake` declares the identity and pin types.
 
