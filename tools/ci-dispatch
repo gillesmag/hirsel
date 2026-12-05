@@ -7,6 +7,7 @@
     tools/ci-dispatch release-macos.yml vX.Y.Z[-pre] [--dry-run]
     tools/ci-dispatch editor-release.yml editor-vX.Y.Z --push-tag [--dry-run]
     tools/ci-dispatch release-macos.yml REF -f candidate_tag=TAG -f candidate_commit=SHA
+    tools/ci-dispatch WORKFLOW REF -R hirsel-lang/NAME [-f KEY=VALUE ...] [--dry-run]
 
 A prerelease tag does not start a hosted build. Run `tools/toolchain-dist/cut-linux-pre`
 from this same checkout on the signing host after the dispatcher creates the tag.
@@ -26,13 +27,21 @@ Dispatch requires these gates in order:
 
 Then it runs `gh workflow run WORKFLOW --ref REF`, or tags HEAD and pushes the
 tag. `--dry-run` runs every gate and stops before dispatching.
+
+`-R hirsel-lang/NAME` dispatches a workflow of another hirsel-lang repository,
+which has no checkout here. It refuses --push-tag and release workflows, which
+stay with this repository's gates, and instead requires that WORKFLOW exists at
+REF in that repository and declares workflow_dispatch, and that no run of
+WORKFLOW for REF is queued or in progress there.
 """
 import argparse
+import base64
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -44,6 +53,8 @@ PROBED = {'release.yml', 'nightly.yml'}
 EDITOR_WORKFLOW = 'editor-release.yml'
 EDITOR_TAG = re.compile(rf'editor-v{CORE}')
 IN_FLIGHT = {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
+HOME_REPO = 'hirsel-lang/hirsel'
+ORG_REPO = re.compile(r'hirsel-lang/[A-Za-z0-9._-]+')
 
 
 def git(*args, check=True):
@@ -88,11 +99,47 @@ def is_ancestor(older, newer):
                           capture_output=True).returncode == 0
 
 
-def in_flight(workflow, ref):
+def in_flight(workflow, ref, repo=()):
     runs = json.loads(subprocess.check_output(
-        ['gh', 'run', 'list', '--workflow', workflow, '--branch', ref, '--limit', '50',
+        ['gh', 'run', 'list', *repo, '--workflow', workflow, '--branch', ref, '--limit', '50',
          '--json', 'databaseId,status,headSha,createdAt'], cwd=ROOT, text=True))
     return [run for run in runs if run['status'] in IN_FLIGHT]
+
+
+def refuse_in_flight(workflow, ref, repo=()):
+    running = in_flight(workflow, ref, repo)
+    if running:
+        ids = ', '.join(str(run['databaseId']) for run in running)
+        return refuse(f'{workflow} already has a run in flight for {ref}: {ids}')
+    return None
+
+
+def dispatch_sibling(args, workflow):
+    """Dispatch WORKFLOW of another hirsel-lang repository, which has no checkout here."""
+    repo = args.repo
+    if args.push_tag:
+        return refuse(f'--push-tag cuts {HOME_REPO} releases only')
+    if workflow.startswith('release') or workflow == EDITOR_WORKFLOW:
+        return refuse(f'{workflow} is a release workflow; release cuts run from {HOME_REPO}')
+    path = f'.github/workflows/{workflow}'
+    found = subprocess.run(['gh', 'api', f'repos/{repo}/contents/{path}?ref={quote(args.ref, safe="")}'],
+                           cwd=ROOT, capture_output=True, text=True)
+    if found.returncode:
+        return refuse(f'{repo} has no {path} at {args.ref}: {found.stderr.strip()}')
+    content = base64.b64decode(json.loads(found.stdout)['content']).decode()
+    if not re.search(r'^\s*workflow_dispatch\b|[\[,{]\s*workflow_dispatch\b', content, re.M):
+        return refuse(f'{repo} {path} at {args.ref} does not declare workflow_dispatch')
+    print(f'ci-dispatch: {repo} {workflow} at {args.ref}', flush=True)
+    if failure := refuse_in_flight(workflow, args.ref, ('-R', repo)):
+        return failure
+    if args.dry_run:
+        print('ci-dispatch: every gate passed; --dry-run, nothing dispatched', flush=True)
+        return 0
+    fields = [token for field in args.field for token in ('-f', field)]
+    subprocess.run(['gh', 'workflow', 'run', workflow, '--ref', args.ref, '-R', repo, *fields],
+                   cwd=ROOT, check=True)
+    print(f'ci-dispatch: dispatched {repo} {workflow} at {args.ref}', flush=True)
+    return 0
 
 
 def main(argv):
@@ -104,8 +151,14 @@ def main(argv):
     parser.add_argument('--push-tag', action='store_true',
                         help="create release tag REF at origin's release branch head and push it")
     parser.add_argument('--dry-run', action='store_true', help='run every gate, then stop before dispatching')
+    parser.add_argument('-R', '--repo', metavar='hirsel-lang/NAME',
+                        help=f'dispatch in another hirsel-lang repository (default {HOME_REPO})')
     args = parser.parse_args(argv)
     workflow = Path(args.workflow).name
+    if args.repo is not None and not ORG_REPO.fullmatch(args.repo):
+        return refuse(f'-R takes hirsel-lang/NAME, not {args.repo}')
+    if args.repo not in (None, HOME_REPO):
+        return dispatch_sibling(args, workflow)
     if not (ROOT / '.github/workflows' / workflow).is_file():
         return refuse(f'.github/workflows/{workflow} does not exist')
     head = git('rev-parse', 'HEAD')
@@ -170,10 +223,8 @@ def main(argv):
     print(f'ci-dispatch: {workflow} at {args.ref} ({commit[:12]})', flush=True)
     if not check_workflows(ROOT):
         return refuse('actionlint')
-    running = in_flight(workflow, args.ref)
-    if running:
-        ids = ', '.join(str(run['databaseId']) for run in running)
-        return refuse(f'{workflow} already has a run in flight for {args.ref}: {ids}')
+    if failure := refuse_in_flight(workflow, args.ref):
+        return failure
     if workflow in PROBED:
         args_floor = ['--floor'] if workflow == 'release.yml' and prerelease else []
         probe = subprocess.run([str(ROOT / 'tools/toolchain-dist/link-probe/check'), *args_floor], cwd=ROOT)

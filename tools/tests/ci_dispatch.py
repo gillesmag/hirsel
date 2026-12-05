@@ -31,7 +31,8 @@ class Dispatch(unittest.TestCase):
         self.file('tools/check_workflows.py', 'def check(root): return True\n')
         self.executable('tools/toolchain-dist/link-probe/check', f'echo probe >> "{self.calls}"')
         self.executable('../bin/gh', f'echo "$*" >> "{self.calls}"\n'
-                        'if [ "$1 $2" = "run list" ]; then echo "[]"; fi')
+                        'if [ "$1 $2" = "run list" ]; then echo "[]"; fi\n'
+                        'if [ "$1" = api ]; then echo \'{"content": "b246CiAgd29ya2Zsb3dfZGlzcGF0Y2g6Cg=="}\'; fi')
         tools = Path(__file__).resolve().parents[1]
         shutil.copyfile(tools / 'ci-dispatch', self.root / 'tools/ci-dispatch')
         shutil.copyfile(tools / 'toolchain-dist/release_version.py',
@@ -90,6 +91,25 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(self.git('ls-remote', 'origin', 'refs/tags/v1.2.3^{}'),
                          f'{self.head}\trefs/tags/v1.2.3^{{}}')
         self.assertEqual(self.calls.read_text().splitlines()[-1], 'probe')
+
+    def test_sibling_repo_dispatch_stays_in_that_repo_and_off_release_cuts(self):
+        self.dispatch('qns.yml', 'main', '-R', 'hirsel-lang/quic', '-f', 'fixture=value')
+        self.assertEqual(self.calls.read_text().splitlines(), [
+            'api repos/hirsel-lang/quic/contents/.github/workflows/qns.yml?ref=main',
+            'run list -R hirsel-lang/quic --workflow qns.yml --branch main --limit 50 '
+            '--json databaseId,status,headSha,createdAt',
+            'workflow run qns.yml --ref main -R hirsel-lang/quic -f fixture=value',
+        ])
+        self.calls.unlink()
+        for args in (['qns.yml', 'main', '-R', 'someone/hirsel'],
+                     ['release.yml', 'main', '-R', 'hirsel-lang/quic'],
+                     ['editor-release.yml', 'main', '-R', 'hirsel-lang/quic'],
+                     ['qns.yml', 'v1.2.3', '-R', 'hirsel-lang/quic', '--push-tag']):
+            result = subprocess.run([sys.executable, '-B', 'tools/ci-dispatch', *args], cwd=self.root,
+                                    env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, args)
+            self.assertIn('refused', result.stderr)
+        self.assertFalse(self.calls.exists())
 
 
 if __name__ == '__main__':
