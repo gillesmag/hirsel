@@ -109,47 +109,58 @@ impl Service {
     }
 
     fn proc(&self, name: &str) -> PathBuf {
-        Path::new("/proc")
-            .join(self.child.id().to_string())
-            .join(name)
+        proc(self.child.id(), name)
     }
 
     fn hup_pending(&self) -> bool {
-        let status = fs::read_to_string(self.proc("status")).unwrap();
-        let pending = status
-            .lines()
-            .find_map(|s| s.strip_prefix("ShdPnd:"))
-            .unwrap();
-        u64::from_str_radix(pending.trim(), 16).unwrap() & (1 << (libc::SIGHUP - 1)) != 0
+        hup_pending(self.child.id())
     }
 
     fn listeners(&self) -> BTreeMap<String, PathBuf> {
-        let mut listening = HashSet::new();
-        for table in ["net/tcp", "net/tcp6", "net/unix"] {
-            let unix = table == "net/unix";
-            for line in fs::read_to_string(self.proc(table))
-                .unwrap()
-                .lines()
-                .skip(1)
-            {
-                let row: Vec<_> = line.split_whitespace().collect();
-                if row[3] == (if unix { "00010000" } else { "0A" }) {
-                    let inode = row[if unix { 6 } else { 9 }];
-                    listening.insert(PathBuf::from(format!("socket:[{inode}]")));
-                }
+        listeners(self.child.id())
+    }
+}
+
+fn proc(pid: u32, name: &str) -> PathBuf {
+    Path::new("/proc").join(pid.to_string()).join(name)
+}
+
+fn hup_pending(pid: u32) -> bool {
+    let status = fs::read_to_string(proc(pid, "status")).unwrap();
+    let pending = status
+        .lines()
+        .find_map(|s| s.strip_prefix("ShdPnd:"))
+        .unwrap();
+    u64::from_str_radix(pending.trim(), 16).unwrap() & (1 << (libc::SIGHUP - 1)) != 0
+}
+
+/// Each listening socket the process holds, by FD number.
+fn listeners(pid: u32) -> BTreeMap<String, PathBuf> {
+    let mut listening = HashSet::new();
+    for table in ["net/tcp", "net/tcp6", "net/unix"] {
+        let unix = table == "net/unix";
+        for line in fs::read_to_string(proc(pid, table))
+            .unwrap()
+            .lines()
+            .skip(1)
+        {
+            let row: Vec<_> = line.split_whitespace().collect();
+            if row[3] == (if unix { "00010000" } else { "0A" }) {
+                let inode = row[if unix { 6 } else { 9 }];
+                listening.insert(PathBuf::from(format!("socket:[{inode}]")));
             }
         }
-        fs::read_dir(self.proc("fd"))
-            .unwrap()
-            .filter_map(|row| {
-                let fd = row.unwrap();
-                let target = fs::read_link(fd.path()).ok()?;
-                listening
-                    .contains(&target)
-                    .then(|| (fd.file_name().into_string().unwrap(), target))
-            })
-            .collect()
     }
+    fs::read_dir(proc(pid, "fd"))
+        .unwrap()
+        .filter_map(|row| {
+            let fd = row.unwrap();
+            let target = fs::read_link(fd.path()).ok()?;
+            listening
+                .contains(&target)
+                .then(|| (fd.file_name().into_string().unwrap(), target))
+        })
+        .collect()
 }
 
 fn identity(path: &Path) -> (u64, u64) {
@@ -253,3 +264,6 @@ fn direct_front_coalesces_hup_and_retains_its_listeners() {
     let ordinary = unreserved.build(&entry, &options).unwrap();
     ordinary_hup(&ordinary.executable, "--serve");
 }
+
+#[path = "front_hup_law.rs"]
+mod front_hup_law;
