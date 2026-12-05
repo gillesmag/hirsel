@@ -1,3 +1,5 @@
+mod bruteforce;
+
 #[test]
 fn published_toolchain_edge_reaches_the_source_workspace_member() {
     use crate::package_content::{Binding, Content, Id, Source};
