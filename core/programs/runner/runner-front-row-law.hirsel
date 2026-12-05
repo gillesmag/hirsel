@@ -513,6 +513,294 @@ fn front_guard_checks_blocked_writes_and_unanswered_probes(
     row_law_guard_case(clock, tasks, false, true)
 }
 
+// How the authority reader treats the probe that ends a watched session.
+type WatchEnd = InboxFull | NoAnswer | Denied | DeniedMidFrame
+
+// One guarded unit for `session`. The Front's GuardProbe goes to the Place's own
+// `answer_wire_front_probe`, whose `std.stream_watch` verdict is relayed back as the
+// Place relays it. The law plays the authority reader: `answer` is its reply, `None`
+// for none; with `full` its inbox is full before the probe is asked.
+fn row_law_watch_unit(
+    mut law: FramedLaw,
+    session: u64,
+    take data: Bytes,
+    starts_frame: bool,
+    service: Sender[std.stream_watch.Probe],
+    requests: Receiver[std.stream_watch.Probe],
+    watch: Clock,
+    mut watch_time: ClockHand,
+    answer: Option[bool],
+    full: bool,
+    tasks: Tasks,
+    until: Until,
+) -> Result[(), String] waits {
+    framed_law_send(
+        mut law,
+        Unit(session, FrontRelease(auth_end: None, guarded: true, starts_frame), take data),
+    )
+    let Some(GuardProbe(asked)) = row_law_receive_until(mut law, until) else {
+        return Error("the Front wrote a guarded unit without a probe")
+    }
+    if asked != session {
+        return Error("the probe named the wrong session")
+    }
+    let (stale, _stale_answer): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    if full {
+        let filler = std.stream_watch.Probe(key: arc.new(b"x"), reply: take stale)
+        if let Error(_) = channel.try_send(service, take filler) {
+            return Error("the reader's inbox had no room to fill")
+        }
+    }
+    let (replies, relayed): (Sender[Bytes], Receiver[Bytes]) = channel.new(1u64)
+    let job = WireFrontProbe(
+        port: FrontPort(session, output: channel.sender(replies), generation: 1u64),
+        clock: watch,
+        auth_end: None,
+        auth_close: None,
+        guard: Some(std.stream_watch.release_guard(service, b"k")),
+    )
+    let asking = task.spawn(
+        tasks,
+        bytes std.stream_watch.PROBE_BYTES,
+        take job,
+        answer_wire_front_probe,
+    )
+    let mut held: List[std.stream_watch.Probe] = list.new()
+    if !full {
+        let Ok(take probe) = channel.receive_until(requests, until) else {
+            return Error("the verdict asked the reader nothing")
+        }
+        match answer {
+            Some(allowed) => {
+                let std.stream_watch.Probe(reply: take reply, ..) = take probe
+                let _ = channel.send(reply, allowed)
+            },
+            None => {
+                // Held, not dropped: only the 100 ms bound can end this probe.
+                list.push(mut held, take probe)
+                if core.clock.idle(mut watch_time) != Some(100000000u64) {
+                    return Error("the verdict did not wait 100 ms for its answer")
+                }
+                core.clock.advance_to(mut watch_time, 100000000u64)
+            },
+        }
+    }
+    let Ok(take reply) = channel.receive_until(relayed, until) else {
+        return Error("the Place told the Front no verdict")
+    }
+    if !write_front_frame(mut law.output, reply, law.frame) {
+        return Error("the Front left")
+    }
+    let _ = task.join(take asking)
+    if full {
+        let _ = channel.try_receive(requests)
+    }
+    Ok(())
+}
+
+// What the client holds: complete data frames, the Close code after them, and
+// how many bytes follow the last complete frame.
+fn row_law_watch_frames(got: Bytes) -> (u64, Option[u16], u64) {
+    let mut at = 0u64
+    let mut frames = 0u64
+    let mut close: Option[u16] = None
+    while at + 2u64 <= list.len(got) {
+        let size: u64 = int.widen(got[at + 1u64] & 127u8)
+        if at + 2u64 + size > list.len(got) {
+            break
+        }
+        if got[at] & 15u8 == 8u8 && size >= 2u64 {
+            let hi: u16 = int.widen(got[at + 2u64])
+            let lo: u16 = int.widen(got[at + 3u64])
+            close = Some(hi * 256u16 + lo)
+            at += 2u64 + size
+            break
+        }
+        frames += 1u64
+        at += 2u64 + size
+    }
+    (frames, close, list.len(got) - at)
+}
+
+fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[(), String] waits {
+    // The Front's clock never moves, so its own 100 ms probe deadline never fires:
+    // every close below is the `std.stream_watch` verdict's.
+    let (clock, take front_hand) = provide.clock(0u64, 0u64)
+    let (watch, take watch_hand) = provide.clock(0u64, 0u64)
+    let mut watch_time = take watch_hand
+    let (network, take port) = provide.net(bytes 65536u64)
+    let serving_net = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take port, clock, tasks, network),
+        event_law_net,
+    )
+    let mut law = framed_law_on(network, clock, tasks, 8192u64, 4096u64, None)
+    let (session, take input, _output) = framed_law_client(mut law, network)
+    let mut client = take input
+    let until = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 5000u64))
+    let (
+        service,
+        requests,
+    ): (Sender[std.stream_watch.Probe], Receiver[std.stream_watch.Probe]) = channel.new(1u64)
+    // Two frames under Live verdicts; DeniedMidFrame also begins a third.
+    let mut live = 0u64
+    while live < 2u64 {
+        row_law_watch_unit(
+            mut law,
+            session,
+            b"\x82\x02ok",
+            true,
+            service,
+            requests,
+            watch,
+            mut watch_time,
+            Some(true),
+            false,
+            tasks,
+            until,
+        )?
+        let Some(Sent(id)) = row_law_receive_until(mut law, until) else {
+            return Error("a Live unit was not written")
+        }
+        assert(id == session)
+        live += 1u64
+    }
+    let mid = match end {
+        DeniedMidFrame => true,
+        _ => false,
+    }
+    if mid {
+        row_law_watch_unit(
+            mut law,
+            session,
+            b"\x82\x04ab",
+            true,
+            service,
+            requests,
+            watch,
+            mut watch_time,
+            Some(true),
+            false,
+            tasks,
+            until,
+        )?
+        let Some(Sent(id)) = row_law_receive_until(mut law, until) else {
+            return Error("a Live frame prefix was not written")
+        }
+        assert(id == session)
+    }
+    let (answer, full, revoked): (Option[bool], bool, bool) = match end {
+        InboxFull => (None, true, false),
+        NoAnswer => (None, false, false),
+        Denied => (Some(false), false, true),
+        DeniedMidFrame => (Some(false), false, true),
+    }
+    let last = if mid {
+        b"cd"
+    } else {
+        b"\x82\x02no"
+    }
+    row_law_watch_unit(
+        mut law,
+        session,
+        take last,
+        !mid,
+        service,
+        requests,
+        watch,
+        mut watch_time,
+        answer,
+        full,
+        tasks,
+        until,
+    )?
+    // Later units and a late Live answer must not reopen the session.
+    framed_law_send(
+        mut law,
+        Unit(
+            session,
+            FrontRelease(auth_end: None, guarded: true, starts_frame: true),
+            b"\x82\x02no",
+        ),
+    )
+    framed_law_send(mut law, GuardReply(session, Some(true)))
+    framed_law_send(
+        mut law,
+        Unit(
+            session,
+            FrontRelease(auth_end: None, guarded: false, starts_frame: true),
+            b"\x82\x02no",
+        ),
+    )
+    let quiet = At(watchdog, std.clock.deadline_after_ms(host.mono_ns(watchdog), 500u64))
+    let mut got: Bytes = list.new()
+    let mut part: Bytes = list.with_capacity(256u64)
+    loop {
+        list.clear(mut part)
+        match host.recv_bounded(mut client, mut part, 256u64, quiet) {
+            Ok(0u64) => break,
+            Ok(_) => list.append(mut got, part),
+            Error(_) => break,
+        }
+    }
+    let (frames, close, rest) = row_law_watch_frames(got)
+    if frames != 2u64 {
+        return Error("the client holds \(frames) data frames, not the 2 Live verdicts allowed")
+    }
+    if mid {
+        // No Close can follow a partial frame: the transport ends after the prefix.
+        if option.is_some(close) || rest != 4u64 {
+            return Error("revocation inside a frame wrote past the frame prefix")
+        }
+    } else {
+        let code = if revoked {
+            4402u16
+        } else {
+            4401u16
+        }
+        if close != Some(code) || rest != 0u64 {
+            return Error("the session did not end in its binding Close alone")
+        }
+    }
+    // The Place is told the session ended, with the verdict's cause.
+    let told_revoked = loop {
+        match row_law_receive_until(mut law, until) {
+            Some(Closed(id, cause)) if id == session => match cause {
+                BindingRevoked => break true,
+                BindingExpired => break false,
+                _ => return Error("the Front ended the session with an unrelated cause"),
+            },
+            Some(_) => (),
+            None => return Error("the Front did not report the session's end"),
+        }
+    }
+    if told_revoked != revoked {
+        return Error("the Front reported the wrong binding cause")
+    }
+    let FramedLaw(group: take group, ..) = take law
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take serving_net)
+    let _ = take front_hand
+    Ok(())
+}
+
+// RUNNER-SPEC §3 "Watched binding", "Fail closed" and "Private writes": the Front
+// writes a guarded unit only on a Live `std.stream_watch` verdict. A full reader
+// inbox and a probe unanswered for 100 ms close 4401, a denial closes 4402, and a
+// denial inside a frame ends the transport after its prefix. The oracle is the
+// client's count of data frames: it stops at the first verdict that is not Live.
+@test
+fn front_watch_verdict_freezes_delivered_frames(
+    clock: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    row_law_watch_case(clock, tasks, InboxFull)?
+    row_law_watch_case(clock, tasks, NoAnswer)?
+    row_law_watch_case(clock, tasks, Denied)?
+    row_law_watch_case(clock, tasks, DeniedMidFrame)
+}
+
 fn local_write_law_dial(
     dialer: std.wsock.Dialer,
     take to_place: FrontOutput,
