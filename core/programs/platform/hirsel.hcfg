@@ -150,6 +150,7 @@ pkg_v1.Package(
             ("local-fd-laws.hirsel", "local_laws"),
             ("local-budget-laws.hirsel", "local_laws"),
             ("launcher_wire.hirsel", "launcher"),
+            ("supervision_model_laws.hirsel", "supervision"),
             ("operator_wire.hirsel", "operator"),
             ("platform_laws.hirsel", "platform"),
             ("platform_arrival_laws.hirsel", "platform"),

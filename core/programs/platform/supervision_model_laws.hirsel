@@ -1,0 +1,356 @@
+// An exhaustive std.model of `turn`'s exec-pipe decision (Pending, Signalled, ExitSeen,
+// PipeClosed, SpawnFailed) over two operations. The property comes from
+// docs/spec/launch.md "The launcher": a zero-byte EOF from the exec error pipe reports the
+// child Started only if the launcher has observed neither its exit nor a pending KILL or
+// TERM, counting an exit in the same batch as the EOF; otherwise the start ends Unconfirmed.
+// An exec error reports a spawn refusal. Each operation is decided once, when its pipe ends.
+//
+// The model state keys on a mirror of `State.pending` plus ghost facts recording only what
+// was observed per operation. Each step rebuilds the real State from the mirror, runs `turn`
+// and lowers the result; a turn that touched any other field of State fails the step.
+type Obs: key = Register(u64, u8, bool) | Sig(u64, u8) | Exit(u64) | Close(u64, bool) | Abort(u64)
+
+// 0 NonePending, 1 Term, 2 Kill.
+type Row: key {
+    op: u64,
+    signal: u8,
+    exited: bool
+}
+
+type Facts: key {
+    registered: bool,
+    exit_seen: bool,
+    signal_seen: bool,
+    ended: bool
+}
+
+type Eff: key = Promoted(u64) | Drained(u64) | Refused(u64) | Killed(u64)
+
+type Sup: key {
+    pending: List[Row],
+    facts: List[Facts],
+    out: List[Eff]
+}
+
+const OPS: u64 = 2u64
+
+fn signal_of(code: u8) -> Signal {
+    if code == 1u8 {
+        Term
+    } else if code == 2u8 {
+        Kill
+    } else {
+        NonePending
+    }
+}
+
+fn code_of(signal: Signal) -> u8 {
+    match signal {
+        NonePending => 0u8,
+        Term => 1u8,
+        Kill => 2u8,
+    }
+}
+
+fn input_of(o: Obs) -> Input {
+    match o {
+        Register(op, code, exited) => Pending(op, signal_of(code), exited),
+        Sig(op, code) => Signalled(op, signal_of(code)),
+        Exit(op) => ExitSeen(op),
+        Close(op, exited) => PipeClosed(op, exited),
+        Abort(op) => SpawnFailed(op),
+    }
+}
+
+fn op_of(o: Obs) -> u64 {
+    match o {
+        Register(op, _, _) => op,
+        Sig(op, _) => op,
+        Exit(op) => op,
+        Close(op, _) => op,
+        Abort(op) => op,
+    }
+}
+
+fn raise(s: Sup) -> State {
+    let mut pending: Map[u64, PendingExec] = map.new()
+    for row in s.pending {
+        map.insert(
+            mut pending,
+            row.op,
+            PendingExec(signal: signal_of(row.signal), exited: row.exited),
+        )
+    }
+    let mut state = initial()
+    state.pending = take pending
+    take state
+}
+
+fn lower(s: State) -> List[Row] {
+    if map.len(s.selected) != 0u64
+        || map.len(s.opens.expected) != 0u64
+        || map.len(s.opens.proofs) != 0u64
+        || map.len(s.children) != 0u64
+        || map.len(s.claims) != 0u64
+        || s.fenced
+        || map.len(s.deferred) != 0u64
+        || map.len(s.cuts) != 0u64
+        || map.len(s.queue) != 0u64 {
+        fail("an exec-pipe input changed state outside the pending operations")
+    }
+    let mut rows: List[Row] = list.new()
+    for (op, exec) in s.pending {
+        let row = Row(op: op, signal: code_of(exec.signal), exited: exec.exited)
+        let mut at = list.len(rows)
+        while at > 0u64 && rows[at - 1u64].op > op {
+            at -= 1u64
+        }
+        list.insert(mut rows, at, row)
+    }
+    take rows
+}
+
+fn lower_effect(e: Effect) -> Eff {
+    match e {
+        Promote(op) => Promoted(op),
+        DrainUnconfirmed(op, _) => Drained(op),
+        RefuseSpawn(op) => Refused(op),
+        SignalChild(op, Kill) => Killed(op),
+        _ => fail("an exec-pipe input produced an effect outside the exec protocol"),
+    }
+}
+
+fn sup_actions(s: Sup, mut out: List[Obs]) {
+    for op in 0u64 .. OPS {
+        let f = s.facts[op]
+        if !f.registered {
+            for code in 0u8 .. 3u8 {
+                list.push(mut out, Register(op, code, false))
+                list.push(mut out, Register(op, code, true))
+            }
+            continue
+        }
+        // Signals and exits may still be reported after the pipe ended.
+        list.push(mut out, Sig(op, 1u8))
+        list.push(mut out, Sig(op, 2u8))
+        list.push(mut out, Exit(op))
+        if !f.ended {
+            list.push(mut out, Close(op, false))
+            list.push(mut out, Close(op, true))
+            list.push(mut out, Abort(op))
+        }
+    }
+}
+
+fn sup_step(s: Sup, o: Obs) -> Sup {
+    let (take after, take effects) = turn(raise(s), input_of(o), 0u64)
+    let mut out: List[Eff] = list.new()
+    for e in effects {
+        list.push(mut out, lower_effect(e))
+    }
+    let mut facts = clone(s.facts)
+    let op = op_of(o)
+    match o {
+        Register(_, code, exited) => {
+            facts[op].registered = true
+            facts[op].signal_seen = code != 0u8
+            facts[op].exit_seen = exited
+        },
+        Sig(_, _) => {
+            facts[op].signal_seen = true
+        },
+        Exit(_) => {
+            facts[op].exit_seen = true
+        },
+        Close(_, _) => {
+            facts[op].ended = true
+        },
+        Abort(_) => {
+            facts[op].ended = true
+        },
+    }
+    Sup(pending: lower(after), facts: take facts, out: take out)
+}
+
+fn decisions(out: List[Eff]) -> List[Eff] {
+    let mut kept: List[Eff] = list.new()
+    for e in out {
+        match e {
+            Killed(_) => (),
+            _ => list.push(mut kept, clone(e)),
+        }
+    }
+    take kept
+}
+
+// The spec's EOF rule: Started only when neither an exit (including one in the EOF's own
+// batch) nor a pending KILL or TERM was observed; otherwise Unconfirmed. An exec error is
+// a refusal. Each is one decision for the ended operation.
+fn decides_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
+    let decided = decisions(next.out)
+    match o {
+        Close(op, batch_exit) => {
+            let f = prev.facts[op]
+            let wanted = if f.exit_seen || f.signal_seen || batch_exit {
+                Drained(op)
+            } else {
+                Promoted(op)
+            }
+            list.len(decided) == 1u64 && decided[0u64] == wanted
+        },
+        Abort(op) => list.len(decided) == 1u64 && decided[0u64] == Refused(op),
+        _ => list.len(decided) == 0u64,
+    }
+}
+
+// An effect always names the operation whose observation produced it.
+fn effects_name_their_operation(prev: Sup, o: Obs, next: Sup) -> bool {
+    let op = op_of(o)
+    for e in next.out {
+        let named = match e {
+            Promoted(x) => x,
+            Drained(x) => x,
+            Refused(x) => x,
+            Killed(x) => x,
+        }
+        if named != op {
+            return false
+        }
+    }
+    true
+}
+
+fn promoted(s: Sup) -> bool {
+    list.any(
+        s.out,
+        scoped fn(e: Eff) -> bool {
+            if let Promoted(_) = e {
+                true
+            } else {
+                false
+            }
+        },
+    )
+}
+
+fn refused(s: Sup) -> bool {
+    list.any(
+        s.out,
+        scoped fn(e: Eff) -> bool {
+            if let Refused(_) = e {
+                true
+            } else {
+                false
+            }
+        },
+    )
+}
+
+fn drained_after_exit_seen(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        Close(op, false) => prev.facts[op].exit_seen && !prev.facts[op].signal_seen,
+        _ => false,
+    }
+}
+
+fn drained_after_signal(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        Close(op, false) => prev.facts[op].signal_seen && !prev.facts[op].exit_seen,
+        _ => false,
+    }
+}
+
+fn drained_in_batch(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        Close(op, true) => !prev.facts[op].signal_seen && !prev.facts[op].exit_seen,
+        _ => false,
+    }
+}
+
+fn sup_done(s: Sup) -> bool {
+    true
+}
+
+fn show_obs(o: Obs, mut out: String) {
+    match o {
+        Register(
+            op,
+            code,
+            exited,
+        ) => string.push(mut out, "pending \(op) sig \(code) exited \(exited)"),
+        Sig(op, code) => string.push(mut out, "signalled \(op) sig \(code)"),
+        Exit(op) => string.push(mut out, "exit \(op)"),
+        Close(op, exited) => string.push(mut out, "eof \(op) exited \(exited)"),
+        Abort(op) => string.push(mut out, "spawn failed \(op)"),
+    }
+}
+
+fn exec_model() -> std.model.Model[Sup, Obs] {
+    let mut facts: List[Facts] = list.new()
+    for _ in 0u64 .. OPS {
+        list.push(
+            mut facts,
+            Facts(registered: false, exit_seen: false, signal_seen: false, ended: false),
+        )
+    }
+    let mut init: List[Sup] = list.new()
+    list.push(mut init, Sup(pending: list.new(), facts: take facts, out: list.new()))
+    let mut always: List[std.model.Always[Sup, Obs]] = list.new()
+    list.push(
+        mut always,
+        std.model.Always(
+            label: string.from("eof_decides_by_observed_exit_and_signal"),
+            holds: decides_by_spec,
+        ),
+    )
+    list.push(
+        mut always,
+        std.model.Always(
+            label: string.from("effects_name_their_operation"),
+            holds: effects_name_their_operation,
+        ),
+    )
+    let mut sometimes: List[std.model.Sometimes[Sup]] = list.new()
+    list.push(mut sometimes, std.model.Sometimes(label: string.from("promoted"), holds: promoted))
+    list.push(mut sometimes, std.model.Sometimes(label: string.from("refused"), holds: refused))
+    let mut steps: List[std.model.SometimesStep[Sup, Obs]] = list.new()
+    list.push(
+        mut steps,
+        std.model.SometimesStep(
+            label: string.from("drained_after_exit_seen"),
+            holds: drained_after_exit_seen,
+        ),
+    )
+    list.push(
+        mut steps,
+        std.model.SometimesStep(
+            label: string.from("drained_after_signal"),
+            holds: drained_after_signal,
+        ),
+    )
+    list.push(
+        mut steps,
+        std.model.SometimesStep(label: string.from("drained_in_batch"), holds: drained_in_batch),
+    )
+    std.model.Model(
+        init: take init,
+        start: Exit(0u64),
+        actions: sup_actions,
+        step: sup_step,
+        done: sup_done,
+        always: take always,
+        sometimes: take sometimes,
+        sometimes_step: take steps,
+        show: show_obs,
+    )
+}
+
+/// bug: The supervisor promotes a child to Started on exec-pipe EOF although it already saw the child's exit or a pending KILL or TERM (for example ExitSeen not recorded on the pending operation), or decides one operation from another's observations, or decides an operation twice.
+/// oracle: launch.md "The launcher" EOF rule, stated over ghost facts that record only what each of two operations observed; std.model closes every interleaving of Pending, Signalled, ExitSeen, PipeClosed and SpawnFailed.
+@test
+fn supervision_exec_pipe_closed() -> Result[(), ()] {
+    std.model.check(
+        exec_model(),
+        std.model.Bounds(depth: 64, states: 200000, step_steps: 200000, step_bytes: 1048576),
+    )
+}
