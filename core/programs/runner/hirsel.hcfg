@@ -24,6 +24,7 @@ pkg_v1.Package(
         ("runner-wire-owner.hirsel", "runner"),
         ("runner-wire-row.hirsel", "runner"),
         ("runner-wire-listener.hirsel", "runner"),
+        ("runner-charge-probe.hirsel", "runner"),
         ("runner-wire-opening.hirsel", "runner"),
         ("runner-wire-service.hirsel", "runner"),
         ("runner-wire-output.hirsel", "runner"),

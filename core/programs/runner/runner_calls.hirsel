@@ -467,26 +467,6 @@ fn client_keys() -> List[Bytes] {
     requested_keys
 }
 
-fn try_conn(d: Drive, q: u64, n_session: u64) -> Option[Conn] waits {
-    match ingress_fixture.pair(
-        d.tasks,
-        d.net,
-        d.sockets,
-        d.clock,
-        d.random,
-        d.head,
-        d.post,
-        code.describe(place),
-        client_keys(),
-        Some(clone(d.token)),
-        q,
-        n_session,
-    ) {
-        Ok((take cn, take h)) => Some(Socket(take cn, take h, d.birth)),
-        Error(_) => None,
-    }
-}
-
 fn conn(d: Drive, q: u64) -> Conn waits {
     conn_at(d, d.head, q)
 }
@@ -913,25 +893,72 @@ fn drive_group_subscribed(take d: Drive) -> () waits {
     group_case(d, true)
 }
 
-// L2 (v2.5): refused frames leave no charge in the session. n is the smallest n_session
-// in which a session answers one hostile frame (a 4,096-byte String plus one byte, so
-// its decode reads the whole String) Refused(Malformed) and ends cleanly: its idle peak
-// plus one hostile decode. Under n, 10,000 such frames are all Refused(Malformed) at
-// version 0, the client channel stays open, and the session ends without a fault. Then
-// p0 of the stream commits at 4: the version and the streams row did not move.
-fn survives(d: Drive, n: u64, frames: u64) -> bool waits {
-    let Some(take cn) = try_conn(d, 1u64, n) else {
-        return false
+// L2 (v2.6): a refused frame leaves no retained charge in the session. One session takes
+// SESSION_CHARGE_FRAMES hostile frames (a 4,096-byte String plus one byte, so each decode
+// reads the whole String), each answered Refused(Malformed) at version 0 on an open
+// channel. After each, once the session is parked quiet, the serve pool's free bytes
+// (runner.place_charge_serve) equal their value after frame 1, with no tolerance. The
+// session then ends without a fault, and p0 of the stream commits at 2: the version and the
+// streams row did not move.
+// N: the smallest retained leak is one 8-byte element per refusal kept past the park. Its
+// collection grows to max(needed, 4, 2 x old) elements (MEM-24), so frame 1 already pays for
+// 4 and the charge next moves at frame 5, by G = 32 B: N = ceil(G / 8) + 1 = 5.
+const SESSION_CHARGE_FRAMES: u64 = 5u64
+
+// The serve pool's free bytes once its one session is seated and parked quiet.
+fn parked_free(probe: runner.PlaceChargeProbe, clock: Clock) -> u64 waits {
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
+    while host.mono_ns(clock) < deadline {
+        let (
+            free,
+            seats,
+            settled,
+        ) = result.unwrap(runner.place_charge_serve(probe, At(clock, deadline)))
+        if settled && seats == 1u64 {
+            return free
+        }
+        host.sleep_until(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1u64))
     }
+    fail("session_charge: the session did not park quiet")
+}
+
+fn drive_session_charge(take d: Drive) -> () waits {
+    let (
+        to_probe,
+        from_probe,
+    ): (Sender[runner.PlaceChargeProbe], Receiver[runner.PlaceChargeProbe]) = channel.new(1u64)
+    let (
+        take wire,
+        take server,
+    ) = paired(ingress_fixture.pair_probed(
+        d.tasks,
+        d.net,
+        d.sockets,
+        d.clock,
+        d.random,
+        d.head,
+        d.post,
+        code.describe(place),
+        client_keys(),
+        Some(clone(d.token)),
+        1u64,
+        2097152u64,
+        Some(take to_probe),
+    ))
+    let probe = result
+        .unwrap(channel.receive_until(
+        from_probe,
+        At(d.clock, std.clock.deadline_after_ms(host.mono_ns(d.clock), 5000u64)),
+    ))
+    let cn = Socket(take wire, take server, d.birth)
     let bad = fixture.string_arg(4096u64, true)
     // The entry key and its slot are the same for every frame, so they are resolved once.
     let method = call_method(k_named())
-    let mut all = true
-    let mut i = 0u64
-    while all && i < frames {
+    let mut first = 0u64
+    for i in 1u64 .. SESSION_CHARGE_FRAMES + 1u64 {
         let arg: Bytes = clone(bad)
         ask_slot(cn, 0u64, 0u64, method, take arg, LATER)
-        all = match down(cn) {
+        let refused = match down(cn) {
             Batched(
                 b,
             ) => b.version == 0u64
@@ -942,36 +969,26 @@ fn survives(d: Drive, n: u64, frames: u64) -> bool waits {
                 },
             _ => false,
         }
-        i += 1u64
+        want(refused, "session_charge: frame \(i) was not Refused(Malformed) at version 0")
+        let free = parked_free(probe, d.clock)
+        if i == 1u64 {
+            first = free
+        }
+        want(
+            free
+                == first, "session_charge: \(free) B free after frame \(i), \(first) B after frame 1",
+        )
     }
-    match take cn {
-        Socket(take wire, take s, _) => {
-            let _ = wire_client.close(take wire);
-            match task.join(take s) {
-                Ok(Ok(())) => all,
-                _ => false
-            }
-        },
+    drop(take probe)
+    let Socket(take socket, take s, _) = take cn else {
+        fail("session_charge: not a socket session")
+    }
+    let _ = wire_client.close(take socket)
+    let ended = match task.join(take s) {
+        Ok(Ok(())) => true,
         _ => false,
     }
-}
-
-fn drive_session_charge(take d: Drive) -> () waits {
-    let mut lo = 0u64
-    let mut hi = 4194304u64
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2u64
-        if survives(d, mid, 1u64) {
-            hi = mid
-        } else {
-            lo = mid + 1u64
-        }
-    }
-    want(lo < 4194304u64, "session_charge: no session answers one hostile frame")
-    want(
-        survives(d, lo, 10000u64),
-        "session_charge: 10,000 refused frames under one hostile decode",
-    )
+    want(ended, "session_charge: the session ended with a fault")
     let s0 = conn(d, 1u64)
     ask(s0, d.clock, 0u64, 0u64, k_write(), u64_arg(1u64), LATER)
     let f = frame(s0)

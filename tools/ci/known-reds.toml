@@ -253,11 +253,6 @@ ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "6170b21788f3"
 
-[reds."//:core-runner-r1-calls-eval-charge"]
-ticket = "SENTINEL-REDS S&R owner row"
-owner = "S&R"
-first_red = "9c6fa987ae96"
-
 [reds."//:core-runner-r1-calls-persistent"]
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"

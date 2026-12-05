@@ -33,89 +33,6 @@ type ServeInput: send =
 
 type ServeChargeSample = (u64, Inline[u64, 5], u64, bool)
 
-/// Local fixture access to the guest budget of each Wire Place owner.
-pub opaque type PlaceChargeProbe: send {
-    serve: Sender[ServeInput],
-    publisher: PublisherPost,
-    front: Option[FrontControl],
-}
-
-pub type PlaceChargeSample {
-    serve_free: u64,
-    serve_tables: Inline[u64, 5],
-    publisher_free: u64,
-    seats: u64,
-    joined: u64,
-    subscribed_sessions: u64,
-    quiet: bool,
-}
-
-fn place_charge_free() -> u64 {
-    let Error(refused) = (bound bytes 18446744073709551615u64 {}) else {
-        fail("runner: guest budget admitted the charge probe")
-    }
-    refused.available
-}
-
-pub fn place_charge_sample(
-    probe: PlaceChargeProbe,
-    until: Until,
-) -> Result[PlaceChargeSample, ()] waits {
-    let (
-        to_serve,
-        from_serve,
-    ): (Sender[ServeChargeSample], Receiver[ServeChargeSample]) = channel.new(1u64)
-    let (
-        to_publisher,
-        from_publisher,
-    ): (Sender[(u64, u64, u64)], Receiver[(u64, u64, u64)]) = channel.new(1u64)
-    channel.try_send(probe.serve, MeasureServe(take to_serve)) ?=> |_| ()
-    let (
-        serve_free,
-        serve_tables,
-        seats,
-        quiet,
-    ) = channel.receive_until(from_serve, until) ?=> |_| ()
-    try_input(probe.publisher, MeasurePublisher(take to_publisher)) ?=> |_| ()
-    let (
-        publisher_free,
-        joined,
-        subscribed_sessions,
-    ) = channel.receive_until(from_publisher, until) ?=> |_| ()
-    Ok(PlaceChargeSample(
-        serve_free,
-        serve_tables,
-        publisher_free,
-        seats,
-        joined,
-        subscribed_sessions,
-        quiet,
-    ))
-}
-
-pub fn place_charge_front(
-    probe: PlaceChargeProbe,
-    until: Until,
-) -> Result[FrontChargeSample, ()] waits {
-    let Some(ctrl) = view probe.front else {
-        return Error(())
-    }
-    front_group_measure(ctrl, until)
-}
-
-pub fn place_charge_hand_h2(
-    probe: PlaceChargeProbe,
-    take reader: ReadHalf,
-    take writer: WriteHalf,
-    peer: Addr,
-    accepted: u64,
-) -> bool {
-    let Some(ctrl) = view probe.front else {
-        return false
-    }
-    hand_front_h2_client(ctrl, take reader, take writer, peer, accepted, None, None, None)
-}
-
 type OwnerControl: send {
     id: u64,
     to: Sender[ServeInput],
@@ -2562,6 +2479,7 @@ pub fn serve_wire[C: send](
         make,
         take allocate,
         None,
+        None,
     )
 }
 
@@ -2590,7 +2508,8 @@ pub fn serve_wire_bytes(
     add_place_bytes(serving, wire_front_bytes(sessions, c.socket.max_frame)?)
 }
 
-/// Serves `sessions` sessions to their end and returns.
+/// Serves `sessions` sessions to their end and returns. A `probe` sender is handed the
+/// serve pool's charge probe once the pool is reserved (`place_charge_serve`).
 pub fn serve_wire_sessions[C: send](
     take listener: Listener,
     sockets: WireSockets,
@@ -2602,6 +2521,7 @@ pub fn serve_wire_sessions[C: send](
     bind_term: u64,
     make: scoped[view] fn() -> Service[C],
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
+    take probe: Option[Sender[PlaceChargeProbe]],
 ) -> Result[(), std.wsock.Error] waits {
     serve_wire_until(
         take listener,
@@ -2616,6 +2536,7 @@ pub fn serve_wire_sessions[C: send](
         make,
         take allocate,
         Some(sessions),
+        take probe,
     )
 }
 
@@ -2632,6 +2553,7 @@ fn serve_wire_until[C: send](
     make: scoped[view] fn() -> Service[C],
     take allocate: own[send] fn(mut C, take ServiceAllocation) -> Result[ServicePlan, u16],
     only: Option[u64],
+    take probe: Option[Sender[PlaceChargeProbe]],
 ) -> Result[(), std.wsock.Error] waits {
     if max_sessions == 0u64 || max_sessions > WIRE_OWNER_LIMIT || !wire_configuration(c) {
         return Error(Configuration)
@@ -2674,6 +2596,16 @@ fn serve_wire_until[C: send](
             Sender[ServeInput],
             Receiver[ServeInput],
         ) = channel.new(serve_inbox_capacity(max_sessions))
+        if let Some(announce) = take probe {
+            let _ = channel.try_send(
+                announce,
+                PlaceChargeProbe(
+                    serve: channel.sender(to),
+                    publisher: share_post(to_publisher),
+                    front: None,
+                ),
+            )
+        }
         let transport = ServeTransport(
             listener: take intake,
             config: clone(c),

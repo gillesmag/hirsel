@@ -1275,7 +1275,8 @@ type Server[G: send, H: shareable + inert + send]: send {
     head: Sender[runner.HeadInput],
     post: runner.PublisherPost,
     config: runner.WireConfig,
-    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]]
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+    probe: Option[Sender[runner.PlaceChargeProbe]]
 }
 
 const FIXTURE_REGISTRY_BYTES: u64 = 65536u64
@@ -1295,6 +1296,7 @@ fn server[G: send, H: shareable + inert + send](
         post: take post,
         config: take supplied,
         place: place,
+        probe: take probe,
     ) = take seed
     // One session's work fits a pool far below the Place default.
     let mut config = take supplied
@@ -1329,6 +1331,7 @@ fn server[G: send, H: shareable + inert + send](
         bind_term,
         make,
         take allocate,
+        take probe,
     )
 }
 
@@ -1347,11 +1350,46 @@ pub fn pair[G: send, H: shareable + inert + send](
     q: u64,
     n_session: u64,
 ) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
+    pair_probed(
+        tasks,
+        n,
+        sockets,
+        c,
+        random,
+        take session_wire,
+        head,
+        post,
+        place,
+        keys,
+        take token,
+        q,
+        n_session,
+        None,
+    )
+}
+
+// `pair`, whose server hands `probe` its serve pool's charge probe (runner.place_charge_serve).
+pub fn pair_probed[G: send, H: shareable + inert + send](
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    c: Clock,
+    random: Random,
+    take session_wire: Option[runner.BindGrant[G]],
+    head: Sender[runner.HeadInput],
+    post: runner.PublisherPost,
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    q: u64,
+    n_session: u64,
+    take probe: Option[Sender[runner.PlaceChargeProbe]],
+) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let mut config = runner.wire_defaults(524288u64, std.http_origin.native_origin())
     config.budget = 65536u64
     config.socket.max_frame = runner.wire_socket_frame_floor()
     let no_grants: Option[runner.CallGrant[G]] = None
-    pair_config(
+    pair_served(
         tasks,
         n,
         sockets,
@@ -1366,6 +1404,7 @@ pub fn pair[G: send, H: shareable + inert + send](
         take token,
         config,
         n_session,
+        take probe,
     )
 }
 
@@ -1386,6 +1425,42 @@ pub fn pair_config[G: send, H: shareable + inert + send](
     take token: Option[Bytes],
     config: runner.WireConfig,
     n_session: u64,
+) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
+    pair_served(
+        tasks,
+        n,
+        sockets,
+        c,
+        random,
+        take session_wire,
+        take grants,
+        head,
+        post,
+        place,
+        keys,
+        take token,
+        config,
+        n_session,
+        None,
+    )
+}
+
+fn pair_served[G: send, H: shareable + inert + send](
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    c: Clock,
+    random: Random,
+    take session_wire: Option[runner.BindGrant[G]],
+    take grants: Option[runner.CallGrant[G]],
+    head: Sender[runner.HeadInput],
+    post: runner.PublisherPost,
+    place: StaticFn[fn(mut runner.Registry[G, H]) -> Result[(), runner.RegisterError]],
+    keys: List[Bytes],
+    take token: Option[Bytes],
+    config: runner.WireConfig,
+    n_session: u64,
+    take probe: Option[Sender[runner.PlaceChargeProbe]],
 ) -> Result[(Conn, Task[Result[(), std.wsock.Error]]), ConnectError] waits {
     let (l, address) = match host.listen(n, std.net.localhost(0u16), 16u16) {
         Ok(take listening) => take listening,
@@ -1419,6 +1494,7 @@ pub fn pair_config[G: send, H: shareable + inert + send](
         post: runner.share_post(post),
         config: clone(config),
         place: place,
+        probe: take probe,
     )
     let run: fn(take Server[G, H]) -> Result[(), std.wsock.Error] waits = server
     let mut h = task.spawn(

@@ -106,13 +106,35 @@ pub fn pair[H: shareable + inert + send](
     (runner.wire_client.Conn, Task[Result[(), std.wsock.Error]]),
     runner.wire_client.ConnectError,
 ] waits {
+    pair_probed(tasks, n, sockets, c, random, head, post, place, keys, token, q, n_session, None)
+}
+
+// `pair`, whose server hands `probe` its serve pool's charge probe (runner.place_charge_serve).
+pub fn pair_probed[H: shareable + inert + send](
+    tasks: Tasks,
+    n: Net,
+    sockets: runner.WireSockets,
+    c: Clock,
+    random: Random,
+    head: Sender[runner.HeadInput],
+    post: runner.PublisherPost,
+    place: StaticFn[fn(mut runner.Registry[(), H]) -> Result[(), runner.RegisterError]],
+    keys: List[Bytes],
+    token: Option[Bytes],
+    q: u64,
+    n_session: u64,
+    take probe: Option[Sender[runner.PlaceChargeProbe]],
+) -> Result[
+    (runner.wire_client.Conn, Task[Result[(), std.wsock.Error]]),
+    runner.wire_client.ConnectError,
+] waits {
     let binds = bind_task(tasks)
     // `token` is the law's credential bytes: the upgrade carries their hex token.
     let offered = match token {
         Some(raw) => Some(runner.fixture.token(raw)),
         None => None,
     }
-    let paired = runner.wire_client.pair(
+    let paired = runner.wire_client.pair_probed(
         tasks,
         n,
         sockets,
@@ -126,6 +148,7 @@ pub fn pair[H: shareable + inert + send](
         take offered,
         q,
         n_session,
+        take probe,
     )
     runner.stop_grants(Some(take binds))
     paired
