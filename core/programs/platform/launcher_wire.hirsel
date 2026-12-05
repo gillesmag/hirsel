@@ -741,6 +741,11 @@ fn session_vectors() -> Result[(), ()] {
     )
         && ok
     ok = vector_event(
+        AdmissionFailed(attempt(), MissingRecipe(hex_bytes(b"abcd"))),
+        "10000000080706050403020118171615141312110a00000002000000abcd",
+    )
+        && ok
+    ok = vector_event(
         AdmissionFailed(attempt(), Pack7(7u32, "sym", "launch")),
         "100000000807060504030201181716151413121107000000070000000300000073796d060000006c61756e6368",
     )

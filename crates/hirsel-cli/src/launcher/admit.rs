@@ -739,6 +739,7 @@ fn work(
     let exec: BTreeSet<String> = approvals.exec.iter().cloned().collect();
     let workdir = PathBuf::from(&approvals.workdir);
     let mut connection = ControlConnection::local(peer);
+    let published = publication.as_ref().map(|(root, _)| *root);
     let admitted = std::thread::scope(|scope| {
         let sender = publication.map(|(root, mut local)| {
             scope
@@ -772,6 +773,10 @@ fn work(
         drop(connection);
         let sent = sender.map(|sender| sender.join());
         match (admitted, sent) {
+            // The sender found no recipe for R; the receiver only saw the exchange end.
+            (_, Some(Ok(Err(AdmissionError::Missing(hash))))) if Some(hash) == published => {
+                Err(Failure::MissingRecipe(hash.0.to_vec()))
+            }
             (Err(error), _) => Err(exchange_failure(error)),
             (Ok(_), Some(Err(_))) => Err(Failure::Invalid(
                 "admission exchange: publication sender failed".into(),

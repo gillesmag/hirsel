@@ -365,7 +365,9 @@ pub type Green: codec + send {
 // tests were not all green (one row per such test, with its outcome), a gate whose
 // resident compiler session was lost (never green and never durable, the request is
 // admitted again: launch.md "The law gate" step 4), or a packed Place assembly whose
-// import table violates PACK-7 (row index, symbol name, class name).
+// import table violates PACK-7 (row index, symbol name, class name). MissingRecipe(R) says
+// the launcher's code store lacks publication root R, the one failure on which the host asks
+// the operator for R's recipe.
 pub type Failure: codec + send =
     Denied(String)
     | Invalid(String)
@@ -377,6 +379,7 @@ pub type Failure: codec + send =
     | Pack7(u32, String, String)
     | ImageFull(u64)
     | AdmissionBusy
+    | MissingRecipe(Bytes)
 
 // A cutover the launcher forwarded to OLD and still holds, by (OLD, attempt).
 pub type CutoverKey: codec + key + send {

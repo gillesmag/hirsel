@@ -297,6 +297,7 @@ fn failure_class(why: launcher.Failure) -> operator.Class {
         Pack7(_, _, _) => DeniedClass,
         ImageFull(_) => FullClass,
         AdmissionBusy => BusyClass,
+        MissingRecipe(_) => InvalidClass,
     }
 }
 
@@ -319,6 +320,7 @@ fn failure_text(why: launcher.Failure) -> String {
         },
         ImageFull(n) => "image exceeds \(n) bytes",
         AdmissionBusy => "every admission slot runs",
+        MissingRecipe(r) => "recipe \(hex_of(r)) is not in the host code store",
         GateLost(text) => string.from(text),
         Pack7(row, sym, cls) => {
             let mut text = string.from("PACK-7: serving pool refuses import row ")
@@ -383,7 +385,7 @@ fn unadmitted(mut h: Host, a: launcher.Attempt, why: launcher.Failure, now: Now)
     let template: Option[ClassId] = clone(d.template)
     if let Some(tf) = clone(d.recipe_fetch) {
         let missing = match why {
-            Invalid(text) => !std.string.starts_with(text, "busy:"),
+            MissingRecipe(_) => true,
             _ => false,
         }
         if !tf.streamed && missing && now.wall_ms < d.deadline_ms {

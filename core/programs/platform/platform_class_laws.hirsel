@@ -1248,7 +1248,7 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(
     let conn1 = r.conns
     // Host tried Publication(template) first; simulate missing recipe in host STATE/code.
     let mut miss: List[launcher.Event] = list.new()
-    list.push(mut miss, AdmissionFailed(a1, Invalid("missing recipe in host code store")))
+    list.push(mut miss, AdmissionFailed(a1, MissingRecipe(clone(template))))
     feed(mut r, take miss)
     let Some((req1, got_a1, keys1, true)) = last_need_on(r, conn1) else {
         fail("host did not request the missing fixed-class template recipe from the operator")
@@ -1308,7 +1308,7 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(
     // The Hub's attested recipe is named by digest alone. The host code store lacks it, so the
     // host asks the operator for exactly that recipe and admits the streamed bytes unchanged.
     let mut root_miss: List[launcher.Event] = list.new()
-    list.push(mut root_miss, AdmissionFailed(hub_a, Invalid("missing recipe in host code store")))
+    list.push(mut root_miss, AdmissionFailed(hub_a, MissingRecipe(image_two())))
     feed(mut r, take root_miss)
     let Some((root_req, root_a, root_keys, true)) = last_need_on(r, conn1) else {
         fail("host did not ask the operator for the attested root recipe it lacks")
@@ -1338,7 +1338,7 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(
     let a2 = approve_hub(mut r, d2, "hub-missing", template)
     let conn2 = r.conns
     let mut miss2: List[launcher.Event] = list.new()
-    list.push(mut miss2, AdmissionFailed(a2, Invalid("missing recipe")))
+    list.push(mut miss2, AdmissionFailed(a2, MissingRecipe(clone(template))))
     feed(mut r, take miss2)
     send(mut r, conn2, EndAsk(clone(d2), a2))
     let Some(FailedPhase(InvalidClass, why2, _)) = phase_on(r, conn2) else {
@@ -1355,7 +1355,7 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(
     let conn3 = r.conns
     let _ = detach(mut r.h, conn3)
     let mut miss3: List[launcher.Event] = list.new()
-    list.push(mut miss3, AdmissionFailed(a3, Invalid("missing recipe")))
+    list.push(mut miss3, AdmissionFailed(a3, MissingRecipe(clone(template))))
     feed(mut r, take miss3)
     let Some(FailedPhase(InvalidClass, why3, _)) = status_of(mut r, d3) else {
         fail("detached template miss did not fail the request as Invalid")
@@ -1435,7 +1435,7 @@ fn class_template_admission_deadline_resets_per_phase(
     // Template 2 is absent from host code store and streamed from operator; its timer arms on d2.
     r.now = Now(wall_ms: after_t1 + 1000u64, mono_ns: r.now.mono_ns)
     let mut missing_ev: List[launcher.Event] = list.new()
-    list.push(mut missing_ev, AdmissionFailed(a2, Invalid("missing template recipe")))
+    list.push(mut missing_ev, AdmissionFailed(a2, MissingRecipe(clone(h2))))
     feed(mut r, take missing_ev)
     expect(
         timers(r.h).wall_ms == Some(d2),
@@ -1488,7 +1488,7 @@ fn class_template_admission_deadline_resets_per_phase(
     let t1_done = T0 + 400000u64
     stalled.now = Now(wall_ms: t1_done, mono_ns: stalled.now.mono_ns)
     template_built(mut stalled, sa1, bytes_of(32u64, 43u8))
-    let Some((sa2, Publication(_), sd2)) = last_admit_deadline(stalled) else {
+    let Some((sa2, Publication(sh2), sd2)) = last_admit_deadline(stalled) else {
         fail("deadline: stalled-hub second template did not admit")
     }
     expect(
@@ -1497,7 +1497,7 @@ fn class_template_admission_deadline_resets_per_phase(
     )
     stalled.now = Now(wall_ms: t1_done + 1000u64, mono_ns: stalled.now.mono_ns)
     let mut stalled_missing: List[launcher.Event] = list.new()
-    list.push(mut stalled_missing, AdmissionFailed(sa2, Invalid("missing template recipe")))
+    list.push(mut stalled_missing, AdmissionFailed(sa2, MissingRecipe(clone(sh2))))
     feed(mut stalled, take stalled_missing)
     at_wall(mut stalled, sd2)
     let expired = match status_of(mut stalled, clone(sd)) {

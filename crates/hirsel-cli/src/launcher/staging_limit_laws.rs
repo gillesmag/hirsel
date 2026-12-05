@@ -217,3 +217,42 @@ fn staging_limit_defaults_to_2gib_and_honors_host_hcfg() {
         launcher.handle(Request::Release(attempt(1)));
     }
 }
+
+/// Bug: the launcher reported a publication root missing from its code store as a generic
+/// Invalid, so the host fetched the recipe on every non-busy refusal, a bad one included.
+/// Law: an absent root is MissingRecipe(R), the one failure the host fetches R on, and a
+/// held recipe that does not decode is refused as Invalid.
+#[test]
+fn absent_publication_root_is_missing_recipe() {
+    use hirsel_core_driver::{code_admission::ObjectKind, code_store::CodeStore};
+    let (dir, mut launcher, _) = open_launcher_from_hcfg(None);
+    let (absent, _) = attested_with_body_len(1);
+    let held = CodeStore::new(dir.path().join("state/code"))
+        .put(ObjectKind::Recipe, b"not a recipe")
+        .unwrap()
+        .hash;
+    for (n, root) in [(1, absent), (2, held.0.to_vec())] {
+        launcher.handle(Request::Admit(
+            group(),
+            attempt(n),
+            Input::Publication(root.clone()),
+            Approvals::default(),
+            fixture_deadline_ms(),
+        ));
+        let seen = wait_until(&mut launcher, |events| {
+            events
+                .iter()
+                .any(|e| matches!(e, Event::AdmissionFailed(..)))
+        });
+        let missing = n == 1;
+        assert!(
+            matches!(seen.as_slice(), [Event::AdmissionFailed(a, failure)] if *a == attempt(n)
+            && match failure {
+                Failure::MissingRecipe(r) => missing && *r == root,
+                Failure::Invalid(_) => !missing,
+                _ => false,
+            }),
+            "publication {n}: {seen:?}"
+        );
+    }
+}

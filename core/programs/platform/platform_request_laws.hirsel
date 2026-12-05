@@ -494,7 +494,7 @@ fn catalog_refusal_ends_attachment(
     }
     let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim, b"done"))
     let again = register_as(mut r, hold_id, registration("hold", "hold"))
-    recipe_refused(mut r, again, clone(hold_id), "bad recipe")
+    recipe_refused(mut r, again, "bad recipe")
     expect(
         phase_failed(phase_on(r, again), InvalidClass, "bad recipe")
             && phase_failed(status_of(mut r, hold_id), InvalidClass, "bad recipe")
@@ -834,7 +834,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let other_id = request_id(92u64)
     let reused = register_as(mut r, other_id, registration(name, "s"))
-    recipe_refused(mut r, reused, clone(other_id), "unusable")
+    recipe_refused(mut r, reused, "unusable")
     let again = must(subject_of(r.h, name), "new absence")
     expect(
         option.is_none(again.predecessor) && again.generation != first.generation,
@@ -842,8 +842,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let _ = decide_with(mut r, id, take facts, Approve(runner.fate.none()))
     expect(
-        // The reuse admitted its root twice: from the host store, then as fetched.
-        is_failed(status_of(mut r, id), ConflictClass) && admits(r) == 2u64,
+        is_failed(status_of(mut r, id), ConflictClass) && admits(r) == 1u64,
         "an approval crossed name reuse",
     )
     send(
@@ -860,7 +859,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         ),
     )
     expect(
-        errored(r, 37u64, ConflictClass) && admits(r) == 2u64,
+        errored(r, 37u64, ConflictClass) && admits(r) == 1u64,
         "a reused name rebound D to a different intent",
     )
     unplug(mut r)
@@ -1677,26 +1676,48 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
     Ok(())
 }
 
-// The host code store lacks the recipe the current attested admission names, so the host
-// asks the operator on `conn` for it. The operator streams `recipe`, and the admission
-// reopens as Attested under the same attempt with its objects still to upload.
+// The RecipeKey Needs the host has sent on `conn`.
+fn recipe_needs(r: Rig, conn: u64) -> u64 {
+    let mut n = 0u64
+    for x in got_on(r, conn) {
+        if let NeedAnswer(_, _, keys, _) = x {
+            for k in keys {
+                if let RecipeKey(_) = k {
+                    n += 1u64
+                }
+            }
+        }
+    }
+    n
+}
+
+// The launcher's code store lacks the root R the current attested admission names, so the
+// host asks the operator on `conn` for R exactly once. The operator streams `recipe`, and
+// the admission reopens as Attested under the same attempt with its objects still to upload.
 fn recipe_missed(mut r: Rig, conn: u64, recipe: Bytes) waits {
     let a = r.a
     let d = clone(r.req)
-    let mut miss: List[launcher.Event] = list.new()
-    list.push(mut miss, AdmissionFailed(a, Invalid("missing recipe in host code store")))
-    feed(mut r, take miss)
+    let before = recipe_needs(r, conn)
+    feed(mut r, [AdmissionFailed(a, MissingRecipe(image_two()))])
+    expect(recipe_needs(r, conn) == before + 1u64, "a missing root was not asked for exactly once")
     send(mut r, conn, DataAsk(clone(d), a, clone(recipe)))
     send(mut r, conn, EndAsk(d, a))
+    let streamed = match last_admit(r) {
+        Some(
+            (got, Attested(root, sent)),
+        ) => same_attempt(got, a) && root == image_two() && sent == recipe,
+        _ => false,
+    }
+    expect(streamed, "the streamed root was not admitted as Attested under its attempt")
 }
 
-// The launcher refuses request `d`'s attested root with `why`: the host fetches the recipe
-// from `conn` and admits it again, and the launcher refuses that the same way.
-fn recipe_refused(mut r: Rig, conn: u64, d: Bytes, why: String) waits {
+// Bug: the host took every non-busy Invalid for a missing recipe, so a recipe the launcher
+// holds but refuses was fetched from the operator and refused again. Law: the launcher
+// refuses request `conn`'s attested root with `why`, and the host fails it at once without
+// asking for the recipe.
+fn recipe_refused(mut r: Rig, conn: u64, why: String) waits {
+    let before = recipe_needs(r, conn)
     let a = r.a
     feed(mut r, [AdmissionFailed(a, Invalid(clone(why)))])
-    send(mut r, conn, DataAsk(clone(d), a, b"recipe"))
-    send(mut r, conn, EndAsk(clone(d), a))
-    let again = r.a
-    feed(mut r, [AdmissionFailed(again, Invalid(clone(why)))])
+    expect(recipe_needs(r, conn) == before, "the host asked for a recipe the launcher refused")
 }

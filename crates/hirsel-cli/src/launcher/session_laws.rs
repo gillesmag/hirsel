@@ -573,6 +573,10 @@ fn session_vectors() {
             "1000000008070605040302011817161514131211060000000100000078",
         ),
         (
+            Event::AdmissionFailed(attempt(), Failure::MissingRecipe(vec![0xab, 0xcd])),
+            "10000000080706050403020118171615141312110a00000002000000abcd",
+        ),
+        (
             Event::AdmissionFailed(
                 attempt(),
                 Failure::Pack7 {

@@ -2159,7 +2159,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     // The admission fails: the group and its listener go, and the name registers again.
     let bad = register_as(mut r, request_id(3u64), registration("h", "s3"))
-    recipe_refused(mut r, bad, request_id(3u64), "bad recipe")
+    recipe_refused(mut r, bad, "bad recipe")
     expect(
         is_failed(phase_on(r, bad), InvalidClass)
             && closed(r, "h")
@@ -2167,8 +2167,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L51: a failed registration kept its group or listener",
     )
     let _ = register_as(mut r, request_id(4u64), registration("h", "s3"))
-    // The failed registration admitted its root twice: from the host store, then as fetched.
-    expect(admits(r) == 4u64, "L51: the name of a failed registration did not register again")
+    expect(admits(r) == 3u64, "L51: the name of a failed registration did not register again")
     // An upload cut off before its end releases its attempt; the same Register takes it
     // again under a fresh attempt, still with no OLD, and nothing starts.
     let cut = register_as(mut r, request_id(6u64), registration("p", "s6"))

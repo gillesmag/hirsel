@@ -119,6 +119,7 @@ session_wire!(Event, "event tag", w, r;
         let (tag, why) = match failure {
             Failure::ImageFull(bound) => { w.u32(8); w.u64(*bound); return; },
             Failure::AdmissionBusy => { w.u32(9); return; },
+            Failure::MissingRecipe(root) => { w.u32(10); w.bytes(root); return; },
             Failure::Denied(why) => (0, why),
             Failure::Invalid(why) => (1, why),
             Failure::Unassembled(why) => (2, why),
@@ -163,6 +164,7 @@ session_wire!(Event, "event tag", w, r;
             },
             8 => Failure::ImageFull(r.u64()?),
             9 => Failure::AdmissionBusy,
+            10 => Failure::MissingRecipe(r.bytes()?),
             _ => return Err(malformed("admission failure tag")),
         },
     ),
