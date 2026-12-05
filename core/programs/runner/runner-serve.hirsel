@@ -299,6 +299,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             staged: take staged_from,
             publisher: take reads_to,
             serving: session_handle,
+            http: None,
         )),
         publishing: Some(take reads_from),
         http: take head_http,

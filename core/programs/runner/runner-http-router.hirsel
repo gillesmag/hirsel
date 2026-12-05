@@ -136,6 +136,15 @@ pub fn http_previous(db: store.Db) -> Result[Option[Describe], store.Error] wait
     Ok(Some(decode_description(raw)?))
 }
 
+// The current activation, which a staged candidate binds against before its commit
+// makes it the previous one.
+fn http_current(db: store.Db) -> Result[Option[Describe], store.Error] waits {
+    let Some(raw) = activation_description_at(db, 0u8)? else {
+        return Ok(None)
+    }
+    Ok(Some(decode_description(raw)?))
+}
+
 /// Adds the previous activation's absent entries before sizing the relay.
 pub fn retain_http_previous[G: send, H: shareable + inert + send](
     mut registered: Registry[G, H],

@@ -121,6 +121,47 @@ fn generation_law_stage(
         fn(mut Registry[TriggerContext, TriggerLawTables]) -> Result[(), RegisterError],
     ],
 ) -> (HostReply, Bytes, Sender[Sender[()]]) waits {
+    let (
+        take submitted,
+        take binding,
+        take publish_to,
+    ) = generation_law_submit(
+        c,
+        to,
+        head_to,
+        store_id,
+        activation,
+        take predecessor,
+        revision,
+        take pool,
+        place,
+    )
+    let reply = match take submitted {
+        Ok((take verdict, take description)) => candidate_reply(take verdict, take description),
+        Error(take refused) => take refused,
+    }
+    (take reply, take binding, take publish_to)
+}
+
+// Hands the head a candidate as the host's stage does, and returns where the head's
+// own verdict arrives.
+fn generation_law_submit(
+    c: Clock,
+    to: Sender[Box[StagedGeneration[TriggerContext, TriggerLawTables]]],
+    head_to: Sender[HeadInput],
+    store_id: (u64, u64),
+    activation: u64,
+    take predecessor: Bytes,
+    revision: u8,
+    take pool: Option[SessionPool[WireSession[TriggerContext]]],
+    place: StaticFn[
+        fn(mut Registry[TriggerContext, TriggerLawTables]) -> Result[(), RegisterError],
+    ],
+) -> (
+    Result[(Receiver[Result[u64, GenerationRefusal]], Bytes), HostReply],
+    Bytes,
+    Sender[Sender[()]],
+) waits {
     let n_place = 1048576u64
     let image = ReleaseImage(
         revision: trigger_scan_law_bytes(32u64, revision),
@@ -160,7 +201,7 @@ fn generation_law_stage(
         ),
     )
     let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
-    let reply = stage_candidate(
+    let reply = submit_candidate(
         take candidate,
         take image,
         store_id,
@@ -402,6 +443,7 @@ fn generation_law_switch(
             staged: take staged_from,
             publisher: take reads_to,
             serving: 0u64,
+            http: None,
         )),
         publishing: Some(take reads_from),
         http: None,
@@ -649,6 +691,229 @@ fn generation_law_switch(
     Ok(())
 }
 
+// A resident switch keeps the running front's routes, so the head binds them against the
+// candidate before its commit. A candidate that drops the entry a running managed route
+// calls is refused there, naming that route, and the current generation keeps answering
+// the entry the route calls.
+@test
+fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let dir = triggers.law_directory(d)
+    let options = triggers.law_options()
+    let n_place = 1048576u64
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    let (
+        take old,
+        _,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        true,
+        code.describe(generation_law_old),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
+    let (_, take old_record) = result.unwrap(prepare_activation(old, n_place, list.new()))
+    let installed = result.unwrap(activation_version(db))
+    let store_id = store.identity_words(db)
+    result.unwrap(store.close(take db))
+    let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
+    let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
+    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (
+        stage_to,
+        staged_from,
+    ): (
+        Sender[Box[StagedGeneration[TriggerContext, TriggerLawTables]]],
+        Receiver[Box[StagedGeneration[TriggerContext, TriggerLawTables]]],
+    ) = channel.new(1u64)
+    let (
+        reads_to,
+        reads_from,
+    ): (
+        Sender[Box[PublisherGeneration[TriggerContext, TriggerLawTables]]],
+        PublisherGenerations[TriggerContext, TriggerLawTables],
+    ) = channel.new(1u64)
+    let (serve_to, _serve_inbox): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(8u64)
+    let (
+        regenerate_to,
+        _regenerated,
+    ): (
+        Sender[SessionAllocator[WireSession[TriggerContext]]],
+        Receiver[SessionAllocator[WireSession[TriggerContext]]],
+    ) = channel.new(1u64)
+    let pool = SessionPool(to: take regenerate_to, wake: channel.sender(serve_to))
+    let old_key = generation_law_key(code.identity(code.describe(generation_law_old_write)))
+    let new_key = generation_law_key(code.identity(code.describe(generation_law_new_write)))
+    let mut managed: List[HttpHandlerRoute[()]] = list.new()
+    let mut calls: List[Bytes] = list.new()
+    list.push(mut calls, clone(old_key))
+    list.push(mut managed, app_http_law_handler("/generation/old", take calls))
+    let app: PlaceHttp[
+        TriggerContext,
+        TriggerLawTables,
+        (),
+    ] = PlaceHttp(
+        raw: std.router.builder(),
+        app: no_http_app(),
+        managed: take managed,
+        http: app_http_law_http(),
+        err: http_law_log(),
+        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
+        server_bytes: Some(16777216u64),
+        state_bytes: Some(2097152u64),
+        request_bytes: Some(65536u64),
+        subscription_read_bytes: None,
+        frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64),
+    )
+    let settings = operator.defaults()
+    let funds = result.unwrap(place_http_funding(settings, Some(8388608u64), app))
+    let unbound: Option[BindGrant[TriggerContext]] = None
+    let (
+        take head_http,
+        take _serve_http,
+        take _stopping,
+    ) = split_place_http(take app, take funds, take unbound, settings, false)
+    let initial_window: Option[DrainWindow] = None
+    let drain = latest.new(arc.new(initial_window))
+    let job: ManagedHead[
+        TriggerContext,
+        TriggerLawTables,
+        (),
+        (),
+    ] = ManagedHead(
+        recorder: None,
+        backing: disk_backing(dir),
+        options: clone(options),
+        follower_plan: None,
+        selection: Current(installed),
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: Some(trace_sink),
+        head_registry: result.unwrap(placed(code.describe(generation_law_old), n_place)),
+        publisher_registry: result.unwrap(placed(code.describe(generation_law_old), n_place)),
+        settings: take settings,
+        schema: code.describe(trigger_law_schema),
+        n_place: n_place,
+        n_publisher: 1048576u64,
+        inbox: take inbox,
+        finish_from: take finish_from,
+        to: take to,
+        drain: take drain,
+        head_to: channel.sender(head_to),
+        cut: result.unwrap(cut_activity()),
+        triggering: None,
+        granting: None,
+        idle: None,
+        fields: standalone_fields(launch_env()),
+        hosted: true,
+        generations: Some(Generations(
+            staged: take staged_from,
+            publisher: take reads_to,
+            serving: 0u64,
+            http: None,
+        )),
+        publishing: Some(take reads_from),
+        http: Some(take head_http),
+    )
+    let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
+    let allowance = writer + job.n_place + job.n_publisher
+    let server = task.spawn(tasks, bytes allowance, take job, head_ended)
+    if let Ok(Recovered) = channel.receive(events) {} else {
+        fail("resident head did not recover")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let Ok(Activated(..)) = channel.receive(events) else {
+        fail("resident head did not activate")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    match next_life_event(events) {
+        Ok(Published(_)) => (),
+        _ => fail("resident head did not publish"),
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let birth = host.wall_ms(c)
+    if generation_law_returned(generation_law_call(head_to, birth, 1u64, clone(old_key), 11u64))
+        != Some(1u64) {
+        fail("the current generation did not answer the entry its route calls")
+    }
+    let (
+        take submitted,
+        _,
+        take _publish_to,
+    ) = generation_law_submit(
+        c,
+        stage_to,
+        head_to,
+        store_id,
+        installed,
+        clone(old_record.binding),
+        23u8,
+        Some(take pool),
+        code.describe(generation_law_new),
+    )
+    let Ok((take verdict, _)) = take submitted else {
+        fail("the candidate did not reach the head")
+    }
+    let Ok(
+        Error(GenerationRefused(Place(InvalidBinding(take refused)))),
+    ) = channel.receive(verdict) else {
+        fail("the head did not refuse a candidate its running route cannot bind")
+    }
+    if refused.op != "/generation/old" {
+        fail("the refusal did not name the route that calls the dropped entry")
+    }
+    if let NoEntry = refused.check {} else {
+        fail("the refusal did not name the dropped entry")
+    }
+    if generation_law_returned(generation_law_call(head_to, birth, 2u64, clone(old_key), 12u64))
+        != Some(1u64) {
+        fail("a refused candidate stopped the entry the running route calls")
+    }
+    if option
+        .is_some(generation_law_returned(generation_law_call(
+        head_to,
+        birth,
+        3u64,
+        clone(new_key),
+        13u64,
+    ))) {
+        fail("a refused candidate answered")
+    }
+    result.unwrap(channel.send(head_to, HeadClose))
+    loop {
+        match next_life_event(events) {
+            Ok(Settled) => break,
+            Ok(WritesPaused) => continue,
+            Ok(WritesResumed) => continue,
+            _ => fail("resident head did not settle"),
+        }
+    }
+    result.unwrap(channel.send(finish_to, ()))
+    result.unwrap(channel.send(head_to, HeadFinish))
+    if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
+        fail("resident head did not close")
+    }
+    result.unwrap(task.join(take server))
+    let reopened = result.unwrap(store.open(tasks, dir, c, r, options))
+    let current = result.unwrap(activation_version(reopened))
+    result.unwrap(store.close(take reopened))
+    if current != installed {
+        fail("a refused candidate committed its activation")
+    }
+    Ok(())
+}
+
 // A run held under the replaced generation is released by the activation and
 // runs on the activated one: the head's trigger drive takes the candidate's
 // stamp. B is L70's held run: two attempts started before the hold, so the
@@ -743,6 +1008,7 @@ fn resident_head_runs_released_trigger(
             staged: take staged_from,
             publisher: take reads_to,
             serving: 0u64,
+            http: None,
         )),
         publishing: Some(take reads_from),
         http: None,

@@ -120,9 +120,16 @@ fn place_http_grant_bytes(server: u64) -> Result[u64, Capacity] {
 }
 
 // The head's share: it holds the Store that names the previous activation and
-// the retired keyed operations, so it builds the router. The head keeps it for its
-// whole life: it is the route source each generation's router is bound from.
+// the retired keyed operations, so it builds the router and sends it to the serving
+// task on `prepared`.
 type HeadHttp[G: send, H: shareable + inert + send, A: send]: send {
+    source: HttpSource[G, H, A],
+    prepared: Sender[Box[HttpPrepared[G, H, A]]],
+}
+
+// The route source each generation's router is bound from. The head keeps it for its
+// whole life.
+type HttpSource[G: send, H: shareable + inert + send, A: send]: send {
     raw: std.router.Builder[HttpConnection[G, H, A]],
     managed: List[HttpHandlerRoute[A]],
     http: std.http.Config,
@@ -130,17 +137,27 @@ type HeadHttp[G: send, H: shareable + inert + send, A: send]: send {
     funds: HttpFunding,
     site: bool,
     policy: operator.HttpPolicy,
-    prepared: Sender[Box[HttpPrepared[G, H, A]]],
 }
 
-// What start-time sizing settles for the serving task, and the previous
-// activation it read, which the bind takes.
+// What sizing settles for one registration: the serving task's read allowance and
+// relay, and the publisher stream slots and server bytes the front needs besides the
+// relay. The head keeps its start sizing as the front's reservations for the life of
+// the head.
 type HttpSizing: send {
     read_bytes: u64,
     relay_key: u64,
     relay_sizing: (u64, u64, u64),
-    previous: Option[Describe],
+    stream_slots: u64,
+    front_bytes: u64,
 }
+
+// The head's bind of a staged successor against the running front: the same sizing
+// and bind a cold start runs, against the current activation as previous, refused
+// when the successor needs more than the running front reserved.
+type HttpRebind[
+    G: send,
+    H: shareable + inert + send,
+] = own[send] fn(store.Db, mut Registry[G, H], Option[Describe]) -> Result[(), OpenError]
 
 // A generation's router, plans and handler table, bound from the head's source.
 type HttpBound[G: send, H: shareable + inert + send, A: send]: send {
@@ -300,13 +317,15 @@ fn split_place_http[G: send, H: shareable + inert + send, A: send](
         direct: funds.direct,
     )
     let head = HeadHttp(
-        raw: take raw,
-        managed: take managed,
-        http: clone(http),
-        relay,
-        funds: take head_funds,
-        site,
-        policy: operator.http_policy(settings),
+        source: HttpSource(
+            raw: take raw,
+            managed: take managed,
+            http: clone(http),
+            relay,
+            funds: take head_funds,
+            site,
+            policy: operator.http_policy(settings),
+        ),
         prepared: take prepared,
     )
     let serving = ServeHttp(
@@ -352,26 +371,24 @@ fn reserved_app_route(table: List[(String, String)], site: bool) -> Option[BindE
 }
 
 // Runs in the head once the registration is prepared and the grants are running:
-// sizes the front, binds the start generation and reads the catalog labels.
+// sizes the front, binds the start generation and reads the catalog labels. The
+// sizing it returns is the running front's reservations.
 fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
     db: store.Db,
     mut reg: Registry[G, H],
     app: Option[HeadHttp[G, H, A]],
     grants: Option[PlaceGrants[G]],
-) -> Result[(), StartError] waits {
-    let Some(source) = app else {
-        return Ok(())
+) -> Result[Option[HttpSizing], StartError] waits {
+    let Some(head) = app else {
+        return Ok(None)
     }
+    let source = head.source
     let claims = match grants {
         Some(running) => grant_claims_of(running),
         None => None
     }
-    let HttpSizing(
-        read_bytes,
-        relay_key,
-        relay_sizing,
-        previous: take previous,
-    ) = place_http_sizing(db, reg, source)?
+    let previous = http_previous(db) ?=> |take problem| Open(Store(take problem))
+    let sizing = place_http_sizing(reg, source, previous)?
     let HttpBound(
         routes: take routes,
         plans: take plans,
@@ -384,23 +401,80 @@ fn prepare_place_http[G: send, H: shareable + inert + send, A: send](
         managed: take callbacks,
         labels: take labels,
         held: store.identity(db),
-        read_bytes,
+        read_bytes: sizing.read_bytes,
         template: arc.share(reg.t),
         claims: take claims,
-        relay_key,
-        relay_sizing,
+        relay_key: sizing.relay_key,
+        relay_sizing: sizing.relay_sizing,
     )
-    let _ = channel.try_send(source.prepared, box.new(take ready))
+    let _ = channel.try_send(head.prepared, box.new(take ready))
+    Ok(Some(take sizing))
+}
+
+// The head's successor bind over its route source and the running front's sizing.
+fn place_http_rebind[G: send, H: shareable + inert + send, A: send](
+    take source: HttpSource[G, H, A],
+    take running: HttpSizing,
+) -> HttpRebind[G, H] {
+    fn(
+        db: store.Db,
+        mut next: Registry[G, H],
+        previous: Option[Describe],
+    ) -> Result[(), OpenError] {
+        let need = place_http_sizing(next, source, previous) ?=> generation_http_refusal
+        http_fits_running(running, need, source.funds.server_bytes) ?=> |cap| Place(Full(cap))
+        let _ = bind_place_http(db, mut next, source, previous) ?=> generation_http_refusal
+        Ok(())
+    }
+}
+
+// A successor fits when the running front's relay, publisher stream slots and server
+// task already cover what its sizing needs.
+fn http_fits_running(
+    running: HttpSizing,
+    next: HttpSizing,
+    server_bytes: u64,
+) -> Result[(), Capacity] {
+    let front = server_bytes - running.relay_sizing.2
+    let needs = [
+        (next.relay_key, running.relay_key),
+        (next.relay_sizing.0, running.relay_sizing.0),
+        (next.relay_sizing.2, running.relay_sizing.2),
+        (next.stream_slots, running.stream_slots),
+        (next.front_bytes, front),
+    ]
+    for (requested, available) in needs {
+        if requested > available {
+            return Error(Capacity(requested, available))
+        }
+    }
     Ok(())
 }
 
-// Start-time sizing: the configuration, the publisher's slots and the server
-// reservation the front runs within for the life of the head.
+// A successor the head cannot bind or size is refused as a Place registration.
+fn generation_http_refusal(take problem: StartError) -> OpenError {
+    match take problem {
+        Open(take refused) => take refused,
+        Route(take conflict) => Place(InvalidBinding(take conflict)),
+        Full(take short) => Place(GrantFull(take short)),
+        Exceeds(
+            Bound(value, limit, ..),
+        ) => Place(Full(Capacity(requested: value, available: limit))),
+        ServerReserve(
+            Shortfall(funded, needed, ..),
+        ) => Place(Full(Capacity(requested: needed, available: funded))),
+        _ => Place(Full(Capacity(requested: int.U64_MAX, available: 0u64))),
+    }
+}
+
+// Sizing of one registration against `previous`: the configuration, the publisher's
+// slots and the server reservation. At start it is the reservation the front runs
+// within for the life of the head.
 fn place_http_sizing[G: send, H: shareable + inert + send, A: send](
-    db: store.Db,
     reg: Registry[G, H],
-    source: HeadHttp[G, H, A],
-) -> Result[HttpSizing, StartError] waits {
+    source: HttpSource[G, H, A],
+    previous: Option[Describe],
+) -> Result[HttpSizing, StartError] {
     let funds = source.funds
     let http = source.http
     let has_subscriptions = place_has_subscriptions(reg, source.managed)
@@ -480,7 +554,6 @@ fn place_http_sizing[G: send, H: shareable + inert + send, A: send](
         return Error(Missing("HTTP configuration"))
     }
     let sessions = quote_place_http_sessions(http, option.is_some(reg.lifecycle))
-    let previous = http_previous(db) ?=> |take problem| Open(Store(take problem))
     let mut reply_max = template_reply_max(reg.t)
     let mut relay_key = relay_key_max(reg.t, list.len(reg.t.rows))
     if let Some(earlier) = previous {
@@ -506,7 +579,13 @@ fn place_http_sizing[G: send, H: shareable + inert + send, A: send](
             relay: relay_sizing.2,
         )))
     }
-    Ok(HttpSizing(read_bytes, relay_key, relay_sizing, previous: take previous))
+    Ok(HttpSizing(
+        read_bytes,
+        relay_key,
+        relay_sizing,
+        stream_slots,
+        front_bytes: server_need - relay_sizing.2,
+    ))
 }
 
 // Binds one generation's router from the head's route source against `reg`, and
@@ -514,7 +593,7 @@ fn place_http_sizing[G: send, H: shareable + inert + send, A: send](
 fn bind_place_http[G: send, H: shareable + inert + send, A: send](
     db: store.Db,
     mut reg: Registry[G, H],
-    source: HeadHttp[G, H, A],
+    source: HttpSource[G, H, A],
     previous: Option[Describe],
 ) -> Result[HttpBound[G, H, A], StartError] {
     let Some(

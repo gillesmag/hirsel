@@ -1,0 +1,270 @@
+// Opens the Store on a managed head's backing.
+fn backing_store_error(take problem: store.Error) -> BackingOpenError {
+    Start(Open(Store(take problem)))
+}
+
+fn open_temp(
+    parent: Dir,
+    mut name: String,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> OpenStore waits {
+    let dir = std.dir.create_temp(parent, mut name) ?=> |problem| Start(Open(Store(Io(problem))))
+    Ok(store.open(tasks, dir, clock, random, options) ?=> backing_store_error)
+}
+
+fn open_sim(
+    take sim: SimBacking,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
+    let SimBacking(
+        requests: take requests,
+        declaration: take declaration,
+        sync: take sync,
+        op_ms,
+        claim_auth: take auth,
+    ) = take sim
+    let opening = backing_open_options(options, take auth, managed_auth)
+    let client = s3.attach(take requests, None)
+    let authority = store.sim_authority(take client, declaration, take sync, op_ms)
+    open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)
+}
+
+fn open_remote(
+    take authority: store.Authority,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    op_ms: u64,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
+    let attached = match take archive {
+        None => take authority,
+        Some(
+            ArchiveWriterGrant(grant: take proof, sink: take client, ..),
+        ) => store.managed_archived(take authority, take client, proof) ?=> backing_store_error,
+    }
+    Ok(
+        store.open_authority(tasks, take attached, clock, random, options)
+            ?=> |refusal| BucketOpen(take refusal, op_ms),
+    )
+}
+
+fn bucket_authority(
+    take bucket: BucketBacking,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+) -> Result[(store.Authority, store.Opening), BackingOpenError] waits {
+    let BucketBacking(
+        net,
+        place: take place,
+        credentials: take credentials,
+        lanes,
+        level: take level,
+        op_ms,
+        cache,
+        claim_auth: take auth,
+    ) = take bucket
+    let opening = backing_open_options(options, take auth, managed_auth)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
+    let client = s3.start(
+        net,
+        tasks,
+        take place,
+        take credentials,
+        None,
+        System,
+        clock,
+        random,
+        lanes,
+        deadline,
+    )
+        ?=> |problem| Start(Open(Store(Remote(take problem))))
+    Ok((seat_authority(take client, level, op_ms, cache), take opening))
+}
+
+fn seat_authority(
+    take client: s3.Client,
+    level: String,
+    op_ms: u64,
+    cache: Option[(Dir, u64, u64)],
+) -> store.Authority {
+    let authority = store.object_authority(take client, level, op_ms)
+    match cache {
+        Some(
+            (dir, cache_bytes, warmup_bytes),
+        ) => store.objects_cache(take authority, dir, cache_bytes, warmup_bytes),
+        None => take authority,
+    }
+}
+
+fn open_bucket(
+    take bucket: BucketBacking,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
+    let op_ms = bucket.op_ms
+    let (
+        take authority,
+        take opening,
+    ) = bucket_authority(take bucket, options, tasks, clock, random, managed_auth)?
+    open_remote(take authority, opening, tasks, clock, random, op_ms, take archive)
+}
+
+fn open_seat(
+    take tuning: SeatTuning,
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    _managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenedBacking waits {
+    let SeatTuning(lanes, level: take level, op_ms, cache) = take tuning
+    let (net, take place, take credentials) = seat_connection(clock, op_ms)?
+    let bucket = BucketBacking(
+        net,
+        place: take place,
+        credentials: take credentials,
+        lanes,
+        level: take level,
+        op_ms,
+        cache,
+        claim_auth: None,
+    )
+    match (seat_journal_frames(), seat_journal_control()) {
+        (Some(take frames), Some(take control)) => {
+            let (
+                take journal_slot,
+                take relay,
+            ) = import_journal_slot(tasks, take frames, take control) ?=> backing_store_error
+            let db = open_streamed_bucket(
+                (take bucket, take journal_slot),
+                options,
+                tasks,
+                clock,
+                random,
+                true,
+                take archive,
+            )?
+            Ok((take db, Some(JournalGuard(take relay))))
+        },
+        (
+            None,
+            None,
+        ) => Ok((
+            open_bucket(take bucket, options, tasks, clock, random, true, take archive)?,
+            None,
+        )),
+        _ => Error(Start(NoSeat)),
+    }
+}
+
+// A serving Place and the standalone eraser receive the same private Bucket seat.
+fn seat_connection(
+    clock: Clock,
+    op_ms: u64,
+) -> Result[(Net, s3.Bucket, std.cred.Credentials), BackingOpenError] waits {
+    let Some(net) = seat_net() else {
+        return Error(Start(NoSeat))
+    }
+    let place = s3.Bucket(
+        endpoint: seat_text(0),
+        aws_region: seat_text(1),
+        bucket: seat_text(2),
+        prefix: seat_text(3),
+        style: Path,
+    )
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
+    let Some(cred) = seat_cred() else {
+        return Error(Start(Missing("host.bucket.cred")))
+    }
+    let credentials = std.cred.credentials(cred, At(clock, deadline))
+        ?=> |_| Start(Missing("host.bucket.cred"))
+    Ok((net, take place, take credentials))
+}
+
+pub fn erase_seat(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    id: Option[store.StoreId],
+    auth: store.ClaimAuth,
+    final_erase: bool,
+) -> Result[(), store.Error] waits {
+    let (
+        net,
+        take place,
+        take credentials,
+    ) = seat_connection(clock, 5000) ?=> |_| Missing("Fleet seat")
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000)
+    let mut client = s3.start(
+        net,
+        tasks,
+        take place,
+        take credentials,
+        None,
+        System,
+        clock,
+        random,
+        lanes,
+        deadline,
+    )
+        ?=> Remote
+    if final_erase {
+        store.finish_erase(mut client, id, auth, 5000)
+    } else {
+        store.prepare_erase(mut client, random, id, auth, 5000)
+    }
+}
+
+fn open_streamed_bucket(
+    take source: (BucketBacking, store.JournalSlot),
+    options: store.Opening,
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    managed_auth: bool,
+    take archive: Option[ArchiveWriterGrant],
+) -> OpenStore waits {
+    let (take bucket, take journal_slot) = take source
+    let op_ms = bucket.op_ms
+    let (
+        take authority,
+        take opening,
+    ) = bucket_authority(take bucket, options, tasks, clock, random, managed_auth)?
+    let attached = store.streamed(take authority, take journal_slot) ?=> backing_store_error
+    open_remote(take attached, opening, tasks, clock, random, op_ms, take archive)
+}
+
+// Auth on the backing is an embedding's own. A managed launch drops it:
+// launch_open_auth has already set the envelope's auth, or None, as the only source.
+fn backing_open_options(
+    options: store.Opening,
+    take backing_auth: Option[store.ClaimAuth],
+    managed_auth: bool,
+) -> store.Opening {
+    let mut open_opts: store.Opening = clone(options)
+    if !managed_auth {
+        if let None = open_opts.claim_auth {
+            open_opts.claim_auth = take backing_auth
+        }
+    }
+    open_opts
+}

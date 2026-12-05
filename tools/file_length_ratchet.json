@@ -89,11 +89,6 @@
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
-  "core/programs/runner/runner-managed-head.hirsel": {
-    "lines": 2254,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
-  },
   "core/programs/runner/runner-reader-relay-law.hirsel": {
     "lines": 2110,
     "raise_revision": 1,

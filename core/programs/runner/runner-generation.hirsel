@@ -38,11 +38,13 @@ type StagedGeneration[G: send, H: shareable + inert + send]: send {
 
 // The head's ends: candidates arrive on `staged`, and the activated generation's
 // publisher Registry leaves on `publisher` ahead of the publisher's `Regenerate`.
-// `serving` is the handle of the generation the head starts on.
+// `serving` is the handle of the generation the head starts on. `http` binds a
+// candidate against the app HTTP front once the head has prepared it.
 type Generations[G: send, H: shareable + inert + send]: send {
     staged: Receiver[Box[StagedGeneration[G, H]]],
     publisher: Sender[Box[PublisherGeneration[G, H]]],
     serving: u64,
+    http: Option[HttpRebind[G, H]],
 }
 
 // A replaced generation and the sessions that may still hold it. Its last holder
@@ -235,6 +237,19 @@ fn switch_generation[G: send, H: shareable + inert + send](
         resume_generation_writes(mut head, mut state, control)
         return Ok(())
     }
+    // The candidate keeps the running front's routes, so it binds them as a cold start
+    // of it would, against the activation it replaces.
+    if let Some(rebind) = ports.http {
+        let bound = match http_current(head.db) {
+            Ok(previous) => rebind(head.db, mut next, previous),
+            Error(take problem) => Error(Store(take problem)),
+        }
+        if let Error(take refused) = take bound {
+            let _ = channel.try_send(answer, Error(GenerationRefused(take refused)))
+            resume_generation_writes(mut head, mut state, control)
+            return Ok(())
+        }
+    }
     let installed = install_resident(
         mut head.db,
         next,
@@ -353,6 +368,48 @@ fn stage_candidate[G: send, H: shareable + inert + send](
     take published: Receiver[Sender[()]],
     take ports: StagePorts[G, H],
 ) -> HostReply waits {
+    match submit_candidate(
+        take activation,
+        take image,
+        expected,
+        version,
+        take predecessor,
+        pause_ms,
+        take published,
+        take ports,
+    ) {
+        Ok((take verdict, take description)) => candidate_reply(take verdict, take description),
+        Error(take refused) => take refused,
+    }
+}
+
+// The host's reply to the head's verdict on a submitted candidate.
+fn candidate_reply(
+    take verdict: Receiver[Result[u64, GenerationRefusal]],
+    take description: Bytes,
+) -> HostReply waits {
+    match channel.receive(verdict) {
+        Ok(Ok(installed)) => PlaceStaged(installed, take description),
+        Ok(Error(GenerationRefused(why))) => PlaceInstallRefused(install_refusal(why)),
+        Ok(Error(GenerationBusy)) => PlaceRefused("StageBusy"),
+        Ok(Error(GenerationExpired)) => PlaceRefused("StageExpired"),
+        // A head that ended without a verdict may have reached the commit.
+        _ => PlaceUncertain,
+    }
+}
+
+// Hands a described candidate to the head. Returns where the head's verdict arrives
+// and the candidate's Describe, or the reply that refused it before the head saw it.
+fn submit_candidate[G: send, H: shareable + inert + send](
+    take activation: ServingActivation[G, H],
+    take image: ReleaseImage,
+    expected: (u64, u64),
+    version: u64,
+    take predecessor: Bytes,
+    pause_ms: u64,
+    take published: Receiver[Sender[()]],
+    take ports: StagePorts[G, H],
+) -> Result[(Receiver[Result[u64, GenerationRefusal]], Bytes), HostReply] waits {
     let ServingActivation(
         n_place: registered_under,
         handle: handle,
@@ -368,7 +425,7 @@ fn stage_candidate[G: send, H: shareable + inert + send](
         n_place: n_place,
     ) = take ports
     if registered_under != n_place {
-        return PlaceInstallRefused(InstallPlace)
+        return Error(PlaceInstallRefused(InstallPlace))
     }
     let ServingRegistries(
         head: take next,
@@ -377,7 +434,7 @@ fn stage_candidate[G: send, H: shareable + inert + send](
         ..,
     ) = take registries
     let Ok(take tables) = store.describe_declarations(clock, schema) else {
-        return PlaceInstallRefused(InstallMigration)
+        return Error(PlaceInstallRefused(InstallMigration))
     }
     let revision: Bytes = clone(image.revision)
     let launch = arc
@@ -385,13 +442,13 @@ fn stage_candidate[G: send, H: shareable + inert + send](
     let Ok(
         (take description, take record),
     ) = activation_of(next, n_place, take tables, take image) else {
-        return PlaceInstallRefused(InstallPlace)
+        return Error(PlaceInstallRefused(InstallPlace))
     }
     let Ok(take stamp) = generation_stamp(next, n_place, take revision) else {
-        return PlaceInstallRefused(InstallIdentity)
+        return Error(PlaceInstallRefused(InstallIdentity))
     }
     let Some(take pool) = take serving_pool else {
-        return PlaceRefused("StageBusy")
+        return Error(PlaceRefused("StageBusy"))
     }
     // Activation versions only grow, so each switched generation gets its own stamp.
     let site_lookup = serving.site_lookup
@@ -426,19 +483,12 @@ fn stage_candidate[G: send, H: shareable + inert + send](
         published: take published,
     )
     if let Error(_) = channel.try_send(staged, box.new(take candidate)) {
-        return PlaceRefused("StageBusy")
+        return Error(PlaceRefused("StageBusy"))
     }
     if let Error(_) = channel.send(head, StageGeneration) {
-        return PlaceRefused("StageBusy")
+        return Error(PlaceRefused("StageBusy"))
     }
-    match channel.receive(verdict) {
-        Ok(Ok(installed)) => PlaceStaged(installed, take description),
-        Ok(Error(GenerationRefused(why))) => PlaceInstallRefused(install_refusal(why)),
-        Ok(Error(GenerationBusy)) => PlaceRefused("StageBusy"),
-        Ok(Error(GenerationExpired)) => PlaceRefused("StageExpired"),
-        // A head that ended without a verdict may have reached the commit.
-        _ => PlaceUncertain,
-    }
+    Ok((take verdict, take description))
 }
 
 // Takes the registration the host staged on this Execution and stages it. A host

@@ -28,6 +28,7 @@ pkg_v1.Package(
         ("runner-wire-service.hirsel", "runner"),
         ("runner-wire-output.hirsel", "runner"),
         ("runner-managed-head.hirsel", "runner"),
+        ("runner-managed-backing.hirsel", "runner"),
         ("runner-schema.hirsel", "runner"),
         ("runner-prepare.hirsel", "runner"),
         ("runner-backup.hirsel", "runner"),
