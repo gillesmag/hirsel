@@ -1,0 +1,439 @@
+// An exhaustive std.model of the DNS drain reducer `steering.turn` against an abstract
+// drain spec written over the provider's change history (K8), for two addresses.
+//
+// The spec: a drain is acknowledged only when every configured address is absent from
+// the zone and the change that removed it is INSYNC. The zone admits one removing change
+// per address and nothing in a drain adds an address back, so this is "each address
+// withdrawn exactly once, and never acknowledged before INSYNC".
+//
+// The environment is Route 53 as documented: a change is visible at once and PENDING until
+// it goes INSYNC at any later moment, and every change is INSYNC within the propagation
+// bound. A provider reply may be lost after the change was applied (or not applied), a
+// Store write may be refused, the pump may have withdrawn an address before the drain
+// (its change id kept in memory or lost), and the controller may crash between any two
+// effects, keeping only the durable record and the zone. The model drives the real
+// `steering.turn` and plays the shell's part: it performs each effect and feeds back the
+// answer, and keeps the shell's propagation timer.
+type Timer: key = Unarmed | Armed | Elapsed
+
+// change: 0 none, 1 PENDING, 2 INSYNC.
+type Zone: key {
+    present: bool,
+    change: u8
+}
+
+type Call: key = NoCall | StoreCall(steering.Withdrawal) | SendCall(u64) | WaitCall(u64)
+
+type World: key {
+    drain: steering.Drain,
+    running: bool,
+    call: Call,
+    durable: Option[steering.Withdrawal],
+    loose: List[Option[steering.AddressStep]],
+    timers: List[Timer],
+    zone: List[Zone],
+    acked: bool,
+    crashed: bool,
+    lost: bool,
+    timed: bool
+}
+
+type Act: key =
+    Begin
+    | PumpKept(u64)
+    | PumpLost(u64)
+    | Sync(u64)
+    | Elapse(u64)
+    | Crash
+    | StoreOk
+    | StoreRefused
+    | CommitCrash
+    | Applied
+    | AppliedLost
+    | Unapplied
+    | Unreachable
+    | Missing
+    | Polled
+    | WaitFails
+
+const ADDRESSES: u64 = 2u64
+
+fn address(k: u64) -> Ip {
+    if k == 0u64 {
+        V4(192u8, 0u8, 2u8, 1u8)
+    } else {
+        V4(192u8, 0u8, 2u8, 2u8)
+    }
+}
+
+fn index_of(ip: Ip) -> u64 {
+    for k in 0u64 .. ADDRESSES {
+        if address(k) == ip {
+            return k
+        }
+    }
+    fail("drain model: an address outside the configured edge")
+}
+
+fn change_of(k: u64) -> certs.DnsChange {
+    certs.Route53Change(string.from("C\(k)"))
+}
+
+fn change_index(c: certs.DnsChange) -> u64 {
+    for k in 0u64 .. ADDRESSES {
+        if change_of(k) == c {
+            return k
+        }
+    }
+    fail("drain model: a change the zone never issued")
+}
+
+// Feeds one input to the reducer and performs its effects as the shell does.
+fn drive(mut w: World, input: steering.DrainInput) {
+    let (take next, take effects) = steering.turn(replace(mut w.drain, steering.idle()), input)
+    w.drain = take next
+    for effect in effects {
+        match effect {
+            Persist(record) => {
+                w.call = StoreCall(clone(record))
+            },
+            Withdraw(ip) => {
+                w.call = SendCall(index_of(ip))
+            },
+            Disarm(ip) => {
+                w.timers[index_of(ip)] = Unarmed
+            },
+            AwaitChange(change) => {
+                w.call = WaitCall(change_index(change))
+            },
+            Report(_) => (),
+            Finish(ok) => {
+                w.running = false
+                w.call = NoCall
+                w.acked = ok
+            },
+        }
+    }
+}
+
+// The shell's timer: the first absent answer arms it; it reports elapsed once.
+fn absent_elapsed(mut w: World, k: u64) -> bool {
+    match w.timers[k] {
+        Elapsed => {
+            w.timers[k] = Unarmed
+            true
+        },
+        Unarmed => {
+            w.timers[k] = Armed
+            false
+        },
+        Armed => false,
+    }
+}
+
+fn withdrawn(mut w: World, k: u64) {
+    w.zone[k] = Zone(present: false, change: 1u8)
+}
+
+fn drain_actions(w: World, mut out: List[Act]) {
+    if w.acked {
+        return
+    }
+    for k in 0u64 .. ADDRESSES {
+        if w.zone[k].change == 1u8 {
+            list.push(mut out, Sync(k))
+        }
+        if w.timers[k] == Armed {
+            list.push(mut out, Elapse(k))
+        }
+    }
+    list.push(mut out, Crash)
+    match w.call {
+        NoCall => {
+            list.push(mut out, Begin)
+            // The pump withdraws a host only while no drain record holds it.
+            if w.durable == None {
+                for k in 0u64 .. ADDRESSES {
+                    if w.zone[k].present {
+                        list.push(mut out, PumpKept(k))
+                        list.push(mut out, PumpLost(k))
+                    }
+                }
+            }
+        },
+        StoreCall(_) => {
+            list.push(mut out, StoreOk)
+            list.push(mut out, StoreRefused)
+            list.push(mut out, CommitCrash)
+        },
+        SendCall(k) => {
+            if w.zone[k].present {
+                list.push(mut out, Applied)
+                list.push(mut out, AppliedLost)
+            } else {
+                list.push(mut out, Missing)
+            }
+            list.push(mut out, Unapplied)
+            list.push(mut out, Unreachable)
+        },
+        WaitCall(_) => {
+            list.push(mut out, Polled)
+            list.push(mut out, WaitFails)
+        },
+    }
+}
+
+// A crash keeps only the durable record and the zone.
+fn crash(mut n: World) {
+    n.drain = steering.idle()
+    n.running = false
+    n.call = NoCall
+    for k in 0u64 .. ADDRESSES {
+        n.loose[k] = None
+        n.timers[k] = Unarmed
+    }
+    n.crashed = true
+}
+
+fn drain_step(w: World, a: Act) -> World {
+    let mut n = clone(w)
+    match a {
+        Begin => {
+            let mut addresses: List[(Ip, Option[steering.AddressStep])] = list.new()
+            for k in 0u64 .. ADDRESSES {
+                list.push(mut addresses, (address(k), clone(n.loose[k])))
+            }
+            n.running = true
+            let recorded = clone(n.durable)
+            drive(mut n, Start(take recorded, take addresses))
+        },
+        PumpKept(k) => {
+            withdrawn(mut n, k)
+            n.loose[k] = Some(Awaiting(change_of(k)))
+        },
+        PumpLost(k) => {
+            withdrawn(mut n, k)
+            n.loose[k] = Some(Started)
+            n.lost = true
+        },
+        Sync(k) => {
+            n.zone[k].change = 2u8
+        },
+        // Every change is INSYNC within the propagation bound.
+        Elapse(k) => {
+            n.timers[k] = Elapsed
+            if n.zone[k].change == 1u8 {
+                n.zone[k].change = 2u8
+            }
+        },
+        Crash => crash(mut n),
+        StoreOk => {
+            let StoreCall(take record) = clone(n.call) else {
+                fail("drain model: no Store write")
+            }
+            n.durable = Some(clone(record))
+            drive(mut n, Persisted(true))
+        },
+        StoreRefused => drive(mut n, Persisted(false)),
+        // The write commits and the controller crashes before it reads the answer.
+        CommitCrash => {
+            let StoreCall(take record) = clone(n.call) else {
+                fail("drain model: no Store write")
+            }
+            n.durable = Some(take record)
+            crash(mut n)
+        },
+        Applied => {
+            let SendCall(k) = clone(n.call) else {
+                fail("drain model: no withdrawal")
+            }
+            withdrawn(mut n, k)
+            drive(mut n, Answered(Accepted(change_of(k))))
+        },
+        AppliedLost => {
+            let SendCall(k) = clone(n.call) else {
+                fail("drain model: no withdrawal")
+            }
+            withdrawn(mut n, k)
+            n.lost = true
+            drive(mut n, Answered(Refused(Unanswered)))
+        },
+        Unapplied => drive(mut n, Answered(Refused(Unanswered))),
+        Unreachable => drive(mut n, Answered(Refused(Unreached))),
+        Missing => {
+            let SendCall(k) = clone(n.call) else {
+                fail("drain model: no withdrawal")
+            }
+            let elapsed = absent_elapsed(mut n, k)
+            if elapsed {
+                n.timed = true
+            }
+            drive(mut n, Answered(Absent(elapsed)))
+        },
+        Polled => {
+            let WaitCall(k) = clone(n.call) else {
+                fail("drain model: no wait")
+            }
+            let status: certs.ChangeStatus = if n.zone[k].change == 2u8 {
+                InSync
+            } else {
+                Pending
+            }
+            drive(mut n, Awaited(Ok(status)))
+        },
+        WaitFails => drive(mut n, Awaited(Error(Unanswered))),
+    }
+    take n
+}
+
+// The spec: acknowledged only once every address is absent and its removing change INSYNC.
+fn acked_only_when_insync(prev: World, a: Act, next: World) -> bool {
+    if prev.acked || !next.acked {
+        return true
+    }
+    for z in next.zone {
+        if z.present || z.change != 2u8 {
+            return false
+        }
+    }
+    true
+}
+
+fn acked_after_crash(w: World) -> bool {
+    w.acked && w.crashed
+}
+
+fn acked_after_lost_reply(w: World) -> bool {
+    w.acked && w.lost
+}
+
+fn acked_by_propagation_bound(w: World) -> bool {
+    w.acked && w.timed
+}
+
+// A drain resumed from a durable Synced record is acknowledged without a provider call.
+fn acked_from_synced_record(prev: World, a: Act, next: World) -> bool {
+    a == Begin && prev.durable == Some(Synced) && next.acked
+}
+
+// A removing change the drain awaited is seen INSYNC.
+fn awaited_insync(prev: World, a: Act, next: World) -> bool {
+    match prev.call {
+        WaitCall(k) => a == Polled && prev.zone[k].change == 2u8,
+        _ => false,
+    }
+}
+
+fn drain_done(w: World) -> bool {
+    w.acked
+}
+
+fn show_act(a: Act, mut out: String) {
+    let text = match a {
+        Begin => "begin",
+        PumpKept(_) => "pump withdraws",
+        PumpLost(_) => "pump withdraws, reply lost",
+        Sync(_) => "change INSYNC",
+        Elapse(_) => "propagation bound passes",
+        Crash => "crash",
+        StoreOk => "store commits",
+        StoreRefused => "store refuses",
+        CommitCrash => "store commits, crash",
+        Applied => "provider applies",
+        AppliedLost => "provider applies, reply lost",
+        Unapplied => "reply lost, not applied",
+        Unreachable => "provider unreached",
+        Missing => "provider reports absent",
+        Polled => "provider reports status",
+        WaitFails => "status call fails",
+    }
+    string.push(mut out, text)
+}
+
+fn drain_model() -> std.model.Model[World, Act] {
+    let mut loose: List[Option[steering.AddressStep]] = list.new()
+    let mut timers: List[Timer] = list.new()
+    let mut zone: List[Zone] = list.new()
+    for _ in 0u64 .. ADDRESSES {
+        list.push(mut loose, None)
+        list.push(mut timers, Unarmed)
+        list.push(mut zone, Zone(present: true, change: 0u8))
+    }
+    let mut init: List[World] = list.new()
+    list.push(
+        mut init,
+        World(
+            drain: steering.idle(),
+            running: false,
+            call: NoCall,
+            durable: None,
+            loose: take loose,
+            timers: take timers,
+            zone: take zone,
+            acked: false,
+            crashed: false,
+            lost: false,
+            timed: false,
+        ),
+    )
+    let mut always: List[std.model.Always[World, Act]] = list.new()
+    list.push(
+        mut always,
+        std.model.Always(
+            label: string.from("acked_only_when_every_address_insync"),
+            holds: acked_only_when_insync,
+        ),
+    )
+    let mut sometimes: List[std.model.Sometimes[World]] = list.new()
+    list.push(
+        mut sometimes,
+        std.model.Sometimes(label: string.from("acked_after_crash"), holds: acked_after_crash),
+    )
+    list.push(
+        mut sometimes,
+        std.model.Sometimes(
+            label: string.from("acked_after_lost_reply"),
+            holds: acked_after_lost_reply,
+        ),
+    )
+    list.push(
+        mut sometimes,
+        std.model.Sometimes(
+            label: string.from("acked_by_propagation_bound"),
+            holds: acked_by_propagation_bound,
+        ),
+    )
+    let mut steps: List[std.model.SometimesStep[World, Act]] = list.new()
+    list.push(
+        mut steps,
+        std.model.SometimesStep(
+            label: string.from("acked_from_synced_record"),
+            holds: acked_from_synced_record,
+        ),
+    )
+    list.push(
+        mut steps,
+        std.model.SometimesStep(label: string.from("awaited_insync"), holds: awaited_insync),
+    )
+    std.model.Model(
+        init: take init,
+        start: Begin,
+        actions: drain_actions,
+        step: drain_step,
+        done: drain_done,
+        always: take always,
+        sometimes: take sometimes,
+        sometimes_step: take steps,
+        show: show_act,
+    )
+}
+
+/// bug: A drain is acknowledged while Route 53 still reports a removing change PENDING (the 9349 bug: a retry reads the address already gone after a lost reply, a restart or a pump withdrawal, and counts it withdrawn), or an address is never withdrawn, under a crash at any persist or provider boundary.
+/// oracle: The abstract drain spec over the zone's change history: at acknowledgement every address is absent and its removing change INSYNC. std.model closes every interleaving of the real reducer with lost replies, refused writes, pump withdrawals, INSYNC timing and crashes.
+@test
+fn steering_drain_reducer_closed() -> Result[(), ()] {
+    std.model.check(
+        drain_model(),
+        std.model.Bounds(depth: 200, states: 4000000, step_steps: 200000, step_bytes: 1048576),
+    )
+}
