@@ -246,10 +246,10 @@ fn manifest_projection(kind: Kind, raw: Bytes) -> Result[ManifestProjection, Man
         Room => {
             let value = manifest_span(raw, mut at)?
             let held = manifest_span(raw, mut at)?
-            let listed = list.slice(raw, held.0, held.1)
-            let mut inner = 0u64
-            let listed_slots = manifest_slots(listed, mut inner)?
-            if inner != list.len(listed) {
+            // Slot spans stay offsets into `raw`, where `manifest_entry` reads them.
+            let mut inner = held.0
+            let listed_slots = manifest_slots(raw, mut inner)?
+            if inner != held.1 {
                 return Error(MalformedDescribe())
             }
             let state = manifest_span(raw, mut at)?
