@@ -4,21 +4,29 @@
     main-sentinel install      install and start hirsel-main-sentinel.{service,timer}
     main-sentinel uninstall    stop and remove the units
     main-sentinel tick         check a snapshot of origin/main
-    main-sentinel worker       run an asynchronous build or test shard started by a tick
+    main-sentinel worker       run an asynchronous build, or the tests run, started by a tick
 
 The primary result describes //:hirsel-toolchain. The aggregate checks first-party
 Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
-The tests worker rotates through 8 deterministic shards of tools/toolchain-dist/full-tests, recording
-per-target verdicts and first_red_sha in state.json without blocking last_green_sha.
-All workers use separate checkouts and update their own fields in state.json when they
-finish. A failed build action or newly failing test writes a fix-forward alert.
-Preparation and pool failures are unknown verdicts.
+
+The tests worker accepts one candidate, the newest origin/main when it starts, counts the
+first-parent revisions it skipped since the previous candidate, and runs the whole Buck test
+universe of tools/toolchain-dist/full-tests at that one SHA with --fresh, as TEST_CHUNKS
+sequential `--shard I/N` commands in one checkout (each Buck command stays far under the
+daemon's 3-hour idle timeout). It is green only when the chunk receipts partition one universe at
+that SHA exactly once and every leaf passes; red when any leaf fails there; otherwise unknown.
+The workspace law board is not part of this verdict (full-tests runs it only unsharded).
+A green or red verdict posts the `ci/sentinel` commit status on that SHA; unknown posts nothing.
+state.json["tests"] holds the run, its timestamps, queue lag, wall time and superseded count.
+
+All workers use separate checkouts and update their own fields in state.json. A failed
+build action or newly failing test writes a fix-forward alert. Preparation and pool
+failures are unknown verdicts.
 """
 import argparse
 from datetime import datetime, timezone
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -38,8 +46,12 @@ MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
-FULL_TEST_SHARDS = 8
-TEST_SHARD_JOBS = 2
+# Tier N's split: at -j 4 each chunk is a fraction of the 3-hour daemon idle timeout, which
+# Buck2 only restarts when a command starts.
+TEST_CHUNKS = 16
+TEST_JOBS = 4
+REPOSITORY_SLUG = "hirsel-lang/hirsel"
+STATUS_CONTEXT = "ci/sentinel"
 SCRATCH = Path("/dev/shm/hirsel-main-sentinel")
 # Full tests can outgrow /dev/shm, so their scratch is on disk. Keep it short: tests bind
 # AF_UNIX sockets under TMPDIR/hirsel-action-<pid>-<start>-<id>/, and sun_path holds 107 bytes.
@@ -54,7 +66,9 @@ BUILT = {"hirsel_toolchain_packages", "_toolchain_package", "apple_metadata_chec
 PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-toolchain/|^rust-toolchain\.toml$"
                          r"|^\.buckconfig$)")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
-FULL_TEST_FIELDS = ("full_test_next_shard", "full_test_shards", "full_test_targets", "full_test_reds")
+
+sys.path.insert(0, str(HERE / "ci"))
+from tiers import union_problems  # noqa: E402
 
 
 def now():
@@ -98,34 +112,81 @@ def first_errors(text):
     return list(dict.fromkeys(found))[:20]
 
 
-def next_test_shard(state, total_shards=FULL_TEST_SHARDS):
-    value = state.get("full_test_next_shard") if isinstance(state, dict) else None
-    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= total_shards:
-        return value
-    return 1
+def stamp_seconds(stamp):
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 
 
-def should_run_tests(state, sha, total_shards=FULL_TEST_SHARDS):
-    """Schedule the next rotating test shard unless it already has a definite verdict at sha."""
-    shard_index = next_test_shard(state, total_shards)
-    shards = state.get("full_test_shards") if isinstance(state, dict) else None
-    shard_info = shards.get(f"{shard_index}/{total_shards}") if isinstance(shards, dict) else None
-    if not isinstance(shard_info, dict):
-        return True
-    return shard_info.get("sha") != sha or shard_info.get("verdict") not in ("green", "red")
+def should_run_tests(state, sha):
+    """Whether main's head lacks a complete tests verdict; a run left `running` by a killed worker
+    does not count."""
+    tests = state.get("tests")
+    return not (isinstance(tests, dict) and tests.get("sha") == sha and tests.get("verdict") in ("green", "red"))
 
 
 def base_state(before):
+    """The fields this version writes; anything else (an older layout's) is dropped."""
     state = {key: before[key] for key in ("sha", "state", "checked_at", "last_green_sha", "errors")
              if key in before}
     for worker in CHECK_WORKERS:
         for field, default in (("green_sha", None), ("red_sha", None), ("errors", [])):
             key = f"{worker}_{field}"
             state[key] = before.get(key, default)
-    for key in FULL_TEST_FIELDS:
+    for key in ("tests", "tests_green_sha"):
         if key in before:
             state[key] = before[key]
     return state
+
+
+def chunk_receipt_problems(report, sha, index, total):
+    """Why one chunk's full-tests receipt is not a fresh, clean, exact chunk at sha."""
+    if not isinstance(report.get("verdicts"), dict):
+        return [f"chunk {index}/{total} wrote no verdict report"]
+    universe = report.get("universe")
+    problems = []
+    if report.get("version") != 1 or report.get("local_changes") is not False or report.get("partial") is not True:
+        problems.append(f"chunk {index}/{total} receipt is not a clean versioned partial run")
+    if not isinstance(universe, list) or not universe or universe != sorted(set(universe)) \
+            or report.get("total_targets") != len(universe):
+        problems.append(f"chunk {index}/{total} reports an invalid universe")
+    elif report["verdicts"].keys() != set(universe[index - 1::total]):
+        problems.append(f"chunk {index}/{total} verdicts are not its exact slice of the universe")
+    return problems
+
+
+def tests_verdict(sha, reports, total):
+    """(verdict, failing labels, errors, valid receipts) for chunk receipts {index: report} at one candidate.
+
+    Red needs one definite fail in a valid receipt at sha. Green needs all `total` receipts at sha,
+    partitioning one universe exactly once, every leaf passing and no reported error. Anything
+    else is unknown."""
+    errors = []
+    valid = {}
+    for index in range(1, total + 1):
+        report = reports.get(index)
+        if report is None:
+            errors.append(f"chunk {index}/{total} did not run")
+            continue
+        problems = chunk_receipt_problems(report, sha, index, total)
+        if report.get("sha") != sha:
+            problems.append(f"chunk {index}/{total} tested {str(report.get('sha'))[:12]}, not {sha[:12]}")
+        if report.get("shard") != f"{index}/{total}":
+            problems.append(f"chunk {index}/{total} reports shard {report.get('shard')}")
+        errors += problems
+        if not problems:
+            valid[index] = report
+    errors += union_problems(valid, total, sha) if len(valid) == total else []
+    failing = sorted({label for report in valid.values() for label, outcome in report["verdicts"].items()
+                      if outcome == "fail"})
+    if failing:
+        return "red", failing, errors, valid
+    if errors:
+        return "unknown", [], errors, valid
+    for index, report in sorted(valid.items()):
+        if any(outcome != "pass" for outcome in report["verdicts"].values()):
+            errors.append(f"chunk {index}/{total} has leaves with no fresh verdict")
+        if report.get("buck_exit_code") != 0 or report.get("errors"):
+            errors += [f"chunk {index}/{total}: {error}" for error in report.get("errors") or ["buck2 test failed"]]
+    return ("unknown" if errors else "green"), [], errors, valid
 
 
 class Checkout:
@@ -235,75 +296,17 @@ class Checkout:
                        and not RE_INFRA.search(done.stdout))
         return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
 
-    def test_shard(self, prepared, shard_index, total_shards=FULL_TEST_SHARDS):
-        """Run one full-tests shard and return (verdict, verdicts, wall_time, universe, errors, prepared)."""
-        head = self.git("rev-parse", "HEAD")
-        fresh = self.stale(prepared)
-        try:
-            while True:
-                if fresh:
-                    errors = self.prepare()
-                    if errors:
-                        return "unknown", {}, {}, [], errors, None
-                    prepared = head
-                verdict, verdicts, wall_time, universe, errors = self._run_full_tests_shard(head, shard_index, total_shards)
-                if verdict != "unknown" or fresh:
-                    return verdict, verdicts, wall_time, universe, errors, prepared
-                fresh = True
-        finally:
-            self.kill_buck()
-            shutil.rmtree(self.scratch, ignore_errors=True)
-
-    def _run_full_tests_shard(self, head, shard_index, total_shards):
-        done, report = self.run_full_tests("--shard", f"{shard_index}/{total_shards}", "--keep-going")
-        verdicts = report.get("verdicts") if isinstance(report.get("verdicts"), dict) else None
-        universe = report.get("universe") if isinstance(report.get("universe"), list) else []
-        errors = report.get("errors") if isinstance(report.get("errors"), list) else []
-        if verdicts is None:
-            fallback = first_errors(done.stdout) or [f"full-tests exited {done.returncode} without a verdict report"]
-            return "unknown", {}, {}, [], fallback
-        verdicts = {target: outcome if outcome in ("pass", "fail") else "unknown"
-                    for target, outcome in verdicts.items()}
-        wall_time = report.get("wall_time")
-        selected = report.get("selected_targets")
-        expected = set(universe[shard_index - 1::total_shards])
-        if (report.get("version") != 1 or report.get("sha") != head or report.get("local_changes") is not False
-                or report.get("shard") != f"{shard_index}/{total_shards}" or report.get("partial") is not True
-                or not universe or universe != sorted(set(universe)) or report.get("total_targets") != len(universe)
-                or type(selected) is not int or selected != len(verdicts) or verdicts.keys() != expected
-                or not isinstance(wall_time, dict) or wall_time.keys() != expected
-                or any(seconds is not None and (verdicts[target] == "unknown"
-                       or type(seconds) not in (int, float) or not 0 <= seconds < math.inf)
-                       for target, seconds in wall_time.items())):
-            return "incomplete", {}, {}, [], ["full-tests receipt does not match the candidate's exact shard"]
-        incomplete = "unknown" in verdicts.values()
-        if incomplete:
-            verdict = "incomplete"
-            if not errors:
-                errors = first_errors(done.stdout) or ["full-tests did not account for the entire selection"]
-        elif "fail" in verdicts.values():
-            verdict = "red"
-        elif done.returncode == 0 and report.get("buck_exit_code") == 0:
-            verdict = "green"
-        else:
-            verdict = "incomplete"
-            if not errors:
-                errors = first_errors(done.stdout) or [f"full-tests exited {done.returncode}"]
-        return verdict, verdicts, wall_time, universe, errors
-
-    def run_full_tests(self, *selection):
+    def run_chunk(self, index, total):
+        """Run one fresh full-tests chunk; return its receipt ({} when it wrote none) and output."""
         env = self.build_env()
-        report_path = self.scratch / "verdicts.json"
+        report_path = self.scratch / f"verdicts-{index}.json"
         report_path.unlink(missing_ok=True)
-        script = self.root / "tools/toolchain-dist/full-tests"
-        command = [
-            sys.executable, "-B", str(script), *selection,
-            "--jobs", str(TEST_SHARD_JOBS),
-            "--verdict-report", str(report_path),
-        ]
-        done = subprocess.run(command, cwd=self.root, env=env,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        return done, read_json(report_path)
+        command = [sys.executable, "-B", str(self.root / "tools/toolchain-dist/full-tests"),
+                   "--shard", f"{index}/{total}", "--fresh", "--keep-going", "--jobs", str(TEST_JOBS),
+                   "--verdict-report", str(report_path)]
+        done = subprocess.run(command, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True)
+        return read_json(report_path), done.stdout
 
 
 def publish(share, track, sha, verdict, errors, failed):
@@ -332,79 +335,133 @@ def publish(share, track, sha, verdict, errors, failed):
     return state
 
 
-def publish_test_shard(share, sha, shard_index, total_shards, shard_verdict, verdicts, wall_time, universe, errors):
-    """Persist one sharded full-tests run under the state lock without altering primary build state."""
+def update_tests(share, change):
+    """Apply change(before_state, state) under the state lock and write state.json."""
     path = share / "state.json"
     with (share / "state.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         before = read_json(path)
         state = base_state(before)
-        stamp = now()
-        shard_key = f"{shard_index}/{total_shards}"
-        existing_targets = before.get("full_test_targets")
-        targets = dict(existing_targets) if isinstance(existing_targets, dict) else {}
-        if universe:
-            live = set(universe)
-            targets = {name: entry for name, entry in targets.items() if name in live}
-        newly_red = []
-        for target, outcome in sorted(verdicts.items()):
-            previous = targets.get(target)
-            previous = previous if isinstance(previous, dict) else {}
-            if outcome == "pass":
-                targets[target] = {"verdict": "pass", "sha": sha, "checked_at": stamp,
-                                   "wall_time": wall_time[target]}
-            elif outcome == "fail":
-                was_red = previous.get("verdict") == "fail"
-                first_red = (previous.get("first_red_sha") or previous.get("sha") or sha) if was_red else sha
-                targets[target] = {
-                    "verdict": "fail",
-                    "sha": sha,
-                    "first_red_sha": first_red,
-                    "wall_time": wall_time[target],
-                    "checked_at": stamp,
-                }
-                if not was_red:
-                    newly_red.append(target)
-        reds = {
-            target: {
-                "sha": entry["sha"],
-                "first_red_sha": entry["first_red_sha"],
-                "checked_at": entry["checked_at"],
-                "wall_time": entry.get("wall_time"),
-            }
-            for target, entry in sorted(targets.items())
-            if isinstance(entry, dict) and entry.get("verdict") == "fail"
-        }
-        existing_shards = before.get("full_test_shards")
-        shards = dict(existing_shards) if isinstance(existing_shards, dict) else {}
-        shard_entry = {
-            "sha": sha,
-            "verdict": shard_verdict,
-            "checked_at": stamp,
-            "total": len(verdicts),
-            "selected": verdicts,
-            "wall_time": wall_time,
-            "pass": sum(1 for outcome in verdicts.values() if outcome == "pass"),
-            "fail": sum(1 for outcome in verdicts.values() if outcome == "fail"),
-            "unknown": sum(1 for outcome in verdicts.values() if outcome == "unknown"),
-        }
-        if shard_verdict in ("unknown", "incomplete") and errors:
-            shard_entry["errors"] = errors[:5]
-        shards[shard_key] = shard_entry
-        next_shard = (shard_index % total_shards) + 1 if shard_verdict in ("green", "red") else shard_index
-        state["full_test_next_shard"] = next_shard
-        state["full_test_shards"] = shards
-        state["full_test_targets"] = targets
-        state["full_test_reds"] = reds
+        change(before, state)
         write_json(path, state)
-        if newly_red:
-            names = ", ".join(newly_red)
-            message = f"tests shard {shard_key}: {names} failed at {sha[:12]} (first_red_sha {sha[:12]}). Fix forward."
-            alert = dict(at=stamp, kind="tests-red", shard=shard_key, sha=sha, first_red_sha=sha,
-                         targets=newly_red, errors=errors[:5], message=message)
-            with (share / "alerts.log").open("a") as alerts:
-                alerts.write(json.dumps(alert, sort_keys=True) + "\n")
-            log(f"ALERT {message}")
+    return state
+
+
+def superseded(checkout, previous, sha):
+    """First-parent main revisions after the previous candidate and before sha; None when unknown."""
+    if not previous or previous == sha:
+        return 0 if previous == sha else None
+    if checkout.git("merge-base", "--is-ancestor", previous, sha, check=False).returncode:
+        return None
+    return max(int(checkout.git("rev-list", "--first-parent", "--count", f"{previous}..{sha}")) - 1, 0)
+
+
+def post_status(sha, verdict, description):
+    """Post ci/sentinel on sha for a complete verdict; return what GitHub recorded or the error."""
+    state = {"green": "success", "red": "failure"}[verdict]
+    done = subprocess.run(["gh", "api", f"repos/{REPOSITORY_SLUG}/statuses/{sha}", "-f", f"state={state}",
+                           "-f", f"context={STATUS_CONTEXT}", "-f", f"description={description[:140]}"],
+                          capture_output=True, text=True)
+    if done.returncode:
+        return {"state": state, "error": (done.stderr or done.stdout).strip()[-500:]}
+    posted = json.loads(done.stdout)
+    return {"state": posted.get("state"), "url": posted.get("url"), "posted_at": now()}
+
+
+def record_chunk(state, sha, run):
+    record = state.get("tests")
+    if isinstance(record, dict) and record.get("sha") == sha:
+        record["chunk_runs"].append(run)
+
+
+def judge_tests(checkout, share):
+    """Accept the newest main, run its whole universe chunk by chunk, publish one verdict."""
+    try:
+        sha = checkout.fetch_main()
+    except subprocess.CalledProcessError as error:
+        log(f"tests could not fetch main: {error.stderr.strip()}")
+        return read_json(share / "state.json")
+    checkout.at(sha)
+    committed = checkout.git("show", "-s", "--format=%ct", sha)
+    accepted = now()
+
+    def accept(before, state):
+        previous = before.get("tests") if isinstance(before.get("tests"), dict) else {}
+        if previous.get("verdict") == "running":
+            log(f"tests run at {str(previous.get('sha'))[:12]} ended without a verdict")
+        state["tests"] = {
+            "sha": sha, "verdict": "running", "chunks": TEST_CHUNKS,
+            "committed_at": datetime.fromtimestamp(int(committed), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "accepted_at": accepted, "queue_lag_s": int(stamp_seconds(accepted)) - int(committed),
+            "previous_sha": previous.get("sha"), "superseded": superseded(checkout, previous.get("sha"), sha),
+            "reds": previous.get("reds") if isinstance(previous.get("reds"), dict) else {},
+            "chunk_runs": [],
+        }
+    update_tests(share, accept)
+    reports, errors = {}, []
+    try:
+        prepare_errors = checkout.prepare()
+        prepared = now()
+        if prepare_errors:
+            errors = prepare_errors
+        else:
+            for index in range(1, TEST_CHUNKS + 1):
+                started = datetime.now(timezone.utc).timestamp()
+                report, output = checkout.run_chunk(index, TEST_CHUNKS)
+                if report:
+                    reports[index] = report
+                elif not errors:
+                    errors = first_errors(output) or [f"chunk {index}/{TEST_CHUNKS} wrote no verdict report"]
+                outcomes = list((report.get("verdicts") or {}).values()) if report else []
+                run = {"chunk": f"{index}/{TEST_CHUNKS}",
+                       "seconds": round(datetime.now(timezone.utc).timestamp() - started),
+                       **{key: outcomes.count(key) for key in ("pass", "fail", "unknown")}}
+                update_tests(share, lambda before, state: record_chunk(state, sha, run))
+                log(f"tests chunk {index}/{TEST_CHUNKS} at {sha[:12]}: {run}")
+    finally:
+        checkout.kill_buck()
+        shutil.rmtree(checkout.scratch, ignore_errors=True)
+    verdict, failing, problems, valid = tests_verdict(sha, reports, TEST_CHUNKS)
+    if prepare_errors:
+        verdict, failing, problems, valid = "unknown", [], prepare_errors, {}
+    errors = list(dict.fromkeys(problems + errors))[:20]
+    # Counts come only from receipts at the accepted SHA.
+    universe = next((len(report["universe"]) for report in valid.values()), 0)
+    leaves = [outcome for report in valid.values() for outcome in report["verdicts"].values()]
+    counts = {key: leaves.count(key) for key in ("pass", "fail")}
+    counts["unknown"] = universe - counts["pass"] - counts["fail"] if universe else None
+    if verdict == "green":
+        description = f"full green: {counts['pass']} of {universe} Buck test leaves pass fresh at this SHA"
+    elif verdict == "red":
+        description = f"{len(failing)} red of {universe} Buck test leaves at this SHA: {failing[0]}" + (
+            f" +{len(failing) - 1} more" if len(failing) > 1 else "")
+    status = post_status(sha, verdict, description) if verdict in ("green", "red") else None
+    finished = now()
+    newly_red = []
+
+    def finish(before, state):
+        record = state.get("tests")
+        if not isinstance(record, dict) or record.get("sha") != sha:
+            return
+        previous_reds = record["reds"]
+        reds = {label: previous_reds.get(label, sha) for label in failing}
+        newly_red.extend(label for label in failing if label not in previous_reds)
+        record.update(verdict=verdict, prepared_at=prepared, finished_at=finished,
+                      wall_s=int(stamp_seconds(finished) - stamp_seconds(accepted)), universe=universe,
+                      reds=reds if verdict == "red" else ({} if verdict == "green" else previous_reds),
+                      errors=errors, status=status, **counts)
+        if verdict == "green":
+            state["tests_green_sha"] = sha
+    state = update_tests(share, finish)
+    log(f"tests at {sha[:12]} is {verdict} ({counts['pass']} pass, {counts['fail']} fail of {universe})"
+        + (f": {errors[0]}" if verdict == "unknown" and errors else "")
+        + (f"; {STATUS_CONTEXT} {status}" if status else ""))
+    if newly_red:
+        message = f"tests: {', '.join(newly_red)} failed at {sha[:12]}. Fix forward."
+        alert = dict(at=finished, kind="tests-red", sha=sha, targets=newly_red, message=message)
+        with (share / "alerts.log").open("a") as alerts:
+            alerts.write(json.dumps(alert, sort_keys=True) + "\n")
+        log(f"ALERT {message}")
     return state
 
 
@@ -419,23 +476,6 @@ def judge(checkout, share, track, sha):
     return publish(share, track, sha, verdict, errors, failed)
 
 
-def judge_tests(checkout, share, sha, shard_index=None, total_shards=FULL_TEST_SHARDS):
-    if shard_index is None:
-        shard_index = next_test_shard(read_json(share / "state.json"), total_shards)
-    checkout.at(sha)
-    path = share / "tests-prepared.json"
-    prepared = read_json(path).get("prepared")
-    path.unlink(missing_ok=True)
-    verdict, verdicts, wall_time, universe, errors, prepared = checkout.test_shard(prepared, shard_index, total_shards)
-    write_json(path, dict(prepared=prepared))
-    passed = sum(1 for outcome in verdicts.values() if outcome == "pass")
-    failed = sum(1 for outcome in verdicts.values() if outcome == "fail")
-    unknown = sum(1 for outcome in verdicts.values() if outcome == "unknown")
-    summary = f"tests shard {shard_index}/{total_shards} at {sha[:12]} is {verdict} ({passed} pass, {failed} fail, {unknown} unknown)"
-    log(summary + (f": {errors[0]}" if verdict in ("unknown", "incomplete") and errors else ""))
-    return publish_test_shard(share, sha, shard_index, total_shards, verdict, verdicts, wall_time, universe, errors)
-
-
 def unit_name(track):
     return f"hirsel-main-sentinel-{track}.service"
 
@@ -446,25 +486,24 @@ def worker_scratch(track):
     return SCRATCH.with_name(f"{SCRATCH.name}-{track}")
 
 
-def start_worker(track, sha):
+def start_worker(track, sha=None):
     unit = unit_name(track)
     active = subprocess.run(["systemctl", "--user", "show", "--property=ActiveState", "--value", unit],
                             capture_output=True, text=True)
     if active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed"):
         return
-    cleanup = (
-        [f"--property=ExecStopPost=/usr/bin/rm -rf -- {worker_scratch(track)}"]
-        if track == "tests" else []
-    )
+    # The tests run is the whole universe in one process; its limit only stops a hung run.
+    limits = ([f"--property=ExecStopPost=/usr/bin/rm -rf -- {worker_scratch(track)}",
+               "--property=RuntimeMaxSec=24h"] if track == "tests" else ["--property=RuntimeMaxSec=4h"])
     done = subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", "--no-block", f"--unit={unit}",
          "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20", "--property=CPUQuota=400%",
-         "--property=RuntimeMaxSec=4h", "--property=KillMode=control-group", *cleanup,
+         "--property=KillMode=control-group", *limits,
          "--setenv=PYTHONDONTWRITEBYTECODE=1", "--setenv=PATH=/usr/local/bin:/usr/bin:/bin",
-         sys.executable, str(HERE / "main-sentinel"), "worker", track, sha],
+         sys.executable, str(HERE / "main-sentinel"), "worker", track, *([sha] if sha else [])],
         capture_output=True, text=True)
     if done.returncode:
-        log(f"{track} at {sha[:12]} did not start: {(done.stderr or done.stdout).strip()}")
+        log(f"{track} did not start: {(done.stderr or done.stdout).strip()}")
 
 
 def fixed_checkout():
@@ -483,13 +522,16 @@ def worker(args):
             return 0
         path = SHARE / f"{args.track}-checkout"
         if not (path / ".git").exists():
-            subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path), args.sha],
-                           check=True)
+            subprocess.run(["git", "-C", str(REPOSITORY), "worktree", "add", "--detach", str(path),
+                            args.sha or "HEAD"], check=True)
         checkout = Checkout(path, worker_scratch(args.track))
         if args.track == "tests":
-            judge_tests(checkout, SHARE, args.sha)
-        else:
+            judge_tests(checkout, SHARE)
+        elif args.sha:
             judge(checkout, SHARE, args.track, args.sha)
+        else:
+            log(f"{args.track} needs the main head selected by the tick")
+            return 2
     return 0
 
 
@@ -508,7 +550,7 @@ def tick(_args):
             if sha not in (state[f"{track}_green_sha"], state[f"{track}_red_sha"]):
                 start_worker(track, sha)
         if should_run_tests(state, sha):
-            start_worker("tests", sha)
+            start_worker("tests")
     return 0
 
 
@@ -540,7 +582,7 @@ def uninstall(_args):
     for checkout in (SHARE / "checkout", *(SHARE / f"{track}-checkout" for track in WORKERS)):
         for pinned in sorted((checkout / ".buck2/bin").glob("buck2-*")):
             subprocess.run([str(pinned), "kill"], cwd=checkout, check=False)
-    for scratch in (SCRATCH, Path("/dev/shm/hirsel-main-sentinel-tests"), *(worker_scratch(track) for track in WORKERS)):
+    for scratch in (SCRATCH, *(worker_scratch(track) for track in WORKERS)):
         shutil.rmtree(scratch, ignore_errors=True)
     log("removed the units and stopped the Buck2 daemons")
     return 0
@@ -554,7 +596,8 @@ def main():
         command.set_defaults(run=run)
         if name == "worker":
             command.add_argument("track", choices=WORKERS)
-            command.add_argument("sha", help="the main head selected by the tick")
+            command.add_argument("sha", nargs="?",
+                                 help="the main head selected by the tick; the tests run accepts its own")
     args = parser.parse_args()
     return args.run(args)
 

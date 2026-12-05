@@ -80,6 +80,11 @@ class Cycle(unittest.TestCase):
         self.enterContext(patch.object(entry, 'SHARE', self.share))
         self.enterContext(patch.object(entry, 'SCRATCH', self.top / 'scratch'))
         self.enterContext(patch.object(entry, 'start_worker', side_effect=lambda *job: self.jobs.append(job)))
+        self.enterContext(patch.object(entry, 'TEST_CHUNKS', 4))
+        self.enterContext(patch.object(entry, 'TESTS_SCRATCH', self.top / 'scratch-tests'))
+        self.posted = []
+        self.enterContext(patch.object(entry, 'post_status', side_effect=lambda sha, verdict, _: (
+            self.posted.append((sha, verdict)) or {'state': {'green': 'success', 'red': 'failure'}[verdict]})))
         self.enterContext(patch.object(entry.Checkout, 'stale', return_value=False))
         self.enterContext(patch.object(entry.Checkout, 'prepare', return_value=None))
 
@@ -309,176 +314,111 @@ class Cycle(unittest.TestCase):
         systemctl.assert_called_with('enable', '--now', entry.NAMES[1])
         self.assertEqual(self.git('-C', self.share / 'checkout', 'rev-parse', 'HEAD'), self.base)
 
-    def test_tests_worker_rotates_eight_shards_and_covers_entire_target_set(self):
-        seen_targets = []
-        for expected_shard in range(1, 9):
-            self.tick()
-            self.assertIn(('tests', self.base), self.jobs)
-            state = self.finish('tests', self.base)
-            expected_next = (expected_shard % 8) + 1
-            self.assertEqual(state['full_test_next_shard'], expected_next)
-            shard_info = state['full_test_shards'][f'{expected_shard}/8']
-            self.assertEqual((shard_info['sha'], shard_info['verdict'], shard_info['pass'], shard_info['fail']),
-                             (self.base, 'green', 2, 0))
-            root, sha, targets = self.calls()[-1]
-            self.assertEqual((root, sha), ('tests-checkout', self.base))
-            self.assertEqual(shard_info['wall_time'], {target.removeprefix('root'): 0.001 for target in targets})
-            seen_targets.extend(targets)
+    def run_tests(self):
+        """Run the tests worker the tick queued; return the state."""
+        self.jobs.remove(('tests',))
+        self.assertEqual(entry.worker(SimpleNamespace(track='tests', sha=None)), 0)
+        return self.state()
 
-        # Exact disjoint union of all 16 targets across 1/8..8/8.
-        self.assertEqual(len(seen_targets), len(set(seen_targets)))
-        self.assertEqual(sorted(seen_targets), sorted(self.TEST_TARGETS))
-        self.assertEqual(len(state['full_test_targets']), 16)
-        self.assertEqual(state['full_test_reds'], {})
-        self.assertTrue(all(entry_val['verdict'] == 'pass' and entry_val['wall_time'] == 0.001
-                            and 'first_red_sha' not in entry_val
-                            for entry_val in state['full_test_targets'].values()))
-
-        # All 8 shards are already green at self.base: a 9th tick skips redundant test work.
-        self.jobs.clear()
+    def test_one_accepted_sha_runs_the_whole_universe_and_alone_posts_success(self):
+        (self.share / 'state.json').write_text(json.dumps({
+            'aggregate_green_sha': self.base, 'full_test_next_shard': 5,
+            'full_test_reds': {'//:qual-test-03': {'sha': self.base}}}))
         self.tick()
-        self.assertNotIn(('tests', self.base), self.jobs)
+        state = self.run_tests()
+        self.assertEqual((state['tests']['sha'], state['tests']['verdict']), (self.base, 'green'))
+        self.assertEqual(state['aggregate_green_sha'], self.base)
+        self.assertFalse([key for key in state if key.startswith('full_test_')])
+        self.calls_before = len(self.calls())
 
-        # Once a new commit lands, rotation resumes at shard 1/8.
-        newer = self.commit('next commit', notes='v2')
+        skipped = [self.commit('one', notes='1'), self.commit('two', notes='2')]
+        accepted = self.commit('three', notes='3')
         self.tick()
-        self.assertIn(('tests', newer), self.jobs)
-        state = self.finish('tests', newer)
-        self.assertEqual(state['full_test_next_shard'], 2)
-        self.assertEqual(state['full_test_shards']['1/8']['sha'], newer)
+        run_chunk = entry.Checkout.run_chunk
 
-    def test_per_target_first_red_sha_persists_across_reds_and_clears_on_recovery(self):
-        # Shard 1/8 owns qual-test-00 and qual-test-08.
+        def land_during_run(checkout, index, total):
+            if index == 1:
+                self.commit('lands while the run is in flight', notes='4')
+            return run_chunk(checkout, index, total)
+        with patch.object(entry.Checkout, 'run_chunk', land_during_run):
+            state = self.run_tests()
+        tests = state['tests']
+        self.assertEqual((tests['sha'], tests['verdict'], tests['superseded'], tests['previous_sha']),
+                         (accepted, 'green', len(skipped), self.base))
+        self.assertEqual((tests['pass'], tests['fail'], tests['unknown'], tests['universe']), (16, 0, 0, 16))
+        runs = [call for call in self.calls()[self.calls_before:] if call[0] == 'tests-checkout']
+        self.assertEqual({sha for _, sha, _ in runs}, {accepted})
+        tested = [target for _, _, targets in runs for target in targets]
+        self.assertEqual(sorted(tested), sorted(self.TEST_TARGETS))
+        self.assertEqual(self.posted, [(self.base, 'green'), (accepted, 'green')])
+        self.assertEqual((state['tests_green_sha'], tests['status']['state']), (accepted, 'success'))
+        self.assertGreaterEqual(tests['queue_lag_s'], 0)
+        self.assertLessEqual(tests['accepted_at'], tests['prepared_at'])
+        self.assertLessEqual(tests['prepared_at'], tests['finished_at'])
+
+    def test_unknown_leaf_missing_chunk_or_other_sha_posts_nothing(self):
         self.tick()
-        state = self.finish('tests', self.base)
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['verdict'], 'pass')
-        self.assertEqual(state['full_test_reds'], {})
+        self.run_tests()
+        run_chunk = entry.Checkout.run_chunk
+        newer = None
 
-        # Pin rotation back to shard 1 to exercise green -> red -> red -> infra -> green transitions.
-        def force_shard_1():
-            current = self.state()
-            current['full_test_next_shard'] = 1
-            (self.share / 'state.json').write_text(json.dumps(current))
+        def chunk_two_elsewhere(checkout, index, total):
+            if index != 2:
+                return run_chunk(checkout, index, total)
+            accepted = checkout.git('rev-parse', 'HEAD')
+            checkout.at(newer)
+            try:
+                return run_chunk(checkout, index, total)
+            finally:
+                checkout.at(accepted)
 
-        # Transition green -> red at red1.
-        force_shard_1()
-        red1 = self.commit('break qual-test-00', **{'test-outcomes.json': json.dumps({'root//:qual-test-00': 'fail'})})
-        self.tick()
-        state = self.finish('tests', red1)
-        # Primary build green is untouched (non-blocking).
-        self.assertEqual((state['state'], state['last_green_sha']), ('green', red1))
-        self.assertEqual(state['full_test_shards']['1/8']['verdict'], 'red')
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['verdict'], 'fail')
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['first_red_sha'], red1)
-        self.assertIsNone(state['full_test_shards']['1/8']['wall_time']['//:qual-test-00'])
-        self.assertEqual(state['full_test_targets']['//:qual-test-08']['verdict'], 'pass')
-        self.assertEqual(state['full_test_reds']['//:qual-test-00']['first_red_sha'], red1)
-        self.assertEqual(state['full_test_reds']['//:qual-test-00']['sha'], red1)
-        self.assertEqual([(a['kind'], a['shard'], a['targets'], a['first_red_sha']) for a in self.alerts()],
-                         [('tests-red', '1/8', ['//:qual-test-00'], red1)])
-
-        # Remains red at red2: first_red_sha stays red1 and no duplicate alert is emitted.
-        force_shard_1()
-        red2 = self.commit('still broken', notes='still broken')
-        self.tick()
-        state = self.finish('tests', red2)
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['sha'], red2)
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['first_red_sha'], red1)
-        self.assertEqual(state['full_test_reds']['//:qual-test-00']['first_red_sha'], red1)
-        self.assertEqual(len(self.alerts()), 1)
-
-        # Infra blip on qual-test-00 at infra_sha must not clear first_red_sha.
-        force_shard_1()
-        infra_sha = self.commit('re blip', **{'test-outcomes.json': json.dumps({'root//:qual-test-00': 'infra'})})
-        self.tick()
-        state = self.finish('tests', infra_sha)
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['verdict'], 'fail')
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['first_red_sha'], red1)
-        self.assertIn('//:qual-test-00', state['full_test_reds'])
-
-        # Recovery at fix_sha clears first_red_sha and removes target from full_test_reds.
-        force_shard_1()
-        fix_sha = self.commit('fix qual-test-00', **{'test-outcomes.json': json.dumps({})})
-        self.tick()
-        state = self.finish('tests', fix_sha)
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['verdict'], 'pass')
-        self.assertEqual(state['full_test_targets']['//:qual-test-00']['sha'], fix_sha)
-        self.assertNotIn('first_red_sha', state['full_test_targets']['//:qual-test-00'])
-        self.assertEqual(state['full_test_reds'], {})
-        self.assertEqual(state['full_test_shards']['1/8']['verdict'], 'green')
-
-    def test_total_infra_unknown_holds_shard_and_cleans_scratch_and_buck_daemon(self):
-        infra = self.commit('pool outage', **{
-            'test-outcomes.json': json.dumps({'root//:qual-test-00': 'infra', 'root//:qual-test-08': 'infra'}),
-        })
-        self.tick()
-        state = self.finish('tests', infra)
-        self.assertEqual(state['full_test_shards']['1/8']['verdict'], 'incomplete')
-        self.assertEqual(state['full_test_next_shard'], 1)
-        self.assertEqual(state['full_test_reds'], {})
-        self.assertFalse((self.top / 'scratch-tests').exists())
-        self.assertIn('tests-checkout', self.kills.read_text().splitlines())
-
-    def test_partial_shard_identifies_missing_targets_at_the_attempted_sha(self):
-        self.tick()
-        self.finish('tests', self.base)
-        current = self.state()
-        current['full_test_next_shard'] = 1
-        (self.share / 'state.json').write_text(json.dumps(current))
-        for observed, definite in [('pass', {}), ('fail', {'root//:qual-test-00': 'fail'})]:
-            with self.subTest(observed=observed):
-                sha = self.commit(observed, **{
-                    'test-outcomes.json': json.dumps(definite | {'root//:qual-test-08': 'infra'}),
-                })
-                self.tick()
-                state = self.finish('tests', sha)
-                attempt = state['full_test_shards']['1/8']
-                self.assertEqual((attempt['sha'], attempt['verdict']), (sha, 'incomplete'))
-                self.assertEqual(attempt['selected'], {
-                    '//:qual-test-00': observed, '//:qual-test-08': 'unknown',
-                })
-                self.assertEqual(state['full_test_targets']['//:qual-test-08']['sha'], self.base)
-                self.assertEqual(state['full_test_next_shard'], 1)
-                self.assertTrue(entry.should_run_tests(state, sha))
-                if observed == 'fail':
-                    self.assertEqual(state['full_test_reds']['//:qual-test-00']['sha'], sha)
-        self.assertEqual([alert['sha'] for alert in self.alerts()], [sha])
-
-    def test_backwards_compatible_upgrade_from_legacy_state_json_and_target_pruning(self):
-        legacy = {
-            'aggregate_errors': [],
-            'aggregate_green_sha': self.base,
-            'aggregate_red_sha': None,
-            'checked_at': '2026-12-02T20:00:00Z',
-            'errors': [],
-            'last_green_sha': self.base,
-            'sha': self.base,
-            'state': 'green',
+        def chunk_two_missing(checkout, index, total):
+            return ({}, 'killed') if index == 2 else run_chunk(checkout, index, total)
+        clean = {'test-outcomes.json': '{}'}
+        # Chunk 2/4 holds qual-test-01: its red at the later SHA must not count for the accepted one.
+        later_red = {'test-outcomes.json': json.dumps({'root//:qual-test-01': 'fail'})}
+        cases = {
+            'infra leaf': (None, {'test-outcomes.json': json.dumps({'root//:qual-test-05': 'infra'})}, clean),
+            'missing chunk': (chunk_two_missing, clean, {'notes': 'later'}),
+            'chunk at another sha': (chunk_two_elsewhere, {'notes': 'mixed'}, later_red),
         }
-        (self.share / 'state.json').write_text(json.dumps(legacy))
+        for case, (runner, files, later) in cases.items():
+            with self.subTest(case=case):
+                sha = self.commit(case, **files)
+                newer = self.commit('a later main', **later)
+                self.git('push', '-q', '-f', 'origin', f'{sha}:main')
+                self.tick()
+                with patch.object(entry.Checkout, 'run_chunk', runner or run_chunk):
+                    state = self.run_tests()
+                self.assertEqual((state['tests']['sha'], state['tests']['verdict'], state['tests']['status']),
+                                 (sha, 'unknown', None))
+                self.assertEqual(state['tests_green_sha'], self.base)
+                self.assertTrue(state['tests']['errors'])
+                self.assertTrue(entry.should_run_tests(state, sha))
+                self.git('reset', '-q', '--hard', sha)
+        self.assertEqual(self.posted, [(self.base, 'green')])
+
+    def test_any_red_posts_failure_and_keeps_each_first_red(self):
+        red1 = self.commit('break qual-test-00', **{'test-outcomes.json': json.dumps({
+            'root//:qual-test-00': 'fail', 'root//:qual-test-07': 'infra'})})
         self.tick()
-        state = self.finish('tests', self.base)
-        self.assertEqual(state['state'], 'green')
-        for key in ('sha', 'last_green_sha', 'aggregate_green_sha'):
-            self.assertEqual(state[key], self.base)
-        self.assertEqual(state['full_test_next_shard'], 2)
+        state = self.run_tests()
+        tests = state['tests']
+        self.assertEqual((tests['sha'], tests['verdict'], tests['reds'], tests['status']['state']),
+                         (red1, 'red', {'//:qual-test-00': red1}, 'failure'))
+        self.assertNotIn('tests_green_sha', state)
+        self.assertEqual((state['state'], state['last_green_sha']), ('green', red1))
 
-        # A subsequent build publish must preserve full_test_* fields.
-        newer = self.commit('touch something', **{'test-outcomes.json': json.dumps({'root//:qual-test-01': 'fail'})})
-        state = self.tick()
-        self.assertEqual(state['full_test_next_shard'], 2)
-        self.assertIn('1/8', state['full_test_shards'])
-
-        # Run shard 2/8 so qual-test-01 becomes red, then remove qual-test-01 from universe and verify pruning.
-        state = self.finish('tests', newer)
-        self.assertIn('//:qual-test-01', state['full_test_reds'])
-        pruned_universe = [t for t in self.TEST_TARGETS if t != 'root//:qual-test-01']
-        pruned_sha = self.commit('delete qual-test-01', **{'test-universe.json': json.dumps(pruned_universe)})
+        red2 = self.commit('break another', **{'test-outcomes.json': json.dumps({
+            'root//:qual-test-00': 'fail', 'root//:qual-test-09': 'fail'})})
         self.tick()
-        state = self.finish('tests', pruned_sha)
-        self.assertNotIn('//:qual-test-01', state['full_test_targets'])
-        self.assertNotIn('//:qual-test-01', state['full_test_reds'])
-
+        state = self.run_tests()
+        self.assertEqual(state['tests']['reds'], {'//:qual-test-00': red1, '//:qual-test-09': red2})
+        self.assertEqual([(alert['kind'], alert['sha'], alert['targets']) for alert in self.alerts()],
+                         [('tests-red', red1, ['//:qual-test-00']), ('tests-red', red2, ['//:qual-test-09'])])
+        self.assertEqual(self.posted, [(red1, 'red'), (red2, 'red')])
+        self.assertIn('tests-checkout', self.kills.read_text().splitlines())
+        self.assertFalse(entry.should_run_tests(state, red2))
 
 if __name__ == '__main__':
     unittest.main()

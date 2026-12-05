@@ -118,7 +118,7 @@ def python_gates(out, reads, root):
     qualification = ["//tools/toolchain-dist:full-tests", "//tools/buck2:event_logs.py",
                      "//tools/buck2:test_qualification.py"]
     out.append("\n" + call("hirsel_script_test", name="test-main-sentinel", script="tools/tests/main_sentinel.py",
-                           host=True, needs_llvm=False, data=["tools/main-sentinel",
+                           host=True, needs_llvm=False, data=["tools/main-sentinel", "tools/ci/tiers.py",
                            *qualification,
                            "deploy/main-sentinel/hirsel-main-sentinel.service",
                            "deploy/main-sentinel/hirsel-main-sentinel.timer"]))
