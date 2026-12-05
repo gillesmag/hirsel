@@ -8,9 +8,11 @@ call-credit controller (§3.1 "Call credit"). They are opt-in, not part of pre-p
 python3 proofs/runner/check_proofs.py   # about 8 minutes on 8 workers
 ```
 
-TLC is `tla2tools-nightly.jar` plus `CommunityModules-deps.jar` under `~/.local/opt/fleet-formal`
+TLC is the TLA+ v1.8.0 `tla2tools.jar` plus `CommunityModules-deps.jar` under `~/.local/opt/fleet-formal`
 (or `$FORMAL_TOOLS`), as for `proofs/store`; nothing is vendored here. `proofs/formal_tools.py` pins
-both by sha256. The nightly `runner-proofs` board job runs the checks.
+both by sha256 (`--fetch` downloads them). The nightly `runner-proofs` board job and the
+`formal-proofs.yml` workflow run the checks; Linux CI replays the traces (`--trace-only`) when a
+model, its spec or the trace law changes.
 
 **Standing rule.** A RUNNER-SPEC revision that touches the head's groups, the seal, the release of
 a group or the delivery of a commitless answer updates `RunnerGate.tla` to the new text and passes

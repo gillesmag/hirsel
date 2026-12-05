@@ -500,21 +500,26 @@ jobs:
           target/release/hirsel check "$RUNNER_TEMP/cargo-smoke" --libraries core
 
   proofs:
-    name: CoreIR ownership proof
+    name: CoreIR ownership proof and Store/Runner trace laws
     needs: plan
     # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
     env:
       ELAN_VERSION: 4.2.4
       ELAN_SHA256: 42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63
+      # Path gates diff BASE..HEAD; an empty BASE runs every gate.
+      BASE: ${{ needs.plan.outputs.base }}
+    outputs:
+      gates: ${{ steps.gates.outputs.gates }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Cache the Lean toolchain
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -533,8 +538,42 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # elan installs the toolchain `proofs/core-ir/lean-toolchain` names on first use.
       - name: Check the ownership soundness proof
+        id: lean
         working-directory: proofs/core-ir
         run: lake build
+      - name: Select the Store and Runner trace laws
+        if: ${{ !cancelled() }}
+        id: traces
+        run: |
+          # Without a base every gate runs; otherwise when a model, its spec or a trace law changes.
+          if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
+              proofs/store proofs/runner proofs/formal_tools.py \
+              core/programs/store/STORE-SPEC.md core/programs/runner/RUNNER-SPEC.md \
+              core/programs/store/store_retention_trace_laws.hirsel \
+              core/programs/runner/runner-gate-trace-law.hirsel \
+              .github/workflows/linux-ci.yml | grep -q .; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch the pinned TLC and CommunityModules jars
+        if: ${{ !cancelled() && steps.traces.outputs.run == 'true' }}
+        id: tlc
+        run: python3 proofs/formal_tools.py --fetch
+      - name: Replay the Store retention traces against StoreRetention
+        if: ${{ !cancelled() && steps.tlc.outcome == 'success' }}
+        id: store-trace
+        run: python3 proofs/store/check_proofs.py --trace-only
+      - name: Replay the Runner gate traces against RunnerGate
+        if: ${{ !cancelled() && steps.tlc.outcome == 'success' }}
+        id: runner-trace
+        run: python3 proofs/runner/check_proofs.py --trace-only
+      - name: Record each gate's outcome for ci/main
+        id: gates
+        if: ${{ always() }}
+        env:
+          OUTCOMES: >-
+            {"proofs-lean": "${{ steps.lean.outcome }}", "proofs-tlc": "${{ steps.tlc.outcome }}",
+            "store-trace": "${{ steps.store-trace.outcome }}", "runner-trace": "${{ steps.runner-trace.outcome }}"}
+        run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
 
   status:
     # Posts ci/main on the main commit it tested; never issues or comments.

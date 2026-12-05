@@ -191,7 +191,7 @@ fi
 
 tools=${FORMAL_TOOLS:-"$HOME/.local/opt/fleet-formal"}
 [[ $tools = /* ]] || tools="$PWD/$tools"
-jar="$tools/tla2tools-nightly.jar"
+jar="$tools/tla2tools-1.8.0.jar"
 [[ -f $jar ]] || jar="$tools/tla2tools.jar"
 community="$tools/CommunityModules-deps.jar"
 command -v java >/dev/null || fail "real TLC requires Java ($reason)"

@@ -11,10 +11,12 @@ python3 proofs/store/check_proofs.py --skip-python  # TLC only
 python3 proofs/store/check_proofs.py --trace-only   # retention and archive traces alone
 ```
 
-TLC is `tla2tools-nightly.jar` plus `CommunityModules-deps.jar` under `~/.local/opt/fleet-formal`
+TLC is the TLA+ v1.8.0 `tla2tools.jar` plus `CommunityModules-deps.jar` under `~/.local/opt/fleet-formal`
 (or `$FORMAL_TOOLS`), as for `proofs/fleet`; nothing is vendored here. `proofs/formal_tools.py` pins
-both by sha256 and the runner refuses any other jar. The nightly `store-proofs` board job runs the
-default checks.
+both by sha256 and the runner refuses any other jar; `python3 proofs/formal_tools.py --fetch`
+downloads them from their releases. The nightly `store-proofs` board job and the `formal-proofs.yml`
+workflow run the default checks; Linux CI replays the traces (`--trace-only`) when a model, its spec
+or the trace law changes.
 
 **Standing rule (STORE-SPEC §3.9).** A STORE-SPEC revision that touches retention (the probe,
 deadlists and Tiered-idle cuts, promotion, leases, export and catch-up, archive holds, retirement, the

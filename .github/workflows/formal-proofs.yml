@@ -1,0 +1,36 @@
+name: Formal proofs
+# The full Store and Runner TLA+ runs: every baseline, known hole, mutant and reachability
+# witness. Linux CI's proofs job replays only their traces, when a model, spec or trace law changes.
+on:
+  schedule:
+    - cron: '50 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: formal-proofs
+  cancel-in-progress: false
+jobs:
+  tla:
+    name: ${{ matrix.model }} models
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Measured under TLC v1.8.0 on the shared dev host: store 2032 s, runner 324 s.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [store, runner]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch the pinned TLC and CommunityModules jars
+        run: python3 proofs/formal_tools.py --fetch
+      - name: Run every check of the ${{ matrix.model }} models
+        env:
+          MODEL: ${{ matrix.model }}
+        run: python3 "proofs/$MODEL/check_proofs.py"

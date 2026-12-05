@@ -1,8 +1,10 @@
-"""Pinned external tools for the Store and Fleet model runners.
+"""Pinned external tools for the Store, Runner and Fleet model runners.
 
 The tools live outside the repository, under FORMAL_TOOLS (default
 ~/.local/opt/fleet-formal) and VEIL_DIR (default /tmp/ref-veil). A runner
 refuses a tool whose bytes or revision differ from its pin here.
+
+    python3 proofs/formal_tools.py --fetch   download the pinned TLC jars into FORMAL_TOOLS
 """
 
 import functools
@@ -11,13 +13,20 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+import urllib.request
 
 TOOLS = Path(os.environ.get("FORMAL_TOOLS", Path.home() / ".local" / "opt" / "fleet-formal"))
 VEIL_DIR = Path(os.environ.get("VEIL_DIR", "/tmp/ref-veil"))
 
-# tlaplus/tlaplus master 1138302995a41cc5649c0321992e4146d8ff06e2, the nightly build of 2026-11-26.
-TLC = ("tla2tools-nightly.jar", "67f9575c3b9ef7a0787b1bded34812862ffe79d711298e5a75b1a77720b19928")
+# tlaplus/tlaplus release v1.8.0 (5073dc59fc5b1e90558b178f034f910a0d1aab2d), its tla2tools.jar asset.
+TLC = ("tla2tools-1.8.0.jar", "05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e")
+# tlaplus/CommunityModules release 202611191749, its CommunityModules-deps.jar asset.
 COMMUNITY = ("CommunityModules-deps.jar", "5ca48222f7d137accbbae1e632ccfee14d786a2ad16ee31fe27fc540ee2dd8ba")
+SOURCES = {
+    TLC: "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar",
+    COMMUNITY: "https://github.com/tlaplus/CommunityModules/releases/download/202611191749/CommunityModules-deps.jar",
+}
 QUINT = ("0.34.0", "sha512-+lErYsupIixqctj52iu1ddw+0zQ5P9JUff66XjgNvxCVGht+SXT9OFuHVRbW5Wv25jYSe/A+w/lEar+Tu3SJbg==")
 VEIL = "b1128cc5e0df337443b268e3c78dd2aaabf2706e"
 
@@ -30,6 +39,23 @@ def pinned_file(name, sha256):
     if actual != sha256:
         raise SystemExit(f"{path} has sha256 {actual}; the pin is {sha256}")
     return path
+
+
+def fetch():
+    """Download each pinned jar FORMAL_TOOLS lacks from its release and check its bytes."""
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    for (name, sha256), url in SOURCES.items():
+        path = TOOLS / name
+        if not path.is_file():
+            with urllib.request.urlopen(url, timeout=120) as response:
+                data = response.read()
+            actual = hashlib.sha256(data).hexdigest()
+            if actual != sha256:
+                raise SystemExit(f"{url} has sha256 {actual}; the pin is {sha256}")
+            partial = path.with_name(name + ".partial")
+            partial.write_bytes(data)
+            partial.rename(path)
+        print(pinned_file(name, sha256))
 
 
 @functools.cache
@@ -59,3 +85,9 @@ def veil():
     if head != VEIL:
         raise SystemExit(f"Veil at {VEIL_DIR} is {head or 'not a git checkout'}; the pin is {VEIL}")
     return VEIL_DIR
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--fetch"]:
+        raise SystemExit("usage: formal_tools.py --fetch")
+    fetch()
