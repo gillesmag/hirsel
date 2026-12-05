@@ -40,17 +40,15 @@ pub(crate) fn write_from(
     write_with(path, mode, |file| fill(file, bytes, source))
 }
 
-/// Publish at `path` with `mode` the file `fill` writes, as `write` does: a
-/// writer that produces its bytes as it goes holds no copy of them.
+/// Publish at `path`, its directory made, with `mode` the file `fill` writes,
+/// as `write` does: a writer that produces its bytes as it goes holds no copy
+/// of them.
 pub(crate) fn write_with(
     path: &Path,
     mode: u32,
     fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
 ) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = output_directory(path)?;
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -75,10 +73,25 @@ pub fn output_stop(error: &io::Error) -> String {
 /// reflinked from `source` where it can be (`fill`). The stored blob keeps
 /// its own mode: only the delivered file is executable.
 pub(crate) fn deliver(output: &Path, bytes: &[u8], source: Option<&File>) -> io::Result<()> {
-    if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
     write_from(output, bytes, source, 0o755)
+}
+
+/// Make the directory `output` goes in, as cargo and go do for `-o`; a
+/// failure names that directory.
+pub(crate) fn output_directory(output: &Path) -> io::Result<&Path> {
+    let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Ok(Path::new("."));
+    };
+    std::fs::create_dir_all(parent).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "cannot create the output directory {}: {error}",
+                parent.display()
+            ),
+        )
+    })?;
+    Ok(parent)
 }
 
 #[cfg(test)]

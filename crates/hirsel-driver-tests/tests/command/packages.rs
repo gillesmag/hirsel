@@ -598,6 +598,23 @@ dependencies: [("gen", Published(package: "fixture.test/gen", major: 1, root: "{
     app(wide);
     PackageLaw::pass(law.run(&["check", "w/app"]));
     PackageLaw::pass(law.run(&["build", "w/app", "--output", "wide"]));
+    // A release build makes a missing output directory, as cargo and go do; a
+    // directory it cannot make is the one the refusal names.
+    PackageLaw::pass(law.run(&[
+        "build",
+        "w/app",
+        "--release",
+        "--output",
+        "out/release/wide",
+    ]));
+    assert!(law.path("out/release/wide").is_file());
+    law.write("blocked", "");
+    let (status, _, stderr) = law.run(&["build", "w/app", "--release", "--output", "blocked/wide"]);
+    assert_eq!(status, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("cannot create the output directory blocked: "),
+        "{stderr}"
+    );
     // The caller supplies both a closure and the type's drop implementation.
     // Its own ceiling accounts for Stdout even though both dependency ceilings pass.
     consumer(kinds);

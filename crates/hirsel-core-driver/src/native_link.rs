@@ -240,8 +240,8 @@ fn link_editor(
     // (crate::link_closure). It writes a fixed relative name there, since
     // the output's name enters the executable (a version script's base
     // definition), and the executable is then moved to `output`.
-    let parent = output.parent().filter(|p| !p.as_os_str().is_empty());
-    let directory = tempfile::tempdir_in(parent.unwrap_or(Path::new(".")))?;
+    let parent = crate::executable::output_directory(output)?;
+    let directory = tempfile::tempdir_in(parent)?;
     let mut process = recipe.linker.command();
     process.current_dir(directory.path());
     let format = hirsel_core_layout::Target::from_triple(&recipe.target)
@@ -266,7 +266,7 @@ fn link_editor(
     // Keep the table independently readable in stripped images. It shares
     // a page with the unwind metadata where the segment layout permits.
     let sites = hirsel_core_layout::source_positions::ELF_SECTION;
-    let layout = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
+    let layout = tempfile::NamedTempFile::new_in(parent)?;
     std::fs::write(
         layout.path(),
         format!("SECTIONS {{\n{sites} : {{ *({sites}) }}\n}} INSERT AFTER .eh_frame;\n"),
