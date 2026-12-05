@@ -1,3 +1,30 @@
+fn push_bind_check(mut line: String, check: BindCheck) {
+    match check {
+        NoEntry => string.push(mut line, "NoEntry"),
+        Mode => string.push(mut line, "Mode"),
+        Op => string.push(mut line, "Op"),
+        DuplicateOp => string.push(mut line, "DuplicateOp"),
+        Fields => string.push(mut line, "Fields"),
+        Path => string.push(mut line, "Path"),
+        Shape(at, issue) => {
+            string.push(mut line, "Shape(")
+            string.push_u64(mut line, int.widen(at))
+            string.push(mut line, ", ")
+            string.push_u64(mut line, int.widen(issue))
+            string.push(mut line, ")")
+        },
+        Status => string.push(mut line, "Status"),
+        StreamStatus(first) => {
+            string.push(mut line, "StreamStatus(")
+            string.push(mut line, first)
+            string.push(mut line, ")")
+        },
+        Route => string.push(mut line, "Route"),
+        MetadataBytes => string.push(mut line, "MetadataBytes"),
+        Reserved => string.push(mut line, "Reserved"),
+    }
+}
+
 // The text a failed start prints: each StartError and the causes under it.
 fn push_hex_prefix(mut line: String, digest: Bytes) {
     let short = if list.len(digest) > 6u64 {
@@ -350,7 +377,29 @@ pub fn start_text(problem: StartError) -> String {
                 mut line, " declares a \(u.requested) B allowance but place.publisher_bytes leaves its queries \(u.available) B of staging (half the grant); raise place.publisher_bytes to \(int.saturating_add(u.requested, u.requested)) B or lower the view's bytes (RUNNER-SPEC §1.1)",
             )
         },
-        Open(Place(_)) => string.push(mut line, "place registration failed"),
+        Open(Place(AlreadyRegistered(identity))) => {
+            string.push(mut line, "Place registration: entry ")
+            push_identity(mut line, identity)
+            string.push(mut line, " is registered twice")
+        },
+        Open(
+            Place(Bounds),
+        ) => string.push(
+            mut line,
+            "Place registration: an entry's declared bounds are outside what the Place accepts",
+        ),
+        Open(
+            Place(RoomBounds),
+        ) => string.push(
+            mut line,
+            "Place registration: a room's bounds are outside what the Place accepts (peers is 0, or its state, message, argument or roster bytes exceed their limits)",
+        ),
+        Open(Place(InvalidBinding(refused))) => {
+            string.push(mut line, "Place registration: HTTP binding ")
+            string.push(mut line, refused.op)
+            string.push(mut line, " refused: ")
+            push_bind_check(mut line, refused.check)
+        },
         // STORE-SPEC §1.2 "The platform boundary": no upgrade exists, so this
         // is not a migration that failed.
         Open(NewStore(found)) => {

@@ -22,7 +22,10 @@ pub enum DescribeError {
 impl fmt::Display for DescribeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::PlaceError(_) => f.write_str("place registration failed"),
+            Self::PlaceError(bytes) => match hirsel_sdk::place_error(bytes) {
+                Ok(text) => write!(f, "place registration failed: {text}"),
+                Err(error) => write!(f, "place registration failed ({error})"),
+            },
             Self::PlaceTimedOut { status, stderr } | Self::FailedExit { status, stderr } => {
                 let reason = match self {
                     Self::PlaceTimedOut { .. } => "PlaceTimedOut",
