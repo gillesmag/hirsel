@@ -2067,7 +2067,7 @@ fn serve_rows[C: send, S: send](
             },
             RemoveOwner(id) => Ok(RowRemoved(remove_wire_owner(mut owners, id))),
             MeasureStatus => {
-                let mut quiet = true
+                let mut quiet = map.len(shared.settling) == 0u64
                 for (_, owner_slot) in owners.rows {
                     if let Some((row, _)) = owner_slot.row {
                         quiet = quiet
