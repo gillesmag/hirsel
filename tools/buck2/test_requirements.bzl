@@ -201,6 +201,7 @@ OPENAT2_TEST_CASES = {
         "replay::run_tape_replays_stdin_and_env_without_host_sources",
         "replay::recording_schedule_replays_across_engines",
         "replay::run_tape_replays_process_stop",
+        "replay::rl2_divergence_ends_replay_at_position",
     ],
     # The aarch64 guest recorder needs openat2 through QEMU and the host kernel.
     "hirsel-core-program-tests-test-cranelift_source_aarch64": ["wasm_laws"],
@@ -297,7 +298,6 @@ OPENAT2_TEST_CASES = {
         "native::tests::rl4_rl5_replays_tls_without_secret_sources",
         "native::tests::simd_versions_preserve_run_tape_and_revision",
         "native::tests::rl1_recording_changes_nothing",
-        "native::tests::rl2_divergence_ends_replay_at_position",
         "native::tests::u4d_helper_streams_replay_as_units",
         "native::tests::u5_replays_at_another_worker_count",
         "native::tests::rl8_take_positions_natively",
