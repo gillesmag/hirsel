@@ -1382,9 +1382,7 @@ impl<'c, 'a, 'e> Cx<'c, 'a, 'e> {
                 (TyKind::Fn(..), TyKind::Fn(..))
             )
         {
-            let (a, b) = (self.shown(t), self.shown(w.ty));
-            let message = "the callable does not fit the written callable type";
-            self.refuse_compared("LANG-13", n, a, b, message);
+            self.refuse_callable_fit(n, t, w.ty);
             return;
         }
         let sequence = matches!((self.t.kind(w.ty), self.t.kind(t)),

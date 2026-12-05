@@ -11,3 +11,19 @@ fn waiting(f: fn() waits) waits { f() }
 fn bad_mode() { let f: fn(u64) = change }
 fn bad_result() { let f: fn(u64) -> bool = value }
 fn bad_waits(f: fn() waits) { f() }
+
+// The refusal names the expected and the found signature and the first part that
+// differs: a parameter by position, the result, the marks or the kind. Bug: a
+// `Fold.apply` whose result type changed was refused without either signature.
+type Fold { apply: StaticFn[fn(mut u64, u64) -> Result[u64, ()]] }
+fn old_apply[E](mut n: u64, e: E) -> Result[(), ()] { n += 1; Ok(()) }
+fn stale_apply() -> Fold { Fold(apply: code.describe(old_apply)) }
+fn scoped_as_plain(take f: scoped fn(u64) -> u64) { let g: fn(u64) -> u64 = f }
+// expect: refuse LANG-13 at 20:54
+// expect: message LANG-13 at 20:54 | expected `fn(mut u64, u64) -> core@1/core/Result[u64, ()]`, found `fn(mut u64, u64) -> core@1/core/Result[(), ()]`; the result differs
+// expect: compared LANG-13 at 20:54 | fn(mut u64, u64) -> core@1/core/Result[(), ()] | fn(mut u64, u64) -> core@1/core/Result[u64, ()]
+// expect: refuse LANG-13 at 21:77
+// expect: message LANG-13 at 21:77 | expected `fn(u64) -> u64`, found `scoped fn(u64) -> u64`; the kind differs
+// expect: compared LANG-13 at 21:77 | scoped fn(u64) -> u64 | fn(u64) -> u64
+// expect: message LANG-13 at 11:34 | expected `fn(u64) -> ()`, found `fn(mut u64) -> ()`; parameter 1 differs
+// expect: message LANG-13 at 12:44 | expected `fn(u64) -> bool`, found `fn(u64) -> u64`; the result differs

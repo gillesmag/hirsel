@@ -143,13 +143,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let args = found.into_iter().map(Option::unwrap).collect::<Vec<_>>();
         let ty = subst(&mut self.t, callable, &args);
         if !fits {
-            self.refuse_compared(
-                "LANG-13",
-                argument,
-                self.shown(ty),
-                self.shown(expected.unwrap()),
-                "the callable does not fit the written callable type",
-            );
+            self.refuse_callable_fit(argument, ty, expected.unwrap());
             return (ERROR, None);
         }
         // A descriptor's view of the callable can use weaker effect guarantees.

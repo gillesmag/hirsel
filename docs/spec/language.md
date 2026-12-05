@@ -605,6 +605,8 @@ fn`. Its result names no anchor (OWN-20). An owning closure is never `shareable`
 ([OWN-4](ownership.md#own-4-bounds)). A callable type also says whether it is `waits` and whether it is `noalloc` (LANG-8). A callable fits a callable type
 when its parameter modes and types and its result are identical, its kind is admitted, and
 it is `waits` only if the type is; one that does not fit is refused here, at the callable.
+The refusal names the expected and the found callable type and the first part that differs:
+a parameter by position, the result, the marks, or the kind.
 A result's written anchors ([OWN-20](ownership.md#own-20-scoped-results-name-their-anchor))
 are part of it, and a callable type's parameters have no names, so its scoped result can
 name only a region, and one that names no anchor is refused at the written result type,

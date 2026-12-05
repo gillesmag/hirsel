@@ -140,6 +140,39 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         }
     }
 
+    /// LANG-13 for a callable of type `found` that does not fit the written callable
+    /// type `expected`: both signatures, and the first part that differs.
+    pub(super) fn refuse_callable_fit(&mut self, n: NodeId, found: TyId, expected: TyId) {
+        let (a, b) = (self.shown(expected), self.shown(found));
+        let mut message = format!("expected `{a}`, found `{b}`");
+        if let Some(part) = self.callable_difference(found, expected) {
+            message.push_str(&format!("; {part} differs"));
+        }
+        self.refuse_compared("LANG-13", n, b, a, message);
+    }
+
+    /// The first part of callable type `found` that keeps it from fitting `expected`,
+    /// in the order LANG-13 compares them: a parameter by position, the result, the
+    /// marks, then the kind.
+    fn callable_difference(&self, found: TyId, expected: TyId) -> Option<String> {
+        let (TyKind::Fn(a, ar, aw, _), TyKind::Fn(b, br, bw, _)) =
+            (self.t.kind(found), self.t.kind(expected))
+        else {
+            return None;
+        };
+        Some(if a.len() != b.len() {
+            "the parameter count".to_owned()
+        } else if let Some(i) = a.iter().zip(b).position(|(x, y)| x != y) {
+            format!("parameter {}", i + 1)
+        } else if ar != br {
+            "the result".to_owned()
+        } else if !aw.fits(*bw) {
+            "the marks".to_owned()
+        } else {
+            "the kind".to_owned()
+        })
+    }
+
     pub(super) fn refuse_twice(&mut self, e: NodeId, found: TyId, before: TyId, message: &str) {
         let message = self.spelled(message.to_owned(), found, before);
         let (found, before) = (self.shown(found), self.shown(before));
