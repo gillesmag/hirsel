@@ -111,9 +111,9 @@ impl Code<'_> {
                     "invocation.map_hash"
                 };
                 let expr = if matches!(op, RtOp::MapHashWord | RtOp::MapStrongWord) {
-                    format!("map_hash_word({key}, {})", arg(0))
+                    format!("map_hash_word(&{key}, {})", arg(0))
                 } else {
-                    format!("map_hash_bytes({key}, {}, {})", bytes(0), arg(1))
+                    format!("map_hash_bytes(&{key}, {}, {})", bytes(0), arg(1))
                 };
                 result(0, expr);
             }
@@ -121,18 +121,17 @@ impl Code<'_> {
             RtOp::MapPlaceBytes => result(0, format!("map_fast_bytes({}, {})", bytes(0), arg(1))),
             RtOp::MapHashStart | RtOp::MapStrongStart => {
                 let key = if op == RtOp::MapStrongStart { "map_strong" } else { "map_hash" };
-                writeln!(self.out, "map_write_state({}, invocation.{key});", arg(0)).unwrap();
+                writeln!(self.out, "map_start_at({}, &invocation.{key});", arg(0)).unwrap();
             }
             RtOp::MapHashAddWord | RtOp::MapHashAddBytes => {
-                let state = arg(0);
                 let add = if op == RtOp::MapHashAddWord {
-                    format!("map_add_word(&state, {});", arg(1))
+                    format!("map_add_word_at({}, {});", arg(0), arg(1))
                 } else {
-                    format!("map_add_bytes(&state, {}, {});", bytes(1), arg(2))
+                    format!("map_add_bytes_at({}, {}, {});", arg(0), bytes(1), arg(2))
                 };
-                writeln!(self.out, "{{ MapHash state = map_read_state({state}); {add} map_write_state({state}, state); }}").unwrap();
+                writeln!(self.out, "{add}").unwrap();
             }
-            RtOp::MapHashFinish => result(0, format!("map_finish_stream(map_read_state({}))", arg(0))),
+            RtOp::MapHashFinish => result(0, format!("map_finish_at({})", arg(0))),
             RtOp::Sha256Blocks | RtOp::Sha512Blocks | RtOp::Sha1Blocks | RtOp::Sha1Compress => {
                 let (kernel, word) = match op {
                     RtOp::Sha256Blocks => ("sha256_blocks", "uint32_t"),

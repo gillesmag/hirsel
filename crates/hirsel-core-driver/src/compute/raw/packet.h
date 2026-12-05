@@ -129,8 +129,9 @@ static PacketBuffer packet_buffer(word ptr) {
     return (PacketBuffer){load(ptr, 4), 0, load(ptr + 8, 8), load(ptr + 16, 8)};
 }
 
-static const uint8_t *packet_bytes(PacketBuffer buffer, word at) {
-    return (const uint8_t *)(uintptr_t)(buffer.data + at);
+// A buffer crosses a call by address, as a MapHash does.
+static const uint8_t *packet_bytes(const PacketBuffer *buffer, word at) {
+    return (const uint8_t *)(uintptr_t)(buffer->data + at);
 }
 
 static PacketResult packet_seal_into(word ptr, word seq, word src, word from,
@@ -141,9 +142,9 @@ static PacketResult packet_seal_into(word ptr, word seq, word src, word from,
         || !fits(plain.data, plain.length) || !fits(out.data, out.capacity))
         return packet_result(PACKET_FAULT, 0, 0);
     word value[2];
-    word tag = hirsel_core_packet_seal_into(packet_owner(ptr)->handle, seq, packet_bytes(plain, from),
-        plain.length - from, packet_bytes(out, aad_at), 7, 0, 0,
-        (uint8_t *)packet_bytes(out, out.length), out.capacity - out.length, value);
+    word tag = hirsel_core_packet_seal_into(packet_owner(ptr)->handle, seq, packet_bytes(&plain, from),
+        plain.length - from, packet_bytes(&out, aad_at), 7, 0, 0,
+        (uint8_t *)packet_bytes(&out, out.length), out.capacity - out.length, value);
     if (tag == PACKET_OK) store(dst + 8, out.length + value[0], 8);
     return packet_result(tag, value[0], value[1]);
 }
@@ -157,8 +158,8 @@ static PacketResult packet_open_into(word ptr, word domain, word seq, word src,
         return packet_result(PACKET_FAULT, 0, 0);
     word value[2];
     word tag = hirsel_core_packet_open_into(packet_owner(ptr)->handle, domain, seq,
-        packet_bytes(sealed, aad_at), 7, packet_bytes(sealed, at), sealed.length - at, 0, 0,
-        (uint8_t *)packet_bytes(out, out.length), out.capacity - out.length, value);
+        packet_bytes(&sealed, aad_at), 7, packet_bytes(&sealed, at), sealed.length - at, 0, 0,
+        (uint8_t *)packet_bytes(&out, out.length), out.capacity - out.length, value);
     if (tag == PACKET_OK) store(dst + 8, out.length + value[0], 8);
     return packet_result(tag, value[0], value[1]);
 }

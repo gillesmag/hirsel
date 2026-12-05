@@ -1,8 +1,10 @@
 // The same SipHash-1-3 streams and placement fold as hirsel-core-layout.
 #if HAS_MAP_OPS
-static MapHash map_hash_init(word lo, word hi) {
-    return (MapHash){{lo ^ 0x736f6d6570736575ull, hi ^ 0x646f72616e646f6dull,
-                      lo ^ 0x6c7967656e657261ull, hi ^ 0x7465646279746573ull}, 0};
+// A MapHash crosses a call by address: on Wasm32 a struct argument or result
+// costs each call site its own stack copy.
+static void map_hash_init(MapHash *state, word lo, word hi) {
+    *state = (MapHash){{lo ^ 0x736f6d6570736575ull, hi ^ 0x646f72616e646f6dull,
+                        lo ^ 0x6c7967656e657261ull, hi ^ 0x7465646279746573ull}, 0};
 }
 
 static void map_round(word v[4]) {
@@ -24,7 +26,8 @@ static void map_compress(MapHash *state, word data) {
     state->lanes[0] ^= data;
 }
 
-static word map_finish(MapHash state, word tail) {
+static word map_finish(const MapHash *from, word tail) {
+    MapHash state = *from;
     map_compress(&state, tail);
     state.lanes[2] ^= 0xff;
     for (unsigned round = 0; round < 3; round++) map_round(state.lanes);
@@ -52,38 +55,56 @@ static void map_add_bytes(MapHash *state, const uint8_t *bytes, word length) {
     if (length) map_add_word(state, map_le(bytes, (unsigned)length));
 }
 
-static word map_finish_stream(MapHash state) {
-    return map_finish(state, state.bytes << 56);
+static word map_finish_stream(const MapHash *state) {
+    return map_finish(state, state->bytes << 56);
 }
 
-static word map_hash_word(MapHash state, word value) {
+static word map_hash_word(const MapHash *key, word value) {
+    MapHash state = *key;
     map_add_word(&state, value);
-    return map_finish_stream(state);
+    return map_finish_stream(&state);
 }
 
-static word map_hash_bytes(MapHash state, const uint8_t *bytes, word length) {
+static word map_hash_bytes(const MapHash *key, const uint8_t *bytes, word length) {
+    MapHash state = *key;
     map_add_bytes(&state, bytes, length);
-    return map_finish_stream(state);
+    return map_finish_stream(&state);
 }
 
-static word map_raw_hash(MapHash state, const uint8_t *bytes, word length) {
+static word map_raw_hash(const MapHash *key, const uint8_t *bytes, word length) {
+    MapHash state = *key;
     word remaining = length;
     while (remaining >= 8) {
         map_compress(&state, map_le(bytes, 8));
         bytes += 8;
         remaining -= 8;
     }
-    return map_finish(state, (length << 56) | map_le(bytes, (unsigned)remaining));
+    return map_finish(&state, (length << 56) | map_le(bytes, (unsigned)remaining));
 }
 
-static MapHash map_read_state(addr at) {
+// A hash stream held in guest memory at `at`.
+static void map_start_at(addr at, const MapHash *key) {
+    __builtin_memcpy((void *)(uintptr_t)at, key, sizeof(*key));
+}
+
+static void map_add_word_at(addr at, word value) {
     MapHash state;
     __builtin_memcpy(&state, (const void *)(uintptr_t)at, sizeof(state));
-    return state;
+    map_add_word(&state, value);
+    __builtin_memcpy((void *)(uintptr_t)at, &state, sizeof(state));
 }
 
-static void map_write_state(addr at, MapHash state) {
+static void map_add_bytes_at(addr at, const uint8_t *bytes, word length) {
+    MapHash state;
+    __builtin_memcpy(&state, (const void *)(uintptr_t)at, sizeof(state));
+    map_add_bytes(&state, bytes, length);
     __builtin_memcpy((void *)(uintptr_t)at, &state, sizeof(state));
+}
+
+static word map_finish_at(addr at) {
+    MapHash state;
+    __builtin_memcpy(&state, (const void *)(uintptr_t)at, sizeof(state));
+    return map_finish_stream(&state);
 }
 
 // XOR both halves of the product using four 32-bit partial products.
@@ -112,17 +133,18 @@ static word map_fast_bytes(const uint8_t *bytes, word length) {
 
 static void init_map_key(word lo, word hi) {
 #if USES_MAP_KEY
-    MapHash key = map_hash_init(lo, hi);
+    MapHash key;
+    map_hash_init(&key, lo, hi);
     static const uint8_t fast0[] = "hirsel.map.fast.0";
     static const uint8_t fast1[] = "hirsel.map.fast.1";
     static const uint8_t strong0[] = "hirsel.map.strong.0";
     static const uint8_t strong1[] = "hirsel.map.strong.1";
     invocation.map_hash = key;
-    invocation.map_fast[0] = map_raw_hash(key, fast0, sizeof(fast0) - 1);
-    invocation.map_fast[1] = map_raw_hash(key, fast1, sizeof(fast1) - 1);
-    invocation.map_strong = map_hash_init(
-        map_raw_hash(key, strong0, sizeof(strong0) - 1),
-        map_raw_hash(key, strong1, sizeof(strong1) - 1));
+    invocation.map_fast[0] = map_raw_hash(&key, fast0, sizeof(fast0) - 1);
+    invocation.map_fast[1] = map_raw_hash(&key, fast1, sizeof(fast1) - 1);
+    map_hash_init(&invocation.map_strong,
+        map_raw_hash(&key, strong0, sizeof(strong0) - 1),
+        map_raw_hash(&key, strong1, sizeof(strong1) - 1));
 #else
     (void)lo;
     (void)hi;
