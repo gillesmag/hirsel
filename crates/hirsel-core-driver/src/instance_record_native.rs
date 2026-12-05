@@ -52,7 +52,17 @@ fn executable_bytes(product: &CheckProduct, options: &NativeOptions) -> (Vec<u8>
     let entry = DefPath::from_full("app@1/main/main").unwrap();
     let built = product.build(&entry, options).unwrap();
     let status = Command::new(&built.executable).status().unwrap().code();
-    (std::fs::read(&built.executable).unwrap(), status)
+    let bytes = std::fs::read(&built.executable).unwrap();
+    // A slab script (Gavel CS-3) launches its host by the host's path in the
+    // store that built it, so only the host's key and the image are the
+    // program's: two stores' scripts differ in that path by design (CS-1).
+    let Some(start) = hirsel_mod::slab::image_start(&bytes) else {
+        return (bytes, status);
+    };
+    let launcher = std::str::from_utf8(&bytes[..start]).unwrap();
+    let host = launcher.rsplit_once("/slab/").unwrap().1;
+    let host = host.split_once('\'').unwrap().0;
+    ([host.as_bytes(), &bytes[start..]].concat(), status)
 }
 
 /// Law: the entry record is keyed by the entry body's record address, which
