@@ -50,13 +50,21 @@ def start_listening(path, *args, env=None, stderr=subprocess.PIPE):
         raise
 
 
-def stop_process(process):
+def stop_process(process, grace=None):
+    """SIGTERM the child and wait; with `grace`, SIGKILL it if it is still running after
+    `grace` seconds (a wedged server that ignores SIGTERM) and return False."""
     if process.poll() is not None:
-        return
+        return True
     observed = subprocess.run(['ps', '-o', 'comm=', '-p', str(process.pid)], capture_output=True, text=True)
     if process.poll() is not None:
-        return
+        return True
     expected = Path(process.args[0]).name[:15]
     assert observed.returncode == 0 and observed.stdout.strip() == expected, observed.stdout
     process.terminate()
-    process.wait()
+    try:
+        process.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        return False
+    return True

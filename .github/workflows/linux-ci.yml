@@ -331,6 +331,7 @@ jobs:
             echo run=true >> "$GITHUB_OUTPUT"
           fi
       - name: Run the checkbox wire laws and their server mutants
+        id: checkbox-wire-run
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.checkbox-wire.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-checkbox-wire
       - name: Select the deploy/front gate
@@ -416,7 +417,8 @@ jobs:
             "deploy-front": "${{ steps.deploy-front-run.outcome }}", "edge-prep": "${{ steps.edge-prep-run.outcome }}",
             "diagnostic-fixes": "${{ steps.diagnostic-fixes.outcome }}", "fleet-sim": "${{ steps.fleet-sim.outcome }}",
             "crash-sim": "${{ steps.crash-sim.outcome }}", "evaluator-probe": "${{ steps.evaluator-probe.outcome }}",
-            "sdk-ceiling": "${{ steps.sdk-ceiling.outcome }}", "fmt-full-tree": "${{ steps.fmt-full-tree.outcome }}"}
+            "sdk-ceiling": "${{ steps.sdk-ceiling.outcome }}", "fmt-full-tree": "${{ steps.fmt-full-tree.outcome }}",
+            "checkbox-wire": "${{ steps.checkbox-wire-run.outcome }}"}
         run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
 
   deploy-golden-path:

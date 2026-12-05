@@ -31,10 +31,10 @@ WIRE = {
 SERVER_EDITS = {
     "bit_order_msb": ("main", "1u8 << int.narrow(bit & 7u32)", "128u8 >> int.narrow(bit & 7u32)"),
     "unchecked_u32_arg": ("rules", "if i < 1000000 {", "if true {"),
-    "range_in_board": ("main", '    runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)',
-                      "    let mut rows = result.unwrap(store.range(tx, h.chunks, Unbounded, Unbounded))\n"
-                      "    while let Some(_) = result.unwrap(store.next_in(tx, mut rows)) {}\n"
-                      '    runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)'),
+    "range_in_board": ("main", '    Ok(Allow(runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)?))',
+                      "    let mut rows = result.unwrap(store.range(_tx, h.chunks, Unbounded, Unbounded))\n"
+                      "    while let Some(_) = result.unwrap(store.next_in(_tx, mut rows)) {}\n"
+                      '    Ok(Allow(runner.table_answer("chunks", h.chunks, Unbounded, Unbounded)?))'),
     "old_owner_limit": ("main", "max_sessions: runner.WIRE_OWNER_LIMIT,",
                         "max_sessions: 1024u64,"),
 }
@@ -147,8 +147,10 @@ def scratch_libraries(work, case, mutant):
                         {paths[module]: text for module, text in changed.items()})
 
 
-def qualify(compiler, work, case, mutant, flags=(), capture=False):
-    """The wire law's exit status against a fresh server, or (status, output) when `capture`."""
+def qualify(compiler, work, case, mutant, flags=(), capture=False, timeout=None):
+    """The wire law's exit status against a fresh server, or (status, output) when `capture`.
+
+    A law still running after `timeout` seconds is killed and raises subprocess.TimeoutExpired."""
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
@@ -162,10 +164,13 @@ def qualify(compiler, work, case, mutant, flags=(), capture=False):
             wait_for_listener(server, listen)
             ran = subprocess.run(["node", PROGRAM / law[0], *map(str, law[1:])], cwd=ROOT,
                                  stdout=subprocess.PIPE if capture else None,
-                                 stderr=subprocess.STDOUT if capture else None, text=True)
+                                 stderr=subprocess.STDOUT if capture else None, text=True,
+                                 timeout=timeout)
             return (ran.returncode, ran.stdout) if capture else ran.returncode
         finally:
-            stop_process(server)
+            # Its stop grace is 5 s (STOP_GRACE_MS); a server still up after 30 s is wedged.
+            if not stop_process(server, grace=30):
+                print(f"checkbox server ignored SIGTERM for 30 s after {case}; killed", file=sys.stderr, flush=True)
 
 
 def main():

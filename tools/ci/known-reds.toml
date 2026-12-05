@@ -49,6 +49,7 @@
 "//:test-upgrade-" = "Runtime"
 "//:gate-" = "Verification"
 "//:test-" = "Verification"
+"//:core-checkbox-" = "Network"
 "//:hirsel-pkg-" = "Network"
 "//:test-pkg-" = "Network"
 "gate:build" = "Compiler"
@@ -57,6 +58,7 @@
 "gate:autobahn" = "Runtime"
 "gate:deploy-front" = "Runtime"
 "gate:edge-prep" = "Runtime"
+"gate:checkbox-wire" = "Network"
 "gate:diagnostic-fixes" = "Compiler"
 "gate:fleet-sim" = "Runtime"
 "gate:crash-sim" = "S&R"
@@ -129,6 +131,11 @@ first_red = "96bfa904e944"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "8685c9c52d58"
+
+[reds."//:core-checkbox-wire"]
+ticket = "lane 4473"
+owner = "Network"
+first_red = "4b83f1b0"
 
 [reds."//:core-deploy-e2e-golden-path"]
 ticket = "SENTINEL-REDS Runtime owner row"
@@ -544,6 +551,11 @@ first_red = "34214e1cc7c5"
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "c5bf38281e2f"
+
+[reds."gate:checkbox-wire"]
+ticket = "lane 4473"
+owner = "Network"
+first_red = "4b83f1b0"
 
 [reds."gate:diagnostic-fixes"]
 ticket = "linux-ci run 47473359485 (B0)"
