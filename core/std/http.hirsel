@@ -29,7 +29,8 @@ pub opaque type Response: send {
     release: Option[ReleaseGate],
     auth_guard: Option[stream_watch.Guard],
     auth_end: Option[u64],
-    read_permit: Option[ReadPermit]
+    read_permit: Option[ReadPermit],
+    send_credit: Option[SendCredit]
 }
 
 pub type ResponseError: send =
@@ -117,7 +118,8 @@ fn response_with(status: u16, take body: ResponseBody, close: bool) -> Result[Re
         return Error(StatusInvalid)
     }
     Ok(Response(status, fields: list.new(), body: take body, close, invalid: false,
-        committed: false, release: None, auth_guard: None, auth_end: None, read_permit: None))
+        committed: false, release: None, auth_guard: None, auth_end: None, read_permit: None,
+        send_credit: None))
 }
 
 fn response_length(r: Response) -> u64 noalloc {

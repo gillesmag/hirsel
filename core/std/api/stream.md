@@ -44,6 +44,12 @@ with a `send` state that holds capabilities or resources. The normal stream
 credit, byte, step, lease and cancellation rules apply. Use `needs_context`
 to detect offers that require a supervisor factory, including managed streams.
 
+`hold_send_credit(mut spec, take credit)` attaches one `http.SendCredit` to a
+stream specification. The spec carries the credit through preparation and
+promotion; it returns when the last wire owner settles: a finished stream, a
+disconnected peer or a refused promotion. A duplicate attachment refuses and
+keeps both credits with their owners.
+
 `spec_relay(request, status, bounds, take fields, take upstream, idle_ms)`
 relays an upstream response whose head the handler has read with
 [`http_client`](http_client.md): it moves the live `Connection` into the

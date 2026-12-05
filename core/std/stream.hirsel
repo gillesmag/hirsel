@@ -31,6 +31,7 @@ pub opaque type Spec: send {
     source: Source,
     expires_at_ms: Option[u64],
     guard: Option[stream_watch.Guard],
+    send_credit: Option[http.SendCredit],
 }
 
 type Source: send =
@@ -95,7 +96,7 @@ fn encode_spec[P: codec + send](spec_status: u16, room: Bounds, state: P, out_ca
     match take made {
         Ok(Ok(take block)) => Ok(Spec(status: spec_status, length: None, fields: list.new(),
             block: take block, state_at: out_cap, room, source: take source, expires_at_ms: None,
-            guard: None)),
+            guard: None, send_credit: None)),
         Ok(Error(InsufficientSpace(n))) => Error(StateLimit(state_max, n)),
         Ok(Error(Unencodable(_))) => Error(InvalidStream),
         Error(e) => Error(Allocation(e)),
@@ -247,7 +248,7 @@ fn held_spec(req: http.Request, response_status: u16, room: Bounds, take head_fi
     match take made {
         Ok(take block) => Ok(Spec(status: response_status, length: None, fields: take head_fields,
             block: take block, state_at: out_cap, room, source: take source, expires_at_ms: None,
-            guard: None)),
+            guard: None, send_credit: None)),
         Error(e) => Error(Allocation(e)),
     }
 }
@@ -316,6 +317,17 @@ pub type Offer: send {
     pre_head: u64,
     expires_at_ms: Option[u64],
     guard: Option[stream_watch.Guard],
+    send_credit: Option[http.SendCredit],
+}
+
+/// Attaches the credit to a stream specification until its last wire owner
+/// settles. A duplicate attachment refuses and keeps both credits.
+pub fn hold_send_credit(mut s: Spec, take credit: http.SendCredit) -> Result[(), http.SendCredit] {
+    if option.is_some(s.send_credit) {
+        return Error(take credit)
+    }
+    s.send_credit = Some(take credit)
+    Ok(())
 }
 
 /// Frames the HTTP head in the connection buffer before handing it to the stream owner.
@@ -347,7 +359,7 @@ pub fn prepare(mut out: Bytes, take s: Spec, c: Clock, version: u8, suppress: bo
     http_writer.append_date(mut out, host.wall_ms(c), mut cache)?
     http_writer.head_text(mut out, "\r\n")?
     let Spec(status: _, length, fields: _, block: take owned, state_at, room, source: take source,
-        expires_at_ms, guard: take guard) = take s
+        expires_at_ms, guard: take guard, send_credit: take send_credit) = take s
     let mut block = take owned
     for i in 0u64 .. list.len(out) {
         block[i] = out[i]
@@ -355,7 +367,7 @@ pub fn prepare(mut out: Bytes, take s: Spec, c: Clock, version: u8, suppress: bo
     let beat = event_head.event_stream && length == None && !relayed(source)
     Ok(Offer(block: take block, head_len: list.len(out), state_at, room, source: take source,
         chunked, length, heartbeat: beat, suppress, request_complete, at, pre_head, expires_at_ms,
-        guard: take guard))
+        guard: take guard, send_credit: take send_credit))
 }
 
 pub type Delivery: send =
@@ -1023,8 +1035,8 @@ fn managed_connection[E: send](take connection: Transport, take child: Task[()],
         return None
     }
     let Offer(block: take block, head_len, state_at, room: _, source: _, chunked, length,
-        heartbeat: _, suppress, request_complete, at, pre_head, expires_at_ms, guard: take guard) =
-        take offer
+        heartbeat: _, suppress, request_complete, at, pre_head, expires_at_ms, guard: take guard,
+        send_credit: take _settled_credit) = take offer
     let signal = http.stream_signal(control)
     let (units, writes): (Sender[Unit], Receiver[Unit]) = channel.new(1u64)
     let writing = Writer(half: take output, block: take block, size: head_len, state_at,
@@ -1263,7 +1275,7 @@ fn drive_stream[P: send](take job: Transport, take initial: Option[P], run: fn(t
     }
     let Offer(block: take block, head_len, state_at, room, source: take offered_source, chunked,
         length, heartbeat, suppress, request_complete, at, pre_head, expires_at_ms,
-        guard: take guard) = take offer
+        guard: take guard, send_credit: take _settled_credit) = take offer
     // Both relay framings use producer progress and the finite stream lease.
     let relay = relayed(offered_source)
     let fixed = length != None && !relay

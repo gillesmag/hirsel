@@ -250,6 +250,16 @@ occurs before the writer appends any part of that field.
 `empty_reply(status, close)` returns an empty final response wrapped as a handler
 outcome, with the same status validation and connection-close policy.
 
+`send_credit(take sender)` wraps one Front admission credit. The Front owns a
+dedicated bounded return channel and clones only its `Sender` for each grant.
+`hold_send_credit(mut response, take credit)` attaches the credit to an
+ordinary response; a duplicate attachment refuses and hands the credit back, so
+both grants stay owned. The response carries the credit until its last wire
+owner settles: a completed write, a peer disconnect or a refused promotion. The
+finalizer drops it with a non-waiting send into the class channel, whose
+capacity covers every outstanding credit, so it never blocks. Credits are
+separate from `ReadPermit`.
+
 The framing selector adapts Go's `net/http/transfer.go` and
 `internal/chunked.go`. [HTTP-4](../../../docs/spec/http.md) defines Hirsel's
 duplicate refusal and extension grammar.

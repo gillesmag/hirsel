@@ -108,6 +108,36 @@ pub fn read_done(take permit: ReadPermit) waits {
     held.armed = false
 }
 
+/// One application admission credit. The Front owns the dedicated channel and
+/// reserves its capacity for every outstanding credit, so the non-waiting
+/// return in the finalizer cannot overflow or block.
+pub opaque resource type SendCredit: send {
+    returned: Sender[()]
+} drop(credit) noalloc {
+    let _ = channel.try_send(credit.returned, ())
+}
+
+/// Wraps one Front-issued return credit. A refusal hands the sender back, so
+/// the caller still owns the admission it was granted.
+pub fn send_credit(take returned: Sender[()]) -> Result[SendCredit, Sender[()]] {
+    let claim = channel.sender(returned)
+    match SendCredit(returned: take claim) {
+        Ok(take credit) => Ok(take credit),
+        Error(_) => Error(take returned),
+    }
+}
+
+/// Attaches the credit to an ordinary response until its write settles. A
+/// duplicate attachment refuses and keeps both credits with their owners.
+pub fn hold_send_credit(mut reply: Response, take credit: SendCredit) -> Result[(),
+    SendCredit] {
+    if option.is_some(reply.send_credit) {
+        return Error(take credit)
+    }
+    reply.send_credit = Some(take credit)
+    Ok(())
+}
+
 fn body_fault(mut b: WireBody, status: u16) -> BodyError noalloc {
     let error = failure(status)
     b.fault = Some(error)

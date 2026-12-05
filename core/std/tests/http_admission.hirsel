@@ -493,3 +493,305 @@ fn head_policy_refines_fixed_and_chunked_admission(n: Net, c: Clock, tasks: Task
     result.unwrap(task.join(take server))
     true
 }
+
+// G-57 §4: one Front admission credit rides an ordinary response or a stream
+// spec until its last wire owner settles. The Front owns the bounded return
+// channel; its capacity covers every outstanding credit.
+
+type CreditState: send {
+    pool: Sender[()]
+}
+
+fn credit_take(pool: Sender[()], permits: Receiver[()]) -> Option[http.SendCredit] {
+    match channel.try_receive(permits) {
+        Ok(()) => match http.send_credit(channel.sender(pool)) {
+            Ok(take credit) => Some(take credit),
+            Error(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn credit_route(req: http.Request, _scratch: Region, mut _body: http.Responder,
+    state: CreditState) -> Result[http.Outcome, http.HandlerError] {
+    let path = http.path(req)
+    if path == b"/credit-stream" {
+        let mut held = stream.spec_contextual(req, 200,
+            stream.Bounds(event_max: 32, producer_bytes: 4096, producer_steps: 8192))?
+        let first = match http.send_credit(channel.sender(state.pool)) {
+            Ok(take credit) => take credit,
+            Error(_) => return http.empty_reply(503, true),
+        }
+        let Ok(()) = stream.hold_send_credit(mut held, take first) else {
+            return http.empty_reply(503, true)
+        }
+        let second = match http.send_credit(channel.sender(state.pool)) {
+            Ok(take credit) => take credit,
+            Error(_) => return http.empty_reply(503, true),
+        }
+        match stream.hold_send_credit(mut held, take second) {
+            Error(take refused) => drop(take refused),
+            Ok(()) => return http.empty_reply(500, true),
+        }
+        return Ok(Stream(take held))
+    }
+    let mut payload: Bytes = list.with_capacity(64)
+    list.fill(mut payload, 64, b'x')
+    let mut granted = http.response(200, take payload, false)?
+    let credit = match http.send_credit(channel.sender(state.pool)) {
+        Ok(take credit) => take credit,
+        Error(_) => return http.empty_reply(503, true),
+    }
+    let Ok(()) = http.hold_send_credit(mut granted, take credit) else {
+        return http.empty_reply(503, true)
+    }
+    Ok(Reply(take granted))
+}
+
+fn credit_routes() -> router.Router[CreditState] {
+    let mut builder: router.Builder[CreditState] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/credit", router.raw(credit_route)))
+    let mut streaming = router.raw(credit_route)
+    streaming.stream_bytes = Some(131072)
+    result.unwrap(router.add(mut builder, "GET", "/credit-stream", take streaming))
+    result.unwrap(router.build(take builder))
+}
+
+type CreditServer: send {
+    listener: Listener,
+    pool: Sender[()],
+    c: Clock,
+    tasks: Tasks,
+    config: http.Config,
+    routes: router.Router[CreditState],
+    stop: Receiver[u64]
+}
+
+fn run_credit_server(take job: CreditServer) waits {
+    let CreditServer(listener: take listener, pool, c, tasks, config: take config, routes: take
+        routes, stop: take stop) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let make: scoped[view] fn() -> CreditState = fn() -> CreditState {
+        CreditState(pool: channel.sender(pool))
+    }
+    let (err, _) = provide.stderr(bytes 0, None)
+    result.unwrap(http.serve_with_factory(take listeners, c, tasks, err, take config, take routes,
+        bytes[CreditState] + 64, make, Some(take stop)))
+}
+
+fn credit_config() -> http.Config {
+    let mut config = admission_config()
+    config.out_cap = 512
+    config.write_ms = 200
+    config.heartbeat_ms = 1000
+    config
+}
+
+fn credit_server(n: Net, c: Clock, tasks: Tasks, take config: http.Config, take stop: Receiver[
+    u64]) -> (Task[()], Addr, Sender[()], Receiver[()]) waits {
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (pool, returns): (Sender[()], Receiver[()]) = channel.new(4)
+    let server = task.spawn(tasks, bytes 4194304u64, CreditServer(listener: take listener,
+        pool: channel.sender(pool), c, tasks, config: take config, routes: credit_routes(),
+        stop: take stop), run_credit_server)
+    (take server, addr, take pool, take returns)
+}
+
+fn credit_returned(returns: Receiver[()], c: Clock, ms: u64) -> bool waits {
+    let end = clock.deadline_after_ms(host.mono_ns(c), ms)
+    loop {
+        match channel.try_receive(returns) {
+            Ok(()) => return true,
+            Error(Empty) => {},
+            Error(Closed) => return false,
+        }
+        if host.mono_ns(c) >= end {
+            return false
+        }
+        host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 5))
+    }
+}
+
+fn credit_absent(returns: Receiver[()]) -> bool noalloc {
+    match channel.try_receive(returns) {
+        Error(Empty) => true,
+        _ => false,
+    }
+}
+
+// expect: run credit_returns_once_on_response_finish(network) = true
+fn credit_returns_once_on_response_finish(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (take server, addr, pool, returns) = credit_server(n, c, tasks, credit_config(), take stop)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(mut output, b"GET /credit HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    let mut wire: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    while http1.response(wire, mut head) == Partial {
+        let room = 512 - list.len(wire)
+        assert(result.unwrap(host.recv_bounded(mut input, mut wire, room, until)) > 0)
+    }
+    let end = head.end + 64
+    while list.len(wire) < end {
+        let room = end - list.len(wire)
+        assert(result.unwrap(host.recv_bounded(mut input, mut wire, room, until)) > 0)
+    }
+    let mut expected: Bytes = list.with_capacity(64)
+    list.fill(mut expected, 64, b'x')
+    assert(head.status == 200 && list.slice(wire, head.end, end) == expected)
+    let settled = credit_returned(returns, c, 2000)
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 20))
+    let once = credit_absent(returns)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    drop(take pool)
+    settled && once
+}
+
+// expect: run credit_returns_once_on_disconnect(network) = true
+fn credit_returns_once_on_disconnect(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut config = credit_config()
+    config.out_cap = 128
+    let (take server, addr, pool, returns) = credit_server(n, c, tasks, take config, take stop)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(mut output, b"GET /credit HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    assert(status(mut input, until) == 200)
+    drop(take output)
+    drop(take input)
+    let settled = credit_returned(returns, c, 2000)
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 20))
+    let once = credit_absent(returns)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    drop(take pool)
+    settled && once
+}
+
+// expect: run credit_returns_once_when_stream_promotion_is_refused(network) = true
+fn credit_returns_once_when_stream_promotion_is_refused(n: Net, c: Clock, tasks: Tasks) -> bool
+    waits {
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (take server, addr, pool, returns) = credit_server(n, c, tasks, credit_config(), take stop)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    send_request(mut output, b"GET /credit-stream HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    // The slot class is empty, so the promoted head is refused before a stream
+    // owner exists. The refused duplicate and the attached credit each return
+    // exactly once.
+    let refused = status(mut input, until) == 503
+    let first = credit_returned(returns, c, 2000)
+    let second = credit_returned(returns, c, 2000)
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 20))
+    let once = credit_absent(returns)
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 5))
+    drop(take output)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    drop(take pool)
+    refused && first && second && once
+}
+
+// expect: run duplicate_credit_attachment_refuses_and_keeps_both(network) = true
+fn duplicate_credit_attachment_refuses_and_keeps_both(_n: Net, _c: Clock, _tasks: Tasks) -> bool {
+    let (pool, returns): (Sender[()], Receiver[()]) = channel.new(2)
+    let mut held = result.unwrap(http.response(204, list.new(), false))
+    let first = match http.send_credit(channel.sender(pool)) {
+        Ok(take credit) => take credit,
+        Error(_) => return false,
+    }
+    let Ok(()) = http.hold_send_credit(mut held, take first) else {
+        return false
+    }
+    let second = match http.send_credit(channel.sender(pool)) {
+        Ok(take credit) => take credit,
+        Error(_) => return false,
+    }
+    let refused = match http.hold_send_credit(mut held, take second) {
+        Error(take credit) => take credit,
+        Ok(()) => return false,
+    }
+    drop(take refused)
+    drop(take held)
+    match channel.try_receive(returns) {
+        Ok(()) => {},
+        _ => return false,
+    }
+    match channel.try_receive(returns) {
+        Ok(()) => {},
+        _ => return false,
+    }
+    credit_absent(returns)
+}
+
+// expect: run credit_pool_never_exceeds_class_bound(network) = true
+fn credit_pool_never_exceeds_class_bound(_n: Net, _c: Clock, _tasks: Tasks) -> bool {
+    let (pool, permits): (Sender[()], Receiver[()]) = channel.new(2)
+    result.unwrap(channel.try_send(pool, ()))
+    result.unwrap(channel.try_send(pool, ()))
+    let first = match credit_take(pool, permits) {
+        Some(take credit) => take credit,
+        None => return false,
+    }
+    let second = match credit_take(pool, permits) {
+        Some(take credit) => take credit,
+        None => return false,
+    }
+    let bounded = match channel.try_receive(permits) {
+        Error(Empty) => true,
+        _ => false,
+    }
+    let mut one = result.unwrap(http.response(204, list.new(), false))
+    let mut two = result.unwrap(http.response(204, list.new(), false))
+    let Ok(()) = http.hold_send_credit(mut one, take first) else {
+        return false
+    }
+    let Ok(()) = http.hold_send_credit(mut two, take second) else {
+        return false
+    }
+    drop(take one)
+    let reacquired = match credit_take(pool, permits) {
+        Some(take credit) => {
+            drop(take credit);
+            true
+        },
+        None => false,
+    }
+    drop(take two)
+    let one_back = match channel.try_receive(permits) {
+        Ok(()) => true,
+        _ => false,
+    }
+    let two_back = match channel.try_receive(permits) {
+        Ok(()) => true,
+        _ => false,
+    }
+    bounded && reacquired && one_back && two_back && credit_absent(permits)
+}
+
+// expect: run credit_drop_never_blocks_and_refuses_overflow(network) = true
+fn credit_drop_never_blocks_and_refuses_overflow(_n: Net, _c: Clock, _tasks: Tasks) -> bool {
+    let (pool, permits): (Sender[()], Receiver[()]) = channel.new(1)
+    result.unwrap(channel.try_send(pool, ()))
+    let credit = match http.send_credit(channel.sender(pool)) {
+        Ok(take credit) => take credit,
+        Error(_) => return false,
+    }
+    // A full class channel must not park the wire finalizer; it keeps the queued
+    // credit and drops the overflowing return without waiting.
+    drop(take credit)
+    let kept = match channel.try_receive(permits) {
+        Ok(()) => true,
+        _ => false,
+    }
+    kept && credit_absent(permits)
+}
