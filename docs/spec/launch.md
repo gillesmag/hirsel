@@ -3992,14 +3992,15 @@ guest status 103, and prints one line per parameter that needs the service, in
 parameter order and among the other missing grants:
 
 ```text
-not started: grant `NAME` needs the launcher's SERVICE; start it with `hirsel run` or `hirsel launcher run`
+not started: grant `NAME` needs the launcher's SERVICE; start it with `hirsel launcher run IMAGE`
 ```
 
-`NAME` is the parameter's name and `SERVICE` is `resolver`, `compiler worker` or `places service`. A
+`NAME` is the parameter's name and `SERVICE` is `resolver`, `compiler worker` or `places service`. `IMAGE` stands
+for this built executable: `hirsel run` takes a package directory, not an image. A
 service that is present but malformed also refuses startup with status 103, with one line:
 
 ```text
-not started: the launcher's SERVICE is malformed: DETAIL; start it with `hirsel run` or `hirsel launcher run`
+not started: the launcher's SERVICE is malformed: DETAIL; start it with `hirsel launcher run IMAGE`
 ```
 
 `DETAIL` is one of: `HIRSEL_RESOLVER_INSTANCE is not 32 hexadecimal digits`, `descriptor 4

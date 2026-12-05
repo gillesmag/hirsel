@@ -103,7 +103,7 @@ fn startup_refusals(backend: Backend) {
     options.output = dir.path().join("no-compiler-worker");
     let built = compiler.build(&entry, &options).unwrap();
     let worker = hirsel_core_ids::launch::COMPILER_WORKER_ENV;
-    let start = "; start it with `hirsel run` or `hirsel launcher run`\n";
+    let start = "; start it with `hirsel launcher run IMAGE`\n";
     assert_not_started(
         &Command::new(&built.executable)
             .env_remove(worker)

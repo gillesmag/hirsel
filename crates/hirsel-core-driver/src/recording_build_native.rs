@@ -1739,7 +1739,7 @@ pub fn main(c: Cred, out: Stdout, n: Net) -> Result[(), Exit] waits {
     let build = product.build(&entry, &options).unwrap();
     crate::test_fixtures::assert_no_place_resolver(&build.executable);
     // Bug: run directly, it started, then failed each lookup and STS fetch (LAUNCH).
-    let start = "; start it with `hirsel run` or `hirsel launcher run`\n";
+    let start = "; start it with `hirsel launcher run IMAGE`\n";
     let env = hirsel_core_net::resolver::INSTANCE_ENV;
     let needs = format!("needs the launcher's resolver{start}");
     let both = format!("not started: grant `c` {needs}not started: grant `n` {needs}");

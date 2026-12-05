@@ -112,7 +112,7 @@ impl LauncherService {
     }
 }
 
-const START_UNDER_LAUNCHER: &str = "; start it with `hirsel run` or `hirsel launcher run`\n";
+const START_UNDER_LAUNCHER: &str = "; start it with `hirsel launcher run IMAGE`\n";
 
 /// One parameter of main that the run cannot grant, by its index.
 pub(crate) enum Missing {
