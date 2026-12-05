@@ -103,7 +103,12 @@ def run_test_report(command, env, output, errors):
         start_ns = time.monotonic_ns()
         status = subprocess.run(command, cwd=ROOT, env=env, stdout=stderr, stderr=stderr).returncode
         wall_ns = time.monotonic_ns() - start_ns
-    report, phases = read_test_report(output)
+    try:
+        report, phases = read_test_report(output)
+    except ValueError as error:
+        # One member's unreadable report fails that member, not the members after it.
+        print(f"  {error}", flush=True)
+        return status or 1, {}
     render_timing(report, phases, wall_ns)
     if not report:
         print("  test report incomplete", flush=True)
@@ -390,8 +395,12 @@ def main():
             with package_environment(member, compiler_scratch) as env:
                 status |= int(run_package(args, member, env, compiler_scratch) != 0)
         if args.mode == "workspace":
-            reports = (read_test_report(args.logs / member / "tests.jsonl")[0] for member in selected)
-            if not any(report.get("tests") for report in reports):
+            def tests(member):
+                try:
+                    return read_test_report(args.logs / member / "tests.jsonl")[0].get("tests")
+                except ValueError:
+                    return None
+            if not any(tests(member) for member in selected):
                 print("workspace: no completed test bodies", file=sys.stderr)
                 return 1
         elif args.packages is None:

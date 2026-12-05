@@ -21,7 +21,7 @@ def read_test_report(path):
     report = {}
     phases = []
     with path.open("rb") as stream:
-        for line in stream:
+        for number, line in enumerate(stream, 1):
             if not line.endswith(b"\n"):
                 break
             row = json.loads(line)
@@ -30,7 +30,7 @@ def read_test_report(path):
             elif "tests" in row:
                 report = row
             else:
-                raise ValueError(f"unknown test report record in {path}")
+                raise ValueError(f"unknown test report record at {path}:{number}: {line[:500]!r}")
     return report, phases
 
 

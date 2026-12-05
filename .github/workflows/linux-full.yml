@@ -130,6 +130,14 @@ jobs:
           mkdir -p "$work"
           HIRSEL_JOBS=4 HIRSEL_LAWS_SCRATCH_DIR="$RUNNER_TEMP" python3 core/tools/law_board.py workspace \
             --compiler "$compiler" --logs "$work/logs" --compiler-scratch "$work" --test-cache "$work/cache"
+      - name: Keep the law board's reports
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: law-board-logs
+          path: ${{ runner.temp }}/law-board/logs
+          if-no-files-found: ignore
+          retention-days: 14
 
   differential-campaign:
     # The native differential on a fresh seed window each night: SEEDS seeds from
