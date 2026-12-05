@@ -179,7 +179,10 @@ pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
             serde_json::to_string(&product.machine_diagnostics().unwrap()).unwrap()
         );
         let entry = DefPath::from_full("app@1/main/main").unwrap();
+        // `hirsel prof` builds the executable it samples standalone: a
+        // development build is a slab script (Gavel CS-3), not an ELF image.
         let mut options = native_options(backend, dir.path());
+        options.standalone = true;
         options.instance_limit = 512;
         options.grant_mask = 1 << grant_kind("Tasks").unwrap();
         options.runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_ARCHIVE").unwrap());
@@ -313,7 +316,9 @@ pub fn main() -> Result[(), Exit] {
             .check(request, &mut Meter::new(false))
             .unwrap();
         assert!(product.accepted(), "{backend:?}");
+        // As `hirsel prof` builds it: standalone, so an ELF image, not a slab script.
         let mut options = native_options(backend, dir.path());
+        options.standalone = true;
         options.runtime = root.join(std::env::var_os("HIRSEL_CORE_RT_PROF_ARCHIVE").unwrap());
         let entry = DefPath::from_full("app@1/main/main").unwrap();
         let built = product.build(&entry, &options).unwrap();

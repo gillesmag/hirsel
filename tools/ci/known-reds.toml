@@ -157,16 +157,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "225e14729784"
 
-[reds."//:core-driver-native-openat2-20"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "a1f2fcaf8daf"
-
-[reds."//:core-driver-native-openat2-26"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "96bfa904e944"
-
 [reds."//:core-driver-native-openat2-27"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
@@ -481,11 +471,6 @@ first_red = "8685c9c52d58"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
-
-[reds."//:hirsel-core-driver-unittest-perf-19"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "b5ea3bf85da5"
 
 [reds."//:hirsel-core-driver-unittest-shard-1"]
 ticket = "linux-ci run 47473359485 (B0)"

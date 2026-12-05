@@ -2,7 +2,10 @@
 mod record_only;
 #[path = "recording_build_native/network_settings.rs"]
 mod replay_network_settings;
-use record_only::{assert_record_archive_defines_record_only_symbols, record_only_symbol};
+use record_only::{
+    assert_record_archive_defines_record_only_symbols, delivered_record_only_symbols,
+    record_only_symbol,
+};
 
 fn env_observe_runtime() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -328,12 +331,15 @@ pub fn main(a: Args, out: Stdout) -> Result[(), Exit] waits {
 }
 
 /// The oracle is the revision the build reports (revision.rs, from the checked
-/// IR, not from the link), which a Run header must also agree with. Wrong
-/// implementations caught: a symbol that is the executable's key, the sources
-/// digest (a comment edit would refuse) or any other hash than the revision.
+/// IR, not from the link), which the program's Run header holds: a Cranelift
+/// development build is a slab script (Gavel CS-3) and names no symbols.
+/// Wrong implementations caught: a symbol that is the executable's key, the
+/// sources digest (a comment edit would refuse) or any other hash than the
+/// revision.
 #[test]
 #[ignore = "explicit native integration target"]
 fn tape_code_revision_is_the_entry_revision() {
+    use std::os::unix::fs::FileExt;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
     let entry = DefPath::from_full("app@1/main/main").unwrap();
@@ -352,11 +358,13 @@ fn tape_code_revision_is_the_entry_revision() {
         options.runtime = env_record_runtime();
         options.recording = true;
         let built = product.build(&entry, &options).unwrap();
-        assert_eq!(
-            code_revision_of(&built.executable),
-            built.revision.0,
-            "{backend:?}"
-        );
+        let tape = dir.path().join(format!("{backend:?}.tape"));
+        let (code, out, err) = tape_run(&built.executable, &[], Some(&tape));
+        assert_eq!((code, &*out), (Some(0), "entered"), "{backend:?}: {err}");
+        let file = std::fs::File::open(&tape).unwrap();
+        let (_, header) =
+            hirsel_tape_format::Index::open(|at: u64, b: &mut [u8]| file.read_at(b, at)).unwrap();
+        assert_eq!(header.revision, built.revision.0, "{backend:?}");
     }
 }
 
@@ -650,8 +658,6 @@ include!("recording_build_native/resolver_laws.rs");
 #[test]
 #[ignore = "explicit native integration target"]
 fn rl1_recording_changes_nothing() {
-    use object::{Object, ObjectSymbol};
-
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -746,13 +752,7 @@ pub fn main(out: Stdout) -> Result[(), Exit] {
             let rel = product.build(&entry, &rel_opts).unwrap();
 
             // Release executable must contain zero record-only runtime symbols.
-            let rel_bytes = std::fs::read(&rel.executable).unwrap();
-            let obj = object::File::parse(&*rel_bytes).unwrap();
-            let record_syms: Vec<_> = obj
-                .symbols()
-                .filter_map(|s| s.name().ok().map(str::to_owned))
-                .filter(|n| record_only_symbol(n))
-                .collect();
+            let record_syms = delivered_record_only_symbols(&rel.executable);
             assert!(
                 record_syms.is_empty(),
                 "release binary has record-only symbols: {record_syms:?}"
