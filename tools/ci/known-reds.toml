@@ -560,21 +560,6 @@ ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:hirsel-core-rt-unittest-openat2-17"]
-ticket = "SENTINEL-REDS Runtime owner row"
-owner = "Runtime"
-first_red = "f177cd1f6de0"
-
-[reds."//:hirsel-core-rt-unittest-openat2-36"]
-ticket = "SENTINEL-REDS Runtime owner row"
-owner = "Runtime"
-first_red = "34214e1cc7c5"
-
-[reds."//:hirsel-core-rt-unittest-shard-1"]
-ticket = "SENTINEL-REDS Runtime owner row"
-owner = "Runtime"
-first_red = "33208506cd43"
-
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
@@ -589,11 +574,6 @@ first_red = "bdacbc48d97e"
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "b5ea3bf85da5"
-
-[reds."//:operator-ingress"]
-ticket = "SENTINEL-REDS Runtime owner row"
-owner = "Runtime"
-first_red = "6170b21788f3"
 
 [reds."//:operator-remote"]
 ticket = "SENTINEL-REDS Runtime owner row"
@@ -614,11 +594,6 @@ first_red = "34214e1cc7c5"
 ticket = "SENTINEL-REDS S&R owner row"
 owner = "S&R"
 first_red = "c5bf38281e2f"
-
-[reds."//:test-upgrade-apply"]
-ticket = "SENTINEL-REDS Runtime owner row"
-owner = "Runtime"
-first_red = "6170b21788f3"
 
 [reds."gate:diagnostic-fixes"]
 ticket = "linux-ci run 47473359485 (B0)"
