@@ -715,6 +715,8 @@ fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[()
         tasks,
         until,
     )?
+    // Read now so the Front can end the socket; judged after the client's count.
+    let reaction = row_law_receive_until(mut law, until)
     // Later units and a late Live answer must not reopen the session.
     framed_law_send(
         mut law,
@@ -764,16 +766,16 @@ fn row_law_watch_case(watchdog: Clock, tasks: Tasks, end: WatchEnd) -> Result[()
         }
     }
     // The Place is told the session ended, with the verdict's cause.
-    let told_revoked = loop {
-        match row_law_receive_until(mut law, until) {
-            Some(Closed(id, cause)) if id == session => match cause {
-                BindingRevoked => break true,
-                BindingExpired => break false,
-                _ => return Error("the Front ended the session with an unrelated cause"),
-            },
-            Some(_) => (),
-            None => return Error("the Front did not report the session's end"),
-        }
+    let Some(Closed(id, cause)) = reaction else {
+        return Error("the Front did not report the session's end")
+    }
+    let told_revoked = match cause {
+        BindingRevoked => true,
+        BindingExpired => false,
+        _ => return Error("the Front ended the session with an unrelated cause"),
+    }
+    if id != session {
+        return Error("the Front ended the wrong session")
     }
     if told_revoked != revoked {
         return Error("the Front reported the wrong binding cause")
