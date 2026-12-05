@@ -63,18 +63,21 @@ fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
         for product in [warm, disk, cold] {
             let rows = product.machine_diagnostics().unwrap();
             assert_eq!(rows.len(), 3, "edit {step}");
-            for (rule, expected, signatures) in [
-                ("LANG-7", expected, Vec::new()),
-                ("LANG-9", &["grain"][..], vec!["grain: u64"]),
-                ("LANG-11", &["Ready"][..], vec!["Ready"]),
+            // LANG-7 names a missing variant of the expected type (33208506).
+            for (rule, written, expected, signatures) in [
+                ("LANG-7", "carth", expected, Vec::new()),
+                ("LANG-9", "grein", &["grain"][..], vec!["grain: u64"]),
+                ("LANG-7", "Reedy", &["Ready"][..], vec!["Ready"]),
             ] {
-                let row = rows.iter().find(|row| row.rule == rule).unwrap();
-                let written = match rule {
-                    "LANG-7" => "carth",
-                    "LANG-9" => "grein",
-                    _ => "Reedy",
-                };
                 let start = main.rfind(written).unwrap() as u32;
+                let row = rows
+                    .iter()
+                    .find(|row| {
+                        row.rule == rule
+                            && row.primary.span.start <= start
+                            && start < row.primary.span.end
+                    })
+                    .unwrap_or_else(|| panic!("edit {step}: no {rule} row for {written}"));
                 assert_eq!(row.fixes.len(), expected.len(), "edit {step}, {rule}");
                 for (i, (fix, name)) in row.fixes.iter().zip(expected).enumerate() {
                     assert_eq!(fix.applicability, Applicability::Maybe);
@@ -100,7 +103,7 @@ fn rendered_edits_follow_the_current_index_on_warm_and_cold_checks() {
                     .collect();
                 assert_eq!(
                     available,
-                    if rule == "LANG-7" && step == 2 {
+                    if written == "carth" && step == 2 {
                         &["wagon"][..]
                     } else {
                         &[]

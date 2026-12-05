@@ -462,11 +462,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
-[reds."//:hirsel-core-driver-unittest-shard-1"]
-ticket = "linux-ci run 47473359485 (B0)"
-owner = "Compiler"
-first_red = "41e2cba6"
-
 [reds."//:hirsel-core-net-unittest-shard-1"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
@@ -516,11 +511,6 @@ first_red = "c5bf38281e2f"
 ticket = "lane 4473"
 owner = "Network"
 first_red = "4b83f1b0"
-
-[reds."gate:diagnostic-fixes"]
-ticket = "linux-ci run 47473359485 (B0)"
-owner = "Compiler"
-first_red = "41e2cba6"
 
 [reds."gate:edge-prep"]
 ticket = "SENTINEL-REDS Runtime owner row"
