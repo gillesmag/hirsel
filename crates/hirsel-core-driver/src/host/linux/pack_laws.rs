@@ -21,7 +21,7 @@ fn scanning_an_unlinked_pack_releases_pages_and_keeps_borrowed_entries() {
         })
         .collect();
     hpack::write(&mut file, &key, entries).unwrap();
-    let pack = Pack::open(&File::open(&path).unwrap(), &key)
+    let pack = Pack::open(&File::open(&path).unwrap(), &path, &key)
         .unwrap()
         .unwrap();
     fs::remove_file(&path).unwrap();

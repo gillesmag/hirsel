@@ -7,12 +7,13 @@ impl Packs {
     pub(crate) fn usage(&self, generation: u64) -> io::Result<crate::store::collect::Generation> {
         let mut usage = crate::store::collect::Generation::default();
         for stamp in self.stamps(generation)? {
-            let Some(file) = present(hpack::open(&self.path(generation, &stamp)))? else {
+            let path = self.path(generation, &stamp);
+            let Some(file) = present(hpack::open(&path))? else {
                 continue;
             };
             usage.packs += 1;
             usage.allocated_bytes += file.metadata()?.blocks() * 512;
-            let Some(pack) = Pack::open(&file, &self.key)? else {
+            let Some(pack) = Pack::open(&file, &path, &self.key)? else {
                 continue;
             };
             for at in 0..pack.rows() {

@@ -74,7 +74,7 @@ fn snapshot(root: &Path, key: Option<&Key>) -> io::Result<BTreeMap<Keyed, hpack:
         paths.sort_unstable();
         for path in paths.into_iter().rev() {
             let file = hpack::open(&path)?;
-            let pack = Pack::open(&file, key)?
+            let pack = Pack::open(&file, &path, key)?
                 .filter(Pack::well_formed)
                 .ok_or_else(|| invalid(&path, "invalid pack index or authenticator"))?;
             for at in 0..pack.rows() {

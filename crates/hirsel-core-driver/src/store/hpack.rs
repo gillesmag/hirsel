@@ -59,6 +59,8 @@ use twox_hash::XxHash3_64;
 #[path = "hpack_key.rs"]
 mod key;
 pub(crate) use key::Key;
+#[path = "hpack_verified.rs"]
+pub(crate) mod verified;
 
 const MAGIC: &[u8; 8] = b"HIRSELPK";
 const FORMAT: u32 = 1;
@@ -366,8 +368,9 @@ pub(crate) struct Pack {
     hashes_at: Option<usize>,
     /// Whether this local pack contains any revised mutable entries.
     has_revised: bool,
-    /// Rows whose payload check passed in this process.
-    checked: Box<[AtomicBool]>,
+    /// Rows whose payload check passed in this process, shared by every
+    /// open of the same verified file.
+    checked: Arc<[AtomicBool]>,
 }
 
 /// The listed index must leave room for both the header and the trailing seal.
@@ -379,18 +382,54 @@ pub(crate) fn valid_index_range(start: u64, len: u64) -> bool {
 }
 
 impl Pack {
-    /// The pack in `file`, or `None` when it is not a whole pack this
-    /// store's `key` vouches for.
-    pub(crate) fn open(file: &File, key: &Key) -> io::Result<Option<Self>> {
-        let len = file.metadata()?.len();
-        let Ok(len) = usize::try_from(len) else {
+    /// The pack in `file`, opened from `path`, or `None` when it is not a
+    /// whole pack this store's `key` vouches for. Its index is checked whole
+    /// once per process for each version of the file (`verified`).
+    pub(crate) fn open(file: &File, path: &Path, key: &Key) -> io::Result<Option<Self>> {
+        let metadata = file.metadata()?;
+        let id = verified::FileId::of(&metadata);
+        let index = match verified::reuse(path, id, key) {
+            Some(None) => return Ok(None),
+            Some(Some(index)) => Some(index),
+            None => None,
+        };
+        let Ok(len) = usize::try_from(metadata.len()) else {
             return Ok(None);
         };
         if len < HEAD + TAIL {
             return Ok(None);
         }
         let map = Arc::new(Held::Mapped(Map::of(file, len)?));
-        Ok(Self::check(map, 0, Vouch::Mac(key)))
+        if let Some(index) = index {
+            return Ok(Some(Self::verified(map, index)));
+        }
+        #[cfg(test)]
+        verified::tests::count_check(id);
+        let pack = Self::check(map, 0, Vouch::Mac(key));
+        let index = pack.as_ref().map(|pack| verified::Index {
+            rows_at: pack.rows_at,
+            rows: pack.rows,
+            bits: pack.bits,
+            origins: pack.origins.clone(),
+            has_revised: pack.has_revised,
+            checked: pack.checked.clone(),
+        });
+        verified::remember(path, id, key, index);
+        Ok(pack)
+    }
+
+    fn verified(map: Arc<Held>, index: verified::Index) -> Self {
+        Self {
+            map,
+            base: 0,
+            rows_at: index.rows_at,
+            rows: index.rows,
+            bits: index.bits,
+            origins: index.origins,
+            hashes_at: None,
+            has_revised: index.has_revised,
+            checked: index.checked,
+        }
     }
 
     /// The signed pack `bytes`, held whole, when `public` signed it.

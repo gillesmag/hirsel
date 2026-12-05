@@ -65,6 +65,12 @@ impl Key {
         hmac::sign(&self.0, root).as_ref().try_into().unwrap()
     }
 
+    /// The address that names this very key (keys are interned per path);
+    /// no other key has it while this one lives.
+    pub(super) fn address(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
     pub(super) fn verifies(&self, root: &[u8; 32], tag: &[u8]) -> bool {
         hmac::verify(&self.0, root, tag).is_ok()
     }

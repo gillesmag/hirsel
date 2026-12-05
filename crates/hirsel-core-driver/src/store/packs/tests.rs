@@ -589,3 +589,52 @@ fn concurrent_shared_cache_writes_never_corrupt_body_pairs() {
         }
     }
 }
+
+/// Bug law: every fresh `Packs` and every lookup miss hashed the whole index
+/// of each pack in the cache again, and a pack another key wrote was opened
+/// and refused on every listing, so a launcher's genesis admission grew with
+/// the shared cache, not with what it read. A pack is checked whole once per
+/// process for each version of its file under each key, passed or refused;
+/// a write in place is checked again.
+#[test]
+fn a_pack_index_is_checked_once_per_version_of_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = Key::of(&[6; 32]);
+    let process = |key: &Key| Packs::new(dir.path().into(), key.clone(), CAPACITY);
+    let entry = sample(0, 1, 300);
+    let mut writer = process(&key);
+    put(&mut writer, &entry);
+    writer.commit().unwrap();
+    let pack = fs::read_dir(dir.path().join("g0"))
+        .unwrap()
+        .map(|row| row.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "hpack"))
+        .unwrap();
+    let checks = || hpack::verified::tests::index_checks(&pack);
+    for _ in 0..3 {
+        assert_eq!(read(&mut process(&key), entry.0), Some(entry.1.clone()));
+    }
+    assert_eq!(checks(), 1, "an unchanged pack was checked again");
+    // The other key refuses the pack once; its next read, the second
+    // listing a miss makes included, reuses the refusal.
+    let other = Key::of(&[7; 32]);
+    assert_eq!(read(&mut process(&other), entry.0), None);
+    assert_eq!(checks(), 2, "the other key did not check the pack once");
+    assert_eq!(read(&mut process(&other), entry.0), None);
+    assert_eq!(read(&mut process(&key), entry.0), Some(entry.1.clone()));
+    assert_eq!(checks(), 2, "a verdict on an unchanged pack was not reused");
+    // Flip a byte of the first row's name in place. A later write moves the
+    // file's times; set one explicitly so the law does not hang on the
+    // filesystem's timestamp granularity.
+    let mut bytes = fs::read(&pack).unwrap();
+    let row = hpack::index_start(&bytes).unwrap() as usize;
+    bytes[row + 8] ^= 1;
+    let file = fs::OpenOptions::new().write(true).open(&pack).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &bytes[row + 8..row + 9], row as u64 + 8)
+        .unwrap();
+    let modified = file.metadata().unwrap().modified().unwrap();
+    file.set_modified(modified + std::time::Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(read(&mut process(&key), entry.0), None);
+    assert_eq!(checks(), 3, "the rewritten pack was not checked once again");
+}

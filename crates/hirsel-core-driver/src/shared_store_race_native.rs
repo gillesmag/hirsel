@@ -233,7 +233,7 @@ fn checks_value(out: Stdout) -> Result[(), ()] waits {{
                 let path = pack_entry.unwrap().path();
                 if path.extension().is_some_and(|ext| ext == "hpack") {
                     let file = hpack::open(&path).unwrap();
-                    let pack = hpack::Pack::open(&file, &key)
+                    let pack = hpack::Pack::open(&file, &path, &key)
                         .unwrap()
                         .expect("published pack must authenticate cleanly");
                     assert!(

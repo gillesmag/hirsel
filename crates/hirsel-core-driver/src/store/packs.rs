@@ -49,7 +49,7 @@
 //! loss fails its checks and is not read; a missing pack is a miss. Either
 //! way the next build writes the entry again.
 use super::hpack::{self, Key, Pack, Put};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -134,6 +134,8 @@ pub(crate) struct Packs {
     active: Option<u64>,
     /// Packs of the active and the previous generation, newest first.
     packs: Vec<Listed>,
+    /// Names this key refused. A stamp names one file: none is opened twice.
+    refused: FxHashSet<(u64, String)>,
     pending: FxHashMap<Keyed, Pending>,
     /// Entries too large for a pack, available to live readers of this store.
     uncached: FxHashMap<Keyed, Arc<[u8]>>,
@@ -165,6 +167,7 @@ impl Packs {
             listed: false,
             active: None,
             packs: Vec::new(),
+            refused: FxHashSet::default(),
             pending: FxHashMap::default(),
             uncached: FxHashMap::default(),
             held: hpack::Size::default(),
@@ -244,6 +247,7 @@ impl Packs {
             .drain(..)
             .map(|listed| ((listed.generation, listed.stamp), listed.pack))
             .collect();
+        let refused = std::mem::take(&mut self.refused);
         let generations = self.generations()?;
         self.active = generations.last().copied();
         let visible = if self.capacity.is_some() {
@@ -265,20 +269,19 @@ impl Packs {
                 None
             };
             for stamp in self.stamps(generation)?.into_iter().rev() {
-                let pack = match previous.remove(&(generation, stamp.clone())) {
+                let name = (generation, stamp);
+                let pack = match previous.remove(&name) {
                     Some(pack) => Some(pack),
-                    None => match hpack::open(&self.path(generation, &stamp)) {
-                        Ok(file) => Pack::open(&file, &self.key)?,
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                        Err(error) => return Err(error),
-                    },
+                    None if refused.contains(&name) => None,
+                    None => self.open(generation, &name.1)?,
                 };
-                if let Some(pack) = pack {
-                    self.packs.push(Listed {
+                match pack {
+                    Some(pack) => self.packs.push(Listed {
                         generation,
-                        stamp,
+                        stamp: name.1,
                         pack,
-                    });
+                    }),
+                    None => _ = self.refused.insert(name),
                 }
             }
         }
@@ -304,6 +307,16 @@ impl Packs {
 
     fn path(&self, generation: u64, stamp: &str) -> PathBuf {
         self.generation(generation).join(format!("{stamp}{SUFFIX}"))
+    }
+
+    /// The pack `stamp` of `generation`, if it is there and this key's.
+    fn open(&self, generation: u64, stamp: &str) -> io::Result<Option<Pack>> {
+        let path = self.path(generation, stamp);
+        match hpack::open(&path) {
+            Ok(file) => Pack::open(&file, &path, &self.key),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// The entry `name` of `origin`, newest first (or highest local logical

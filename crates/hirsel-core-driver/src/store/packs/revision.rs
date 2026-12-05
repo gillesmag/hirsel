@@ -182,11 +182,7 @@ impl Packs {
             };
             directory.lock_shared()?;
             for stamp in self.stamps(generation)? {
-                let pack = match hpack::open(&self.path(generation, &stamp)) {
-                    Ok(file) => Pack::open(&file, &self.key)?,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                    Err(error) => return Err(error),
-                };
+                let pack = self.open(generation, &stamp)?;
                 if let Some(pack) = pack
                     && pack.has_revised()
                 {
@@ -232,11 +228,7 @@ impl Packs {
                     }
                     continue;
                 }
-                let pack = match hpack::open(&self.path(generation, &stamp)) {
-                    Ok(file) => Pack::open(&file, &self.key)?,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                    Err(error) => return Err(error),
-                };
+                let pack = self.open(generation, &stamp)?;
                 if let Some(pack) = pack
                     && pack.has_revised()
                 {
@@ -316,8 +308,9 @@ impl Packs {
             let inputs = &sized[end - MERGE..end];
             let mut packs = Vec::with_capacity(MERGE);
             for (stamp, _) in inputs {
-                let pack = match hpack::open(&self.path(generation, stamp)) {
-                    Ok(file) => Pack::open(&file, &self.key)?,
+                let path = self.path(generation, stamp);
+                let pack = match hpack::open(&path) {
+                    Ok(file) => Pack::open(&file, &path, &self.key)?,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
                     Err(error) => return Err(error),
                 };
@@ -434,6 +427,7 @@ impl Packs {
         }
         fs::rename(&staged, path)?;
         self.packs.clear();
+        self.refused.clear();
         self.listed = false;
         Ok(true)
     }
