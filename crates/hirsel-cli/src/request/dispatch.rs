@@ -475,7 +475,7 @@ pub(super) fn run(
             hirsel_config_schema::export(
                 Path::new(&path),
                 &hirsel_config_schema::catalog(),
-                std::io::stdout().lock(),
+                hirsel_guard::output::stdout().lock(),
             )?;
             conclude(Outcome::Exit(0))
         }
@@ -517,7 +517,10 @@ pub(super) fn run(
                 Path::new(vector),
                 Path::new(directory),
             )?;
-            std::io::Write::write_all(&mut std::io::stdout().lock(), composed.as_bytes())?;
+            std::io::Write::write_all(
+                &mut hirsel_guard::output::stdout().lock(),
+                composed.as_bytes(),
+            )?;
             conclude(Outcome::Exit(0))
         }
         Invocation::Lsp(_) => conclude(Outcome::Exit(crate::lsp::run(compiler)?)),

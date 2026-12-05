@@ -155,7 +155,7 @@ pub fn run_publication_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i3
             }
             Err(error) => return Err(error.into()),
         };
-        io::stdout().lock().write_all(&image)?;
+        hirsel_guard::output::stdout().lock().write_all(&image)?;
         Ok(0)
     };
     match run() {

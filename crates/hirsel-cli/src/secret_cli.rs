@@ -301,7 +301,7 @@ pub(crate) fn run(request: Request<Opt>) -> Result<i32, Error> {
             &recipient()?,
             &input(sealed_store::MAX_VALUE, true)?,
         )?;
-        io::stdout().lock().write_all(&blob)?;
+        hirsel_guard::output::stdout().lock().write_all(&blob)?;
         return Ok(0);
     }
     let state = match (state, context) {
@@ -356,7 +356,7 @@ pub(crate) fn run(request: Request<Opt>) -> Result<i32, Error> {
             vault.recover(&input(32, false)?)?;
             println!("{}", vault.status()?);
         }
-        "secret edge-key" => io::stdout()
+        "secret edge-key" => hirsel_guard::output::stdout()
             .lock()
             .write_all(&vault.edge_export(name()?.parse()?, &recipient()?)?)?,
         "secret set" | "secret rotate" => {

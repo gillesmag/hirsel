@@ -113,8 +113,8 @@ pub(super) fn serve(session: hirsel_test_runner::test_run::TestSession) -> bool 
     };
     let writer = Mutex::new(stream);
     let send = |answer: &Answer| {
-        let _ = io::stdout().flush();
-        let _ = io::stderr().flush();
+        let _ = hirsel_guard::output::stdout().flush();
+        let _ = hirsel_guard::output::stderr().flush();
         let bytes = serde_json::to_vec(answer).expect("an answer encodes");
         let mut stream = writer.lock().unwrap_or_else(PoisonError::into_inner);
         budget::send(&mut stream, &bytes, matches!(answer, Answer::Exit(_)))

@@ -34,7 +34,7 @@ pub fn inspect_packed_place(
     let result = inspect_packed_inner(compiler, &code, root, &module, n_place, preview);
     match result {
         Ok(result) => {
-            let _ = std::io::stderr().write_all(&result.stderr);
+            let _ = hirsel_guard::output::stderr().write_all(&result.stderr);
             if !matches!(result.status, 0 | 2) || result.stdout.is_empty() {
                 eprintln!(
                     "hirsel pack host {flag}: Serve exited with status {} before emitting {answer}",
@@ -46,9 +46,9 @@ pub fn inspect_packed_place(
                     result.status
                 };
             }
-            if let Err(error) = std::io::stdout()
+            if let Err(error) = hirsel_guard::output::stdout()
                 .write_all(&result.stdout)
-                .and_then(|()| std::io::stdout().flush())
+                .and_then(|()| hirsel_guard::output::stdout().flush())
             {
                 eprintln!("hirsel pack host {flag}: {error}");
                 return 70;

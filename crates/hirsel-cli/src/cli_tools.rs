@@ -115,7 +115,9 @@ pub fn format_stdin(action: FormatAction, mode: ParseMode) -> io::Result<i32> {
     if action == FormatAction::Check {
         return Ok(i32::from(output.as_bytes() != bytes));
     }
-    io::stdout().lock().write_all(output.as_bytes())?;
+    hirsel_guard::output::stdout()
+        .lock()
+        .write_all(output.as_bytes())?;
     Ok(0)
 }
 

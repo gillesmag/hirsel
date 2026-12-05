@@ -1,4 +1,24 @@
 //! Each command selects its argument schema and the request it constructs.
+// A request's prints go where `hirsel_guard::output` sends them: to the
+// process's streams, waiting while one is full, or into a workspace member's
+// capture. These shadow `std`'s macros in every module below.
+macro_rules! println {
+    () => {
+        ::hirsel_guard::output::write(false, format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(false, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+macro_rules! eprintln {
+    () => {
+        ::hirsel_guard::output::write(true, format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 mod requests;
 pub use requests::*;
 pub mod agent_contract;

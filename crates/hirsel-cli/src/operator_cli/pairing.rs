@@ -199,7 +199,7 @@ impl Drop for ClaimReport<'_> {
     fn drop(&mut self) {
         use std::io::Write;
         let _ = writeln!(
-            io::stderr().lock(),
+            hirsel_guard::output::stderr().lock(),
             "operator pairing slot={} peer={} outcome={} fingerprint={}",
             hirsel_core_ids::hex::encode(self.slot),
             self.peer,

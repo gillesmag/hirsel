@@ -135,7 +135,7 @@ pub(crate) fn run(req: Request<O>) -> i32 {
     let json = req.options.contains(&O::Json);
     let mut env = Envelope::read(req.command.name);
     if req.command.name == "logs" {
-        let mut output = io::stdout().lock();
+        let mut output = hirsel_guard::output::stdout().lock();
         let mut stream = Stream {
             output: &mut output,
             subject: Value::Null,
@@ -162,7 +162,7 @@ pub(crate) fn invalid_logs(duplicate: bool) -> i32 {
         Failure::input("arguments", "invalid lifecycle command arguments")
     };
     env.fail(failure);
-    let mut stdout = io::stdout().lock();
+    let mut stdout = hirsel_guard::output::stdout().lock();
     let mut stream = Stream {
         output: &mut stdout,
         subject: Value::Null,

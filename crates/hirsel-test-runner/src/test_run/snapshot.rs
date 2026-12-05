@@ -247,7 +247,7 @@ impl Snapshot {
                 profile.push("timeout");
             }
         }
-        let mut out = io::stdout().lock();
+        let mut out = hirsel_guard::output::stdout().lock();
         if json {
             writeln!(
                 out,

@@ -285,7 +285,7 @@ fn plan(
         }
         return Ok(Outcome::Exit(env.render(true)));
     }
-    let mut out = io::stdout().lock();
+    let mut out = hirsel_guard::output::stdout().lock();
     writeln!(out, "{line}")?;
     if new_store.is_some() {
         // A Store of another platform has no plan to show: the refusal is

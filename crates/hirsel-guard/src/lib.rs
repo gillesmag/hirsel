@@ -27,6 +27,14 @@
 //! recorder section is open on the calling thread ([`section`]): such a call
 //! ends the process with exit status [`SECTION_STATUS`]. Sections write only
 //! room reserved before them and run no destructor (design §5 Op sections).
+
+// This crate's prints wait out a full standard stream (`output`).
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        crate::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 pub mod admission;
 mod host;
 pub mod output;

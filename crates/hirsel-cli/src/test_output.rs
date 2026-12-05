@@ -151,7 +151,7 @@ impl Reporter for Output {
             if let Some((text, _)) = reach {
                 print!("{text}");
             }
-            write_terminal(summary, &mut io::stdout().lock(), rows)
+            write_terminal(summary, &mut hirsel_guard::output::stdout().lock(), rows)
                 .map_err(|error| format!("write test summary: {error}"))?;
         }
         Ok(())

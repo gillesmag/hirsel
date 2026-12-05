@@ -37,41 +37,68 @@ struct CheckedHeader<'a> {
 }
 
 pub(crate) fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
-    if writeln!(io::stderr().lock(), "{ID_PREFIX}{}", compiler.0).is_err() {
+    if writeln!(
+        hirsel_guard::output::stderr().lock(),
+        "{ID_PREFIX}{}",
+        compiler.0
+    )
+    .is_err()
+    {
         return 2;
     }
     match execute(compiler) {
         Ok((json_bytes, files)) => {
-            let mut stdout = io::stdout().lock();
+            let mut stdout = hirsel_guard::output::stdout().lock();
             if let Err(error) = stdout.write_all(&json_bytes).and_then(|()| stdout.flush()) {
-                let _ = writeln!(io::stderr().lock(), "check_library: write reply: {error}");
+                let _ = writeln!(
+                    hirsel_guard::output::stderr().lock(),
+                    "check_library: write reply: {error}"
+                );
                 return 2;
             }
-            let _ = writeln!(io::stderr().lock(), "{CHECKED_PREFIX}{files}");
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "{CHECKED_PREFIX}{files}"
+            );
             0
         }
         Err(Failure::Rejected(message)) => {
-            let _ = writeln!(io::stderr().lock(), "{message}");
+            let _ = writeln!(hirsel_guard::output::stderr().lock(), "{message}");
             1
         }
         Err(Failure::Unsupported(reason)) => {
-            let _ = writeln!(io::stderr().lock(), "{UNSUPPORTED_PREFIX}{reason}");
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "{UNSUPPORTED_PREFIX}{reason}"
+            );
             2
         }
         Err(Failure::Minimum { required, running }) => {
-            let _ = writeln!(io::stderr().lock(), "{MINIMUM_PREFIX}{required} {running}");
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "{MINIMUM_PREFIX}{required} {running}"
+            );
             2
         }
         Err(Failure::InputLimit(reason)) => {
-            let _ = writeln!(io::stderr().lock(), "{LIMIT_INPUT_PREFIX}{reason}");
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "{LIMIT_INPUT_PREFIX}{reason}"
+            );
             2
         }
         Err(Failure::OutputLimit(reason)) => {
-            let _ = writeln!(io::stderr().lock(), "{LIMIT_OUTPUT_PREFIX}{reason}");
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "{LIMIT_OUTPUT_PREFIX}{reason}"
+            );
             2
         }
         Err(Failure::Unavailable(reason)) => {
-            let _ = writeln!(io::stderr().lock(), "check_library: unavailable: {reason}");
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "check_library: unavailable: {reason}"
+            );
             2
         }
     }

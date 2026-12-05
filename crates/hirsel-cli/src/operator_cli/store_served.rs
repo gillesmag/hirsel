@@ -90,7 +90,7 @@ fn write_text(tag: u8, body: &[u8]) -> Result<(), Error> {
     if tag != RECORD_TEXT {
         return Err("the desk helper wrote an unknown record".into());
     }
-    io::stdout().write_all(body)?;
+    hirsel_guard::output::stdout().write_all(body)?;
     Ok(())
 }
 

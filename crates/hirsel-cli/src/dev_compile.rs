@@ -272,8 +272,8 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         if tracing {
             trace::finish();
         }
-        io::stdout().flush()?;
-        io::stderr().flush()?;
+        hirsel_guard::output::stdout().flush()?;
+        hirsel_guard::output::stderr().flush()?;
         let mut reply = serde_json::to_vec(&answer)?;
         reply.push(b'\n');
         channel.get_ref().write_all(&reply)?;

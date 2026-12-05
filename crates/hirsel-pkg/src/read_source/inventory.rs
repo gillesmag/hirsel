@@ -242,7 +242,7 @@ fn query(archive: &Content, request: &[u8], limit: u64) -> Result<Vec<u8>, i32> 
 pub(super) fn write(archive: &Content, request: &[u8], limit: u64) -> io::Result<i32> {
     match query(archive, request, limit) {
         Ok(bytes) => {
-            io::stdout().lock().write_all(&bytes)?;
+            hirsel_guard::output::stdout().lock().write_all(&bytes)?;
             Ok(0)
         }
         Err(code) => Ok(code),

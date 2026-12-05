@@ -328,7 +328,10 @@ pub(crate) fn stage(
             return Err(checked.authority.join("\n").into());
         }
     }
-    std::io::Write::write_all(&mut std::io::stdout().lock(), editor.text.as_bytes())?;
+    std::io::Write::write_all(
+        &mut hirsel_guard::output::stdout().lock(),
+        editor.text.as_bytes(),
+    )?;
     Ok(())
 }
 

@@ -17,7 +17,10 @@ pub fn run_worker() -> i32 {
     match run() {
         Ok(status) => status,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "read_source: {error}");
+            let _ = writeln!(
+                hirsel_guard::output::stderr().lock(),
+                "read_source: {error}"
+            );
             2
         }
     }

@@ -508,7 +508,7 @@ fn serve(compiler: hirsel_core_ids::CompilerIdentity, evaluating: bool) -> i32 {
         }
         if evaluating {
             let reply = evaluate(compiler, &input, cap, &mut meter)?;
-            io::stdout().lock().write_all(&reply)?;
+            hirsel_guard::output::stdout().lock().write_all(&reply)?;
             meter.finish("module/reply");
             return Ok(());
         }
@@ -517,7 +517,7 @@ fn serve(compiler: hirsel_core_ids::CompilerIdentity, evaluating: bool) -> i32 {
         let overhead = input.len() - request.archive.len();
         meter.finish("module/request");
         let module = build(compiler, request, cap as usize - overhead, &mut meter)?;
-        io::stdout().lock().write_all(&module)?;
+        hirsel_guard::output::stdout().lock().write_all(&module)?;
         meter.finish("module/reply");
         Ok(())
     };
@@ -530,7 +530,11 @@ fn serve(compiler: hirsel_core_ids::CompilerIdentity, evaluating: bool) -> i32 {
         Ok(()) => 0,
         Err(Failure::Diagnostics(rows)) => {
             let bytes = Diagnostic::encode(&rows, diagnostic_limit);
-            if io::stdout().lock().write_all(&bytes).is_ok() {
+            if hirsel_guard::output::stdout()
+                .lock()
+                .write_all(&bytes)
+                .is_ok()
+            {
                 1
             } else {
                 3

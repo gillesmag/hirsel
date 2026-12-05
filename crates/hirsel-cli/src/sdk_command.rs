@@ -200,7 +200,9 @@ fn run_with(
             write_with_frame(&description, FRAME_SCHEMA, &out)?;
         } else {
             let manifest = manifest_json(&description)?;
-            std::io::stdout().lock().write_all(manifest.as_bytes())?;
+            hirsel_guard::output::stdout()
+                .lock()
+                .write_all(manifest.as_bytes())?;
         }
         Ok(())
     })

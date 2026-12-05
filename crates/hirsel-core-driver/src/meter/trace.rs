@@ -132,7 +132,10 @@ pub fn finish() {
     if let Some(trace) = ACTIVE.with_borrow_mut(Option::take)
         && let Ok(line) = serde_json::to_string(&trace)
     {
-        let _ = writeln!(io::stderr().lock(), "hirsel-request-phases {line}");
+        let _ = writeln!(
+            hirsel_guard::output::stderr().lock(),
+            "hirsel-request-phases {line}"
+        );
     }
 }
 

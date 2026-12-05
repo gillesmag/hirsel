@@ -143,7 +143,7 @@ impl Location {
         }
     }
     pub fn announce(&self) -> Result<(), Failure> {
-        let mut err = io::stderr().lock();
+        let mut err = hirsel_guard::output::stderr().lock();
         writeln!(
             err,
             "request {}  {}",

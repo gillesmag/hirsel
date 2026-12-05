@@ -44,7 +44,7 @@ pub(crate) fn execute(
     log.rewind()?;
     let mut units = Vec::new();
     let mut build_differs = false;
-    let mut stderr = io::stderr().lock();
+    let mut stderr = hirsel_guard::output::stderr().lock();
     for line in io::BufReader::new(log).split(b'\n') {
         let line = line?;
         stderr.write_all(&line)?;

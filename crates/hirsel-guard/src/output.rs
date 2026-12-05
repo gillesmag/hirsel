@@ -6,8 +6,17 @@
 //! belong to a request defines `print!`, `println!`, `eprint!` and
 //! `eprintln!` over [`write`] at its root, which shadows `std`'s in every
 //! module of the crate.
+//!
+//! Standard output and standard error may be non-blocking: the process shares
+//! them with a parent that set `O_NONBLOCK` on its end of a pipe or socket (an
+//! ssh channel). A full one then refuses a write with `EAGAIN`, which `std`
+//! returns as an error and its print macros turn into a panic. [`stdout`] and
+//! [`stderr`] wait until the descriptor takes bytes again instead, and every
+//! print through [`write`] uses them. They leave the descriptor's flags alone,
+//! since the parent shares them.
 use std::cell::RefCell;
-use std::io::Write;
+use std::io::{self, Write};
+use std::os::fd::{AsFd, AsRawFd};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What a request printed, to standard output and to standard error.
@@ -59,13 +68,91 @@ pub(crate) fn within<T>(sink: Option<Sink>, run: impl FnOnce() -> T) -> T {
     run()
 }
 
-/// Print `text` to standard error if `error`, else to standard output.
+/// A standard stream whose writes wait out `EAGAIN`: see the module comment.
+pub struct Patient<W>(W);
+
+/// The process's standard output, waiting while it is full.
+pub fn stdout() -> Patient<io::Stdout> {
+    Patient(io::stdout())
+}
+
+/// The process's standard error, waiting while it is full.
+pub fn stderr() -> Patient<io::Stderr> {
+    Patient(io::stderr())
+}
+
+impl Patient<io::Stdout> {
+    /// Hold standard output for a run of writes, as [`io::Stdout::lock`].
+    pub fn lock(&self) -> Patient<io::StdoutLock<'static>> {
+        Patient(self.0.lock())
+    }
+}
+
+impl Patient<io::Stderr> {
+    /// Hold standard error for a run of writes, as [`io::Stderr::lock`].
+    pub fn lock(&self) -> Patient<io::StderrLock<'static>> {
+        Patient(self.0.lock())
+    }
+}
+
+impl<W: Write + AsFd> Patient<W> {
+    /// Run `step` until the descriptor does not refuse it with `EAGAIN`. A
+    /// refused write took no bytes, from the caller or from `std`'s buffer,
+    /// so repeating it repeats nothing.
+    fn retry<T>(&mut self, mut step: impl FnMut(&mut W) -> io::Result<T>) -> io::Result<T> {
+        loop {
+            match step(&mut self.0) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    writable(self.0.as_fd())?
+                }
+                done => return done,
+            }
+        }
+    }
+}
+
+impl<W: Write + AsFd> Write for Patient<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.retry(|inner| inner.write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.retry(Write::flush)
+    }
+}
+
+/// Wait until `fd` takes bytes, or reports the error or hangup the next
+/// write will return.
+fn writable(fd: std::os::fd::BorrowedFd<'_>) -> io::Result<()> {
+    let mut poll = libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    loop {
+        // SAFETY: `poll` is one initialized `pollfd` that outlives the call.
+        if unsafe { libc::poll(&mut poll, 1, -1) } >= 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+/// Print `text` to standard error if `error`, else to standard output. A
+/// write the stream refuses panics, as `std`'s print macros do.
 pub fn write(error: bool, text: std::fmt::Arguments<'_>) {
     let Some(sink) = sink() else {
-        if error {
-            std::eprint!("{text}");
+        let written = if error {
+            stderr().lock().write_fmt(text)
         } else {
-            std::print!("{text}");
+            stdout().lock().write_fmt(text)
+        };
+        if let Err(failure) = written {
+            let stream = if error { "stderr" } else { "stdout" };
+            panic!("failed printing to {stream}: {failure}");
         }
         return;
     };

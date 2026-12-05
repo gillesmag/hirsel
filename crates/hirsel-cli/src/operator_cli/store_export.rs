@@ -202,7 +202,7 @@ impl Sink {
         )?;
         let _ = self.stage.keep();
         if let Some(file) = &mut manifest {
-            io::copy(file, &mut io::stdout().lock())?;
+            io::copy(file, &mut hirsel_guard::output::stdout().lock())?;
         } else {
             println!("{}", self.export.out.join(MANIFEST).display());
         }

@@ -1,5 +1,12 @@
 hirsel_guard::install!();
 
+// Prints wait while a standard stream is full (`hirsel_guard::output`).
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 fn generation_lease() -> Result<Option<std::os::fd::OwnedFd>, Box<dyn std::error::Error>> {
     let executable = std::env::current_exe()?;
     let prefix = executable

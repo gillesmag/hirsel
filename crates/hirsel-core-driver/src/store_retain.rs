@@ -109,7 +109,7 @@ pub unsafe fn run(args: &[&str], adapter: Adapter, layout: &'static Layout) -> i
     let Some(hold) = invocation.hold else {
         return 74;
     };
-    let mut out = io::stdout().lock();
+    let mut out = hirsel_guard::output::stdout().lock();
     if out.write_all(&hold).and_then(|()| out.flush()).is_ok() {
         0
     } else {
@@ -125,7 +125,7 @@ fn view(text: &str) -> View {
 }
 
 fn diagnostic(message: &str) {
-    let _ = writeln!(io::stderr().lock(), "{message}");
+    let _ = writeln!(hirsel_guard::output::stderr().lock(), "{message}");
 }
 
 unsafe extern "C" fn enter(

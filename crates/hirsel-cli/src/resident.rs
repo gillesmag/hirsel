@@ -340,7 +340,7 @@ fn try_submit(route: &Route, args: &[String]) -> io::Result<Option<i32>> {
             && let Some(output) = &mut output
         {
             output.rewind()?;
-            let mut stdout = io::stdout().lock();
+            let mut stdout = hirsel_guard::output::stdout().lock();
             io::copy(output, &mut stdout)?;
             stdout.flush()?;
         }
@@ -468,8 +468,8 @@ fn lock(toolchain: Toolchain) -> io::Result<Option<std::fs::File>> {
 /// its frames unwind (`request::conclude`), so the client goes on while the
 /// server releases the request's state.
 pub(crate) fn answer(outcome: &Outcome) {
-    let _ = io::stdout().flush();
-    let _ = io::stderr().flush();
+    let _ = hirsel_guard::output::stdout().flush();
+    let _ = hirsel_guard::output::stderr().flush();
     hirsel_core_driver::meter::trace::finish();
     let Some(mut stream) = CLIENT.with_borrow_mut(Option::take) else {
         return;
@@ -584,8 +584,8 @@ impl Own {
     }
 
     fn restore(&self) {
-        let _ = io::stdout().flush();
-        let _ = io::stderr().flush();
+        let _ = hirsel_guard::output::stdout().flush();
+        let _ = hirsel_guard::output::stderr().flush();
         for (fd, from) in self.fds.iter().enumerate() {
             // SAFETY: as above, restoring the server's own descriptors.
             unsafe { libc::dup2(from.as_raw_fd(), fd as RawFd) };

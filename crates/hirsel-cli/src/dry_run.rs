@@ -186,7 +186,7 @@ fn execute(
                 report.read_to_string(&mut text)?;
                 env.result = serde_json::json!({"report": text});
             } else {
-                io::copy(&mut report, &mut io::stdout().lock())?;
+                io::copy(&mut report, &mut hirsel_guard::output::stdout().lock())?;
             }
         }
         None if status.success() => {

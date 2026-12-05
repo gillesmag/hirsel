@@ -1,5 +1,30 @@
 //! Signed release selection, admission of verified toolchain archives and
 //! the launcher-owned prefix shared by `hirsel upgrade` and the install worker.
+// A request's prints go where `hirsel_guard::output` sends them: to the
+// process's streams, waiting while one is full, or into a workspace member's
+// capture. These shadow `std`'s macros in every module below.
+macro_rules! print {
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(false, format_args!($($arg)*))
+    };
+}
+macro_rules! println {
+    () => {
+        ::hirsel_guard::output::write(false, format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(false, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+macro_rules! eprintln {
+    () => {
+        ::hirsel_guard::output::write(true, format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 mod archive;
 mod fsx;
 mod host;

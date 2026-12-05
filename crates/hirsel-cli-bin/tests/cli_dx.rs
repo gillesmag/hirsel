@@ -858,3 +858,54 @@ fn write_registration(path: &Path, runtimes: Value, links: Value) {
     )
     .unwrap();
 }
+
+/// A standard output shared with a parent that set `O_NONBLOCK` on it (an ssh
+/// channel) refuses writes with `EAGAIN` while it is full. A report larger
+/// than the pipe, drained by a slow reader, must still arrive whole.
+#[test]
+fn a_full_nonblocking_stdout_waits_for_its_reader() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    let (mut read, write) = std::io::pipe().unwrap();
+    let fd = write.as_raw_fd();
+    // SAFETY: `fd` is open; the flag sits on the pipe the child inherits.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        assert_eq!(libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK), 0);
+    }
+    let mut child = Command::new(hirsel_bin())
+        .args(["explain", "--list", "--json"])
+        .stdout(write)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut errors = child.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        errors.read_to_string(&mut text).unwrap();
+        text
+    });
+    let mut report = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        match read.read(&mut chunk).unwrap() {
+            0 => break,
+            n => report.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let status = child.wait().unwrap();
+    let errors = errors.join().unwrap();
+    assert!(status.success(), "{status}: {errors}");
+    // Larger than even a default 64 KiB pipe.
+    assert!(report.len() > 65_536, "{}", report.len());
+    let rules: Value = serde_json::from_slice(&report).unwrap();
+    let listed = Command::new(hirsel_bin())
+        .args(["explain", "--list"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        rules.as_array().unwrap().len(),
+        stdout(&listed).lines().count()
+    );
+}

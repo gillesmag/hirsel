@@ -247,6 +247,6 @@ pub fn finish(report: &serde_json::Value) -> io::Result<()> {
             Err(io::Error::other("law report phase append failed"))
         }
         Some(active) => writeln!(&active.output, "{report}"),
-        None => writeln!(io::stdout().lock(), "{report}"),
+        None => writeln!(hirsel_guard::output::stdout().lock(), "{report}"),
     }
 }

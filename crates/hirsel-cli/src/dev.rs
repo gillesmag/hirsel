@@ -363,7 +363,7 @@ impl Supervisor<'_> {
                 );
             }
         }
-        io::stdout().flush()?;
+        hirsel_guard::output::stdout().flush()?;
         Ok(())
     }
 

@@ -214,7 +214,7 @@ struct FileEvent {
 
 impl State {
     fn send(&self, value: &Value) -> io::Result<()> {
-        protocol::write(&mut io::stdout().lock(), value)
+        protocol::write(&mut hirsel_guard::output::stdout().lock(), value)
     }
 
     fn handle(&mut self, message: &Value) -> io::Result<Option<i32>> {

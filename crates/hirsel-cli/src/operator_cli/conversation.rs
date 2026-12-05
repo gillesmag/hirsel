@@ -204,7 +204,7 @@ impl Exchange<'_> {
                     if !self.location.display_approved(&root, &text)? {
                         return Err(Failure::damaged("display differs from the approved plan"));
                     }
-                    let mut err = std::io::stderr().lock();
+                    let mut err = hirsel_guard::output::stderr().lock();
                     err.write_all(text.as_bytes())
                         .and_then(|()| err.flush())
                         .map_err(Failure::io)?;

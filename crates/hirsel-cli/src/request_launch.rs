@@ -102,7 +102,7 @@ pub(crate) fn report_request_error(error: &(dyn std::error::Error + 'static)) ->
     check_memory_limit(error);
     // A failed request keeps the cache entries it did produce.
     let _ = hirsel_core_driver::store::commit_all();
-    let mut stderr = io::stderr().lock();
+    let mut stderr = hirsel_guard::output::stderr().lock();
     if let Some(damage) = error
         .downcast_ref::<std::io::Error>()
         .and_then(std::io::Error::get_ref)

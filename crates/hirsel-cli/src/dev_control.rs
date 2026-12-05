@@ -745,7 +745,7 @@ pub(super) fn announce_edge(json: bool, name: &str, address: SocketAddr) -> io::
         let payload = json!({"service":"edge","address":address.to_string()});
         return write_record(json!({"kind":"dev","edge":name}), "address", None, payload);
     }
-    let mut stdout = io::stdout().lock();
+    let mut stdout = hirsel_guard::output::stdout().lock();
     writeln!(
         stdout,
         "hirsel dev listen service=edge address={address} edge={name}"
@@ -772,7 +772,7 @@ fn write_record(
     attempt: Option<u64>,
     payload: Value,
 ) -> io::Result<()> {
-    let mut stdout = io::stdout().lock();
+    let mut stdout = hirsel_guard::output::stdout().lock();
     let observed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

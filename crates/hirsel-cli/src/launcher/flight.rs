@@ -83,7 +83,7 @@ impl Recorder {
     }
 
     pub(super) fn offer(&mut self, sample: Sample) {
-        self.record(sample, Instant::now, io::stderr());
+        self.record(sample, Instant::now, hirsel_guard::output::stderr());
     }
 
     fn record(&mut self, sample: Sample, now: impl Fn() -> Instant, mut stderr: impl Write) {

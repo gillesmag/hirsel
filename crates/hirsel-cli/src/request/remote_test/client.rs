@@ -213,7 +213,11 @@ fn report(
         if let Some(diagnostic) = &terminal.diagnostic {
             eprintln!("hirsel: {diagnostic}");
         }
-        crate::test_output::write_terminal(&summary, &mut io::stdout().lock(), &rows)?;
+        crate::test_output::write_terminal(
+            &summary,
+            &mut hirsel_guard::output::stdout().lock(),
+            &rows,
+        )?;
     }
     Ok(terminal.status)
 }

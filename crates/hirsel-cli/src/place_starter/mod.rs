@@ -141,7 +141,7 @@ pub(crate) fn print_token(request: Request<DevTokenOption>) -> io::Result<()> {
     }
     let directory = Path::new(request.positional.as_deref().unwrap_or("."));
     writeln!(
-        io::stdout().lock(),
+        hirsel_guard::output::stdout().lock(),
         "{}",
         mint_token(directory, subject, lifetime)?
     )

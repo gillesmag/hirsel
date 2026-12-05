@@ -352,18 +352,20 @@ fn print_member_output(
     header: Option<&str>,
 ) -> std::io::Result<()> {
     if report_only {
-        let mut stderr = std::io::stderr().lock();
+        let mut stderr = hirsel_guard::output::stderr().lock();
         stderr.write_all(&printed.out)?;
         stderr.write_all(&printed.err)
     } else {
-        let mut stdout = std::io::stdout().lock();
+        let mut stdout = hirsel_guard::output::stdout().lock();
         if let Some(member) = header {
             writeln!(stdout, "== {member}")?;
         }
         stdout.write_all(&printed.out)?;
         stdout.flush()?;
         drop(stdout);
-        std::io::stderr().lock().write_all(&printed.err)
+        hirsel_guard::output::stderr()
+            .lock()
+            .write_all(&printed.err)
     }
 }
 

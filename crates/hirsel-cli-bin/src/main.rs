@@ -13,6 +13,18 @@ unsafe extern "C" {
 #[cfg(feature = "mimalloc")]
 const PAGE_COMMIT_ON_DEMAND: libc::c_int = 40;
 
+// Prints wait while a standard stream is full (`hirsel_guard::output`).
+macro_rules! eprintln {
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(true, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+macro_rules! println {
+    ($($arg:tt)*) => {
+        ::hirsel_guard::output::write(false, format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
 mod request_cost;
 
 fn main() {

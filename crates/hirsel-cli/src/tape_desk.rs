@@ -168,7 +168,8 @@ fn compare(
         .env_remove("HIRSEL_TAPE_KEY_FILE")
         .output()
         .map_err(Failure::io)?;
-    io::Write::write_all(&mut io::stderr().lock(), &output.stderr).map_err(Failure::io)?;
+    io::Write::write_all(&mut hirsel_guard::output::stderr().lock(), &output.stderr)
+        .map_err(Failure::io)?;
     let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
         Failure::negative(
             "BuildRefused",

@@ -436,7 +436,7 @@ struct Output(Mutex<()>);
 impl Output {
     fn send(&self, message: Value) {
         let _guard = lock(&self.0);
-        let mut stdout = std::io::stdout().lock();
+        let mut stdout = hirsel_guard::output::stdout().lock();
         let _ = writeln!(stdout, "{message}");
         let _ = stdout.flush();
     }

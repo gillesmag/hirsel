@@ -79,7 +79,7 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<i32, Error> {
             .output()?;
         if !output.status.success() {
             use std::io::Write;
-            let mut stderr = std::io::stderr().lock();
+            let mut stderr = hirsel_guard::output::stderr().lock();
             stderr.write_all(&output.stdout)?;
             stderr.write_all(&output.stderr)?;
             return Ok(output.status.code().unwrap_or(1));

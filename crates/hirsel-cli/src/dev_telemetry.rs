@@ -157,7 +157,7 @@ impl Session {
             return Ok(());
         }
         let mut snapshot = self.0.snapshot.lock().unwrap();
-        let mut people = io::stderr().lock();
+        let mut people = hirsel_guard::output::stderr().lock();
         for mut row in rows {
             if row.kind == "span" {
                 correlate(&mut row, snapshot.rows.iter().rev());
@@ -546,7 +546,7 @@ pub(super) fn observe(project: &Path, follow: bool, json: bool) -> Result<(), Fa
         let skipped = oldest.saturating_sub(through);
         let offset = through.saturating_sub(oldest) as usize;
         let rows: Vec<_> = snapshot.rows.iter().skip(offset).collect();
-        let mut output = io::stdout().lock();
+        let mut output = hirsel_guard::output::stdout().lock();
         let mut write = || -> io::Result<()> {
             if skipped > 0 {
                 if json {

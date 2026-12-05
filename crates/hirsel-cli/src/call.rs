@@ -181,7 +181,12 @@ fn run_with(
         if options.stream.is_some() {
             return Err("--stream is unavailable for a query".into());
         }
-        return query::run(request, &argument, options.follow, std::io::stdout().lock());
+        return query::run(
+            request,
+            &argument,
+            options.follow,
+            hirsel_guard::output::stdout().lock(),
+        );
     }
     if let Some((stream, lines)) = each {
         return each::run(
@@ -189,7 +194,7 @@ fn run_with(
             &entry.result,
             stream,
             &lines,
-            std::io::stdout().lock(),
+            hirsel_guard::output::stdout().lock(),
         );
     }
     let outcome = session::call(request, &argument, options.stream)?;
