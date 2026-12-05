@@ -561,7 +561,11 @@ def law_queue():
     separately_tested = {
         "lease_directory",  # Fleet directory laws
         "replay",  # replay_receive_laws
+        "registry_policy",  # schema only; core/tools/settings_reference.py reads it
         "runner/fixtures",  # core-runner-r0-crash-order-cranelift
+        "runner/fixtures/sized_ingress",  # sizing fixtures read by package/runner laws
+        "runner/fixtures/sized_room",
+        "runner/fixtures/sized_stack",
         "store-archive-tool",  # store-archive-recovery
         "store-crash",  # core-runner-r0-crash-order-cranelift
         "wasm_numbers",  # Installed Compute release gate

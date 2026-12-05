@@ -477,7 +477,7 @@ class PerfScheduleLaw(unittest.TestCase):
         with patch.dict(sys.modules, {"law_board": law_board}):
             self.assertEqual(law_queue()["laws"],
                              ["package/fleet", "package/jwtbind", "package/replay_receive_laws",
-                              "package/runner", "package/runner/fixtures/sized_room", "package/store",
+                              "package/runner", "package/store",
                               "package/new_package", "pins/realtime"])
 
     def test_law_shards_pack_sixty_one_subjects_into_five_boat_batches(self):
