@@ -21,7 +21,10 @@ fn build_refuses_unreached_declarations_after_disk_reuse() {
         let [refusal] = reachable.diagnostics.as_slice() else {
             panic!("{:?}", reachable.diagnostics)
         };
-        assert_eq!(refusal.message, "name `Missing` was not found");
+        assert_eq!(
+            refusal.message,
+            "name `Missing` was not found. If you meant a single variant, write `Missing()`."
+        );
         assert_eq!(reachable.bodies, 2);
     }
 }

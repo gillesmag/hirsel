@@ -445,11 +445,6 @@ ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"
 first_red = "96bfa904e944"
 
-[reds."//:hirsel-check-tests-test-check"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "34214e1cc7c5"
-
 [reds."//:hirsel-cli-test-cli_dx"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
