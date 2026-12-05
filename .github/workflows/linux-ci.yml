@@ -24,10 +24,60 @@ permissions:
   contents: read
 
 jobs:
+  release-records:
+    # Kept out of the laws job so a stale record or a repro red never hides law results.
+    name: Release notices and reproducibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld python3-venv zstd
+      - name: Cache Cargo downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - name: Check every Linux host's notice record and the Darwin crate notices
+        if: inputs.release_cut != true
+        run: |
+          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
+          export HIRSEL_CONFIG_EXPORTER
+          python3 tools/toolchain-dist/notices.py --check-crates
+      - name: Check release canary behavior
+        run: python3 tools/toolchain-dist/test_canary.py
+      - name: Check exact release candidate preparation and promotion
+        run: python3 tools/toolchain-dist/test_ready_cut.py
+      - name: Check release std and compute archive reproducibility
+        run: |
+          compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
+          compute_kit=$(.buck2/bin/buck2 build --show-simple-output //:wasm32-compute-kit)
+          llvm_source=$(.buck2/bin/buck2 build --show-simple-output //tools/buck2/native-toolchain:llvm-source)
+          tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro" \
+            --compute-archive "$compute_kit/compute-rt.a" --llvm-source "$llvm_source"
+          python3 tools/tests/native_toolchain.py ComputeArchive
+
   core:
     name: Core build and laws
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.release_cut && 240 || 75 }}
+    timeout-minutes: ${{ inputs.release_cut && 240 || 180 }}
     defaults:
       run:
         shell: bash
@@ -68,16 +118,6 @@ jobs:
           rustup toolchain install --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
-      - name: Check every Linux host's notice record and the Darwin crate notices
-        if: inputs.release_cut != true
-        run: |
-          HIRSEL_CONFIG_EXPORTER="$(python3 tools/buck2/bootstrap_config_exporter.py)"
-          export HIRSEL_CONFIG_EXPORTER
-          python3 tools/toolchain-dist/notices.py --check-crates
-      - name: Check release canary behavior
-        run: python3 tools/toolchain-dist/test_canary.py
-      - name: Check exact release candidate preparation and promotion
-        run: python3 tools/toolchain-dist/test_ready_cut.py
       - name: Build the compiler and runtime
         run: .buck2/bin/buck2 build -j4 //:hirsel-cli-bin-hirsel //:core-driver-runtime-pic
       - name: Run finite HTTP/1 request and relay laws
@@ -135,14 +175,6 @@ jobs:
       - name: Run Edge QNS and 168-ESM latency prep gates
         if: steps.edge-prep.outputs.run == 'true' && !inputs.release_cut
         run: .buck2/bin/buck2 test -j4 //:core-qns-prep //:core-edge-latency-prep
-      - name: Check release std and compute archive reproducibility
-        run: |
-          compiler=$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)
-          compute_kit=$(.buck2/bin/buck2 build --show-simple-output //:wasm32-compute-kit)
-          llvm_source=$(.buck2/bin/buck2 build --show-simple-output //tools/buck2/native-toolchain:llvm-source)
-          tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro" \
-            --compute-archive "$compute_kit/compute-rt.a" --llvm-source "$llvm_source"
-          python3 tools/tests/native_toolchain.py ComputeArchive
       - name: Run compiler, diagnostic catalogue, runtime, driver, standard library and package manager laws
         if: ${{ !inputs.release_cut }}
         run: |

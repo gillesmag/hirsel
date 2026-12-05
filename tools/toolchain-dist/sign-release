@@ -47,6 +47,7 @@ def required_jobs():
             "core laws": "test-linux / Core build and laws",
             "Cargo release laws": "test-linux / Cargo release build and laws",
             "ownership proof": "test-linux / CoreIR ownership proof",
+            "release std and compute reproducibility": "test-linux / Release notices and reproducibility",
             "installed hosts": "validate / qualified", "qualification attestation": "qualification"}
     jobs.update({f"{host} qualification": name for host, name in HOST_JOBS.items()})
     for host in HOST_JOBS:
