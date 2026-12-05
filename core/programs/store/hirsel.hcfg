@@ -1615,6 +1615,10 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             ("store@1/store/test_la7_managed_protection", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/test_la7_managed_expiry_takeover",
+                TestRun(root_limit: Some(536870912)),
+            ),
             ("store@1/store/test_la7_expiry_fences", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_changes_follower", TestRun(root_limit: Some(536870912))),
             ("store@1/store/test_k7_warm_hints", TestRun(root_limit: Some(1073741824))),
