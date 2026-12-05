@@ -274,6 +274,8 @@ owner = "Compiler"
 first_red = "8adafbf958f0"
 
 [reds."//:core-runner-front-row-guard-evaluator"]
+# On the evaluator the Front does not re-probe a blocked write by 100 ms (passes on Cranelift).
+# No fix lane yet: S&R queue item; the ticket is the Network gate brief that admitted it.
 ticket = "m1b2/4491/BRIEF.md#reds"
 owner = "S&R"
 first_red = "8adafbf958f0"
@@ -309,7 +311,9 @@ owner = "Compiler"
 first_red = "41e2cba6"
 
 [reds."//:hirsel-cli-unittest-openat2-25"]
-ticket = "orchestrators/compiler/briefs/ci-b0-reds.md"
+# place_starter::public_relay_serves_sequential_writes panics on its 393 writes/s floor: the
+# sentinel's //:cli-native-openat2-25 red.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "41e2cba6"
 
