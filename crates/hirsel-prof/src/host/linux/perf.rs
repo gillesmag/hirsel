@@ -5,6 +5,9 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::profile::Result;
 pub(crate) use crate::record::{CPU_CLOCK, Event, Kind, Mapping, RUNTIME, Record, Sample};
@@ -176,17 +179,140 @@ pub(crate) struct PerfSettings {
     pub(crate) enable_on_exec: bool,
 }
 
+/// Decoded records the drain thread may hold for the importer. Past this the
+/// drain stops reading, so the kernel rings overflow and count the loss in
+/// PERF_RECORD_LOST, which the profile reports as samples_lost.
+const BACKLOG_BYTES: usize = 64 << 20;
+
+/// The perf rings of one capture. A drain thread empties them as they fill,
+/// as `perf record` does, so the importer's unwinding and symbolization never
+/// hold up the kernel's producer: each ring holds only a few samples of
+/// copied user stack.
 pub(crate) struct PerfGroup {
-    rings: Vec<Ring>,
+    rings: Arc<Mutex<Vec<Ring>>>,
+    backlog: Arc<Backlog>,
+    drain: Option<JoinHandle<()>>,
     sorter: EventSorter,
+}
+
+#[derive(Default)]
+struct Backlog {
+    state: Mutex<Drained>,
+    ready: Condvar,
+    room: Condvar,
+}
+
+/// What the drain passes since the last collect read, and the clock the
+/// newest of them read before it read the rings.
+#[derive(Default)]
+struct Drained {
+    records: Vec<Record>,
+    watermark: u64,
+    bytes: usize,
+    error: Option<String>,
+    stop: bool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn record_bytes(record: &Record) -> usize {
+    size_of::<Record>()
+        + match &record.kind {
+            Kind::Sample(sample) => sample.stack.len(),
+            _ => 0,
+        }
+}
+
+fn poll_rings(rings: &Mutex<Vec<Ring>>, timeout: libc::c_int) -> io::Result<()> {
+    let mut fds: Vec<_> = lock(rings)
+        .iter()
+        .map(|ring| libc::pollfd {
+            fd: ring.fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        })
+        .collect();
+    // A ring closed while this polls reports POLLNVAL; the next pass drops it.
+    // SAFETY: poll gets the current vector length and never retains its pointer.
+    if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, timeout) } < 0 {
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn drain(rings: &Mutex<Vec<Ring>>, backlog: &Backlog) -> Result<()> {
+    loop {
+        poll_rings(rings, 10)?;
+        let watermark = monotonic_ns()?;
+        let mut records = Vec::new();
+        for ring in lock(rings).iter_mut() {
+            ring.read(&mut records)?;
+        }
+        if records.is_empty() {
+            // An exited target's ring polls as hung up until the group drops it.
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let bytes = records.iter().map(record_bytes).sum::<usize>();
+        let mut state = lock(&backlog.state);
+        while state.bytes > BACKLOG_BYTES && !state.stop {
+            state = backlog
+                .room
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        // After a stop the final collect reads what is still in the rings,
+        // so this pass goes ahead of it.
+        state.records.extend(records);
+        state.watermark = watermark;
+        state.bytes += bytes;
+        if state.stop {
+            return Ok(());
+        }
+        backlog.ready.notify_one();
+    }
 }
 
 impl PerfGroup {
     pub(crate) fn new() -> Self {
         Self {
-            rings: Vec::new(),
+            rings: Arc::default(),
+            backlog: Arc::default(),
+            drain: None,
             sorter: EventSorter::default(),
         }
+    }
+
+    fn start(&mut self) -> io::Result<()> {
+        if self.drain.is_some() {
+            return Ok(());
+        }
+        let (rings, backlog) = (self.rings.clone(), self.backlog.clone());
+        self.drain = Some(
+            std::thread::Builder::new()
+                .name("hirsel-prof-drain".into())
+                .spawn(move || {
+                    if let Err(error) = drain(&rings, &backlog) {
+                        lock(&backlog.state).error = Some(error.to_string());
+                        backlog.ready.notify_one();
+                    }
+                })?,
+        );
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        let Some(thread) = self.drain.take() else {
+            return;
+        };
+        lock(&self.backlog.state).stop = true;
+        self.backlog.room.notify_one();
+        // The drain thread reports its failures through the backlog.
+        let _ = thread.join();
     }
 
     pub(crate) fn open(
@@ -201,7 +327,7 @@ impl PerfGroup {
 
     pub(crate) fn open_tracking(&mut self, tid: i32) -> io::Result<()> {
         self.add(tid, -1, TRACKING, None)?;
-        self.rings
+        lock(&self.rings)
             .last()
             .expect("new tracking ring")
             .control(PERF_ENABLE)
@@ -272,69 +398,92 @@ impl PerfGroup {
         }
         // SAFETY: a successful syscall transfers the descriptor to this process.
         let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-        self.rings.push(Ring::map(tid, fd, event)?);
-        Ok(())
+        lock(&self.rings).push(Ring::map(tid, fd, event)?);
+        // Drain from the first ring on, before the target runs.
+        self.start()
     }
 
+    /// The records every drain pass so far has made safe to apply in time
+    /// order; with `done`, stop draining and return everything left.
     pub(crate) fn collect(&mut self, done: bool) -> Result<VecDeque<Record>> {
-        let watermark = monotonic_ns()?;
-        for ring in &mut self.rings {
-            ring.read(&mut self.sorter.pending)?;
+        if done {
+            self.stop();
+        }
+        let (records, watermark, error) = {
+            let mut state = lock(&self.backlog.state);
+            state.bytes = 0;
+            (
+                std::mem::take(&mut state.records),
+                state.watermark,
+                state.error.take(),
+            )
+        };
+        self.backlog.room.notify_one();
+        if let Some(error) = error {
+            return Err(error.into());
+        }
+        self.sorter.pending.extend(records);
+        if done {
+            for ring in lock(&self.rings).iter_mut() {
+                ring.read(&mut self.sorter.pending)?;
+            }
         }
         Ok(self.sorter.advance(watermark, done))
     }
 
+    /// Wait up to 10 ms for drained records.
     pub(crate) fn wait(&self) -> io::Result<()> {
-        let mut fds: Vec<_> = self
-            .rings
-            .iter()
-            .map(|ring| libc::pollfd {
-                fd: ring.fd.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            })
-            .collect();
-        // SAFETY: poll gets the current vector length and never retains its pointer.
-        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, 10) } < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
+        let state = lock(&self.backlog.state);
+        if state.records.is_empty() && state.error.is_none() {
+            drop(
+                self.backlog
+                    .ready
+                    .wait_timeout(state, Duration::from_millis(10))
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
         }
         Ok(())
     }
+
     pub(crate) fn enable(&self, from: usize) -> io::Result<()> {
-        for ring in &self.rings[from..] {
+        for ring in &lock(&self.rings)[from..] {
             ring.control(PERF_ENABLE)?;
         }
         Ok(())
     }
 
     pub(crate) fn size(&self) -> usize {
-        self.rings.len()
+        lock(&self.rings).len()
     }
 
     pub(crate) fn disable(&self) -> io::Result<()> {
-        for ring in &self.rings {
+        for ring in lock(&self.rings).iter() {
             ring.control(PERF_DISABLE)?;
         }
         Ok(())
     }
     pub(crate) fn truncate(&mut self, len: usize) {
-        self.rings.truncate(len);
+        lock(&self.rings).truncate(len);
     }
 
     pub(crate) fn remove_tid(&mut self, tid: u32) -> Result<()> {
+        let mut rings = lock(&self.rings);
         let mut index = 0;
-        while index < self.rings.len() {
-            if self.rings[index].tid as u32 == tid {
-                let mut ring = self.rings.swap_remove(index);
+        while index < rings.len() {
+            if rings[index].tid as u32 == tid {
+                let mut ring = rings.swap_remove(index);
                 ring.read(&mut self.sorter.pending)?;
             } else {
                 index += 1;
             }
         }
         Ok(())
+    }
+}
+
+impl Drop for PerfGroup {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -455,6 +604,10 @@ impl Ring {
         Ok(())
     }
 }
+
+// SAFETY: a ring owns its mapping and descriptor, and the group reaches it
+// only through the mutex that holds every ring.
+unsafe impl Send for Ring {}
 
 impl Drop for Ring {
     fn drop(&mut self) {

@@ -338,10 +338,18 @@ pub fn main() -> Result[(), Exit] {
             )
             .unwrap()
         };
+        let lost: i64 = db
+            .query_row(
+                "SELECT value FROM run_meta WHERE key='samples_lost'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         let (hot, cold) = (own("app@1/main/hot"), own("app@1/main/cold"));
+        println!("{backend:?}: hot {hot}, cold {cold} of {total}, {lost} lost");
         assert!(
-            cold > 0 && hot > 5 * cold && hot > total * 7 / 10,
-            "{backend:?}: hot {hot}, cold {cold} of {total}"
+            lost == 0 && cold > 0 && hot > 5 * cold && hot > total * 7 / 10,
+            "{backend:?}: hot {hot}, cold {cold} of {total}, {lost} lost"
         );
     }
 }

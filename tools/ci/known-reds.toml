@@ -420,11 +420,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
-[reds."//:hirsel-core-driver-unittest-perf-17"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "4b6eef37a08a"
-
 [reds."//:hirsel-core-net-unittest-shard-1"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
