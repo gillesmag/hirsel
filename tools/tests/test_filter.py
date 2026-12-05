@@ -140,6 +140,19 @@ class FilterOwners(unittest.TestCase):
                     self.assertEqual(self.tool['main'](argv), 0)
                 self.assertIn(f'HIRSEL_TEST_FILTER_CASES=root//:{target} {name}', run.call_args.args[0])
 
+    def test_selector_matching_no_body_fails_the_run_and_its_listing(self):
+        # Docstring contract: "The run ... requires a body." libtest filters are
+        # substrings, so 'a|b' matches nothing; neither form may report success.
+        for options in ([], ['--list']):
+            with self.subTest(options=options), patch.dict(
+                self.globals, graph_for=lambda *_: self.graph, print_execution_route=lambda _: None,
+                listing=lambda *_a, **_k: set(),
+            ), patch.object(self.globals['subprocess'], 'run') as run, \
+                    patch('sys.stdout', new_callable=StringIO):
+                with self.assertRaisesRegex(ValueError, r"'a\|b'.*no runnable test bodies.*suite-shard-1"):
+                    self.tool['main']([*options, 'suite', '--', 'a|b'])
+                run.assert_not_called()
+
     def test_scenario_listing_uses_canonical_selectors(self):
         target = 'root//:scenario-gate'
         names = ['ordered_move', 'pkg@1/leaf/seeded_case']

@@ -7,7 +7,8 @@
     tools/test-filter [--seed N] GATE -- SCENARIO --exact
     tools/test-filter GATE -- GATE --exact
 
-BINARY is the suite name without a shard suffix. Listings execute no bodies. The run retains the caller's libtest arguments and requires a body.
+BINARY is the suite name without a shard suffix. Listings execute no bodies. The run retains the caller's libtest arguments and requires a body;
+a selector that matches no body fails both the run and its listing.
 """
 import argparse
 import json
@@ -99,8 +100,10 @@ def listing(binary, graph, config, arguments, *, target=None):
                *['--test-arg=' + a for a in (([] if inventory else ['--list']) + listing_arguments(arguments))]]
     print(f'test-filter: compiled selection on {target}', file=sys.stderr, flush=True)
     with event_logs.recorded('test-filter-list') as log:
+        # Buck's own summary counts the listing target as a passing test, not a
+        # body; keep it out of the run's transcript unless the listing fails.
         result = subprocess.run([*command[:2], '--event-log', str(log), *command[2:]],
-                                cwd=ROOT, stdout=subprocess.PIPE, text=True)
+                                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if result.returncode:
             raise ValueError(f'{binary}: compiled inventory failed\n' + (result.stdout or ''))
     reports = event_logs.test_results(log)
@@ -163,7 +166,9 @@ def plan(binaries, config, arguments, graph=None):
                 dealt[binary] = names
         inventories[binary] = names
     if not any(inventories.values()):
-        raise ValueError(f'selector {arguments!r} matched no runnable test bodies in {binaries}')
+        shards = sorted(t for t, attrs in graph.items() if attrs.get('test_binary') in binaries)
+        raise ValueError(f'selector {arguments!r} matched no runnable test bodies on {shards}; '
+                         'libtest filters are substrings, not regexes')
     assigned = owners(graph, dealt, universes)
     targets = {}
     for binary, names in inventories.items():
