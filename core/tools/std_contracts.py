@@ -474,8 +474,9 @@ def authority_contract(compiler, runtime, libraries, scratch, run, cc, engine, p
         return f'Compiler ceiling refused granted launch: {allowed.stderr!r}'
     policy('', 'Compiler')
     missing = run(launch, capture_output=True)
-    if (missing.returncode != 103 or b"not started: grant `admission`" not in missing.stderr
-            or b'hirsel: main did not start, exit status 103' not in missing.stderr.splitlines()):
+    if (missing.returncode != 103 or missing.stderr.splitlines() != [
+            b"not started: grant `Compiler` for parameter `admission` is not in the run's configuration; pass --grant Compiler",
+            b'hirsel: main did not start, exit status 103']):
         return f'missing Compiler launch grant: {missing.returncode}, {missing.stderr!r}'
     policy('Compiler', 'Exec')
     denied = run([str(compiler), 'check', *common], capture_output=True)
