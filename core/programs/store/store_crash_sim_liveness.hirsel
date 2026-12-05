@@ -503,3 +503,242 @@ fn tend_cut_survives_power_cut_at_each_stage(tasks: Tasks) -> Result[(), String]
     }
     Ok(())
 }
+
+// ---- O5: commits between a cut's quanta -------------------------------------
+fn o5_same(a: Map[u64, u8], b: Map[u64, u8]) -> bool {
+    if map.len(a) != map.len(b) {
+        return false
+    }
+    for (k, e) in a {
+        if option.copied(map.get(b, k)) != Some(e) {
+            return false
+        }
+    }
+    true
+}
+
+type O5Mixed {
+    table: Table[u64, Bytes],
+    checks: List[(u64, u8)],
+    edits: List[(u64, Option[u8])]
+}
+
+// One commit between two quanta. Its body first reads every fresh key an
+// earlier one wrote through the transaction's own `fetch`, which consults the
+// head's directory bank, then writes fresh key `i`, rewrites fresh key `i - 1`
+// and one seeded key. `model` takes the writes.
+fn o5_mixed_commit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    i: u64,
+    mut model: Map[u64, u8],
+) -> Result[Ticket, String] waits {
+    let mut checks: List[(u64, u8)] = list.new()
+    for k in O5_SEED_ROWS .. O5_SEED_ROWS + i {
+        let Some(e) = option.copied(map.get(model, k)) else {
+            return Error(string.from("O5: fresh key \(k) is not in the model"))
+        }
+        list.push(mut checks, (k, e))
+    }
+    let mut edits: List[(u64, Option[u8])] = list.new()
+    list.push(mut edits, (O5_SEED_ROWS + i, Some(2u8)))
+    if i > 0 {
+        list.push(mut edits, (O5_SEED_ROWS + i - 1, Some(3u8)))
+    }
+    list.push(mut edits, ((i * 37) % O5_SEED_ROWS, Some(1u8)))
+    let job = O5Mixed(table: clone(rows), checks: take checks, edits: clone(edits))
+    let main = main_branch(db)
+    let outcome = run_on(
+        mut db,
+        main,
+        Some(CSIM_TX_STEPS),
+        copy_env(job),
+        fn(mut tx: Tx, env: O5Mixed) -> Result[(), Error] {
+            for (k, e) in env.checks {
+                match fetch(tx, env.table, k)? {
+                    Some(v) if v == csim_value(k, e) => (),
+                    _ => return Error(Missing("o5: a fresh key did not fetch")),
+                }
+            }
+            for (k, edit) in env.edits {
+                if let Some(e) = edit {
+                    put(mut tx, env.table, k, csim_value(k, e))?
+                }
+            }
+            Ok(())
+        },
+    )
+    let ticket = match outcome {
+        Ok(Committed(done)) => done.ticket,
+        _ => return Error(string.from(
+            "O5: interleaved commit \(i) failed: a fresh key did not fetch or it was refused",
+        )),
+    }
+    for (k, edit) in edits {
+        if let Some(e) = edit {
+            map.insert(mut model, k, e)
+        }
+    }
+    Ok(ticket)
+}
+
+// One run of the interleave law: seed, settle, commit until a cut is due,
+// then alternate one `tend` quantum and one durable commit, and cut power
+// after quantum `after` and one more commit that need not be durable. After
+// recovery main holds every durable commit and, at most, that last one.
+// None when the first cut and its removals finished before quantum `after`.
+fn o5_interleave_point(tasks: Tasks, after: u64) -> Result[Option[()], String] waits {
+    let (c, _) = provide.clock(0, 0)
+    let r = provide.random(4100 + after)
+    let options = csim_publication_options()
+    let (take db, rows, root, take server) = match tend_store(tasks, c, r, true, O5_SEED_ROWS) {
+        Ok(take made) => take made,
+        Error(_) => return Error(string.from("O5: the store for quantum \(after) did not open")),
+    }
+    let mut owned = take db
+    if let Error(_) = tend_until_idle(mut owned) {
+        return Error(string.from("O5: the seeded store for quantum \(after) did not settle"))
+    }
+    let main = main_branch(owned)
+    let mut commits = 0u64
+    let mut newest: Option[Ticket] = None
+    while !cut_due(owned) && commits < 512 limit 512 {
+        match csim_commit(
+            mut owned,
+            main,
+            rows,
+            tend_edits((commits * 97) % O5_SEED_ROWS, 4, 1u8),
+        ) {
+            Ok(Some(t)) => {
+                newest = Some(t)
+            },
+            _ => return Error(string.from("O5: commit \(commits) for quantum \(after) failed")),
+        }
+        commits += 1
+    }
+    let Some(t) = newest else {
+        return Error(string.from("O5: no commit for quantum \(after)"))
+    }
+    if !cut_due(owned) {
+        return Error(string.from("O5: no cut fell due for quantum \(after)"))
+    }
+    if let Error(_) = durable(mut owned, t) {
+        return Error(string.from("O5: the commits for quantum \(after) did not become durable"))
+    }
+    let mut model = o5_expected(commits)
+    let mut installed = false
+    let mut reached = false
+    let mut mixed = 0u64
+    for q in 0u64 .. 4096 {
+        let debt = match tend_law(mut owned) {
+            Ok(take debt) => take debt,
+            Error(_) => return Error(string.from("O5: quantum \(q) before \(after) was refused")),
+        }
+        if let Cut(Install) = debt.did {
+            installed = true
+        }
+        if q == after {
+            reached = true
+            break
+        }
+        if installed && debt.removals == 0 {
+            break
+        }
+        let ticket = o5_mixed_commit(mut owned, rows, mixed, mut model)?
+        mixed += 1
+        if let Error(_) = durable(mut owned, ticket) {
+            return Error(string.from("O5: interleaved commit \(mixed) did not become durable"))
+        }
+    }
+    let acked = clone(model)
+    if reached {
+        let _ = o5_mixed_commit(mut owned, rows, mixed, mut model)?
+        mixed += 1
+    }
+    drop(take owned)
+    let mut image = sim_disk_unmount(take root, take server)
+    if !reached {
+        return Ok(None)
+    }
+    let mut plan = std.sim.world.plan(4300 + after)
+    std.sim.fs.crash(mut image, mut plan)
+    let (
+        again,
+        restarted,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(4500 + after), 16777216)
+    let dir = host.open_dir(again, "store")
+        ?=> |_| string.from("O5: the store directory is gone after quantum \(after)")
+    let mut reopened_options = clone(options)
+    reopened_options.create = false
+    let mut recovered = match open_funded(tasks, dir, c, r, reopened_options) {
+        Ok(take opened) => take opened,
+        Error(
+            _,
+        ) => return Error(string.from(
+            "O5: the store did not reopen after a power cut at quantum \(after)",
+        )),
+    }
+    let rows_again = csim_schema(mut recovered)
+        ?=> |_| string.from("O5: the schema did not bind after quantum \(after)")
+    let s = snapshot_of(recovered, main_branch(recovered))
+        ?=> |_| string.from("O5: main is gone after quantum \(after)")
+    let found = match o5_read(recovered, rows_again, s) {
+        Ok(take got) => take got,
+        Error(
+            _,
+        ) => return Error(string.from(
+            "O5: main is unreadable after a power cut at quantum \(after)",
+        )),
+    }
+    let resumed = if o5_same(found, model) {
+        mixed
+    } else if o5_same(found, acked) {
+        mixed - 1
+    } else {
+        return Error(string.from(
+            "O5: a power cut at quantum \(after) left main other than its acked prefix",
+        ))
+    }
+    // The recovered head's bank serves every fresh key the next commit reads.
+    let mut holding = clone(found)
+    let _ = o5_mixed_commit(mut recovered, rows_again, resumed, mut holding)?
+    if let Error(_) = tend_until_idle(mut recovered) {
+        return Error(string.from(
+            "O5: the resumed debt after quantum \(after) did not return to idle",
+        ))
+    }
+    match o5_packs_listed(recovered, dir) {
+        Ok(true) => (),
+        _ => return Error(string.from(
+            "O5: a pack file leaked after a power cut at quantum \(after)",
+        )),
+    }
+    close(take recovered)
+        ?=> |_| string.from("O5: the recovered store did not close after quantum \(after)")
+    let _ = sim_disk_unmount(take again, take restarted)
+    Ok(Some(()))
+}
+
+// O5 (STORE-SPEC TEND-5, TEND-8): a durable commit between every two quanta
+// of a tended cut, and a power cut after each quantum. Oracle: the model of
+// the acked commits, the transaction's own reads of the keys written after
+// the pin, and the directory listing.
+@test
+fn tend_cut_survives_power_cut_with_commits_between_quanta(
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut points = 0u64
+    // Bounded by the 4096-quantum allowance of each run.
+    for after in 0u64 .. 4096 {
+        match o5_interleave_point(tasks, after)? {
+            Some(()) => {
+                points += 1
+            },
+            None => break,
+        }
+    }
+    if points < O5_STAGES {
+        return Error(string.from("O5: the interleaved cut ran only \(points) quanta"))
+    }
+    Ok(())
+}
