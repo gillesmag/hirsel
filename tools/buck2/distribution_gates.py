@@ -341,6 +341,7 @@ def distribution_gates(out, call, Raw, reads, slots):
         "cranelift-sse": ["witness", "cranelift", "runner@1/runner/app_http_refuses_sse_handoff_over_budget"],
         # Every app HTTP Runner law, SSE included, so a new app_http_* law joins without an edit.
         "cranelift-app-http": ["laws", "cranelift", "runner@1/runner/app_http_"],
+        "cranelift-front-watch": ["witness", "cranelift", "runner@1/runner/front_watch_verdict_freezes_delivered_frames"],
         "llvm-release-sse": ["witness", "llvm", "runner@1/runner/app_http_refuses_sse_handoff_over_budget", "--release"],
         "llvm-release-budget": ["witness", "llvm", "runner@1/runner/operate_derived_budgets", "--release"],
     }
@@ -350,6 +351,20 @@ def distribution_gates(out, call, Raw, reads, slots):
                                 needs_llvm=False))
     out.append("\n" + call("suite", name="land-combined-tree",
                             tests=[f":land-combined-tree-{suffix}" for suffix in land_leaves]))
+    # The generation-switch laws the HTTP re-projection slices extend (runner_generation_laws.hirsel).
+    # Their Dir grants need the host. The released-trigger law runs alone: it alone exceeds the host cap.
+    generation = "runner_generation_laws.hirsel"
+    released = "runner@1/runner/resident_head_runs_released_trigger"
+    evidence = "sr-handoff-5340/REPORT.md"
+    out.append("\n" + call("hirsel_script_test", name="core-runner-generation-laws", script=land_driver, host=True,
+                            args=["exact", "cranelift", "--laws-of", generation, "--skip", released.rsplit("/", 1)[1]],
+                            data=[], files_env={"HIRSEL_LAND_TREE": ":land-combined-tree-inputs"}, needs_llvm=False,
+                            expected_wall_time=(187, evidence)))
+    out.append("\n" + call("hirsel_script_test", name="core-runner-generation-released-trigger", script=land_driver,
+                            host=True, args=["exact", "cranelift", "--exact", released, "--test-timeout", "600"],
+                            data=[], files_env={"HIRSEL_LAND_TREE": ":land-combined-tree-inputs"}, needs_llvm=False,
+                            expected_wall_time=(840, evidence),
+                            host_partition=(("--exact", released), "one law, timed out at 840 s on cranelift")))
     out.append("\n" + call("hirsel_script_test", name="operator-ingress", script="tools/tests/operator_ingress.py",
                             host=True, data=[], files_env={"HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]"}))
     out.append("\n" + call("hirsel_script_test", name="operator-remote", script="tools/tests/operator_remote.py",

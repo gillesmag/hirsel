@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Stage the proposed combined package tree and run an exact witness against it."""
+"""Stage the proposed combined package tree and run an exact witness, named laws or a law prefix against it."""
 
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,53 @@ def laws(compiler, libraries, backend, prefix, *profile):
     return result.returncode == 0 and not bad
 
 
+TEST = re.compile(r"^@test\s*\n(?:pub\s+)?fn\s+([a-z_][a-z0-9_]*)\s*\(", re.M)
+
+
+def exact(compiler, libraries, backend, *flags):
+    """Run the named Runner tests; each must execute and pass.
+
+    `--exact NAME` names one law; `--laws-of FILE` names every @test in the Runner file,
+    less each `--skip NAME`, so a law added to the file joins without an edit.
+    `--test-timeout SECONDS` raises the per-law bound for a law measured over the default 300.
+    """
+    names, skip, timeout = [], set(), "300"
+    pairs = iter(flags)
+    for flag in pairs:
+        value = next(pairs)
+        if flag == "--exact":
+            names.append(value)
+        elif flag == "--laws-of":
+            source = (libraries / "programs" / "runner" / value).read_text()
+            found = [f"runner@1/runner/{name}" for name in TEST.findall(source)]
+            if not found:
+                raise ValueError(f"{value} declares no @test")
+            names += found
+        elif flag == "--skip":
+            skip.add(f"runner@1/runner/{value}")
+        elif flag == "--test-timeout":
+            timeout = value
+        else:
+            raise ValueError(f"unknown exact flag {flag!r}")
+    if not skip <= set(names):
+        raise ValueError(f"skipped laws not in the selection: {sorted(skip - set(names))}")
+    names = [name for name in names if name not in skip]
+    selectors = [argument for name in names for argument in ("--exact", name)]
+    result = run(compiler, libraries, "test", "runner", "--backend", backend, *selectors,
+                 "--rerun", "--test-timeout", timeout, "--json")
+    if result.stdout:
+        print(result.stdout, end="", flush=True)
+    try:
+        rows = {row["definition"]: row for row in json.loads(result.stdout)["tests"] if row.get("refusal") is not True}
+    except (ValueError, KeyError):
+        rows = {}
+    bad = [name for name in names if rows.get(name, {}).get("source") != "executed"
+           or rows.get(name, {}).get("passed") is not True]
+    for name in bad:
+        print(f"FAIL {name} on {backend}: {'not run' if name not in rows else 'red'}", flush=True)
+    return result.returncode == 0 and not bad and set(rows) == set(names)
+
+
 def main(args):
     verb, *arguments = args
     if verb == "stage":
@@ -93,6 +141,8 @@ def main(args):
             return int(not witness(compiler, libraries, *arguments))
         if verb == "laws":
             return int(not laws(compiler, libraries, *arguments))
+        if verb == "exact":
+            return int(not exact(compiler, libraries, *arguments))
         raise ValueError(f"unknown combined-tree action {verb!r}")
 
 
