@@ -93,7 +93,7 @@ pub fn bind(
     let mut actions: List[Action] = list.with_capacity(list.len(plan.routes))
     for route in plan.routes {
         let action = if route.table == table {
-            bind_action(route, launch)?
+            bind_action(route, plan.intakes[intake].limits.handler_bytes, launch)?
         } else {
             OtherIntake
         }
@@ -115,13 +115,22 @@ pub fn bind(
 
 fn bind_action(
     route: front_plan.Route,
+    handler_bytes: u64,
     launch: Launch,
 ) -> Result[Action, front_reload.ReloadError] waits {
     if route.admission != None {
         return Error(Binding("route \(route.id) requires a stable rate handle in planned dispatch"))
     }
-    if option.is_some(route.gzip) {
-        return Error(Binding("route \(route.id) requires a bounded response transform"))
+    if let Some((_, gzip)) = route.gzip {
+        let Proxy(..) = route.action else {
+            return Error(Binding("route \(route.id) applies gzip, which only proxy routes serve"))
+        }
+        let work = front_proxy.gzip_work(gzip.max_bytes)
+        if work > handler_bytes {
+            return Error(Binding(
+                "route \(route.id) gzips up to \(gzip.max_bytes) bytes, which needs \(work) handler bytes; its intake has \(handler_bytes)",
+            ))
+        }
     }
     let action = match route.action {
         Refuse(status) => Refusal(status),
@@ -264,6 +273,8 @@ pub fn limits(intake: front_plan.Intake) -> std.http.Config noalloc {
     config.handler_ms = intake.limits.handler_ms
     config.handler_bytes = intake.limits.handler_bytes
     config.streams_max = intake.limits.streams
+    // One gzip output per connection at a time (front_proxy.compress).
+    config.reads_max = intake.limits.sockets
     config.write_ms = intake.limits.handler_ms
     let Ok(lease) = std.stream.lease(intake.limits.handler_ms) else {
         fail("validated intake has no stream lifetime")

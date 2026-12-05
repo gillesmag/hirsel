@@ -482,7 +482,7 @@ fn front_mux_req_finish(
         accept_events,
         priority_header: take priority_header,
         has_content_length,
-        gzip: front_wants_gzip(weights),
+        gzip: std.http1.wants_gzip(weights),
         http1_head: take head,
     ))
 }

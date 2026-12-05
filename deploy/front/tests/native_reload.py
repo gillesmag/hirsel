@@ -7,17 +7,21 @@ records, drain of an admitted exchange, coalescing and listener identity. This
 script keeps only what that law does not check: `--check-config`, the asset
 mount, the over-cap 413 with nothing forwarded, the control-socket trigger, a
 refusal while the previous epoch still drains, an ungranted file route, the
-`rollback` manifest, forwarded-header stripping, and recovery from the
-committed record after a restart.
+`rollback` manifest, forwarded-header stripping, recovery from the
+committed record after a restart, and response gzip in the shape of nginx-tests
+`gzip.t`, with the transform taken from `fixtures/registry.hcfg`.
 """
 
 import argparse
 import contextlib
+import gzip
 import hashlib
 import http.client
 import http.server
 import json
+import random
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -27,6 +31,21 @@ import time
 
 PACKAGE = Path(__file__).resolve().parents[1]
 ADDRESS = b"Host: front.example\r\nCF-Connecting-IP: 192.0.2.1\r\n"
+# The Registry's response transform, verbatim: the law's oracle is its configured values.
+TRANSFORM = re.search(r'\(\s*"text-gzip",\s*(Gzip\(.*?\)),\s*\)',
+                      (PACKAGE / "fixtures/registry.hcfg").read_text(), re.S)[1]
+MIN_BYTES = int(re.search(r"min_bytes: (\d+)", TRANSFORM)[1])
+MAX_BYTES = int(re.search(r"max_bytes: (\d+)", TRANSFORM)[1])
+MEDIA = re.search(r'media_prefixes: \["([^"]+)"', TRANSFORM)[1]
+# Incompressible: its gzip stream is longer than the input, the codec's worst case.
+NOISE = random.Random(4492).randbytes(MAX_BYTES + 1)
+# Served by the upstream on GET and HEAD; `ETag` is strong so its weakening is visible.
+TEXTS = {
+    "/text/large": b"".join(b"line %d of a compressible document\n" % i for i in range(200)),
+    "/text/small": b"s" * (MIN_BYTES - 1),
+    "/text/ceiling": NOISE[:MAX_BYTES],
+    "/text/over": NOISE,
+}
 
 
 def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
@@ -37,14 +56,14 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
             source: RestrictedConnector(field: "cf-connecting-ip", pending_heads: 2),
             authority: ExactHost("front.example"), table: "public",
             limits: Limits(sockets: 8, per_source: 8, body_max: 64, body_ms: 1500,
-                handler_ms: 2000, handler_bytes: 262144, streams: 1))),
+                handler_ms: 2000, handler_bytes: 4194304, streams: 1))),
         ("ready", Intake(listener: TcpPair(port: {port}, backlog: 8), source: TransportPeer,
             authority: AnyAuthority, table: "private",
             limits: Limits(sockets: 4, per_source: 4, body_max: 64, body_ms: 1500,
                 handler_ms: 2000, handler_bytes: 262144, streams: 1))),
     ],
     queries: [], admission: Admission(clients_max: 1, clients: [], classes: []),
-    transforms: [], cache: CachePolicy(private_request_fields: [], private_upstream_fields: [],
+    transforms: [("text-gzip", {TRANSFORM})], cache: CachePolicy(private_request_fields: [], private_upstream_fields: [],
         overrides: []),
     files: [
         ("payload", SmallFile(dir: "front-config", path: "{path}", cap: 64, media: "text/plain")),
@@ -68,6 +87,9 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
             request_body_max: Some({cap}), response_body_max: Some(64))),
         ("reference", Route(table: "public", paths: [Exact("/reference")],
             action: Proxy(upstream: "next", failure: Gateway), response_body_max: Some(64))),
+        ("text", Route(table: "public", paths: [Exact("/text/large"), Exact("/text/small"),
+            Exact("/text/ceiling"), Exact("/text/over")],
+            action: Proxy(upstream: "old", failure: Gateway), transform: Some("text-gzip"))),
     ],
 )
 '''.encode()
@@ -118,6 +140,11 @@ def settled(control, state, expected, digest):
 
 
 def read_response(incoming, method="GET"):
+    status, _, body = read_full(incoming, method)
+    return status, body
+
+
+def read_full(incoming, method="GET"):
     head = incoming.readline().split()
     assert head and head[0] == b"HTTP/1.1", head
     headers = http.client.parse_headers(incoming)
@@ -125,7 +152,7 @@ def read_response(incoming, method="GET"):
     body = b""
     if status >= 200 and method != "HEAD":
         body = incoming.read(int(headers.get("Content-Length", 0)))
-    return status, body
+    return status, headers, body
 
 
 def request(sock, incoming, method="GET", path="/payload", source=ADDRESS):
@@ -158,6 +185,22 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except BrokenPipeError:
             pass
+
+    def do_GET(self):
+        self.text(True)
+
+    def do_HEAD(self):
+        self.text(False)
+
+    def text(self, body):
+        payload = TEXTS[self.path]
+        self.send_response(200)
+        self.send_header("Content-Type", f"{MEDIA}plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("ETag", '"v1"')
+        self.end_headers()
+        if body:
+            self.wfile.write(payload)
 
     def log_message(self, _format, *_args):
         pass
@@ -208,6 +251,47 @@ def stop(child):
     assert child.wait(timeout=6) == 0
 
 
+def compression(origin):
+    """nginx-tests gzip.t: compress when asked, keep identity otherwise, and HEAD has no body."""
+    def send(sock, method, path, coding):
+        accept = f"Accept-Encoding: {coding}\r\n".encode() if coding else b""
+        sock.sendall(f"{method} {path} HTTP/1.1\r\n".encode() + ADDRESS + accept + b"\r\n")
+
+    def exchange(method, path, coding):
+        with unix(origin) as sock, sock.makefile("rb") as incoming:
+            send(sock, method, path, coding)
+            return read_full(incoming, method)
+
+    large = TEXTS["/text/large"]
+    # Both compressed replies share one connection: a compressed reply keeps it open.
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        for path in ("/text/large", "/text/ceiling"):
+            send(sock, "GET", path, "gzip")
+            status, headers, body = read_full(incoming)
+            assert status == 200 and headers["Content-Encoding"] == "gzip", (path, status, dict(headers), body[:80])
+            assert "accept-encoding" in headers["Vary"].lower(), headers
+            assert headers["ETag"] == 'W/"v1"', headers
+            assert gzip.decompress(body) == TEXTS[path], path
+    # One byte past max_bytes stays identity.
+    status, headers, body = exchange("GET", "/text/over", "gzip")
+    assert (status, body) == (200, NOISE) and "Content-Encoding" not in headers, headers
+    # A zero quality refuses gzip (RFC 9110 12.5.3): identity, still varying on the field.
+    for coding in (None, "gzip;q=0"):
+        status, headers, body = exchange("GET", "/text/large", coding)
+        assert (status, body) == (200, large), (coding, status)
+        assert "Content-Encoding" not in headers and headers["ETag"] == '"v1"', headers
+        assert "accept-encoding" in headers["Vary"].lower(), headers
+    # HEAD sends no body: the next response on its connection parses from its first byte.
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        send(sock, "HEAD", "/text/large", "gzip")
+        status, headers, body = read_full(incoming, "HEAD")
+        assert status == 200 and body == b"", headers
+        send(sock, "GET", "/text/small", "gzip")
+        status, headers, body = read_full(incoming)
+    assert (status, body) == (200, TEXTS["/text/small"]), status
+    assert "Content-Encoding" not in headers, headers
+
+
 def run(hirsel, binary, work, libraries, server):
     config, state, tunnel, control_dir, asset_files = [
         work / name for name in ("config", "state", "tunnel", "control", "assets")]
@@ -253,6 +337,7 @@ def run(hirsel, binary, work, libraries, server):
             holding = live.enter_context(held.makefile("rb"))
             assert request(keep, reading) == (200, b"old\n")
             assert request(keep, reading, path="/static/asset.txt") == (200, b"static asset\n")
+            compression(origin)
             with unix(origin) as limited, limited.makefile("rb") as limiting:
                 start_upload(limited, 2)
                 assert read_response(limiting)[0] == 413

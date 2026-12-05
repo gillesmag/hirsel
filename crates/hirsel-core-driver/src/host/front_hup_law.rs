@@ -443,14 +443,27 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
     readiness();
 
     // Each refusal consumes its wake and leaves the record and policy as they were.
+    // The server can still hold epoch 1 for a moment after the client has read the last
+    // response byte, so the first attempt to reach reclaim may report it as draining;
+    // retry those (each is one more reported error) until epoch 1 has been reclaimed.
+    let mut draining = 0;
     for (body, refusal) in [
         (manifest(1, &old_digest), "error stale epoch, current is 2"),
         (manifest(2, &mismatched), "error bundle digest mismatch"),
         (manifest(2, &invalid), "error "),
         (manifest(2, &moved), "error listener"),
     ] {
-        front.attempt(&body);
-        let line = front.refusal();
+        let since = Instant::now();
+        let line = loop {
+            front.attempt(&body);
+            let line = front.refusal();
+            if line != "error epoch 1 still draining" {
+                break line;
+            }
+            draining += 1;
+            assert!(since.elapsed() < WAIT, "epoch 1 never finished draining");
+            std::thread::sleep(Duration::from_millis(20));
+        };
         assert!(line.starts_with(refusal), "{line}");
         assert!(!line.contains("draining"), "{line}");
         assert_eq!(front.committed(), published);
@@ -495,7 +508,7 @@ fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
     assert!(status.success(), "{status:?} {lines:?}");
     assert_eq!(
         lines.iter().filter(|l| l.starts_with("error ")).count(),
-        9,
+        9 + draining,
         "{lines:?}"
     );
 }

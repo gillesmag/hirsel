@@ -681,6 +681,23 @@ fn higher(current: Option[u16], proposed: u16) -> Option[u16] noalloc {
     }
 }
 
+/// Whether a server that can send gzip or identity should send gzip: gzip (or,
+/// when gzip is absent, the wildcard) has positive weight at least identity's.
+pub fn wants_gzip(q: EncodingWeights) -> bool noalloc {
+    let gzip = match q.gzip {
+        Some(amount) => amount,
+        None => match q.wildcard {
+            Some(amount) => amount,
+            None => 0u16,
+        },
+    }
+    gzip > 0u16
+        && match q.identity {
+            Some(amount) => gzip >= amount,
+            None => true,
+        }
+}
+
 /// Accumulate one Accept-Encoding field. Invalid items are ignored and
 /// repeated codings keep their greatest quality.
 pub fn accept_encoding(mut q: EncodingWeights, raw: Bytes) noalloc {

@@ -101,7 +101,7 @@ pub fn relay(
             Upstream(error),
         ) => return Ok(Reply(outage(failure, std.http_client.gateway_status(error), true)?)),
     }
-    finish(req, take upstream, route, plan.cache, failure, max)
+    finish(req, body, endpoint.tasks, take upstream, route, plan.cache, failure, max)
 }
 
 fn exchange(
@@ -165,12 +165,14 @@ fn exchange(
 
 fn finish(
     req: std.http.Request,
+    body: std.http.Responder,
+    tasks: Tasks,
     take connected: std.http_client.Connection,
     route: front_plan.Route,
     cache: front_v1.CachePolicy,
     failure: front_v1.Failure,
     max: u64,
-) -> Result[std.http.Outcome, std.http.HandlerError] {
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     let mut upstream = take connected
     let (status, advertised) = response_head(upstream)
     if let Unavailable(finals, ..) = failure {
@@ -188,7 +190,28 @@ fn finish(
     }
     let mut fields: List[(Bytes, Bytes)] = list.new()
     relay_cache(mut fields, req, upstream, route.cache, cache, status)
-    if std.http.method(req) == b"HEAD" || frame == Empty || frame == ContentLength(0) {
+    let head = std.http.method(req) == b"HEAD"
+    let size = match frame {
+        ContentLength(n) => Some(n),
+        _ => if head {
+            advertised
+        } else {
+            None
+        },
+    }
+    if let Some((_, gzip)) = route.gzip {
+        let chosen = encoding(req, status, size, fields, gzip)
+        if chosen != Unchanged && !varies(fields) {
+            list.push(mut fields, (b"Vary", b"Accept-Encoding"))
+        }
+        // Hirsel gap: a gzip HEAD reply would carry the encoded length, which only the GET
+        // pays to compute, and std.http cannot send a fixed reply without Content-Length
+        // (http.hirsel:129 `response_measured`). HEAD keeps identity framing plus Vary.
+        if let (Compress, Some(n), false) = (chosen, size, head) {
+            return compress(body, tasks, take upstream, status, n, take fields, gzip, failure)
+        }
+    }
+    if head || frame == Empty || frame == ContentLength(0) {
         let mut response = if std.http.method(req) == b"HEAD" {
             match advertised {
                 Some(n) => std.http.response_measured(status, n, no_body)?,
@@ -229,6 +252,167 @@ fn finish(
         )?,
     }
     Ok(Stream(take offer))
+}
+
+/// One flate stream holds a 32 KiB block, its 36 KiB staging buffer, the u32 hash heads,
+/// u16 chain links and u32 tokens of one block, and 10 KiB of code tables (flate.hirsel
+/// `make_encoder` and `reset`), about 398 KiB, rounded up for allocator slack.
+const GZIP_CODEC_BYTES: u64 = 524288
+
+/// The largest gzip stream of length input bytes. Each 32 KiB block is written in its
+/// shortest form (api/flate.md), never longer than stored: 5 header bytes and one byte of
+/// bit padding per block, and the 10-byte gzip header and 8-byte trailer.
+fn gzip_bound(length: u64) -> u64 noalloc {
+    length + (length / 32768 + 1) * 6 + 18
+}
+
+/// The byte grant of one gzip exchange: the input, the codec and the output, which
+/// `gzipped` reserves once at its bound.
+pub fn gzip_work(length: u64) -> u64 noalloc {
+    length + gzip_bound(length) + GZIP_CODEC_BYTES
+}
+
+/// What a route's gzip transform does to one response. The rules are the Runner Front's
+/// (`runner-front-encode.hirsel` `front_encoding`), with the route's configured length
+/// bounds and media prefixes in place of the Runner's fixed ones.
+type Encoding: key = Unchanged | VaryOnly | Compress
+
+fn encoding(
+    req: std.http.Request,
+    status: u16,
+    length: Option[u64],
+    fields: List[(Bytes, Bytes)],
+    gzip: front_v1.Gzip,
+) -> Encoding {
+    let Some(n) = length else {
+        return Unchanged
+    }
+    if n < gzip.min_bytes || n > gzip.max_bytes || status == 206 {
+        return Unchanged
+    }
+    let mut typed = false
+    for (name, value) in fields {
+        if std.http1.equal_ascii(name, b"content-encoding")
+            || std.http1.equal_ascii(name, b"content-range")
+            || std.http1.equal_ascii(name, b"trailer")
+            || (
+                std.http1.equal_ascii(name, b"accept-ranges")
+                    && std.http1.equal_ascii(value, b"bytes")
+            )
+            || (
+                std.http1.equal_ascii(name, b"cache-control")
+                    && std.http1.contains(value, b"no-transform")
+            ) {
+            return Unchanged
+        }
+        if std.http1.equal_ascii(name, b"content-type") {
+            if typed || !compressible(value, gzip.media_prefixes) {
+                return Unchanged
+            }
+            typed = true
+        }
+    }
+    if !typed {
+        return Unchanged
+    }
+    let mut weights = std.http1.encoding_weights()
+    let mut at = 0u64
+    while let Some(value) = std.http.field_at(req, b"accept-encoding", at) {
+        std.http1.accept_encoding(mut weights, value)
+        at += 1
+    }
+    if std.http1.wants_gzip(weights) {
+        Compress
+    } else {
+        VaryOnly
+    }
+}
+
+fn compressible(value: Bytes, prefixes: List[String]) -> bool {
+    let mut end = 0u64
+    while end < list.len(value) && value[end] != b';' {
+        end += 1
+    }
+    let media = std.http1.trim_ows(list.slice(value, 0, end))
+    for prefix in prefixes {
+        let wanted = string.as_bytes(prefix)
+        if list.len(media) >= list.len(wanted)
+            && std.http1.equal_ascii(list.slice(media, 0, list.len(wanted)), wanted) {
+            return true
+        }
+    }
+    false
+}
+
+fn varies(fields: List[(Bytes, Bytes)]) -> bool {
+    for (name, value) in fields {
+        if std.http1.equal_ascii(name, b"vary")
+            && (std.http1.contains(value, b"accept-encoding") || std.http1.contains(value, b"*")) {
+            return true
+        }
+    }
+    false
+}
+
+/// Reads the whole fixed upstream body and replies with its gzip encoding. A read slot
+/// bounds outstanding outputs across plan generations (api/http_client.md
+/// `transform_fixed`); its grant holds the input, the codec and the output.
+fn compress(
+    body: std.http.Responder,
+    tasks: Tasks,
+    take upstream: std.http_client.Connection,
+    status: u16,
+    length: u64,
+    take fields: List[(Bytes, Bytes)],
+    gzip: front_v1.Gzip,
+    failure: front_v1.Failure,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(take permit) = std.http.read_slot(body, tasks) else {
+        return Ok(Reply(outage(failure, 503, true)?))
+    }
+    let level: u8 = int.truncate(gzip.level)
+    let work = gzip_work(length)
+    let output = match std.http_client.transform_fixed(
+        take upstream,
+        length,
+        work,
+        level,
+        gzipped,
+    ) {
+        Ok(take data) => take data,
+        Error(
+            Transfer(error),
+        ) => return Ok(Reply(outage(failure, std.http_client.gateway_status(error), true)?)),
+        Error(Workspace(_)) => return Ok(Reply(outage(failure, 503, true)?)),
+        Error(CodecFailed(_)) => return std.http.empty_reply(500, true),
+    }
+    let mut response = std.http.response(status, take output, false)?
+    for (name, value) in fields {
+        let strong = std.http1.equal_ascii(name, b"etag")
+            && list.len(value) >= 2
+            && value[0] == b'"'
+            && value[list.len(value) - 1] == b'"'
+        let mut copied = if strong {
+            std.http.copy_bytes(b"W/")
+        } else {
+            list.new()
+        }
+        list.append(mut copied, value)
+        std.http.header(mut response, std.http.copy_bytes(name), take copied)?
+    }
+    std.http.header(
+        mut response,
+        std.http.copy_bytes(b"Content-Encoding"),
+        std.http.copy_bytes(b"gzip"),
+    )?
+    std.http.hold_read(mut response, take permit, None)
+    Ok(Reply(take response))
+}
+
+fn gzipped(plain: Bytes, level: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(gzip_bound(list.len(plain)))
+    std.flate.encode(mut out, Gzip(), plain, level)
+    take out
 }
 
 fn response_head(upstream: std.http_client.Connection) -> (u16, Option[u64]) noalloc {

@@ -1,18 +1,3 @@
-fn front_wants_gzip(q: std.http1.EncodingWeights) -> bool noalloc {
-    let gzip = match q.gzip {
-        Some(weight) => weight,
-        None => match q.wildcard {
-            Some(weight) => weight,
-            None => 0u16,
-        },
-    }
-    gzip > 0u16
-        && match q.identity {
-            Some(weight) => gzip >= weight,
-            None => true,
-        }
-}
-
 fn front_accepts_gzip(raw: Bytes, head: std.http1.Head) -> bool noalloc {
     let mut weights = std.http1.encoding_weights()
     for i in 0u64 .. head.count {
@@ -24,7 +9,7 @@ fn front_accepts_gzip(raw: Bytes, head: std.http1.Head) -> bool noalloc {
             std.http1.accept_encoding(mut weights, list.slice(raw, f.value.start, f.value.end))
         }
     }
-    front_wants_gzip(weights)
+    std.http1.wants_gzip(weights)
 }
 
 type FrontEncoding: key = Unchanged | VaryEncoding | GzipEncoding

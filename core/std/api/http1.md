@@ -51,5 +51,7 @@ policies are intentionally excluded. Response coverage includes the upstream
 `accept_encoding` with each Accept-Encoding field to collect the highest
 valid weight for gzip, Brotli, identity and the wildcard. Weights are in
 thousandths. An unweighted coding has weight 1000. The caller selects the
-coding for the representations it can serve. `trim_ows` returns the view
+coding for the representations it can serve. `wants_gzip` is that choice
+for a server offering gzip and identity: gzip, or the wildcard when gzip is
+absent, has positive weight at least identity's. `trim_ows` returns the view
 after removing leading and trailing spaces and horizontal tabs.
