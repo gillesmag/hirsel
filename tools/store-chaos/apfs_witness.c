@@ -112,11 +112,14 @@ static int fill_image(size_t write_size) {
         // APFS can admit a manifest-sized write after refusing the bulk allocation.
         if (write_size > 0 && write_size < 4096)
             added += fill_until_full(fd, block, write_size);
+        total += added;
+        // A full volume can lack the metadata space to commit the filler itself;
+        // that refusal is the pressure being sought, and the Store's own write decides.
         if (fcntl(fd, F_FULLFSYNC) < 0) {
+            if (errno == ENOSPC) break;
             dprintf(2, "APFS filler F_FULLFSYNC failed: %d\n", errno);
             _exit(92);
         }
-        total += added;
     } while (added > 0);
     struct statfs fs;
     if (fstatfs(fd, &fs) < 0) _exit(94);
@@ -128,7 +131,8 @@ static int fill_image(size_t write_size) {
 static ssize_t note_write(bool pressure, int filler, ssize_t rc) {
     int saved = errno;
     if (pressure) dprintf(2, "APFS WRITE MANIFEST.tmp %zd %d\n", rc, rc < 0 ? saved : 0);
-    if (filler >= 0 && close(filler) < 0) _exit(92);
+    // Darwin releases the descriptor even when close reports the full volume.
+    if (filler >= 0 && close(filler) < 0 && errno != ENOSPC) _exit(92);
     errno = saved;
     return rc;
 }
