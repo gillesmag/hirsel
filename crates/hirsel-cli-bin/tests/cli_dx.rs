@@ -85,11 +85,13 @@ fn definition_path_diagnostics_corpus() {
         profile.report(None, None).document.to_string(),
     )
     .unwrap();
+    // A selector without the full form is invalid. A well-formed one that
+    // names no definition is not found. Both suggest the nearest definition.
     let app_paths = [
-        "main/loopback",
-        "local/appp@1/main/loopback",
-        "local/app@1/maim/loopback",
-        "local/app@1/main/loopbac",
+        ("main/loopback", false),
+        ("local/appp@1/main/loopback", true),
+        ("local/app@1/maim/loopback", true),
+        ("local/app@1/main/loopbac", true),
     ];
     let commands: &[(&[&str], &str)] = &[
         (&["build", "."], "--entry"),
@@ -122,20 +124,27 @@ fn definition_path_diagnostics_corpus() {
         (&["inspect", "."], "--dependents"),
         (&["coverage", "diff", "coverage.json"], "--test"),
     ];
-    let assert_refusal = |command: &[&str], flag, input, suggestion, status| {
+    let assert_refusal = |command: &[&str], flag, input, well_formed, suggestion, status| {
         let mut args = command.to_vec();
         args.extend([flag, input]);
         let output = run_in(dir, &args);
         let diagnostic = stderr(&output);
         assert_eq!(output.status.code(), Some(status), "{args:?}: {diagnostic}");
-        assert!(diagnostic.contains(&format!("invalid definition path {input:?}. Expected <package>@<major>/<module>/<definition>")), "{args:?}: {diagnostic}");
+        let refusal = if well_formed {
+            format!("definition {input:?} not found")
+        } else {
+            format!(
+                "invalid definition path {input:?}. Expected <package>@<major>/<module>/<definition>"
+            )
+        };
+        assert!(diagnostic.contains(&refusal), "{args:?}: {diagnostic}");
         assert!(
             diagnostic.contains(&format!("did you mean `{suggestion}`?")),
             "{args:?}: {diagnostic}"
         );
     };
     for &(command, flag) in commands {
-        for (case, input) in app_paths.into_iter().enumerate() {
+        for (case, (input, well_formed)) in app_paths.into_iter().enumerate() {
             // Inspect also accepts package-relative paths. Use a dotted typo there.
             let input = if flag == "--dependents" && case == 0 {
                 "main.loopbac"
@@ -143,20 +152,21 @@ fn definition_path_diagnostics_corpus() {
                 input
             };
             let status = if flag == "--test" { 1 } else { 2 };
-            assert_refusal(command, flag, input, app, status);
+            assert_refusal(command, flag, input, well_formed, app, status);
         }
     }
     for command in ["core-product", "std-product"] {
-        for input in [
-            "string.byte_len",
-            "coree@1/string/byte_len",
-            "core@1/strinng/byte_len",
-            "core@1/string/byte_lenn",
+        for (input, well_formed) in [
+            ("string.byte_len", false),
+            ("coree@1/string/byte_len", true),
+            ("core@1/strinng/byte_len", true),
+            ("core@1/string/byte_lenn", true),
         ] {
             assert_refusal(
                 &[command, "--store", "products"],
                 "--name",
                 input,
+                well_formed,
                 "core@1/string/byte_len",
                 2,
             );
