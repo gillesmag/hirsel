@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Build and exercise one Front on restricted Unix and dual-stack TCP listeners."""
+"""Exercise the compiled Front through its private control socket.
+
+The HUP law (crates/hirsel-core-driver/src/host/front_hup_law.rs) owns the
+signal path: publication, stale/mismatched/invalid/moved refusals, unchanged
+records, drain of an admitted exchange, coalescing and listener identity. This
+script keeps only what that law does not check: `--check-config`, the asset
+mount, the over-cap 413 with nothing forwarded, the control-socket trigger, a
+refusal while the previous epoch still drains, an ungranted file route, the
+`rollback` manifest, forwarded-header stripping, and recovery from the
+committed record after a restart.
+"""
 
 import argparse
 import contextlib
@@ -98,6 +108,15 @@ def wake(control, state, expected, digest="", rollback=False):
         return incoming.readline().strip()
 
 
+def settled(control, state, expected, digest):
+    """Wake until epoch 1 has drained: a handler drops its generation just after its reply."""
+    deadline = time.monotonic() + 4
+    while (outcome := wake(control, state, expected, digest)).startswith(b"error epoch 1 still draining"):
+        assert time.monotonic() < deadline, outcome
+        time.sleep(0.02)
+    return outcome
+
+
 def read_response(incoming, method="GET"):
     head = incoming.readline().split()
     assert head and head[0] == b"HTTP/1.1", head
@@ -117,39 +136,6 @@ def request(sock, incoming, method="GET", path="/payload", source=ADDRESS):
 def get(path):
     with unix(path) as sock, sock.makefile("rb") as incoming:
         return request(sock, incoming)
-
-
-def readiness(port):
-    for address in ("127.0.0.1", "::1"):
-        with socket.create_connection((address, port), timeout=4) as sock, sock.makefile("rb") as incoming:
-            assert request(sock, incoming, path="/ready", source=b"Host: ready\r\n") == (200, b"ready\n")
-
-
-def bound_fds(pid, origin, control, port):
-    fds = {}
-    for fd in (Path("/proc") / str(pid) / "fd").iterdir():
-        try:
-            target = str(fd.readlink())
-        except FileNotFoundError:
-            continue
-        if target.startswith("socket:["):
-            fds[target[8:-1]] = fd.name
-    names = {origin.name, control.name}
-    unix_fds = {}
-    for row in Path("/proc/net/unix").read_text().splitlines()[1:]:
-        cells = row.split()
-        if cells[6] in fds and Path(cells[-1]).name in names and cells[3] == "00010000":
-            unix_fds[Path(cells[-1]).name] = cells[6]
-    assert set(unix_fds) == names, unix_fds
-    listening = set(unix_fds.values())
-    for protocol in ("tcp", "tcp6"):
-        rows = (Path("/proc/net") / protocol).read_text().splitlines()[1:]
-        inode, = [row.split()[9] for row in rows
-                  if row.split()[1].endswith(f":{port:04X}") and row.split()[3] == "0A"]
-        listening.add(inode)
-    listeners = {fds[inode]: inode for inode in listening}
-    assert len(listeners) == 4, listeners
-    return listeners
 
 
 class Upstream(http.server.BaseHTTPRequestHandler):
@@ -197,7 +183,7 @@ def start_upload(sock, length):
 
 
 def start(binary, work, origin, control):
-    child = subprocess.Popen([binary, "--serve"], cwd=work, stdin=subprocess.PIPE, umask=0o077)
+    child = subprocess.Popen([binary, "--serve"], cwd=work, stdin=subprocess.DEVNULL, umask=0o077)
     try:
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -220,7 +206,6 @@ def stop(child):
         assert owner == Path(child.args[0]).name[:15], owner
         child.terminate()
     assert child.wait(timeout=6) == 0
-    child.stdin.close()
 
 
 def run(hirsel, binary, work, libraries, server):
@@ -241,14 +226,14 @@ def run(hirsel, binary, work, libraries, server):
         (config / name).write_bytes(body)
     (asset_files / "asset.txt").write_bytes(b"static asset\n")
     first, next_digest = bundle(state, a), bundle(state, b)
-    invalid = bundle(state, b"not an HCFG document")
     unbound = bundle(state, b.replace(b'"front-config"', b'"not-granted"', 1))
-    moved = bundle(state, b.replace(b'"origin.sock"', b'"moved.sock"'))
     net = (f"UnixRoot tunnel {tunnel};UnixListen tunnel origin.sock;"
            f"UnixRoot control {control_dir};UnixListen control reload.sock;"
            f"Listen ::/0 {port}-{port};Listen 0.0.0.0/0 {port}-{port};"
            f"Connect 127.0.0.1/32 {upstream_port}-{upstream_port}")
-    command = [hirsel, "build", PACKAGE, "--frozen", "--entry", "hirsel.ai/front@1/main/main",
+    # `assets@1` comes from the package's committed vendor store, offline.
+    command = [hirsel, "build", PACKAGE, "--frozen", "--package-store", PACKAGE / "vendor",
+               "--entry", "hirsel.ai/front@1/main/main",
                "--output", binary, "--set", "build.root_limit=134217728"]
     if libraries:
         command.extend(("--libraries", libraries))
@@ -259,11 +244,8 @@ def run(hirsel, binary, work, libraries, server):
     subprocess.run(command, check=True)
     checked = subprocess.check_output([binary, "--check-config", "baseline.hcfg"], cwd=work)
     assert checked.splitlines()[0] == f"sha256={first}".encode(), checked
-    binary_digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     child = start(binary, work, origin, control)
     try:
-        identity = bound_fds(child.pid, origin, control, port)
-        unix_inode = origin.stat().st_ino
         with contextlib.ExitStack() as live:
             keep = live.enter_context(unix(origin))
             reading = live.enter_context(keep.makefile("rb"))
@@ -275,58 +257,34 @@ def run(hirsel, binary, work, libraries, server):
                 start_upload(limited, 2)
                 assert read_response(limiting)[0] == 413
                 assert server.transfers == []
+            # Admitted on epoch 1; its body is sent only after epoch 2 publishes.
             start_upload(held, 1)
-            interim = read_response(holding)
-            assert interim[0] == 100, interim
-            readiness(port)
-            outcome = wake(control, state, 1, next_digest)
-            assert outcome == b"ok 2", outcome
-            committed = (state / "committed.front").read_bytes()
+            assert read_response(holding)[0] == 100
+            assert wake(control, state, 1, next_digest) == b"ok 2"
             assert request(keep, reading) == (200, b"new\n")
-            assert wake(control, state, 1, first).startswith(b"error stale epoch")
             assert wake(control, state, 2, first).startswith(b"error epoch 1 still draining")
             held.sendall(b"x")
-            held_reply = read_response(holding)
-            assert held_reply == (200, b"old.example:x"), held_reply
-            assert server.transfers == [("old.example", b"x")]
-            with unix(origin) as admitted, admitted.makefile("rb") as receiving:
-                start_upload(admitted, 2)
-                assert read_response(receiving)[0] == 100
-                admitted.sendall(b"xy")
-                assert read_response(receiving) == (200, b"next.example:xy")
-            assert wake(control, state, 2, invalid).startswith(b"error ")
-            assert wake(control, state, 2, unbound).startswith(b"error file route")
-            assert wake(control, state, 2, moved).startswith(b"error listener")
-            assert (state / "committed.front").read_bytes() == committed
+            # The upstream handler refuses a relayed CF-Connecting-IP, X-Forwarded-For or Cookie.
+            assert read_response(holding)[0] == 200
+            refused = settled(control, state, 2, unbound)
+            assert refused.startswith(b"error file route"), refused
             assert wake(control, state, 2, rollback=True) == b"ok 3"
             assert request(keep, reading) == (200, b"old\n")
-            assert origin.stat().st_ino == unix_inode
-            assert bound_fds(child.pid, origin, control, port) == identity
-            assert hashlib.sha256(binary.read_bytes()).hexdigest() == binary_digest
-            readiness(port)
-        manifest(state, 3, next_digest)
-        child.stdin.write(b"\0" * 128)
-        child.stdin.flush()
-        deadline = time.monotonic() + 4
-        while time.monotonic() < deadline and get(origin) != (200, b"new\n"):
-            time.sleep(0.02)
-        assert get(origin) == (200, b"new\n")
-        assert bound_fds(child.pid, origin, control, port) == identity
-        stop(child)
     finally:
-        if child.poll() is None:
-            stop(child)
+        stop(child)
     for endpoint in (origin, control):
         endpoint.unlink(missing_ok=True)
     child = start(binary, work, origin, control)
     try:
-        assert get(origin) == (200, b"new\n")
+        assert get(origin) == (200, b"old\n")
         assert wake(control, state, 2, next_digest).startswith(b"error stale epoch")
+        assert wake(control, state, 3, next_digest) == b"ok 4"
+        assert get(origin) == (200, b"new\n")
         assert wake(control, state, 4, rollback=True) == b"ok 5"
         assert get(origin) == (200, b"old\n")
     finally:
         stop(child)
-    print(f"Front native reload passed, binary sha256={binary_digest}, original Unix inode={unix_inode}")
+    print("Front control reload passed")
 
 
 def main():

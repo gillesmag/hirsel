@@ -219,6 +219,13 @@ def runner_gates(out):
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
                                        "HIRSEL_H2SPEC": "//tools/buck2:h2spec[h2spec]"},
                             data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/h2spec_gate.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
+    # deploy/front: its package laws, the control-socket E2E and the driver's real-SIGHUP law.
+    out.append("\n" + call("hirsel_script_test", name="core-deploy-front", script="tools/tests/front_gate.py",
+                            host=True,
+                            files_env={"HIRSEL_PLACE_TEST_INSTALL": "//:place-test-install",
+                                       "HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
+                                       "HIRSEL_FRONT_DRIVER_TESTS": "//:hirsel-core-driver-unittest-harness"},
+                            data=Raw('glob(["deploy/front/**", "core/core/**"]) + ["crates/hirsel-core-driver/Cargo.toml", "tools/tests/front_gate.py"]')))
     # E-qns QUIC/HTTP/3 interop runner gate: live runner.serve_edge_h3 (`http3`) + QUIC hq-interop cases.
     out.append("\n" + call("hirsel_script_test", name="core-qns-prep", script="tools/tests/qns_gate.py",
                             host=True,
