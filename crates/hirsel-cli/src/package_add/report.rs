@@ -50,7 +50,12 @@ impl Report {
         } else {
             self.id.clone()
         };
-        format!("hirsel: {verb} {id} {root} in {}", manifest.display())
+        let line = format!("hirsel: {verb} {id} {root} in {}", manifest.display());
+        // packages.md "Git sources": a source with no reference prints the branch HEAD chose.
+        match &self.chose {
+            Some(chose) => format!("{line}\n{chose}"),
+            None => line,
+        }
     }
 
     pub(super) fn with_fetches(&self, error: Failure) -> Failure {

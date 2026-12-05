@@ -11,9 +11,20 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-/// `text` with every whitespace run removed: equal for two layouts of one token stream.
+/// `text` with every whitespace run and every trailing comma before a closing bracket removed:
+/// equal for two layouts of one data value, since the formatter adds that comma only when it
+/// breaks the group over lines.
 fn compact(text: &str) -> String {
-    text.split_whitespace().collect()
+    let joined: String = text.split_whitespace().collect();
+    let mut out = String::with_capacity(joined.len());
+    let mut chars = joined.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == ',' && matches!(chars.peek(), Some(')' | ']' | '}')) {
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// What `hirsel fmt --data` writes for `text`: the oracle for every manifest `add` and `update`
