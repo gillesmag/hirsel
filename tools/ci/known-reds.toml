@@ -144,11 +144,6 @@ ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"
 first_red = "1b42855da54f"
 
-[reds."//:core-driver-installed-exec-laws"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "8685c9c52d58"
-
 [reds."//:core-driver-ios-archive-laws-driver"]
 ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
