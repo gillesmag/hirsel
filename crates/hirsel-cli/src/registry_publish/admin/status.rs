@@ -133,7 +133,12 @@ pub(super) fn run(verb: &str, operand: Option<&str>, opts: AdminOptions) -> Resu
         let mut signers = signer::Signers::discover(opts.key, opts.agent_key)
             .map_err(super::super::signer_refusal)?;
         signers
-            .authorize(&intent, &binding.grants, action, store.transport.agent())
+            .authorize(
+                &intent,
+                &binding.grants,
+                action,
+                store.transport.agent().map_err(Refusal::trust)?,
+            )
             .map_err(super::super::signer_refusal)?
     };
     let metadata = json!([intent.value(), signed.subject, signed.proof, [], []]);

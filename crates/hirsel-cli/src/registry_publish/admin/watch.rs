@@ -45,7 +45,7 @@ pub(super) fn run(scopes: &[String], opts: AdminOptions) -> Result<Receipt> {
     if let Some(scratch) = &scratch {
         store = store.with_temporary_cache(scratch.path().to_owned());
     }
-    let agent = store.transport.agent();
+    let agent = store.transport.agent().map_err(Refusal::trust)?;
     let mut signers =
         Signers::discover(opts.key.clone(), opts.agent_key.clone()).map_err(signer_refusal)?;
     use base64::{Engine as _, engine::general_purpose::STANDARD_NO_PAD};

@@ -28,3 +28,7 @@ condition = "AND"
 paths = ['^core/programs/store/bucket_order_laws\.hirsel$']
 regexTarget = "secret"
 regexes = ['^place/41/journal$']
+
+[[allowlists]]
+description = "Public rustls test-ca leaf keys (ecdsa-p256, ecdsa-p384) for the loopback TLS E2E, not credentials"
+paths = ['^crates/hirsel-cli/tests/native_roots/(leaf|untrusted)\.key$']

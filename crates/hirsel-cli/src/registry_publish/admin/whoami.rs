@@ -26,6 +26,7 @@ pub(super) fn run(opts: AdminOptions) -> Result<Receipt> {
     let agent = store
         .transport
         .agent()
+        .map_err(Refusal::trust)?
         .ok_or_else(|| Refusal::usage("whoami requires network access"))?;
     let mut signers = Signers::discover(opts.key, opts.agent_key).map_err(signer_refusal)?;
     let candidates = signers.discovered(Some(agent)).map_err(signer_refusal)?;

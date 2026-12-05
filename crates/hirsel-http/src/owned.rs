@@ -107,8 +107,8 @@ impl Transport for OwnedTransport {
 }
 
 pub fn agent(config: ureq::config::Config, profile: OwnedKex) -> io::Result<ureq::Agent> {
-    let tls = hirsel_tls::owned_client(profile, super::native_roots().into())
-        .map_err(io::Error::other)?;
+    let roots = super::native_roots().map_err(io::Error::other)?;
+    let tls = hirsel_tls::owned_client(profile, roots.into()).map_err(io::Error::other)?;
     let connector = TcpConnector::default().chain(OwnedConnector {
         profile,
         tls: tls.into(),

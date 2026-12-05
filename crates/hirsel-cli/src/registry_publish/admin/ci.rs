@@ -255,6 +255,7 @@ pub(super) fn workflow_subject(
     let agent = store
         .transport
         .agent()
+        .map_err(Refusal::trust)?
         .ok_or_else(|| Refusal::usage("forge lookup requires network access"))?;
     let id = repo
         .repo_id(agent)?
@@ -316,6 +317,7 @@ pub(super) fn run(mut opts: AdminOptions) -> Result<Receipt> {
     let agent = store
         .transport
         .agent()
+        .map_err(Refusal::trust)?
         .ok_or_else(|| Refusal::usage("forge lookup requires network access"))?;
     let id = repo.repo_id(agent)?;
     let mut signers =

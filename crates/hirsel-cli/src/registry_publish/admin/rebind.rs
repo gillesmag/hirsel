@@ -170,7 +170,7 @@ pub(super) fn apply(
                 &intent,
                 std::slice::from_ref(&signing_owner),
                 Action::Rebind,
-                store.transport.agent(),
+                store.transport.agent().map_err(Refusal::trust)?,
             )
             .map_err(signer_refusal)?;
         let metadata = json!([intent.value(), signed.subject, signed.proof, [], []]);

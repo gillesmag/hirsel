@@ -51,6 +51,7 @@ pub(super) fn enroll(operand: Option<&str>, mut opts: AdminOptions) -> Result<Re
     let http = store
         .transport
         .agent()
+        .map_err(Refusal::trust)?
         .ok_or_else(|| Refusal::usage("enrollment needs network access"))?;
     let mut additional = Vec::new();
     for (paths, owner) in [(&opts.owners, true), (&opts.publishers, false)] {

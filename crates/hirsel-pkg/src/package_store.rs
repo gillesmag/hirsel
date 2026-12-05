@@ -538,9 +538,11 @@ pub struct Transport(Option<Arc<HttpPools>>);
 
 #[derive(Default)]
 struct HttpPools {
-    url: OnceLock<ureq::Agent>,
-    registry: OnceLock<ureq::Agent>,
+    url: OnceLock<Pool>,
+    registry: OnceLock<Pool>,
 }
+
+type Pool = Result<ureq::Agent, hirsel_http::NoTrustRoots>;
 
 impl Transport {
     pub fn offline() -> Self {
@@ -553,8 +555,8 @@ impl Transport {
 
     pub fn with_agent(agent: ureq::Agent) -> Self {
         Self(Some(Arc::new(HttpPools {
-            url: OnceLock::from(agent.clone()),
-            registry: OnceLock::from(agent),
+            url: OnceLock::from(Ok(agent.clone())),
+            registry: OnceLock::from(Ok(agent)),
         })))
     }
 
@@ -562,22 +564,33 @@ impl Transport {
         self.0.is_none()
     }
 
-    pub fn agent(&self) -> Option<&ureq::Agent> {
-        Some(self.0.as_ref()?.url.get_or_init(|| http_agent(None)))
+    /// `Ok(None)` offline; an error when the host has no usable TLS trust roots.
+    pub fn agent(&self) -> Result<Option<&ureq::Agent>, hirsel_http::NoTrustRoots> {
+        let Some(pools) = &self.0 else {
+            return Ok(None);
+        };
+        match pools.url.get_or_init(|| http_agent(None)) {
+            Ok(agent) => Ok(Some(agent)),
+            Err(error) => Err(error.clone()),
+        }
     }
 
-    pub(crate) fn registry_agent(&self, workers: usize) -> Option<&ureq::Agent> {
-        Some(
-            self.0
-                .as_ref()?
-                .registry
-                .get_or_init(|| http_agent(Some(workers))),
-        )
+    pub(crate) fn registry_agent(
+        &self,
+        workers: usize,
+    ) -> Result<Option<&ureq::Agent>, hirsel_http::NoTrustRoots> {
+        let Some(pools) = &self.0 else {
+            return Ok(None);
+        };
+        match pools.registry.get_or_init(|| http_agent(Some(workers))) {
+            Ok(agent) => Ok(Some(agent)),
+            Err(error) => Err(error.clone()),
+        }
     }
 }
 
 /// The host's roots, the proxy from the environment, and the package source stall bound.
-fn http_agent(workers: Option<usize>) -> ureq::Agent {
+fn http_agent(workers: Option<usize>) -> Pool {
     let mut builder = ureq::Agent::config_builder().max_idle_connections_per_host(
         hirsel_config_schema::launch::FETCH_WORKERS.default.unwrap() as usize,
     );
@@ -586,11 +599,11 @@ fn http_agent(workers: Option<usize>) -> ureq::Agent {
             .max_idle_connections(workers)
             .max_idle_connections_per_host(workers);
     }
-    builder
-        .tls_config(hirsel_http::native_tls())
+    Ok(builder
+        .tls_config(hirsel_http::native_tls()?)
         .timeout_per_read(Some(std::time::Duration::from_secs(60)))
         .build()
-        .new_agent()
+        .new_agent())
 }
 
 /// One GET of a URL source, following only HTTPS redirects. The archive reader
@@ -601,7 +614,10 @@ pub fn fetch_https(
     receive: &mut dyn FnMut(usize) -> Result<(), String>,
     who: &str,
 ) -> Result<(PackageArchive, usize), String> {
-    let agent = transport.agent().ok_or("--offline does not fetch")?;
+    let agent = transport
+        .agent()
+        .map_err(|error| format!("{who}fetching {url} failed: {error}"))?
+        .ok_or("--offline does not fetch")?;
     let mut response = agent
         .get(url)
         .config()

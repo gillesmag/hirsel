@@ -481,7 +481,15 @@ impl Remote {
         if trusted.is_empty() && checkers.is_empty() && testers.is_empty() && signer.is_none() {
             return Ok(None);
         }
-        let endpoint = Endpoint::new(url, transport.agent().cloned(), policy, &config)?;
+        let endpoint = Endpoint::new(
+            url,
+            transport
+                .agent()
+                .map_err(|error| error.to_string())?
+                .cloned(),
+            policy,
+            &config,
+        )?;
         let session = |trusted, checkers, uploads| Self {
             endpoint: endpoint.clone(),
             trusted,

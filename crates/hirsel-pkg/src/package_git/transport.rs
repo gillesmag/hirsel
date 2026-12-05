@@ -171,6 +171,7 @@ pub fn connect(
 ) -> Result<Remote, Failure> {
     let agent = transport
         .agent()
+        .map_err(|error| cause(format!("{git}: {error}")))?
         .ok_or_else(|| cause("--offline does not fetch"))?;
     let mut url = format!("{git}/info/refs?{QUERY}");
     let mut base = git.to_string();

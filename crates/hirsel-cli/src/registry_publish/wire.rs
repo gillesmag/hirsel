@@ -183,6 +183,7 @@ fn send(
     let agent = store
         .transport
         .agent()
+        .map_err(Refusal::trust)?
         .ok_or_else(|| Refusal::usage("registry publication needs network access"))?;
     let origin = client.route().origin();
     let response = agent

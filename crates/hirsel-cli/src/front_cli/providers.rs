@@ -22,7 +22,7 @@ fn http_agent(base_url: &str) -> Result<ureq::Agent, Error> {
     if uri.scheme_str() == Some("https") {
         builder = builder
             .https_only(true)
-            .tls_config(hirsel_http::native_tls());
+            .tls_config(hirsel_http::native_tls()?);
     } else if uri.scheme_str() == Some("http") {
         let host = uri.host().unwrap_or_default();
         if !matches!(host, "127.0.0.1" | "::1" | "[::1]" | "localhost") {

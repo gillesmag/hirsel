@@ -503,7 +503,8 @@ impl TlsSocket {
     fn new(address: &Address, tcp: TcpSocket) -> Result<Self, DialError> {
         use rustls::pki_types::ServerName;
         use std::sync::OnceLock;
-        static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
+        static ROOTS: OnceLock<Result<Arc<rustls::RootCertStore>, hirsel_http::NoTrustRoots>> =
+            OnceLock::new();
         let tls_error = |error: &dyn std::fmt::Display| DialError {
             code: 1006,
             reason: format!("TLS for {}: {error}", address.host),
@@ -513,9 +514,11 @@ impl TlsSocket {
             .map_err(|error| tls_error(&error))?
             .to_owned();
         let profile = hirsel_tls::OwnedKex::provisioned().map_err(|error| tls_error(&error))?;
-        let roots = ROOTS.get_or_init(|| Arc::new(hirsel_http::native_roots()));
-        let config =
-            hirsel_tls::owned_client(profile, roots.clone()).map_err(|error| tls_error(&error))?;
+        let roots = ROOTS
+            .get_or_init(|| hirsel_http::native_roots().map(Arc::new))
+            .clone()
+            .map_err(|error| tls_error(&error))?;
+        let config = hirsel_tls::owned_client(profile, roots).map_err(|error| tls_error(&error))?;
         let mut connection = rustls::ClientConnection::new(config.into(), name)
             .map_err(|error| tls_error(&error))?;
         let mut tcp = tcp;

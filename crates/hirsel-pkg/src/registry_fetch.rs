@@ -601,7 +601,7 @@ impl<'a> Client<'a> {
     fn get(&self, path: &str, revalidate: bool) -> Result<Option<ureq::Body>> {
         let agent = self
             .transport
-            .registry_agent(self.routes.policy.workers)
+            .registry_agent(self.routes.policy.workers)?
             .ok_or("--offline does not fetch")?;
         let url = format!("{}/{path}", self.route.origin());
         let request = agent

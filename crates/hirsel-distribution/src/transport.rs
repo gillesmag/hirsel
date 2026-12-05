@@ -22,7 +22,7 @@ enum Assets {
 /// the published catalog, whichever asset source is in use.
 pub struct ReleaseSource {
     assets: Assets,
-    agent: std::sync::OnceLock<Agent>,
+    agent: std::sync::OnceLock<std::result::Result<Agent, hirsel_http::NoTrustRoots>>,
     #[cfg(test)]
     loopback_http: bool,
 }
@@ -138,12 +138,16 @@ impl ReleaseSource {
         name: &str,
         bearer: Option<&str>,
     ) -> Result<(Box<dyn Read>, Option<u64>)> {
-        let agent = self.agent.get_or_init(|| {
-            Agent::config_builder()
-                .tls_config(hirsel_http::native_tls())
-                .build()
-                .new_agent()
-        });
+        let agent = self
+            .agent
+            .get_or_init(|| {
+                Ok(Agent::config_builder()
+                    .tls_config(hirsel_http::native_tls()?)
+                    .build()
+                    .new_agent())
+            })
+            .as_ref()
+            .map_err(|error| Failure::new(Code::InvalidInput, format!("{name}: {error}")))?;
         let https_only = true;
         #[cfg(test)]
         let https_only = https_only && !self.loopback_http;

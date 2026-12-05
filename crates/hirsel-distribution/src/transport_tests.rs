@@ -71,7 +71,7 @@ fn release_transport() {
     assert!(
         source
             .agent
-            .set(Agent::config_builder().proxy(None).build().new_agent())
+            .set(Ok(Agent::config_builder().proxy(None).build().new_agent()))
             .is_ok()
     );
     let mut bytes = Vec::new();
