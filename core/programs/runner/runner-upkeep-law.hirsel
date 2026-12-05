@@ -1160,6 +1160,10 @@ fn upkeep_proxy_serve(take args: UpkeepProxyArgs) -> u64 waits {
                     Error(e) => Failed(e),
                 }
             },
+            DirWindowsBacked(..) => match host.dir_windows_backed(base) {
+                Ok(yes) => WindowsBacked(yes),
+                Error(e) => Failed(e),
+            },
             ZeroExtension(..) => match host.zero_extension(base) {
                 Ok(yes) => ZeroExtensionSupported(yes),
                 Error(e) => Failed(e),
