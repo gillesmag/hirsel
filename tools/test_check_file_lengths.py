@@ -115,7 +115,7 @@ class FileLengthRatchet(unittest.TestCase):
             self.assertIn('moved/equal.py: 1,141 lines, limit 1,140', refused.stderr)
             self.assertEqual(refused.returncode, 1)
 
-    def test_auto_tighten_ratchet_rejects_below_cap_slack_and_missing(self):
+    def test_a_change_tightens_only_the_caps_of_the_paths_it_touches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
 
@@ -129,6 +129,7 @@ class FileLengthRatchet(unittest.TestCase):
             shutil.copy2(ROOT / CHECK, root / CHECK)
             (root / 'short.hirsel').write_text('// line\n' * 1880)
             (root / 'slack.py').write_text('# line\n' * 1050)
+            (root / 'missing.py').write_text('# line\n' * 1090)
             (root / RATCHET).write_text(json.dumps({
                 'short.hirsel': {'lines': 2050, 'reason': 'fixture-lane'},
                 'slack.py': {'lines': 1150, 'reason': 'fixture-lane'},
@@ -142,19 +143,27 @@ class FileLengthRatchet(unittest.TestCase):
             self.assertIn('short.hirsel must exceed 2,000 lines in HEAD', refused.stderr)
             self.assertEqual(refused.returncode, 2)
 
+            # Stale caps on files a change does not touch never fail it.
+            (root / 'other.py').write_text('# line\n')
+            run('git', 'add', 'other.py')
+            run(sys.executable, '-B', CHECK)
+
+            (root / 'short.hirsel').write_text('// line\n' * 1881)
+            (root / 'slack.py').write_text('# line\n' * 1049)
+            run('git', 'rm', '-q', 'missing.py')
+            run('git', 'add', 'short.hirsel', 'slack.py')
             refused = run(sys.executable, '-B', CHECK, check=False)
             self.assertEqual(refused.returncode, 1)
             self.assertIn('missing.py does not exist', refused.stderr)
-            self.assertIn('short.hirsel is 1,880 lines (<= 2,000 default limit)', refused.stderr)
-            self.assertIn('slack.py is 1,050 lines, 100 below cap 1,150 (> 50 slack)', refused.stderr)
+            self.assertIn('short.hirsel is 1,881 lines (<= 2,000 default limit)', refused.stderr)
+            self.assertIn('slack.py is 1,049 lines, 101 below cap 1,150 (> 50 slack)', refused.stderr)
 
             run(sys.executable, '-B', CHECK, '--update-ratchet')
             run('git', 'add', RATCHET)
             run(sys.executable, '-B', CHECK)
             cleaned = json.loads((root / RATCHET).read_text())
             self.assertEqual(list(cleaned.keys()), ['slack.py'])
-            self.assertEqual(cleaned['slack.py']['lines'], 1050)
-
+            self.assertEqual(cleaned['slack.py']['lines'], 1049)
 
 if __name__ == '__main__':
     unittest.main()

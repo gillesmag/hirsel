@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Check staged source lengths, or maintain the caps of existing long files."""
+"""Check the lengths of the sources a change touches, or maintain the caps of existing long files.
+
+The pre-commit hook checks the index against HEAD; `fmt.py --check` checks the final tree (worktree
+and untracked files) against the merge base with origin/main, never each commit on the way. A cap's
+tightness is checked only for the paths the change touches, so a stale entry elsewhere never fails
+an unrelated change.
+"""
 
 import argparse
 import json
@@ -152,7 +158,7 @@ def check_transition(root, before, after, paths, moved=None):
         first_cap = path not in old
         explicit_raise = (new_cap > old_cap
                           or new_entry.get('raise_revision', 0) > old_entry.get('raise_revision', 0))
-        raised = (after is not None and path in changed and explicit_raise
+        raised = (path in changed and explicit_raise
                   and (first_cap or baseline < prior) and prior < new_cap == lines
                   and 'reason' in new_entry)
         if raised:
@@ -172,10 +178,10 @@ def check_transition(root, before, after, paths, moved=None):
     return ok
 
 
-def check_ratchet(root, revision):
-    """Fail when any ratchet entry is missing, at/below the default cap, or >50 lines slack."""
+def check_ratchet(root, revision, paths):
+    """Fail when a ratchet entry for one of PATHS is missing, at/below the default cap, or >50 lines slack."""
     ratchet_blob = snapshot(root, revision, {RATCHET}).get(RATCHET)
-    entries = parse_ratchet(ratchet_blob)
+    entries = {path: entry for path, entry in parse_ratchet(ratchet_blob).items() if path in set(paths)}
     if not entries:
         return True
     blobs = snapshot(root, revision, set(entries))
@@ -202,30 +208,17 @@ def check_ratchet(root, revision):
     return ok
 
 
-def check_staged(root, *, check_tightness=True):
+def check_staged(root):
     paths = git_paths(root, 'diff', '--cached', '--no-renames', '--name-only', '-z')
-    if not check_transition(root, 'HEAD', ':0', paths, renames(root, '--cached')):
-        return False
-    return check_ratchet(root, ':0') if check_tightness else True
+    return check_transition(root, 'HEAD', ':0', paths, renames(root, '--cached')) and check_ratchet(root, ':0', paths)
 
 
 def check_changed(root):
-    """Check each branch commit, the index, and the remaining worktree changes."""
+    """Check the final tree against the merge base with origin/main."""
     base = git(root, 'merge-base', 'HEAD', 'origin/main').decode().strip()
-    commits = git(root, 'rev-list', '--reverse', '--first-parent', f'{base}..HEAD').splitlines()
-    for commit in commits:
-        revision = commit.decode()
-        parent = revision + '^1'
-        paths = git_paths(root, 'diff', '--no-renames', '--name-only', '-z', parent, revision)
-        if not check_transition(root, parent, revision, paths, renames(root, parent, revision)):
-            return False
-    if not check_staged(root, check_tightness=False):
-        return False
-    paths = git_paths(root, 'diff', '--no-renames', '--name-only', '-z')
+    paths = git_paths(root, 'diff', '--no-renames', '--name-only', '-z', base)
     paths += git_paths(root, 'ls-files', '--others', '--exclude-standard', '-z')
-    if not check_transition(root, ':0', None, paths):
-        return False
-    return check_ratchet(root, None)
+    return check_transition(root, base, None, paths, renames(root, base)) and check_ratchet(root, None, paths)
 
 
 def write_ratchet(root, entries):
