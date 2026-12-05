@@ -62,14 +62,25 @@ HIRSEL_NETWORK_SETTINGS="$run_tmp/network.hcfg"
 printf '%s\n' 'host_v1.Network(udp: Some(UdpSettings(backend: Some(Epoll))))' > "$HIRSEL_NETWORK_SETTINGS"
 export TMPDIR HIRSEL_NETWORK_SETTINGS
 
-resolve_outputs() {
+# Copy each built output into the night's scratch and print the copy's path.
+# Buck2's stale sweep deletes outputs left unread for clean_stale_artifact_ttl_hours,
+# and preparation can outlast it, so no later step reads buck-out.
+stage_outputs() {
   python3 -c '
-import json, sys
+import json, shutil, sys
 from pathlib import Path
+staged = Path(sys.argv[1])
 outputs = json.load(sys.stdin)
-for target in sys.argv[1:]:
-    print(Path(outputs["root//:" + target]).resolve(strict=True))
-' "$@"
+for target in sys.argv[2:]:
+    source = Path(outputs["root//:" + target]).resolve(strict=True)
+    copy = staged / target / source.name
+    copy.parent.mkdir(parents=True)
+    if source.is_dir():
+        shutil.copytree(source, copy)
+    else:
+        shutil.copy2(source, copy)
+    print(copy)
+' "$scratch/outputs" "$@"
 }
 build_log="$run/build.log"
 : > "$build_log"
@@ -95,7 +106,7 @@ if (( build_status != 0 )); then
   exit "$build_status"
 fi
 outputs=$(cat "$build_stdout")
-resolved=$(resolve_outputs "$toolchain" "$runtime" "$recording" <<<"$outputs" 2>>"$build_log")
+resolved=$(stage_outputs "$toolchain" "$runtime" "$recording" <<<"$outputs" 2>>"$build_log")
 readarray -t paths <<<"$resolved"
 compiler="${paths[0]}/hirsel"
 export LLVM_SYS_231_PREFIX="$checkout/tools/buck2/toolchains/llvm-files"
@@ -130,7 +141,7 @@ if (( ${#law_filter[@]} == 0 )); then
   crash_runtime=core-scripted-runtime-pic
   crash_flags=()
   if crash_outputs=$(.buck2/bin/buck2 build -j4 --show-json-output "//:$bridge_target" "//:$crash_runtime" 2>>"$build_log") &&
-     crash_paths=$(resolve_outputs "$bridge_target" "$crash_runtime" <<<"$crash_outputs" 2>>"$build_log"); then
+     crash_paths=$(stage_outputs "$bridge_target" "$crash_runtime" <<<"$crash_outputs" 2>>"$build_log"); then
     readarray -t crash <<<"$crash_paths"
     crash_flags=(--bridge "${crash[0]}" --crash-runtime "${crash[1]}")
   fi
@@ -195,7 +206,7 @@ done
 mkdir -p "$run/coverage"
 for name in "${!groups[@]}"; do
   # shellcheck disable=SC2086 # one word per batch profile
-  "${paths[0]}" coverage merge ${groups[$name]} -o "$run/coverage/$name" >/dev/null \
+  "$compiler" coverage merge ${groups[$name]} -o "$run/coverage/$name" >/dev/null \
     || echo "coverage ${name%.json}: merge failed" >&2
 done
 # A 75 means the sweep stopped before a batch or Boat deferred one. Batches that
