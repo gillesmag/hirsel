@@ -330,7 +330,7 @@ fn rl9_sent_items_match_their_takes() {
             String::from_utf8_lossy(body.descriptor)
         );
         let spawned = [
-            body.descriptor.to_vec(),
+            spawn_descriptor(body.descriptor),
             65536u64.to_le_bytes().to_vec(),
             hello_client,
         ]
@@ -356,6 +356,15 @@ fn rl9_sent_items_match_their_takes() {
         );
     }
 }
+/// A `UNIT_SPAWN` argument's code descriptor: length-prefixed `bytes`, its
+/// length as a varint, then the descriptor (docs/recording.md, operation 164).
+fn spawn_descriptor(descriptor: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    hirsel_tape_format::put_varint(&mut out, descriptor.len() as u64);
+    out.extend_from_slice(descriptor);
+    out
+}
+
 /// The streams of a two-unit recording, root then `root.0`: each one's
 /// entry and frames.
 pub(super) fn rl9_streams(
@@ -448,7 +457,7 @@ fn rl9_shared_crosses_into_a_helper() {
         let body = entry.as_ref().expect("a helper entry").body();
         assert_eq!(body.value.bytes(), value(Some(1)), "{backend:?}: entry");
         let spawned = [
-            body.descriptor.to_vec(),
+            spawn_descriptor(body.descriptor),
             65536u64.to_le_bytes().to_vec(),
             value(None),
         ]
