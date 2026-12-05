@@ -35,6 +35,8 @@ fn workspace_selectors_run_the_requested_bodies() {
                 "@test fn {name}(out: Stdout) -> Result[(), ()] waits {{\n    \
                  result.unwrap(stdout.write(out, \"{package}@{major}/checks/{name}\\n\"))\n    Ok(())\n}}\n"
             )).collect::<Vec<_>>().concat();
+            // `helper` is a definition that is not a test.
+            let body = format!("{body}fn helper() -> u64 {{ 2u64 }}\n");
             law.write(&format!("work/{dir}/checks.hirsel"), body);
         }
         let workspace = if multi {
@@ -125,6 +127,15 @@ fn workspace_selectors_run_the_requested_bodies() {
                 2,
                 "members that failed",
             );
+            if multi {
+                run(
+                    locked,
+                    &["--exact", "beta.test/shared@1/checks/helper"],
+                    &[],
+                    2,
+                    "--exact \"beta.test/shared@1/checks/helper\": that definition exists but is not a test",
+                );
+            }
             run(
                 locked,
                 &["--exact", A, "--filter", "selected_one"],
@@ -136,6 +147,10 @@ fn workspace_selectors_run_the_requested_bodies() {
                 (
                     "alpha.test/shared@00/checks/selected_one",
                     "invalid definition path",
+                ),
+                (
+                    "alpha.test/shared@0/checks/helper",
+                    "--exact \"alpha.test/shared@0/checks/helper\": that definition exists but is not a test",
                 ),
                 (
                     "alpha.test/shared@0/checks/unknown",
@@ -194,7 +209,9 @@ fn workspace_selectors_report_plans_and_verdicts() {
         );
         law.write(
             &format!("{dir}/gate.hirsel"),
-            format!("@test fn {name}() -> Result[(), ()] {{ Ok(()) }}\n"),
+            format!(
+                "@test fn {name}() -> Result[(), ()] {{ Ok(()) }}\nfn helper() -> u64 {{ 2u64 }}\n"
+            ),
         );
     }
     law.library(
@@ -270,6 +287,37 @@ fn workspace_selectors_report_plans_and_verdicts() {
             assert!(err.is_empty(), "{err}");
             assert_eq!(report, json!({"mode": "list", "members": expected}));
         }
+    }
+    let not_a_test =
+        "--exact \"local/child@1/checks/helper\": that definition exists but is not a test";
+    for args in [
+        &[
+            "test",
+            "work/child",
+            "--backend",
+            "eval",
+            "--exact",
+            "local/child@1/checks/helper",
+        ][..],
+        &[
+            "test",
+            "work/child",
+            "--list",
+            "--exact",
+            "local/child@1/checks/helper",
+        ],
+        &[
+            "test",
+            "work",
+            "--workspace",
+            "--list",
+            "--exact",
+            "local/child@1/checks/helper",
+        ],
+    ] {
+        let (status, out, err) = law.run(&[args, &["--locked"]].concat());
+        assert_eq!(status, Some(2), "{args:?}\n{out}{err}");
+        assert!(err.contains(not_a_test), "{args:?}\n{err}");
     }
     let plain = PackageLaw::pass(law.run(&["test", "work", "--locked", "--workspace", "--list"]));
     assert_eq!(

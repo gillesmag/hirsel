@@ -35,6 +35,27 @@ pub fn select_tests(
             .filter(|path| owner.is_none_or(|owner| &path.0.package == owner))
     };
     runs.check_names(&own_tests().collect())?;
+    // Each --exact path already resolved to a definition; one that is not
+    // this package's test selects nothing, which is a refusal, never a pass.
+    if let Some(path) = exact
+        .iter()
+        .find(|path| !own_tests().any(|test| test == *path))
+    {
+        return Err(match owner {
+            Some(owner) if product.tests().any(|test| test == path) => format!(
+                "--exact {:?}: that test belongs to {}@{}, not to the tested package {}@{}",
+                path.to_string(),
+                path.0.package.name,
+                path.0.package.version,
+                owner.name,
+                owner.version
+            ),
+            _ => format!(
+                "--exact {:?}: that definition exists but is not a test; mark it @test or select a test",
+                path.to_string()
+            ),
+        });
+    }
     Ok(own_tests()
         .filter(|path| {
             filter.is_none_or(|filter| path.to_string().contains(filter))

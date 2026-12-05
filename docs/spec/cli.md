@@ -810,7 +810,9 @@ and link run on the `HIRSEL_JOBS` threads at once.
 its workspace member by package name and major version. Repeat `--exact` to select tests
 in one or several members. Repeating a definition selects it once. Members with no
 requested definition are skipped. The command refuses malformed paths, unknown definitions,
-and definitions outside the workspace. `--locked` checks the same workspace lock as a
+and definitions outside the workspace. With or without `--workspace`, an `--exact`
+definition that exists but is not a test of its package is refused with status 2, naming
+the selector; `--exact` never selects zero tests. `--locked` checks the same workspace lock as a
 package-directory invocation. `--filter` applies to each member and cannot be combined
 with `--exact`. To select one package, pass its directory to `hirsel test`.
 
