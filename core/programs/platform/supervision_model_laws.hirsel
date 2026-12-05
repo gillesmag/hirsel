@@ -1,14 +1,66 @@
-// An exhaustive std.model of `turn`'s exec-pipe decision (Pending, Signalled, ExitSeen,
-// PipeClosed, SpawnFailed) over two operations. The property comes from
-// docs/spec/launch.md "The launcher": a zero-byte EOF from the exec error pipe reports the
-// child Started only if the launcher has observed neither its exit nor a pending KILL or
-// TERM, counting an exit in the same batch as the EOF; otherwise the start ends Unconfirmed.
-// An exec error reports a spawn refusal. Each operation is decided once, when its pipe ends.
+// An exhaustive std.model of the launcher supervisor's reducer `turn` over every `Input`.
+// The properties come from docs/spec/launch.md "The launcher" and its Collect and Launch
+// items, and are stated over the model's own record of what each input asked for, never
+// over `State`.
 //
-// The model state keys on a mirror of `State.pending` plus ghost facts recording only what
-// was observed per operation. Each step rebuilds the real State from the mirror, runs `turn`
-// and lowers the result; a turn that touched any other field of State fails the step.
-type Obs: key = Register(u64, u8, bool) | Sig(u64, u8) | Exit(u64) | Close(u64, bool) | Abort(u64)
+// - Exec pipe: a zero-byte EOF from the exec error pipe reports the child Started only if
+//   the launcher has observed neither its exit nor a pending KILL or TERM, counting an
+//   exit in the same batch as the EOF; otherwise the start ends Unconfirmed. An exec error
+//   reports a spawn refusal. Each operation is decided once, when its pipe ends.
+// - Start queue: a start waits in order of its first request, a duplicate request shares
+//   the queued start, a queued signal only grows (none, TERM, KILL), and a start leaves the
+//   queue only while fewer than 64 starts are in flight.
+// - Front: the latest selection per group incarnation; an older cut is refused, and a
+//   selection names a serving child of that cut. Only the selected child suspends it.
+// - Store claims: one Store holder per group, and a second only as the serving candidate
+//   that names the only holder's generation; a child without a Store role holds nothing.
+// - Collection fence: while the fence is held a release is deferred, and the end of the
+//   fence applies every deferred release once; a new session drops fence and releases.
+// - Cutover: a cutover is held by (OLD, attempt); the same attempt with another command is
+//   refused, a repeat replays the saved result, the first answer is saved and reported
+//   once, a lost OLD makes every unanswered cutover uncertain, and an acknowledgement
+//   releases the saved result.
+// - Inventory and opening: a child is listed from its reservation until its end is
+//   acknowledged (a refused pending start is dropped); one PlaceOpened answers each
+//   expected opening, and only a serving child keeps its opening proof; while the proof is
+//   held an answer is not recorded, and the Store is accepted only when the proof is
+//   delivered to a started child.
+//
+// Each input family runs from its own initial state (a lane). The world keeps a mirror of
+// every field of `State`; each step rebuilds the real State from the mirror, runs `turn`
+// and lowers the result, and `inputs_touch_only_their_part` requires that an input changes
+// no field outside its family's part (Hello changes nothing). Inputs of different
+// families therefore commute, and the lanes together cover every interleaving without a
+// product of their spaces.
+//
+// Bounds: two exec operations; two queued children over 63 or 64 starts in flight; one
+// group with serving generations 1 and 2, Store control 1 and a describe child; two
+// collection attempts; one OLD with one well-formed and one malformed cutover token; and
+// the inventory of a serving child and of a describe child, each in its own lane, so an
+// input naming one child is not checked against the other's row. The End batch of 256
+// deferred releases is not reached.
+type Obs: key =
+    Register(u64, u8, bool)
+    | Sig(u64, u8)
+    | Exit(u64)
+    | Close(u64, bool)
+    | Abort(u64)
+    | Greet
+    | Sched(u8, u8)
+    | Requeue(u8, u8)
+    | Next
+    | Pick(u8, u64)
+    | Suspend(u8)
+    | Unpick
+    | Ask
+    | Hold(u8, Option[u64])
+    | Free(u8)
+    | Coll(u8, u8)
+    | CutIn(u8, u8, u8)
+    | Rec(u8, u8)
+    | Look(u8)
+    | Snap
+    | OpenIn(u8, u8)
 
 // 0 NonePending, 1 Term, 2 Kill.
 type Row: key {
@@ -26,13 +78,71 @@ type Facts: key {
 
 type Eff: key = Promoted(u64) | Drained(u64) | Refused(u64) | Killed(u64)
 
+// Every field of State, in map order; non-key values as their canonical encoding.
+type Mirror: key {
+    selected: List[(launcher.Group, u64)],
+    expected: List[(launcher.Child, Bytes)],
+    proofs: List[(launcher.Child, Bytes)],
+    children: List[(launcher.Child, Bytes)],
+    claims: List[(launcher.Group, List[launcher.Role])],
+    fenced: bool,
+    deferred: List[launcher.Attempt],
+    cuts: List[(launcher.CutoverKey, Bytes, Option[Bytes])],
+    queue: List[(launcher.Child, u8)],
+    pending: List[Row]
+}
+
+// The model's own record of one inventory child: 0 absent, 1 Pending, 2 Started, 3
+// Exited; the expected opening 0 none, 1 matching, 2 another activation.
+type Kid: key {
+    phase: u8,
+    answered: bool,
+    accepted: bool,
+    expected: u8,
+    proof: bool
+}
+
+// The model's own record of the held cutover of attempt A: its command and saved answer.
+type HeldRecord: key {
+    command: u8,
+    answer: Option[u8]
+}
+
+type Lane: key = ExecLane | QueueLane | FrontLane | ClaimLane | FenceLane | CutLane | KidLane(u8)
+
 type Sup: key {
-    pending: List[Row],
+    lane: Lane,
+    m: Mirror,
     facts: List[Facts],
-    out: List[Eff]
+    want: List[(u8, u8)],
+    inflight: u64,
+    front: Option[u64],
+    holders: List[launcher.Role],
+    fence: bool,
+    owed: List[u8],
+    held: Option[HeldRecord],
+    kids: List[Kid],
+    out: List[Bytes]
 }
 
 const OPS: u64 = 2u64
+
+// The operation of every input outside the exec family.
+const OP: u64 = 9u64
+
+const FULL: u64 = 64u64
+
+fn enc[T: codec](x: T) -> Bytes {
+    let c: std.codec.Codec[T] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(c, mut out, x))
+    take out
+}
+
+fn dec[T: codec](b: Bytes) -> T {
+    let c: std.codec.Codec[T] = std.codec.of()
+    result.unwrap(std.codec.decode(c, b))
+}
 
 fn signal_of(code: u8) -> Signal {
     if code == 1u8 {
@@ -52,6 +162,173 @@ fn code_of(signal: Signal) -> u8 {
     }
 }
 
+fn sm_group() -> launcher.Group {
+    launcher.Group(name: string.from("g"), incarnation: 1u64)
+}
+
+fn attempt(k: u8) -> launcher.Attempt {
+    launcher.Attempt(hi: 7u64, lo: int.widen(k))
+}
+
+// 0 Serving(1), 1 Serving(2), 2 StoreControl(1), 3 Describe.
+fn kid(k: u8) -> launcher.Child {
+    let role: launcher.Role = if k == 0u8 {
+        Serving(1u64)
+    } else if k == 1u8 {
+        Serving(2u64)
+    } else if k == 2u8 {
+        StoreControl(1u64)
+    } else {
+        Describe(attempt(9u8))
+    }
+    launcher.Child(group: sm_group(), role: role)
+}
+
+fn kid_of(c: launcher.Child) -> u8 {
+    for k in 0u8 .. 4u8 {
+        if kid(k) == c {
+            return k
+        }
+    }
+    fail("supervision model: a child outside the model")
+}
+
+// Cutover tokens: 0 attempt A (16 bytes), 1 malformed.
+fn sm_token(k: u8) -> Bytes {
+    let mut out: Bytes = list.new()
+    if k == 0u8 {
+        std.codec.put_u64(mut out, 7u64)
+        std.codec.put_u64(mut out, 1u64)
+    } else {
+        list.push(mut out, 1u8)
+    }
+    take out
+}
+
+// 0 and 1: two cutovers of attempt A; 2: a cutover with a malformed token; 3: not a cutover.
+fn sm_command(k: u8) -> runner.HostCommand {
+    if k == 0u8 {
+        HostCutover(sm_token(0u8), b"n", 1u64, false)
+    } else if k == 1u8 {
+        HostCutover(sm_token(0u8), b"m", 1u64, false)
+    } else if k == 2u8 {
+        HostCutover(sm_token(1u8), b"n", 1u64, false)
+    } else {
+        HostExport(b"e", false)
+    }
+}
+
+// 0 installed, 1 drift.
+fn sm_outcome(k: u8) -> runner.CutoverAnswer {
+    if k == 0u8 {
+        CutInstalled(1u64, false)
+    } else {
+        CutDrift
+    }
+}
+
+fn reply_code(r: runner.HostReply) -> u8 {
+    match r {
+        PlaceInstalled(..) => 0u8,
+        PlaceDrift => 1u8,
+        PlaceUncertain => 2u8,
+        _ => 3u8,
+    }
+}
+
+fn opening(k: u8) -> Opening {
+    let version: Option[u64] = if k == 1u8 {
+        None
+    } else {
+        Some(5u64)
+    }
+    Opening(version: version, store_id: None, n_place: 0u64, archive: None)
+}
+
+fn sm_frame() -> runner.PlaceReady {
+    runner.PlaceReady(
+        version: 0u64,
+        store_hi: 0u64,
+        store_lo: 0u64,
+        release: list.new(),
+        ready_ns: 0u64,
+        ingress_sockets: 3u64,
+        read: list.new(),
+        describe: list.new(),
+        archive: None,
+    )
+}
+
+fn sm_end() -> launcher.End {
+    launcher.End(status: Unconfirmed, report: None, readable: false, oom_kills: None)
+}
+
+fn sm_change(kind: u8, take c: launcher.Child) -> Change {
+    if kind == 0u8 {
+        Reserved(c, Some(launcher.Selection(activation: 1u64, assembly: b"a")))
+    } else if kind == 1u8 {
+        StartedChild(c)
+    } else if kind == 2u8 {
+        EndedChild(c, sm_end())
+    } else if kind == 3u8 {
+        RefusedChild(c)
+    } else if kind == 4u8 {
+        Acknowledged(c)
+    } else {
+        Answered(c, PlaceCurrent(1u64, b"r"))
+    }
+}
+
+fn open_input(kind: u8, take c: launcher.Child) -> OpenInput {
+    if kind == 0u8 {
+        Expect(c, opening(1u8))
+    } else if kind == 1u8 {
+        Expect(c, opening(2u8))
+    } else if kind == 2u8 {
+        Ready(c, sm_frame())
+    } else if kind == 3u8 {
+        Invalidate(c)
+    } else if kind == 4u8 {
+        CatalogAccepted(c)
+    } else if kind == 5u8 {
+        Delivered(c)
+    } else {
+        Reopen(c)
+    }
+}
+
+fn collection_input(kind: u8, a: u8) -> CollectionInput {
+    if kind == 0u8 {
+        Begin
+    } else if kind == 1u8 {
+        Release(attempt(a))
+    } else if kind == 2u8 {
+        Query
+    } else if kind == 3u8 {
+        End
+    } else {
+        Reset
+    }
+}
+
+// kind: 0 Route, 1 Forwarded, 2 Answer, 3 Lost, 4 Ack, 5 Keys.
+fn cut_input(kind: u8, x: u8, y: u8) -> CutInput {
+    let old = kid(0u8)
+    if kind == 0u8 {
+        Route(old, sm_command(x))
+    } else if kind == 1u8 {
+        Forwarded(old, sm_command(x))
+    } else if kind == 2u8 {
+        Answer(old, sm_token(x), sm_outcome(y))
+    } else if kind == 3u8 {
+        Lost(old)
+    } else if kind == 4u8 {
+        Ack(old, attempt(1u8))
+    } else {
+        Keys
+    }
+}
+
 fn input_of(o: Obs) -> Input {
     match o {
         Register(op, code, exited) => Pending(op, signal_of(code), exited),
@@ -59,6 +336,22 @@ fn input_of(o: Obs) -> Input {
         Exit(op) => ExitSeen(op),
         Close(op, exited) => PipeClosed(op, exited),
         Abort(op) => SpawnFailed(op),
+        Greet => Hello,
+        Sched(k, code) => Schedule(OP, kid(k), signal_of(code)),
+        Requeue(k, code) => SignalQueued(OP, kid(k), signal_of(code)),
+        Next => NextStart(OP),
+        Pick(k, cut) => SelectFront(OP, kid(k), cut),
+        Suspend(k) => SuspendFront(OP, kid(k)),
+        Unpick => ClearFront(OP, sm_group()),
+        Ask => SelectedFront(OP, sm_group()),
+        Hold(k, old) => Claim(OP, kid(k), old),
+        Free(k) => ReleaseClaim(OP, kid(k)),
+        Coll(kind, a) => Collection(OP, collection_input(kind, a)),
+        CutIn(kind, x, y) => Cut(OP, cut_input(kind, x, y)),
+        Rec(kind, k) => Record(OP, sm_change(kind, kid(k))),
+        Look(k) => Inspect(OP, kid(k)),
+        Snap => Snapshot(OP),
+        OpenIn(kind, k) => Open(OP, open_input(kind, kid(k))),
     }
 }
 
@@ -69,58 +362,135 @@ fn op_of(o: Obs) -> u64 {
         Exit(op) => op,
         Close(op, _) => op,
         Abort(op) => op,
+        _ => OP,
     }
 }
 
-fn raise(s: Sup) -> State {
-    let mut pending: Map[u64, PendingExec] = map.new()
-    for row in s.pending {
+fn raise(m: Mirror) -> State {
+    let mut s = initial()
+    for (g, cut) in m.selected {
+        map.insert(mut s.selected, clone(g), cut)
+    }
+    for (c, b) in m.expected {
+        map.insert(mut s.opens.expected, clone(c), dec(b))
+    }
+    for (c, b) in m.proofs {
+        map.insert(mut s.opens.proofs, clone(c), dec(b))
+    }
+    for (c, b) in m.children {
+        map.insert(mut s.children, clone(c), dec(b))
+    }
+    for (g, roles) in m.claims {
+        map.insert(mut s.claims, clone(g), clone(roles))
+    }
+    s.fenced = m.fenced
+    for a in m.deferred {
+        map.insert(mut s.deferred, a, true)
+    }
+    for (key, raw, answer) in m.cuts {
+        let saved: Option[runner.HostReply] = match answer {
+            Some(b) => Some(dec(b)),
+            None => None,
+        }
+        map.insert(mut s.cuts, clone(key), HeldCut(command: clone(raw), answer: take saved))
+    }
+    for (c, code) in m.queue {
+        map.insert(mut s.queue, clone(c), signal_of(code))
+    }
+    for row in m.pending {
         map.insert(
-            mut pending,
+            mut s.pending,
             row.op,
             PendingExec(signal: signal_of(row.signal), exited: row.exited),
         )
     }
-    let mut state = initial()
-    state.pending = take pending
-    take state
+    take s
 }
 
-fn lower(s: State) -> List[Row] {
-    if map.len(s.selected) != 0u64
-        || map.len(s.opens.expected) != 0u64
-        || map.len(s.opens.proofs) != 0u64
-        || map.len(s.children) != 0u64
-        || map.len(s.claims) != 0u64
-        || s.fenced
-        || map.len(s.deferred) != 0u64
-        || map.len(s.cuts) != 0u64
-        || map.len(s.queue) != 0u64 {
-        fail("an exec-pipe input changed state outside the pending operations")
+fn lower(s: State) -> Mirror {
+    let mut m = Mirror(
+        selected: list.new(),
+        expected: list.new(),
+        proofs: list.new(),
+        children: list.new(),
+        claims: list.new(),
+        fenced: s.fenced,
+        deferred: list.new(),
+        cuts: list.new(),
+        queue: list.new(),
+        pending: list.new(),
+    )
+    for (g, cut) in s.selected {
+        list.push(mut m.selected, (clone(g), cut))
     }
-    let mut rows: List[Row] = list.new()
+    for (c, o) in s.opens.expected {
+        list.push(mut m.expected, (clone(c), enc(o)))
+    }
+    for (c, r) in s.opens.proofs {
+        list.push(mut m.proofs, (clone(c), enc(r)))
+    }
+    for (c, row) in s.children {
+        list.push(mut m.children, (clone(c), enc(row)))
+    }
+    for (g, roles) in s.claims {
+        list.push(mut m.claims, (clone(g), clone(roles)))
+    }
+    for (a, kept) in s.deferred {
+        if !kept {
+            fail("supervision model: a deferred release that is not held")
+        }
+        list.push(mut m.deferred, a)
+    }
+    for (key, cut) in s.cuts {
+        let answer: Option[Bytes] = match cut.answer {
+            Some(r) => Some(enc(r)),
+            None => None,
+        }
+        list.push(mut m.cuts, (clone(key), clone(cut.command), take answer))
+    }
+    for (c, signal) in s.queue {
+        list.push(mut m.queue, (clone(c), code_of(signal)))
+    }
     for (op, exec) in s.pending {
         let row = Row(op: op, signal: code_of(exec.signal), exited: exec.exited)
-        let mut at = list.len(rows)
-        while at > 0u64 && rows[at - 1u64].op > op {
+        let mut at = list.len(m.pending)
+        while at > 0u64 && m.pending[at - 1u64].op > op {
             at -= 1u64
         }
-        list.insert(mut rows, at, row)
+        list.insert(mut m.pending, at, row)
     }
-    take rows
+    take m
 }
 
-fn lower_effect(e: Effect) -> Eff {
+fn effects(s: Sup) -> List[Effect] {
+    let mut out: List[Effect] = list.new()
+    for b in s.out {
+        list.push(mut out, dec(b))
+    }
+    take out
+}
+
+fn lower_effect(e: Effect) -> Option[Eff] {
     match e {
-        Promote(op) => Promoted(op),
-        DrainUnconfirmed(op, _) => Drained(op),
-        RefuseSpawn(op) => Refused(op),
-        SignalChild(op, Kill) => Killed(op),
-        _ => fail("an exec-pipe input produced an effect outside the exec protocol"),
+        Promote(op) => Some(Promoted(op)),
+        DrainUnconfirmed(op, _) => Some(Drained(op)),
+        RefuseSpawn(op) => Some(Refused(op)),
+        SignalChild(op, Kill) => Some(Killed(op)),
+        _ => None,
     }
 }
 
-fn sup_actions(s: Sup, mut out: List[Obs]) {
+fn exec_effects(s: Sup) -> List[Eff] {
+    let mut out: List[Eff] = list.new()
+    for e in effects(s) {
+        if let Some(x) = lower_effect(e) {
+            list.push(mut out, x)
+        }
+    }
+    take out
+}
+
+fn exec_actions(s: Sup, mut out: List[Obs]) {
     for op in 0u64 .. OPS {
         let f = s.facts[op]
         if !f.registered {
@@ -142,34 +512,342 @@ fn sup_actions(s: Sup, mut out: List[Obs]) {
     }
 }
 
-fn sup_step(s: Sup, o: Obs) -> Sup {
-    let (take after, take effects) = turn(raise(s), input_of(o), 0u64)
-    let mut out: List[Eff] = list.new()
-    for e in effects {
-        list.push(mut out, lower_effect(e))
+fn sup_actions(s: Sup, mut out: List[Obs]) {
+    list.push(mut out, Greet)
+    match s.lane {
+        ExecLane => exec_actions(s, mut out),
+        // One in-flight start (operation 0) ends and registers again around the bound.
+        QueueLane => {
+            for k in 0u8 .. 2u8 {
+                for code in 0u8 .. 3u8 {
+                    list.push(mut out, Sched(k, code))
+                    list.push(mut out, Requeue(k, code))
+                }
+            }
+            list.push(mut out, Next)
+            if s.inflight == FULL {
+                list.push(mut out, Abort(0u64))
+            } else {
+                list.push(mut out, Register(0u64, 0u8, false))
+            }
+        },
+        FrontLane => {
+            for k in 0u8 .. 4u8 {
+                list.push(mut out, Pick(k, 1u64))
+                list.push(mut out, Pick(k, 2u64))
+                list.push(mut out, Suspend(k))
+            }
+            list.push(mut out, Unpick)
+            list.push(mut out, Ask)
+        },
+        ClaimLane => {
+            for k in 0u8 .. 4u8 {
+                list.push(mut out, Hold(k, None))
+                list.push(mut out, Hold(k, Some(1u64)))
+                list.push(mut out, Hold(k, Some(2u64)))
+                list.push(mut out, Free(k))
+            }
+        },
+        FenceLane => {
+            list.push(mut out, Coll(0u8, 0u8))
+            list.push(mut out, Coll(1u8, 0u8))
+            list.push(mut out, Coll(1u8, 1u8))
+            list.push(mut out, Coll(2u8, 0u8))
+            list.push(mut out, Coll(3u8, 0u8))
+            list.push(mut out, Coll(4u8, 0u8))
+        },
+        CutLane => {
+            for x in 0u8 .. 4u8 {
+                list.push(mut out, CutIn(0u8, x, 0u8))
+            }
+            list.push(mut out, CutIn(1u8, 0u8, 0u8))
+            list.push(mut out, CutIn(1u8, 1u8, 0u8))
+            for x in 0u8 .. 2u8 {
+                list.push(mut out, CutIn(2u8, x, 0u8))
+                list.push(mut out, CutIn(2u8, x, 1u8))
+            }
+            list.push(mut out, CutIn(3u8, 0u8, 0u8))
+            list.push(mut out, CutIn(4u8, 0u8, 0u8))
+            list.push(mut out, CutIn(5u8, 0u8, 0u8))
+        },
+        KidLane(k) => {
+            for kind in 0u8 .. 6u8 {
+                list.push(mut out, Rec(kind, k))
+            }
+            list.push(mut out, Look(k))
+            for kind in 0u8 .. 7u8 {
+                list.push(mut out, OpenIn(kind, k))
+            }
+            list.push(mut out, Snap)
+        },
     }
-    let mut facts = clone(s.facts)
-    let op = op_of(o)
+}
+
+fn kid_slot(k: u8) -> u64 {
+    if k == 0u8 {
+        0u64
+    } else {
+        1u64
+    }
+}
+
+// The model's own transition of its records, from the spec in the header.
+fn spec_step(mut n: Sup, o: Obs) {
     match o {
-        Register(_, code, exited) => {
-            facts[op].registered = true
-            facts[op].signal_seen = code != 0u8
-            facts[op].exit_seen = exited
+        Register(op, code, exited) => {
+            if n.lane == QueueLane {
+                n.inflight = FULL
+            } else {
+                n.facts[op].registered = true
+                n.facts[op].signal_seen = code != 0u8
+                n.facts[op].exit_seen = exited
+            }
         },
-        Sig(_, _) => {
-            facts[op].signal_seen = true
+        Sig(op, _) => {
+            n.facts[op].signal_seen = true
         },
-        Exit(_) => {
-            facts[op].exit_seen = true
+        Exit(op) => {
+            n.facts[op].exit_seen = true
         },
-        Close(_, _) => {
-            facts[op].ended = true
+        Close(op, _) => {
+            n.facts[op].ended = true
         },
-        Abort(_) => {
-            facts[op].ended = true
+        Abort(op) => {
+            if n.lane == QueueLane {
+                n.inflight = FULL - 1u64
+            } else {
+                n.facts[op].ended = true
+            }
         },
+        Greet => (),
+        Sched(k, code) => {
+            let mut queued = false
+            for w in n.want {
+                if w.0 == k {
+                    queued = true
+                }
+            }
+            if !queued {
+                list.push(mut n.want, (k, code))
+            }
+            start_next(mut n)
+        },
+        Requeue(k, code) => {
+            for i in 0u64 .. list.len(n.want) {
+                if n.want[i].0 == k && code > n.want[i].1 {
+                    n.want[i].1 = code
+                }
+            }
+        },
+        Next => start_next(mut n),
+        Pick(k, cut) => {
+            if pick_allowed(n, k, cut) {
+                n.front = Some(cut)
+            }
+        },
+        Suspend(k) => {
+            if suspend_allowed(n, k) {
+                n.front = None
+            }
+        },
+        Unpick => {
+            n.front = None
+        },
+        Ask => (),
+        Hold(k, old) => {
+            if store_role(k) && hold_allowed(n, k, old) {
+                list.push(mut n.holders, kid(k).role)
+            }
+        },
+        Free(k) => {
+            for i in 0u64 .. list.len(n.holders) {
+                if n.holders[i] == kid(k).role {
+                    let _ = list.remove(mut n.holders, i)
+                    break
+                }
+            }
+        },
+        Coll(kind, a) => {
+            if kind == 0u8 {
+                n.fence = true
+            } else if kind == 1u8 {
+                if n.fence && !list.contains(n.owed, a) {
+                    list.push(mut n.owed, a)
+                }
+            } else if kind == 3u8 {
+                n.fence = false
+                n.owed = list.new()
+            } else if kind == 4u8 {
+                n.fence = false
+                n.owed = list.new()
+            }
+        },
+        CutIn(kind, x, y) => cut_spec_step(mut n, kind, x, y),
+        Rec(kind, k) => kid_record(mut n, kind, kid_slot(k)),
+        Look(_) => (),
+        Snap => (),
+        OpenIn(kind, k) => kid_open(mut n, kind, k),
     }
-    Sup(pending: lower(after), facts: take facts, out: take out)
+}
+
+// Pops the head of the start queue while fewer than 64 starts are in flight.
+fn start_next(mut n: Sup) {
+    if n.inflight < FULL && list.len(n.want) != 0u64 {
+        let _ = list.remove(mut n.want, 0u64)
+    }
+}
+
+fn serving_gen(k: u8) -> Option[u64] {
+    match kid(k).role {
+        Serving(gen) => Some(gen),
+        _ => None,
+    }
+}
+
+fn pick_allowed(n: Sup, k: u8, cut: u64) -> bool {
+    let Some(gen) = serving_gen(k) else {
+        return false
+    }
+    gen == cut
+        && match n.front {
+            Some(now) => now <= cut,
+            None => true,
+        }
+}
+
+fn suspend_allowed(n: Sup, k: u8) -> bool {
+    let Some(gen) = serving_gen(k) else {
+        return false
+    }
+    n.front == Some(gen)
+}
+
+fn store_role(k: u8) -> bool {
+    match kid(k).role {
+        Serving(_) => true,
+        StoreControl(_) => true,
+        Install(_) => true,
+        _ => false,
+    }
+}
+
+fn role_gen(r: launcher.Role) -> Option[u64] {
+    match r {
+        Serving(gen) => Some(gen),
+        StoreControl(gen) => Some(gen),
+        _ => None,
+    }
+}
+
+// One Store holder, and a second only as the serving candidate naming the only holder.
+fn hold_allowed(n: Sup, k: u8, old: Option[u64]) -> bool {
+    if list.len(n.holders) == 0u64 {
+        return true
+    }
+    if list.len(n.holders) != 1u64 || serving_gen(k) == None {
+        return false
+    }
+    match role_gen(n.holders[0u64]) {
+        Some(gen) => old == Some(gen),
+        None => false,
+    }
+}
+
+fn cut_spec_step(mut n: Sup, kind: u8, x: u8, y: u8) {
+    if kind == 1u8 && x < 2u8 && n.held == None {
+        n.held = Some(HeldRecord(command: x, answer: None))
+    } else if kind == 2u8 && x == 0u8 {
+        if let Some(h) = n.held {
+            if h.answer == None {
+                n.held = Some(HeldRecord(command: h.command, answer: Some(y)))
+            }
+        }
+    } else if kind == 3u8 {
+        if let Some(h) = n.held {
+            if h.answer == None {
+                n.held = Some(HeldRecord(command: h.command, answer: Some(2u8)))
+            }
+        }
+    } else if kind == 4u8 {
+        n.held = None
+    }
+}
+
+fn kid_forget(mut n: Sup, i: u64) {
+    n.kids[i].expected = 0u8
+    n.kids[i].proof = false
+}
+
+fn kid_record(mut n: Sup, kind: u8, i: u64) {
+    let phase = n.kids[i].phase
+    if kind == 0u8 {
+        if phase == 0u8 {
+            n.kids[i].phase = 1u8
+            n.kids[i].answered = false
+            n.kids[i].accepted = false
+        }
+    } else if kind == 1u8 {
+        if phase == 1u8 {
+            n.kids[i].phase = 2u8
+        }
+    } else if kind == 2u8 {
+        kid_forget(mut n, i)
+        if phase != 0u8 {
+            n.kids[i].phase = 3u8
+        }
+    } else if kind == 3u8 {
+        if phase == 1u8 {
+            kid_forget(mut n, i)
+            n.kids[i].phase = 0u8
+        }
+    } else if kind == 4u8 {
+        if phase == 3u8 {
+            n.kids[i].phase = 0u8
+            n.kids[i].answered = false
+            n.kids[i].accepted = false
+        }
+    } else {
+        if phase != 0u8 && !n.kids[i].proof {
+            n.kids[i].answered = true
+        }
+    }
+}
+
+fn kid_open(mut n: Sup, kind: u8, k: u8) {
+    let i = kid_slot(k)
+    if kind == 0u8 {
+        n.kids[i].expected = 1u8
+    } else if kind == 1u8 {
+        n.kids[i].expected = 2u8
+    } else if kind == 2u8 {
+        if n.kids[i].phase == 2u8 {
+            n.kids[i].accepted = false
+        }
+        n.kids[i].proof = n.kids[i].expected == 1u8 && serving_gen(k) != None
+        n.kids[i].expected = 0u8
+    } else if kind == 3u8 {
+        kid_forget(mut n, i)
+        if n.kids[i].phase == 2u8 {
+            n.kids[i].accepted = false
+        }
+    } else if kind == 5u8 {
+        if n.kids[i].proof && n.kids[i].phase == 2u8 {
+            n.kids[i].accepted = true
+        }
+        n.kids[i].proof = false
+    }
+}
+
+fn sup_step(s: Sup, o: Obs) -> Sup {
+    let (take after, take out) = turn(raise(s.m), input_of(o), 0u64)
+    let mut n = clone(s)
+    n.m = lower(after)
+    n.out = list.new()
+    for e in out {
+        list.push(mut n.out, enc(e))
+    }
+    spec_step(mut n, o)
+    take n
 }
 
 fn decisions(out: List[Eff]) -> List[Eff] {
@@ -187,7 +865,10 @@ fn decisions(out: List[Eff]) -> List[Eff] {
 // batch) nor a pending KILL or TERM was observed; otherwise Unconfirmed. An exec error is
 // a refusal. Each is one decision for the ended operation.
 fn decides_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
-    let decided = decisions(next.out)
+    if prev.lane != ExecLane {
+        return true
+    }
+    let decided = decisions(exec_effects(next))
     match o {
         Close(op, batch_exit) => {
             let f = prev.facts[op]
@@ -203,47 +884,396 @@ fn decides_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
     }
 }
 
-// An effect always names the operation whose observation produced it.
+fn effect_op(e: Effect) -> u64 {
+    match e {
+        SignalChild(op, _) => op,
+        Promote(op) => op,
+        DrainUnconfirmed(op, _) => op,
+        RefuseSpawn(op) => op,
+        Inspected(op, _) => op,
+        Inventoried(op, _) => op,
+        SpawnChild(op, _, _) => op,
+        ChangedFront(op, _) => op,
+        Selected(op, _) => op,
+        OpenChecked(op, _) => op,
+        AcceptStore(op, _) => op,
+        ReplayOpen(op, _) => op,
+        Claimed(op, _) => op,
+        CollectionStep(op, _) => op,
+        CutStep(op, _) => op,
+    }
+}
+
+// An effect always names the operation whose input produced it.
 fn effects_name_their_operation(prev: Sup, o: Obs, next: Sup) -> bool {
     let op = op_of(o)
-    for e in next.out {
-        let named = match e {
-            Promoted(x) => x,
-            Drained(x) => x,
-            Refused(x) => x,
-            Killed(x) => x,
-        }
-        if named != op {
+    for e in effects(next) {
+        if effect_op(e) != op {
             return false
         }
     }
     true
 }
 
-fn promoted(s: Sup) -> bool {
-    list.any(
-        s.out,
-        scoped fn(e: Eff) -> bool {
-            if let Promoted(_) = e {
-                true
-            } else {
-                false
+// The part of State each input family may change. Hello changes nothing.
+fn inputs_touch_only_their_part(prev: Sup, o: Obs, next: Sup) -> bool {
+    let a = clone(prev.m)
+    let b = clone(next.m)
+    let mut part = clone(b)
+    match o {
+        Register(..) | Sig(..) | Exit(_) | Close(..) | Abort(_) => {
+            part.pending = clone(a.pending)
+        },
+        Sched(..) | Requeue(..) | Next => {
+            part.queue = clone(a.queue)
+        },
+        Pick(..) | Suspend(_) | Unpick | Ask => {
+            part.selected = clone(a.selected)
+        },
+        Hold(..) | Free(_) => {
+            part.claims = clone(a.claims)
+        },
+        Coll(..) => {
+            part.fenced = a.fenced
+            part.deferred = clone(a.deferred)
+        },
+        CutIn(..) => {
+            part.cuts = clone(a.cuts)
+        },
+        Rec(..) | Look(_) | Snap | OpenIn(..) => {
+            part.children = clone(a.children)
+            part.expected = clone(a.expected)
+            part.proofs = clone(a.proofs)
+        },
+        Greet => {
+            if list.len(next.out) != 0u64 {
+                return false
             }
         },
-    )
+    }
+    part == a
+}
+
+fn spawned(next: Sup) -> List[(u8, u8)] {
+    let mut out: List[(u8, u8)] = list.new()
+    for e in effects(next) {
+        if let SpawnChild(_, c, signal) = e {
+            list.push(mut out, (kid_of(c), code_of(signal)))
+        }
+    }
+    take out
+}
+
+// A start leaves the queue in the order of its first request, with its grown signal, and
+// only while fewer than 64 starts are in flight.
+fn queue_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
+    if prev.lane != QueueLane {
+        return true
+    }
+    let got = spawned(next)
+    match o {
+        Sched(..) | Next => {
+            let before = list.len(next.want) + list.len(got)
+            let mut shown = clone(prev.want)
+            if let Sched(k, code) = o {
+                let mut queued = false
+                for w in prev.want {
+                    if w.0 == k {
+                        queued = true
+                    }
+                }
+                if !queued {
+                    list.push(mut shown, (k, code))
+                }
+            }
+            if prev.inflight < FULL && list.len(shown) != 0u64 {
+                list.len(got) == 1u64 && got[0u64] == shown[0u64] && before == list.len(shown)
+            } else {
+                list.len(got) == 0u64
+            }
+        },
+        _ => list.len(got) == 0u64,
+    }
+}
+
+// The step reported exactly this one effect.
+fn is_effect(next: Sup, take e: Effect) -> bool {
+    list.len(next.out) == 1u64 && next.out[0u64] == enc(e)
+}
+
+fn the_effect(next: Sup) -> Option[Effect] {
+    let out = effects(next)
+    if list.len(out) != 1u64 {
+        return None
+    }
+    Some(clone(out[0u64]))
+}
+
+// The latest selection per group incarnation; an older cut is refused.
+fn front_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
+    if prev.lane != FrontLane {
+        return true
+    }
+    match o {
+        Pick(k, cut) => is_effect(next, ChangedFront(OP, pick_allowed(prev, k, cut))),
+        Suspend(k) => is_effect(next, ChangedFront(OP, suspend_allowed(prev, k))),
+        Ask => is_effect(next, Selected(OP, prev.front)),
+        _ => list.len(next.out) == 0u64,
+    }
+}
+
+fn claims_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
+    if prev.lane != ClaimLane {
+        return true
+    }
+    match o {
+        Hold(k, old) => is_effect(next, Claimed(OP, !store_role(k) || hold_allowed(prev, k, old))),
+        _ => list.len(next.out) == 0u64,
+    }
+}
+
+fn attempts_of(list_of: List[launcher.Attempt]) -> List[u8] {
+    let mut out: List[u8] = list.new()
+    for a in list_of {
+        if a.lo == 0u64 {
+            list.push(mut out, 0u8)
+        } else {
+            list.push(mut out, 1u8)
+        }
+    }
+    take out
+}
+
+fn same_set(a: List[u8], b: List[u8]) -> bool {
+    if list.len(a) != list.len(b) {
+        return false
+    }
+    for x in a {
+        if !list.contains(b, x) {
+            return false
+        }
+    }
+    true
+}
+
+// While the fence is held a release is deferred; the fence's end applies each once.
+fn collection_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
+    if prev.lane != FenceLane {
+        return true
+    }
+    let Coll(kind, a) = o else {
+        return list.len(next.out) == 0u64
+    }
+    let Some(CollectionStep(_, decision)) = the_effect(next) else {
+        return false
+    }
+    match decision {
+        Fenced(on) => (kind == 0u8 && on) || (kind == 2u8 && on == prev.fence),
+        Drop(freed, more) => {
+            let got = attempts_of(freed)
+            let wanted: List[u8] = if kind == 1u8 {
+                if prev.fence {
+                    list.new()
+                } else {
+                    [a]
+                }
+            } else if kind == 3u8 {
+                clone(prev.owed)
+            } else {
+                return false
+            }
+            !more && same_set(got, wanted)
+        },
+        DropAll => kind == 4u8,
+    }
+}
+
+// The abstract shape of a cutover decision: 0 forward, 1 refused, 2 results by reply code,
+// 3 held keys.
+fn cut_shape(d: CutDecision) -> (u8, List[u8]) {
+    match d {
+        Forward => (0u8, list.new()),
+        HeldKeys(keys) => {
+            let mut held: List[u8] = list.new()
+            for key in keys {
+                if key.old == kid(0u8) && key.attempt == attempt(1u8) {
+                    list.push(mut held, 0u8)
+                } else {
+                    list.push(mut held, 9u8)
+                }
+            }
+            (3u8, take held)
+        },
+        Report(events) => {
+            let mut codes: List[u8] = list.new()
+            for e in events {
+                match e {
+                    Placed(c, PlaceRefused(_)) if c == kid(0u8) => {
+                        return (1u8, list.new())
+                    },
+                    CutoverResult(c, a, reply) if c == kid(0u8) && a == attempt(1u8) => {
+                        list.push(mut codes, reply_code(reply))
+                    },
+                    _ => list.push(mut codes, 9u8),
+                }
+            }
+            (2u8, take codes)
+        },
+    }
+}
+
+fn cut_wanted(prev: Sup, kind: u8, x: u8, y: u8) -> (u8, List[u8]) {
+    if kind == 0u8 || kind == 1u8 {
+        if x == 3u8 {
+            return (0u8, list.new())
+        }
+        if x == 2u8 {
+            return (1u8, list.new())
+        }
+        return match prev.held {
+            Some(h) => if h.command != x {
+                (1u8, list.new())
+            } else {
+                match h.answer {
+                    Some(code) => (2u8, [code]),
+                    None => (2u8, list.new()),
+                }
+            },
+            None => if kind == 0u8 {
+                (0u8, list.new())
+            } else {
+                (2u8, list.new())
+            },
+        }
+    }
+    if kind == 2u8 {
+        return match prev.held {
+            Some(h) if x == 0u8 && h.answer == None => (2u8, [y]),
+            _ => (2u8, list.new()),
+        }
+    }
+    if kind == 3u8 {
+        return match prev.held {
+            Some(h) if h.answer == None => (2u8, [2u8]),
+            _ => (2u8, list.new()),
+        }
+    }
+    if kind == 4u8 {
+        return (2u8, list.new())
+    }
+    match prev.held {
+        Some(_) => (3u8, [0u8]),
+        None => (3u8, list.new()),
+    }
+}
+
+fn cutover_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
+    if prev.lane != CutLane {
+        return true
+    }
+    let CutIn(kind, x, y) = o else {
+        return list.len(next.out) == 0u64
+    }
+    let Some(CutStep(_, decision)) = the_effect(next) else {
+        return false
+    }
+    cut_shape(decision) == cut_wanted(prev, kind, x, y)
+}
+
+// A row as the model records it, from a reported ChildState.
+fn kid_row(row: launcher.ChildState) -> (u8, bool, bool) {
+    let phase = match row.phase {
+        Pending => 1u8,
+        Started => 2u8,
+        Exited(_) => 3u8,
+    }
+    let answered = match row.answer {
+        Some(_) => true,
+        None => false,
+    }
+    (phase, answered, row.store_accepted)
+}
+
+fn kid_expect(k: Kid) -> Option[(u8, bool, bool)] {
+    if k.phase == 0u8 {
+        None
+    } else {
+        Some((k.phase, k.answered, k.accepted))
+    }
+}
+
+fn children_by_spec(prev: Sup, o: Obs, next: Sup) -> bool {
+    let KidLane(_) = prev.lane else {
+        return true
+    }
+    match o {
+        Look(k) => {
+            let Some(Inspected(_, row)) = the_effect(next) else {
+                return false
+            }
+            let got: Option[(u8, bool, bool)] = match row {
+                Some(r) => Some(kid_row(r)),
+                None => None,
+            }
+            got == kid_expect(prev.kids[kid_slot(k)])
+        },
+        Snap => {
+            let Some(Inventoried(_, rows)) = the_effect(next) else {
+                return false
+            }
+            let mut listed = 0u64
+            for i in 0u64 .. 2u64 {
+                if prev.kids[i].phase != 0u8 {
+                    listed += 1u64
+                }
+            }
+            if list.len(rows) != listed {
+                return false
+            }
+            for r in rows {
+                let i = kid_slot(kid_of(r.child))
+                if Some(kid_row(r)) != kid_expect(prev.kids[i]) {
+                    return false
+                }
+            }
+            true
+        },
+        OpenIn(kind, k) => {
+            let i = kid_slot(k)
+            let p = prev.kids[i]
+            let wanted: Option[Effect] = if kind == 2u8 {
+                return match the_effect(next) {
+                    Some(OpenChecked(_, Ok(()))) => p.expected == 1u8,
+                    Some(OpenChecked(_, Error(_))) => p.expected != 1u8,
+                    _ => false,
+                }
+            } else if kind == 4u8 || kind == 5u8 {
+                let allowed: Option[u64] = if p.proof {
+                    Some(3u64)
+                } else {
+                    None
+                }
+                Some(AcceptStore(OP, allowed))
+            } else if kind == 6u8 {
+                Some(ReplayOpen(OP, p.proof))
+            } else {
+                None
+            }
+            match wanted {
+                Some(e) => is_effect(next, clone(e)),
+                None => list.len(next.out) == 0u64,
+            }
+        },
+        _ => list.len(next.out) == 0u64,
+    }
+}
+
+fn promoted(s: Sup) -> bool {
+    list.contains(exec_effects(s), Promoted(0u64)) || list.contains(exec_effects(s), Promoted(1u64))
 }
 
 fn refused(s: Sup) -> bool {
-    list.any(
-        s.out,
-        scoped fn(e: Eff) -> bool {
-            if let Refused(_) = e {
-                true
-            } else {
-                false
-            }
-        },
-    )
+    list.contains(exec_effects(s), Refused(0u64)) || list.contains(exec_effects(s), Refused(1u64))
 }
 
 fn drained_after_exit_seen(prev: Sup, o: Obs, next: Sup) -> bool {
@@ -267,25 +1297,108 @@ fn drained_in_batch(prev: Sup, o: Obs, next: Sup) -> bool {
     }
 }
 
+// A queued start leaves with a signal that grew while it waited at the bound.
+fn queued_start_grew(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        Abort(_) => false,
+        _ => {
+            for (k, code) in spawned(next) {
+                for w in prev.want {
+                    if w.0 == k && code == 2u8 && prev.inflight == FULL {
+                        return false
+                    }
+                }
+                if code == 2u8 && list.len(prev.want) > 1u64 {
+                    return true
+                }
+            }
+            false
+        },
+    }
+}
+
+fn older_cut_refused(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        Pick(0u8, 1u64) => prev.front == Some(2u64),
+        _ => false,
+    }
+}
+
+fn second_holder_granted(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        Hold(..) => list.len(prev.holders) == 1u64 && list.len(next.holders) == 2u64,
+        _ => false,
+    }
+}
+
+fn deferred_release_applied(prev: Sup, o: Obs, next: Sup) -> bool {
+    o == Coll(3u8, 0u8) && list.len(prev.owed) == 2u64
+}
+
+fn saved_result_replayed(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        CutIn(0u8, 0u8, _) => match prev.held {
+            Some(h) => h.command == 0u8 && h.answer != None,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+fn lost_old_uncertain(prev: Sup, o: Obs, next: Sup) -> bool {
+    match o {
+        CutIn(3u8, ..) => match next.held {
+            Some(h) => h.answer == Some(2u8) && prev.held != next.held,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+fn store_accepted(s: Sup) -> bool {
+    s.lane == KidLane(0u8) && s.kids[0u64].accepted
+}
+
+fn answer_withheld(prev: Sup, o: Obs, next: Sup) -> bool {
+    o == Rec(5u8, 0u8) && prev.kids[0u64].proof && prev.kids[0u64].phase != 0u8
+}
+
 fn sup_done(s: Sup) -> bool {
     true
 }
 
 fn show_obs(o: Obs, mut out: String) {
-    match o {
-        Register(
-            op,
-            code,
-            exited,
-        ) => string.push(mut out, "pending \(op) sig \(code) exited \(exited)"),
-        Sig(op, code) => string.push(mut out, "signalled \(op) sig \(code)"),
-        Exit(op) => string.push(mut out, "exit \(op)"),
-        Close(op, exited) => string.push(mut out, "eof \(op) exited \(exited)"),
-        Abort(op) => string.push(mut out, "spawn failed \(op)"),
+    let text = match o {
+        Register(..) => "pending",
+        Sig(..) => "signalled",
+        Exit(_) => "exit",
+        Close(..) => "eof",
+        Abort(_) => "spawn failed",
+        Greet => "hello",
+        Sched(..) => "schedule",
+        Requeue(..) => "signal queued",
+        Next => "next start",
+        Pick(..) => "select front",
+        Suspend(_) => "suspend front",
+        Unpick => "clear front",
+        Ask => "selected front",
+        Hold(..) => "claim",
+        Free(_) => "release claim",
+        Coll(..) => "collection",
+        CutIn(..) => "cutover",
+        Rec(..) => "record",
+        Look(_) => "inspect",
+        Snap => "snapshot",
+        OpenIn(..) => "open",
     }
+    string.push(mut out, text)
 }
 
-fn exec_model() -> std.model.Model[Sup, Obs] {
+fn empty_mirror() -> Mirror {
+    lower(initial())
+}
+
+fn lane(l: Lane) -> Sup {
     let mut facts: List[Facts] = list.new()
     for _ in 0u64 .. OPS {
         list.push(
@@ -293,48 +1406,99 @@ fn exec_model() -> std.model.Model[Sup, Obs] {
             Facts(registered: false, exit_seen: false, signal_seen: false, ended: false),
         )
     }
+    let mut kids: List[Kid] = list.new()
+    for _ in 0u64 .. 2u64 {
+        list.push(
+            mut kids,
+            Kid(phase: 0u8, answered: false, accepted: false, expected: 0u8, proof: false),
+        )
+    }
+    let mut m = empty_mirror()
+    let mut inflight = 0u64
+    // The queue lane starts at the bound: 64 starts in flight, operation 0 among them.
+    if l == QueueLane {
+        for op in 0u64 .. FULL {
+            list.push(mut m.pending, Row(op: op, signal: 0u8, exited: false))
+        }
+        inflight = FULL
+    }
+    Sup(
+        lane: l,
+        m: take m,
+        facts: take facts,
+        want: list.new(),
+        inflight: inflight,
+        front: None,
+        holders: list.new(),
+        fence: false,
+        owed: list.new(),
+        held: None,
+        kids: take kids,
+        out: list.new(),
+    )
+}
+
+fn always_law(
+    mut out: List[std.model.Always[Sup, Obs]],
+    label: String,
+    holds: fn(Sup, Obs, Sup) -> bool,
+) {
+    list.push(mut out, std.model.Always(label: clone(label), holds: holds))
+}
+
+fn step_law(
+    mut out: List[std.model.SometimesStep[Sup, Obs]],
+    label: String,
+    holds: fn(Sup, Obs, Sup) -> bool,
+) {
+    list.push(mut out, std.model.SometimesStep(label: clone(label), holds: holds))
+}
+
+fn supervision_model() -> std.model.Model[Sup, Obs] {
     let mut init: List[Sup] = list.new()
-    list.push(mut init, Sup(pending: list.new(), facts: take facts, out: list.new()))
+    for l in [
+        ExecLane,
+        QueueLane,
+        FrontLane,
+        ClaimLane,
+        FenceLane,
+        CutLane,
+        KidLane(0u8),
+        KidLane(3u8),
+    ] {
+        list.push(mut init, lane(l))
+    }
     let mut always: List[std.model.Always[Sup, Obs]] = list.new()
-    list.push(
-        mut always,
-        std.model.Always(
-            label: string.from("eof_decides_by_observed_exit_and_signal"),
-            holds: decides_by_spec,
-        ),
-    )
-    list.push(
-        mut always,
-        std.model.Always(
-            label: string.from("effects_name_their_operation"),
-            holds: effects_name_their_operation,
-        ),
-    )
+    always_law(mut always, "eof_decides_by_observed_exit_and_signal", decides_by_spec)
+    always_law(mut always, "effects_name_their_operation", effects_name_their_operation)
+    always_law(mut always, "inputs_touch_only_their_part", inputs_touch_only_their_part)
+    always_law(mut always, "start_queue_by_spec", queue_by_spec)
+    always_law(mut always, "front_selection_by_spec", front_by_spec)
+    always_law(mut always, "store_claims_by_spec", claims_by_spec)
+    always_law(mut always, "collection_fence_by_spec", collection_by_spec)
+    always_law(mut always, "cutover_by_spec", cutover_by_spec)
+    always_law(mut always, "inventory_and_opening_by_spec", children_by_spec)
     let mut sometimes: List[std.model.Sometimes[Sup]] = list.new()
     list.push(mut sometimes, std.model.Sometimes(label: string.from("promoted"), holds: promoted))
     list.push(mut sometimes, std.model.Sometimes(label: string.from("refused"), holds: refused))
+    list.push(
+        mut sometimes,
+        std.model.Sometimes(label: string.from("store_accepted"), holds: store_accepted),
+    )
     let mut steps: List[std.model.SometimesStep[Sup, Obs]] = list.new()
-    list.push(
-        mut steps,
-        std.model.SometimesStep(
-            label: string.from("drained_after_exit_seen"),
-            holds: drained_after_exit_seen,
-        ),
-    )
-    list.push(
-        mut steps,
-        std.model.SometimesStep(
-            label: string.from("drained_after_signal"),
-            holds: drained_after_signal,
-        ),
-    )
-    list.push(
-        mut steps,
-        std.model.SometimesStep(label: string.from("drained_in_batch"), holds: drained_in_batch),
-    )
+    step_law(mut steps, "drained_after_exit_seen", drained_after_exit_seen)
+    step_law(mut steps, "drained_after_signal", drained_after_signal)
+    step_law(mut steps, "drained_in_batch", drained_in_batch)
+    step_law(mut steps, "queued_start_grew", queued_start_grew)
+    step_law(mut steps, "older_cut_refused", older_cut_refused)
+    step_law(mut steps, "second_holder_granted", second_holder_granted)
+    step_law(mut steps, "deferred_release_applied", deferred_release_applied)
+    step_law(mut steps, "saved_result_replayed", saved_result_replayed)
+    step_law(mut steps, "lost_old_uncertain", lost_old_uncertain)
+    step_law(mut steps, "answer_withheld_while_proof_held", answer_withheld)
     std.model.Model(
         init: take init,
-        start: Exit(0u64),
+        start: Greet,
         actions: sup_actions,
         step: sup_step,
         done: sup_done,
@@ -345,12 +1509,12 @@ fn exec_model() -> std.model.Model[Sup, Obs] {
     )
 }
 
-/// bug: The supervisor promotes a child to Started on exec-pipe EOF although it already saw the child's exit or a pending KILL or TERM (for example ExitSeen not recorded on the pending operation), or decides one operation from another's observations, or decides an operation twice.
-/// oracle: launch.md "The launcher" EOF rule, stated over ghost facts that record only what each of two operations observed; std.model closes every interleaving of Pending, Signalled, ExitSeen, PipeClosed and SpawnFailed.
+/// bug: The supervisor decides an input against launch.md "The launcher": it promotes a child to Started on exec-pipe EOF after seeing its exit or a pending KILL or TERM, starts a queued child out of order, past 64 in flight or with a shrunken signal, accepts an older front cut, grants a third or unnamed Store holder, ends a release under the collection fence or loses a deferred one, replays a cutover under another command or reports an answer twice, or lists, answers or accepts an opening outside the inventory and proof rules; or an input changes state outside its own part.
+/// oracle: The model's own record of each input family, stated from launch.md "The launcher", Collect and Launch; std.model closes every interleaving of all 21 inputs within each family from its own initial state, and a frame law proves the families independent.
 @test
-fn supervision_exec_pipe_closed() -> Result[(), ()] {
+fn supervision_turn_closed() -> Result[(), ()] {
     std.model.check(
-        exec_model(),
-        std.model.Bounds(depth: 64, states: 200000, step_steps: 200000, step_bytes: 1048576),
+        supervision_model(),
+        std.model.Bounds(depth: 64, states: 20000, step_steps: 400000, step_bytes: 4194304),
     )
 }
