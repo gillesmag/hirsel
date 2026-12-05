@@ -9,6 +9,7 @@ mod matrix;
 mod numeric;
 #[path = "wasm_compute/simd.rs"]
 mod simd;
+use hirsel_core_contained::wasmtime::{Config, Engine};
 use hirsel_core_driver::{
     CheckRequest, Driver, Meter,
     compute::{ComputeKit, ComputeProfile},
@@ -101,6 +102,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "cycle_allocations",
                 "returned_payer",
                 "fill_last",
+                "hold_blocks",
                 "spin",
             ],
         ),
@@ -390,6 +392,27 @@ fn exercise(
                 (0, 2000 * 12288 + 16384),
             )?;
             run("fill_last", &[8192], 4, (0, 37))?;
+            // An allocation costs a bounded amount whatever the live blocks, so
+            // twice the blocks take about twice the fuel. A walk over every
+            // block on each allocation takes about four times.
+            let fuel_engine = Engine::new(Config::new().consume_fuel(true))?;
+            let mut fueled = Raw::with_engine(&bytes, &fuel_engine)?;
+            let hold = desc
+                .exports
+                .iter()
+                .position(|e| e.definition.0.name == "hold_blocks")
+                .unwrap();
+            let mut fuel = |n: u64| -> Result<u64, Box<dyn Error>> {
+                let before = fueled.fuel()?;
+                assert_eq!(fueled.invoke(hold, &[n], u64::MAX, u64::MAX)?, (0, n));
+                Ok(before - fueled.fuel()?)
+            };
+            let (single, double) = (fuel(1000)?, fuel(2000)?);
+            println!("hold_blocks fuel: 1000 blocks {single}, 2000 blocks {double}");
+            assert!(
+                double * 4 < single * 9,
+                "allocation cost grows with the live blocks: {single} then {double}"
+            );
             run("fill_last", &[8192], 3, (1, 7))?;
             run("spin", &[0], 3, (0, 42))?;
             run("spin", &[1], 3, (1, 7))?;

@@ -284,6 +284,19 @@ pub fn cycle_allocations(iterations: u64) -> u64 {
     total + list.capacity(large)
 }
 
+// Holds `n` small blocks live at once. The allocation law in the
+// `wasm_compute` example reads its Wasm fuel at two sizes.
+pub fn hold_blocks(n: u64) -> u64 {
+    let mut held: List[Bytes] = list.with_capacity(n)
+    let mut i: u64 = 0
+    while i < n {
+        let block: Bytes = list.with_capacity(1)
+        list.push(mut held, take block)
+        i += 1
+    }
+    list.len(held)
+}
+
 pub fn fill_last(n: u64) -> u8 {
     let mut data: Bytes = list.new()
     list.fill(mut data, n, 37)
