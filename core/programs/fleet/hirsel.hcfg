@@ -228,6 +228,19 @@ pkg_v1.Package(
                 ),
             ),
             (
+                "hirsel.ai/fleet@1/laws/signed_move_survives_seeded_partitions",
+                TestRun(
+                    root_limit: Some(536870912),
+                    grant_change: Some(ReplaceAll([
+                        Dir("."),
+                        Clock,
+                        Telemetry,
+                        Tasks,
+                        Env(["HIRSEL_TEST_SIM_SEED"]),
+                    ])),
+                ),
+            ),
+            (
                 "hirsel.ai/fleet@1/laws/move_during_pending_deploy_survives_ambiguous_claim",
                 TestRun(
                     root_limit: Some(536870912),

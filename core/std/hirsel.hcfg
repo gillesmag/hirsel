@@ -105,6 +105,7 @@ pkg_v1.Package(
         ("sim/message.hirsel", "sim.message"),
         ("sim/net.hirsel", "sim.net"),
         ("sim/node.hirsel", "sim.node"),
+        ("sim/partition.hirsel", "sim.partition"),
         ("sim/trace.hirsel", "sim.trace"),
         ("sim/udp.hirsel", "sim.udp"),
         ("sim/world.hirsel", "sim.world"),

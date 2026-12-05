@@ -7,16 +7,10 @@ receive. A positive latency delays delivery, not the sender: a send
 completes at once and its bytes become readable one latency later, so
 concurrent connections overlap. The server arms one alarm task for the
 next arrival on that Net. Run the world clock driver alongside the server.
-`interrupted` reports whether a `Network` scripts any partition.
-
-`interrupt_at` scripts a partition of both directions from a virtual
-instant, and `interrupt_one_way_at` one of only the bytes sent from one
-address to another. A stalled established connection waits for its call's
-deadline or cancellation. A broken link reports Reset. A send checks the
-direction from its own address to the peer's, and a receive or readiness
-wait the reverse. A new connection needs both directions, so either one
-being interrupted resets it. A listener can accept only queued connections,
-and closing a write half lets its peer drain the pipe before EOF.
+`interrupted` reports whether any direction of a `Network` is cut. A
+`Network` from `new` has none; cuts are made during the run with `cut`
+below. A listener can accept only queued connections, and closing a write
+half lets its peer drain the pipe before EOF.
 
 `resolve_as` and `handshake_as` configure name-specific replies. `accept_tls`
 enables peer-to-peer TLS server handshakes (`tls.hello` and `tls.accept`)
@@ -40,11 +34,15 @@ pub fn restore(n: Net, from: Ip, to: Ip) -> Result[(), NetError] waits
 pub fn restore_at(tasks: Tasks, clock: Clock, n: Net, a: Ip, b: Ip, at: u64) -> Task[Result[(), NetError]]
 ```
 
-`serve` holds the scripted `Network` for its life, but these calls change
+`serve` holds the scripted `Network` for its life, and these calls change
 its partitions through the served Net `n` while it runs. `cut` interrupts
 the bytes sent from `from` to `to` from now on, and leaves the reverse
-direction as it was. `restore` lifts every interruption of that direction,
-scripted or not, and the server retries the calls it stalled. `restore_at`
+direction as it was. A `Stall` cut makes an established connection's calls
+wait for their deadline or cancellation; a `Break` cut reports Reset. A
+send checks the direction from its own address to the peer's, and a receive
+or readiness wait the reverse. A new connection needs both directions, so
+either one being cut resets it. `restore` lifts the interruption of that
+direction, and the server retries the calls it stalled. `restore_at`
 starts a task that restores both directions between `a` and `b` when
-`clock` reaches `at`; join it for the result. `heal` still clears every
-partition before the run.
+`clock` reaches `at`; join it for the result.
+[`sim.partition`](partition.md) generates seeded schedules of these cuts.

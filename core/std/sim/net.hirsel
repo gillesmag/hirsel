@@ -23,12 +23,10 @@ pub opaque type Network: send {
     local: List[Ip]
 }
 
-// Traffic from `from` to `to`, and the reverse too when `both`.
+// Traffic sent from `from` to `to`.
 type Link: send {
     from: Ip,
     to: Ip,
-    both: bool,
-    starts: u64,
     action: Partition
 }
 
@@ -87,7 +85,7 @@ pub fn latency_ns(n: Network) -> u64 noalloc {
     n.config.latency_ns
 }
 
-/// Whether any link interruption is configured on `n`.
+/// Whether any direction of `n` is cut.
 pub fn interrupted(n: Network) -> bool noalloc {
     list.len(n.partitions) != 0
 }
@@ -111,33 +109,8 @@ pub fn accept_tls(mut n: Network) noalloc {
     n.tls_server = true
 }
 
-/// Stalls both directions between these addresses.
-pub fn partition(mut n: Network, a: Ip, b: Ip) {
-    interrupt_at(mut n, a, b, 0, Stall)
-}
-
-/// Resets connections between these addresses.
-pub fn reset(mut n: Network, a: Ip, b: Ip) {
-    interrupt_at(mut n, a, b, 0, Break)
-}
-
-/// Interrupts traffic between these peers starting at a virtual instant.
-pub fn interrupt_at(mut n: Network, a: Ip, b: Ip, starts: u64, action: Partition) {
-    list.push(mut n.partitions, Link(from: a, to: b, both: true, starts, action))
-}
-
-/// Interrupts only the traffic sent from `from` to `to`, starting at a
-/// virtual instant. The reverse direction still flows.
-pub fn interrupt_one_way_at(mut n: Network, from: Ip, to: Ip, starts: u64, action: Partition) {
-    list.push(mut n.partitions, Link(from, to, both: false, starts, action))
-}
-
 pub fn set_source(mut n: Network, address: Ip) noalloc {
     n.source_ip = Some(address)
-}
-
-pub fn heal(mut n: Network) {
-    list.clear(mut n.partitions)
 }
 
 /// Scripts a DNS answer. The caller's spare space limits how many addresses it gets.
@@ -171,14 +144,10 @@ pub fn handshake_as(mut n: Network, take hostname: String, outcome: Result[Hands
     map.insert(mut n.tls_outcomes, take key, outcome)
 }
 
-// Whether bytes sent from `from` to `to` are interrupted at `now`.
-fn disrupted(n: Network, from: Ip, to: Ip, now: u64) -> Option[Partition] noalloc {
+// Whether bytes sent from `from` to `to` are interrupted.
+fn disrupted(n: Network, from: Ip, to: Ip) -> Option[Partition] noalloc {
     for link in n.partitions {
-        if now >= link.starts
-            && (
-                ((link.from == from) && (link.to == to))
-                    || (link.both && (link.to == from) && (link.from == to))
-            ) {
+        if (link.from == from) && (link.to == to) {
             return Some(link.action)
         }
     }
@@ -186,10 +155,10 @@ fn disrupted(n: Network, from: Ip, to: Ip, now: u64) -> Option[Partition] noallo
 }
 
 // A connection needs both directions.
-fn split(n: Network, a: Ip, b: Ip, now: u64) -> Option[Partition] noalloc {
-    match disrupted(n, a, b, now) {
+fn split(n: Network, a: Ip, b: Ip) -> Option[Partition] noalloc {
+    match disrupted(n, a, b) {
         Some(action) => Some(action),
-        None => disrupted(n, b, a, now),
+        None => disrupted(n, b, a),
     }
 }
 
@@ -263,7 +232,6 @@ fn connect(
     mut state: State,
     addr: Addr,
     public: bool,
-    now: u64,
     mut s: Served[NetOp],
     take c: Call[NetOp],
 ) -> Option[Call[NetOp]] {
@@ -278,7 +246,7 @@ fn connect(
         Some(ip) => ip,
         None => addr.ip
     }
-    if let Some(_) = split(n, ip, addr.ip, now) {
+    if let Some(_) = split(n, ip, addr.ip) {
         return reject(mut s, take c, Reset)
     }
     let id = match listener(state, addr) {
@@ -359,13 +327,13 @@ fn wake_accept(mut state: State, id: u64, mut s: Served[NetOp]) {
     }
 }
 
-fn wake_ready(n: Network, mut state: State, id: u64, now: u64, mut s: Served[NetOp]) {
+fn wake_ready(n: Network, mut state: State, id: u64, mut s: Served[NetOp]) {
     if let Some(take waiting) = map.remove(mut state.ready_waiters, id) {
-        let _ = ready(n, mut state, id, now, mut s, take waiting)
+        let _ = ready(n, mut state, id, mut s, take waiting)
     }
 }
 
-fn wake_all_ready(n: Network, mut state: State, now: u64, mut s: Served[NetOp]) {
+fn wake_all_ready(n: Network, mut state: State, mut s: Served[NetOp]) {
     if map.len(state.ready_waiters) == 0 {
         return
     }
@@ -374,11 +342,11 @@ fn wake_all_ready(n: Network, mut state: State, now: u64, mut s: Served[NetOp]) 
         list.push(mut ids, id)
     }
     for id in ids {
-        wake_ready(n, mut state, id, now, mut s)
+        wake_ready(n, mut state, id, mut s)
     }
 }
 
-fn release(n: Network, mut state: State, id: u64, part: Part, now: u64, mut s: Served[NetOp]) {
+fn release(n: Network, mut state: State, id: u64, part: Part, mut s: Served[NetOp]) {
     if let Some(take waiting) = map.remove(mut state.accept_waiters, id) {
         let _ = reject(mut s, take waiting, Reset)
     }
@@ -394,7 +362,7 @@ fn release(n: Network, mut state: State, id: u64, part: Part, now: u64, mut s: S
                         other.info.reset = true
                     },
                 )
-                wake_ready(n, mut state, peer, now, mut s)
+                wake_ready(n, mut state, peer, mut s)
             }
         }
         return
@@ -438,7 +406,7 @@ fn release(n: Network, mut state: State, id: u64, part: Part, now: u64, mut s: S
         }
     }
     if write_closed {
-        wake_ready(n, mut state, info.peer, now, mut s)
+        wake_ready(n, mut state, info.peer, mut s)
     }
 }
 
@@ -448,7 +416,6 @@ fn receive(
     mut plan: sim.world.Plan,
     id: u64,
     room: u64,
-    now: u64,
     mut s: Served[NetOp],
     take call: Call[NetOp],
 ) -> Option[Call[NetOp]] {
@@ -466,7 +433,7 @@ fn receive(
         if local.reset || remote.reset {
             return reject(mut s, take c, Reset)
         }
-        match disrupted(n, remote.addr.ip, local.addr.ip, now) {
+        match disrupted(n, remote.addr.ip, local.addr.ip) {
             Some(Stall) => return Some(take c),
             Some(Break) => return reject(mut s, take c, Reset),
             None => ()
@@ -500,7 +467,6 @@ fn ready(
     n: Network,
     mut state: State,
     id: u64,
-    now: u64,
     mut s: Served[NetOp],
     take call: Call[NetOp],
 ) -> Option[Call[NetOp]] {
@@ -515,7 +481,7 @@ fn ready(
     if local.reset || remote.reset {
         return reject(mut s, take c, Reset)
     }
-    match disrupted(n, remote.addr.ip, local.addr.ip, now) {
+    match disrupted(n, remote.addr.ip, local.addr.ip) {
         Some(Stall) => {
             map.insert(mut state.ready_waiters, id, take c)
             return None
@@ -553,7 +519,7 @@ fn transmit(
     if remote.read_closed || remote.reset || local.reset {
         return reject(mut s, take c, Reset)
     }
-    match disrupted(n, local.addr.ip, remote.addr.ip, now) {
+    match disrupted(n, local.addr.ip, remote.addr.ip) {
         Some(Stall) => return Some(take c),
         Some(Break) => return reject(mut s, take c, Reset),
         None => ()
@@ -588,7 +554,7 @@ fn transmit(
             },
         )
         if latency == 0 {
-            wake_ready(n, mut state, local.peer, now, mut s)
+            wake_ready(n, mut state, local.peer, mut s)
         } else {
             deque.push_back(
                 mut state.flight,
@@ -618,7 +584,7 @@ fn land(n: Network, mut state: State, now: u64, mut s: Served[NetOp]) {
             },
         )
         if let Some(sender) = endpoint(state, arrived.pipe) {
-            wake_ready(n, mut state, sender.peer, now, mut s)
+            wake_ready(n, mut state, sender.peer, mut s)
         }
     }
 }
@@ -895,7 +861,6 @@ fn send_secret(
     n: Network,
     mut state: State,
     id: u64,
-    now: u64,
     mut s: Served[NetOp],
     take c: Call[NetOp],
 ) -> Option[Call[NetOp]] {
@@ -908,7 +873,7 @@ fn send_secret(
     if local.reset || remote.reset || remote.read_closed {
         return reject(mut s, take c, Reset)
     }
-    match disrupted(n, local.addr.ip, remote.addr.ip, now) {
+    match disrupted(n, local.addr.ip, remote.addr.ip) {
         Some(Stall) => return Some(take c),
         Some(Break) => return reject(mut s, take c, Reset),
         None => ()
@@ -932,7 +897,7 @@ fn attempt(
         Connect(
             addr: addr,
             public: public,
-        ) => connect(n, mut state, addr, public, host.mono_ns(clock), mut port, take c),
+        ) => connect(n, mut state, addr, public, mut port, take c),
         Listen(addr: addr, backlog: backlog) => {
             listen(mut state, addr, backlog, mut port, take c)
             None
@@ -968,8 +933,8 @@ fn attempt(
             socket: id,
             room: room,
             ..,
-        ) => receive(n, mut state, mut plan, id, room, host.mono_ns(clock), mut port, take c),
-        Ready(socket: id) => ready(n, mut state, id, host.mono_ns(clock), mut port, take c),
+        ) => receive(n, mut state, mut plan, id, room, mut port, take c),
+        Ready(socket: id) => ready(n, mut state, id, mut port, take c),
         Send(
             socket: id,
             prefix: prefix,
@@ -1001,12 +966,9 @@ fn attempt(
             alpn: alpnlen,
             ..,
         ) => server_accept(n, mut state, id, alpnlen, mut port, take c),
-        SendSecret(
-            socket: id,
-            ..,
-        ) => send_secret(n, mut state, id, host.mono_ns(clock), mut port, take c),
+        SendSecret(socket: id, ..) => send_secret(n, mut state, id, mut port, take c),
         Released(id: id, part: part) => {
-            release(n, mut state, id, part, host.mono_ns(clock), mut port);
+            release(n, mut state, id, part, mut port);
             None
         },
         _ => reject(mut port, take c, Denied)
@@ -1126,7 +1088,7 @@ pub fn serve(
                 let applied = change(mut net, req)
                 sim.control.reply_change(mut port, take c, applied)
             }
-            wake_all_ready(net, mut state, host.mono_ns(clock), mut port)
+            wake_all_ready(net, mut state, mut port)
         } else if dispatch_directly(net, pending, op) {
             if let Some(
                 take waiting,
@@ -1169,30 +1131,11 @@ pub fn serve(
     state.secret_sends
 }
 
-// Lifts any interruption of traffic from `from` to `to`; a link that also
-// covered the reverse direction keeps covering that.
+// Lifts any interruption of traffic from `from` to `to`.
 fn lift(mut n: Network, from: Ip, to: Ip) {
     let mut kept: List[Link] = list.with_capacity(list.len(n.partitions))
     for link in n.partitions {
-        if (link.from == from) && (link.to == to) {
-            if link.both {
-                list.push(
-                    mut kept,
-                    Link(from: to, to: from, both: false, starts: link.starts, action: link.action),
-                )
-            }
-        } else if link.both && (link.from == to) && (link.to == from) {
-            list.push(
-                mut kept,
-                Link(
-                    from: link.from,
-                    to: link.to,
-                    both: false,
-                    starts: link.starts,
-                    action: link.action,
-                ),
-            )
-        } else {
+        if (link.from != from) || (link.to != to) {
             list.push(mut kept, clone(link))
         }
     }
@@ -1215,10 +1158,7 @@ fn change(mut n: Network, req: sim.control.LinkChange) -> bool {
     }
     lift(mut n, req.from, req.to)
     if let Some(interrupt) = action {
-        list.push(
-            mut n.partitions,
-            Link(from: req.from, to: req.to, both: false, starts: 0, action: interrupt),
-        )
+        list.push(mut n.partitions, Link(from: req.from, to: req.to, action: interrupt))
     }
     true
 }

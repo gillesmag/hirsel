@@ -1,0 +1,188 @@
+// Every drawn partition splits the nodes into two nonempty sides, an
+// isolating one isolates exactly one node, partitions stay in their span in
+// order with the network whole between them, and each crossing pair is
+// blocked both ways when symmetric and exactly one way when asymmetric.
+// Across the seeds every mode and symmetry is drawn.
+// expect: run partition_schedules_split_the_nodes() = true
+fn partition_schedules_split_the_nodes() -> bool {
+    let mut modes: List[bool] = [false, false, false, false]
+    let mut asymmetric = false
+    let mut symmetric = false
+    for seed in 0u64 .. 512 {
+        let nodes = 2 + seed % 4
+        let s = sim.partition.schedule(seed, nodes, 1000, 120000)
+        let (mode, splits) = match s.mode {
+            Connected => (0u64, false),
+            UniformSize => (1u64, true),
+            UniformPartition => (2u64, true),
+            IsolateSingle => (3u64, true),
+        }
+        modes[mode] = true
+        let count = list.len(s.episodes)
+        if splits != (count >= 1 && count <= 3) {
+            return false
+        }
+        let mut last = 1000u64
+        let mut first = true
+        for e in s.episodes {
+            let after = if first {
+                e.starts_ns >= last
+            } else {
+                e.starts_ns > last
+            }
+            if !after || e.ends_ns <= e.starts_ns || e.ends_ns > 121000 {
+                return false
+            }
+            first = false
+            last = e.ends_ns
+            let mut ones = 0u64
+            for on in e.side {
+                if on {
+                    ones += 1
+                }
+            }
+            if ones == 0 || ones == nodes || (mode == 3 && ones != 1) {
+                return false
+            }
+            for a in 0u64 .. nodes {
+                for b in 0u64 .. nodes {
+                    let ab = sim.partition.blocked(s, a, b, e.starts_ns)
+                    let ba = sim.partition.blocked(s, b, a, e.starts_ns)
+                    let crossing = e.side[a] != e.side[b]
+                    let ok = match s.symmetry {
+                        Symmetric => ab == crossing && ba == crossing,
+                        Asymmetric => (ab != ba) == crossing && (crossing || !ab),
+                    }
+                    if !ok {
+                        return false
+                    }
+                }
+            }
+        }
+        let healed = if count == 0 {
+            0u64
+        } else {
+            last
+        }
+        if sim.partition.healed_ns(s) != healed {
+            return false
+        }
+        for a in 0u64 .. nodes {
+            for b in 0u64 .. nodes {
+                if sim.partition.blocked(s, a, b, last) {
+                    return false
+                }
+            }
+        }
+        match s.symmetry {
+            Symmetric => {
+                symmetric = true
+            },
+            Asymmetric => {
+                asymmetric = true
+            },
+        }
+    }
+    modes[0u64] && modes[1u64] && modes[2u64] && modes[3u64] && symmetric && asymmetric
+}
+
+type Drive: send {
+    clocks: sim.world.Clocks,
+    tasks: Tasks
+}
+
+fn drive_clocks(take d: Drive) waits {
+    let Drive(clocks: take c, tasks) = take d
+    sim.world.drive(take c, tasks)
+}
+
+const normal: UdpOptions = UdpOptions(slots: 32, slot_bytes: 1536, recv_bytes: 0, send_bytes: 0)
+
+fn send_one(mut socket: UdpSocket, to: Addr, value: u8) waits {
+    let mut data: Bytes = list.with_capacity(1)
+    list.push(mut data, value)
+    let mut tx: List[UdpTx] = list.with_capacity(1)
+    list.push(mut tx, UdpTx(to, at: 0, len: 1, ecn: 0, dscp: 0))
+    assert(result.unwrap(host.udp_send(mut socket, data, tx, Never)) == 1u64)
+}
+
+fn applied(r: Result[(), NetError]) -> bool {
+    match r {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn one_from(mut socket: UdpSocket, clock: Clock, until: u64) -> Option[(u64, u8)] waits {
+    let mut data: Bytes = list.with_capacity(1)
+    let mut packets: List[UdpPacket] = list.with_capacity(1)
+    match host.udp_recv(mut socket, mut data, mut packets, At(clock, until)) {
+        Ok(1) => Some((host.mono_ns(clock), data[0])),
+        _ => None,
+    }
+}
+
+// One asymmetric partition over [10,000, 20,000) puts A alone on side 1 and
+// leaves side 0 open, so B's datagrams reach A and A's do not reach B. Every
+// delay is 1000 ns. Sent at 10,000, B's datagram reaches A at 11,000 and A's
+// is dropped. After the step at 20,000, A's datagram sent then reaches B at
+// 21,000.
+// expect: run faults_cut_the_scheduled_directions(tasks) = true
+fn faults_cut_the_scheduled_directions(tasks: Tasks) -> bool waits {
+    let (take made, base) = sim.world.new(7, 0, 0)
+    let mut world = take made
+    let clocks = sim.world.clocks(mut world)
+    let mut config = sim.udp.defaults()
+    config.delay_ns = 1000
+    let (
+        n,
+        take server,
+    ) = sim.udp.start(tasks, config, sim.world.plan(7), take world, base, list.new(), 1048576)
+    let driver = task.spawn(tasks, bytes 65536, Drive(clocks: take clocks, tasks), drive_clocks)
+    let a = V4(10, 0, 0, 1)
+    let b = V4(10, 0, 0, 2)
+    let to_a = Addr(ip: a, port: 5000)
+    let to_b = Addr(ip: b, port: 5000)
+    let schedule = sim.partition.Schedule(
+        seed: 0,
+        mode: IsolateSingle,
+        symmetry: Asymmetric,
+        episodes: [
+            sim.partition.Episode(
+                starts_ns: 10000,
+                ends_ns: 20000,
+                side: [true, false],
+                open: Some(false),
+            ),
+        ],
+    )
+    let mut faults = sim.partition.faults(take schedule, [a, b], Some(n), None)
+    let (take sa, _) = result.unwrap(host.udp_bind(n, to_a, normal))
+    let mut at_a = take sa
+    let (take sb, _) = result.unwrap(host.udp_bind(n, to_b, normal))
+    let mut at_b = take sb
+    host.sleep_until(base, 10000)
+    let stepped = applied(sim.partition.step(mut faults, 10000))
+    let during = sim.partition.partitioned(faults, 10000) && sim.partition.cuts(faults) == 1
+    send_one(mut at_a, to_b, 1u8)
+    send_one(mut at_b, to_a, 2u8)
+    let reached_a = one_from(mut at_a, base, 15000)
+    let dropped = one_from(mut at_b, base, 15000)
+    host.sleep_until(base, 20000)
+    let healed = applied(sim.partition.step(mut faults, 20000))
+        && !sim.partition.partitioned(faults, 20000)
+    send_one(mut at_a, to_b, 3u8)
+    let reached_b = one_from(mut at_b, base, 30000)
+    let cleared = applied(sim.partition.restore_all(mut faults))
+    let _ = take at_a
+    let _ = take at_b
+    result.unwrap(task.join(take server))
+    result.unwrap(task.join(take driver))
+    stepped
+        && during
+        && reached_a == Some((11000, 2u8))
+        && dropped == None
+        && healed
+        && reached_b == Some((21000, 3u8))
+        && cleared
+}

@@ -12,7 +12,11 @@ type SeatFleet {
     deliveries: live.Deliveries,
     time: Clock,
     udp: Net,
-    provider: Task[()]
+    provider: Task[()],
+    // The seed of the partition schedules over the three hosts' UDP links,
+    // and the schedule of the current phase.
+    partition_seed: Option[u64],
+    faults: Option[std.sim.partition.Faults]
 }
 
 const SEAT_CONTROLLER_IP: Ip = V4(127, 0, 0, 1)
@@ -145,7 +149,81 @@ fn open_seat_fleet(
         time,
         udp,
         provider: take provider,
+        partition_seed: None,
+        faults: None,
     )
+}
+
+// The placement's schedule spans 60 ms of virtual time, about the time
+// placement takes on a whole network. The signed move takes a round or two,
+// so its schedule spans 4 ms.
+const SEAT_PLACE_PARTITION_NS: u64 = 60000000
+
+const SEAT_MOVE_PARTITION_NS: u64 = 4000000
+
+// Applies phase `phase` of the seed's partition schedules to the controller,
+// A and B, and runs the hosts until its first partition is in force, so the
+// phase's work starts across a split and any later partitions fall during
+// it. The liveness budget counts only rounds after the schedule's last
+// partition heals.
+fn partition_phase(mut f: SeatFleet, phase: u64, span_ns: u64) waits {
+    let Some(seed) = f.partition_seed else {
+        return
+    }
+    let schedule = std.sim.partition.schedule(
+        seed ^ (phase << 32),
+        3,
+        host.mono_ns(f.time),
+        span_ns,
+    )
+    f
+        .faults = Some(std.sim.partition.faults(
+        take schedule,
+        [SEAT_CONTROLLER_IP, V4(127, 0, 0, 2), SEAT_DESTINATION_IP],
+        Some(f.udp),
+        None,
+    ))
+    let mut bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bound, "waiting for the phase's first partition")
+    while seat_cuts(f) == Some(0) && seat_partitioned(f) {
+        seat_link_tick(mut f, mut bound)
+    }
+}
+
+// Runs the phase's schedule to its end, then requires both hosts to be
+// linked to the controller again within the fault-free budget.
+fn heal_phase(mut f: SeatFleet, label: String) waits {
+    let Some(cuts) = seat_cuts(f) else {
+        return
+    }
+    let _ = std.prop.sometimes(clone(label), cuts > 0)
+    let mut bound = std.sim.world.liveness(10000)
+    std.sim.world.progress(mut bound, "waiting for the partitions to heal and the hosts to relink")
+    while seat_partitioned(f)
+        || host_links.health(f.root.hub, 1) != Healthy
+        || host_links.health(f.root.hub, 2) != Healthy {
+        seat_link_tick(mut f, mut bound)
+    }
+    if let Some(mut faults) = f.faults {
+        result.unwrap(std.sim.partition.restore_all(mut faults))
+    }
+    f.faults = None
+}
+
+fn seat_cuts(f: SeatFleet) -> Option[u64] {
+    if let Some(faults) = f.faults {
+        Some(std.sim.partition.cuts(faults))
+    } else {
+        None
+    }
+}
+
+fn seat_partitioned(f: SeatFleet) -> bool {
+    if let Some(faults) = f.faults {
+        std.sim.partition.partitioned(faults, host.mono_ns(f.time))
+    } else {
+        false
+    }
 }
 
 fn seat_link_round(mut f: SeatFleet) waits {
@@ -188,8 +266,16 @@ fn seat_link_round(mut f: SeatFleet) waits {
 }
 
 fn seat_link_tick(mut f: SeatFleet, mut bound: std.sim.world.Liveness) waits {
-    if let Error(why) = std.sim.world.tick(mut bound) {
-        fail(clone(why))
+    let now = host.mono_ns(f.time)
+    let mut partitioned = false
+    if let Some(mut faults) = f.faults {
+        result.unwrap(std.sim.partition.step(mut faults, now))
+        partitioned = std.sim.partition.partitioned(faults, now)
+    }
+    if !partitioned {
+        if let Error(why) = std.sim.world.tick(mut bound) {
+            fail(clone(why))
+        }
     }
     seat_link_round(mut f)
     host.sleep_until(f.time, std.clock.deadline_after_ms(host.mono_ns(f.time), 1))
@@ -476,5 +562,24 @@ fn signed_move_survives_directed_udp_faults(
 ) -> Result[(), ()] waits {
     let n = run_move_seats(tasks, tel, None, DirectedUdp, Some(out))
     assert(run_move_seats(tasks, tel, Some(n), DirectedUdp, Some(out)) == n)
+    Ok(())
+}
+
+/// bug: A partition of the Fleet's host links, of any split and in either or both directions,
+/// breaks the placement or the signed move to B, or leaves either stuck after the network heals.
+/// oracle: The seed's `sim.partition` schedule cuts the controller's, A's and B's UDP links while
+/// A is placed and the move is ordered. The move law's own assertions hold, and each wait converges
+/// within its fault-free budget counted from the last heal. The nightly seed campaign sweeps it.
+@test
+fn signed_move_survives_seeded_partitions(
+    tasks: Tasks,
+    tel: Telemetry,
+    seed_grant: Env,
+) -> Result[(), ()] waits {
+    let seed = match std.sim.world.test_seed(seed_grant) {
+        Some(n) => n,
+        None => 3u64
+    }
+    let _ = run_move_seats(tasks, tel, None, Partitioned(seed), None)
     Ok(())
 }

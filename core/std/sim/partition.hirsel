@@ -1,0 +1,259 @@
+/// How each partition splits the nodes into two sides. `Connected` never
+/// partitions and serves as a seed's control.
+pub type Mode: send = Connected | UniformSize | UniformPartition | IsolateSingle
+
+/// Whether a partition blocks both directions across the split, or only the
+/// traffic sent towards one side.
+pub type Symmetry: send = Symmetric | Asymmetric
+
+/// One partition, from `starts_ns` until `ends_ns` on the schedule's clock.
+/// Node `i` is on side `side[i]`. Under `Asymmetric`, traffic sent from side
+/// `open` still crosses the split.
+pub type Episode: send {
+    starts_ns: u64,
+    ends_ns: u64,
+    side: List[bool],
+    open: Option[bool]
+}
+
+pub type Schedule: send {
+    seed: u64,
+    mode: Mode,
+    symmetry: Symmetry,
+    episodes: List[Episode]
+}
+
+fn shuffled(mut plan: sim.world.Plan, nodes: u64) -> List[u64] {
+    let mut order: List[u64] = list.with_capacity(nodes)
+    for i in 0u64 .. nodes {
+        list.push(mut order, i)
+    }
+    for i in 0u64 .. nodes - 1 {
+        let j = i + sim.world.pick(mut plan, nodes - i)
+        let held = order[i]
+        order[i] = order[j]
+        order[j] = held
+    }
+    order
+}
+
+fn split(mut plan: sim.world.Plan, mode: Mode, nodes: u64) -> List[bool] {
+    let mut side: List[bool] = list.with_capacity(nodes)
+    for _ in 0u64 .. nodes {
+        list.push(mut side, false)
+    }
+    match mode {
+        UniformSize => {
+            let size = 1 + sim.world.pick(mut plan, nodes - 1)
+            let order = shuffled(mut plan, nodes)
+            for i in 0u64 .. size {
+                side[order[i]] = true
+            }
+        },
+        UniformPartition => {
+            let mut same = true
+            for i in 0u64 .. nodes {
+                side[i] = sim.world.pick(mut plan, 2) == 1
+                same = same && side[i] == side[0u64]
+            }
+            if same {
+                let n = sim.world.pick(mut plan, nodes)
+                side[n] = !side[n]
+            }
+        },
+        IsolateSingle => {
+            side[sim.world.pick(mut plan, nodes)] = true
+        },
+        Connected => (),
+    }
+    side
+}
+
+/// Draws a schedule for `nodes` nodes as a pure function of `seed`: a mode,
+/// a symmetry, and one to three partitions inside `[start_ns, start_ns +
+/// span_ns)`, each drawing its own split. The span is cut into equal slots;
+/// a partition starts in the first half of its slot and lasts between a
+/// quarter and a half of it, so the network is whole between partitions and
+/// after the last one.
+pub fn schedule(seed: u64, nodes: u64, start_ns: u64, span_ns: u64) -> Schedule {
+    assert(nodes >= 2)
+    assert(span_ns >= 12)
+    let mut plan = sim.world.plan(seed)
+    let mode = match sim.world.pick(mut plan, 4) {
+        0 => Connected,
+        1 => UniformSize,
+        2 => UniformPartition,
+        _ => IsolateSingle,
+    }
+    let symmetry = if sim.world.pick(mut plan, 2) == 0 {
+        Symmetric
+    } else {
+        Asymmetric
+    }
+    let mut episodes: List[Episode] = list.new()
+    if let Connected = mode {} else {
+        let count = 1 + sim.world.pick(mut plan, 3)
+        let slot = span_ns / count
+        for i in 0u64 .. count {
+            let starts_ns = start_ns + i * slot + sim.world.pick(mut plan, slot / 2)
+            let ends_ns = starts_ns + slot / 4 + sim.world.pick(mut plan, slot / 4)
+            let side = split(mut plan, mode, nodes)
+            let open = match symmetry {
+                Asymmetric => Some(sim.world.pick(mut plan, 2) == 1),
+                Symmetric => None,
+            }
+            list.push(mut episodes, Episode(starts_ns, ends_ns, side: take side, open))
+        }
+    }
+    Schedule(seed, mode, symmetry, episodes: take episodes)
+}
+
+/// Whether the schedule blocks traffic sent from node `from` to node `to` at
+/// `at_ns`.
+pub fn blocked(s: Schedule, from: u64, to: u64, at_ns: u64) -> bool noalloc {
+    for e in s.episodes {
+        if at_ns >= e.starts_ns && at_ns < e.ends_ns && e.side[from] != e.side[to] {
+            return match e.open {
+                Some(open) => e.side[from] != open,
+                None => true,
+            }
+        }
+    }
+    false
+}
+
+/// The instant the last partition heals; zero when the schedule has none.
+pub fn healed_ns(s: Schedule) -> u64 noalloc {
+    let mut at = 0u64
+    for e in s.episodes {
+        at = order.max(at, e.ends_ns)
+    }
+    at
+}
+
+/// Appends `partition seed=.. mode=.. symmetry=..` and each partition's span
+/// and sides, for a failure's repro line.
+pub fn show(s: Schedule, mut out: String) {
+    let mode = match s.mode {
+        Connected => "connected",
+        UniformSize => "uniform_size",
+        UniformPartition => "uniform_partition",
+        IsolateSingle => "isolate_single",
+    }
+    let symmetry = match s.symmetry {
+        Symmetric => "symmetric",
+        Asymmetric => "asymmetric",
+    }
+    string.push(mut out, "partition seed=\(s.seed) mode=\(mode) symmetry=\(symmetry)")
+    for e in s.episodes {
+        string.push(mut out, " [\(e.starts_ns),\(e.ends_ns)) sides=")
+        for on in e.side {
+            string.push(
+                mut out,
+                if on {
+                    "1"
+                } else {
+                    "0"
+                },
+            )
+        }
+        if let Some(open) = e.open {
+            string.push(
+                mut out,
+                if open {
+                    " open=1"
+                } else {
+                    " open=0"
+                },
+            )
+        }
+    }
+}
+
+/// A schedule applied to running providers. Node `i` is address `ips[i]` on
+/// the `sim.udp` provider serving `udp` and the `sim.net` server for `tcp`.
+pub opaque type Faults: send {
+    schedule: Schedule,
+    ips: List[Ip],
+    udp: Option[Net],
+    tcp: Option[Net],
+    // Each directed pair `from * nodes + to` this value has cut.
+    cut: List[bool],
+    cuts: u64
+}
+
+pub fn faults(take s: Schedule, take ips: List[Ip], udp: Option[Net], tcp: Option[Net]) -> Faults {
+    let nodes = list.len(ips)
+    for e in s.episodes {
+        assert(list.len(e.side) == nodes)
+    }
+    let mut cut: List[bool] = list.with_capacity(nodes * nodes)
+    for _ in 0u64 .. nodes * nodes {
+        list.push(mut cut, false)
+    }
+    Faults(schedule: take s, ips: take ips, udp, tcp, cut: take cut, cuts: 0)
+}
+
+fn set(mut f: Faults, from: u64, to: u64, blocking: bool) -> Result[(), NetError] waits {
+    let a = f.ips[from]
+    let b = f.ips[to]
+    if let Some(udp) = f.udp {
+        if blocking {
+            sim.udp.link(udp, a, b, Cut)?
+        } else {
+            sim.udp.restore(udp, a, b)?
+        }
+    }
+    if let Some(tcp) = f.tcp {
+        if blocking {
+            sim.net.cut(tcp, a, b, Stall)?
+        } else {
+            sim.net.restore(tcp, a, b)?
+        }
+    }
+    f.cut[from * list.len(f.ips) + to] = blocking
+    if blocking {
+        f.cuts += 1
+    }
+    Ok(())
+}
+
+/// Brings every directed link to the schedule at `at_ns`: a UDP link it
+/// blocks is `Cut` and a TCP direction gets a `Stall` cut; a link it no
+/// longer blocks is restored. Only links whose state changes are touched.
+pub fn step(mut f: Faults, at_ns: u64) -> Result[(), NetError] waits {
+    let nodes = list.len(f.ips)
+    for from in 0u64 .. nodes {
+        for to in 0u64 .. nodes {
+            let want = from != to && blocked(f.schedule, from, to, at_ns)
+            if want != f.cut[from * nodes + to] {
+                set(mut f, from, to, want)?
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `at_ns` is before the schedule's last partition heals.
+pub fn partitioned(f: Faults, at_ns: u64) -> bool noalloc {
+    at_ns < healed_ns(f.schedule)
+}
+
+/// How many times `step` has cut a directed link, so a law can tell a run
+/// the schedule reached from one that ended before its first partition.
+pub fn cuts(f: Faults) -> u64 noalloc {
+    f.cuts
+}
+
+/// Restores every link this value cut, whatever the schedule says.
+pub fn restore_all(mut f: Faults) -> Result[(), NetError] waits {
+    let nodes = list.len(f.ips)
+    for from in 0u64 .. nodes {
+        for to in 0u64 .. nodes {
+            if f.cut[from * nodes + to] {
+                set(mut f, from, to, false)?
+            }
+        }
+    }
+    Ok(())
+}

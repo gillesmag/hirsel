@@ -666,7 +666,7 @@ fn stop_seat(take live_child: RunningSeat) waits {
     let _ = task.cancel_join(take ingress)
 }
 
-type SeatSchedule = MoveOnly | RetainOldInventory | PendingDeploy | DirectedUdp
+type SeatSchedule = MoveOnly | RetainOldInventory | PendingDeploy | DirectedUdp | Partitioned(u64)
 
 fn run_move_seats(
     tasks: Tasks,
@@ -729,7 +729,12 @@ fn run_move_seats(
         tasks,
         telemetry: tel,
     )
+    if let Partitioned(seed) = schedule {
+        fleet.partition_seed = Some(seed)
+    }
+    partition_phase(mut fleet, 0, SEAT_PLACE_PARTITION_NS)
     let commands = place_by_link(mut fleet, mut a.catalog, b.catalog)
+    heal_phase(mut fleet, "a seeded partition cut a host link during placement")
     let process_a = start_seat(mut a, commands, env, 9281)
     let mut first = select_seat(mut a, take process_a, env)
     assert(first.head.pair.epoch == 1)
@@ -768,7 +773,9 @@ fn run_move_seats(
     if option.is_some(udp_stats) {
         impair_seat_move(fleet)
     }
+    partition_phase(mut fleet, 1, SEAT_MOVE_PARTITION_NS)
     let (take m, raw_order) = move_by_link(mut fleet, mut b.catalog)
+    heal_phase(mut fleet, "a seeded partition cut a host link during the move")
     if let Some(stats) = udp_stats {
         witness_seat_udp(mut fleet, stats, out)
     }
