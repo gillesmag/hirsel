@@ -12,12 +12,38 @@ use super::{
 };
 use crate::{
     launcher::session::Wire,
-    operator::{Answer, Ask, Disposal, Input, StackPlan, StackRollbackAction, StackRoot},
+    operator::{
+        Answer, Ask, Disposal, Input, StackDependency, StackPlan, StackRollbackAction, StackRoot,
+    },
 };
 use hirsel_core_ids::hex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+
+/// Refuse a stack revision whose StackSave frame exceeds the operator frame. A live
+/// deploy runs it before it sends anything, and `--plan --offline` runs it on the same
+/// revision, so the plan reports the refusal the deploy would meet.
+pub(super) fn fits_frame(revision: &StackPlan) -> Result<(), Failure> {
+    let ask = Ask::Pinned(0, 0, Ask::StackSave(revision.clone()).encode());
+    let object = format!(
+        "the StackSave of stack `{}` ({} roots)",
+        revision.name,
+        revision.roots.len()
+    );
+    crate::operator::fits_frame(&object, ask.encode().len()).map_err(Failure::io)
+}
+
+/// The StackRoot that carries `begin`.
+pub(super) fn stack_root(begin: &Ask, dependencies: Vec<StackDependency>, job: bool) -> StackRoot {
+    let begin = begin.encode();
+    StackRoot {
+        intent_digest: Sha256::digest(&begin).to_vec(),
+        begin,
+        dependencies,
+        job,
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn submit(
@@ -91,13 +117,7 @@ pub(super) fn submit(
             prepared.approvals,
             plan,
         )?;
-        let begin = ask.encode();
-        roots.push(StackRoot {
-            intent_digest: Sha256::digest(&begin).to_vec(),
-            begin,
-            dependencies,
-            job,
-        });
+        roots.push(stack_root(&ask, dependencies, job));
         children.push((
             name.to_owned(),
             id,
@@ -118,6 +138,7 @@ pub(super) fn submit(
     };
     env.target = json!(target);
     env.operation = json!({"kind":"stack","request_id":hex::encode(request)});
+    fits_frame(&revision)?;
     env.outcome["effect"] = json!("possible");
     eprintln!("stack request {}", hex::encode(request));
     let digest = match target.query(authority, &Ask::StackSave(revision), wait)? {
@@ -346,13 +367,7 @@ pub(super) fn rollback(
                     },
                     plan,
                 )?;
-                let begin = ask.encode();
-                stack_roots.push(StackRoot {
-                    intent_digest: Sha256::digest(&begin).to_vec(),
-                    begin,
-                    dependencies: Vec::new(),
-                    job: false,
-                });
+                stack_roots.push(stack_root(&ask, Vec::new(), false));
                 release_children.push((idx, name, activation, id, loc, ask, upload));
             }
             StackRollbackAction::RollbackRetire(subject) => {
@@ -403,6 +418,7 @@ pub(super) fn rollback(
             parallel: stack_roots.len() as u64,
             roots: stack_roots,
         };
+        fits_frame(&revision)?;
         let saved = match target.query(authority, &Ask::StackSave(revision), wait)? {
             Answer::AlreadyAt {
                 recipe,

@@ -50,6 +50,18 @@ impl TryFrom<Input> for BeginInput {
 /// The largest frame either side accepts.
 pub(crate) const MAX_FRAME: usize = 16 << 20;
 
+/// Refuse `object` when its frame body of `bytes` exceeds `MAX_FRAME`. No retry can send
+/// it, so the error's kind is `FileTooLarge`, which the operator CLI reports as permanent.
+pub(crate) fn fits_frame(object: &str, bytes: usize) -> io::Result<()> {
+    if bytes <= MAX_FRAME {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::FileTooLarge,
+        format!("{object} is {bytes} bytes, over the {MAX_FRAME}-byte operator frame"),
+    ))
+}
+
 /// The fate of a held run (RUNNER-SPEC §14.6, `runner.fate.HeldFate`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeldFate {
@@ -492,12 +504,7 @@ impl Connection {
 
     pub(crate) fn send(&mut self, ask: &Ask) -> io::Result<()> {
         let body = ask.encode();
-        if body.len() > MAX_FRAME {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "operator frame too large",
-            ));
-        }
+        fits_frame("the operator frame", body.len())?;
         let mut frame = Vec::with_capacity(4 + body.len());
         frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
         frame.extend_from_slice(&body);

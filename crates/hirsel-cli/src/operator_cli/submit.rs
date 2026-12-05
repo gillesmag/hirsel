@@ -713,9 +713,29 @@ pub(super) fn save_intent(
 ) -> Result<Ask, Failure> {
     let pre = hex::encode(&subject.encode());
     let input_digest = digest(&input);
+    let ask = intent(d, subject, registration, input, approvals, plan)?;
+    loc.save(&Receipt {
+        id: loc.id.clone(),
+        intent_digest: digest(&ask),
+        input_digest,
+        subject: pre,
+        inputs,
+    })?;
+    Ok(ask)
+}
+
+/// The Register, for an absent group, or Begin that request `d` sends.
+pub(super) fn intent(
+    d: &[u8],
+    subject: crate::operator::Precondition,
+    registration: Registration,
+    input: Input,
+    approvals: Approvals,
+    plan: bool,
+) -> Result<Ask, Failure> {
     let Approvals { foreign, exec } = approvals;
     let registration = Box::new(registration);
-    let ask = if subject.predecessor.is_none() {
+    Ok(if subject.predecessor.is_none() {
         Ask::Register(
             d.to_vec(),
             registration,
@@ -735,15 +755,7 @@ pub(super) fn save_intent(
             registration,
             plan,
         )
-    };
-    loc.save(&Receipt {
-        id: loc.id.clone(),
-        intent_digest: digest(&ask),
-        input_digest,
-        subject: pre,
-        inputs,
-    })?;
-    Ok(ask)
+    })
 }
 
 fn registration_json(g: &Registration, spread: Option<&[String]>) -> Value {
@@ -795,7 +807,7 @@ fn offline_resolve_member(
     group: config::GroupPlan,
     plan: &mut Value,
     text: &mut Vec<String>,
-) -> Result<Registration, Failure> {
+) -> Result<(Registration, Option<(Input, Approvals)>), Failure> {
     let recipe = inputs.recipe_for(&group)?;
     plan["recipe"] = json!(recipe);
     plan["recipe_resolved"] = json!(false);
@@ -806,7 +818,7 @@ fn offline_resolve_member(
             .file_name()
             .is_some_and(|name| name == "hirsel.hcfg");
     if !resolve_locally {
-        return Ok(group.registration);
+        return Ok((group.registration, None));
     }
     match inputs.resolve_submission(&group, bounds, None) {
         Ok(submission) => {
@@ -821,13 +833,32 @@ fn offline_resolve_member(
                 plan["sizing"] = proof.json;
                 text.extend(proof.lines);
             }
-            Ok(prepared.registration)
+            Ok((
+                prepared.registration,
+                Some((prepared.input, prepared.approvals)),
+            ))
         }
         Err(error) if error.is_recipe_not_local() => {
             plan["recipe_unresolved"] = json!(error.to_string());
-            Ok(group.registration)
+            Ok((group.registration, None))
         }
         Err(error) => Err(error),
+    }
+}
+
+/// A live precondition with every optional field present at its widest, so an offline
+/// frame is never smaller than the live one.
+fn widest_subject(name: &str) -> crate::operator::Precondition {
+    crate::operator::Precondition {
+        name: name.to_owned(),
+        generation: u64::MAX,
+        predecessor: Some(u64::MAX),
+        assembly: vec![0; 32],
+        store_id: Some(crate::operator::CatalogStore {
+            hi: u64::MAX,
+            lo: u64::MAX,
+        }),
+        policy_digest: vec![0; 32],
     }
 }
 
@@ -863,6 +894,7 @@ fn offline_plan(
             ));
         }
         let mut roots = Vec::new();
+        let mut stack_roots = Some(Vec::new());
         let mut desired = None;
         let mut first_root = None;
         for member in declaration.members() {
@@ -870,6 +902,7 @@ fn offline_plan(
                 .group(member, offline_state)
                 .map_err(|why| Failure::input("manifest", why))?;
             let job = group.job;
+            let stack_dependencies = group.dependencies.clone();
             if !job && first_root.is_none() {
                 first_root = Some(member.to_owned());
             }
@@ -898,15 +931,39 @@ fn offline_plan(
                 "role": if job { "Job" } else { "Root" },
                 "dependencies": dependencies,
             });
-            let registration =
+            let (registration, input) =
                 offline_resolve_member(&member_inputs, &bounds, group, &mut root, &mut env.text)?;
             root["create"] = registration_json(&registration, spread.as_deref());
             roots.push(root);
+            stack_roots = match (stack_roots, input) {
+                (Some(mut stack_roots), Some((input, approvals))) => {
+                    let ask = intent(
+                        &[0; 16],
+                        widest_subject(member),
+                        registration,
+                        input,
+                        approvals,
+                        true,
+                    )?;
+                    stack_roots.push(super::stack::stack_root(&ask, stack_dependencies, job));
+                    Some(stack_roots)
+                }
+                _ => None,
+            };
         }
         let stack_name = declaration
             .stack_name
             .or(first_root)
             .ok_or_else(|| Failure::input("manifest", "missing stack root"))?;
+        // Every root resolved: the StackSave a live deploy sends must fit one frame.
+        if let Some(stack_roots) = stack_roots {
+            super::stack::fits_frame(&crate::operator::StackPlan {
+                name: stack_name.clone(),
+                previous: Some(vec![0; 32]),
+                parallel: stack_roots.len() as u64,
+                roots: stack_roots,
+            })?;
+        }
         env.result = json!({
             "mode": "offline",
             "stack": stack_name,
@@ -931,7 +988,8 @@ fn offline_plan(
         "mode": "offline",
         "desired_digest": desired,
     });
-    let registration = offline_resolve_member(&inputs, &bounds, group, &mut result, &mut env.text)?;
+    let (registration, _) =
+        offline_resolve_member(&inputs, &bounds, group, &mut result, &mut env.text)?;
     result["create"] = registration_json(&registration, spread.as_deref());
     env.result = result;
     Ok(())

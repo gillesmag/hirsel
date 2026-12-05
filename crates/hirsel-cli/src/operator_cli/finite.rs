@@ -174,6 +174,7 @@ impl Failure {
             ErrorKind::TimedOut => Self::blocked("Deadline", "observation timed out"),
             ErrorKind::PermissionDenied => Self::authority(Class::Denied, error.to_string()),
             ErrorKind::InvalidData => Self::damaged(error),
+            ErrorKind::FileTooLarge => Self::negative("FrameTooLarge", &error.to_string()),
             _ => Self {
                 detail: error.to_string(),
                 ..Self::disconnected()

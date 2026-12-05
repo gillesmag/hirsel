@@ -848,3 +848,6 @@ fn deploy_already_at_single_and_mixed_stack() {
 
     server.join().unwrap();
 }
+
+#[path = "stack_frame_law.rs"]
+mod stack_frame;
