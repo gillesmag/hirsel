@@ -160,6 +160,44 @@ fn fleet_join_token_admits_once(
     move_done(take cl)
 }
 
+fn catalog_key(cl: MoveCluster, node: u64) -> Option[Bytes] waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    result.unwrap(store.get(reader, store.snapshot(cl.db), cl.deliveries.tables.catalog_keys, node))
+}
+
+/// bug: A controller other than the founding host's service (a restricted standby that
+/// took over) enrolls itself as the founder, binding a Catalog key it cannot attest.
+/// oracle: fleet.md FLT-3, "Only the founding host service can request local founder
+/// placement". The controller here configures the Fleet (it mints invitations) but holds
+/// no founding host's local Catalog, so `EnrollFounder` is refused, and the roster and
+/// the controller node's Catalog key are unchanged.
+@test
+fn fleet_standby_refuses_founder_enrollment(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let Invitation(_) = operator_ask(mut cl, MintInvite(Some(host.wall_ms(clock) + 60000))) else {
+        fail("the controller does not configure the Fleet")
+    }
+    let before = roster_image(cl)
+    assert(catalog_key(cl, 0) == None)
+    match operator_ask(mut cl, EnrollFounder) {
+        FounderEnrolled(
+            _,
+            _,
+        ) => fail("a controller without the founding host's Catalog enrolled a founder"),
+        NotController => fail("the configuring controller answered NotController"),
+        _ => (),
+    }
+    if before != roster_image(cl) || catalog_key(cl, 0) != None {
+        fail("a refused founder enrollment wrote the roster or a Catalog key")
+    }
+    move_done(take cl)
+}
+
 fn roster_image(cl: MoveCluster) -> Bytes waits {
     let current = result.unwrap(host_links.load(cl.db, cl.cell))
     let codec: std.codec.Codec[fleet_kernel.roster.Roster] = std.codec.of()

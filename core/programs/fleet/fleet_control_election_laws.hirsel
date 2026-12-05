@@ -75,6 +75,7 @@ fn elect_spec(take holds: List[s3.sim.Hold]) -> s3.bucket.Spec {
 type Incumbent {
     db: store.Db,
     observer: Option[s3.Client],
+    roster: store.Cell[fleet_kernel.roster.Roster],
     beat: store.Cell[u64],
     pinned: live.MaintenanceClaim,
     time: Clock
@@ -100,7 +101,9 @@ fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
         provide.random(12),
         opening,
     ))
-    let Ok((_, take tables, take sent, _, epoch, beat)) = controller_schema(mut db, Migrate) else {
+    let Ok(
+        (roster, take tables, take sent, _, epoch, beat),
+    ) = controller_schema(mut db, Migrate) else {
         fail("the incumbent could not declare the controller schema")
     }
     let _ = (take tables, take sent)
@@ -113,7 +116,7 @@ fn found_incumbent(bucket: s3.bucket.Bucket, tasks: Tasks) -> Incumbent waits {
         incarnation,
         writer: Some(result.unwrap(store.claim_of(db))),
     )
-    Incumbent(db: take db, observer: Some(take observer), beat, pinned, time: bucket.time)
+    Incumbent(db: take db, observer: Some(take observer), roster, beat, pinned, time: bucket.time)
 }
 
 fn beat_once(mut i: Incumbent) -> bool waits {
@@ -137,7 +140,9 @@ type Standby: send {
 
 type Won: send {
     incarnation: u64,
-    claim: store.Claim
+    claim: store.Claim,
+    // The roster the new controller loaded before serving.
+    roster: fleet_kernel.roster.Roster
 }
 
 // The standby runs the controller's own election, then opens its schema and
@@ -164,15 +169,27 @@ fn stand_by(take s: Standby) -> Won waits {
         provide.random(22),
     ))
     let mut db = take owner
-    let _ = take observer
-    let Ok((_, take tables, take sent, _, epoch, _)) = controller_schema(mut db, Migrate) else {
+    let Ok((cell, take tables, take sent, _, epoch, _)) = controller_schema(mut db, Migrate) else {
         fail("the new controller could not declare the controller schema")
     }
     let _ = (take tables, take sent)
     let incarnation = option.unwrap(next_incarnation(mut db, epoch))
     let claim = result.unwrap(store.claim_of(db))
+    let roster = result.unwrap(host_links.load(db, cell))
+    // The claim the new controller won answers current through its own fence.
+    let pinned = live.MaintenanceClaim(
+        control: store.identity(db),
+        node: 1,
+        incarnation,
+        writer: Some(clone(claim)),
+    )
+    let mut fence: Option[s3.Client] = Some(take observer)
+    let MaintenanceCurrent(_) = current_archive_owner(mut fence, pinned) else {
+        fail("the new controller's maintenance fence did not answer MaintenanceCurrent")
+    }
+    let _ = take fence
     result.unwrap(store.close(take db))
-    Won(incarnation, claim)
+    Won(incarnation, claim, roster: take roster)
 }
 
 fn start_standby(bucket: s3.bucket.Bucket, tasks: Tasks, i: Incumbent) -> Task[Won] {
@@ -466,6 +483,71 @@ fn control_election_isolated_incumbent(c: Clock, tasks: Tasks) -> Result[(), ()]
     Ok(())
 }
 
+// Two enrolled nodes, the second revoked: rows the incumbent commits before the
+// takeover, which the successor must load from the Store rather than rebuild.
+fn enroll_rows(mut i: Incumbent) waits {
+    for node in 2u64 .. 4u64 {
+        let _ = result
+            .unwrap(host_links.commit(
+            mut i.db,
+            i.roster,
+            64,
+            Invite(
+                node,
+                pin: row_pin(node),
+                listen: row_listen(node),
+                compute_egress_bps: None,
+                compute_ingress_bps: None,
+            ),
+        ))
+    }
+    let _ = result.unwrap(host_links.commit(mut i.db, i.roster, 64, Revoke(3)))
+}
+
+fn row_pin(node: u64) -> fleet_kernel.roster.Pin {
+    fleet_kernel.roster.Pin(a: node, b: node, c: node, d: node)
+}
+
+fn row_listen(node: u64) -> fleet_kernel.roster.Listen {
+    fleet_kernel.roster.Listen(
+        ip: Ip4(0x7f000000u32 + int.truncate(node)),
+        port: 9000u16 + int.truncate(node),
+    )
+}
+
+// FLT-3 "uses the persisted roster" (docs/spec/fleet.md): exactly enroll_rows'
+// rows. An invitation is row revision 1 at incarnation 0, Invited; a revocation
+// writes the next revision and keeps the row as a tombstone.
+fn check_roster(r: fleet_kernel.roster.Roster) {
+    let mut rows = 0u64
+    for (_, _) in r.rows {
+        rows += 1
+    }
+    assert(rows == 2)
+    let invited = fleet_kernel.roster.Member(
+        node: 2,
+        incarnation: 0,
+        pin: fleet_kernel.roster.Pin(a: 2, b: 2, c: 2, d: 2),
+        listen: fleet_kernel.roster.Listen(ip: Ip4(0x7f000002), port: 9002),
+        revision: 1,
+        status: Invited,
+        compute_egress_bps: None,
+        compute_ingress_bps: None,
+    )
+    let revoked = fleet_kernel.roster.Member(
+        node: 3,
+        incarnation: 0,
+        pin: fleet_kernel.roster.Pin(a: 3, b: 3, c: 3, d: 3),
+        listen: fleet_kernel.roster.Listen(ip: Ip4(0x7f000003), port: 9003),
+        revision: 2,
+        status: Revoked,
+        compute_egress_bps: None,
+        compute_ingress_bps: None,
+    )
+    assert(fleet_kernel.roster.lookup(r, 2) == Some(invited))
+    assert(fleet_kernel.roster.lookup(r, 3) == Some(revoked))
+}
+
 fn read_cell(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] waits {
     let Ok(
         Committed(done),
@@ -483,12 +565,12 @@ fn read_cell(mut db: store.Db, cell: store.Cell[u64]) -> Option[u64] waits {
 }
 
 // A fresh controller adopts the Store through the spare address and loads it
-// from the head: (beat, incarnation).
+// from the head: (beat, incarnation, roster).
 fn adopt_and_read(
     bucket: s3.bucket.Bucket,
     tasks: Tasks,
     expected: store.StoreId,
-) -> (Option[u64], Option[u64]) waits {
+) -> (Option[u64], Option[u64], fleet_kernel.roster.Roster) waits {
     let link = SimLink(endpoint: bucket.endpoint, host: "spare.test", seed: 31)
     let mut observer = result
         .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(31)))
@@ -517,11 +599,14 @@ fn adopt_and_read(
         provide.random(33),
         opening,
     ))
-    let Ok((_, take tables, take sent, _, epoch, beat)) = controller_schema(mut db, Migrate) else {
+    let Ok(
+        (cell, take tables, take sent, _, epoch, beat),
+    ) = controller_schema(mut db, Migrate) else {
         fail("a fresh controller could not declare the controller schema")
     }
     let _ = (take tables, take sent, take observer)
-    let state = (read_cell(mut db, beat), read_cell(mut db, epoch))
+    let roster = result.unwrap(host_links.load(db, cell))
+    let state = (read_cell(mut db, beat), read_cell(mut db, epoch), take roster)
     result.unwrap(store.close(take db))
     state
 }
@@ -558,17 +643,20 @@ fn orphan_entry(report: s3.sim.Report, adopt: u64, key: String, epoch: u64) {
 
 /// FLT-3: a deposed controller that is still running issues receipts after its
 /// successor's Adopt. Its first commit ends Superseded or Fenced and latches:
-/// later receipts send nothing. The Store a fresh controller loads holds the
+/// later receipts send nothing. The successor and a fresh controller after it
+/// load the roster the incumbent committed. The Store a fresh controller loads holds the
 /// successor's state. After the Adopt the Bucket applies no deposed head PUT and
 /// no overwriting PUT: at most the refused commit's one fresh, unreferenced entry.
 @test
 fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
     let mut inc = found_incumbent(bucket, tasks)
+    enroll_rows(mut inc)
     let standby = start_standby(bucket, tasks, inc)
     beat_for(mut inc, ELECT_BEATS)
     let won = result.unwrap(task.join(take standby))
     check_successor(inc, won)
+    check_roster(won.roster)
     for _ in 0u64 .. 3u64 {
         let refused = match store.run(
             mut inc.db,
@@ -598,8 +686,9 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     let Incumbent(db: take db, ..) = take inc
     let _ = store.close(take db)
     // The incumbent committed ELECT_BEATS beats; the successor committed incarnation 2.
-    let (beat, incarnation) = adopt_and_read(bucket, tasks, expected)
+    let (beat, incarnation, roster) = adopt_and_read(bucket, tasks, expected)
     assert(beat == Some(ELECT_BEATS) && incarnation == Some(won.incarnation))
+    check_roster(roster)
     let report = s3.bucket.finish(take bucket)
     let t = audit(report)
     assert(t.after_refusal == 0)
