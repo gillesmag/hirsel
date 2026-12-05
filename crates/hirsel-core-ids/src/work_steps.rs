@@ -208,6 +208,9 @@ pub mod table {
     pub const X25519_AGREE: Work = Work::per(0).with(256);
     /// `secret.agree` over P-256: no units, the scalar multiplication only.
     pub const P256_AGREE: Work = Work::per(0).with(512);
+    /// One key `hashbank.patch` removes or adds: no units, the bounded edit
+    /// only (core.md, "Hash bank").
+    pub const BANK_KEY: Work = Work::per(0).with(64);
 }
 
 /// Codes for the core-source work charge (`core.work_steps`): a body written
@@ -222,6 +225,7 @@ pub mod code {
     pub const ASCII_CASE: u64 = 4;
     pub const COPY: u64 = 5;
     pub const UTF8_ASCII: u64 = 6;
+    pub const BANK_KEY: u64 = 7;
 
     /// The table row a core-source code names.
     pub fn work(code: u64) -> Option<Work> {
@@ -233,6 +237,7 @@ pub mod code {
             ASCII_CASE => table::ASCII_CASE,
             COPY => table::COPY,
             UTF8_ASCII => table::UTF8_ASCII,
+            BANK_KEY => table::BANK_KEY,
             _ => return None,
         })
     }

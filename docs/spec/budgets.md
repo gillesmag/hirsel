@@ -434,12 +434,13 @@ is core's plain record `{ steps: u64 }`. A loop limit
   | operation | units | quantum | weight |
   |---|---|---|---|
   | runtime array repeat `[value; count]`; `list.append`, `copy_from_slice`, `copy_within`, `fill`, `fill_slice`, `compare_bytes`; `inline.copy_from_slice`, `copy_within`; `string.push`; `==` and ordering on `List[u8]`, `String` and `Bytes` | bytes moved, filled or compared (both operands for a comparison) | 4096 | 0 |
+  | `hashbank.draft` | the bytes of the slots it allocates | 4096 | 0 |
   | a clone, at the call | the value's own bytes | 4096 | 0 |
   | a clone, for each sequence, `Bytes` or column set it copies | its element (row) bytes | 4096 | 0 |
   | a clone, for each such sequence whose elements own storage | its length | 4 | 0 |
   | a clone, for each box it copies | 1 | 4 | 0 |
   | structural `==` and ordering (derived) | the value's bytes plus one, and for a list, `min` of the lengths times (element bytes plus one); a zero-sized element counts one | 32 | 0 |
-  | `list.sum`, the elements `deque.remove` shifts | elements | 32 | 0 |
+  | `list.sum`, the elements `deque.remove` shifts, the rows `hashbank.hashes` lists, each 32 rows of a chain `hashbank.holds` walks past its first 32 | elements | 32 | 0 |
   | `columns.fill` | elements times (row bytes plus one) | 64 | 0 |
   | `std.data.decode`, compiler witness | witness bytes | 32 | 1 |
   | `std.data.decode`, source | input bytes if within `input_bytes`, otherwise zero | 1 | 0 |
@@ -459,6 +460,7 @@ is core's plain record `{ steps: u64 }`. A loop limit
   | `ed25519.verify`; `secret.sign` with `Ed25519` | `msg` | 64 | 256 |
   | `p256.verify`, `verify_der` | `msg` | 256 | 512 |
   | `secret.sign` with `P256` | `msg` | 256 | 128 |
+  | a key `hashbank.patch` removes or adds, and each further 8 rows of a chain its edit walks, each taken twice in a bank of 64-bit rows | none | 1 | 64 |
   | `secret.agree` with an `X25519` share | none | 1 | 256 |
   | `secret.agree` with a `P256` share | none | 1 | 512 |
   | `p384.verify`, `verify_der` | `msg` | 64 | 8192 |
@@ -482,7 +484,16 @@ is core's plain record `{ steps: u64 }`. A loop limit
   `check.xxh3_short`, whose input is at most 240 bytes, does work its types bound and takes
   none. A closure written in core source takes a
   step at each entry, as any closure does, so `from_utf8`'s scalar tail over multibyte text
-  takes those steps besides its row.
+  takes those steps besides its row. The exception is a closure a core body writes in
+  place as the callback of `arc.with_unique` or `rc.with_unique`: it runs at most once,
+  inside that call, and is part of the body that wrote it.
+
+  The patch-key weight is derived from the copy and walk rows, not measured. One key
+  writes at most 14 slots, each in a group its patch may have to copy first (3072
+  bytes, under one copy step) below at most six branches of sixteen handles (96
+  handles, three walk steps): 56 steps, and the chain rows and the one group an added
+  key allocates fit in the rest of 64. A 64-bit group is 6144 bytes under at most
+  fourteen branches, which is why such a bank takes the weight twice.
 - **Depth steps.** A walk the engine generates over a value whose depth the value chooses
   takes a step at each level, so a bound of `n` stops it with `OutOfTime` after at most `n`
   levels, before the depth can exhaust the stack ([FAIL-15](failure.md#fail-15-run-stops)).

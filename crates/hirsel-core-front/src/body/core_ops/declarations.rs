@@ -43,7 +43,7 @@ pub(crate) fn assert_declarations(p: &Program<'_>) {
                     || matches!(
                         (entry.module, entry.name),
                         (
-                            "int" | "string" | "list" | "deque" | "log" | "compiler",
+                            "int" | "string" | "list" | "deque" | "log" | "compiler" | "hashbank",
                             "work_steps"
                         )
                     )

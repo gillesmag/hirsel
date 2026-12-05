@@ -1,0 +1,1197 @@
+// Module `hashbank` (docs/spec/core.md, "Hash bank"): a multiset of 64-bit key
+// hashes that answers whether it holds a hash. A patch makes a new bank from a
+// shared one and takes a fixed MEM-30 weight for each key, whatever the bank
+// holds. The caller hashes its keys.
+//
+// Nothing in this module may take a step or a work charge the table does not
+// name: no `clone` of a group, no counted repeat, no call through a function
+// value. A closure given to `arc.with_unique` is written in place.
+const GROUP: u64 = 256
+
+const RADIX_BITS: u64 = 4
+
+const RADIX: u64 = 1u64 << RADIX_BITS
+
+// The rows of a chain that one patch key's weight covers.
+const COVERED: u64 = 8
+
+const ZERO_NARROW: Inline[u32, 256] = [0u32; 256]
+
+const ZERO_WIDE: Inline[u64, 256] = [0u64; 256]
+
+fn work_steps(code: u64, units: u64) noalloc
+
+pub opaque type Bank: shareable + send =
+    EmptyBank
+    | FlatBank(Arc[FlatRows])
+    | NarrowBank(Arc[Table[u32]])
+    | WideBank(Arc[Table[u64]])
+
+// A bank that one owner is filling. `seal` shares it.
+pub opaque type Draft: send = NarrowDraft(Rows[u32], u64) | WideDraft(Rows[u64], u64)
+
+// Up to 256 rows, each the low half of a key hash, in lists whose length is
+// the power of two that holds them.
+type FlatRows: shareable + send {
+    buckets: List[u32],
+    links: List[u32],
+    hashes: List[u32],
+    rows: u64
+}
+
+// A bank has one bucket for each row it holds (linear hashing): adding a row
+// splits one bucket and removing a row joins one, so no edit moves more rows
+// than two chains hold. Rows 1 to `rows` are in use, a row is the bits of its
+// key hash that an index of this width can select a bucket with, and a link
+// of zero ends a chain. In a table, bucket `b` and row `r + 1` are slot
+// `b % 256` and `r % 256` of groups `b / 256` and `r / 256`.
+type Group[I: plain + shareable + send]: shareable + send {
+    buckets: Inline[I, 256],
+    links: Inline[I, 256],
+    hashes: Inline[I, 256]
+}
+
+// A dense radix vector of groups. A version owns one root, and an edit copies
+// only the shared nodes on the path to its group.
+type Node[
+    I: plain + shareable + send,
+]: shareable + send = Leaf(Arc[Group[I]]) | Branch(List[Arc[Node[I]]])
+
+// More than 256 rows.
+type Table[I: plain + shareable + send]: shareable + send {
+    root: Option[Arc[Node[I]]],
+    height: u64,
+    groups: u64,
+    rows: u64,
+    // Leaves and branches this version allocated that its base does not hold.
+    made: Inline[u64, 2],
+    introduced: u64
+}
+
+// The rows one owner is editing.
+type Rows[I: plain + shareable + send]: shareable + send = Small(FlatRows) | Tree(Table[I])
+
+fn lift[I: integer](x: I) -> u64 noalloc {
+    int.unsigned_abs(x)
+}
+
+fn lower[I: integer](x: u64) -> I noalloc {
+    int.truncate(x)
+}
+
+// ---- Prices -------------------------------------------------------------
+
+// The slots a bank of `rows` rows is priced at: a power of two up to 256, a
+// multiple of 256 above.
+pub fn capacity(rows: u64) -> Option[u64] noalloc {
+    if rows == 0 {
+        return Some(0)
+    }
+    if rows <= GROUP {
+        return Some(int.next_power_of_two(rows))
+    }
+    int.checked_mul(int.div_ceil(rows, GROUP), GROUP)
+}
+
+fn narrow(size: u64) -> bool noalloc {
+    size <= 0xffffffff
+}
+
+// Whether a bank of this size keeps 32-bit rows.
+pub fn narrow_capacity(size: u64) -> bool noalloc {
+    narrow(size)
+}
+
+fn flat_bytes(size: u64) -> Option[u64] noalloc {
+    let header = charge.counted(bytes[FlatRows])?
+    int.checked_add(header, int.checked_mul(charge.seq(bytes[u32], size)?, 3)?)
+}
+
+fn branch_bytes() -> u64 noalloc {
+    option.unwrap(charge.seq(bytes[Arc[u64]], RADIX))
+}
+
+// The branch levels over `groups` leaves: the least h with 16^h >= groups.
+fn height_for(groups: u64) -> u64 noalloc {
+    if groups <= 1 {
+        return 0
+    }
+    let bits: u64 = int.widen(int.leading_zeros(groups - 1))
+    (64 - bits + RADIX_BITS - 1) / RADIX_BITS
+}
+
+// The branches of one level, which exists when the level below has more than one node.
+fn level(groups: u64, shift: u64) -> u64 noalloc {
+    if groups > 1u64 << (shift - RADIX_BITS) {
+        int.div_ceil(groups, 1u64 << shift)
+    } else {
+        0
+    }
+}
+
+// Every branch has room for RADIX children. The rightmost path may be partial.
+// A group count is under 2^56, so fourteen levels hold any table.
+fn branches(groups: u64) -> u64 noalloc {
+    level(groups, 4)
+        + level(groups, 8)
+        + level(groups, 12)
+        + level(groups, 16)
+        + level(groups, 20)
+        + level(groups, 24)
+        + level(groups, 28)
+        + level(groups, 32)
+        + level(groups, 36)
+        + level(groups, 40)
+        + level(groups, 44)
+        + level(groups, 48)
+        + level(groups, 52)
+        + level(groups, 56)
+}
+
+fn leaf_price[I: integer + plain + shareable + send](_table: Table[I]) -> u64 noalloc {
+    option.unwrap(charge.counted(bytes[Node[I]])) + option.unwrap(charge.counted(bytes[Group[I]]))
+}
+
+fn branch_price[I: integer + plain + shareable + send](_table: Table[I]) -> u64 noalloc {
+    option.unwrap(charge.counted(bytes[Node[I]])) + branch_bytes()
+}
+
+fn table_header[I: integer + plain + shareable + send](_table: Table[I]) -> u64 noalloc {
+    option.unwrap(charge.counted(bytes[Table[I]]))
+}
+
+fn table_price[I: integer + plain + shareable + send](
+    table: Table[I],
+    groups: u64,
+) -> Option[u64] noalloc {
+    let leaves = int.checked_mul(groups, leaf_price(table))?
+    let above = int.checked_mul(branches(groups), branch_price(table))?
+    int.checked_add(table_header(table), int.checked_add(leaves, above)?)
+}
+
+fn new_table[I: integer + plain + shareable + send](_zero: I) -> Table[I] noalloc {
+    Table(root: None, height: 0, groups: 0, rows: 0, made: [0u64, 0u64], introduced: 0)
+}
+
+// The bytes a bank of `rows` rows holds.
+pub fn bytes_for(rows: u64) -> Option[u64] noalloc {
+    let size = capacity(rows)?
+    if size == 0 {
+        return Some(0)
+    }
+    if size <= GROUP {
+        return flat_bytes(size)
+    }
+    if narrow(size) {
+        table_price(new_table(0u32), size / GROUP)
+    } else {
+        table_price(new_table(0u64), size / GROUP)
+    }
+}
+
+pub fn empty() -> Bank noalloc {
+    EmptyBank
+}
+
+pub fn len(bank: Bank) -> u64 noalloc {
+    match bank {
+        EmptyBank => 0,
+        FlatBank(flat) => flat.rows,
+        NarrowBank(table) => table.rows,
+        WideBank(table) => table.rows,
+    }
+}
+
+// The bytes the bank holds, whoever shares them.
+pub fn allocated(bank: Bank) -> u64 noalloc {
+    match bank {
+        EmptyBank => 0,
+        FlatBank(flat) => option.unwrap(flat_bytes(list.len(flat.buckets))),
+        NarrowBank(table) => option.unwrap(table_price(table, table.groups)),
+        WideBank(table) => option.unwrap(table_price(table, table.groups)),
+    }
+}
+
+// The bytes the bank holds that the bank it was patched from does not.
+pub fn introduced(bank: Bank) -> u64 noalloc {
+    match bank {
+        EmptyBank => 0,
+        FlatBank(flat) => option.unwrap(flat_bytes(list.len(flat.buckets))),
+        NarrowBank(table) => table.introduced,
+        WideBank(table) => table.introduced,
+    }
+}
+
+// ---- The radix vector ---------------------------------------------------
+
+fn root_shift(height: u64) -> u64 noalloc {
+    int.saturating_sub(height, 1u64) * RADIX_BITS
+}
+
+fn read_node[I: integer + plain + shareable + send](
+    node: Arc[Node[I]],
+    shift: u64,
+    index: u64,
+) -> View[Group[I]] in node noalloc {
+    match node {
+        Leaf(group) => view group,
+        Branch(kids) => {
+            let child = view kids[(index >> shift) & (RADIX - 1)]
+            let next = int.saturating_sub(shift, RADIX_BITS)
+            match child {
+                Leaf(group) => view group,
+                Branch(
+                    grandchildren,
+                ) => read_node(
+                    grandchildren[(index >> next) & (RADIX - 1)],
+                    int.saturating_sub(next, RADIX_BITS),
+                    index,
+                ),
+            }
+        },
+    }
+}
+
+fn group_at[I: integer + plain + shareable + send](
+    table: Table[I],
+    index: u64,
+) -> View[Group[I]] in table noalloc {
+    let Some(root) = view table.root else {
+        fail("bank table has no group")
+    }
+    read_node(root, root_shift(table.height), index)
+}
+
+fn copy_node[I: integer + plain + shareable + send](
+    node: Arc[Node[I]],
+    mut made: Inline[u64, 2],
+) -> Arc[Node[I]] {
+    let renewed: Node[I] = match node {
+        Leaf(group) => {
+            made[0] += 1
+            Leaf(arc.new(Group(buckets: group.buckets, links: group.links, hashes: group.hashes)))
+        },
+        Branch(children) => {
+            made[1] += 1
+            let mut kids: List[Arc[Node[I]]] = list.with_capacity(RADIX)
+            for child in children {
+                list.push(mut kids, arc.share(child))
+            }
+            Branch(take kids)
+        },
+    }
+    arc.new(take renewed)
+}
+
+// A node only this version holds is mutated in place. A shared one is copied
+// first: that is the whole of copy-on-write.
+fn own[I: integer + plain + shareable + send](mut node: Arc[Node[I]], mut made: Inline[u64, 2]) {
+    if let None = arc.with_unique(mut node, scoped fn(mut _held) {}) {
+        node = copy_node(node, mut made)
+    }
+}
+
+// Column 0 is `buckets`, 1 is `links`, 2 is `hashes`.
+fn put_node[I: integer + plain + shareable + send](
+    mut node: Arc[Node[I]],
+    shift: u64,
+    index: u64,
+    column: u64,
+    slot: u64,
+    value: I,
+    mut made: Inline[u64, 2],
+) {
+    own(mut node, mut made)
+    let _ = option.unwrap(arc.with_unique(
+        mut node,
+        scoped fn(mut held: Node[I]) {
+            match held {
+                Leaf(mut leaf) => {
+                    let _ = option.unwrap(arc.with_unique(
+                        mut leaf,
+                        scoped fn(mut group: Group[I]) {
+                            if column == 0 {
+                                group.buckets[slot] = value
+                            } else if column == 1 {
+                                group.links[slot] = value
+                            } else {
+                                group.hashes[slot] = value
+                            }
+                        },
+                    ))
+                },
+                Branch(
+                    mut kids,
+                ) => put_node(
+                    mut kids[(index >> shift) & (RADIX - 1)],
+                    int.saturating_sub(shift, RADIX_BITS),
+                    index,
+                    column,
+                    slot,
+                    value,
+                    mut made,
+                ),
+            }
+        },
+    ))
+}
+
+fn put_group[I: integer + plain + shareable + send](
+    mut table: Table[I],
+    index: u64,
+    column: u64,
+    slot: u64,
+    value: I,
+) {
+    let shift = root_shift(table.height)
+    if let Some(mut root) = table.root {
+        put_node(mut root, shift, index, column, slot, value, mut table.made)
+    } else {
+        fail("bank table has no group")
+    }
+}
+
+// The first level of children uses the low four bits. Adding a root keeps
+// all existing child positions and group numbers.
+fn path[I: integer + plain + shareable + send](
+    levels: u64,
+    zero: Group[I],
+    mut made: Inline[u64, 2],
+) -> Arc[Node[I]] {
+    if levels == 0 {
+        made[0] += 1
+        return arc
+            .new(Leaf(arc
+            .new(Group(buckets: zero.buckets, links: zero.links, hashes: zero.hashes))))
+    }
+    made[1] += 1
+    let mut kids: List[Arc[Node[I]]] = list.with_capacity(RADIX)
+    list.push(mut kids, path(levels - 1, zero, mut made))
+    arc.new(Branch(take kids))
+}
+
+fn append_node[I: integer + plain + shareable + send](
+    mut node: Arc[Node[I]],
+    shift: u64,
+    index: u64,
+    zero: Group[I],
+    mut made: Inline[u64, 2],
+) {
+    own(mut node, mut made)
+    let _ = option.unwrap(arc.with_unique(
+        mut node,
+        scoped fn(mut held: Node[I]) {
+            if let Branch(mut kids) = held {
+                let slot = (index >> shift) & (RADIX - 1)
+                if slot == list.len(kids) {
+                    list.push(mut kids, path(shift / RADIX_BITS, zero, mut made))
+                } else {
+                    append_node(
+                        mut kids[slot],
+                        int.saturating_sub(shift, RADIX_BITS),
+                        index,
+                        zero,
+                        mut made,
+                    )
+                }
+            } else {
+                fail("bank table append requires a branch")
+            }
+        },
+    ))
+}
+
+// Add one zero group at the end.
+fn push[I: integer + plain + shareable + send](mut table: Table[I], zero: Group[I]) {
+    let groups = table.groups
+    if table.height * RADIX_BITS < 64 && groups == 1u64 << (RADIX_BITS * table.height) {
+        if let Some(mut root) = table.root {
+            table.made[1] += 1
+            let mut kids: List[Arc[Node[I]]] = list.with_capacity(RADIX)
+            list.push(mut kids, arc.share(root))
+            root = arc.new(Branch(take kids))
+        }
+        table.height += 1
+    }
+    let shift = root_shift(table.height)
+    if let Some(mut root) = table.root {
+        append_node(mut root, shift, groups, zero, mut table.made)
+    } else {
+        table.root = Some(path(table.height, zero, mut table.made))
+    }
+    table.groups = groups + 1
+}
+
+// A node that only this version holds is one it allocated. Dropping it takes
+// it out of what the version introduces.
+fn discard_node[I: integer + plain + shareable + send](
+    take node: Arc[Node[I]],
+    mut made: Inline[u64, 2],
+) {
+    match arc.try_unwrap(take node) {
+        Error(_) => {},
+        Ok(Leaf(_)) => {
+            made[0] -= 1
+        },
+        Ok(Branch(take kids)) => {
+            made[1] -= 1
+            for take child in take kids {
+                discard_node(take child, mut made)
+            }
+        },
+    }
+}
+
+fn pop_node[I: integer + plain + shareable + send](
+    mut node: Arc[Node[I]],
+    shift: u64,
+    index: u64,
+    mut made: Inline[u64, 2],
+) {
+    own(mut node, mut made)
+    let _ = option.unwrap(arc.with_unique(
+        mut node,
+        scoped fn(mut held: Node[I]) {
+            if let Branch(mut kids) = held {
+                if index & ((1u64 << shift) - 1) == 0 {
+                    discard_node(option.unwrap(list.pop(mut kids)), mut made)
+                } else {
+                    pop_node(
+                        mut kids[(index >> shift) & (RADIX - 1)],
+                        int.saturating_sub(shift, RADIX_BITS),
+                        index,
+                        mut made,
+                    )
+                }
+            } else {
+                fail("bank table pop requires a branch")
+            }
+        },
+    ))
+}
+
+// Remove the last group. A version that pushed a group never pops one.
+fn pop[I: integer + plain + shareable + send](mut table: Table[I]) {
+    let index = table.groups - 1
+    table.groups = index
+    let Some(take root) = replace(mut table.root, None) else {
+        fail("bank table pop requires a group")
+    }
+    if index == 0 {
+        discard_node(take root, mut table.made)
+        table.height = 0
+        return ()
+    }
+    if table.height > height_for(index) {
+        // The first child holds every group that remains.
+        let first = match root {
+            Branch(kids) => arc.share(kids[0u64]),
+            Leaf(_) => fail("bank table pop requires a branch"),
+        }
+        table.height -= 1
+        table.root = Some(take first)
+        discard_node(take root, mut table.made)
+        return ()
+    }
+    let mut held = take root
+    pop_node(mut held, root_shift(table.height), index, mut table.made)
+    table.root = Some(take held)
+}
+
+fn free_node[I: integer + plain + shareable + send](
+    take node: Arc[Node[I]],
+    leaf: u64,
+    branch: u64,
+) -> u64 {
+    match arc.try_unwrap(take node) {
+        Error(_) => 0,
+        Ok(Leaf(_)) => leaf,
+        Ok(Branch(take kids)) => {
+            let mut freed = branch
+            for take child in take kids {
+                freed += free_node(take child, leaf, branch)
+            }
+            freed
+        },
+    }
+}
+
+// The bytes that dropping this handle frees: the nodes no other version holds.
+fn release_table[I: integer + plain + shareable + send](take counted: Arc[Table[I]]) -> u64 {
+    let Ok(take owned) = arc.try_unwrap(take counted) else {
+        return 0
+    }
+    let leaf = leaf_price(owned)
+    let branch = branch_price(owned)
+    let header = table_header(owned)
+    let Table(root: take root, ..) = take owned
+    match take root {
+        Some(take held) => header + free_node(take held, leaf, branch),
+        None => header,
+    }
+}
+
+// ---- Metering -----------------------------------------------------------
+
+// MEM-30: a key's weight covers the first COVERED rows its edit visits. An
+// edit takes the weight again before each further COVERED rows, so a chain of
+// any length is paid for before it is walked.
+fn seen_edit[I: integer + plain + shareable + send](rows: Rows[I], mut seen: u64) noalloc {
+    if seen != 0 && seen % COVERED == 0 {
+        key_weight(rows)
+    }
+    seen += 1
+}
+
+// A 64-bit group is twice the bytes of a 32-bit one, under a deeper tree.
+fn key_weight[I: integer + plain + shareable + send](_rows: Rows[I]) noalloc {
+    work_steps(7, 0)
+    if bytes[I] > bytes[u32] {
+        work_steps(7, 0)
+    }
+}
+
+// A lookup's call covers 32 rows. It walks each further 32 as leaves.
+fn seen_lookup(mut seen: u64) noalloc {
+    if seen != 0 && seen % 32 == 0 {
+        work_steps(0, 32)
+    }
+    seen += 1
+}
+
+// ---- Rows ---------------------------------------------------------------
+
+// Lists of `size` slots holding the first slots of `from`.
+fn flat_sized(from: FlatRows, size: u64) -> FlatRows {
+    let mut buckets: List[u32] = list.with_capacity(size)
+    let mut links: List[u32] = list.with_capacity(size)
+    let mut words: List[u32] = list.with_capacity(size)
+    let held = list.len(from.buckets)
+    let mut at = 0u64
+    while at < size {
+        if at < held {
+            list.push(mut buckets, from.buckets[at])
+            list.push(mut links, from.links[at])
+            list.push(mut words, from.hashes[at])
+        } else {
+            list.push(mut buckets, 0u32)
+            list.push(mut links, 0u32)
+            list.push(mut words, 0u32)
+        }
+        at += 1
+    }
+    FlatRows(buckets: take buckets, links: take links, hashes: take words, rows: from.rows)
+}
+
+fn flat_new(size: u64) -> FlatRows {
+    flat_sized(FlatRows(buckets: list.new(), links: list.new(), hashes: list.new(), rows: 0), size)
+}
+
+fn count[I: integer + plain + shareable + send](rows: Rows[I]) -> u64 noalloc {
+    match rows {
+        Small(flat) => flat.rows,
+        Tree(table) => table.rows,
+    }
+}
+
+fn set_count[I: integer + plain + shareable + send](mut rows: Rows[I], to: u64) noalloc {
+    match rows {
+        Small(mut flat) => {
+            flat.rows = to
+        },
+        Tree(mut table) => {
+            table.rows = to
+        },
+    }
+}
+
+// Column 0 is `buckets`, 1 is `links`, 2 is `hashes`.
+fn cell[I: integer + plain + shareable + send](rows: Rows[I], column: u64, at: u64) -> u64 noalloc {
+    match rows {
+        Small(flat) => if column == 0 {
+            lift(flat.buckets[at])
+        } else if column == 1 {
+            lift(flat.links[at])
+        } else {
+            lift(flat.hashes[at])
+        },
+        Tree(table) => {
+            let group = group_at(table, at / GROUP)
+            if column == 0 {
+                lift(group.buckets[at % GROUP])
+            } else if column == 1 {
+                lift(group.links[at % GROUP])
+            } else {
+                lift(group.hashes[at % GROUP])
+            }
+        },
+    }
+}
+
+fn put[I: integer + plain + shareable + send](mut rows: Rows[I], column: u64, at: u64, value: u64) {
+    match rows {
+        Small(mut flat) => if column == 0 {
+            flat.buckets[at] = lower(value)
+        } else if column == 1 {
+            flat.links[at] = lower(value)
+        } else {
+            flat.hashes[at] = lower(value)
+        },
+        Tree(mut table) => put_group(mut table, at / GROUP, column, at % GROUP, lower(value)),
+    }
+}
+
+fn head[I: integer + plain + shareable + send](rows: Rows[I], bucket: u64) -> u64 noalloc {
+    cell(rows, 0, bucket)
+}
+
+fn link[I: integer + plain + shareable + send](rows: Rows[I], row: u64) -> u64 noalloc {
+    cell(rows, 1, row - 1)
+}
+
+fn kept[I: integer + plain + shareable + send](rows: Rows[I], row: u64) -> u64 noalloc {
+    cell(rows, 2, row - 1)
+}
+
+// The bucket of a hash among `buckets` buckets. An upper bucket shares its
+// lower partner until that upper bucket exists.
+fn bucket_of(hash: u64, buckets: u64) -> u64 noalloc {
+    let mask = int.next_power_of_two(buckets) - 1
+    let slot = hash & mask
+    if slot < buckets {
+        slot
+    } else {
+        slot & (mask >> 1)
+    }
+}
+
+// The bucket that `upper` splits from and joins into.
+fn partner(upper: u64) -> u64 noalloc {
+    upper & ((int.next_power_of_two(upper + 1) - 1) >> 1)
+}
+
+fn set_next[I: integer + plain + shareable + send](
+    mut rows: Rows[I],
+    previous: u64,
+    bucket: u64,
+    value: u64,
+) {
+    if previous == 0 {
+        if head(rows, bucket) != value {
+            put(mut rows, 0, bucket, value)
+        }
+    } else if link(rows, previous) != value {
+        put(mut rows, 1, previous - 1, value)
+    }
+}
+
+// Put a row at the end and link it first in its bucket. The caller has made
+// room for the row and for every bucket below `buckets`.
+fn insert[I: integer + plain + shareable + send](mut rows: Rows[I], hash: u64, buckets: u64) {
+    let bucket = bucket_of(hash, buckets)
+    let at = count(rows)
+    let next = head(rows, bucket)
+    put(mut rows, 0, bucket, at + 1)
+    put(mut rows, 1, at, next)
+    put(mut rows, 2, at, hash)
+    set_count(mut rows, at + 1)
+}
+
+// Give bucket `upper` the rows of its partner that now select it. Both sides
+// keep their order. The bucket's slot holds whatever an earlier table left there.
+fn split[I: integer + plain + shareable + send](mut rows: Rows[I], upper: u64, mut seen: u64) {
+    let below = partner(upper)
+    let mut low_tail = 0u64
+    let mut high_tail = 0u64
+    let mut high_first = 0u64
+    let mut row = head(rows, below)
+    while row != 0 {
+        seen_edit(rows, mut seen)
+        let next = link(rows, row)
+        if bucket_of(kept(rows, row), upper + 1) == upper {
+            if high_tail == 0 {
+                high_first = row
+            } else {
+                set_next(mut rows, high_tail, upper, row)
+            }
+            high_tail = row
+        } else {
+            set_next(mut rows, low_tail, below, row)
+            low_tail = row
+        }
+        row = next
+    }
+    set_next(mut rows, low_tail, below, 0)
+    set_next(mut rows, 0, upper, high_first)
+    if high_tail != 0 {
+        set_next(mut rows, high_tail, upper, 0)
+    }
+}
+
+// The reverse of a split: the rows of bucket `upper` go first in its partner.
+fn join[I: integer + plain + shareable + send](mut rows: Rows[I], upper: u64, mut seen: u64) {
+    let first = head(rows, upper)
+    if first == 0 {
+        return ()
+    }
+    let below = partner(upper)
+    let mut tail = first
+    let mut next = link(rows, tail)
+    while next != 0 {
+        seen_edit(rows, mut seen)
+        tail = next
+        next = link(rows, tail)
+    }
+    let joined = head(rows, below)
+    set_next(mut rows, tail, below, joined)
+    set_next(mut rows, 0, below, first)
+}
+
+// One more row and one more bucket. The caller has made room for both.
+fn add_row[I: integer + plain + shareable + send](mut rows: Rows[I], hash: u64) {
+    let mut seen = 0u64
+    let held = count(rows)
+    if held != 0 {
+        split(mut rows, held, mut seen)
+    }
+    insert(mut rows, hash, held + 1)
+}
+
+// One row and one bucket fewer. Rows stay dense: the last row moves into the
+// place of the removed one.
+fn remove_row[I: integer + plain + shareable + send](mut rows: Rows[I], hash: u64) {
+    let mut seen = 0u64
+    let last = count(rows)
+    if last == 0 {
+        fail("bank has no row for a removed key")
+    }
+    let narrowed: I = lower(hash)
+    let mark = lift(narrowed)
+    let bucket = bucket_of(hash, last)
+    let mut previous = 0u64
+    let mut row = head(rows, bucket)
+    while row != 0 && kept(rows, row) != mark {
+        seen_edit(rows, mut seen)
+        previous = row
+        row = link(rows, row)
+    }
+    if row == 0 {
+        fail("bank has no row for a removed key")
+    }
+    let follower = link(rows, row)
+    set_next(mut rows, previous, bucket, follower)
+    if row != last {
+        let moved = kept(rows, last)
+        let home = bucket_of(moved, last)
+        let mut before = 0u64
+        let mut at = head(rows, home)
+        while at != last {
+            seen_edit(rows, mut seen)
+            before = at
+            at = link(rows, at)
+        }
+        set_next(mut rows, before, home, row)
+        let next = link(rows, last)
+        put(mut rows, 1, row - 1, next)
+        put(mut rows, 2, row - 1, moved)
+    }
+    set_count(mut rows, last - 1)
+    if last >= 2 {
+        join(mut rows, last - 1, mut seen)
+    }
+}
+
+// A private version of a shared table. It shares every node until it edits one.
+fn snapshot[I: integer + plain + shareable + send](table: Table[I]) -> Table[I] {
+    let root = match table.root {
+        Some(held) => Some(arc.share(held)),
+        None => None,
+    }
+    Table(
+        root: take root,
+        height: table.height,
+        groups: table.groups,
+        rows: table.rows,
+        made: [0u64, 0u64],
+        introduced: 0,
+    )
+}
+
+// A table whose one group holds the 256 rows of full lists.
+fn grown[I: integer + plain + shareable + send](flat: FlatRows, zero: Group[I]) -> Table[I] {
+    let mut group = Group(buckets: zero.buckets, links: zero.links, hashes: zero.hashes)
+    let mut at = 0u64
+    while at < GROUP {
+        group.buckets[at] = lower(lift(flat.buckets[at]))
+        group.links[at] = lower(lift(flat.links[at]))
+        group.hashes[at] = lower(lift(flat.hashes[at]))
+        at += 1
+    }
+    let mut table = new_table(zero.buckets[0u64])
+    table.root = Some(arc.new(Leaf(arc.new(take group))))
+    table.made[0] = 1
+    table.groups = 1
+    table.rows = flat.rows
+    take table
+}
+
+// Lists holding the rows of a table that has at most 256 of them.
+fn shrunk[I: integer + plain + shareable + send](table: Table[I]) -> FlatRows {
+    let held = table.rows
+    let size = int.next_power_of_two(held)
+    let mut flat = flat_new(size)
+    if held != 0 {
+        let group = group_at(table, 0)
+        let mut at = 0u64
+        while at < held {
+            flat.buckets[at] = lower(lift(group.buckets[at]))
+            flat.links[at] = lower(lift(group.links[at]))
+            flat.hashes[at] = lower(lift(group.hashes[at]))
+            at += 1
+        }
+    }
+    flat.rows = held
+    take flat
+}
+
+// Room for one more row and one more bucket.
+fn make_room[I: integer + plain + shareable + send](mut rows: Rows[I], zero: Group[I]) {
+    let mut wider: Option[Table[I]] = None
+    match rows {
+        Small(flat) => if flat.rows == list.len(flat.buckets) {
+            if flat.rows != GROUP {
+                fail("bank lists are too short for their patch")
+            }
+            wider = Some(grown(flat, zero))
+        },
+        Tree(mut table) => if table.rows == table.groups * GROUP {
+            push(mut table, zero)
+        },
+    }
+    if let Some(take table) = take wider {
+        let mut held = take table
+        push(mut held, zero)
+        rows = Tree(take held)
+    }
+}
+
+// Share the rows: drop the groups past the last row, fit the lists to their
+// rows, and fix what a table introduces.
+fn finish[I: integer + plain + shareable + send](
+    take rows: Rows[I],
+) -> Result[Arc[Table[I]], Bank] {
+    let flat = match take rows {
+        Small(take flat) => take flat,
+        Tree(take held) => {
+            let mut table = take held
+            if table.rows > GROUP {
+                while table.groups > int.div_ceil(table.rows, GROUP) {
+                    pop(mut table)
+                }
+                table
+                    .introduced = table_header(table)
+                    + table.made[0] * leaf_price(table)
+                    + table.made[1] * branch_price(table)
+                return Ok(arc.new(take table))
+            }
+            shrunk(table)
+        },
+    }
+    if flat.rows == 0 {
+        return Error(EmptyBank)
+    }
+    if list.len(flat.buckets) == int.next_power_of_two(flat.rows) {
+        return Error(FlatBank(arc.new(take flat)))
+    }
+    Error(FlatBank(arc.new(flat_sized(flat, int.next_power_of_two(flat.rows)))))
+}
+
+fn narrow_zero() -> Group[u32] noalloc {
+    Group(buckets: ZERO_NARROW, links: ZERO_NARROW, hashes: ZERO_NARROW)
+}
+
+fn wide_zero() -> Group[u64] noalloc {
+    Group(buckets: ZERO_WIDE, links: ZERO_WIDE, hashes: ZERO_WIDE)
+}
+
+fn sealed_narrow(take rows: Rows[u32]) -> Bank {
+    match finish(take rows) {
+        Ok(take table) => NarrowBank(take table),
+        Error(take bank) => take bank,
+    }
+}
+
+fn sealed_wide(take rows: Rows[u64]) -> Bank {
+    match finish(take rows) {
+        Ok(take table) => WideBank(take table),
+        Error(take bank) => take bank,
+    }
+}
+
+// ---- Drafts -------------------------------------------------------------
+
+fn sized[I: integer + plain + shareable + send](groups: u64, zero: Group[I]) -> Table[I] {
+    let mut table = new_table(zero.buckets[0u64])
+    let mut at = 0u64
+    while at < groups {
+        push(mut table, zero)
+        at += 1
+    }
+    take table
+}
+
+// A draft that takes exactly `rows` hashes. None when no bank holds that
+// many. MEM-30: the copy row over the bytes it allocates.
+pub fn draft(rows: u64) -> Option[Draft] {
+    let slots = capacity(rows)?
+    if slots <= GROUP {
+        work_steps(5, slots * 3 * bytes[u32])
+        return Some(NarrowDraft(Small(flat_new(slots)), rows))
+    }
+    let groups = slots / GROUP
+    if narrow(slots) {
+        let size = int.checked_mul(groups, bytes[Group[u32]])?
+        work_steps(5, size)
+        Some(NarrowDraft(Tree(sized(groups, narrow_zero())), rows))
+    } else {
+        let size = int.checked_mul(groups, bytes[Group[u64]])?
+        work_steps(5, size)
+        Some(WideDraft(Tree(sized(groups, wide_zero())), rows))
+    }
+}
+
+// Take one hash. MEM-30: the call's step.
+pub fn add(mut pending: Draft, hash: u64) {
+    match pending {
+        NarrowDraft(mut rows, wanted) => {
+            if count(rows) == wanted {
+                fail("bank draft is full")
+            }
+            insert(mut rows, hash, wanted)
+        },
+        WideDraft(mut rows, wanted) => {
+            if count(rows) == wanted {
+                fail("bank draft is full")
+            }
+            insert(mut rows, hash, wanted)
+        },
+    }
+}
+
+pub fn seal(take pending: Draft) -> Bank {
+    match take pending {
+        NarrowDraft(take rows, wanted) => {
+            if count(rows) != wanted {
+                fail("bank draft is not full")
+            }
+            sealed_narrow(take rows)
+        },
+        WideDraft(take rows, wanted) => {
+            if count(rows) != wanted {
+                fail("bank draft is not full")
+            }
+            sealed_wide(take rows)
+        },
+    }
+}
+
+// ---- Lookup -------------------------------------------------------------
+
+fn flat_holds(flat: FlatRows, hash: u64) -> bool noalloc {
+    let narrowed: u32 = lower(hash)
+    let mut seen = 0u64
+    let mut row = lift(flat.buckets[bucket_of(hash, flat.rows)])
+    while row != 0 {
+        seen_lookup(mut seen)
+        if flat.hashes[row - 1] == narrowed {
+            return true
+        }
+        row = lift(flat.links[row - 1])
+    }
+    false
+}
+
+fn table_holds[I: integer + plain + shareable + send](table: Table[I], hash: u64) -> bool noalloc {
+    let narrowed: I = lower(hash)
+    let mark = lift(narrowed)
+    let bucket = bucket_of(hash, table.rows)
+    let mut seen = 0u64
+    let mut row = lift(group_at(table, bucket / GROUP).buckets[bucket % GROUP])
+    while row != 0 {
+        seen_lookup(mut seen)
+        let at = row - 1
+        let group = group_at(table, at / GROUP)
+        if lift(group.hashes[at % GROUP]) == mark {
+            return true
+        }
+        row = lift(group.links[at % GROUP])
+    }
+    false
+}
+
+// Whether the bank holds a key with this hash. It never misses one it holds.
+// A narrow bank compares the low 32 bits. MEM-30: the call's step for the
+// first 32 rows of the hash's bucket, then the walk row over each further 32.
+pub fn holds(bank: Bank, hash: u64) -> bool noalloc {
+    match bank {
+        EmptyBank => false,
+        FlatBank(flat) => flat_holds(flat, hash),
+        NarrowBank(table) => table_holds(table, hash),
+        WideBank(table) => table_holds(table, hash),
+    }
+}
+
+fn table_hashes[I: integer + plain + shareable + send](table: Table[I], mut out: List[u64]) {
+    let mut at = 0u64
+    while at < table.rows {
+        let group = group_at(table, at / GROUP)
+        list.push(mut out, lift(group.hashes[at % GROUP]))
+        at += 1
+    }
+}
+
+// The hash each row keeps, in row order. The order is a function of the
+// drafts and patches that made the bank, so it replays. MEM-30: the walk row
+// over the rows.
+pub fn hashes(bank: Bank) -> List[u64] {
+    let rows = len(bank)
+    work_steps(0, rows)
+    let mut out: List[u64] = list.with_capacity(rows)
+    match bank {
+        EmptyBank => {},
+        FlatBank(flat) => {
+            let mut at = 0u64
+            while at < flat.rows {
+                list.push(mut out, lift(flat.hashes[at]))
+                at += 1
+            }
+        },
+        NarrowBank(table) => table_hashes(table, mut out),
+        WideBank(table) => table_hashes(table, mut out),
+    }
+    take out
+}
+
+// ---- Patch --------------------------------------------------------------
+
+fn edit[I: integer + plain + shareable + send](
+    mut rows: Rows[I],
+    removed: List[u64],
+    added: List[u64],
+    zero: Group[I],
+) {
+    for hash in removed {
+        remove_row(mut rows, hash)
+    }
+    for hash in added {
+        make_room(mut rows, zero)
+        add_row(mut rows, hash)
+    }
+}
+
+// The bank that holds `base`'s hashes without `removed` and with `added`.
+// `base` is unchanged, and the result shares every group the patch did not
+// edit. Each removed hash must be in `base`. None when the result needs rows
+// of another width than `base` keeps: the caller builds it from its keys.
+// MEM-30: one patch key for each hash of `removed` and `added`, two in a bank
+// of 64-bit rows.
+pub fn patch(base: Bank, removed: List[u64], added: List[u64]) -> Option[Bank] {
+    for _ in removed {
+        work_steps(7, 0)
+    }
+    for _ in added {
+        work_steps(7, 0)
+    }
+    if let WideBank(_) = base {
+        for _ in removed {
+            work_steps(7, 0)
+        }
+        for _ in added {
+            work_steps(7, 0)
+        }
+    }
+    let before = len(base)
+    if list.len(removed) > before {
+        fail("bank has no row for a removed key")
+    }
+    let Some(rows) = int.checked_add(before - list.len(removed), list.len(added)) else {
+        fail("bank row count overflows")
+    }
+    let Some(slots) = capacity(rows) else {
+        fail("bank row count overflows")
+    }
+    // The lists a small base is copied into hold every row the patch passes through.
+    let room = int.next_power_of_two(least(most(before, rows), GROUP))
+    match base {
+        EmptyBank => {
+            if !narrow(slots) {
+                return None
+            }
+            if rows == 0 {
+                return Some(EmptyBank)
+            }
+            let mut held: Rows[u32] = Small(flat_new(room))
+            edit(mut held, removed, added, narrow_zero())
+            Some(sealed_narrow(take held))
+        },
+        FlatBank(flat) => {
+            if !narrow(slots) {
+                return None
+            }
+            if list.len(removed) == 0 && list.len(added) == 0 {
+                return Some(FlatBank(arc.share(flat)))
+            }
+            let mut held: Rows[u32] = Small(flat_sized(flat, room))
+            edit(mut held, removed, added, narrow_zero())
+            Some(sealed_narrow(take held))
+        },
+        NarrowBank(table) => {
+            if !narrow(slots) {
+                return None
+            }
+            let mut held = Tree(snapshot(table))
+            edit(mut held, removed, added, narrow_zero())
+            Some(sealed_narrow(take held))
+        },
+        WideBank(table) => {
+            if rows > GROUP && narrow(slots) {
+                return None
+            }
+            let mut held = Tree(snapshot(table))
+            edit(mut held, removed, added, wide_zero())
+            Some(sealed_wide(take held))
+        },
+    }
+}
+
+// ---- Release ------------------------------------------------------------
+
+// Drop the handle and return the bytes that frees: nothing while another
+// handle shares the bank, and never a group another bank shares.
+pub fn release(take bank: Bank) -> u64 {
+    match take bank {
+        EmptyBank => 0,
+        FlatBank(take rows) => match arc.try_unwrap(take rows) {
+            Ok(take flat) => option.unwrap(flat_bytes(list.len(flat.buckets))),
+            Error(_) => 0u64,
+        },
+        NarrowBank(take table) => release_table(take table),
+        WideBank(take table) => release_table(take table),
+    }
+}
+
+fn least(a: u64, b: u64) -> u64 noalloc {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+fn most(a: u64, b: u64) -> u64 noalloc {
+    if a < b {
+        b
+    } else {
+        a
+    }
+}

@@ -41,6 +41,7 @@ fn unknown() -> u64 { missing() }                       // refused: LANG-7, miss
 | `columns` | [columns](../../core/core/columns.hirsel) | Columns, SEM-6, OWN-9, MEM-24 |
 | `deque` | [deque](../../core/core/deque.hirsel) | Deques and heaps, MEM-24 |
 | `heap` | [heap](../../core/core/heap.hirsel) | Deques and heaps, MEM-24 |
+| `hashbank` | [hashbank](../../core/core/hashbank.hirsel) | Hash bank, MEM-30 |
 | `seq`, `indexed`, `writer` | [seq](../../core/core/seq.hirsel), [indexed](../../core/core/indexed.hirsel), [writer](../../core/core/writer.hirsel) | MEM-4, MEM-12 |
 | `task`, `channel` | [task](../../core/core/task.hirsel), [channel](../../core/core/channel.hirsel) | CONC-1 to CONC-11, CONC-15 |
 | `conn` | [conn](../../core/core/conn.hirsel) | CONC-17 |
@@ -536,6 +537,68 @@ Outcome: success.
   unspecified order. A heap compares with `<` on an `ordered` type, which never fails, so
   only `sort_stable` calls a caller's comparator. Both are core Hirsel code over private
   bodiless functions, as `Map` is; no library module provides a deque or a heap.
+- **Hash bank.** A `hashbank.Bank` is a shared, immutable multiset of 64-bit key hashes.
+  The caller hashes its keys; the module never sees one. `hashbank.holds(bank, hash)` is
+  true for every hash the bank holds and may be true for another: a bank of at most
+  2^32 slots keeps the low 32 bits of each hash and compares those.
+  `hashbank.patch(base, removed, added)` returns the bank that holds `base`'s hashes
+  without those of `removed` and with those of `added`, removals first; `base` is
+  unchanged and the two share every part the patch did not edit. Each hash of `removed`
+  must be in `base`, once for each time it is listed, or the patch fails. It returns
+  `None` when the result needs rows of another width than `base` keeps (a bank passing
+  2^32 slots in either direction); the caller then builds the result from its keys.
+  `hashbank.draft(rows)` starts a bank of exactly `rows` hashes, `hashbank.add` gives it
+  one and `hashbank.seal` shares it; `add` past `rows` and `seal` short of it fail.
+  `hashbank.hashes(bank)` lists the hash each row keeps, in row order. The order is a
+  function of the drafts and patches that made the bank and nothing else, so it replays
+  ([DET-1](determinism.md#det-1-determinism)); it is not sorted and a caller that
+  compares banks sorts it. `len` counts hashes. A bank is resident state: it has no
+  encoding and nothing persists one.
+
+  *Bytes.* `hashbank.capacity(rows)` is the slots a bank of `rows` hashes is priced at:
+  the next power of two up to 256, the next multiple of 256 above. `bytes_for(rows)`
+  is the bytes such a bank holds and `allocated(bank) == bytes_for(len(bank))` for every
+  bank, whatever made it. `introduced(bank)` is the part of those bytes that the bank
+  it was patched from does not hold (all of them for a sealed draft and for a bank of
+  at most 256 hashes), and `release(take bank)` drops the handle and returns the bytes
+  that frees: nothing while another handle shares the bank, and never a part another
+  bank shares. So a holder that adds `introduced(new)` and subtracts `release(old)` on
+  each replacement holds exactly `allocated` of the banks it keeps.
+
+  *Steps.* A patch takes the patch-key row of
+  [MEM-30](budgets.md#mem-30-step-bounds) once for each hash of `removed` and `added`,
+  all of them before any work, and nothing for the size of `base`. The weight is sound
+  because one key's work is bounded by a constant, not on average but in the worst
+  case:
+
+  1. *One bucket for each row.* A bank of `n` rows has exactly `n` buckets (linear
+     hashing). Adding a row adds bucket `n`, whose rows are split out of bucket
+     `n mod 2^k` (the largest `2^k <= n`); removing one moves the last row into the hole
+     and joins bucket `n - 1` back into its partner. No operation rehashes, refills or
+     resizes the whole bank, at any size, so there is no resize whose cost another key
+     would have to carry. A bank of at most 256 rows lives in three lists that a patch
+     copies whole (at most 3 KiB); passing 256 rows copies those lists into one group or
+     back.
+  2. *Ownership.* Above 256 rows the buckets and rows are 256-slot groups at the leaves
+     of a radix-16 tree of counted nodes. A patch starts from a second handle on
+     `base`'s root. Before it writes through a node it asks whether it is the node's
+     only holder (`arc.with_unique`): if so it writes in place, and otherwise it copies
+     that one node (a group, or sixteen child handles), which makes the copy its own. A
+     node is copied at most once in a patch, a write touches one path of at most 14
+     nodes, and a key makes at most 14 writes besides one for each row of the chains it
+     walks. Nothing a patch does is proportional to the bank.
+  3. *Chains.* The one input-dependent length is a bucket's chain. The weight covers
+     the first 8 rows an edit visits, and the edit takes the weight again before each
+     further 8, so a chain of any length is paid for before it is walked. Hashes that
+     spread give chains of one or two rows and a key takes the weight once.
+
+  A bank with 64-bit rows (more than 2^32 slots) has groups of twice the bytes under a
+  deeper tree, and each of its keys takes the weight twice. `holds` takes its call's
+  step for the first 32 rows of the hash's chain and the walk row over each further
+  32; `hashes` takes the walk row over the rows; `draft` takes the copy row over the
+  bytes it allocates, and `add` its call's step. `release` does what dropping the
+  handle does and takes nothing. `hashbank` is core Hirsel code, one source on every
+  engine, with no runtime operation of its own.
 - **Maps.** `map.insert` inserts an absent key or replaces a present key's value; a
   present key admits nothing, and a refused growth takes neither the key nor the value. `map.update(mut m, k, f)`, where
   `f: scoped fn(mut V) -> R`, runs `f` once on the value of `k` in place and returns

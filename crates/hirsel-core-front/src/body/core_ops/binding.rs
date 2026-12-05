@@ -133,6 +133,7 @@ operations! {
     ("host", "mkdtemp", Lane::Runtime(Kernel::Host(HostOp::Mkdtemp)), "B", "core-ops-914", false),
     ("host", "mkstemp", Lane::Runtime(Kernel::Host(HostOp::Mkstemp)), "B", "std2-host-2117", false),
     ("host", "remove", Lane::Runtime(Kernel::Host(HostOp::Remove)), "B", "core-ops-914", false),
+    ("hashbank", "work_steps", Lane::Value, "A", "core-hash-bank-kernel-30332", true),
     ("host", "remove_tree", Lane::Runtime(Kernel::Host(HostOp::RemoveTree)), "B", "core-ops-914", false),
     ("host", "wall_ms", Lane::Runtime(Kernel::Host(HostOp::WallMs)), "B", "core-ops-914", false),
     ("host", "mono_ns", Lane::Runtime(Kernel::Host(HostOp::MonoNs)), "B", "core-ops-914", false),

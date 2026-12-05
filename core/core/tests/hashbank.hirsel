@@ -1,0 +1,201 @@
+fn next(mut state: u64) -> u64 {
+    state = int.wrapping_add(int.wrapping_mul(state, 6364136223846793005), 1442695040888963407)
+    state ^ (state >> 29)
+}
+
+// A hash a narrow bank keeps whole. One in four shares its low sixteen bits
+// with many others, so chains hold several rows.
+fn draw(mut state: u64) -> u64 {
+    let x = next(mut state)
+    if x % 4 == 0 {
+        ((x >> 8) & 0xffff0000) | 0x1234
+    } else {
+        x & 0xffffffff
+    }
+}
+
+fn sorted(xs: List[u64]) -> List[u64] {
+    let mut out: List[u64] = list.with_capacity(list.len(xs))
+    for x in xs {
+        list.push(mut out, x)
+    }
+    list.sort_ordered(mut out)
+    take out
+}
+
+// The bank holds exactly the model's hashes and is priced by its row count.
+fn agrees(held: hashbank.Bank, model: List[u64]) -> bool {
+    if hashbank.len(held) != list.len(model) {
+        return false
+    }
+    if hashbank.allocated(held) != option.unwrap(hashbank.bytes_for(list.len(model))) {
+        return false
+    }
+    for hash in model {
+        if !hashbank.holds(held, hash) {
+            return false
+        }
+    }
+    sorted(hashbank.hashes(held)) == sorted(model)
+}
+
+// Patch `held` to the model without `gone` of its hashes and with `more` new
+// ones. The bytes the old bank frees and the new one introduces account for
+// the difference between what the two hold.
+fn turn(
+    mut held: hashbank.Bank,
+    mut model: List[u64],
+    mut state: u64,
+    gone: u64,
+    more: u64,
+) -> bool {
+    let mut removed: List[u64] = list.new()
+    for _ in 0u64 .. gone {
+        let at = next(mut state) % list.len(model)
+        let last = list.len(model) - 1
+        let hash = model[at]
+        model[at] = model[last]
+        let _ = list.pop(mut model)
+        list.push(mut removed, hash)
+    }
+    let mut added: List[u64] = list.new()
+    for _ in 0u64 .. more {
+        let hash = draw(mut state)
+        list.push(mut added, hash)
+        list.push(mut model, hash)
+    }
+    let patched = option.unwrap(hashbank.patch(held, removed, added))
+    let before = hashbank.allocated(held)
+    let introduced = hashbank.introduced(patched)
+    let freed = hashbank.release(replace(mut held, take patched))
+    before + introduced - freed == hashbank.allocated(held) && agrees(held, model)
+}
+
+// Bug law: a split, a join or a moved last row that loses or misplaces a row,
+// in lists, in a table, and where a patch passes 256 rows in either direction,
+// leaves the bank without a hash of the multiset it was patched to.
+// expect: run patches_keep_the_multiset() = true
+fn patches_keep_the_multiset() -> bool {
+    let mut state = 20261205u64
+    let mut held = hashbank.empty()
+    let mut model: List[u64] = list.new()
+    // Up through 256 rows in uneven turns, then down to none, then up again.
+    while list.len(model) < 700 {
+        let gone = least(next(mut state) % 5, list.len(model))
+        let more = 1 + next(mut state) % 37
+        if !turn(mut held, mut model, mut state, gone, more) {
+            return false
+        }
+    }
+    while list.len(model) != 0 {
+        let gone = least(1 + next(mut state) % 41, list.len(model))
+        let more = next(mut state) % 3
+        if !turn(mut held, mut model, mut state, gone, more) {
+            return false
+        }
+    }
+    // One patch from no rows to a table, and one from a table to lists.
+    if !turn(mut held, mut model, mut state, 0, 300) {
+        return false
+    }
+    if !turn(mut held, mut model, mut state, 290, 0) {
+        return false
+    }
+    hashbank.release(take held) == option.unwrap(hashbank.bytes_for(10))
+}
+
+// A bank a draft filled is the bank patches reach.
+// expect: run draft_holds_its_hashes() = true
+fn draft_holds_its_hashes() -> bool {
+    let mut state = 7u64
+    for rows in [0u64, 1u64, 3u64, 256u64, 257u64, 1000u64] {
+        let mut model: List[u64] = list.new()
+        let mut draft = option.unwrap(hashbank.draft(rows))
+        for _ in 0u64 .. rows {
+            let hash = draw(mut state)
+            hashbank.add(mut draft, hash)
+            list.push(mut model, hash)
+        }
+        let mut held = hashbank.seal(take draft)
+        if !agrees(held, model) {
+            return false
+        }
+        if hashbank.introduced(held) != hashbank.allocated(held) {
+            return false
+        }
+        if !turn(mut held, mut model, mut state, least(rows, 2), 3) {
+            return false
+        }
+    }
+    true
+}
+
+fn spread(rows: u64) -> hashbank.Bank {
+    let mut state = 99u64
+    let mut draft = option.unwrap(hashbank.draft(rows))
+    for _ in 0u64 .. rows {
+        hashbank.add(mut draft, next(mut state) & 0xffffffff)
+    }
+    hashbank.seal(take draft)
+}
+
+fn patch_fits(held: hashbank.Bank, removed: List[u64], added: List[u64], steps: u64) -> bool {
+    let run = bound steps steps {
+        let _ = hashbank.patch(held, removed, added)
+    }
+    match run {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+// MEM-30: the patch-key weight of 64 for each of five keys, whatever the bank
+// holds. This module is core source, so its call takes no step.
+// expect: run patch_steps_follow_its_keys() = true
+fn patch_steps_follow_its_keys() -> bool {
+    for rows in [0u64, 3u64, 200u64, 254u64, 256u64, 300u64, 5000u64] {
+        let held = spread(rows)
+        let kept = hashbank.hashes(held)
+        let mut removed: List[u64] = list.new()
+        if rows >= 2 {
+            list.push(mut removed, kept[0u64])
+            list.push(mut removed, kept[rows / 2])
+        }
+        let mut added: List[u64] = list.new()
+        for at in 0u64 .. 5 - list.len(removed) {
+            list.push(mut added, (0x9e3779b9 * (at + 1)) & 0xffffffff)
+        }
+        if !patch_fits(held, removed, added, 5 * 64) {
+            return false
+        }
+        if patch_fits(held, removed, added, 5 * 64 - 1) {
+            return false
+        }
+    }
+    true
+}
+
+// Bug law: a fixed weight that does not grow with a chain lets one key walk
+// any number of rows. 300 hashes with equal low twenty bits share one bucket,
+// the newest first. Removing the oldest passes the 299 others: the weight
+// covers 8 and is taken again before each of the 37 further eights.
+// expect: run long_chain_pays_for_its_rows() = true
+fn long_chain_pays_for_its_rows() -> bool {
+    let mut draft = option.unwrap(hashbank.draft(300))
+    for at in 0u64 .. 300 {
+        hashbank.add(mut draft, (at + 1) << 20)
+    }
+    let held = hashbank.seal(take draft)
+    let mut removed: List[u64] = list.new()
+    list.push(mut removed, 1u64 << 20)
+    let added: List[u64] = list.new()
+    patch_fits(held, removed, added, 38 * 64) && !patch_fits(held, removed, added, 38 * 64 - 1)
+}
+
+fn least(a: u64, b: u64) -> u64 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
