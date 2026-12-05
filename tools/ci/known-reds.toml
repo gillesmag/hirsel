@@ -172,11 +172,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "585c2a940f3a"
 
-[reds."//:core-observe-runner"]
-ticket = "ci-b2-5341/NEW-REDS-5350.md: observe fixture seam `Some(Socket(take cn, take h, d.birth))` no longer matches the canonical-layout source"
-owner = "S&R"
-first_red = "681e0fd97262"
-
 [reds."//:core-qns-prep"]
 ticket = "SENTINEL-REDS Runtime owner row"
 owner = "Runtime"

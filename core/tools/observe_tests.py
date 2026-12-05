@@ -31,11 +31,15 @@ BIND_ROOT_BYTES = 1280 * 1024 * 1024
 
 
 def replace(text, old, new):
-    """Replace the one occurrence of old's tokens; layout between tokens may differ."""
-    tokens = re.findall(r'\w+|\S', old)
+    """Replace the one occurrence of old's tokens; layout between tokens may differ,
+    including the canonical layout's optional trailing comma before a closer."""
+    raw = re.findall(r'\w+|\S', old)
+    tokens = [x for x, y in zip(raw, raw[1:] + ['']) if not (x == ',' and y and y in ')]}')]
     pattern = re.escape(tokens[0])
     for a, b in zip(tokens, tokens[1:]):
         words = re.match(r'\w', a[-1]) and re.match(r'\w', b[0])
+        if b in ')]}' and a not in '([{':
+            pattern += r'(?:\s*,)?'
         pattern += r'\s+' if words else r'\s*'
         pattern += re.escape(b)
     found = list(re.finditer(pattern, text))
@@ -66,23 +70,22 @@ def traced_calls(files, work):
     for name in ('served', 'served_on', 'served_on_with_place', 'served_expiring', 'bind_revoked_close'):
         text = replace(text, f'fn {name}(', f'fn {name}(out: Stdout, err: Stderr, ')
         text = re.sub(rf'(?<!fn )\b{name}\(', f'{name}(out, err, ', text)
-    text = replace(text, 'Some(Socket(take cn, take h, d.birth))',
-                   'Some(trace_conn(d, Socket(take cn, Some(take h), d.birth)))')
+    text = replace(text, 'let cn = Socket(take wire, take server, d.birth)',
+                   'let mut cn = trace_conn(d, Socket(take wire, Some(take server), d.birth))')
     text = replace(text, 'Socket(take cn, take h, d.birth)\n}', 'trace_conn(d, Socket(take cn, Some(take h), d.birth))\n}')
     text = re.sub(r'Held\(runner\.fixture_owner\(d\.post, (\w+\(\w+\))\)\)',
                   r'trace_conn(d, Held(runner.fixture_owner(d.post, \1)))', text)
     text = text.replace('match cn {', 'match cn.link {')
     for name in ('ask', 'ask_slot'):
         text = replace(text, f'fn {name}(cn: Conn,', f'fn {name}(mut cn: Conn,')
-        text = re.sub(rf'(?<![\w.]){name}\((\w+),', rf'{name}(mut \1,', text)
+        text = re.sub(rf'(?<![\w.]){name}\((\s*)(\w+),', rf'{name}(\1mut \2,', text)
     for name in ('stall', 'wrote'):
         text = replace(text, f'fn {name}(b: Conn,', f'fn {name}(mut b: Conn,')
-        text = re.sub(rf'(?<![\w.]){name}\(b,', f'{name}(mut b,', text)
+        text = re.sub(rf'(?<![\w.]){name}\((\s*)b,', rf'{name}(\1mut b,', text)
     text = replace(text, 'fn put_at(w: Conn,', 'fn put_at(mut w: Conn,')
-    text = re.sub(r'(?<![\w.])put_at\(w,', 'put_at(mut w,', text)
-    text = re.sub(r'let (\w+)(: Conn)? = ((?:conn|conn_at|try_conn|trace_conn)\()',
+    text = re.sub(r'(?<![\w.])put_at\((\s*)w,', r'put_at(\1mut w,', text)
+    text = re.sub(r'let (\w+)(: Conn)? = ((?:conn|conn_at|trace_conn)\()',
                   r'let mut \1\2 = \3', text)
-    text = replace(text, 'let Some(take cn) = try_conn', 'let Some(take available) = try_conn')
     text = replace(text, '''    let stream: u32 = int.narrow(s)
     let ms: u32 = int.narrow(after / 1000000u64)
     match cn.link {
@@ -95,7 +98,6 @@ def traced_calls(files, work):
         _ => fail("calls: synthetic owner cannot call"),
     }
     trace_send(mut cn, store.StreamId(t: birth, n: int.widen(stream)), p, method.key, method.slot, take arg, ms, after)''')
-    text = replace(text, '    let bad = fixture.string_arg(4096u64, true)', '    let mut cn = take available\n    let bad = fixture.string_arg(4096u64, true)')
     # Record all decoded batches, including malformed-frame probes and try_down.
     text = replace(text, '        Ok(take d) => take d,',
                    '        Ok(take d) => { trace_replies(cn, d); take d },')
@@ -106,8 +108,14 @@ def traced_calls(files, work):
                    '    if let Ok(d) = got { trace_replies(cn, d) }\n    take got')
     text = replace(text, '    match take cn {\n        Socket(take wire, take s, _) => { let _ = wire_client.close(take wire); let _ = task.join(take s) },\n        Held(take owner) => runner.fixture_close(take owner),\n    }',
                    '    let _ = finish(take cn, 1000u64)')
-    text = replace(text, '    match take cn {\n        Socket(take wire, take s, _) => { let _ = wire_client.close(take wire); match task.join(take s) { Ok(Ok(())) => all, _ => false } },\n        _ => false,\n    }',
-                   '    finish(take cn, 1000u64) && all')
+    text = replace(text, '''    let Socket(take socket, take s, _) = take cn else {
+        fail("session_charge: not a socket session")
+    }
+    let _ = wire_client.close(take socket)
+    let ended = match task.join(take s) {
+        Ok(Ok(())) => true,
+        _ => false,
+    }''', 'let ended = finish(take cn, 1000u64)')
     text = replace(text, '''    let Socket(take wire, take session, _) = take s0 else {
         fail("session_mismatch: expected a wire session")
     }
