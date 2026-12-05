@@ -157,6 +157,12 @@ fn restore_fold(
     let parent = point.token.parent
     let recovered = open_copied(private_dir, c, stamp.attempt, options, false)?
     let _ = take recovered
+    deploy_result(failure_result_from_rep(restore_staged_end(
+        private_dir,
+        store_key_to_rep(parent),
+        stamp.terminal,
+        stamp.end,
+    )))?
     deploy_result(failure_result_from_rep(manifest.disk_io(host.remove(private_dir, "EXPORT"))))?
     let (_, take checkpoint_image) = deploy_result(read_page_manifest_file(private_dir))?
     if stamp.terminal == checkpoint_image.first_live && stamp.end == 72 {
@@ -176,6 +182,26 @@ fn restore_fold(
         allow_unverified_teardown(mut db)
     }
     deploy_result(close(take db))
+}
+
+// The staged terminal segment ends at the stamp's end, which open_copied has
+// just read frame by frame. Its END names that end, so the open that folds the
+// copy reads below it strictly (§3.4 step 5): a byte that rots in the staged
+// copy is Corrupt there, not an early torn tail that drops verified commits.
+fn restore_staged_end(
+    private_dir: Dir,
+    key: types.StoreKey,
+    seq: u64,
+    end: u64,
+) -> Result[(), types.Failure] waits {
+    let path = manifest.journal_path(seq, ".end")?
+    let ctx = format.DiskContext(store: key, role: 4, seq: seq)
+    let mut raw = types.capacity(format.disk_header_bytes(ctx, 0, 0))?
+    let mut payload: Bytes = list.with_capacity(8)
+    types.capacity(format.le(mut payload, end, 8))?
+    let frame = types.capacity(format.disk_seal(ctx, 72, 0x0012, 1, payload))?
+    list.append(mut raw, frame)
+    manifest.disk_write_synced(private_dir, path, raw)
 }
 
 fn restore_fold_cut(mut db: Db, point: RestorePoint) -> Result[(), DeployError] waits {

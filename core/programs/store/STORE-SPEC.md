@@ -5864,6 +5864,8 @@ Index entries are copied as stored and never rebuilt. The catalog's revisions tr
 
 Nothing else is copied: no `LOCK`, no `END` file, no `.tmp` file, no retired pack, no segment before `first_live`. The terminal segment ends exactly at `end`, so recovery's torn-tail rule (§3.4 step 5, which applies when a segment has no `END` file) reads exactly to H.
 
+A restore reads the staged copy once bounded by `EXPORT.end`, frame by frame. Before it removes `EXPORT` and folds the copy through an ordinary open, it writes and syncs the terminal segment's `END` with `d` = `end`. That open then reads the whole copied prefix below `d`, so a byte that rots in the staged copy after the bounded read is `Corrupt` (§3.4 step 5), not an early torn tail that drops verified commits.
+
 **Tiered.** A Directory backup includes every listed class-3/4 pack, including packs with zero advisory live bytes. Cold pages are read through the image pager (§13.10a, L100(c)). Local NVMe cache files are excluded, and so is a Bucket's `warm` hint (§13.2): no backup, export or archive holds one, and a restore writes none.
 
 **objects@1.** An online Bucket backup uses §12.7's export lease and emits the stamped log@1 Directory image. Restore accepts that image through the same planner as any other stamped backup.
