@@ -458,9 +458,10 @@ def distribution_gates(out, call, Raw, reads, slots):
                                   "tools/tests/fixtures/deploy-golden-path/sidecar/main.hirsel"],
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
     out.append("\n" + call("hirsel_script_test", name="check-installer", script="//tools/toolchain-dist:check-installer",
-                            args=["sh"],
+                            # The installer's transport is the host's curl; the pool has none.
+                            args=["sh"], host=True,
                             files_env={"HIRSEL_CONFIG_EXPORTER":"//:hirsel-config-export-bin-hirsel-config-export"},
-                            data=["//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
+                            data=["//tools/toolchain-dist:install.sh.in", "//tools/toolchain-dist:installer_transport.py", "//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py",
                                   "//tools/toolchain-dist:product.hcfg", "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg", "tools/native-toolchain/apple-targets.json"]))
     out.append("\n" + call("hirsel_script_test", name="test-host-dist-inventory", script="tools/tests/host_dist_inventory.py",
                             needs_llvm=False,

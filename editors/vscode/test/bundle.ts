@@ -19,11 +19,13 @@ export async function run() {
   assert.ok(tokens?.data.length, "the bundled parser and both WASM files loaded");
 
   const position = document.positionAt(document.getText().lastIndexOf("count"));
+  const broken = document.lineCount - 1;
   assert.ok(await editor.edit((edit) => edit.insert(document.positionAt(document.getText().length),
     "fn broken() -> u64 { true }\n")));
-  await waitFor(() => vscode.languages.getDiagnostics(uri).some(({ code }) =>
-    code === "LANG-11" || (typeof code === "object" && code.value === "LANG-11")),
-  "a compiler diagnostic for the unsaved detached buffer");
+  const onBroken = () => vscode.languages.getDiagnostics(uri).filter(({ range }) => range.start.line === broken);
+  await waitFor(() => onBroken().length > 0, "a compiler diagnostic for the unsaved detached buffer");
+  // `true` where `u64` is expected breaks docs/spec/language.md LANG-11 (typing is local).
+  assert.deepEqual(onBroken().map(({ code }) => typeof code === "object" ? code.value : code), ["LANG-11"]);
   await waitFor(async () => {
     const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
       "vscode.executeHoverProvider", uri, position);

@@ -58,8 +58,45 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  marketplace:
+  real-server:
+    # The packaged VSIX against the hirsel server built from this commit. The mock run above
+    # fixes the protocol shape; this one catches a code rename or a method the server refuses.
     needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld python3-venv zstd
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - name: Build the hirsel server
+        run: |
+          compiler=$(.buck2/bin/buck2 build -j4 --show-simple-output //:hirsel-cli-bin-hirsel)
+          echo "HIRSEL_TEST_DRIVER=$PWD/$compiler" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hirsel-vsix
+          path: ${{ runner.temp }}/vsix
+      - name: Test the packaged extension against the real server in VS Code
+        working-directory: editors/vscode
+        run: |
+          npm ci
+          unzip -q "$RUNNER_TEMP"/vsix/*.vsix -d "$RUNNER_TEMP/unpacked"
+          HIRSEL_TEST_EXTENSION="$RUNNER_TEMP/unpacked/extension" xvfb-run -a npm run test:bundle
+
+  marketplace:
+    needs: [package, real-server]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
@@ -84,7 +121,7 @@ jobs:
         run: ./node_modules/.bin/vsce publish --oidc --packagePath "$RUNNER_TEMP"/vsix/*.vsix
 
   open-vsx:
-    needs: package
+    needs: [package, real-server]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
@@ -109,7 +146,7 @@ jobs:
         run: ./node_modules/.bin/ovsx publish --trusted-publishing "$RUNNER_TEMP"/vsix/*.vsix
 
   github:
-    needs: package
+    needs: [package, real-server]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:

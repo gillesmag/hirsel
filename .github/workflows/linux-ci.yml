@@ -442,6 +442,34 @@ jobs:
         id: sdk-ceiling
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         run: tools/test-filter //:hirsel-sdk-unittest -- tests::sdk_compute_loader_fits_release_ceiling --exact
+      - name: Select the VS Code real-server gate
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: vscode
+        run: |
+          # Without a base every gate runs; otherwise when the extension, its grammar or the server changes.
+          if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
+              editors/vscode editors/tree-sitter-hirsel crates/hirsel-cli crates/hirsel-core-diag \
+              .github/workflows/linux-ci.yml | grep -q .; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.vscode.outputs.run == 'true' && !inputs.release_cut) }}
+        with:
+          node-version: 22
+      - name: Run the VS Code extension bundle against the real hirsel server
+        id: vscode-run
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.vscode.outputs.run == 'true' && !inputs.release_cut) }}
+        env:
+          EMSDK_IMAGE: emscripten/emsdk@sha256:47d573d5a86379a06f850de200d69407e6baa2d2f9c19d9e156a67db57f80f2f
+        run: |
+          docker pull "$EMSDK_IMAGE"
+          docker tag "$EMSDK_IMAGE" emscripten/emsdk:4.0.4
+          HIRSEL_TEST_DRIVER="$PWD/$(.buck2/bin/buck2 build --show-simple-output //:hirsel-cli-bin-hirsel)"
+          export HIRSEL_TEST_DRIVER
+          cd editors/vscode
+          npm ci
+          npm run build
+          xvfb-run -a npm run test:bundle
       - name: Check formatting and source metadata
         id: fmt-full-tree
         if: ${{ !cancelled() }}
@@ -459,7 +487,7 @@ jobs:
             "diagnostic-fixes": "${{ steps.diagnostic-fixes.outcome }}", "fleet-sim": "${{ steps.fleet-sim.outcome }}",
             "crash-sim": "${{ steps.crash-sim.outcome }}", "evaluator-probe": "${{ steps.evaluator-probe.outcome }}",
             "sdk-ceiling": "${{ steps.sdk-ceiling.outcome }}", "fmt-full-tree": "${{ steps.fmt-full-tree.outcome }}",
-            "checkbox-wire": "${{ steps.checkbox-wire-run.outcome }}"}
+            "checkbox-wire": "${{ steps.checkbox-wire-run.outcome }}", "vscode": "${{ steps.vscode-run.outcome }}"}
         run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
 
   deploy-golden-path:
