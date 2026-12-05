@@ -503,7 +503,7 @@ L2 adds the root-owned follower list described in §3.5. Replacing or deleting a
 | 21 | `journaled` | `u64` | Owned per backend (`QueueAccounting`) | Highest `frame_seq` durably persisted (`journaled <= Db.frame_seq`). |
 | 22 | `inflight` | `u64` | Owned per backend (`QueueAccounting`) | Unacknowledged bytes in flight (`<= db.limits.frame`, the open's recorded limit, §5.1 step 4); charged **once** after successful `channel.send`, subtracted **once** via `bytes_out - acked_bytes` on ack. |
 | 23 | `uncovered` | `u64` | Owned per backend (`QueueAccounting`) | **Distinct from `since_cut`!** On Directory reopen (`store.hirsel:3937`), initialized to recovered journal bytes (not `0`); cleared to `0` **only after** `MANIFEST` or Object `head` publication succeeds (`store.hirsel:4109`, `store-object-writer.hirsel:614`). Checked against `available_journal`. |
-| 24 | `since_cut` | `u64` | Owned per backend (`QueueAccounting`) | **Distinct from `uncovered`!** Starts at `0` after reopen; on Directory cut, reset to `0` **before** draining (`store.hirsel:4020`) so refused cuts do not tight-loop; on Object cut, reset to `0` after publication (`store-object-writer.hirsel:615`). Triggers `maybe_checkpoint` when `> options.checkpoint_bytes`. |
+| 24 | `since_cut` | `u64` | Owned per backend (`QueueAccounting`) | **Distinct from `uncovered`!** Starts at `0` after reopen; on Directory cut, reset to `0` by Pin **before** draining (`pin_cut`, `store-tend.hirsel`) so refused cuts do not tight-loop; on Object cut, reset to `0` after publication (`store-object-writer.hirsel`). Makes a cut due (`cut_due`, TEND-1) when `> options.checkpoint_bytes`. |
 | 25 | `acked_bytes` | `u64` | Owned per backend (`QueueAccounting`) | Cumulative acknowledged byte watermark; prevents `inflight` drift. |
 | 26 | `written` | `Receiver[WriteNotice]` | Owned per backend (`DirJournalState` & `ObjectWriterState`) | Receives `Written` barrier confirmations before `recorded`/`reexec` reads active journal. |
 | 27 | `written_send` | `Sender[WriteNotice]` | Owned per backend (`DirJournalState` & `ObjectWriterState`) | Cloned sender for worker `Barrier` replies. |
@@ -569,7 +569,7 @@ The root is the only foreground coordinator.
 
    Memory opens never touch `frame_seq`. Their tickets use `changes`.
 6. **Handoff:** take `pending` and send it. Charge `inflight`, `uncovered` and `since_cut` only after the send succeeds (`store.hirsel:1142-1148`). A closed channel poisons the writer (Directory) or records the failure (Object).
-7. **Post-handoff:** `maybe_checkpoint` runs (it is skipped on `Refused(Journal)` and on the empty-commit skip). It may run a second `cut_install`, and it swallows `Full(_)`.
+7. **Post-handoff:** `relieve_journal` runs (TEND-6; it is skipped on `Refused(Journal)` and on the empty-commit skip). While `uncovered` is at least the high-water mark and a cut is owed, it runs `tend` cut quanta; a refused cut (`Full(_)`, `Limit(Ids)`) ends it.
 
 **Directory cut order:**
 1. Check health.

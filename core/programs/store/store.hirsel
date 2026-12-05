@@ -841,7 +841,7 @@ fn finish_served(
                     Some(pending_run.completion.reservation),
                 )
             }
-            serve_after(handoff(mut db, take frame))?
+            serve_after(handoff_relieved(mut db, take frame))?
             match take committed {
                 Committed(
                     Done(value: take output, ticket: committed_at, ..),

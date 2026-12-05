@@ -106,3 +106,48 @@ fn disk_test_scrub_restart_origins(
     failure_result_from_rep(manifest.disk_write_synced(path, name, original))?
     close(take db)
 }
+
+// TEND-7 carries a name a scrub covers, so a tour begun after a tended cut
+// planned its removals, before the install, still reads every name it leased
+// to the end with no fault.
+fn scrub_begun_mid_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let path = disk_test_directory(d)
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.pack_bytes = 512
+    options.checkpoint_bytes = 8388608
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 2000, 0)?
+    let _ = checkpoint(mut db)?
+    // Every row changes, so the next cut retires every data pack.
+    scrub_fill(mut db, t, 2000, 1)?
+    let since = queue_accounting(disk_state(db)).since_cut
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            state.options.checkpoint_bytes = since - 1
+        },
+    )
+    let mut retired = false
+    // Bounded by the 4096-quantum allowance.
+    for _ in 0u64 .. 4096 {
+        let debt = tend_law(mut db)?
+        if let Cut(Retire) = debt.did {
+            retired = true
+            break
+        }
+    }
+    if !retired {
+        return Error(Missing("the due cut never ran its Retire stage"))
+    }
+    let mut tour = begin_scrub(mut db)?
+    let _ = tend_until_idle(mut db)?
+    let mut faults: List[Fault] = list.new()
+    let _ = scrub_to_end(mut tour, 4096, mut faults)?
+    if list.len(faults) != 0 {
+        return Error(MigrationFault)
+    }
+    drop(take tour)
+    close(take db)
+}

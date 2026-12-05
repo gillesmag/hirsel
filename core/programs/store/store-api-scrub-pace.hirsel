@@ -264,7 +264,7 @@ fn scrub_estimated_bytes(tour: Scrub) -> u64 {
 
 // The replay input is the tour start time. Draw a byte uniformly from the
 // captured files, then begin at the file containing that byte.
-pub fn begin_maintenance_scrub(mut db: Db, started_ms: u64) -> Result[Scrub, Error] {
+pub fn begin_maintenance_scrub(mut db: Db, started_ms: u64) -> Result[Scrub, Error] waits {
     begin_maintenance_scrub_with_mode(mut db, started_ms, Device)
 }
 
@@ -272,7 +272,7 @@ pub fn begin_maintenance_scrub_with_mode(
     mut db: Db,
     started_ms: u64,
     mode: ScrubMode,
-) -> Result[Scrub, Error] {
+) -> Result[Scrub, Error] waits {
     let mut tour = begin_scrub_with_mode(mut db, mode)?
     let total = scrub_pack_estimated_bytes(tour)
     if total > 0 {
