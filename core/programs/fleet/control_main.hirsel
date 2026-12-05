@@ -906,7 +906,52 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
     string.push(mut out, "\n")
 }
 
-fn status_text(all: List[live.DrainStatus], json: bool) -> String {
+// The bucket the controller runs with, as `fleet.bucket.*` named it at start.
+fn write_bucket_json(
+    w: std.json.Writer,
+    mut out: String,
+    mut items: std.json.Items,
+    bucket: Option[platform.operator.BucketCoordinates],
+) {
+    std.json.write_member(w, mut out, mut items, "bucket")
+    let Some(b) = bucket else {
+        std.json.write_null(w, mut out)
+        return
+    }
+    std.json.object(
+        w,
+        mut out,
+        items.depth,
+        scoped fn(w2, mut obj_out, mut fields) {
+            std.json.field_string(w2, mut obj_out, mut fields, "endpoint", b.endpoint)
+            std.json.field_string(w2, mut obj_out, mut fields, "aws_region", b.aws_region)
+            std.json.field_string(w2, mut obj_out, mut fields, "name", b.name)
+            std.json.field_string(w2, mut obj_out, mut fields, "prefix", b.prefix)
+        },
+    )
+}
+
+fn push_bucket_text(mut out: String, bucket: Option[platform.operator.BucketCoordinates]) {
+    let Some(b) = bucket else {
+        string.push(mut out, "bucket none\n")
+        return
+    }
+    string.push(mut out, "bucket s3://")
+    string.push(mut out, b.name)
+    string.push(mut out, "/")
+    string.push(mut out, b.prefix)
+    string.push(mut out, "  endpoint ")
+    string.push(mut out, b.endpoint)
+    string.push(mut out, "  region ")
+    string.push(mut out, b.aws_region)
+    string.push(mut out, "\n")
+}
+
+fn status_text(
+    bucket: Option[platform.operator.BucketCoordinates],
+    all: List[live.DrainStatus],
+    json: bool,
+) -> String {
     let mut out = string.from("")
     if json {
         std.json.write(
@@ -927,6 +972,7 @@ fn status_text(all: List[live.DrainStatus], json: bool) -> String {
                                 all[0].controller_incarnation,
                             )
                         }
+                        write_bucket_json(w2, mut obj_out, mut items, bucket)
                         std.json.write_member(w2, mut obj_out, mut items, "nodes")
                         std.json.array(
                             w2,
@@ -953,6 +999,7 @@ fn status_text(all: List[live.DrainStatus], json: bool) -> String {
         string.push_u64(mut out, all[0].controller_incarnation)
         string.push(mut out, "\n")
     }
+    push_bucket_text(mut out, bucket)
     for s in all {
         push_node_text(mut out, s)
     }
@@ -1431,8 +1478,8 @@ pub fn ask(
     }
     if verb == "status" {
         return match exchange(n, c, FleetStatus) {
-            Some(FleetRecord(all)) => {
-                let _ = stdout.write(out, status_text(all, json))
+            Some(FleetRecord(bucket, all)) => {
+                let _ = stdout.write(out, status_text(bucket, all, json))
                 Ok(())
             },
             Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),

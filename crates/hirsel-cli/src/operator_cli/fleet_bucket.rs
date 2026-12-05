@@ -540,5 +540,27 @@ pub(crate) fn run(state: &Path, uri: &str, owner: Option<&str>) -> Result<(), Er
     if super::control_bucket::requested(state)? {
         offline("control")?;
     }
+    print!("{}", describe(&profile(state))?);
     Ok(())
+}
+
+/// The committed attachment as `fleet bucket` reports it.
+pub(crate) fn describe(dir: &Path) -> Result<String, Error> {
+    let p = plan(dir)?;
+    let c = &p.coordinates;
+    let owner = p.expected_bucket_owner.as_deref();
+    Ok(format!(
+        "attachment {}\nbucket s3://{}/{}  endpoint {}  region {}\nexpected owner {}\nlifecycle inspection {}\n",
+        p.attachment,
+        c.bucket,
+        c.prefix,
+        c.endpoint,
+        c.region,
+        owner.unwrap_or("none"),
+        if owner.is_some() {
+            "bound to the expected owner"
+        } else {
+            "unavailable: no expected bucket owner is enrolled"
+        },
+    ))
 }

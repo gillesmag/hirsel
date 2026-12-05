@@ -793,7 +793,7 @@ pub type OperatorAsk: codec + send =
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
 pub type OperatorAnswer: codec + send =
-    FleetRecord(List[DrainStatus])
+    FleetRecord(Option[platform.operator.BucketCoordinates], List[DrainStatus])
     | DrainAccepted(DrainReceipt, DrainStatus)
     | DrainRecorded(DrainStatus)
     | StaleController(u64, u64)
@@ -939,7 +939,7 @@ pub fn operator(
                     list.push(mut all, take status)
                 }
             }
-            FleetRecord(take all)
+            FleetRecord(clone(c.bucket), take all)
         },
         DrainNode(node) => {
             if !host_links.can_configure(hub) {

@@ -34,3 +34,33 @@ fn removal_reports_outstanding_streams() -> Result[(), ()] {
     }
     Ok(())
 }
+
+/// `fleet status` names the bucket the controller runs with, and says when it has none.
+@test
+fn status_reports_the_effective_bucket() -> Result[(), ()] {
+    let bucket = platform.operator.BucketCoordinates(
+        endpoint: "https://s3.nl-ams.scw.cloud",
+        aws_region: "nl-ams",
+        name: "fleet-bucket",
+        prefix: "fleet/",
+    )
+    let json = status_text(Some(clone(bucket)), list.new(), true)
+    if !std.string.contains(
+        json,
+        "\"bucket\":{\"endpoint\":\"https://s3.nl-ams.scw.cloud\",\"aws_region\":\"nl-ams\",\"name\":\"fleet-bucket\",\"prefix\":\"fleet/\"}",
+    ) {
+        fail(take json)
+    }
+    let plain = status_text(Some(take bucket), list.new(), false)
+    if !std.string.contains(
+        plain,
+        "bucket s3://fleet-bucket/fleet/  endpoint https://s3.nl-ams.scw.cloud  region nl-ams\n",
+    ) {
+        fail(take plain)
+    }
+    let none = status_text(None, list.new(), true)
+    if !std.string.contains(none, "\"bucket\":null") {
+        fail(take none)
+    }
+    Ok(())
+}

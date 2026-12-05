@@ -644,7 +644,8 @@ can request local founder placement, which also verifies its Catalog attestation
   identity's pin and `--listen`. A later start with another key refuses. The process
   admits invited nodes, drives the links, runs the moves a drain needs, and answers one
   operator request per connection, as one length-prefixed request frame and one answer
-  frame. `hirsel fleet status --state DIR [--json]` prints the record of every roster
+  frame. `hirsel fleet status --state DIR [--json]` prints the bucket coordinates the
+  controller runs with (`bucket`, null with no bucket) and the record of every roster
   member. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` prints the
   acceptance and its receipt and exits 0. With `--wait` it then asks for the receipt's
   record every 200 ms on a new connection and prints the record once it is completed. It
@@ -1164,6 +1165,8 @@ matching open. Group names, incarnations and releases survive the change.
 Repeating the command with the selected coordinates resumes delivery of any
 pending first seats. The Catalog's durable attachment identifies the receipts
 to resume after interruption.
+On success the command prints the attachment ID, the bucket coordinates, the
+enrolled expected owner and whether lifecycle inspection is bound.
 
 ### The seat
 
