@@ -1,13 +1,14 @@
 //! `git+https://HOST/PATH[?dir=DIR][#REF]` and `github:OWNER/REPO[/DIR][@REF]`: a commit of a
 //! repository, its reference resolved by one listing (GIT-10) and checked against the binding
-//! it would replace (GIT-11).
+//! it would replace (GIT-11). `git+file:///PATH[?dir=DIR]#COMMIT` and `PATH@COMMIT` name a
+//! commit of a repository on this machine by its full id.
 
 use super::Failure;
 use hirsel_pkg::package_content::Root;
 use hirsel_pkg::package_git::{Budget, Listed, Remote, list_refs};
 use hirsel_pkg::package_manifest::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
 
-const FORMS: &str = "git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]";
+const FORMS: &str = "git+https://HOST/PATH[?dir=DIR][#REF], git+file:///PATH[?dir=DIR]#COMMIT, PATH@COMMIT or github:OWNER/REPO[/DIR][@REF]";
 
 /// A git source as typed: the repository, the package's directory and the reference.
 pub(crate) struct Request {
@@ -34,12 +35,16 @@ fn reference_part(text: &str, reference: Option<&str>) -> Result<Option<String>,
 }
 
 impl Request {
-    /// `git+https://HOST/PATH[?dir=DIR][#REF]`.
+    /// `git+https://HOST/PATH[?dir=DIR][#REF]` or `git+file:///PATH[?dir=DIR]#COMMIT`.
     pub(super) fn parse_git(text: &str) -> Result<Self, Failure> {
         let rest = text.strip_prefix("git+").expect("the caller matched git+");
-        if !rest.starts_with("https://") {
+        let local = rest.starts_with("file://");
+        if !rest.starts_with("https://") && !local {
             let scheme = rest.split_once("://").map_or(rest, |(scheme, _)| scheme);
-            return Err(refuse(text, format!("the scheme {scheme:?} is not https")));
+            return Err(refuse(
+                text,
+                format!("the scheme {scheme:?} is not https or file"),
+            ));
         }
         let (rest, reference) = match rest.split_once('#') {
             Some((rest, reference)) => (rest, Some(reference)),
@@ -52,11 +57,82 @@ impl Request {
             },
             None => (rest, None),
         };
+        if local {
+            if !url["file://".len()..].starts_with('/') {
+                return Err(refuse(text, "the PATH is not absolute"));
+            }
+            return Self::local(text, url.to_string(), dir, reference);
+        }
         git_url_rule(url).map_err(|error| refuse(text, format!("the URL {error}")))?;
         Ok(Self {
             url: url.to_string(),
             dir,
             reference: reference_part(text, reference)?,
+        })
+    }
+
+    /// `PATH@COMMIT`, PATH starting `/`, `./` or `../`: the commit of the repository PATH is in,
+    /// the package at PATH.
+    pub(super) fn parse_path(text: &str) -> Result<Self, Failure> {
+        let (path, commit) = text
+            .rsplit_once('@')
+            .expect("the caller matched a path with @");
+        if path.is_empty() {
+            return Err(refuse(text, "the PATH is empty"));
+        }
+        Self::local(text, format!("file://{path}"), None, Some(commit))
+    }
+
+    fn local(
+        text: &str,
+        url: String,
+        dir: Option<String>,
+        commit: Option<&str>,
+    ) -> Result<Self, Failure> {
+        match commit {
+            Some(commit) if git_rev_rule(commit) => Ok(Self {
+                url,
+                dir,
+                reference: Some(commit.to_string()),
+            }),
+            Some(other) => Err(refuse(
+                text,
+                format!("a repository on this machine is named at a full commit id, not {other:?}"),
+            )),
+            None => Err(refuse(
+                text,
+                "a repository on this machine is named at a full commit id",
+            )),
+        }
+    }
+
+    /// The source with a local PATH resolved from `cwd` to the top of its repository, the
+    /// path below that top joined before any `dir=`. A remote source is returned unchanged.
+    pub(super) fn located(&self, cwd: &std::path::Path) -> Result<Self, Failure> {
+        let Some(path) = self.url.strip_prefix("file://") else {
+            return Ok(Self {
+                url: self.url.clone(),
+                dir: self.dir.clone(),
+                reference: self.reference.clone(),
+            });
+        };
+        let (top, below) = hirsel_pkg::package_git::local::locate(&cwd.join(path))?;
+        let top = top
+            .to_str()
+            .ok_or_else(|| format!("{} is not UTF-8", top.display()))?;
+        let url = format!("file://{top}");
+        git_url_rule(&url).map_err(|error| format!("{url}: {error}"))?;
+        let dir = match (below, &self.dir) {
+            (Some(below), Some(dir)) => Some(format!("{below}/{dir}")),
+            (below, dir) => below.or_else(|| dir.clone()),
+        };
+        if let Some(dir) = &dir {
+            git_dir_rule(dir).map_err(|error| format!("{url}: dir {dir:?} {error}"))?;
+        }
+        Ok(Self {
+            url,
+            dir,
+            reference: self.reference.clone(),
         })
     }
 

@@ -366,7 +366,9 @@ pub(super) fn binding(
     };
     let mut entries = BTreeMap::<Root, Library>::new();
     for (entry_root, library) in archive.into_iter().flat_map(|archive| archive.entries) {
-        let new = if locator.is_some() {
+        // A root named from the store is there already; every other source puts its bundle
+        // in the store, an archive outside the workspace included.
+        let new = if !matches!(source, Source::Store(_)) {
             options
                 .store
                 .install_entry(entry_root, &library.encoded)

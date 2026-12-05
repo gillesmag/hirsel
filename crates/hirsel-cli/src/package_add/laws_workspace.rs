@@ -400,3 +400,44 @@ fn fetch_at_virtual_workspace_root_populates_cold_store() {
     );
     PackageLaw::pass(law.with_store(&["fetch", "v", "--frozen"], "cold-locked"));
 }
+
+/// `hirsel add FILE.hpkg` outside the workspace (Runtime 9354). bug: a path outside the
+/// workspace root fails as "prefix not found", the archive is not imported into
+/// `--package-store`, or `--root` goes unchecked for a binding with no locator.
+/// oracle: X and Y, the roots section 6 gives jx and jy.
+#[test]
+fn add_archive_from_outside_the_workspace() {
+    let law = PackageLaw::new();
+    law.fixture_json();
+    law.app("app", "");
+    let entry = law.path(&package_entry("packages", PACKAGE_X));
+    let _ = fs::remove_file(&entry);
+    let outside = law.path("vendor/jx.hpkg").display().to_string();
+    let (status, _, stderr) = invoke(&law, "app", &[&outside, "--root", PACKAGE_Y]);
+    assert_ne!(status, Some(0), "{stderr}");
+    assert!(
+        stderr.contains("fetched root differs from --root"),
+        "{stderr}"
+    );
+    assert!(!entry.exists());
+    PackageLaw::pass(invoke(&law, "app", &[&outside]));
+    assert!(
+        holds(
+            &manifest_text(&law, "app"),
+            &format!(
+                "(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Store, authority: []))"
+            )
+        ),
+        "{}",
+        manifest_text(&law, "app")
+    );
+    assert_eq!(fs::read(&entry).unwrap(), law.encoded(PACKAGE_X));
+    let again: serde_json::Value = serde_json::from_str(&PackageLaw::pass(invoke(
+        &law,
+        "app",
+        &["../vendor/jx.hpkg", "--json"],
+    )))
+    .unwrap();
+    assert_eq!(again["result"]["change"], "unchanged");
+    PackageLaw::pass(law.run(&["build", "app", "--frozen"]));
+}

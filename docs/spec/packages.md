@@ -464,7 +464,15 @@ output must pass the same decoding and root checks as a fetch. Refuse an output
 that aliases a manifest, captured file, lock or store entry by file identity.
 
 Install entries and output in the order in §8. Print one line per archive entry,
-head first, as `<name@major> <version> sha256:<root>`. Publishing preserves every
+head first, as `<name@major> <version> sha256:<root>`.
+
+**Publishing to a registry.** A release must be refillable by every consumer, so
+`hirsel publish` refuses, before it routes, signs or uploads anything, a member whose closure
+binds a published package to a source on this machine: the package store (`locator: Store`,
+as an archive from outside the workspace binds), an `archive` path, or a `file://` git
+source. The refusal names the manifest, the dependency's identity and root, and its source
+(`publish, local source`, section 9). Bind a registry release, an `https://` URL or a remote
+git commit instead. `hirsel pack` writes the archive whatever its bindings' sources are. Publishing preserves every
 manifest and path binding. Section 5 governs coalescing a member with a published
 edge, §8 its pin in the lock, and §10 its root in the check environment.
 
@@ -649,7 +657,14 @@ identifies a repository, a commit and its package directory.
 1. `url` is an `https://` URL with a lower-case host, an optional port and a path, and no
    user information, query or fragment. It is kept exactly as written, and nothing is
    appended to it or removed (no `.git`, no trailing `/`). A host in another case is refused,
-   so one repository is not two sources by its spelling.
+   so one repository is not two sources by its spelling. `url` may instead be `file://`
+   followed by an absolute path with no empty, `.` or `..` component and no `?` or `#`: a
+   **local repository**, a repository on this machine. The tool reads its objects from the
+   git directory found at that path (a `.git` directory, a `.git` file naming a linked work
+   tree's git directory, or a bare repository), honouring `commondir` and
+   `objects/info/alternates`, from loose objects and version 2 pack indexes. Every object
+   read is checked against its id by GIT-9's hashing, and the work tree's files are never
+   read. A local repository has no `reference`; its binding names the commit alone.
 2. `rev` is the commit's full object id in lower-case hex: 40 digits names a SHA-1
    repository and 64 a SHA-256 one. It is never shortened.
 3. `dir` is the package's directory in the commit's tree, under the path component rules of
@@ -665,7 +680,9 @@ diagnostic uses `git:<git>#<rev>/<path>`, with the path relative to the commit t
 
 **GIT-2. What a commit yields.** For a git source the tool, in this order:
 
-1. fetches `rev` (GIT-7, GIT-8) and checks its pack (GIT-9);
+1. fetches `rev` (GIT-7, GIT-8) and checks its pack (GIT-9), or, for a local repository,
+   reads `rev` and the objects it reaches from the repository, refused as `git protocol`
+   with cause `<path> has no commit <rev>` when it is not there;
 2. reads the commit tree as a snapshot under GIT-3 without writing it to disk;
 3. finds the package: its manifest is `<dir>/hirsel.hcfg` in the snapshot, and its workspace
    is found by section 3 with the snapshot's top as the highest directory searched. So a
@@ -756,7 +773,10 @@ inherited as section 4 says:
    store entry whose own child was lost is refilled from its binder's source. A declared
    source is an `archive` resolved lexically against the snapshot's workspace root and read
    from the snapshot by GIT-3, a `url` fetched by one GET, or a `git` source fetched by GIT-2
-   at its `rev`, never by a ref. With none of these it is refused as `no source`.
+   at its `rev`, never by a ref. With none of these it is refused as `no source`. A
+   snapshot read from a remote repository may not declare a `file://` source: the commit
+   would name a repository on its consumer's machine, so it is refused as
+   `<binder>: <spelling> binds <source>, a repository on this machine`.
 
 A nested fetch is verified against the root that binds it and held in memory. Nothing a git
 source acquires is written to the store until the outermost bundle passes section 7; a
@@ -1096,6 +1116,7 @@ Roots are always written in full.
 | member cycle | `hirsel: the members' path bindings form a cycle: local/a@1 -> local/b@1 -> local/a@1`, starting at the smallest identity on the cycle |
 | inherit missing | `hirsel: <manifest>: dependencies.<alias>: the workspace declares no <alias>` |
 | no source | `hirsel: <id> sha256:<P> is not in the package store and its binding names no source` |
+| publish, local source | `hirsel: <manifest>: dependency <id> sha256:<P> is bound to <source>, a source on this machine; bind a registry release before publishing`, where `<source>` is the binding's source spelling or `the package store` (section 6) |
 | archive outside | `hirsel: <manifest>: dependencies.<alias>: archive "<path>" is not inside the workspace root. To share an archive across packages, add a parent hirsel.hcfg with a pkg_v1.Workspace and members listing the package directories, then use a relative path within that workspace` |
 | archive incomplete | `hirsel: <id>: <source> is not a package archive: closure lacks sha256:<P>, which <binder> binds as <name>@<major>`, the first missing edge in the walk |
 | archive extra | `hirsel: <id>: <source> is not a package archive: closure holds sha256:<Q>, which nothing in it binds`, the least such root |
@@ -1153,9 +1174,9 @@ hold verified entries):
 | add, ref moved | `hirsel: <git> <ref> moved:` (a tag) or `hirsel: <git> <ref> now names another commit:` (a branch), then `  bound: <rev> sha256:<P>`, `  fetched: <rev> sha256:<Q>` and `to take it, run: hirsel update <alias>` (GIT-11) |
 | add, virtual root | `hirsel: <root manifest>: no package manifest here; pass --workspace to declare it for the workspace` |
 | add, no workspace | `hirsel: <manifest>: no workspace record; hirsel add does not create a workspace boundary` |
-| add, root on a store source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a sha256: source already names its root` |
-| add, root on a toolchain or member source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a toolchain package or member fetches nothing` |
-| add, root on a registry source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; a registry release is bound to its logged root, so name it exactly as NAME@VERSION` |
+| add, root on a store source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https://, git+file://, PATH@COMMIT or github: source; a sha256: source already names its root` |
+| add, root on a toolchain or member source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https://, git+file://, PATH@COMMIT or github: source; a toolchain package or member fetches nothing` |
+| add, root on a registry source | `hirsel: --root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https://, git+file://, PATH@COMMIT or github: source; a registry release is bound to its logged root, so name it exactly as NAME@VERSION` |
 
 Resolution refusals (diamond, member and root, cycles) are the rows above, reported against the
 edited manifests before anything is written. A failure after `add` has renamed a manifest is
@@ -1460,8 +1481,11 @@ The [add command](cli.md#adding-a-dependency) accepts archive URLs, Git sources,
 local `.hpkg` files, store roots, bare toolchain identities, listed member
 directories and scoped registry names (optionally qualified by major or exact
 version). A store root must be present. A toolchain identity must be supplied.
-These two forms and listed members fetch nothing. For a local archive, confine
-the read to its directory. See [HCFG bindings](hcfg.md#dependency-bindings)
+These two forms and listed members fetch nothing. An archive inside the workspace
+is bound by its path from the manifest (`archive`), its read confined to the workspace. An
+archive outside the workspace is verified, its entries put in the package store, and its
+head bound to the store (`locator: Store`), so `--package-store` must hold it for later
+commands. See [HCFG bindings](hcfg.md#dependency-bindings)
 and [Git sources](#git-sources).
 
 The package and major come from the fetched head, or the member's manifest. The alias is the
@@ -1471,7 +1495,7 @@ another identity is refused (`add, alias taken`), so two packages named `json` f
 are bound side by side by giving one of them `--as`. A head with a local name is refused
 (`add, local`). `--root` names the head
 root the archive must have (`Root::of` its head bytes, section 1), or the root the commit
-must pack to, and applies only to the URL, archive, `git+https://` and `github:` forms: it is
+must pack to, and applies only to the URL, archive and git forms: it is
 a second witness for first use. `--plan` does
 everything before publication; verified archives may still enter the store. `--json` prints one
 object. `--locked` and `--frozen` refuse; under `--offline` add fetches nothing.
@@ -1587,6 +1611,8 @@ Sources:
   https://HOST/PATH                      https://example.com/json-1.0.0.hpkg
   git+https://HOST/PATH[?dir=DIR][#REF]  git+https://github.com/hirsel-lang/codecs?dir=image_core#v1
   github:OWNER/REPO[/DIR][@REF]          github:hirsel-lang/codecs/image_core@v1
+  git+file:///PATH[?dir=DIR]#COMMIT      git+file:///src/codecs?dir=image_core#10db31da08f6c22e51d217d4502d215ca1b54582
+  PATH@COMMIT                            ../codecs/image_core@10db31da08f6c22e51d217d4502d215ca1b54582
   FILE.hpkg                              vendor/json-1.0.0.hpkg
   sha256:HEX                             sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   NAME@MAJOR                             std@1
@@ -1603,8 +1629,8 @@ There is no `git:` form; `git:<git>#<rev>` is only the source spelling diagnosti
 2. `git+https://HOST/PATH[?dir=DIR][#REF]` is a git source. The `git` written is
    `https://HOST/PATH`, without `git+`, the query or the fragment. The only query accepted is
    one `dir=DIR`, with `DIR` under GIT-1's `dir` rule. `REF` is everything after the first
-   `#`, taken as written and resolved by GIT-10. There is no `git+http://`, `git+ssh://` or
-   `git+file://` form; each is refused as `add, bad git source`.
+   `#`, taken as written and resolved by GIT-10. There is no `git+http://` or `git+ssh://`
+   form; each is refused as `add, bad git source`.
 3. `github:OWNER/REPO[/DIR][@REF]` is exactly `git+https://github.com/OWNER/REPO?dir=DIR#REF`.
    `OWNER` is `[A-Za-z0-9-]+` and `REPO` is `[A-Za-z0-9._-]+`, and neither is `.` or `..`;
    `DIR` is every component after them up to the first `@`, and `REF` is everything after it.
@@ -1834,6 +1860,9 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L60 | §5 | [A published library's toolchain edge resolves to the member supplied by the library root][laws_pins] |
 | L61 | §5 | [A library bound to that member is checked against the member's edited source][laws_pins] |
 | L62 | §5 | [An untrusted member cannot satisfy a published library's toolchain edge][laws_pins] |
+| L63 | GIT-1, GIT-2, §12 | [A commit in a local repository is added, tested and refilled on a cold store][laws_git_add] |
+| L64 | §7, §12 | [An archive outside the workspace is put in the store and bound to it][laws_workspace] |
+| L65 | §6 | [Publish refuses a closure bound to a source on this machine][laws_git_add] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_pins]: ../../crates/hirsel-cli/src/package_add/laws_pins.rs

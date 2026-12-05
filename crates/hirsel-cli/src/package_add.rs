@@ -53,14 +53,17 @@ fn acquire(
 ) -> Result<Capture, Failure> {
     let (archive, locator, len, fetched, chose) =
         acquire_any(source, &options.store, workspace, cwd)?;
-    if let (Some(expected), Some(locator)) = (options.expected, &locator)
+    if let Some(expected) = options.expected
         && expected != archive.head
     {
-        let spelling = locator.to_string();
+        let spelling = match (&locator, source) {
+            (Some(locator), _) => locator.to_string().split_once(':').unwrap().1.to_owned(),
+            (None, Source::Archive(path)) => path.clone(),
+            (None, _) => unreachable!("--root applies only to a fetched source"),
+        };
         return Err(format!(
-            "fetched root differs from --root\n  fetched: {}\n  expected: {expected}\n  source: {}",
+            "fetched root differs from --root\n  fetched: {}\n  expected: {expected}\n  source: {spelling}",
             archive.head,
-            spelling.split_once(':').unwrap().1
         )
         .into());
     }
@@ -115,6 +118,7 @@ pub(crate) fn acquire_any(
         }
         Source::Git(request) => {
             let mut budget = Budget::new(String::new());
+            let request = request.located(cwd)?;
             let (git, remote, chose) = request.resolve(&store.transport, &mut budget)?;
             let (_, acquired) = pack_listed(
                 store,
@@ -140,37 +144,54 @@ pub(crate) fn acquire_any(
             ));
         }
         Source::Archive(path) => {
-            let (from, relative) = if Path::new(path).is_absolute() {
-                (
-                    Path::new(""),
-                    Path::new(path).strip_prefix(&workspace.directory)?,
-                )
-            } else {
-                (cwd.strip_prefix(&workspace.directory)?, Path::new(path))
+            // An archive in the workspace is bound by its path from the manifest; one outside
+            // it is imported into the store and bound to the store.
+            let absolute = cwd.join(path);
+            let inside = absolute
+                .strip_prefix(&workspace.directory)
+                .ok()
+                .and_then(Path::to_str)
+                .and_then(|relative| archive_path(Path::new(""), relative));
+            let (bytes, locator) = match inside {
+                Some(normalized) => {
+                    let (bytes, _) = walk(&workspace.root, Path::new(&normalized))
+                        .and_then(|file| file.read_vec(ARCHIVE_LIMIT))
+                        .map_err(|error| {
+                            format!(
+                                "archive {path:?} {}",
+                                error.explain("workspace", "a regular file")
+                            )
+                        })?;
+                    (bytes, Some(SourceLocation::Archive(normalized)))
+                }
+                None => (read_outside(&absolute, path)?, None),
             };
-            let normalized = relative
-                .to_str()
-                .and_then(|path| archive_path(from, path))
-                .ok_or_else(|| format!("archive {path:?} is not inside the workspace root"))?;
-            let (bytes, _) = walk(&workspace.root, Path::new(&normalized))
-                .and_then(|file| file.read_vec(ARCHIVE_LIMIT))
-                .map_err(|error| {
-                    format!(
-                        "archive {path:?} {}",
-                        error.explain("workspace", "a regular file")
-                    )
-                })?;
             let len = bytes.len();
-            let locator = SourceLocation::Archive(normalized);
             let archive = PackageArchive::decode_as(bytes.into(), false)
-                .map_err(|error| format!("{locator} is not a package archive: {error}"))?;
-            (archive, len, locator)
+                .map_err(|error| format!("{path} is not a package archive: {error}"))?;
+            return Ok((archive, locator, len, Vec::new(), None));
         }
         Source::Toolchain(_) | Source::Member(_) | Source::Registry(_) => {
             unreachable!("run_at binds the forms that fetch nothing without acquiring")
         }
     };
     Ok((archive, Some(locator), len, Vec::new(), None))
+}
+
+/// The bytes of an archive outside the workspace: a regular file of at most the archive limit.
+fn read_outside(absolute: &Path, path: &str) -> Result<Vec<u8>, Failure> {
+    use std::io::Read;
+    let file = File::open(absolute).map_err(|error| format!("archive {path:?}: {error}"))?;
+    if !file.metadata()?.is_file() {
+        return Err(format!("archive {path:?} is not a regular file").into());
+    }
+    let mut bytes = Vec::new();
+    file.take(ARCHIVE_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > ARCHIVE_LIMIT {
+        return Err(format!("archive {path:?} is over the archive byte limit").into());
+    }
+    Ok(bytes)
 }
 
 fn publish(

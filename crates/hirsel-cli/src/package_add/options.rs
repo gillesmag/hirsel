@@ -35,6 +35,10 @@ impl Source {
                     "{text}: expected sha256: followed by 64 lowercase hex digits"
                 ))
             })?))
+        } else if (text.starts_with('/') || text.starts_with("./") || text.starts_with("../"))
+            && text.contains('@')
+        {
+            Ok(Self::Git(git::Request::parse_path(&text)?))
         } else if text.contains("://") {
             Err(refused(&format!("{text} is not a SOURCE form")))
         } else if text.ends_with(".hpkg") {
@@ -153,7 +157,7 @@ impl Options {
             }
             if let (Some(_), Some(instead)) = (expected, instead) {
                 return Err(format!(
-                    "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https:// or github: source; {instead}"
+                    "--root applies to a fetched source: an https:// URL, a .hpkg archive, or a git+https://, git+file://, PATH@COMMIT or github: source; {instead}"
                 )
                 .into());
             }

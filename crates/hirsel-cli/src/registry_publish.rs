@@ -112,6 +112,7 @@ pub(crate) fn run(
         .ok_or_else(|| Refusal::usage(format!("{} has no workspace manifest", dir.display())))?
         .with_library_root(options.libraries.as_deref().map(Path::new));
     let order = plan::order(&workspace, options.workspace).map_err(check_refusal)?;
+    preflight::local_sources(&workspace, &order).map_err(check_refusal)?;
     let scratch = (options.dry_run || options.no_recovery && !options.yes)
         .then(tempfile::tempdir)
         .transpose()

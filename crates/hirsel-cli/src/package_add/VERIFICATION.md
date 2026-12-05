@@ -818,6 +818,32 @@ and the request log holds no second repository. With r6 tagged `v1`,
 r4's unread submodule entry was ignored in L33. The law catches submodule recursion and a
 pointer packed as if it were the archive.
 
+**L63. A commit in a local repository (`add_local_git_commit_and_test_it`).** r1 at C1 is
+written as a repository no server holds: C1 loose, its trees and blobs in a pack whose blobs
+alternate whole, `OFS_DELTA` and `REF_DELTA` entries, with a hand-built version 2 index; a
+linked work tree `repos/co` whose `.git` file names `repos/main/.git/worktrees/co`, whose
+`commondir` is `../..`. The work tree's `wrap` holds an uncommitted edit. `add
+../repos/co/wrap@main` and `add git+file://<main>?dir=wrap#v1` exit 2 naming the full commit
+id rule and change no file. `add ../repos/co/wrap@C1` binds `git: file://<canonical co>`,
+`rev` C1, `dir` `wrap` and root W, so the commit was read and not the work tree; `hirsel test
+--locked` runs a test that calls `wrap.one()`, and `fetch --locked` on an empty store refills
+W. `add git+file://<main>?dir=wrap#C1` from a second app binds the main repository's URL.
+The law catches a refused `file://` or `PATH@COMMIT`, an unread `.git` file, `commondir`,
+packed or delta object, and a work tree read in place of the commit.
+
+**L64. An archive outside the workspace (`add_archive_from_outside_the_workspace`).** With
+`vendor/jx.hpkg` outside `app`'s workspace and X absent from the store, `add <absolute
+path> --root Y` exits 2 with `fetched root differs from --root` and puts nothing in the
+store. The plain add binds `json` to X with `locator: Store`, and the store's X entry equals
+X's encoded bytes; adding `../vendor/jx.hpkg` again reports `unchanged`, and `build --frozen`
+passes. The law catches the `prefix not found` refusal of Runtime 9354, an archive not put in
+`--package-store`, and `--root` unchecked for a binding with no locator.
+
+**L65. Publish refuses a local source (`publish_refuses_a_local_source`).** After L63's add,
+`hirsel publish app` fails with `dependency fixture.test/wrap@1 W is bound to
+git:file://<co>#C1/wrap, a source on this machine; bind a registry release before
+publishing`. The law catches a release whose dependency no consumer can refill.
+
 **L37. Every bound holds before memory or the store is spent.** Each of these servers makes
 `hirsel check` of L31's binding with root W exit 2 with `sent a bad pack: over the limit of
 <limit>` and leaves the store empty: a pack header declaring 4 194 305 objects (`4194304

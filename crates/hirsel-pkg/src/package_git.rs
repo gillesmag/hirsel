@@ -4,6 +4,7 @@
 //! file of the commit is written.
 
 mod hash;
+pub mod local;
 mod pack;
 pub(crate) mod packer;
 mod pkt;
@@ -93,18 +94,18 @@ impl Budget {
 /// `dir`, and every later use reads the pack already held.
 #[derive(Clone, Default)]
 pub struct Session {
-    packs: Arc<Mutex<HashMap<(String, String), Arc<pack::Pack>>>>,
+    packs: Arc<Mutex<HashMap<(String, String), Arc<dyn pack::Objects>>>>,
 }
 
 impl Session {
-    fn get(&self, source: &GitSource) -> Option<Arc<pack::Pack>> {
+    fn get(&self, source: &GitSource) -> Option<Arc<dyn pack::Objects>> {
         let packs = self.packs.lock().unwrap();
         packs
             .get(&(source.url.clone(), source.rev.clone()))
             .cloned()
     }
 
-    fn put(&self, source: &GitSource, pack: Arc<pack::Pack>) {
+    fn put(&self, source: &GitSource, pack: Arc<dyn pack::Objects>) {
         let mut packs = self.packs.lock().unwrap();
         packs.insert((source.url.clone(), source.rev.clone()), pack);
     }
@@ -128,26 +129,34 @@ pub fn quote_text(text: &[u8]) -> String {
     out
 }
 
-/// The pack of commit `git.rev`, from this command's session or fetched once.
+/// The objects of commit `git.rev`, from this command's session, read from a repository on
+/// this machine (`file://`), or fetched once.
 fn commit_pack(
     store: &PackageStore,
     session: &Session,
     budget: &mut Budget,
     git: &GitSource,
     remote: Option<&Remote>,
-) -> Result<Arc<pack::Pack>, Failure> {
+) -> Result<Arc<dyn pack::Objects>, Failure> {
     if let Some(pack) = session.get(git) {
         return Ok(pack);
     }
-    budget.fetch()?;
-    let pack = match remote {
-        Some(remote) => transport::fetch(remote, &git.rev, budget)?,
-        None => {
-            let remote = transport::connect(&store.transport, &git.url, budget)?;
-            transport::fetch(&remote, &git.rev, budget)?
-        }
+    let pack: Arc<dyn pack::Objects> = if let Some(top) = git.local() {
+        let id = Oid::parse(&git.rev).expect("rev is a commit id");
+        let format = hash::Format::of_rev(&git.rev).expect("rev is a commit id");
+        let local = local::Local::open(top, format)?;
+        local.require(&id)?;
+        Arc::new(local)
+    } else {
+        budget.fetch()?;
+        Arc::new(match remote {
+            Some(remote) => transport::fetch(remote, &git.rev, budget)?,
+            None => {
+                let remote = transport::connect(&store.transport, &git.url, budget)?;
+                transport::fetch(&remote, &git.rev, budget)?
+            }
+        })
     };
-    let pack = Arc::new(pack);
     session.put(git, pack.clone());
     Ok(pack)
 }

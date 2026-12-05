@@ -342,6 +342,11 @@ fn delta(base: &[u8], target: &[u8]) -> Vec<u8> {
 
 /// A version 2 pack of `entries`, with its trailing checksum.
 fn write_pack(entries: &[Entry]) -> Vec<u8> {
+    write_pack_at(entries).0
+}
+
+/// `write_pack`, with the offset of each entry.
+fn write_pack_at(entries: &[Entry]) -> (Vec<u8>, Vec<usize>) {
     let mut out = b"PACK".to_vec();
     out.extend_from_slice(&2u32.to_be_bytes());
     out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
@@ -378,7 +383,7 @@ fn write_pack(entries: &[Entry]) -> Vec<u8> {
     }
     let sum = sha1(&out);
     out.extend(sum);
-    out
+    (out, offsets)
 }
 
 /// How a repository answers a fetch.

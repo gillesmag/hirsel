@@ -461,7 +461,7 @@ the resolver where it may obtain the content.
 | `Store` | The binding supplies no fetch source. [Package resolution](packages.md#5-resolution) governs how the root is acquired. |
 | `Archive(String)` | Slash-separated archive path relative to the declaring manifest. The loader resolves `..` lexically and refuses a path that leaves the workspace root. The lock records the resulting path relative to the workspace root. |
 | `Url(String)` | HTTPS URL of a [package archive](packages.md#7-package-archives-fetching-and-the-store). |
-| `Git` | `url: String` names the HTTPS repository. `rev: String` pins the full commit ID. `reference: Option[String]` may name the full branch or tag ref from which the commit was resolved. `dir: Option[String]` may name the package directory in that commit. [GIT-1](packages.md#git-sources) defines their validation. |
+| `Git` | `url: String` names the HTTPS repository, or `file://` and an absolute path for a repository on this machine, which has no `reference`. `rev: String` pins the full commit ID. `reference: Option[String]` may name the full branch or tag ref from which the commit was resolved. `dir: Option[String]` may name the package directory in that commit. [GIT-1](packages.md#git-sources) defines their validation. |
 | `Registry(String)` | Canonical HTTPS registry origin. The loader checks the user's scope route before contacting the registry. [Registry trust](registry.md#5-client-selection-and-transport). |
 
 ### Selections

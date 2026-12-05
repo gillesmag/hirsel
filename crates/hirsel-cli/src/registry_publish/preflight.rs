@@ -1,12 +1,58 @@
 use super::{Failure, now};
 use hirsel_pkg::package_content::{Id, Root};
 use hirsel_pkg::package_lock::{Lock, parse_rows};
+use hirsel_pkg::package_manifest::SourceLocation;
 use hirsel_pkg::package_manifest::name::Version;
 use hirsel_pkg::package_store::{Entry, PackageStore};
 use hirsel_pkg::package_workspace::{Edge, Workspace};
 use hirsel_pkg::registry_fetch::Client;
 use hirsel_pkg::registry_verify::{Error as TrustError, Release};
 use std::collections::{BTreeMap, btree_map};
+
+/// The source a published binding names when it exists only on this machine: the package
+/// store, an archive file, or a `file://` repository.
+fn local_source(source: Option<&SourceLocation>) -> Option<String> {
+    match source {
+        None => Some("the package store".into()),
+        Some(source @ SourceLocation::Archive(_)) => Some(source.to_string()),
+        Some(SourceLocation::Git(git)) if git.local().is_some() => {
+            Some(SourceLocation::Git(git.clone()).to_string())
+        }
+        Some(_) => None,
+    }
+}
+
+/// Refuses a publication whose closure binds a dependency to a source on this machine. The
+/// release is checked against what others can fetch, so its dependencies come from sources
+/// that exist off this machine.
+pub(super) fn local_sources(workspace: &Workspace, order: &[Id]) -> Result<(), Failure> {
+    for member in order {
+        let member = &workspace.members[member];
+        for (id, edge) in &member.edges {
+            if let Edge::Published(root, source) = edge
+                && !workspace.members.contains_key(id)
+                && let Some(local) = local_source(source.as_ref())
+            {
+                return Err(local_refusal(&member.manifest_path, id, *root, &local));
+            }
+        }
+    }
+    for (id, (root, source)) in &workspace.selections {
+        if let Some(local) = local_source(source.as_ref()) {
+            let manifest = workspace.directory.join(hirsel_pkg::package_dir::MANIFEST);
+            return Err(local_refusal(&manifest, id, *root, &local));
+        }
+    }
+    Ok(())
+}
+
+fn local_refusal(manifest: &std::path::Path, id: &Id, root: Root, local: &str) -> Failure {
+    format!(
+        "{}: dependency {id} {root} is bound to {local}, a source on this machine; bind a registry release before publishing",
+        manifest.display()
+    )
+    .into()
+}
 
 /// Check declared release pins before the resolver tries to acquire their frames.
 pub(super) fn declared(

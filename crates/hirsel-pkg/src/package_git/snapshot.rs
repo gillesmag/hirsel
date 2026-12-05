@@ -3,7 +3,7 @@
 //! directory's identity is the names of the walk taken to it.
 
 use super::hash::Oid;
-use super::pack::{Kind, Pack};
+use super::pack::{Kind, Objects};
 use super::{Failure, quote_text};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -86,7 +86,7 @@ impl From<Failure> for Missed {
 }
 
 pub struct Snapshot {
-    pack: Arc<Pack>,
+    pack: Arc<dyn Objects>,
     top: Dir,
     trees: RefCell<HashMap<Oid, Rc<Vec<TreeEntry>>>>,
 }
@@ -122,7 +122,7 @@ enum Object {
 
 impl Snapshot {
     /// Opens commit `rev` of `pack`: the commit and its tree, checked as GIT-9 step 4 says.
-    pub fn open(pack: Arc<Pack>, rev: &str) -> Result<Self, Failure> {
+    pub fn open(pack: Arc<dyn Objects>, rev: &str) -> Result<Self, Failure> {
         let id = Oid::parse(rev).expect("a binding's rev is a full commit id");
         if pack.header(&id).is_none() {
             return Err(bad(format!("commit {rev} is not in the pack")));

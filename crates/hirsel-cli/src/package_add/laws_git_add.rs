@@ -85,7 +85,7 @@ fn l23_github_reference_is_a_commit() {
 fn every_source_form_parses_and_a_refusal_lists_them() {
     use crate::package_add::options::Source;
     type Form = (&'static str, fn(&Source) -> bool);
-    let forms: [Form; 8] = [
+    let forms: [Form; 10] = [
         ("https://HOST/PATH", |s| matches!(s, Source::Url(_))),
         ("git+https://HOST/PATH[?dir=DIR][#REF]", |s| {
             matches!(s, Source::Git(_))
@@ -93,6 +93,10 @@ fn every_source_form_parses_and_a_refusal_lists_them() {
         ("github:OWNER/REPO[/DIR][@REF]", |s| {
             matches!(s, Source::Git(_))
         }),
+        ("git+file:///PATH[?dir=DIR]#COMMIT", |s| {
+            matches!(s, Source::Git(_))
+        }),
+        ("PATH@COMMIT", |s| matches!(s, Source::Git(_))),
         ("FILE.hpkg", |s| matches!(s, Source::Archive(_))),
         ("sha256:HEX", |s| matches!(s, Source::Store(_))),
         ("NAME@MAJOR", |s| matches!(s, Source::Toolchain(_))),
@@ -191,7 +195,7 @@ fn l24_each_source_text_has_one_meaning() {
         let (status, _, stderr) = server.add(&law, "app", &[text]);
         assert_eq!(status, Some(2), "{text}: {stderr}");
         let refusal = format!(
-            "hirsel: {text} is not git+https://HOST/PATH[?dir=DIR][#REF] or github:OWNER/REPO[/DIR][@REF]: "
+            "hirsel: {text} is not git+https://HOST/PATH[?dir=DIR][#REF], git+file:///PATH[?dir=DIR]#COMMIT, PATH@COMMIT or github:OWNER/REPO[/DIR][@REF]: "
         );
         let (first, forms) = stderr.split_once('\n').unwrap();
         assert!(
@@ -351,4 +355,176 @@ fn batch_add_resolves_linked_git_sources_before_publishing() {
         "{lock}"
     );
     PackageLaw::pass(law.run(&["check", "app", "--frozen"]));
+}
+
+/// r1 at C1 as a repository on this machine that no server holds: the commit loose, its trees
+/// and blobs in a pack of whole, `OFS_DELTA` and `REF_DELTA` entries with a version 2 index,
+/// and a linked work tree `repos/co` whose `.git` file names its git directory. The work tree
+/// holds an uncommitted edit, so reading it in place of the commit changes the root. Returns
+/// the canonical paths of the main repository and the linked work tree.
+fn local_repository(law: &PackageLaw) -> (String, String) {
+    let objects = r1_objects();
+    let ids = objects.reachable(C1);
+    let git = "repos/main/.git";
+    law.write(&format!("{git}/HEAD"), "ref: refs/heads/main\n");
+    let (kind, data) = &objects.0[C1];
+    let mut framed = format!("{} {}\0", kind.name(), data.len()).into_bytes();
+    framed.extend_from_slice(data);
+    law.write(
+        &format!("{git}/objects/{}/{}", &C1[..2], &C1[2..]),
+        deflate(&framed),
+    );
+    let packed = &ids[1..];
+    let mut entries = Vec::new();
+    let mut previous_blob: Option<(usize, &String)> = None;
+    for id in packed {
+        let (kind, data) = &objects.0[id];
+        let entry = match (kind, previous_blob) {
+            (Kind::Blob, Some((at, base))) => {
+                let delta = delta(&objects.0[base].1, data);
+                if entries.len() % 2 == 0 {
+                    Entry::Offset(at, delta)
+                } else {
+                    Entry::Reference(base.clone(), delta)
+                }
+            }
+            _ => Entry::Whole(*kind, data.clone()),
+        };
+        entries.push(entry);
+        if *kind == Kind::Blob {
+            previous_blob = Some((entries.len() - 1, id));
+        }
+    }
+    assert!(
+        entries.iter().any(|e| matches!(e, Entry::Offset(..)))
+            && entries.iter().any(|e| matches!(e, Entry::Reference(..)))
+    );
+    let (pack, offsets) = write_pack_at(&entries);
+    let mut rows: Vec<(Vec<u8>, u32)> = packed
+        .iter()
+        .zip(&offsets)
+        .map(|(id, at)| (unhex(id), *at as u32))
+        .collect();
+    rows.sort();
+    // gitformat-pack: the version 2 index.
+    let mut idx = b"\xfftOc\0\0\0\x02".to_vec();
+    for byte in 0..256usize {
+        let below = rows
+            .iter()
+            .filter(|(id, _)| usize::from(id[0]) <= byte)
+            .count();
+        idx.extend((below as u32).to_be_bytes());
+    }
+    for (id, _) in &rows {
+        idx.extend(id);
+    }
+    for _ in &rows {
+        idx.extend(0u32.to_be_bytes());
+    }
+    for (_, at) in &rows {
+        idx.extend(at.to_be_bytes());
+    }
+    idx.extend(&pack[pack.len() - 20..]);
+    let sum = sha1(&idx);
+    idx.extend(sum);
+    law.write(&format!("{git}/objects/pack/pack-r1.pack"), &pack);
+    law.write(&format!("{git}/objects/pack/pack-r1.idx"), idx);
+    law.write("repos/co/.git", "gitdir: ../main/.git/worktrees/co\n");
+    law.write(&format!("{git}/worktrees/co/commondir"), "../..\n");
+    law.write(&format!("{git}/worktrees/co/HEAD"), format!("{C1}\n"));
+    law.write("repos/co/wrap/hirsel.hcfg", WRAP_MANIFEST);
+    law.write("repos/co/wrap/wrap.hirsel", WRAP_V2);
+    law.write("repos/co/json/hirsel.hcfg", JSON_MANIFEST);
+    law.write("repos/co/json/json.hirsel", PACKAGE_X_SOURCE);
+    let canonical = |path: &str| {
+        fs::canonicalize(law.path(path))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    (canonical("repos/main"), canonical("repos/co"))
+}
+
+/// Local git sources. bug: a commit no server holds cannot be added or tested: `git+file://`
+/// and `PATH@COMMIT` refused, a linked work tree's `.git` file or a packed or delta object not
+/// read, the work tree read in place of the commit, or a cold store unable to refill from the
+/// repository. oracle: C1 and W, the ids Git 2.43.0 and section 6 give r1's wrap at C1.
+#[test]
+fn add_local_git_commit_and_test_it() {
+    let law = PackageLaw::new();
+    let (main, co) = local_repository(&law);
+    law.app("app", "");
+    law.write(
+        "app/main.hirsel",
+        "pub fn main() -> Result[(), Exit] { Ok(()) }\n@test fn uses_wrap() -> Result[(), ()] { assert(wrap.one() == 1u64); Ok(()) }\n",
+    );
+    let before = manifest_text(&law, "app");
+    for text in [
+        "../repos/co/wrap@main".to_owned(),
+        format!("git+file://{main}?dir=wrap#v1"),
+    ] {
+        let (status, _, stderr) = invoke(&law, "app", &[&text]);
+        assert_eq!(status, Some(2), "{text}: {stderr}");
+        assert!(
+            stderr.contains("a repository on this machine is named at a full commit id, not"),
+            "{text}: {stderr}"
+        );
+    }
+    assert_eq!(manifest_text(&law, "app"), before);
+
+    PackageLaw::pass(invoke(&law, "app", &[&format!("../repos/co/wrap@{C1}")]));
+    let binding = wrap_binding(&format!("file://{co}"), C1, PACKAGE_W, None);
+    assert!(
+        holds(&manifest_text(&law, "app"), &binding),
+        "{}",
+        manifest_text(&law, "app")
+    );
+    let report = PackageLaw::pass(law.run(&[
+        "test",
+        "app",
+        "--locked",
+        "--backend",
+        "eval",
+        "--set",
+        "tests.root_limit=1048576",
+        "--exact",
+        "local/app@1/main/uses_wrap",
+        "--json",
+    ]));
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["tests"][0]["passed"], true, "{report}");
+    PackageLaw::pass(law.with_store(&["fetch", "app", "--locked"], "cold-store"));
+    assert!(law.path(&package_entry("cold-store", PACKAGE_W)).exists());
+
+    law.app("bare", "");
+    PackageLaw::pass(invoke(
+        &law,
+        "bare",
+        &[&format!("git+file://{main}?dir=wrap#{C1}")],
+    ));
+    let binding = wrap_binding(&format!("file://{main}"), C1, PACKAGE_W, None);
+    assert!(
+        holds(&manifest_text(&law, "bare"), &binding),
+        "{}",
+        manifest_text(&law, "bare")
+    );
+}
+
+/// bug: a release whose dependency is bound to a source on this machine goes to the registry,
+/// or fails later without naming that source. oracle: section 12's publish rule, by hand.
+#[test]
+fn publish_refuses_a_local_source() {
+    let law = PackageLaw::new();
+    let (_, co) = local_repository(&law);
+    law.app("app", "");
+    PackageLaw::pass(invoke(&law, "app", &[&format!("../repos/co/wrap@{C1}")]));
+    let (status, stdout, stderr) = law.run(&["publish", "app"]);
+    assert_ne!(status, Some(0), "{stdout}\n{stderr}");
+    let refusal = format!(
+        "dependency fixture.test/wrap@1 {PACKAGE_W} is bound to git:file://{co}#{C1}/wrap, a source on this machine; bind a registry release before publishing"
+    );
+    assert!(
+        stdout.contains(&refusal) || stderr.contains(&refusal),
+        "{stdout}\n{stderr}"
+    );
 }

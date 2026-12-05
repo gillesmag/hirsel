@@ -1,7 +1,10 @@
 use crate::package_content::{Id, PathTree, Root, parse_digest, symbol_prefix, target_name};
 use crate::package_dir::{module_path, path_rule};
 use hirsel_config_schema::{Config, pkg_v1 as cfg};
+mod git;
 pub mod name;
+use git::git_ref_rule;
+pub use git::{GitSource, git_dir_rule, git_rev_rule, git_url_rule};
 use hirsel_core_ids::DefPath;
 use hirsel_core_ids::hirsel_version::{Core, HirselVersion};
 use name::{self as names, Version};
@@ -14,23 +17,6 @@ pub enum SourceLocation {
     Url(String),
     Registry(crate::origin::Origin),
     Git(GitSource),
-}
-
-/// A commit and the package's directory in it (GIT-1). `reference` is the full ref name
-/// `hirsel add` resolved and `hirsel update` refreshes.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct GitSource {
-    pub url: String,
-    pub rev: String,
-    pub dir: Option<String>,
-    pub reference: Option<String>,
-}
-
-impl GitSource {
-    /// The snapshot path prefix: the source spelling without `/<dir>` (GIT-1).
-    pub fn commit(&self) -> String {
-        format!("git:{}#{}", self.url, self.rev)
-    }
 }
 
 impl std::fmt::Display for SourceLocation {
@@ -48,60 +34,6 @@ impl std::fmt::Display for SourceLocation {
             }
         }
     }
-}
-
-/// GIT-1's `git` rule: an `https://` URL with a lower-case host, no user information, query
-/// or fragment, kept as written.
-pub fn git_url_rule(url: &str) -> Result<(), String> {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return Err(format!("{url:?} is not an https:// URL"));
-    };
-    let authority = rest.split('/').next().unwrap_or("");
-    if authority.contains('@') {
-        return Err("has user information".into());
-    }
-    if url.contains('?') {
-        return Err("has a query".into());
-    }
-    if url.contains('#') {
-        return Err("has a fragment".into());
-    }
-    let host = authority
-        .rsplit_once(':')
-        .map_or(authority, |(host, _)| host);
-    if host.is_empty() || rest.len() == authority.len() {
-        return Err(format!("{url:?} is not an https:// URL"));
-    }
-    if host.bytes().any(|b| b.is_ascii_uppercase()) {
-        return Err("has a host that is not lower case".into());
-    }
-    Ok(())
-}
-
-/// GIT-1's `rev` rule: a full commit id in lower-case hex.
-pub fn git_rev_rule(rev: &str) -> bool {
-    matches!(rev.len(), 40 | 64)
-        && rev
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// GIT-1's `dir` rule: section 1's path components, without the `.hirsel` ending.
-pub fn git_dir_rule(dir: &str) -> Result<(), String> {
-    path_rule(dir, "")?;
-    if dir.ends_with(".hirsel") {
-        return Err("ends in .hirsel".into());
-    }
-    Ok(())
-}
-
-/// GIT-1's `ref` rule: `refs/heads/<name>` or `refs/tags/<name>`.
-pub(crate) fn git_ref_rule(reference: &str) -> bool {
-    ["refs/heads/", "refs/tags/"].iter().any(|prefix| {
-        reference
-            .strip_prefix(prefix)
-            .is_some_and(|name| !name.is_empty())
-    })
 }
 
 #[derive(Clone)]
@@ -847,6 +779,11 @@ fn published(
             if !git_rev_rule(&rev) {
                 return Err(format!(
                     "{field}.rev: {rev:?} is not a full commit id of 40 or 64 lower-case hex digits"
+                ));
+            }
+            if reference.is_some() && url.starts_with("file://") {
+                return Err(format!(
+                    "{field}.ref: a file:// source names its commit, never a reference"
                 ));
             }
             if let Some(reference) = &reference

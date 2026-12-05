@@ -1851,7 +1851,7 @@ Scopes, grants, proofs and the wire are specified in [the registry protocol](reg
 
 | Command | Does | Signer's role |
 |---|---|---|
-| `hirsel publish [DIR] [--workspace]` | Checks, packs, routes, signs and uploads the member, enrolling an unclaimed domain or forge scope with the default grant set in the same batch, then verifies inclusion and prints the receipt | Owner or publisher |
+| `hirsel publish [DIR] [--workspace]` | Checks, packs, routes, signs and uploads the member, enrolling an unclaimed domain or forge scope with the default grant set in the same batch, then verifies inclusion and prints the receipt. First refuses a closure that binds a dependency to a source on this machine (the package store, an archive path or a `file://` git source), naming it ([Packages](packages.md#6-publishing-a-library)) | Owner or publisher |
 | `hirsel registry keygen PATH [--json]` | Creates an ML-DSA-65 seed-only PKCS#8 PEM file at PATH with mode 0600, creating missing parent directories and refusing an existing file. Prints the path, algorithm, fingerprint and public subject. The JSON object also includes the base64 public key in `public_key`. | None |
 | `hirsel registry enroll (SCOPE \| --self-certified)` | Enrolls a scope without a release (below) | Member of the new grant set |
 | `hirsel registry whoami` | Lists the signers the client can use and, for each, the scopes where it holds a grant and its role, each checked against the scope's newest bind or rebind entry | None |
@@ -2065,7 +2065,11 @@ is the alias, the last component of the package name unless `--as`<!-- doc-ref: 
 holds the package's scoped name, major, root and source. `SOURCE` is an
 `https://` URL (one archive), a git source `git+https://HOST/PATH[?dir=DIR][#REF]` or its
 shorthand `github:OWNER/REPO[/DIR][@REF]` (a commit, bound by `git` and `rev`; untagged, the
-default branch's tip), a `.hpkg` path, a `sha256:` root already in the package store, a toolchain
+default branch's tip), a repository on this machine at a full commit id,
+`git+file:///PATH[?dir=DIR]#COMMIT` or `PATH@COMMIT` with `PATH` starting `/`, `./` or `../`
+(read from its git directory, never its work tree; a `PATH` inside the work tree names the
+package directory), a `.hpkg` path (inside the workspace bound by its path, outside it put in
+the package store and bound to the store), a `sha256:` root already in the package store, a toolchain
 `NAME@MAJOR` (a bare name), a listed member's directory, or a scoped registry name with optional major or exact version.
 `hirsel add --help` and every refused `SOURCE` list these forms with one example each. The
 edited manifest is written in `hirsel fmt --data` layout with its comments kept

@@ -362,7 +362,7 @@ pub fn parse(format: Format, incoming: &mut dyn Incoming) -> Result<Pack, Failur
     Ok(pack)
 }
 
-fn apply(
+pub(super) fn apply(
     base: &[u8],
     delta: &[u8],
     offset: usize,
@@ -418,6 +418,42 @@ fn apply(
         return Err(refuse());
     }
     Ok(())
+}
+
+/// Objects by id: a fetched pack, or a repository on this machine (GIT-1 local sources).
+pub trait Objects: Send + Sync {
+    fn format(&self) -> Format;
+    /// The kind and size of object `id`, or `None` when it is absent.
+    fn header(&self, id: &Oid) -> Option<(Kind, u64)>;
+    /// Object `id` of kind `kind`, refused as a bad pack when it is absent or another kind.
+    fn read(&self, id: &Oid, kind: Kind) -> Result<Arc<Vec<u8>>, Failure>;
+}
+
+impl Objects for Pack {
+    fn format(&self) -> Format {
+        self.format
+    }
+
+    fn header(&self, id: &Oid) -> Option<(Kind, u64)> {
+        let index = *self.ids.get(id)?;
+        Some((self.kinds[index], self.entries[index].result))
+    }
+
+    fn read(&self, id: &Oid, kind: Kind) -> Result<Arc<Vec<u8>>, Failure> {
+        let index = *self
+            .ids
+            .get(id)
+            .ok_or_else(|| bad(format!("object {id} is not in the pack")))?;
+        let found = self.kinds[index];
+        if found != kind {
+            return Err(bad(format!(
+                "object {id} is a {}, not a {}",
+                found.name(),
+                kind.name()
+            )));
+        }
+        self.materialize(index)
+    }
 }
 
 impl Pack {
@@ -553,32 +589,5 @@ impl Pack {
             }
         }
         Ok(())
-    }
-
-    pub fn format(&self) -> Format {
-        self.format
-    }
-
-    /// The kind and size of object `id`, without building it.
-    pub fn header(&self, id: &Oid) -> Option<(Kind, u64)> {
-        let index = *self.ids.get(id)?;
-        Some((self.kinds[index], self.entries[index].result))
-    }
-
-    /// Object `id` of kind `kind`, refused as a bad pack when it is absent or another kind.
-    pub fn read(&self, id: &Oid, kind: Kind) -> Result<Arc<Vec<u8>>, Failure> {
-        let index = *self
-            .ids
-            .get(id)
-            .ok_or_else(|| bad(format!("object {id} is not in the pack")))?;
-        let found = self.kinds[index];
-        if found != kind {
-            return Err(bad(format!(
-                "object {id} is a {}, not a {}",
-                found.name(),
-                kind.name()
-            )));
-        }
-        self.materialize(index)
     }
 }

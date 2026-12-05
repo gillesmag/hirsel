@@ -137,6 +137,13 @@ pub fn pack_listed(
             }
             SourceLocation::Registry(_) => unreachable!("registry frames are acquired separately"),
             SourceLocation::Git(nested) => {
+                // A commit from elsewhere never reads this machine's repositories (GIT-6).
+                if nested.local().is_some() && git.local().is_none() {
+                    return Err(format!(
+                        "{binder}: {spelling} binds {source_text}, a repository on this machine"
+                    )
+                    .into());
+                }
                 let acquired = pack_commit(store, session, budget, binder, root, nested)?;
                 fetched.push(source_text.clone());
                 fetched.extend(acquired.fetched);

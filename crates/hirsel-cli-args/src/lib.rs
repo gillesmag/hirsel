@@ -580,6 +580,8 @@ Sources:
   https://HOST/PATH                      https://example.com/json-1.0.0.hpkg
   git+https://HOST/PATH[?dir=DIR][#REF]  git+https://github.com/hirsel-lang/codecs?dir=image_core#v1
   github:OWNER/REPO[/DIR][@REF]          github:hirsel-lang/codecs/image_core@v1
+  git+file:///PATH[?dir=DIR]#COMMIT      git+file:///src/codecs?dir=image_core#10db31da08f6c22e51d217d4502d215ca1b54582
+  PATH@COMMIT                            ../codecs/image_core@10db31da08f6c22e51d217d4502d215ca1b54582
   FILE.hpkg                              vendor/json-1.0.0.hpkg
   sha256:HEX                             sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   NAME@MAJOR                             std@1
