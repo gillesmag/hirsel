@@ -58,11 +58,11 @@ PLACEMENT_OBSERVERS = {'ready_after_activation': 'READY_BEFORE_ACCEPT', 'lag_win
 
 # Wire floods retain all 10,000 frames. The evaluator's generic 1B test envelope
 # predates framing. At 1/100 frames, refusals use 8,148,075/20,157,978 steps,
-# session_charge 80,393,142/325,732,340. Extrapolate the 99-frame difference
+# session_charge 84,128,189/165,782,299. Extrapolate the 99-frame difference
 # to 10,000, double it for margin, then round up. Entry step bounds stay fixed.
 WIRE_TEST_INSTRUCTIONS = {
     'runner@1/runner_calls/law_calls_refusals': 2_500_000_000,
-    'runner@1/runner_calls/law_calls_session_charge': 50_000_000_000,
+    'runner@1/runner_calls/law_calls_session_charge': 17_000_000_000,
 }
 # Flood laws read through an 8 KiB model window. Byte-split reads stay on every other wire law:
 # under the default 8-byte window a 4 KiB frame costs about 830 Decode round trips.

@@ -924,11 +924,13 @@ fn survives(d: Drive, n: u64, frames: u64) -> bool waits {
         return false
     }
     let bad = fixture.string_arg(4096u64, true)
+    // The entry key and its slot are the same for every frame, so they are resolved once.
+    let method = call_method(k_named())
     let mut all = true
     let mut i = 0u64
     while all && i < frames {
         let arg: Bytes = clone(bad)
-        ask(cn, d.clock, 0u64, 0u64, k_named(), take arg, LATER)
+        ask_slot(cn, 0u64, 0u64, method, take arg, LATER)
         all = match down(cn) {
             Batched(
                 b,
