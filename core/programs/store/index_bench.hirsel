@@ -151,7 +151,7 @@ pub fn main(
     let shape = view t
     for i in 0u64 .. 10000 {
         let a = option
-            .unwrap(result.unwrap(store.get(result.unwrap(reader(db, 0u64)), snapshot, shape, i)))
+            .unwrap(result.unwrap(store.get(result.unwrap(reader(db)), snapshot, shape, i)))
         if a.id != i || a.balance != int.narrow(i + 100000) || a.owner != "owner000" {
             return Error(Exit(status: 8))
         }

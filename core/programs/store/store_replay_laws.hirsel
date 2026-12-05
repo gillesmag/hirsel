@@ -211,7 +211,7 @@ fn replay_law_lower_resident(
             fail("the lowered resident limit changed the recovered account")
         }
         {
-            let read = reader(db, 0)?
+            let read = reader(db)?
             let snap = snapshot(db)
             for key in 0u64 .. 128 {
                 if get(read, snap, rows, key)? != Some(key + 10) {
@@ -226,7 +226,7 @@ fn replay_law_lower_resident(
             Refused(Resident(room)) if room.requested == 12386 && room.available == limit => (),
             _ => fail("the new resident ceiling must refuse admission while usage exceeds it"),
         }
-        if get(reader(db, 0)?, snapshot(db), rows, 128)? != None {
+        if get(reader(db)?, snapshot(db), rows, 128)? != None {
             fail("the refused write left a row")
         }
         let Committed(_) = run(
@@ -251,7 +251,7 @@ fn replay_law_lower_resident(
         }
         durable(mut db, granted.ticket)?
         if accounts(db).logical != 448
-            || get(reader(db, 0)?, snapshot(db), rows, 128)? != Some(138u64) {
+            || get(reader(db)?, snapshot(db), rows, 128)? != Some(138u64) {
             fail("the admitted put did not leave the expected rows and account")
         }
         close(take db)?

@@ -345,7 +345,7 @@ fn install_class[G: send, H: shareable + inert + send](
         let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
         let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), codec)
             ?=> Store
-        let reader = store.reader(db, store.READER_PIN_MIN) ?=> Store
+        let reader = store.reader(db) ?=> Store
         let mut rows = store.scan(reader, store.snapshot(db), table, Excluded(expected), Unbounded)
             ?=> Store
         let (version, installed) = (store.next(reader, mut rows) ?=> Store) ?=> |_| IdentityUnknown

@@ -3,16 +3,19 @@ pub opaque type PagerState {
     pager_writer: Option[Sender[TieredPagerMessage]],
     park_notices: Option[Receiver[()]],
     parked: ParkQueue,
-    writer_pin_bytes: u64
+    writer_pin_bytes: u64,
+    // §13.4: what each `reader` on this open reserves from the shared side.
+    reader_pin_bytes: u64
 }
 
-pub fn pager_state(writer_pin_bytes: u64) -> PagerState {
+pub fn pager_state(writer_pin_bytes: u64, reader_pin_bytes: u64) -> PagerState {
     PagerState(
         pager: None,
         pager_writer: None,
         park_notices: None,
         parked: empty_park_queue(),
         writer_pin_bytes: writer_pin_bytes,
+        reader_pin_bytes: reader_pin_bytes,
     )
 }
 
@@ -29,6 +32,10 @@ pub fn replace_requests(
 
 pub fn pin_partition(state: PagerState) -> u64 {
     state.writer_pin_bytes
+}
+
+pub fn reader_pins(state: PagerState) -> u64 {
+    state.reader_pin_bytes
 }
 
 pub fn replace_writer_pin_bytes(mut state: PagerState, next: u64) -> u64 {

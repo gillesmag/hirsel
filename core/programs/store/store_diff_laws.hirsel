@@ -156,7 +156,7 @@ fn read_tail_step_budget(c: Clock) -> Result[(), Error] waits {
         fail("step budget fixture updates did not commit")
     }
     let input = (copy_env(fixture.decl), copy_env(source))
-    let looked = look(reader(db, 0)?, snapshot(db), Some(1200 * 1000), input, budget_tail_rows)?
+    let looked = look(reader(db)?, snapshot(db), Some(1200 * 1000), input, budget_tail_rows)?
     match take looked {
         Seen(Seen(value: Ok(1000), ..)) => Ok(()),
         Seen(Seen(value: Error(take error), ..)) => Error(take error),

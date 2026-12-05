@@ -248,7 +248,7 @@ fn trigger_law_outcome[G: send, H: shareable + inert + send](
             drive,
         ) => result
             .unwrap(triggers.outcome(
-            result.unwrap(store.reader(head.db, 0u64)),
+            result.unwrap(store.reader(head.db)),
             store.snapshot(head.db),
             drive.tables,
             id,
@@ -260,7 +260,7 @@ fn trigger_law_outcome[G: send, H: shareable + inert + send](
 fn trigger_law_value(head: Head[TriggerContext, TriggerLawTables]) -> Option[u64] waits {
     result
         .unwrap(store.get(
-        result.unwrap(store.reader(head.db, 0u64)),
+        result.unwrap(store.reader(head.db)),
         store.snapshot(head.db),
         head.h.effects,
         0u64,
@@ -420,7 +420,7 @@ pub fn journal_law_trigger_transact(
     }
     let at = result
         .unwrap(store.get(
-        result.unwrap(store.reader(head.db, 0u64)),
+        result.unwrap(store.reader(head.db)),
         final_snapshot,
         head.h.effects,
         1u64,
@@ -441,7 +441,7 @@ pub fn journal_law_trigger_transact(
     let recovered_tables = trigger_law_tables(mut recovered)
     let due = result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(recovered, 0u64)),
+        result.unwrap(store.reader(recovered)),
         store.snapshot(recovered),
         recovered_tables,
         fn(id: triggers.Id) -> bool {
@@ -456,7 +456,7 @@ pub fn journal_law_trigger_transact(
         || option
             .is_some(result
             .unwrap(triggers.outcome(
-            result.unwrap(store.reader(recovered, 0u64)),
+            result.unwrap(store.reader(recovered)),
             store.snapshot(recovered),
             recovered_tables,
             faulted,
@@ -483,13 +483,7 @@ fn journal_test_trigger_transact(
 }
 
 fn trigger_law_effect(db: store.Db, h: TriggerLawTables) -> Option[u64] waits {
-    result
-        .unwrap(store.get(
-        result.unwrap(store.reader(db, 0u64)),
-        store.snapshot(db),
-        h.effects,
-        0u64,
-    ))
+    result.unwrap(store.get(result.unwrap(store.reader(db)), store.snapshot(db), h.effects, 0u64))
 }
 
 // `run_due_triggers` runs exactly the rows a transaction wrote, once each. A transaction that
@@ -584,7 +578,7 @@ pub fn journal_law_run_due_once(
     let settled = result.unwrap(take ran4) == 0u64 && trigger_law_effect(db4, h) == Some(1u64)
     let recorded = match result
         .unwrap(triggers.outcome(
-        result.unwrap(store.reader(db4, 0u64)),
+        result.unwrap(store.reader(db4)),
         store.snapshot(db4),
         h.triggers,
         committed.value,
@@ -671,7 +665,7 @@ pub fn journal_law_run_due_granted(
         Ok(n) => n == 2u64,
         Error(_) => false,
     }
-    let reader = result.unwrap(store.reader(ran_db, 0u64))
+    let reader = result.unwrap(store.reader(ran_db))
     let plain_done = trigger_law_invoked(
         result.unwrap(triggers.outcome(reader, store.snapshot(ran_db), h.triggers, plain_id)),
         Ok(1u64),
@@ -818,7 +812,7 @@ pub fn journal_law_trigger_via(
         head_telemetry(trace_sink, r, 1000000),
     )
     let ran = result.unwrap(take count) == 1u64
-    let reader = result.unwrap(store.reader(ran_db, 0u64))
+    let reader = result.unwrap(store.reader(ran_db))
     let value = result.unwrap(store.get(reader, store.snapshot(ran_db), h.effects, 0u64))
     let who = result.unwrap(store.get(reader, store.snapshot(ran_db), h.effects, 1u64))
     result.unwrap(store.close(take ran_db))
@@ -1380,7 +1374,7 @@ fn trigger_scan_image(
     let first = option
         .unwrap(result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         base,
         tables,
         fn(id: triggers.Id) -> bool {
@@ -1390,7 +1384,7 @@ fn trigger_scan_image(
     let second = option
         .unwrap(result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         base,
         tables,
         scoped fn(id: triggers.Id) -> bool {
@@ -1400,7 +1394,7 @@ fn trigger_scan_image(
     let cancelling_row = option
         .unwrap(result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         base,
         tables,
         scoped fn(id: triggers.Id) -> bool {
@@ -1409,7 +1403,7 @@ fn trigger_scan_image(
     )))
     let parked_row = result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         base,
         tables,
         scoped fn(id: triggers.Id) -> bool {
@@ -1584,7 +1578,7 @@ fn trigger_scan_image(
             Request(1u64, 0u64, _, _),
         ) = result
             .unwrap(triggers.hold_mark(
-            result.unwrap(store.reader(head.db, 0u64)),
+            result.unwrap(store.reader(head.db)),
             snapshot,
             tables,
             parked_id,
@@ -1611,7 +1605,7 @@ fn trigger_scan_image(
         for id in [kept, lost] {
             match result
                 .unwrap(triggers.hold_mark(
-                result.unwrap(store.reader(head.db, 0u64)),
+                result.unwrap(store.reader(head.db)),
                 snapshot,
                 tables,
                 id,

@@ -406,9 +406,9 @@ fn test_staged_index_reads(c: Clock) -> Result[(), Error] waits {
         let sh = view t
         if version(now) == version(held)
             && pages.tree_stamp(now.roots.collections) == root
-            && get(result.unwrap(reader(db, 0u64)), now, sh, 1)? == Some(4u64)
-            && get(result.unwrap(reader(db, 0u64)), now, sh, 2)? == Some(9u64)
-            && get(result.unwrap(reader(db, 0u64)), now, sh, 3)? == None {
+            && get(result.unwrap(reader(db)), now, sh, 1)? == Some(4u64)
+            && get(result.unwrap(reader(db)), now, sh, 2)? == Some(9u64)
+            && get(result.unwrap(reader(db)), now, sh, 3)? == None {
             return Ok(())
         }
     }
@@ -518,7 +518,7 @@ fn lookup_cover_points(c: Clock) -> bool waits {
         return false
     }
     let b = snapshot(db)
-    let unreturned_delta = result.unwrap(changes(result.unwrap(reader(db, 0u64)), a, b)).rows
+    let unreturned_delta = result.unwrap(changes(result.unwrap(reader(db)), a, b)).rows
     let untouched = observe_lookup(b, ix, 1)
     if read_set_hit(reads, unreturned_delta) || untouched.0 != values {
         return false
@@ -527,7 +527,7 @@ fn lookup_cover_points(c: Clock) -> bool waits {
         return false
     }
     let d = snapshot(db)
-    let changed = result.unwrap(changes(result.unwrap(reader(db, 0u64)), b, d)).rows
+    let changed = result.unwrap(changes(result.unwrap(reader(db)), b, d)).rows
     let changed_answer = observe_lookup(d, ix, 1)
     if list.len(changed) != 1 || !read_set_hit(reads, changed) || changed_answer.0 == values {
         return false
@@ -546,7 +546,7 @@ fn lookup_cover_points(c: Clock) -> bool waits {
         _ => return false
     }
     let e = snapshot(db)
-    let replaced_delta = result.unwrap(changes(result.unwrap(reader(db, 0u64)), d, e)).rows
+    let replaced_delta = result.unwrap(changes(result.unwrap(reader(db)), d, e)).rows
     if list.len(replaced_delta) != 1 || !read_set_hit(changed_answer.1, replaced_delta) {
         return false
     }
@@ -765,7 +765,7 @@ pub fn law_read_cover(c: Clock) -> bool waits {
             _ => return false
         }
         let second = snapshot(db)
-        let delta = result.unwrap(changes(result.unwrap(reader(db, 0u64)), first, second)).rows
+        let delta = result.unwrap(changes(result.unwrap(reader(db)), first, second)).rows
         let observed = observe_cover(second, sa, sb, ia, ib, state)
         if read_set_hit(reads, delta) {
             hits += 1
@@ -836,7 +836,7 @@ pub fn law_read_spans(c: Clock) -> bool waits {
         }
     }
     let after = snapshot(db)
-    let d = result.unwrap(changes(result.unwrap(reader(db, 0u64)), before, after)).rows
+    let d = result.unwrap(changes(result.unwrap(reader(db)), before, after)).rows
     if list.len(d) != 5 {
         return false
     }
@@ -864,7 +864,7 @@ pub fn law_read_spans(c: Clock) -> bool waits {
     }
     let observed = result
         .unwrap(look(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         after,
         None,
         sh,
@@ -945,7 +945,7 @@ fn nested_edge_prefix(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     let observed = look(
-        reader(db, 0)?,
+        reader(db)?,
         snapshot(db),
         None,
         edge,
@@ -1002,7 +1002,7 @@ pub fn law_range_prefix(c: Clock) -> bool waits {
         return false
     }
     let inserted_left = snapshot(db)
-    let left = result.unwrap(changes(result.unwrap(reader(db, 0u64)), base, inserted_left)).rows
+    let left = result.unwrap(changes(result.unwrap(reader(db)), base, inserted_left)).rows
     if !read_set_hit(forward, left)
         || read_set_hit(reverse, left)
         || !read_set_hit(fully_reverse, left) {
@@ -1011,8 +1011,7 @@ pub fn law_range_prefix(c: Clock) -> bool waits {
     if !typed_put(mut db, t, 8, 80) {
         return false
     }
-    let right = result.unwrap(changes(result.unwrap(reader(db, 0u64)), inserted_left, snapshot(db)))
-        .rows
+    let right = result.unwrap(changes(result.unwrap(reader(db)), inserted_left, snapshot(db))).rows
     if read_set_hit(forward, right)
         || read_set_hit(two_forward, right)
         || !read_set_hit(fully_forward, right)
@@ -1023,31 +1022,18 @@ pub fn law_range_prefix(c: Clock) -> bool waits {
     if !typed_put(mut db, t, 5, 50) {
         return false
     }
-    let middle = result
-        .unwrap(changes(result.unwrap(reader(db, 0u64)), inserted_right, snapshot(db)))
+    let middle = result.unwrap(changes(result.unwrap(reader(db)), inserted_right, snapshot(db)))
         .rows
     if read_set_hit(forward, middle) || !read_set_hit(two_forward, middle) {
         return false
     }
     if result
-        .unwrap(count_at(
-        result.unwrap(reader(db, 0u64)),
-        snapshot(db),
-        sh,
-        Included(2),
-        Excluded(8),
-    ))
+        .unwrap(count_at(result.unwrap(reader(db)), snapshot(db), sh, Included(2), Excluded(8)))
         != 4 {
         return false
     }
     let mut rows = result
-        .unwrap(scan_reverse(
-        result.unwrap(reader(db, 0u64)),
-        snapshot(db),
-        sh,
-        Included(2),
-        Excluded(8),
-    ))
+        .unwrap(scan_reverse(result.unwrap(reader(db)), snapshot(db), sh, Included(2), Excluded(8)))
     result.unwrap(next(law_reader(rows.capture), mut rows)) == Some((7u64, 70u64))
         && result.unwrap(next(law_reader(rows.capture), mut rows)) == Some((5u64, 50u64))
         && result.unwrap(next(law_reader(rows.capture), mut rows)) == Some((3u64, 30u64))

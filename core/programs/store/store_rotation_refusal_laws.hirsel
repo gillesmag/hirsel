@@ -56,7 +56,7 @@ fn test_directory_rotation_refusal(tasks: Tasks, c: Clock, r: Random) -> Result[
     options.lock_wait_ms = 0
     let reopened = open_funded(tasks, dir, c, r, options)?
     let head = snapshot(reopened)
-    let rd = reader(reopened, 0)?
+    let rd = reader(reopened)?
     if version(head) != acknowledged
         || get(rd, head, rows, 1)? != Some(csim_value(1, 11))
         || get(rd, head, rows, 2)? != Some(csim_value(2, 12)) {

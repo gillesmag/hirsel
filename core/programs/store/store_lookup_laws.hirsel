@@ -50,7 +50,7 @@ fn look_first_bucket_two(
 
 fn law_lookup_top_one(mut db: Db, t: Table[u64, u64], ix: Index[u64, u64, u64, ()]) -> bool waits {
     let before = snapshot(db)
-    let read_handle = result.unwrap(reader(db, 0u64))
+    let read_handle = result.unwrap(reader(db))
     let observed = result
         .unwrap(look(read_handle, before, None, copy_env(ix), look_first_bucket_two))
     let Seen(top) = observed else {
@@ -317,7 +317,7 @@ fn test_index_one_crud_and_unique_conflict(c: Clock) -> Result[(), Error] waits 
         Failed(Conflict(name)) if name == "by_unique" => (),
         _ => return Error(Missing("swallowed unique conflict must fail the transaction")),
     }
-    let read_handle = reader(db, 0u64)?
+    let read_handle = reader(db)?
     if get(read_handle, snapshot(db), rows, 99)? != None {
         return Error(Missing("aborted conflict tx leaked earlier put"))
     }
@@ -449,7 +449,7 @@ fn test_index_one_entry_parity_and_backfill(c: Clock) -> Result[(), Error] waits
     )?
     let t1 = finish(mut d1, take decl1)?
     let _ = seal(mut db_bf, take d1)?
-    let rh = reader(db_bf, 0u64)?
+    let rh = reader(db_bf)?
     let mut found = find(rh, snapshot(db_bf), bf_uniq, Included(105), Included(105))?
     if next(rh, mut found)? != Some((5, 105)) || next(rh, mut found)? != None {
         return Error(Missing("backfilled index_one missing expected row"))
@@ -577,7 +577,7 @@ fn test_index_one_disk_reopen_identity(
         || reopened_uniq.id != uniq_id_before {
         return Error(Missing("disk reopen with same index_one extractors triggered rebuild"))
     }
-    let rh = reader(reopened, 0u64)?
+    let rh = reader(reopened)?
     let mut found = find(rh, snapshot(reopened), reopened_uniq, Included(35), Included(35))?
     if next(rh, mut found)? != Some((1, 35)) || next(rh, mut found)? != None {
         return Error(Missing("reopened index_one lost committed row"))

@@ -310,7 +310,7 @@ fn idle_trigger_case(
     let tables = ping_tables(result.unwrap(store.bind_declaration(mut db, Open, ping_schema)))
     if let Ok(
         Some(Returned(raw)),
-    ) = triggers.outcome(result.unwrap(store.reader(db, 0u64)), store.snapshot(db), tables, id) {
+    ) = triggers.outcome(result.unwrap(store.reader(db)), store.snapshot(db), tables, id) {
         want(
             result.unwrap(std.codec.decode(std.codec.of_u64(), raw)) == 1u64,
             "idle: the run did not finish on attempt one",
@@ -382,12 +382,7 @@ fn test_granted_trigger_head_budget(
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let tables = ping_tables(result.unwrap(store.bind_declaration(mut db, Open, ping_schema)))
     let ended = result
-        .unwrap(triggers.outcome(
-        result.unwrap(store.reader(db, 0u64)),
-        store.snapshot(db),
-        tables,
-        id,
-    ))
+        .unwrap(triggers.outcome(result.unwrap(store.reader(db)), store.snapshot(db), tables, id))
     result.unwrap(store.close(take db))
     result.unwrap(std.dir.remove_all(parent, name))
     match ended {

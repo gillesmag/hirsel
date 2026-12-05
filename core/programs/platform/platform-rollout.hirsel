@@ -1,5 +1,5 @@
 fn class_record(h: Host, class: ClassId) -> Result[Option[ClassRow], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     st(store.get(reader, store.snapshot(h.db), h.t.classes, class))
 }
 
@@ -88,7 +88,7 @@ fn class_failure_at(
     name: String,
     revision: launcher.Attempt,
 ) -> Result[Option[String], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     if let Some(d) = st(store.get(reader, snap, h.t.deploys, name))? {
         if let Some(selection) = d.class_rollout {
             if class_revision_eq(selection.revision, revision) {
@@ -209,7 +209,7 @@ fn template_failure(
     let Some(class) = view g.class else {
         return Ok(None)
     }
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     if let Some(c) = st(store.get(reader, snap, h.t.classes, class))? {
         if option.is_some(c.pending) {
             return Ok(None)
@@ -226,7 +226,7 @@ fn class_rollouts(
     snap: store.Snapshot,
     hub: String,
 ) -> Result[List[operator.ClassRollout], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let mut classes = st(store.scan(
         reader,
         snap,
@@ -341,7 +341,7 @@ fn fleet_class_start(
 }
 
 fn class_deploy_row(h: Host, name: String) -> Result[Option[DeployRow], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     st(store.get(reader, store.snapshot(h.db), h.t.deploys, name))
 }
 

@@ -62,8 +62,7 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     law_set(mut db, mut model, t, 2u64, 0u64)
     let base = store.snapshot(db)
     let mut keys: List[Bytes] = list.new()
-    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty, base))
-        .rows {
+    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db)), empty, base)).rows {
         list.push(mut keys, clone(ch.tree_key))
     }
     let reg = match placed(code.describe(subs_place), 1048576u64) {
@@ -75,7 +74,7 @@ pub fn law_subs_main(c: Clock, r: Random) -> bool waits {
     let mut b = Board(
         r: take bound_registry,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(take base),
         newest: None,
@@ -227,7 +226,7 @@ pub fn law_range_reruns(c: Clock, r: Random) -> bool waits {
     let mut b = Board(
         r: take bound_registry,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,
@@ -368,7 +367,7 @@ fn test_incarnation_resets_shared_views(c: Clock, r: Random) -> Result[(), store
         let mut b = Board(
             r: take reg,
             h: arc.new(take h),
-            read_handle: store.reader(db, 0)?,
+            read_handle: store.reader(db)?,
             reads: publisher_reads(),
             base: RowsAt(store.snapshot(db)),
             newest: None,

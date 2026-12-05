@@ -819,7 +819,7 @@ fn check_location_relocations(
         fail("location law: old parent copy must remain in a listed pack")
     }
     let still_saved = option.unwrap(pinned(db, "a-old"))
-    if list.len((changes(result.unwrap(reader(db, 0u64)), saved, still_saved)?).rows) != 0 {
+    if list.len((changes(result.unwrap(reader(db)), saved, still_saved)?).rows) != 0 {
         fail("location law: relocation changed pinned rows")
     }
     let _ = unpin(mut db, "z-old")?
@@ -1028,7 +1028,7 @@ fn walk_still(mut _db: Db, _rows: Table[u64, u64], _slice: u64) -> Result[(), Er
 }
 
 fn walk_serves[P](db: Db, ix: Index[u64, u64, u64, P]) -> Result[bool, Error] waits {
-    match find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Unbounded, Unbounded) {
+    match find(result.unwrap(reader(db)), snapshot(db), ix, Unbounded, Unbounded) {
         Ok(_) => Ok(true),
         Error(NotReady(_)) => Ok(false),
         Error(take e) => Error(take e),
@@ -1385,13 +1385,7 @@ fn disk_test_location_separator_bounds(
     let indexed = location_index_schema(mut reopened, Open)?
     let Seen(
         Seen(value: take agrees, ..),
-    ) = look(
-        reader(reopened, 0)?,
-        snapshot(reopened),
-        None,
-        indexed,
-        location_indexes_match,
-    )? else {
+    ) = look(reader(reopened)?, snapshot(reopened), None, indexed, location_indexes_match)? else {
         fail("location law: the recovered index scan was refused")
     }
     if !agrees? {

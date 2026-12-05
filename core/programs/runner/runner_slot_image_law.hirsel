@@ -235,7 +235,7 @@ fn image_law_board(db: store.Db, h: ImageLawHandles) -> (Board[(), ImageLawHandl
     let b = Board(
         r: take registered,
         h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,

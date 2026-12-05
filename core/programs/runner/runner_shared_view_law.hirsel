@@ -41,7 +41,7 @@ fn shared_view_once(clock: Clock, random: Random) -> Result[(), String] waits {
     let mut b = Board(
         r: take registered,
         h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,
@@ -190,7 +190,7 @@ fn test_caller_cover_projection(c: Clock, r: Random) -> Result[(), String] waits
     let mut b = Board(
         r: take reg,
         h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,
@@ -350,7 +350,7 @@ fn projection_transcript(
     let mut b = Board(
         r: take reg,
         h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(clone(images[0u64])),
         newest: None,

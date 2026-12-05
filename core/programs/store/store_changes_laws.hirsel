@@ -9,7 +9,7 @@ pub fn law_drop_recreate(c: Clock, tasks: Tasks) -> bool waits {
     let held = snapshot(db)
     let sh = view saved
     result.unwrap(law_drop(mut db, tasks))
-    match get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, 1) {
+    match get(result.unwrap(reader(db)), snapshot(db), sh, 1) {
         Error(Stale(1)) => {},
         _ => return false
     }
@@ -23,7 +23,7 @@ pub fn law_drop_recreate(c: Clock, tasks: Tasks) -> bool waits {
     }
     // K2 / runner p17 step4a: the old H's Table reads a recreated, empty
     // table. The result is Stale(1), never the old S1 result Ok(None).
-    match get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, 1) {
+    match get(result.unwrap(reader(db)), snapshot(db), sh, 1) {
         Error(Stale(1)) => {},
         _ => return false
     }
@@ -54,7 +54,7 @@ pub fn law_drop_recreate(c: Clock, tasks: Tasks) -> bool waits {
     if third.id != 3 {
         return false
     }
-    match get(result.unwrap(reader(db, 0u64)), snapshot(db), second_shape, 1) {
+    match get(result.unwrap(reader(db)), snapshot(db), second_shape, 1) {
         Error(Stale(2)) => {},
         _ => return false
     }
@@ -196,7 +196,7 @@ fn law_view_geometry(c: Clock, seed: u64) -> bool waits {
         _ => return false
     }
     let held = snapshot(db)
-    let read_handle = result.unwrap(reader(db, 0))
+    let read_handle = result.unwrap(reader(db))
     let mut typed = result.unwrap(scan(read_handle, held, sh, Unbounded, Unbounded))
     for i in 0u64 .. 4 {
         let payload = view_law_payload(lengths[i], seed + i)
@@ -207,7 +207,7 @@ fn law_view_geometry(c: Clock, seed: u64) -> bool waits {
     }
     let reads = result
         .unwrap(look(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         held,
         None,
         (copy_env(seed), copy_env(sh), copy_env(keys), copy_env(lengths)),
@@ -377,7 +377,7 @@ fn test_typed_snapshot_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
         }
     }
     let payload = TypedReader(
-        read_handle: result.unwrap(reader(db, 0)),
+        read_handle: result.unwrap(reader(db)),
         held: snapshot(db),
         sh: clone(t),
     )
@@ -550,7 +550,7 @@ pub fn law_look(c: Clock) -> bool waits {
     let end = file_end(db)
     let observed = result
         .unwrap(look(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         s,
         None,
         (copy_env(ix), copy_env(sh)),
@@ -611,7 +611,7 @@ pub fn law_look(c: Clock) -> bool waits {
     }
     let second = result
         .unwrap(look(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         snapshot(db),
         None,
         (copy_env(ix), copy_env(sh)),
@@ -647,7 +647,7 @@ fn has_failure(cs: Causes, message: String) -> bool {
 pub fn law_look_faults(c: Clock) -> bool waits {
     let db = test_db(c, 1073741824)
     let s = snapshot(db)
-    let read = result.unwrap(reader(db, 0u64))
+    let read = result.unwrap(reader(db))
     for i in 0u64 .. 2 {
         let message = if i == 0 {
             "look body fault"
@@ -803,7 +803,7 @@ pub fn law_changes(c: Clock) -> bool waits {
         || !check_delta(b, a, after, before) {
         return false
     }
-    let read = result.unwrap(reader(db, 0u64))
+    let read = result.unwrap(reader(db))
     let same_root = result.unwrap(
         bound bytes 0 {
             changes(read, b, b)
@@ -902,13 +902,13 @@ pub fn law_shared_changes(c: Clock) -> bool waits {
     let high = result.unwrap(failure_result_from_rep(catalog.prefix(2)))
     let delta = result.unwrap(result.unwrap(
         bound bytes 4096 {
-            changes(result.unwrap(reader(db, 0u64)), before, after)
+            changes(result.unwrap(reader(db)), before, after)
         },
     ))
         .rows
     let rows = result.unwrap(result.unwrap(
         bound bytes 4096 {
-            span_changes(result.unwrap(reader(db, 0u64)), after, low, high)
+            span_changes(result.unwrap(reader(db)), after, low, high)
         },
     ))
     if !same_rows(rows, delta, 0, 1) || list.len(delta) != 1 {
@@ -965,7 +965,7 @@ fn test_look_task(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
         return Error(())
     }
     let payload = TypedReader(
-        read_handle: result.unwrap(reader(db, 0)),
+        read_handle: result.unwrap(reader(db)),
         held: snapshot(db),
         sh: clone(t),
     )
@@ -1187,12 +1187,12 @@ fn law_tail(mut db: Db, fixture: ProjectorFixture, tiered: bool) -> Result[(), E
     let t: Table[u64, u64] = clone(fixture.source_table)
     let steps = Limits(rows: 64, byte_limit: 65536)
     let mut model: Map[u64, u64] = map.new()
-    let (pin_bytes, call_steps) = if tiered {
-        (VALUE_LIMIT + 1048576, Some(PROJECTOR_LAW_STEPS))
+    let call_steps = if tiered {
+        Some(PROJECTOR_LAW_STEPS)
     } else {
-        (0u64, None)
+        None
     }
-    let r = reader(db, pin_bytes)?
+    let r = reader(db)?
     // No image yet: no base.
     if look_tail(r, snapshot(db), fixture, t, call_steps)? != None {
         fail("tail: a projection with no image has a base")
@@ -1498,7 +1498,7 @@ fn test_seed_incarnation_changes(c: Clock) -> Result[(), Error] waits {
     }
     let owners = bind_declaration(mut db, Migrate, sd_release)?
     let after = snapshot(db)
-    let rd = reader(db, 0)?
+    let rd = reader(db)?
     let delta = changes(rd, before, after)?
     if list.len(delta.rows) != 0 {
         fail("R7: changes published seeded rows individually")
@@ -1579,7 +1579,7 @@ fn test_evolve_compact_incarnation_changes(c: Clock) -> Result[(), Error] waits 
     let before = snapshot(db)
     let new = bind_declaration(mut db, Migrate, ev_release)?
     let after = snapshot(db)
-    let rd = reader(db, 0)?
+    let rd = reader(db)?
     check_rewrite_observers(rd, before, after, old.id, new.id)?
     if let Error(Stale(id)) = get(rd, after, old, 1) {
         if id != old.id {
@@ -1610,5 +1610,5 @@ fn test_evolve_compact_incarnation_changes(c: Clock) -> Result[(), Error] waits 
     let a = snapshot(wide_db)
     let compacted = bind_declaration(mut wide_db, Migrate, ev_compacted)?
     let b = snapshot(wide_db)
-    check_rewrite_observers(reader(wide_db, 0)?, a, b, wide.id, compacted.id)
+    check_rewrite_observers(reader(wide_db)?, a, b, wide.id, compacted.id)
 }

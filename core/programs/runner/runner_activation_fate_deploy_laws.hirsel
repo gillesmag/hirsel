@@ -370,7 +370,7 @@ fn control_law_start(
 }
 
 fn control_law_effect(db: store.Db, h: TriggerLawTables, key: u64) -> Option[u64] waits {
-    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let read = result.unwrap(store.reader(db))
     result.unwrap(store.get(read, store.snapshot(db), h.effects, key))
 }
 
@@ -838,7 +838,7 @@ fn deploy_law_row_bytes(db: store.Db, table: store.Table[u64, u64]) -> List[(Byt
     let mut hi: Bytes = list.new()
     list.put_word_be(mut lo, id)
     list.put_word_be(mut hi, id + 1u32)
-    let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let reader = result.unwrap(store.reader(db))
     let changes = result.unwrap(store.span_changes(reader, store.snapshot(db), lo, hi))
     let mut rows: List[(Bytes, Bytes)] = list.with_capacity(list.len(changes))
     for change in changes {

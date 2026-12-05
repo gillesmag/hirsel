@@ -18,7 +18,7 @@ fn registered(
     node: u64,
     key: platform.operator.RegistrationKey,
 ) -> Result[Option[RegisteredRow], MoveError] waits {
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     Ok(
         store.get(reader, store.snapshot(db), tables.registrations, registration_key(node, key))
             ?=> |_| Storage,
@@ -201,7 +201,7 @@ fn record_class_seat(
         return Ok(())
     }
     let snap = store.snapshot(db)
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let Some(public) = store.get(reader, snap, d.tables.catalog_keys, node) ?=> |_| Storage else {
         return Ok(())
     }

@@ -211,7 +211,7 @@ fn la8_run(
     set_residency(mut pA3, rows.id, Tiered)?
     let cold_version = version(snapshot(pA3))
     if cold_version != before + 1
-        || get(reader(pA3, READER_PIN_MIN)?, snapshot(pA3), rows, 5)? != Some(bucket_law_value(5)) {
+        || get(reader(pA3)?, snapshot(pA3), rows, 5)? != Some(bucket_law_value(5)) {
         fail("bound promotion failed to settle the attached prefix")
     }
     set_residency(mut pA3, rows.id, Memory)?
@@ -223,7 +223,7 @@ fn la8_run(
     result.unwrap(s3.sim_node.restore(sim.network, link))
     let cut_t = checkpoint(mut pA3)?
     durable(mut pA3, cut_t)?
-    if get(reader(pA3, READER_PIN_MIN)?, snapshot(pA3), rows, 5)? != Some(bucket_law_value(5)) {
+    if get(reader(pA3)?, snapshot(pA3), rows, 5)? != Some(bucket_law_value(5)) {
         fail("L-A8: Place A missing rows after settle-first bound cut")
     }
     // Drain archiver and verify exact-GET closure on sink!
@@ -277,7 +277,7 @@ fn la8_run(
         }
         let mut child = open_funded(tasks, dst, sim.time, r, opts)?
         let restored_rows = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-        let handle = reader(child, READER_PIN_MIN)?
+        let handle = reader(child)?
         let captured = snapshot(child)
         for k in 1u64 .. 6 {
             if get(handle, captured, restored_rows, k)? != Some(bucket_law_value(k)) {

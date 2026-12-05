@@ -247,7 +247,7 @@ fn walk_point_source(db: Db, s: Snapshot, id: u32, direct: bool) -> Result[WalkP
             return Error(Io(Closed))
         }
     }
-    Ok(WalkReader(reader(db, READER_PIN_MIN)?))
+    Ok(WalkReader(reader(db)?))
 }
 
 fn walk_point[R](

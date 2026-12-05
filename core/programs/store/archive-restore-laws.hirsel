@@ -242,7 +242,7 @@ fn test_restore_fold_refuses_damaged_list_pack(
     }
     close(take db)?
     let reopened = open_funded(tasks, dir, c, r, opts)?
-    if get(reader(reopened, 0)?, snapshot(reopened), rows, 7u64)? != Some(b"AAA") {
+    if get(reader(reopened)?, snapshot(reopened), rows, 7u64)? != Some(b"AAA") {
         fail("a refused restore fold lost the acknowledged row")
     }
     close(take reopened)
@@ -334,7 +334,7 @@ fn test_la5_backup_fresh_child(
     if child.store != result_child.child || version(snapshot(child)) != wanted {
         fail("reopened child differs from selected interior commit")
     }
-    let read_child = deploy_result(reader(child, 0))?
+    let read_child = deploy_result(reader(child))?
     match get(read_child, snapshot(child), rows, 1u64) {
         Error(Foreign) => (),
         _ => fail("parent table worked on child"),
@@ -702,7 +702,7 @@ fn desk_timeline_child(
     }
     let mut child = open_funded(tasks, target_dir, sim.time, r, opts_for_archive_child())?
     let t = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let rd = reader(child, 0)?
+    let rd = reader(child)?
     let image = match view on {
         None => snapshot(child),
         Some(named) => {

@@ -46,7 +46,7 @@ pub fn main(
     } else {
         take payload
     }
-    if result.unwrap(store.get(result.unwrap(store.reader(db, 0)), store.snapshot(db), rows, 2u64))
+    if result.unwrap(store.get(result.unwrap(store.reader(db)), store.snapshot(db), rows, 2u64))
         != Some(take expected) {
         return Error(Exit(status: 3u8))
     }

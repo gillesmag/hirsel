@@ -207,7 +207,7 @@ pub fn chaos_bucket_main(
         bucket_chaos_row(out, "BASE", 1, [snapshot(db).head, 0, 0, 0])
     } else if mode == "dump" {
         let snap = snapshot(db)
-        let rd = result.unwrap(reader(db, 0))
+        let rd = result.unwrap(reader(db))
         let mut tx_rows = result.unwrap(scan(rd, snap, ledger, Unbounded, Unbounded))
         while let Some((v, rec)) = result.unwrap(next(rd, mut tx_rows)) {
             bucket_chaos_row(out, "TX", 4, [v, rec.op, rec.left, rec.right])

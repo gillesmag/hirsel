@@ -414,7 +414,7 @@ fn ace_observe(mut db: Db) -> Result[AceState, Error] waits {
     }
     let (take schema, _) = ace_declare(mut db, Open, has_extra)?
     trust_store(mut db)?
-    let rd = result.unwrap(reader(db, 0u64))
+    let rd = result.unwrap(reader(db))
     let main_snap = snapshot(db)
     let row_a = get(rd, main_snap, schema.rows, 0u64)?
     let row_b = get(rd, main_snap, schema.rows, 1u64)?

@@ -194,7 +194,7 @@ pub fn delivery_open(
     take tables: DeliveryTables,
     take signs: Signer,
 ) -> Result[Deliveries, MoveError] waits {
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut rows: Map[u64, Delivery] = map.new()
     let from: store.Bound[u64] = Unbounded

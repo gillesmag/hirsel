@@ -140,7 +140,7 @@ fn checked_coverage(
     let format: std.json.Format[directory_index.Coverage] = result.unwrap(std.json.interop())
     let rendered = std.json.from_string(format, directory_facts.member(fields, "coverage")?, 65536)
         ?=> |_| "invalid coverage reply"
-    let reader = store.reader(db, 0) ?=> |_| "cannot read coverage rows"
+    let reader = store.reader(db) ?=> |_| "cannot read coverage rows"
     let mut rows = store.scan(
         reader,
         store.snapshot(db),
@@ -282,7 +282,7 @@ fn directory_bucket_rebuild(
     for root in initial_roots {
         require(list.contains(loaded, "c/\(root).zst"), "missing initial source inventory")?
     }
-    let initial_reader = store.reader(db, 0) ?=> |_| "cannot inspect rebuilt coverage"
+    let initial_reader = store.reader(db) ?=> |_| "cannot inspect rebuilt coverage"
     let initial = checked_coverage(db, tables, Code)?
     require(
         initial.eligible_roots == 2 && initial.indexed_roots == 2 && initial.complete,
@@ -1050,7 +1050,7 @@ fn directory_search_latency(
     if let Error(_) = result_replay {
         return Error("latency fixture replay failed")
     }
-    let reader = result.unwrap(store.reader(db, 0))
+    let reader = result.unwrap(store.reader(db))
     let snapshot = store.snapshot(db)
     let code = result.map_err(
         directory_service.tool_answer(
@@ -1506,7 +1506,7 @@ fn assert_serving(
     let Some(serving) = directory.serving(db) else {
         return Error("restart lost the last complete generation")
     }
-    let reader = store.reader(db, 0) ?=> |_| "cannot open serving reader"
+    let reader = store.reader(db) ?=> |_| "cannot open serving reader"
     complete_catalog(reader, serving, tables, fixture, expected)?
     let captured = directory.open_serving(destination, clock, 536870912)
         ?=> |_| "cannot open serving pin"

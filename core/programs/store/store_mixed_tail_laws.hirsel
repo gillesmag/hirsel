@@ -136,7 +136,7 @@ fn mixed_check(db: Db, fixture: MixedFixture, expected: MixedRows) -> Result[(),
     if bases[slot].roots.collections.inline >= MIXED_BLOB_BYTES {
         fail("mixed tail: 30's value is out of line in the image")
     }
-    let r = reader(db, VALUE_LIMIT + 1048576)?
+    let r = reader(db)?
     let input: (ProjectionDecl, Table[u64, Bytes]) = (clone(fixture.decl), clone(fixture.source))
     // The image's Tiered side makes the capture retry-capable (L106).
     let Error(
@@ -479,13 +479,7 @@ fn mixed_budget_look(db: Db, fixture: MixedFixture) -> Result[Capacity, Error] w
     let Refused(
         Cache(problem),
         _,
-    ) = look(
-        reader(db, READER_PIN_MIN)?,
-        snapshot(db),
-        Some(PROJECTOR_LAW_STEPS),
-        input,
-        mixed_one_page,
-    )? else {
+    ) = look(reader(db)?, snapshot(db), Some(PROJECTOR_LAW_STEPS), input, mixed_one_page)? else {
         fail("L105 budget: a look past the Reader partition is Looked.Refused(Cache)")
     }
     Ok(problem)

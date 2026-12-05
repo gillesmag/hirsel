@@ -1852,7 +1852,7 @@ fn next_trigger_due(
     tables: triggers.Tables,
 ) -> Result[Option[u64], store.Error] waits {
     let next = triggers.next_pending(
-        store.reader(db, store.READER_PIN_MIN)?,
+        store.reader(db)?,
         store.snapshot(db),
         tables,
         fn(id: triggers.Id) -> bool {

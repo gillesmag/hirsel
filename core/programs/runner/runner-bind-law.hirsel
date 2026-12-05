@@ -913,7 +913,7 @@ fn lifecycle_deny_before_service(
     }
     let mut db = result.unwrap(store.open(tasks, dir, time, random, disk_options()))
     let h = result.unwrap(open_data(mut db))
-    let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let reader = result.unwrap(store.reader(db))
     let snap = store.snapshot(db)
     for id in ids {
         let found = result.unwrap(store.get(reader, snap, h.t, 100u64 + id))
@@ -1230,7 +1230,7 @@ fn close_with_admitted_work(
     }
     let mut db = result.unwrap(store.open(tasks, dir, time, random, disk_options()))
     let h = result.unwrap(open_data(mut db))
-    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let read = result.unwrap(store.reader(db))
     {
         let expected: u64 = int.widen(mark)
         let found = result.unwrap(store.get(read, store.snapshot(db), h.t, expected))
@@ -1330,7 +1330,7 @@ fn lifecycle_force_and_reopen(
     }
     let mut db = result.unwrap(store.open(t, dir, c, r, disk_options()))
     let h = result.unwrap(open_data(mut db))
-    let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let reader = result.unwrap(store.reader(db))
     if result.unwrap(store.get(reader, store.snapshot(db), h.t, 7u64)) != Some(7u64) {
         return Error("forced admission did not commit exactly one Orphaned cleanup")
     }
@@ -1451,7 +1451,7 @@ fn close_while_opening(
     }
     let mut db = result.unwrap(store.open(t, dir, c, r, disk_options()))
     let h = result.unwrap(open_data(mut db))
-    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let read = result.unwrap(store.reader(db))
     let key: u64 = int.widen(mark)
     let want_cause = match mark {
         8u8 => 4u64,
@@ -1746,7 +1746,7 @@ fn watched_wire_closes(
     }
     let mut db = result.unwrap(store.open(t, dir, c, r, disk_options()))
     let h = result.unwrap(open_data(mut db))
-    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let read = result.unwrap(store.reader(db))
     if result.unwrap(store.get(read, store.snapshot(db), h.t, 12u64)) != Some(8u64) {
         return Error("the revoked session's disconnect did not commit Revoked")
     }

@@ -88,7 +88,7 @@ fn diff_all(
     loop forever {
         let page = result
             .unwrap(store.changes_page(
-            result.unwrap(store.reader(db, 0u64)),
+            result.unwrap(store.reader(db)),
             Some(clone(a)),
             b,
             low,

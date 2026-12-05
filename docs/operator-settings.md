@@ -328,7 +328,7 @@ Store binds this `u64` at open. Tiered disk writers. Defaults to q divided by fo
 
 ## `store.readers`
 
-Store binds this `u64` at open. Tiered disk writers. Total reader reservation in bytes. Defaults to the format value limit plus 1 MiB. This and the writer pin partition must fit the cache.
+Store binds this `u64` at open. Tiered disk writers. The pin bytes each `store.reader` on the open reserves. Defaults to the format value limit plus 1 MiB, also its least value. This and the writer pin partition must fit the cache.
 
 <a id="store-limits"></a>
 

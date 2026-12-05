@@ -1446,7 +1446,7 @@ fn wake_generation_fence(c: Clock, rnd: Random) -> Result[(), ()] waits {
 // The deploy row's current attempt.
 fn deploy_attempt(r: Rig) -> launcher.Attempt waits {
     match store.get(
-        result.unwrap(store.reader(r.h.db, 0u64)),
+        result.unwrap(store.reader(r.h.db)),
         store.snapshot(r.h.db),
         r.h.t.deploys,
         "g",

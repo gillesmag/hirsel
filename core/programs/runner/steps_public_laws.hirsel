@@ -407,7 +407,7 @@ fn public_api_law(
             let mut parked_db = result.unwrap(store.open(tasks, dir, c, r, triggers.law_options()))
             let h = result.unwrap(store.bind_declaration(mut parked_db, Open, law_schema))
             let snap = store.snapshot(parked_db)
-            let rdr = result.unwrap(store.reader(parked_db, store.READER_PIN_MIN))
+            let rdr = result.unwrap(store.reader(parked_db))
             let held = result.unwrap(triggers.hold_mark(rdr, snap, h.triggers, run_id))
             let ended = result.unwrap(triggers.outcome(rdr, snap, h.triggers, run_id))
             let sent = channel.try_receive(effect_in)

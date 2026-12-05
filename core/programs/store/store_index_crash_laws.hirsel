@@ -174,7 +174,7 @@ fn index_build_sums_match(db: Db, schema: IndexBuildSchema) -> Result[bool, Erro
     let mut members: Inline[u64, 8] = [0; 8]
     let mut sums: Inline[u64, 8] = [0; 8]
     let image = snapshot(db)
-    let reading = reader(db, 0)?
+    let reading = reader(db)?
     for k in 0u64 .. 96 {
         let Some(v) = get(reading, image, schema.rows, k)? else {
             return Ok(false)
@@ -232,7 +232,7 @@ fn index_build_read(
         ) = (clone(schema.rows), clone(schema.by_v))
         let Seen(
             Seen(value: take matches, ..),
-        ) = look(reader(db, 0)?, snapshot(db), None, handles, index_build_entries_match)? else {
+        ) = look(reader(db)?, snapshot(db), None, handles, index_build_entries_match)? else {
             return Ok(false)
         }
         good = matches?
@@ -550,7 +550,7 @@ fn d7_expect_entries(
     let Seen(
         Seen(value: Ok(true), ..),
     ) = look(
-        reader(db, READER_PIN_MIN)?,
+        reader(db)?,
         snap,
         Some(100000),
         (copy_env(ix), take expected),
@@ -608,7 +608,7 @@ fn d7_check_tiered_sums(mut db: Db, schema: IndexBuildSchema) -> Result[(), Erro
     let Seen(
         Seen(value: Ok(Totals(count: 2, sum: 72)), ..),
     ) = look(
-        reader(db, READER_PIN_MIN)?,
+        reader(db)?,
         snapshot(db),
         Some(100000),
         copy_env(schema.by_sum),

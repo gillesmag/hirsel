@@ -268,7 +268,7 @@ fn l102_bands(db: Db, bands: Aggregate[u64], n: u64) -> Result[(), Error] waits 
     let Seen(
         Seen(value: Ok(true), ..),
     ) = look(
-        reader(db, READER_PIN_MIN)?,
+        reader(db)?,
         snapshot(db),
         Some(100000000u64),
         (copy_env(bands), take expected),
@@ -305,7 +305,7 @@ fn l102_by_v(db: Db, ix: Index[u64, u64, u64, ()], n: u64) -> Result[(), Error] 
     let Seen(
         Seen(value: Ok(true), ..),
     ) = look(
-        reader(db, READER_PIN_MIN)?,
+        reader(db)?,
         snapshot(db),
         Some(100000000u64),
         (copy_env(ix), take model),

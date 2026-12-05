@@ -162,7 +162,7 @@ fn cluster_directory(clock: Clock, random: Random) -> DirectoryFixture waits {
 }
 
 fn lease(d: DirectoryFixture) -> lease_directory.LeaseRow waits {
-    let reader = result.unwrap(store.reader(d.db, 1048576))
+    let reader = result.unwrap(store.reader(d.db))
     option.unwrap(result.unwrap(store.get(reader, store.snapshot(d.db), d.handles.leases, 42u64)))
 }
 

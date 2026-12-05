@@ -416,7 +416,7 @@ fn test_tx_scan_sibling_window(
     fetch_many_fixture(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let (
         plain,
@@ -494,7 +494,7 @@ fn test_fetch_many_blob_values_rerun_once(
     blob_fixture(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut db, "blobs", std.codec.key_u64(), std.codec.of_bytes())?
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let (_, _, take oracle) = cold_look(read_handle, s, (copy_env(rows), false), blob_body, false)?
     let (
@@ -562,7 +562,7 @@ fn test_index_walk_cold_primaries_rerun_once(
     tx_read_fixture(dir, c, r, tasks, floor, true, false)?
     let mut db = open_funded(tasks, dir, c, r, l70_open_options(floor)?)?
     let handles = tx_read_handles(mut db, Open)?
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let (
         single,
@@ -766,7 +766,7 @@ fn seq_tiered_case(tasks: Tasks, dir: Dir, c: Clock, r: Random) -> Result[(), Er
     } else {
         fail("Tiered aggregate did not return totals")
     }
-    let read_handle = reader(reopened, READER_PIN_MIN)?
+    let read_handle = reader(reopened)?
     seq_model_rows(read_handle, snapshot(reopened), tiered, model)?
     seq_model_rows(read_handle, snapshot(reopened), other, seq_model())?
     close(take reopened)

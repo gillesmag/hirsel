@@ -185,7 +185,7 @@ pub fn install_bucket_cutover(
     if list.len(id) != 16 {
         return Error(Denied("invalid Bucket attachment identity"))
     }
-    let rd = st(store.reader(db, 0u64))?
+    let rd = st(store.reader(db))?
     if let Some(prior) = st(store.get(rd, store.snapshot(db), t.bucket_attachment, 0u64))? {
         if prior == id {
             return Ok(())
@@ -283,7 +283,7 @@ fn cutover_opened(
     incarnation: u64,
     child: operator.CatalogStore,
 ) -> Result[operator.Answer, Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
     let Some(group) = st(store.get(reader, snap, h.t.groups, name))? else {
         return Error(Unknown)

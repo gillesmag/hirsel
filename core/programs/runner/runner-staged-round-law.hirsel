@@ -37,7 +37,7 @@ fn staged_round_checks(
     let at = store.snapshot(db)
     let a = store.version(at)
     let handles = Qh(t: clone(data))
-    let read_handle = result.unwrap(store.reader(db, 0u64))
+    let read_handle = result.unwrap(store.reader(db))
     let mut registered = result.unwrap(placed(code.describe(subs_place), 1048576u64))
     result.unwrap(bind_query_slots(mut registered, handles))
     let mut b = Board(
@@ -456,7 +456,7 @@ fn staged_socket_trial(
         registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
         staging: 1048576u64,
         h: arc.new(Qh(t: clone(data))),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         base: RowsAt(take base),
         from: take inbox,
         rounds: take rounds,
@@ -871,7 +871,7 @@ fn test_zero_mutation_behind_latch(
         registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
         staging: 1048576u64,
         h: arc.new(Qh(t: clone(data))),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         base: RowsAt(take base),
         from: take inbox,
         rounds: take rounds,

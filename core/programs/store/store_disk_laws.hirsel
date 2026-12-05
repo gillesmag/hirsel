@@ -254,8 +254,8 @@ pub fn law_stored_size(c: Clock) -> bool waits {
     if let Committed(_) = second {} else {
         return false
     }
-    let a = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), held, sh, 1)))
-    let b = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, 1)))
+    let a = option.unwrap(result.unwrap(get(result.unwrap(reader(db)), held, sh, 1)))
+    let b = option.unwrap(result.unwrap(get(result.unwrap(reader(db)), snapshot(db), sh, 1)))
     db.accounting.resident == before + 8
         && a.balance == 10
         && a.bonus == 7
@@ -1065,9 +1065,8 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
     let mut reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     let main_now = snapshot(reopened)
     if version(main_now) != 2
-        || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), main_now, sh, 1))
-            != Some(100u64)
-        || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), main_now, sh, 5)) != None {
+        || result.unwrap(get(result.unwrap(reader(reopened)), main_now, sh, 1)) != Some(100u64)
+        || result.unwrap(get(result.unwrap(reader(reopened)), main_now, sh, 5)) != None {
         return false
     }
     let again_b = match branch(reopened, "b") {
@@ -1077,8 +1076,8 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
     let at_b = result.unwrap(snapshot_of(reopened, again_b))
     if again_b.id != 1
         || version(at_b) != 3
-        || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), at_b, sh, 1)) != Some(200u64)
-        || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), at_b, sh, 5)) != Some(555u64) {
+        || result.unwrap(get(result.unwrap(reader(reopened)), at_b, sh, 1)) != Some(200u64)
+        || result.unwrap(get(result.unwrap(reader(reopened)), at_b, sh, 5)) != Some(555u64) {
         return false
     }
     let again_c = match branch(reopened, "c") {
@@ -1144,10 +1143,9 @@ pub fn disk_law_branches(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wait
         None => return false
     }
     let good = settled_open.accounting.resident == 448
-        && result
-            .unwrap(get(result.unwrap(reader(settled_open, 0u64)), snapshot(settled_open), st, 1))
+        && result.unwrap(get(result.unwrap(reader(settled_open)), snapshot(settled_open), st, 1))
             == Some(21u64)
-        && result.unwrap(get(result.unwrap(reader(settled_open, 0u64)), held, st, 1)) == Some(1u64)
+        && result.unwrap(get(result.unwrap(reader(settled_open)), held, st, 1)) == Some(1u64)
     result.unwrap(close(take settled_open))
     if !good {
         return false

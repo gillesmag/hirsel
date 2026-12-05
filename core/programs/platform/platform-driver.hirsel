@@ -148,7 +148,7 @@ fn retry_allowed(h: Host, name: String) -> bool waits {
 // The due-time wait follows the minimum of the due index without the queued rows; the
 // backoff timer follows the earliest retry (§14.3, §14.5).
 pub fn timers(h: Host) -> Timers waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let mut wall: Option[u64] = None
     if let Ok(
         take scanned,
@@ -253,7 +253,7 @@ fn expire_admissions(mut h: Host, now_ms: u64, mut out: List[launcher.Request]) 
 
 // Wakes every Clean row whose due time has passed, in due order.
 fn due_wakes(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let mut due: List[DueKey] = list.new()
     {
         let Ok(

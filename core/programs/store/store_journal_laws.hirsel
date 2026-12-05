@@ -326,7 +326,7 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
         || pages.holder_next_node(reopened.holders) <= next_node {
         return false
     }
-    if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 7))
+    if result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 7))
         != Some(70u64) {
         return false
     }
@@ -334,8 +334,7 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
     options.resident_limit = baseline + 93
     let mut low = result.unwrap(open_funded(tasks, d, c, r, options))
     if low.accounting.resident != baseline + 94
-        || result.unwrap(get(result.unwrap(reader(low, 0u64)), snapshot(low), sh, 7))
-            != Some(70u64) {
+        || result.unwrap(get(result.unwrap(reader(low)), snapshot(low), sh, 7)) != Some(70u64) {
         return false
     }
     let added = result
@@ -354,7 +353,7 @@ pub fn journal_law_bootstrap(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool 
         _ => return false,
     }
     if version(snapshot(low)) != 2
-        || result.unwrap(get(result.unwrap(reader(low, 0u64)), snapshot(low), sh, 8)) != None {
+        || result.unwrap(get(result.unwrap(reader(low)), snapshot(low), sh, 8)) != None {
         return false
     }
     result.unwrap(close(take low))
@@ -667,9 +666,8 @@ pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         || pages.holder_heads(reopened.holders)[0].at < ci.at {
         return false
     }
-    if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 7))
-        != Some(70u64)
-        || result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 8))
+    if result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 7)) != Some(70u64)
+        || result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 8))
             != Some(80u64) {
         return false
     }
@@ -684,9 +682,8 @@ pub fn journal_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     result.unwrap(close(take reopened))
     let final_db = result.unwrap(open_funded(tasks, d, c, r, options))
-    if result.unwrap(get(result.unwrap(reader(final_db, 0u64)), snapshot(final_db), sh, 7))
-        != Some(70u64)
-        || result.unwrap(get(result.unwrap(reader(final_db, 0u64)), snapshot(final_db), sh, 8))
+    if result.unwrap(get(result.unwrap(reader(final_db)), snapshot(final_db), sh, 7)) != Some(70u64)
+        || result.unwrap(get(result.unwrap(reader(final_db)), snapshot(final_db), sh, 8))
             != Some(80u64) {
         return false
     }
@@ -795,8 +792,7 @@ fn journal_test_fork_exports(
         return Error(ExportMismatch)
     }
     let recovered = deploy_result(snapshot_of(opened.db, beta))?
-    if deploy_result(get(result.unwrap(reader(opened.db, 0u64)), recovered, rows, 1))?
-        != Some(11u64) {
+    if deploy_result(get(result.unwrap(reader(opened.db)), recovered, rows, 1))? != Some(11u64) {
         return Error(ExportMismatch)
     }
     release_export(mut db, attempt)
@@ -853,12 +849,7 @@ fn journal_test_fork_exports(
             return Error(ExportMismatch)
         }
         let recovered_beta = deploy_result(snapshot_of(recovered_image.db, beta))?
-        if deploy_result(get(
-            result.unwrap(reader(recovered_image.db, 0u64)),
-            recovered_beta,
-            rows,
-            1,
-        ))?
+        if deploy_result(get(result.unwrap(reader(recovered_image.db)), recovered_beta, rows, 1))?
             != Some(11u64) {
             return Error(ExportMismatch)
         }
@@ -918,7 +909,7 @@ fn journal_test_fork_cost(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         return Error(Foreign)
     }
     let on_beta = snapshot_of(db, beta)?
-    if get(result.unwrap(reader(db, 0u64)), on_beta, rows, 0)? != Some(3u64) {
+    if get(result.unwrap(reader(db)), on_beta, rows, 0)? != Some(3u64) {
         return Error(Foreign)
     }
     let (_, cut) = fork(mut db, "old", held)?
@@ -1056,7 +1047,7 @@ fn fork_skipped_id(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Erro
     let mut reopened = open_funded(tasks, d, c, r, options)?
     if option.unwrap(branch(reopened, "beta")).id != 2
         || accounts(reopened).logical != 354
-        || get(result.unwrap(reader(reopened, 0u64)), snapshot_of(reopened, beta)?, rows, 1)?
+        || get(result.unwrap(reader(reopened)), snapshot_of(reopened, beta)?, rows, 1)?
             != Some(2u64) {
         return Error(Foreign)
     }

@@ -1427,7 +1427,7 @@ fn la1_inside_cut_run(
         fail("L-A1 unit order: the restored Store is at another version")
     }
     let copied = table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let read = reader(child, 1048576)?
+    let read = reader(child)?
     let mut expected: Bytes = list.with_capacity(64)
     list.fill(mut expected, 64, 0x11)
     if get(read, snapshot(child), copied, 1u64)? != Some(take expected) {

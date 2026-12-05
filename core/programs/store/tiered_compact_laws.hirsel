@@ -273,7 +273,7 @@ fn test_l88_compaction_retires_a_cold_pack(
         }
     }
     {
-        let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+        let read_handle = reader(db)?
         compact_check_rows(read_handle, before, events, floor_seq)?
         compact_check_rows(read_handle, snapshot(db), events, floor_seq)?
         drop(take read_handle)
@@ -288,7 +288,7 @@ fn test_l88_compaction_retires_a_cold_pack(
     }
     close(take db)?
     let mut reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
-    let again = reader(reopened, VALUE_LIMIT + 1048576)?
+    let again = reader(reopened)?
     compact_check_rows(again, snapshot(reopened), events, floor_seq)?
     drop(take again)
     close(take reopened)
@@ -313,7 +313,7 @@ fn compact_branch_rows(
     edited: u64,
     edit: u8,
 ) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot_of(db, b)?
     for key in 0u64 .. row_count {
         let wanted = compact_value(
@@ -428,7 +428,7 @@ fn compact_blob_rows(
     row_count: u64,
     width: u64,
 ) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     for key in 0u64 .. row_count {
         let wanted: Option[Bytes] = if key % 2 == 0 {
@@ -577,7 +577,7 @@ fn test_l88_compaction_relocates_blobs(
     compact_blob_rows(db, rows, row_count, width)?
     // The Snapshot taken before the probe still reads through B.
     {
-        let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+        let read_handle = reader(db)?
         for key in 0u64 .. row_count {
             let wanted: Option[Bytes] = if key % 2 == 0 {
                 None
@@ -925,7 +925,7 @@ fn l100_pin_check_reads(
     let Some(held) = pinned(db, "s") else {
         fail("L100 (a): pin s survives")
     }
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     if get(read_handle, held, rows, 0u64)? != Some(clone(v_pin)) {
         fail("L100 (a): pin reads v1")
     }
@@ -1097,7 +1097,7 @@ fn l100_b_setup(
 }
 
 fn l100_b_check_row(db: Db, rows: Table[u64, Bytes], v1: Bytes) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     if get(read_handle, s, rows, 0u64)? != Some(clone(v1)) {
         fail("L100 (b): Memory table reads v1")

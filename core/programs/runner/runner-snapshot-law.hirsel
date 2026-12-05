@@ -132,7 +132,7 @@ fn runner_live_snapshot_matches_quiescent_catalog(
     let (take middle, take last) = result.unwrap(task.join(take driving))
     let Head(db: take kept, ..) = take head
     let quiet = store.catalog_snapshot(kept, describe_version())?
-    let r = store.reader(kept, 0)?
+    let r = store.reader(kept)?
     if store.get(r, store.snapshot(kept), rows, total - 1)? != Some(total) {
         fail("the head did not commit every write")
     }

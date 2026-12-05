@@ -24,7 +24,7 @@ fn admission_catching(mut tx: Tx, env: (ProjectionDecl, Table[u64, Bytes])) -> R
 }
 
 fn admission_row(db: Db, t: Table[u64, Bytes], k: u64) -> Result[Option[Bytes], Error] waits {
-    let r = reader(db, VALUE_LIMIT + 1048576)?
+    let r = reader(db)?
     let Seen(
         Seen(value: take found, ..),
     ) = look(
@@ -48,7 +48,7 @@ fn admission_capture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     let (opened, fixture) = mixed_reopen(directory, c, r, tasks, options, image)?
     let mut db = take opened
     let s = snapshot(db)
-    let rd = reader(db, VALUE_LIMIT + 1048576)?
+    let rd = reader(db)?
     let Error(Missing(_)) = look(rd, s, None, 0u64, admission_quick) else {
         fail("admission: an unbounded look on a Tiered image is refused before its body")
     }
@@ -154,9 +154,7 @@ fn admission_memory(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Err
     if captured_tiered(s.roots.collections, s.bases, s.branch) {
         fail("admission: a Memory primary with no Tiered tail base takes no attempt record")
     }
-    let Seen(
-        Seen(value: Ok(7u64), ..),
-    ) = look(reader(db, VALUE_LIMIT + 1048576)?, s, None, 0u64, admission_quick)? else {
+    let Seen(Seen(value: Ok(7u64), ..)) = look(reader(db)?, s, None, 0u64, admission_quick)? else {
         fail("admission: an unbounded look on a Memory capture runs")
     }
     let Committed(_) = run(mut db, None, 0u64, admission_quick_write)? else {

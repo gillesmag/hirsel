@@ -848,7 +848,7 @@ fn check_object_export(
         std.codec.key_u64(),
         std.codec.of_u64(),
     ))?
-    let image_reader = deploy_result(staged_reader(prepared, 0))?
+    let image_reader = deploy_result(staged_reader(prepared))?
     let visible = snapshot(prepared.db)
     if deploy_result(get(image_reader, visible, rows, 7))? != expected {
         fail("the ordinary preparation opener recovered the wrong export row")
@@ -1387,7 +1387,7 @@ fn object_binding_law(
     let fence = catalog.current_fence(writer.schema)
     let refused = install_bound_activation(mut writer, take stale, 12, schema_binding)
     let after = snapshot(writer)
-    if get(result.unwrap(reader(writer, 0u64)), after, rows, 9)? != Some(9u64) {
+    if get(result.unwrap(reader(writer)), after, rows, 9)? != Some(9u64) {
         fail("the stale activation lost the acknowledged write")
     }
     if let Error(Foreign) = refused {} else {

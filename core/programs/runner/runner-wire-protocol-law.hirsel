@@ -629,7 +629,7 @@ fn test_unique_conflict_wire(
     if store.version(snapshot) != version || owed_rows(answers) != 1u64 {
         return Error("reply-only release version")
     }
-    let reads = result.unwrap(store.reader(head.db, 0u64))
+    let reads = result.unwrap(store.reader(head.db))
     for row_key in 1u64 .. 3u64 {
         if result.unwrap(store.get(reads, snapshot, data, row_key)) != None {
             return Error("failed transaction published a row")

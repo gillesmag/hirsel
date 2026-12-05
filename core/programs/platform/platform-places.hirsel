@@ -869,7 +869,7 @@ fn publish_tree(
 }
 
 fn class_catalog_row(h: Host, class: ClassId) -> Result[Option[ClassRow], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     st(store.get(reader, store.snapshot(h.db), h.t.classes, class))
 }
 

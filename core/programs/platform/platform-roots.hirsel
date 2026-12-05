@@ -29,7 +29,7 @@ fn pin_start(
 // unexpired recording pin's. A Failed or Installed row is history and roots nothing. A read
 // error gives no roots at all.
 fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let snap = store.snapshot(h.db)
     let mut roots: List[Bytes] = list.new()
     {

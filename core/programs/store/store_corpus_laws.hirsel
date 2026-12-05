@@ -230,7 +230,7 @@ fn corpus_canonical_dump(mut db: Db, schema: CorpusSchema) -> Result[String, Err
     let main_snap = snapshot(db)
     string.push_u64(mut out, version(main_snap))
     string.push(mut out, "\n")
-    let rd = result.unwrap(reader(db, READER_PIN_MIN))
+    let rd = result.unwrap(reader(db))
     if let Some(p) = pinned(db, "v_early") {
         string.push(mut out, "pin v_early ")
         string.push_u64(mut out, version(p))
@@ -474,7 +474,7 @@ fn corpus_advance_and_recheck(mut db: Db, schema: CorpusSchema) -> Result[(), Er
     let cut = checkpoint(mut db)?
     durable(mut db, cut)?
     trust_store(mut db)?;
-    let rd = result.unwrap(reader(db, READER_PIN_MIN))
+    let rd = result.unwrap(reader(db))
     let s = snapshot(db)
     if get(rd, s, schema.items, 1u64)? != Some(corpus_pattern(1500u64, 17u8)) {
         fail("frozen corpus lost BlobRef row after post-open checkpoint")
@@ -536,7 +536,7 @@ fn corpus_verify_bucket(
     let bucket_re_schema = corpus_schema(mut bucket_reopened, Open)?
     trust_store(mut bucket_reopened)?
     if get(
-        result.unwrap(reader(bucket_reopened, 0u64)),
+        result.unwrap(reader(bucket_reopened)),
         snapshot(bucket_reopened),
         bucket_re_schema.items,
         99u64,
@@ -602,12 +602,7 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let mut dir_reopened = open_funded(tasks, dir_copy, c, r, corpus_dir_options(false))?
     let dir_re_schema = corpus_schema(mut dir_reopened, Open)?
     trust_store(mut dir_reopened)?
-    if get(
-        result.unwrap(reader(dir_reopened, READER_PIN_MIN)),
-        snapshot(dir_reopened),
-        dir_re_schema.items,
-        99u64,
-    )?
+    if get(result.unwrap(reader(dir_reopened)), snapshot(dir_reopened), dir_re_schema.items, 99u64)?
         != Some(b"post-freeze") {
         fail("frozen Directory corpus lost post-open write across reopen")
     }
@@ -643,12 +638,7 @@ fn test_frozen_format_corpus(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     trust_store(mut dir_lanes)?
     let Some(
         lanes,
-    ) = get(
-        result.unwrap(reader(dir_lanes, READER_PIN_MIN)),
-        snapshot(dir_lanes),
-        simd_rows,
-        7u64,
-    )? else {
+    ) = get(result.unwrap(reader(dir_lanes)), snapshot(dir_lanes), simd_rows, 7u64)? else {
         fail("frozen Directory corpus lost the Inline[f32, 4] row read as Simd[f32, 4]")
     }
     if simd.bitmask(simd.eq(simd.to_bits(lanes), words)) != 15 {
@@ -705,8 +695,7 @@ fn law_read_unfenced_corpus(take db: Db) -> Result[(), Error] waits {
         fail("ordinary format-21 corpus selected a sequence fence")
     }
     let rows = system_table(db, "items", std.codec.key_u64(), std.codec.of_bytes())?
-    if get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 1u64)?
-        != Some(corpus_pattern(1500, 17)) {
+    if get(reader(db)?, snapshot(db), rows, 1u64)? != Some(corpus_pattern(1500, 17)) {
         fail("ordinary format-21 corpus lost its blob row")
     }
     close(take db)

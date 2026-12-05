@@ -109,7 +109,7 @@ fn test_directory_threshold_writer(
     close(take db)?
     options.create = false
     let again = open_funded(tasks, child, c, r, options)?
-    let rd = reader(again, READER_PIN_MIN)?
+    let rd = reader(again)?
     let snap = snapshot(again)
     if again.accounting.checkpointed != g + 1
         || version(snap) != head
@@ -318,7 +318,7 @@ fn threshold_recover(
         || queue_accounting(disk_state(db)).uncovered != expected_charge {
         return Error(Missing("replay did not recover the selected generation and its exact suffix"))
     }
-    let rd = reader(db, READER_PIN_MIN)?
+    let rd = reader(db)?
     for k in 0u64 .. SS_ROWS {
         let value = if k == 1 {
             if complete {

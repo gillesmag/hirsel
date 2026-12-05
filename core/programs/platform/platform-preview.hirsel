@@ -115,12 +115,7 @@ fn needs_decision(h: Host, name: String, report: runner.TriggerReport) -> bool w
     }
     let Ok(
         Some(row),
-    ) = store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.deploys,
-        name,
-    ) else {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) else {
         return false
     }
     let Some(request) = view row.request else {
@@ -393,12 +388,7 @@ fn decide(
 
 // The group's unresolved deploy row, if it runs request d.
 fn deploy_of(h: Host, name: String, d: Bytes) -> Option[DeployRow] waits {
-    match store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.deploys,
-        name,
-    ) {
+    match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) {
         Ok(Some(row)) if row.request == Some(clone(d)) => match row.outcome {
             Preparing => Some(clone(row)),
             Pending => Some(clone(row)),

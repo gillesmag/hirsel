@@ -258,7 +258,7 @@ fn board_socket_trial(
             registration: result.unwrap(placed(code.describe(board_place), 1048576u64)),
             staging: 1048576u64,
             h: arc.new(store.copy_env(handles)),
-            read_handle: result.unwrap(store.reader(db, 0u64)),
+            read_handle: result.unwrap(store.reader(db)),
             base: RowsAt(store.snapshot(db)),
             from: take inbox,
             rounds: take rounds,
@@ -698,7 +698,7 @@ fn witness_trial(
             registration: result.unwrap(placed(place, HTTP_LAW_PLACE_BYTES)),
             staging: 1048576u64,
             h: arc.share(handles),
-            read_handle: result.unwrap(store.reader(db, 0u64)),
+            read_handle: result.unwrap(store.reader(db)),
             base: RowsAt(store.snapshot(db)),
             from: take waiting,
             rounds: take rounds,
@@ -854,7 +854,7 @@ fn witness_trial(
     let clean = result.unwrap(run_session_cleanup(mut db, handles, hook, ids[1u64], Clean))
     result.unwrap(store.durable(mut db, clean))
     result.unwrap(recover_sessions(mut db, reg, handles))
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     // The timeout control disagrees at the first stdout write, which carries
     // the disconnect hook's committed row before the wire transcript.
     let timed_row = option

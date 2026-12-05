@@ -152,8 +152,15 @@ pub fn reader_pins_active(db: Db) -> bool {
     false
 }
 
-pub fn reader(db: Db, pin_bytes: u64) -> Result[Reader, Error] waits {
-    let mut r = open_reader(db.store, open_number(db), pager.pager_requests(db.pager), pin_bytes)?
+/// A Reader on this open. On a funded pager it reserves the open's
+/// `store.readers` bytes (§13.4); before that it reserves nothing.
+pub fn reader(db: Db) -> Result[Reader, Error] waits {
+    let mut r = open_reader(
+        db.store,
+        open_number(db),
+        pager.pager_requests(db.pager),
+        pager.reader_pins(db.pager),
+    )?
     if let Some(disk) = view db.disk {
         if let Some(leases) = view disk.leases {
             read.witness_holder(mut r.inner, db.clock, leases.floor, object_sender(disk))
@@ -222,8 +229,8 @@ fn capture_reader(
     )
 }
 
-pub fn staged_reader(source: Preparation, pin_bytes: u64) -> Result[Reader, Error] waits {
-    reader(source.db, pin_bytes)
+pub fn staged_reader(source: Preparation) -> Result[Reader, Error] waits {
+    reader(source.db)
 }
 
 fn read_access(r: Reader, s: Snapshot) -> Result[(), Error] waits {

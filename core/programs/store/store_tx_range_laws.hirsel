@@ -349,7 +349,7 @@ fn tx_pop_and_range_oracle(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[
         return Error(Missing("journal replay changed the version"))
     }
     let reopened_table = table(mut reopened, "pop oracle", std.codec.key_u64(), std.codec.of_u64())?
-    let read_handle = reader(reopened, 0u64)?
+    let read_handle = reader(reopened)?
     let mut replayed = scan(read_handle, s, reopened_table, Unbounded, Unbounded)?
     let mut model = std.omap.range(expected, Unbounded, Unbounded)
     // Unbounded: ends at a break when the law has walked every row or step.

@@ -422,7 +422,7 @@ fn empty_db(c: Clock, id: StoreId, o: OpenPlan) -> Db {
             18446744073709551615u64,
         ),
         store: id,
-        pager: pager.pager_state(o.writer_pin_bytes),
+        pager: pager.pager_state(o.writer_pin_bytes, o.reader_pin_bytes),
         indexes: indexes.empty_index_owner(),
         schema: catalog.schema_state(0, 1),
         skip_test_teardown: false,
@@ -1876,7 +1876,7 @@ pub fn export_system_get[K, V](
     at: K,
 ) -> Result[Option[V], Error] waits {
     let selected = system_table(source.db, name, take key, take value)?
-    get(staged_reader(source, 0)?, snapshot(source.db), selected, at)
+    get(staged_reader(source)?, snapshot(source.db), selected, at)
 }
 
 pub fn staged_snapshot(source: Preparation, staged: StagedMigration) -> Snapshot {

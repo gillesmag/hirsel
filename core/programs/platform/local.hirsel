@@ -1116,25 +1116,20 @@ fn open_sessions(
     let tables = platform.declare_tables(mut d, store.snapshot(db))?
     let _ = store.seal(mut db, take d)?
     let snap = store.snapshot(db)
-    let next_id = match store.get(
-        result.unwrap(store.reader(db, 0u64)),
-        snap,
-        catalog.meta,
-        NEXT_ID,
-    )? {
+    let next_id = match store.get(result.unwrap(store.reader(db)), snap, catalog.meta, NEXT_ID)? {
         Some(n) => n,
         None => 0u64
     }
     let mut by_id: Map[u64, Bytes] = map.new()
     let mut by_key: Map[Bytes, u64] = map.new()
     let mut rows = store.scan(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         snap,
         catalog.sessions,
         Unbounded,
         Unbounded,
     )?
-    while let Some((id, key)) = store.next(result.unwrap(store.reader(db, 0u64)), mut rows)? {
+    while let Some((id, key)) = store.next(result.unwrap(store.reader(db)), mut rows)? {
         if map.len(by_id) == max_places {
             return Ok(None)
         }

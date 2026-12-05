@@ -257,7 +257,7 @@ pub fn control_open(
     let room = int.saturating_sub(value_limit, fixed_control_row_bytes())
     let policy = fleet_kernel.move_kernel.resolve(settings, room)
         ?=> |take name| MoveSetting(take name)
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let mut rows: Map[u64, PlaceRow] = map.new()
     let from: store.Bound[u64] = Unbounded
@@ -462,7 +462,7 @@ fn observe(mut c: Control, mut db: store.Db, place: u64) -> Result[(), MoveError
 
 /// Durable place rows, for byte comparison in refusal laws.
 pub fn control_bytes(db: store.Db, c: Control) -> Result[Bytes, MoveError] waits {
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let co: std.codec.Codec[(u64, PlaceRow)] = std.codec.of()
     let mut out: Bytes = list.new()
@@ -486,7 +486,7 @@ pub fn assign(
     if place == 0 {
         return Error(UnknownPlace)
     }
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     if let Some(
         _,
     ) = store.get(reader, store.snapshot(db), c.tables.removals, place) ?=> |_| Storage {
@@ -897,7 +897,7 @@ pub fn operator(
             if !host_links.can_configure(hub) {
                 return NotController
             }
-            let Ok(reader) = store.reader(db, 0u64) else {
+            let Ok(reader) = store.reader(db) else {
                 return DeployRefused(Storage)
             }
             let Ok(

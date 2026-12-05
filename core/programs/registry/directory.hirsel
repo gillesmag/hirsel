@@ -663,7 +663,7 @@ pub fn replay(
     advance: scoped fn(mut directory_log.History) -> Result[(), String] waits,
     control: ReplayControl,
 ) -> Result[(), Error] waits {
-    let reader = store.reader(db, 0) ?=> Database
+    let reader = store.reader(db) ?=> Database
     let boundary = scoped fn(phase: ReplayPhase) -> Result[(), String] waits {
         yield_projection(clock)
         control(phase)
@@ -740,7 +740,7 @@ pub fn open_serving(
 // A complete Store that was closed before publication can be exposed immediately.
 pub fn recover_serving(mut db: store.Db, tables: Tables) -> Result[(), store.Error] waits {
     if let None = serving(db) {
-        let reader = store.reader(db, 0)?
+        let reader = store.reader(db)?
         if store.cell_get(reader, store.snapshot(db), tables.ready)? == Some(true) {
             let _ = publish(mut db)?
         }

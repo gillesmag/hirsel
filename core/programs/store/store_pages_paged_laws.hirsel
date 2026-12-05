@@ -422,11 +422,11 @@ fn check_shrunk_collection(
         }
         let s = snapshot(db)
         let read_source = view rows
-        if get(result.unwrap(reader(db, 0u64)), s, read_source, 0)? != Some(clone(short)) {
+        if get(result.unwrap(reader(db)), s, read_source, 0)? != Some(clone(short)) {
             return Error(Missing("overwritten row"))
         }
         for key in 1u64 .. 5 {
-            if get(result.unwrap(reader(db, 0u64)), s, read_source, key)? != Some(clone(wide)) {
+            if get(result.unwrap(reader(db)), s, read_source, key)? != Some(clone(wide)) {
                 return Error(Missing("unchanged row"))
             }
         }

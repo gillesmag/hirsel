@@ -25,8 +25,8 @@ fn backup_law_same_rows(
     t: Table[u64, u64],
     twin_table: Table[u64, u64],
 ) -> Result[u64, DeployError] waits {
-    let left_reader = result.unwrap(reader(left, 0u64))
-    let right_reader = result.unwrap(reader(right, 0u64))
+    let left_reader = result.unwrap(reader(left))
+    let right_reader = result.unwrap(reader(right))
     let mut expected = deploy_result(scan(left_reader, at_left, t, Unbounded, Unbounded))?
     let mut actual = deploy_result(scan(right_reader, at_right, twin_table, Unbounded, Unbounded))?
     let mut matched = 0u64
@@ -54,14 +54,14 @@ fn backup_law_same_index(
     twin_index: Index[u64, u64, u64, ()],
 ) -> Result[u64, DeployError] waits {
     let mut expected = deploy_result(find(
-        result.unwrap(reader(left, 0u64)),
+        result.unwrap(reader(left)),
         at_left,
         ix,
         Unbounded,
         Unbounded,
     ))?
     let mut actual = deploy_result(find(
-        result.unwrap(reader(right, 0u64)),
+        result.unwrap(reader(right)),
         at_right,
         twin_index,
         Unbounded,
@@ -91,8 +91,8 @@ fn backup_law_same_log(
     l: Log[u64],
     twin_log: Log[u64],
 ) -> Result[u64, DeployError] waits {
-    let left_reader = result.unwrap(reader(left, 0u64))
-    let right_reader = result.unwrap(reader(right, 0u64))
+    let left_reader = result.unwrap(reader(left))
+    let right_reader = result.unwrap(reader(right))
     let mut expected = deploy_result(log_scan(left_reader, at_left, l, Unbounded, Unbounded))?
     let mut actual = deploy_result(log_scan(
         right_reader,
@@ -202,8 +202,8 @@ fn backup_law_check_logical(
     if backup_law_same_index(source, leased, twin, now, ix, twin_handles.1)? != expect_items {
         return Error(ExportMismatch)
     }
-    let want_meta = deploy_result(cell_get(result.unwrap(reader(source, 0u64)), leased, meta))?
-    let got_meta = deploy_result(cell_get(result.unwrap(reader(twin, 0u64)), now, twin_handles.3))?
+    let want_meta = deploy_result(cell_get(result.unwrap(reader(source)), leased, meta))?
+    let got_meta = deploy_result(cell_get(result.unwrap(reader(twin)), now, twin_handles.3))?
     if want_meta != got_meta {
         return Error(ExportMismatch)
     }
@@ -580,7 +580,7 @@ fn backup_residual_fence(
         .unwrap(restore_funded(tasks, target, restored, c, r, options, Latest, restore_attempt(r)))
     let twin = open_funded(tasks, restored, c, r, options)?
     let restored_rows = system_table(twin, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let read = reader(twin, 0)?
+    let read = reader(twin)?
     let snap = snapshot(twin)
     if version(snap) != head
         || get(read, snap, restored_rows, 0u64)? != Some(wide)
@@ -661,7 +661,7 @@ fn backup_writer_route(
     }
     if orphan {
         let rows = system_table(twin, "rows", std.codec.key_u64(), std.codec.of_u64())?
-        if get(reader(twin, 0)?, snap, rows, 1u64)? != Some(91u64) {
+        if get(reader(twin)?, snap, rows, 1u64)? != Some(91u64) {
             fail("writer backup lost the row covered by the orphan import pin")
         }
     }

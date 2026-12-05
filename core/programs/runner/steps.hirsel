@@ -705,12 +705,7 @@ pub fn recorded[R: codec, E: codec](
 ) -> Result[Option[Result[R, E]], store.Error] waits {
     let snapshot = store.snapshot(db)
     let index = encode(id)?
-    match store.get(
-        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
-        snapshot,
-        t.rows,
-        index,
-    )? {
+    match store.get(result.unwrap(store.reader(db)), snapshot, t.rows, index)? {
         Some(Finished(_, take raw)) => {
             let result: Result[R, E] = decode(raw)?
             Ok(Some(take result))

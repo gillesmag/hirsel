@@ -71,7 +71,7 @@ pub fn check_current_rewrites(db: Db, staged: StagedMigration) -> Result[(), Err
     Ok(())
 }
 
-/// The staged catalog and rows of a standalone install, read with `reader(db, _)`:
+/// The staged catalog and rows of a standalone install, read with `reader(db)`:
 /// the install's counterpart of `staged_snapshot` on the export side.
 pub fn staged_install_snapshot(db: Db, staged: StagedMigration) -> Snapshot {
     snapshot_from(

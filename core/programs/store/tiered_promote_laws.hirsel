@@ -430,7 +430,7 @@ fn test_l88_pin_overlaid_empty_tiered_base(
         let Some(pinned_snap) = pinned(reopened, "overlaid") else {
             fail("L88: the promoted pin must be published")
         }
-        let read_handle = reader(reopened, VALUE_LIMIT + 1048576)?
+        let read_handle = reader(reopened)?
         for key in 0u64 .. 4 {
             if get(read_handle, pinned_snap, rows, key)? != Some(residency_value(key)) {
                 fail("L88: the pin must read every row of its replay overlay")

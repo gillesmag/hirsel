@@ -9,14 +9,6 @@ type Slot: codec + key = Present(u64) | Masked
 // room for its pins (§13.3).
 const PROJECTOR_LAW_STEPS: u64 = 16777216
 
-fn projector_reader(db: Db) -> Result[Reader, Error] waits {
-    let pins = match pager.pager_requests(db.pager) {
-        Some(_) => maintenance.PROJECTOR_READ_PINS,
-        None => 0,
-    }
-    reader(db, pins)
-}
-
 type ProjectorFixture {
     decl: ProjectionDecl,
     oracle: ProjectionDecl,
@@ -284,7 +276,7 @@ fn projected_row(
     generations: List[Generation],
     key: u64,
 ) -> Result[Option[u64], Error] waits {
-    let r = projector_reader(db)?
+    let r = reader(db)?
     let here = snapshot(db)
     for j in 0u64 .. list.len(generations) {
         let generation = generations[list.len(generations) - 1 - j].id
@@ -312,7 +304,7 @@ fn tail_rows(
     }
     let source: Table[u64, u64] = clone(fixture.source_table)
     let page = changes_page(
-        projector_reader(db)?,
+        reader(db)?,
         Some(base),
         snapshot(db),
         failure_result_from_rep(catalog.prefix(source.id))?,
@@ -397,7 +389,7 @@ fn projection_matches_rebuild(
     if let Some(pass) = row.pass {
         list.push(mut known, pass.generation)
     }
-    let r = projector_reader(db)?
+    let r = reader(db)?
     let mut rows = scan(r, snapshot(db), fixture.image_table, Unbounded, Unbounded)?
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
@@ -715,8 +707,7 @@ fn test_local_projector_pin_ownership(
     let Some(app) = pinned(db, name) else {
         fail("the application pin must survive projector publication and reopen")
     }
-    if version(app) != app_version
-        || get(projector_reader(db)?, app, fixture.source_table, 3)? != None {
+    if version(app) != app_version || get(reader(db)?, app, fixture.source_table, 3)? != None {
         fail("projector publication replaced the application pin")
     }
     let _ = unpin(mut db, name)?
@@ -734,7 +725,7 @@ fn test_local_projector_pin_ownership(
         fail("the projector pin must hold the image's position")
     }
     if version(base) != projector_version
-        || get(projector_reader(db)?, base, fixture.source_table, 3)? != Some(30u64) {
+        || get(reader(db)?, base, fixture.source_table, 3)? != Some(30u64) {
         fail("the projector pin must retain the published source root")
     }
     let _ = pin(mut db, name, base)?
@@ -743,7 +734,7 @@ fn test_local_projector_pin_ownership(
         fail("projector unpin removed the application pin")
     }
     if version(retained) != projector_version
-        || get(projector_reader(db)?, retained, fixture.source_table, 3)? != Some(30u64) {
+        || get(reader(db)?, retained, fixture.source_table, 3)? != Some(30u64) {
         fail("the application pin must retain the shared root after projector unpin")
     }
     let _ = close(take db)?

@@ -646,7 +646,7 @@ fn fund_publisher[G: send, H: shareable + inert + send](
     mut hd: Head[G, H],
 ) -> Result[(), store.Error] waits {
     if hd.publish_images && !hd.publisher_funded && store.reader_pins_active(hd.db) {
-        let reading = store.reader(hd.db, store.READER_PIN_MIN)?
+        let reading = store.reader(hd.db)?
         let transfer = box.new(take reading)
         send_input(hd.out, RebindReader(take transfer)) ?=> |_| Io(Closed)
         hd.publisher_funded = true

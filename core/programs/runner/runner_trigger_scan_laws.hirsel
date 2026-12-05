@@ -335,7 +335,7 @@ fn trigger_scan_last_entry(
     let reopened = result.unwrap(store.open(tasks, dir, c, r, options))
     let outcome = result
         .unwrap(triggers.outcome(
-        result.unwrap(store.reader(reopened, 0u64)),
+        result.unwrap(store.reader(reopened)),
         store.snapshot(reopened),
         tables,
         id,

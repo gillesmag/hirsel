@@ -82,7 +82,7 @@ fn check_cut(
     options.settings.create = Some(false)
     let mut db = store.open(tasks, d, c, r, options)?
     let h = store.bind_declaration(mut db, Open, code.callable(binding))?
-    let read = store.reader(db, 0u64)?
+    let read = store.reader(db)?
     let mut rows = store.scan(read, store.snapshot(db), h.rows, Unbounded, Unbounded)?
     for expected in 1u64 .. 3u64 {
         let Some((key, take value)) = store.next(read, mut rows)? else {

@@ -174,9 +174,9 @@ pub fn law_rollback_on_overrun(c: Clock) -> bool waits {
             done,
         ) => done.value
             && list.len(log.finish(take wrote)) == 8
-            && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 1)) == Some(10)
-            && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 2)) == None
-            && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 3)) == Some(30),
+            && result.unwrap(get(result.unwrap(reader(db)), s, sh, 1)) == Some(10)
+            && result.unwrap(get(result.unwrap(reader(db)), s, sh, 2)) == None
+            && result.unwrap(get(result.unwrap(reader(db)), s, sh, 3)) == Some(30),
         _ => false,
     }
 }
@@ -245,15 +245,15 @@ fn layout_answers(mut db: Db) -> LayoutAnswers waits {
     let mut points: List[Option[u64]] = list.new()
     let mut k = 1u64
     while k <= 2000 limit 2001 {
-        list.push(mut points, result.unwrap(get(result.unwrap(reader(db, 0u64)), at, sh, k)))
+        list.push(mut points, result.unwrap(get(result.unwrap(reader(db)), at, sh, k)))
         k += 17
     }
     let rows = collect_layout_rows(result
-        .unwrap(scan(result.unwrap(reader(db, 0u64)), at, sh, Unbounded, Unbounded)))
+        .unwrap(scan(result.unwrap(reader(db)), at, sh, Unbounded, Unbounded)))
     let large = collect_layout_rows(result
-        .unwrap(scan(result.unwrap(reader(db, 0u64)), at, big, Unbounded, Unbounded)))
+        .unwrap(scan(result.unwrap(reader(db)), at, big, Unbounded, Unbounded)))
     let indexed = collect_layout_rows(result
-        .unwrap(find(result.unwrap(reader(db, 0u64)), at, ix, Included(1), Included(2))))
+        .unwrap(find(result.unwrap(reader(db)), at, ix, Included(1), Included(2))))
     let empty = Snapshot(
         domain: 0,
         clock: None,
@@ -266,10 +266,7 @@ fn layout_answers(mut db: Db) -> LayoutAnswers waits {
         watermark: 1,
         bases: pages.no_tail_bases(),
     )
-    let Changes(
-        rows: take delta,
-        ..,
-    ) = result.unwrap(changes(result.unwrap(reader(db, 0u64)), empty, at))
+    let Changes(rows: take delta, ..) = result.unwrap(changes(result.unwrap(reader(db)), empty, at))
     let account = accounts(db)
     if !account.exact {
         fail("layout account")
@@ -568,5 +565,5 @@ fn seq_rollback_cases(mut db: Db, fixture: SeqFixture) -> Result[(), Error] wait
     if version(snapshot(db)) != before {
         fail("aborting allocation advanced the branch")
     }
-    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, seq_model())
+    seq_model_fixture(reader(db)?, snapshot(db), fixture, seq_model())
 }

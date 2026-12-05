@@ -66,7 +66,7 @@ fn csim_check_index_entries(
     rows: Table[u64, Bytes],
     ix: Index[u64, u64, Bytes, ()],
 ) -> Result[(), String] waits {
-    let rd = reader(db, READER_PIN_MIN) ?=> |_| "crash sim index conversion: reader refused"
+    let rd = reader(db) ?=> |_| "crash sim index conversion: reader refused"
     let answer = look(
         rd,
         snapshot(db),

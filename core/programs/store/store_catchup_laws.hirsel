@@ -349,7 +349,7 @@ fn lcu_untouched_check(
     by_v: u32,
 ) -> Result[(), DeployError] waits {
     let expected = deploy_result(lcu_indexed_expected(lcu_untouched_model()))?
-    let read_handle = deploy_result(reader(db, 0u64))?
+    let read_handle = deploy_result(reader(db))?
     let mut rows = deploy_result(find(read_handle, snapshot(db), ix, Unbounded, Unbounded))?
     let mut found: List[(u64, u64)] = list.new()
     // Unbounded: walks a cursor until its rows run out.
@@ -1083,7 +1083,7 @@ fn lcu_crash_state(mut db: Db) -> Result[Option[u32], Error] waits {
     let model = lcu_crash_model()
     let snap = snapshot(db)
     for k in 0u64 .. list.len(model) {
-        if get(result.unwrap(reader(db, 0u64)), snap, t, k)? != model[k] {
+        if get(result.unwrap(reader(db)), snap, t, k)? != model[k] {
             fail("catch-up crash: NEW's rows differ from the rounds' model")
         }
     }
@@ -1238,7 +1238,7 @@ fn test_prepared_hop_lookup_changes(
 fn ev6_literal_rows(mut db: Db) -> Result[(), Error] waits {
     let rows = bind_declaration(mut db, Open, rd_evolved)?
     let at = snapshot(db)
-    let rd = reader(db, 0)?
+    let rd = reader(db)?
     for k in 0u64 .. LCU_ROWS {
         let Some(row) = get(rd, at, rows, k)? else {
             fail("EV-6: source row missing after install")
@@ -1310,7 +1310,7 @@ fn ev6_seed(mut d: Declare) -> Result[Table[u64, u64], Error] {
 // Fold OLD's acknowledged primary rows at the cut without consulting any build state.
 fn ev6_fold(db: Db, t: Ev6Tables) -> Result[Map[u64, u64], Error] waits {
     let at = snapshot(db)
-    let rd = reader(db, 0)?
+    let rd = reader(db)?
     let mut expected: Map[u64, u64] = map.new()
     for k in 0u64 .. LCU_ROWS {
         let Some(org) = get(rd, at, t.users, k)? else {
@@ -1335,7 +1335,7 @@ fn ev6_fold(db: Db, t: Ev6Tables) -> Result[Map[u64, u64], Error] waits {
 fn ev6_seed_expected(mut db: Db, expected: Map[u64, u64]) -> Result[(), Error] waits {
     let prices = bind_declaration(mut db, Open, ev6_seed)?
     let at = snapshot(db)
-    let rd = reader(db, 0)?
+    let rd = reader(db)?
     if count_at(rd, at, prices, Unbounded, Unbounded)? != map.len(expected) {
         fail("EV-6: a retired seed key survived the cut")
     }
@@ -1665,7 +1665,7 @@ fn test_prepared_retained_variant_inserted_after_export(
         ) if line == "table accounts refused 1 of 1 rows, first key 0x0000000000000002" => (),
         _ => fail("catch-up accepted the variant OLD inserted into the empty table"),
     }
-    match deploy_result(get(deploy_result(reader(db, 0u64))?, snapshot(db), old_rows, 2u64))? {
+    match deploy_result(get(deploy_result(reader(db))?, snapshot(db), old_rows, 2u64))? {
         Some(Marked(5u64)) => (),
         _ => fail("the rejected cut changed OLD's account"),
     }

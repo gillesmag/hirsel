@@ -1606,7 +1606,7 @@ fn read_only_replay_step_budget(
     if version(held) != version_wanted || version(eager_snapshot) != version_wanted {
         return Error(Missing("journal head"))
     }
-    let eager_reader = reader(eager, 0)?
+    let eager_reader = reader(eager)?
     let held_reader = read_only_reader(captured, 0)?
     if count_at(held_reader, held, read_table, Unbounded, Unbounded)? != 10000
         || count_at(eager_reader, eager_snapshot, eager_table, Unbounded, Unbounded)? != 10000 {

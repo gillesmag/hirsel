@@ -415,7 +415,7 @@ fn journal_tail_read(db: Db, t: Table[u64, u64], minimum: u64) -> Result[bool, E
             } else {
                 None
             }
-            if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, key)? != expected {
+            if get(result.unwrap(reader(db)), snapshot(db), sh, key)? != expected {
                 return Ok(false)
             }
         }
@@ -598,7 +598,7 @@ fn journal_refused_group_suffix(
     }
     let mut reopened = open_funded(tasks, dir, c, r, options)?
     let recovered = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let rd = reader(reopened, 0u64)?
+    let rd = reader(reopened)?
     let snap = snapshot(reopened)
     if get(rd, snap, recovered, 1)? != Some(11u64) || get(rd, snap, recovered, 2)? != None {
         return Error(Missing("journal prefix"))

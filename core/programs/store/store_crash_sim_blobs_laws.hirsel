@@ -71,7 +71,7 @@ fn test_direct_blob_idle_cancel_and_power_cut(tasks: Tasks) -> Result[(), Error]
     }
     let accepted = blob_law_attach(mut reopened, chunks, 37u64, upload)?
     let snap = snapshot(reopened)
-    let actual = blob_read(reader(reopened, READER_PIN_MIN)?, snap, chunks, accepted, 0)?
+    let actual = blob_read(reader(reopened)?, snap, chunks, accepted, 0)?
     let Some(bytes_in) = actual else {
         return Error(Missing("lost acknowledged pack"))
     }

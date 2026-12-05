@@ -173,7 +173,7 @@ pub fn asked(
         return out
     }
     if let Key(key) = principal {
-        let reader = result.unwrap(store.reader(h.db, 0u64))
+        let reader = result.unwrap(store.reader(h.db))
         match store.get(reader, store.snapshot(h.db), h.t.operator_keys, key) {
             Ok(Some(true)) => (),
             Ok(_) => {
@@ -841,7 +841,7 @@ fn workload_row(
     name: String,
     g: GroupRow,
 ) -> Result[operator.Workload, Refused] waits {
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let v = vol_read(h, name)
     let observed_wake = st(store.get(reader, snap, h.t.wake, name))?
     let generation = match v.run {
@@ -938,7 +938,7 @@ fn workload(
 
 fn workloads(h: Host, after: Option[String]) -> Result[operator.Answer, Refused] waits {
     let snap = store.snapshot(h.db)
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let lower: store.Bound[String] = match after {
         Some(name) => Excluded(string.from(name)),
         None => Unbounded,
@@ -969,7 +969,7 @@ fn historical(
     activation: u64,
 ) -> Result[operator.Answer, Refused] waits {
     let g = selected_group(h, name, incarnation)?
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let root = match st(store.get(
         reader,
         store.snapshot(h.db),
@@ -1068,7 +1068,7 @@ fn lifecycle_page(
 }
 
 pub fn group_names(h: Host) -> List[String] waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let mut names: List[String] = list.new()
     let Ok(
         take scanned,
@@ -1245,7 +1245,7 @@ fn reserve_events(first: Policy) -> Result[List[operator.LifecycleEvent], Refuse
 }
 
 fn operator_keys(h: Host) -> Result[operator.Answer, Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(
         reader,
         store.snapshot(h.db),

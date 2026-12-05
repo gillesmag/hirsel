@@ -610,7 +610,7 @@ fn prepare_reported(
         let Ok(
             Some(reservation),
         ) = store.get(
-            result.unwrap(store.reader(h.db, 0u64)),
+            result.unwrap(store.reader(h.db)),
             store.snapshot(h.db),
             h.t.deploys,
             name,
@@ -1038,12 +1038,7 @@ fn prep_pending(
 ) waits {
     let Ok(
         Some(deploying),
-    ) = store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.deploys,
-        name,
-    ) else {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) else {
         prep_fail(mut h, name, take p, "missing deploy record", true, mut out)
         return
     }

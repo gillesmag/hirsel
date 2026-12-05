@@ -87,7 +87,7 @@ fn schedule_law_attempt(mut db: store.Db, h: ScheduleLaw, id: triggers.Id) -> Tr
     let pend = option
         .unwrap(result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         store.snapshot(db),
         h.triggers,
         scoped fn(current: triggers.Id) -> bool {
@@ -349,7 +349,7 @@ fn expiry_law_keys(
     s: store.Snapshot,
     t: store.Table[u64, u64],
 ) -> Result[u64, store.Error] waits {
-    let r = store.reader(db, 0u64)?
+    let r = store.reader(db)?
     let mut rows = store.scan(r, s, t, Unbounded, Unbounded)?
     let mut keys = 0u64
     while let Some((k, _)) = store.next(r, mut rows)? {
@@ -387,7 +387,7 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     if expiry_law_keys(db, store.snapshot(db), h.rows)? != 1234567u64 {
         fail("an expired row was hidden before the sweep")
     }
-    if store.get(store.reader(db, 0u64)?, store.snapshot(db), h.rows, 2u64)? != Some(1200u64) {
+    if store.get(store.reader(db)?, store.snapshot(db), h.rows, 2u64)? != Some(1200u64) {
         fail("an expired row was hidden from a point read")
     }
     // A byte limit of 1 takes one row, the first due: (1200, 2).
@@ -431,7 +431,7 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
     }
     // The sweep deletes through the ordinary path: the parity index holds
     // row 3 alone, and a full walk of both indexes finds nothing.
-    let r = store.reader(db, 0u64)?
+    let r = store.reader(db)?
     for (p, want) in [(0u64, 0u64), (1u64, 1u64)] {
         let mut found = store.find(r, store.snapshot(db), h.parity, Included(p), Included(p))?
         let mut n = 0u64

@@ -451,7 +451,7 @@ fn row_line(param: String, c: ClassRow) -> operator.ClassLine {
 
 // The live classes of Hub `hub`, in parameter order.
 fn live_classes(h: Host, hub: String) -> Result[List[(String, ClassRow)], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(
         reader,
         store.snapshot(h.db),
@@ -622,7 +622,7 @@ fn narrowed_class(
     if templates == 0u64 {
         return Ok("")
     }
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(
         reader,
         store.snapshot(h.db),
@@ -1001,7 +1001,7 @@ fn class_seat_revision(
 
 // The registered child `place` of `class`, read from one committed catalog state.
 fn place_seed(h: Host, class: ClassId, place: String) -> Result[Option[ChildRow], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     st(store.get(reader, store.snapshot(h.db), h.t.class_children, child_at(class, place)))
 }
 
@@ -1013,7 +1013,7 @@ pub fn place_list(
     after: Option[String],
     limit: u32,
 ) -> Result[List[PlaceChild], PlaceRefused] waits {
-    let reader = st(store.reader(h.db, 0u64)) ?=> PlaceUnavailable
+    let reader = st(store.reader(h.db)) ?=> PlaceUnavailable
     let snap = store.snapshot(h.db)
     let c = (st(store.get(reader, snap, h.t.classes, class)) ?=> PlaceUnavailable) ?=> |_| PlaceGone
     if let Some(_) = c.ending {
@@ -1107,7 +1107,7 @@ fn child_drained(mut tx: store.Tx, t: Tables, class: ClassId) -> Result[(), Refu
 
 // The registered children of each class of `hub`, as a held decision states them.
 fn class_counts(h: Host, hub: String) -> Result[List[operator.ClassCount], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(
         reader,
         store.snapshot(h.db),
@@ -1126,12 +1126,7 @@ fn class_counts(h: Host, hub: String) -> Result[List[operator.ClassCount], Refus
 }
 
 fn class_ending(h: Host, class: ClassId) -> bool waits {
-    match store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.classes,
-        class,
-    ) {
+    match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.classes, class) {
         Ok(Some(c)) => option.is_some(c.ending),
         _ => false
     }
@@ -1139,7 +1134,7 @@ fn class_ending(h: Host, class: ClassId) -> bool waits {
 
 // The ending classes, of `hub` or of every Hub.
 fn ending_classes(h: Host, hub: Option[String]) -> Result[List[ClassId], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let from: store.Bound[ClassId] = match hub {
         Some(name) => Included(ClassId(hub: string.from(name), param: string.new())),
         None => Unbounded,

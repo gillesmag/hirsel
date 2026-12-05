@@ -101,7 +101,7 @@ fn snapshot_rows_after(
             return Error(Io(Closed))
         }
     }
-    let r = reader(db, READER_PIN_MIN)?
+    let r = reader(db)?
     while list.len(out) <= limit limit limit + 1 {
         let Some(
             (take key, value, take resume),

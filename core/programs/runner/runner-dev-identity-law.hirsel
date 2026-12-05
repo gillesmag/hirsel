@@ -398,7 +398,7 @@ fn ordinary_serving_keeps_no_incident(
     let mut reopened = result.unwrap(store.open(tasks, dir, c, r, options))
     let table = result.unwrap(store.bind_declaration(mut reopened, Open, incident_effects))
     let saved = store.snapshot(reopened)
-    let read = result.unwrap(store.reader(reopened, store.READER_PIN_MIN))
+    let read = result.unwrap(store.reader(reopened))
     for value in [40u64, 41u64] {
         if result.unwrap(store.get(read, saved, table, value)) != Some(value) {
             fail("ordinary serving lost a committed write")

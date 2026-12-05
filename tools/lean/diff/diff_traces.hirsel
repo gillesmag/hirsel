@@ -368,7 +368,7 @@ fn diff_trace(tasks: Tasks, mut s: String, seed: u64, steps: u64) waits {
         store.writer_opening(Memory, 1074790400u64, store.default_settings()),
     ))
     let tabs = result.unwrap(store.bind_declaration(mut db, Migrate, declare_tables))
-    let reader = result.unwrap(store.reader(db, store.VALUE_LIMIT + 1048576u64))
+    let reader = result.unwrap(store.reader(db))
     let mut g = DiffGen(s: seed)
     let mut entries = empty_entries()
     // Slot ids start as ids no write can issue (version 0), so early operations meet no row.

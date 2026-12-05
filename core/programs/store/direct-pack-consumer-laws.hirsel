@@ -320,7 +320,7 @@ fn direct_directory_law(
         Error(_) => fail("interior image could not reopen"),
     }
     if copied.head != v + 1
-        || blob_read(reader(loaded.db, 0)?, snapshot(loaded.db), blobs, chunk_info, 0)?
+        || blob_read(reader(loaded.db)?, snapshot(loaded.db), blobs, chunk_info, 0)?
             != Some(clone(bytes_in)) {
         fail("interior image contains the wrong version or chunk")
     }
@@ -407,8 +407,7 @@ fn direct_directory_law(
         Error(Store(take e)) => return Error(take e),
         Error(_) => fail("could not reopen stamped backup"),
     }
-    if blob_read(reader(ro.db, 0)?, snapshot(ro.db), blobs, chunk_info, 0)?
-        != Some(clone(bytes_in)) {
+    if blob_read(reader(ro.db)?, snapshot(ro.db), blobs, chunk_info, 0)? != Some(clone(bytes_in)) {
         fail("backup depended on source pack")
     }
     drop(take f)
@@ -852,7 +851,7 @@ fn direct_bucket_archive_law(
     }
     let chunk = BlobInfo(upload: 2, size: 3, chunk: 128, chunks: 1, digest: list.new())
     if copied.head != ver + 1
-        || blob_read(reader(loaded.db, 0)?, snapshot(loaded.db), blobs, chunk, 0)? != Some(b"xyz") {
+        || blob_read(reader(loaded.db)?, snapshot(loaded.db), blobs, chunk, 0)? != Some(b"xyz") {
         fail("Bucket interior restore lost the original chunk")
     }
     // The object exists and every byte matches its advertised digest, but
@@ -1051,7 +1050,7 @@ fn direct_attached_law(sim: s3.bucket.Bucket, r: Random, tasks: Tasks) -> Result
     }
     if claimed.store != id
         || version(claimed_snapshot) != current + 1
-        || blob_read(reader(claimed, 0)?, claimed_snapshot, blobs, chunk, 0)? != Some(b"123") {
+        || blob_read(reader(claimed)?, claimed_snapshot, blobs, chunk, 0)? != Some(b"123") {
         fail("attached claim lost journal-only chunk")
     }
     let _ = take claimed
@@ -1163,7 +1162,7 @@ fn test_la13_claim_adopts_journal_packs(
             fail("claim cut adopted erased chunk")
         }
     }
-    blob_law_reads(reader(owner, 0)?, held, files, value, blob_law_widths(1, 1024, 0))?
+    blob_law_reads(reader(owner)?, held, files, value, blob_law_widths(1, 1024, 0))?
     close(take owner)?
     let reopened = open_authority_funded(
         tasks,
@@ -1174,7 +1173,7 @@ fn test_la13_claim_adopts_journal_packs(
     )
         ?=> |denied| clone(denied.error)
     blob_law_reads(
-        reader(reopened, 0)?,
+        reader(reopened)?,
         snapshot(reopened),
         files,
         value,

@@ -90,10 +90,10 @@ fn journal_test_fork_history(
     let sibling = deploy_result(snapshot_of(again, beta))?
     let Some(
         old,
-    ) = deploy_result(get(result.unwrap(reader(again, 0u64)), snapshot(again), rows, 6))? else {
+    ) = deploy_result(get(result.unwrap(reader(again)), snapshot(again), rows, 6))? else {
         return Error(ExportMismatch)
     }
-    let Some(new) = deploy_result(get(result.unwrap(reader(again, 0u64)), sibling, rows, 6))? else {
+    let Some(new) = deploy_result(get(result.unwrap(reader(again)), sibling, rows, 6))? else {
         return Error(ExportMismatch)
     }
     if list.len(old) != 994 || list.len(new) != 994 || old[0] != 0 || new[0] != 1 {
@@ -676,7 +676,7 @@ fn journal_late_read(
         } else {
             None
         }
-        if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, k)? != expected {
+        if get(result.unwrap(reader(db)), snapshot(db), sh, k)? != expected {
             return Ok(false)
         }
     }

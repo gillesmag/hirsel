@@ -245,7 +245,7 @@ type Deletion: send {
 // commits its entry with the removal of the group's rows, so a crash at any point of the
 // deletion leaves the entry for the next start, and deleting again is harmless.
 fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.deleting, Unbounded, Unbounded))?
     let mut out: List[Deletion] = list.new()
     while let Some((name, dir)) = st(store.next(reader, mut rows))? {
@@ -256,7 +256,7 @@ fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
 
 // Asks the store's holder to delete the store `name` owes, if it owes one (§14.5 step 4).
 fn ask_deletion(h: Host, name: String, mut out: List[launcher.Request]) waits {
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     if let Ok(Some(dir)) = store.get(reader, store.snapshot(h.db), h.t.deleting, name) {
         list.push(mut out, DeleteStore(string.from(name), string.from(dir)))
     }

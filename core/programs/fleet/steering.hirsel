@@ -40,7 +40,7 @@ pub fn attach(
     take provider: certs.AddressDnsProvider,
     take edges: List[Edge],
 ) -> Result[State, store.Error] waits {
-    let reader = store.reader(db, 1048576u64)?
+    let reader = store.reader(db)?
     let snap = store.snapshot(db)
     let mut scan = store.scan(reader, snap, intents, Unbounded, Unbounded)?
     let mut pending: Map[u64, bool] = map.new()

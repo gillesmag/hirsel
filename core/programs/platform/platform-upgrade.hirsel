@@ -334,7 +334,7 @@ fn notify_upgrades(mut h: Host, mut out: List[launcher.Request]) waits {
 }
 
 fn active_upgrade(h: Host, name: String) -> Option[(Bytes, RequestRow)] waits {
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let Ok(Some(d)) = store.get(reader, store.snapshot(h.db), h.t.active, name) else {
         return None
     }
@@ -652,7 +652,7 @@ fn select_upgrade(
 
 // A crash can split recording the request from recording its Preparing deploy.
 fn interrupt_unstarted_upgrades(mut h: Host) waits {
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let Ok(
         take scanned,
     ) = store.scan(reader, store.snapshot(h.db), h.t.active, Unbounded, Unbounded) else {

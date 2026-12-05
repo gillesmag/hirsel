@@ -232,7 +232,7 @@ fn promise_resumes_once(
         return Error(())
     }
     let snapshot = store.snapshot(head.db)
-    let read_handle = result.unwrap(store.reader(head.db, 0u64))
+    let read_handle = result.unwrap(store.reader(head.db))
     if result.unwrap(store.get(read_handle, snapshot, head.h.seen, parked)) != Some(41u64) {
         return Error(())
     }

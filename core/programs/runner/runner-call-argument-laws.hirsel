@@ -193,7 +193,7 @@ fn law_call_argument_bounds(
             } else {
                 int.narrow(n - 4)
             }
-            let reader = result.unwrap(store.reader(rig.head.db, 0))
+            let reader = result.unwrap(store.reader(rig.head.db))
             if result.unwrap(store.get(reader, store.snapshot(rig.head.db), rig.head.h.data, 0))
                 != Some(expected) {
                 fail("the transaction stored the wrong argument length")
@@ -411,7 +411,7 @@ fn law_call_argument_crash_recovery(
         code.describe(argument_size),
         argument_law_bytes(4),
     ))
-    let reader = result.unwrap(store.reader(rig.head.db, 0))
+    let reader = result.unwrap(store.reader(rig.head.db))
     let row = option
         .unwrap(result
         .unwrap(triggers.pending_at(reader, store.snapshot(rig.head.db), tables, probe)))
@@ -527,7 +527,7 @@ fn law_call_argument_crash_recovery(
         } else {
             clone(sized_again)
         }
-        let reading = result.unwrap(store.reader(after.head.db, 0))
+        let reading = result.unwrap(store.reader(after.head.db))
         let pending = option
             .unwrap(result
             .unwrap(triggers.pending_at(reading, store.snapshot(after.head.db), opened_tables, id)))

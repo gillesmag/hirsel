@@ -77,7 +77,7 @@ fn reply_law_calls(mut rig: W3cRig, stream: u32, retry: bool) -> () waits {
             }
             reply_law_outcome(answers[0].outcome, ok)
         }
-        let read = result.unwrap(store.reader(rig.head.db, 0))
+        let read = result.unwrap(store.reader(rig.head.db))
         if result.unwrap(store.get(read, store.snapshot(rig.head.db), rig.head.h.data, 0))
             != Some(280u32) {
             fail("reply bound failed to roll back data")
@@ -308,7 +308,7 @@ fn reply_law_pending[A: codec + inert](
         },
     )
     let written = result.unwrap(trigger_commit(take ran))
-    let reader = result.unwrap(store.reader(db, 0))
+    let reader = result.unwrap(store.reader(db))
     option
         .unwrap(result
         .unwrap(triggers.pending_at(reader, store.snapshot(db), tables, written.value)))
@@ -635,7 +635,7 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
                 let terminal = option
                     .unwrap(result
                     .unwrap(triggers.outcome(
-                    result.unwrap(store.reader(rig.head.db, 0)),
+                    result.unwrap(store.reader(rig.head.db)),
                     store.snapshot(rig.head.db),
                     tables,
                     triggers.pending_id(p),
@@ -645,7 +645,7 @@ fn reply_law_matrix(mut rig: W3cRig, tables: triggers.Tables, tasks: Tasks) wait
                 }
                 reply_law_outcome(Returned(clone(body)), true)
             } else if let Ok(Aborted(store.Undone(value: Retry, ..))) = got {
-                let read = result.unwrap(store.reader(rig.head.db, 0))
+                let read = result.unwrap(store.reader(rig.head.db))
                 let snap = store.snapshot(rig.head.db)
                 if let None = result
                     .unwrap(triggers.pending_at(read, snap, tables, triggers.pending_id(p))) {

@@ -84,7 +84,7 @@ fn head_desk[G: send, H: shareable + inert + send](
     target: store.DeskTarget,
 ) -> Result[DeskGrant, store.desk_frame.Refusal] waits {
     store.desk_timeline_record(mut head.desk.timeline, head.db)
-    let reader = match store.reader(head.db, store.READER_PIN_MIN) {
+    let reader = match store.reader(head.db) {
         Ok(take r) => take r,
         Error(e) => return Error(Store(store.refusal_name(e))),
     }

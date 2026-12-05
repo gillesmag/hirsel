@@ -354,12 +354,7 @@ fn opens_cutover(h: Host, name: String, ready: runner.PlaceReady) -> bool waits 
     let Some(read) = read_place(ready.read) else {
         return false
     }
-    match store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.deploys,
-        name,
-    ) {
+    match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) {
         Ok(
             Some(d),
         ) => list.len(d.digest) == 32u64
@@ -701,12 +696,7 @@ fn failing_last(h: Host, name: String, outcome: String) -> String waits {
     }
     let Ok(
         Some(d),
-    ) = store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.deploys,
-        name,
-    ) else {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) else {
         return string.from(outcome)
     }
     if !same_attempt(d.attempt, attempt) {
@@ -746,7 +736,7 @@ fn check_restored_launch(
     let Some(
         intent,
     ) = st(store.get(
-        st(store.reader(h.db, 0u64))?,
+        st(store.reader(h.db))?,
         store.snapshot(h.db),
         h.t.restored_groups,
         g.incarnation,
@@ -796,12 +786,7 @@ fn verified_recovery_open(
 ) -> bool waits {
     let Ok(
         found,
-    ) = store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.deploys,
-        name,
-    ) else {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) else {
         return false
     }
     let Some(deploy) = found else {
@@ -1339,7 +1324,7 @@ fn reconcile(
         let pending: Option[
             DeployRow,
         ] = match store.get(
-            result.unwrap(store.reader(h.db, 0u64)),
+            result.unwrap(store.reader(h.db)),
             store.snapshot(h.db),
             h.t.deploys,
             name,
@@ -1500,7 +1485,7 @@ fn resume_cuts(
     held: List[launcher.CutoverKey],
     mut out: List[launcher.Request],
 ) waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let mut rows: List[(String, DeployRow)] = list.new()
     let mut preps: List[(String, DeployRow)] = list.new()
     {

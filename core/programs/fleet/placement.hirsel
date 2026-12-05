@@ -114,7 +114,7 @@ fn plan_placement(
     if string.byte_len(command.group) == 0 || string.byte_len(command.group) > GROUP_BYTES {
         return Error(GroupName)
     }
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     if let Some(
         _,
     ) = store.get(reader, store.snapshot(db), c.tables.removals, command.place) ?=> |_| Storage {
@@ -155,7 +155,7 @@ pub fn place_command(
     if list.len(command.request) != 16 {
         return Error(InvalidRequest)
     }
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let found = store.get(reader, store.snapshot(db), d.tables.placements, command.request)
         ?=> |_| Storage
     if let Some(take earlier) = take found {

@@ -285,7 +285,7 @@ pub fn check_trigger_model(tasks: Tasks, seed: u64) waits {
         store.writer_opening(Memory, 1074790400u64, store.default_settings()),
     ))
     let model_tables = result.unwrap(store.bind_declaration(mut db, Migrate, declare_tables))
-    let reader = result.unwrap(store.reader(db, store.VALUE_LIMIT + 1048576u64))
+    let reader = result.unwrap(store.reader(db))
     let target: Entry[u64] = result.unwrap(granted(code.describe(sample_granted)))
     let mut allowed = empty_entries()
     result.unwrap(allow(mut allowed, target))

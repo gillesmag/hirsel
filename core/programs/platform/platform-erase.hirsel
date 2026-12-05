@@ -102,7 +102,7 @@ fn remove_assignment(
         return Error(Denied("invalid removal order"))
     }
     let claim = read_erase_claim(raw)?
-    let reader = st(store.reader(h.db, 0))?
+    let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
     let table = store.copy_env(h.t.seat_removals)
     if let Some(prior) = st(store.get(reader, snap, table, a.place))? {

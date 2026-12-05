@@ -20,7 +20,7 @@ pub fn routing_table(h: Host) -> Result[List[Route], Refused] waits {
 }
 
 fn routes_at(h: Host, snap: store.Snapshot) -> Result[List[Route], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(reader, snap, h.t.groups, Unbounded, Unbounded))?
     let mut routes: List[Route] = list.new()
     while let Some((take name, take row)) = st(store.next(reader, mut rows))? {

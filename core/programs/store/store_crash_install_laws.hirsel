@@ -88,7 +88,7 @@ fn test_crash_install_expired_cutover(
         _ => fail("the prepared cutover did not refuse the expired deadline"),
     }
     let old = deploy_result(table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64()))?
-    let read = deploy_result(reader(db, 0))?
+    let read = deploy_result(reader(db))?
     let snap = snapshot(db)
     if version(snap) != base || deploy_result(get(read, snap, old, 0))? != Some(1) {
         fail("the expired cutover changed OLD's serving state")

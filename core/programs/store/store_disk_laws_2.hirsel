@@ -95,24 +95,24 @@ fn journaled_branch_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     }
     if let Error(
         Stale(_),
-    ) = get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 1) {} else {
+    ) = get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 1) {} else {
         return Error(Foreign)
     }
     let saved = option.unwrap(pinned(reopened, "saved"))
     let sibling = snapshot_of(reopened, beta)?
-    if get(result.unwrap(reader(reopened, 0u64)), saved, sh, 1)? != Some(11u64)
-        || get(result.unwrap(reader(reopened, 0u64)), sibling, sh, 1)? != Some(13u64) {
+    if get(result.unwrap(reader(reopened)), saved, sh, 1)? != Some(11u64)
+        || get(result.unwrap(reader(reopened)), sibling, sh, 1)? != Some(13u64) {
         return Error(Foreign)
     }
     let mut in_pin = find(
-        result.unwrap(reader(reopened, 0u64)),
+        result.unwrap(reader(reopened)),
         saved,
         ix,
         Included(11u64),
         Included(11u64),
     )?
     let mut in_child = find(
-        result.unwrap(reader(reopened, 0u64)),
+        result.unwrap(reader(reopened)),
         sibling,
         ix,
         Included(13u64),
@@ -168,7 +168,7 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         return false
     }
     let held = snapshot(db)
-    let reader_before_close = result.unwrap(reader(db, 0u64))
+    let reader_before_close = result.unwrap(reader(db))
     let high = pages.holder_next_node(db.holders)
     let commit_ticket = result.unwrap(checkpoint(mut db))
     match commit_ticket.mark {
@@ -187,8 +187,7 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         || pages.holder_next_node(reopened.holders) < high {
         return false
     }
-    if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 1))
-        != Some(10u64)
+    if result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 1)) != Some(10u64)
         || result.unwrap(get(reader_before_close, held, sh, 1)) != Some(10u64) {
         return false
     }
@@ -196,7 +195,7 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
         Error(Foreign) => {},
         _ => return false
     }
-    match changes(result.unwrap(reader(reopened, 0u64)), held, snapshot(reopened)) {
+    match changes(result.unwrap(reader(reopened)), held, snapshot(reopened)) {
         Error(Foreign) => {},
         _ => return false
     }
@@ -223,15 +222,14 @@ pub fn disk_law_db(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {
     }
     result.unwrap(close(take reopened))
     let mut replayed = result.unwrap(open_funded(tasks, d, c, r, options))
-    if result.unwrap(get(result.unwrap(reader(replayed, 0u64)), snapshot(replayed), sh, 1))
+    if result.unwrap(get(result.unwrap(reader(replayed)), snapshot(replayed), sh, 1))
         != Some(40u64) {
         return false
     }
     result.unwrap(checkpoint(mut replayed))
     result.unwrap(close(take replayed))
     let final_open = result.unwrap(open_funded(tasks, d, c, r, options))
-    let row = result
-        .unwrap(get(result.unwrap(reader(final_open, 0u64)), snapshot(final_open), sh, 1))
+    let row = result.unwrap(get(result.unwrap(reader(final_open)), snapshot(final_open), sh, 1))
     result.unwrap(close(take final_open))
     row == Some(40u64)
 }
@@ -448,7 +446,7 @@ pub fn disk_law_db_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     }
     result.unwrap(close(take db))
     let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
-    let value = result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), t, 1))
+    let value = result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), t, 1))
     let good = version(snapshot(reopened)) == 3 && value == None
     result.unwrap(close(take reopened))
     if !good {
@@ -743,7 +741,7 @@ pub fn disk_law_pack_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
         return false
     }
     for k in 0u64 .. 36 {
-        match result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), t, k)) {
+        match result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), t, k)) {
             Some(take value) => if value != text {
                 return false
             },

@@ -450,7 +450,7 @@ fn seq_directory_prefix(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
     let mut reopened = open_directory(tasks, dir, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
     let bound_tables = seq_fixture(mut reopened, Open)?
     let reopened_main = main_branch(reopened)
-    seq_model_fixture(reader(reopened, 0)?, snapshot(reopened), bound_tables, model)?
+    seq_model_fixture(reader(reopened)?, snapshot(reopened), bound_tables, model)?
     let deleted = seq_model_commit(
         mut reopened,
         reopened_main,
@@ -462,11 +462,11 @@ fn seq_directory_prefix(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
     close(take reopened)?
     let mut second_open = open_directory(tasks, dir, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
     let second_tables = seq_fixture(mut second_open, Open)?
-    seq_model_fixture(reader(second_open, 0)?, snapshot(second_open), second_tables, model)?
+    seq_model_fixture(reader(second_open)?, snapshot(second_open), second_tables, model)?
     let name = law_stream_name(b"sequence", keyed_time(second_open))
     let request = digest_for("sequence")
     seq_reply_frame(mut second_open, second_tables.events, name, request, model.next, 0)?
-    seq_model_fixture(reader(second_open, 0)?, snapshot(second_open), second_tables, model)?
+    seq_model_fixture(reader(second_open)?, snapshot(second_open), second_tables, model)?
     let first_id = model.next
     let second_main = main_branch(second_open)
     seq_reply_frame(mut second_open, second_tables.events, name, request, first_id, 1)?
@@ -508,12 +508,12 @@ fn seq_directory_prefix(tasks: Tasks, c: Clock, r: Random) -> Result[(), Error] 
     let final_main = main_branch(final_open)
     let next_ticket = seq_model_one(mut final_open, final_main, final_tables.events, mut model, 15)?
     durable(mut final_open, next_ticket)?
-    seq_model_fixture(reader(final_open, 0)?, snapshot(final_open), final_tables, model)?
+    seq_model_fixture(reader(final_open)?, snapshot(final_open), final_tables, model)?
     seq_lineages(mut final_open, final_tables, mut model)?
     let accepted = seq_refused_cell(mut final_open, final_tables, model.next)?
     durable(mut final_open, accepted)?
     let _ = seq_model_apply(mut model, SeqInsert(63))
-    seq_model_fixture(reader(final_open, 0)?, snapshot(final_open), final_tables, model)?
+    seq_model_fixture(reader(final_open)?, snapshot(final_open), final_tables, model)?
     drop(take dir)
     seq_prefix_cuts(tasks, c, r, options, take root, take server, take final_open, final_tables)
 }
@@ -561,11 +561,11 @@ fn seq_restore_case(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[(), 
     }
     let mut child = open_funded(tasks, target, c, r, options)?
     let rebound = seq_fixture(mut child, Open)?
-    seq_model_fixture(reader(child, 0)?, snapshot(child), rebound, model)?
+    seq_model_fixture(reader(child)?, snapshot(child), rebound, model)?
     let child_main = main_branch(child)
     let allocated = seq_model_one(mut child, child_main, rebound.events, mut model, 83)?
     durable(mut child, allocated)?
-    seq_model_fixture(reader(child, 0)?, snapshot(child), rebound, model)?
+    seq_model_fixture(reader(child)?, snapshot(child), rebound, model)?
     seq_overflow_case(mut child, rebound.other)?
     close(take child)?
     let mut reopened = open_funded(tasks, target, c, r, options)?

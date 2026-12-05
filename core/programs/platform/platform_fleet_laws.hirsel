@@ -923,10 +923,7 @@ fn catalog_attestation_survives_restart(c: Clock, rnd: Random) -> Result[(), ()]
         "reopened catalog cannot attest under its enrolled key",
     )
     let desk = result
-        .unwrap(store.desk_session(
-        result.unwrap(store.reader(host2.db, 0u64)),
-        store.snapshot(host2.db),
-    ))
+        .unwrap(store.desk_session(result.unwrap(store.reader(host2.db)), store.snapshot(host2.db)))
     let reply = store.desk_answer(
         desk,
         Get(source: "platform.attestation", keys: [b"\x00\x00\x00\x00\x00\x00\x00\x00"]),
@@ -1344,7 +1341,7 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     }
     let (take again, _) = must(open(close(take h), rnd, config), "reopen")
     let mut resumed = take again
-    let reader = result.unwrap(store.reader(resumed.db, 0u64))
+    let reader = result.unwrap(store.reader(resumed.db))
     let row = result
         .unwrap(store.get(
         reader,
@@ -1418,7 +1415,7 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     )
     let pending = result
         .unwrap(store.get(
-        result.unwrap(store.reader(resumed.db, 0u64)),
+        result.unwrap(store.reader(resumed.db)),
         store.snapshot(resumed.db),
         resumed.t.stream_grants,
         law_stream_grant(rnd, 300u64).entry,
@@ -1479,7 +1476,7 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     law_grant(mut restarted, 43u64, law_stream_grant(rnd, 301u64), now)
     let floor = result
         .unwrap(store.get(
-        result.unwrap(store.reader(restarted.db, 0u64)),
+        result.unwrap(store.reader(restarted.db)),
         store.snapshot(restarted.db),
         restarted.t.genesis_floors,
         1u64,

@@ -27,6 +27,8 @@ type OpenPlan: send {
     resident_limit: u64,
     cache_bytes: u64,
     writer_pin_bytes: u64,
+    // §13.4: the pin bytes every `reader` on this open reserves (`store.readers`).
+    reader_pin_bytes: u64,
     dirty_bytes: u64,
     pager_task_bytes: u64,
     // Pages each cut drains from the deferred-free queue (§13.6).
@@ -253,10 +255,7 @@ const MIN_WRITER_PINS: u64 = 2 * VALUE_LIMIT + history.MIB
 
 fn tiered_sizes_at(q: u64, resident_limit: u64, o: Settings) -> Option[(TieredSizes, u64)] {
     let writer = history.size_or(o.writer_pin_bytes, q)
-    let minimum_cache = int.checked_add(
-        writer,
-        history.size_or(o.readers, VALUE_LIMIT + history.MIB),
-    )?
+    let minimum_cache = int.checked_add(writer, history.size_or(o.readers, READER_PIN_MIN))?
     let cache = history.size_or(o.cache_bytes, minimum_cache)
     let dirty = history.size_or(o.dirty_bytes, q)
     let pager_link = history.size_or(o.pager_task_bytes, (q + 3) / 4)
@@ -541,7 +540,7 @@ pub fn planned_resident(p: PlacePlan) -> PlaceResident {
     let o = view p.options
     let tiered = o.cache_bytes != 0u64
     let reader_reserve = if tiered {
-        history.size_or(p.opening.settings.readers, VALUE_LIMIT + history.MIB)
+        o.reader_pin_bytes
     } else {
         0u64
     }
@@ -617,6 +616,7 @@ fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
             || o.pager_task_bytes != 0 {
             configured.tiered_pager_queue = Some(o.pager_queue)
             configured.writer_pin_bytes = Some(o.writer_pin_bytes)
+            configured.readers = Some(o.reader_pin_bytes)
             configured.cache_bytes = Some(o.cache_bytes)
             configured.dirty_bytes = Some(o.dirty_bytes)
             configured.pager_task_bytes = Some(o.pager_task_bytes)
@@ -763,6 +763,7 @@ fn make_sized_options(
         resident_limit: resident,
         cache_bytes: tiered.cache,
         writer_pin_bytes: tiered.writer,
+        reader_pin_bytes: history.size_or(o.readers, READER_PIN_MIN),
         dirty_bytes: tiered.dirty,
         pager_task_bytes: tiered.pager,
         free_budget: history.size_or(o.free_budget, FREE_BUDGET),

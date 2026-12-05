@@ -693,7 +693,7 @@ fn read_only_capture_reads_tiered_rows(
     }
     let reading = read_only_reader(captured, READER_PIN_MIN)?
     let t = read_only_table(captured, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let writer_reader = reader(live_db, READER_PIN_MIN)?
+    let writer_reader = reader(live_db)?
     let at = snapshot(live_db)
     for key in 0u64 ..= INSPECT_COLD_ROWS + 1 {
         if get(reading, seen, t, key)? != get(writer_reader, at, live_rows, key)? {

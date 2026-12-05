@@ -407,7 +407,7 @@ fn cell_elision_and_inline_boundary(
     let cell = declare_cell(mut declaring, "one", std.codec.of_bytes())?
     let _ = seal(mut db, take declaring)?
     let baseline = db.accounting.resident
-    let cell_reader = reader(db, 0)?
+    let cell_reader = reader(db)?
     let a = cell_law_value(194, 1)
     let b = cell_law_value(294, 2)
     let _ = cell_law_commit(mut db, cell, a)?
@@ -492,7 +492,7 @@ fn cell_elision_and_inline_boundary(
     )?
     close(take db)?
     let reopened = open_funded(tasks, dir, c, r, options)?
-    let reopened_reader = reader(reopened, 0)?
+    let reopened_reader = reader(reopened)?
     cell_law_require(
         cell_get(reopened_reader, snapshot(reopened), cell)? == Some(cell_law_value(249, 9)),
         "inline cell replay",
@@ -645,7 +645,7 @@ fn log_dense_and_append_fill(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     let replayed = open_funded(tasks, dir, c, r, options)?
     let current = snapshot(replayed)
     append_fill_law(current, target.binding.id)?
-    let reading_log = reader(replayed, 0)?
+    let reading_log = reader(replayed)?
     let limits = log_bounds(reading_log, current, target)?
     cell_law_require(limits.first == 0 && limits.next == 317, "replayed log bounds")?
     cell_law_require(replayed.accounting.resident == baseline + 317 * 110, "replayed log charge")?
@@ -799,7 +799,7 @@ fn log_trim_bounded_and_dense(
     }
     close(take db)?
     let reopened = open_funded(tasks, dir, c, r, options)?
-    let seen = reader(reopened, 0)?
+    let seen = reader(reopened)?
     let now = snapshot(reopened)
     let limits = log_bounds(seen, now, target)?
     cell_law_require(limits.first == floor && limits.next == 602, "replayed trim bounds")?
@@ -920,7 +920,7 @@ fn log_changes_and_tail_window(c: Clock) -> Result[(), Error] waits {
     let log_handle = declare_log(mut declaring, "events", std.codec.of_u64(), Forever)?
     let _ = seal(mut db, take declaring)?
     let empty = snapshot(db)
-    let reading = reader(db, 0)?
+    let reading = reader(db)?
     let id = log_handle.binding.id
     let initialized = changes(reading, undeclared, empty)?
     cell_law_require(
@@ -1047,7 +1047,7 @@ fn retain_law_check(
     end: u64,
     message: String,
 ) -> Result[(), Error] waits {
-    let r = reader(db, 0)?
+    let r = reader(db)?
     let s = snapshot(db)
     let held = log_bounds(r, s, l)?
     cell_law_require(held.first == first && held.next == end, message)?
@@ -1247,7 +1247,7 @@ fn seq_overflow_case(mut db: Db, seq: SeqTable[u64]) -> Result[(), Error] waits 
         },
     )?
     durable(mut db, trim_law_receipt(take last_id)?)?
-    let r = reader(db, 0)?
+    let r = reader(db)?
     if law_counter_value(r, snapshot(db), seq.counter)? != Some(SEQ_EXHAUSTED)
         || seq_get(r, snapshot(db), seq, SEQ_EXHAUSTED - 1)? != None {
         fail("the last allocation did not persist exhaustion independently of its row")

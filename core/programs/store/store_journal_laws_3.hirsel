@@ -798,7 +798,7 @@ pub fn journal_law_rotation(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool w
     let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
     let sh = view t
     for k in 0u64 .. 3 {
-        if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, k))
+        if result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, k))
             != Some(k + 10) {
             return false
         }
@@ -848,7 +848,7 @@ pub fn journal_law_changes_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks)
         _ => return false
     }
     let after = snapshot(db)
-    let found = result.unwrap(changes(result.unwrap(reader(db, 0u64)), before, after)).rows
+    let found = result.unwrap(changes(result.unwrap(reader(db)), before, after)).rows
     if list.len(found) != 3 {
         return false
     }
@@ -888,8 +888,8 @@ pub fn journal_law_changes_checkpoint(d: Dir, c: Clock, r: Random, tasks: Tasks)
     }
     let sh = view t
     for k in 0u64 .. 4 {
-        let old = result.unwrap(get(result.unwrap(reader(db, 0u64)), before, sh, k))
-        let new = result.unwrap(get(result.unwrap(reader(db, 0u64)), after, sh, k))
+        let old = result.unwrap(get(result.unwrap(reader(db)), before, sh, k))
+        let new = result.unwrap(get(result.unwrap(reader(db)), after, sh, k))
         let expected_old: Option[u64] = if k < 3 {
             Some((k + 1) * 10)
         } else {

@@ -86,8 +86,8 @@ fn l96_same_bytes_table(
     t: Table[u64, Bytes],
     child_rows: Table[u64, Bytes],
 ) -> Result[u64, Error] waits {
-    let left_reader = reader(left, VALUE_LIMIT + 1048576)?
-    let right_reader = reader(right, VALUE_LIMIT + 1048576)?
+    let left_reader = reader(left)?
+    let right_reader = reader(right)?
     let mut expected = scan(left_reader, at_left, t, Unbounded, Unbounded)?
     let mut actual = scan(right_reader, at_right, child_rows, Unbounded, Unbounded)?
     let mut matched = 0u64
@@ -120,8 +120,8 @@ fn l96_same_index(
     ix: Index[u64, u64, Bytes, ()],
     child_idx: Index[u64, u64, Bytes, ()],
 ) -> Result[u64, Error] waits {
-    let left_reader = reader(left, READER_PIN_MIN)?
-    let right_reader = reader(right, READER_PIN_MIN)?
+    let left_reader = reader(left)?
+    let right_reader = reader(right)?
     let mut expected = find(left_reader, at_left, ix, Unbounded, Unbounded)?
     let mut actual = find(right_reader, at_right, child_idx, Unbounded, Unbounded)?
     let mut matched = 0u64
@@ -289,8 +289,8 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(
     if residency_mode(twin, by_len.id)? != (IndexCollection, ResidentTiered) {
         fail("L96 (a): the restored index is Tiered")
     }
-    let left_r = reader(db, VALUE_LIMIT + 1048576)?
-    let right_r = reader(twin, VALUE_LIMIT + 1048576)?
+    let left_r = reader(db)?
+    let right_r = reader(twin)?
     for k in 0u64 .. 16 {
         if get(left_r, leased, meta, k)? != get(right_r, now, child_meta, k)? {
             fail("L96 (a): restored Memory table differs from source")
@@ -413,7 +413,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(
         .unwrap(restore_funded(tasks, b1, r1, c, r, clone(run_opts), Latest, restore_attempt(r)))
     let mut restored_db = open_funded(tasks, r1, c, r, clone(run_opts))?
     let restored_rows = table(mut restored_db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let rd = reader(restored_db, VALUE_LIMIT + 1048576)?
+    let rd = reader(restored_db)?
     let snap = snapshot(restored_db)
     if get(rd, snap, restored_rows, 0u64)? != Some(l96_blob_value(1, 32))
         || get(rd, snap, restored_rows, 1u64)? != Some(l96_blob_value(2, 2000)) {
@@ -1130,7 +1130,7 @@ fn residency_export_law(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
         )?
         let _ = finish(mut check_schema, take rows_schema)?
         let _ = seal(mut child, take check_schema)?
-        let rd = reader(child, READER_PIN_MIN)?
+        let rd = reader(child)?
         let image = snapshot(child)
         if blob_info(rd, image, checked_files, 11)? != Some(clone(named)) {
             fail("copy across a conversion lost the suffix-only direct chunk")

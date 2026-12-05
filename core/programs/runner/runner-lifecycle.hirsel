@@ -730,7 +730,7 @@ fn recover_sessions[G: send, H: shareable + inert + send](
     let table = session_table(db) ?=> Store
     loop {
         let next = {
-            let read = store.reader(db, store.READER_PIN_MIN) ?=> Store
+            let read = store.reader(db) ?=> Store
             let mut rows = store.scan(read, store.snapshot(db), table, Unbounded, Unbounded)
                 ?=> Store
             store.next(read, mut rows) ?=> Store

@@ -866,7 +866,7 @@ pub fn law_subscription_drops_expired_row(
         fail("clock: the store refused the first commit")
     }
     let early = store.snapshot(db)
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     std.clock.sleep_ns(clock, 60000000u64)
     let passed = host.wall_ms(clock) >= stamped.value
     let first = looked_due(reader, early, stamped.value)

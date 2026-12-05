@@ -134,7 +134,7 @@ fn event_backup_restore(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
         ))
         let table = result
             .unwrap(store.table(mut reopened, "data", std.codec.key_u64(), std.codec.of_u64()))
-        let reader = result.unwrap(store.reader(reopened, 0u64))
+        let reader = result.unwrap(store.reader(reopened))
         if result.unwrap(store.get(reader, store.snapshot(reopened), table, 4u64)) != Some(88u64) {
             return Error("lost durable row")
         }

@@ -75,7 +75,7 @@ fn lacking(
     incarnation: u64,
     m: launcher.Manifest,
 ) -> Result[List[launcher.ManifestFile], Refused] waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let s = store.snapshot(h.db)
     let mut seen: Map[Bytes, ()] = map.new()
     let mut out: List[launcher.ManifestFile] = list.new()
@@ -103,7 +103,7 @@ fn assembled_tree(
     incarnation: u64,
     m: launcher.Manifest,
 ) -> Result[Bytes, (operator.Class, String)] waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let s = store.snapshot(h.db)
     let mut files: List[places.TreeFile] = list.new()
     for f in m.files {
@@ -841,7 +841,7 @@ fn select_input(mut g: GroupRow, tx: store.Tx, t: Tables, d: Bytes) -> Result[()
 
 // Every blob key of group incarnation `incarnation`, for the laws.
 fn blob_keys(h: Host, incarnation: u64) -> List[Bytes] waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let mut out: List[Bytes] = list.new()
     let Ok(
         take scanned,

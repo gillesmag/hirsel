@@ -472,7 +472,7 @@ fn follower_deadline_trial(r: Random, tasks: Tasks, on_read: bool) -> Result[(),
     let mut owner = open_funded(tasks, directory, time, r, options)?
     let owner_rows = table(mut owner, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     if version(snapshot(owner)) != wanted
-        || get(reader(owner, 0)?, snapshot(owner), owner_rows, 2u64)? != Some(take expected) {
+        || get(reader(owner)?, snapshot(owner), owner_rows, 2u64)? != Some(take expected) {
         fail("replay law: owner-open did not recover the whole segment")
     }
     close(take owner)?

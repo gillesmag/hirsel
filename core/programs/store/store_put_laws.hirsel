@@ -1190,14 +1190,13 @@ pub fn law_callback_shares_staged(c: Clock) -> bool waits {
         } else {
             Some(string.from(big))
         }
-        if result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, k)) != want {
+        if result.unwrap(get(result.unwrap(reader(db)), s, sh, k)) != want {
             good = false
         }
     }
     good
-        && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 100))
-            == Some(string.from("hundred"))
-        && result.unwrap(get(result.unwrap(reader(db, 0u64)), s, sh, 101))
+        && result.unwrap(get(result.unwrap(reader(db)), s, sh, 100)) == Some(string.from("hundred"))
+        && result.unwrap(get(result.unwrap(reader(db)), s, sh, 101))
             == Some(string.from("hundred one"))
 }
 

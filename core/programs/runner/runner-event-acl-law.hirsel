@@ -42,7 +42,7 @@ fn event_revoke_and_regrant(clock: Clock, random: Random) -> Result[(), String] 
     let mut board = Board(
         r: take reg,
         h: arc.new(store.copy_env(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,

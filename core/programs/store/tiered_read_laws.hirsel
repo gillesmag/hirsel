@@ -276,27 +276,22 @@ fn l62_grant_cache_frames(owner: StoreId, retain_all: bool) -> Result[(), Error]
     Ok(())
 }
 
+// The fixture's shared side is exactly one Reader's derived reservation.
 fn l62_reader_grants(db: Db) -> Result[(), Error] waits {
-    let Error(Missing(field)) = reader(db, 0) else {
-        fail("L62: Tiered Readers must request at least a blob and a path")
-    }
-    if field != "pin_bytes" {
-        fail("L62: wrong field for a short Reader reservation")
-    }
     {
-        let held = reader(db, 32 * 1048576)?
+        let held = reader(db)?
         let Some(grant) = read.reader_grant(held.inner) else {
             fail("L62: Reader must own its reservation")
         }
         if !types.same(grant.store.hi, grant.store.lo, db.store.hi, db.store.lo)
             || grant.opened != open_number(db)
-            || grant.pin_bytes != 32 * 1048576 {
+            || grant.pin_bytes != READER_PIN_MIN {
             fail("L62: grant does not belong to this open")
         }
-        let Error(Full(Cache(problem))) = reader(db, 24 * 1048576) else {
+        let Error(Full(Cache(problem))) = reader(db) else {
             fail("L62: another Reader charged the writer's partition")
         }
-        if problem.requested != 24 * 1048576 || problem.available != 0 {
+        if problem.requested != READER_PIN_MIN || problem.available != 0 {
             fail("L62: a live reservation did not consume all shared room")
         }
     }
@@ -312,8 +307,8 @@ fn l62_reader_grants(db: Db) -> Result[(), Error] waits {
     let Some(requests) = pager.pager_requests(db.pager) else {
         fail("L62: fixture pager is missing")
     }
-    channel.send(requests, PagerReserve(32 * 1048576, take answer)) ?=> |_| Io(Closed)
-    let _ = reader(db, 32 * 1048576)?
+    channel.send(requests, PagerReserve(READER_PIN_MIN, take answer)) ?=> |_| Io(Closed)
+    let _ = reader(db)?
     Ok(())
 }
 
@@ -321,7 +316,7 @@ fn l62_reader_grants(db: Db) -> Result[(), Error] waits {
 fn test_l62_reader_reservation(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut db = test_db(c, 2147483648)
     {
-        let memory_reader = reader(db, 0)?
+        let memory_reader = reader(db)?
         if let Some(_) = read.reader_grant(memory_reader.inner) {
             fail("L62: a Memory open reserved shared bytes")
         }
@@ -338,7 +333,7 @@ fn test_l62_reader_reservation(d: Dir, c: Clock, tasks: Tasks) -> Result[(), Err
         PagerDirectory(d),
         pager.TieredPagerFunding(
             queue_slots: DEFAULT_PAGER_QUEUE,
-            cache_bytes: 32 * 1048576,
+            cache_bytes: READER_PIN_MIN,
             writer_pin_bytes: 0,
             pager_task_bytes: 1048576,
             cut_pins: false,

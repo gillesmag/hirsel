@@ -689,7 +689,7 @@ fn run_due_rows[G: send, H: shareable + inert + send](
             return Error(Missing("trigger publisher"))
         }
         let next = triggers.next_pending(
-            store.reader(hd.db, store.READER_PIN_MIN)?,
+            store.reader(hd.db)?,
             store.snapshot(hd.db),
             tables,
             scoped fn(id: triggers.Id) -> bool {
@@ -976,7 +976,7 @@ fn advance_trigger[G: send, H: shareable + inert + send](
         let _ = map.remove(mut drive.deferred, id)
     }
     let next = triggers.next_pending(
-        store.reader(hd.db, store.READER_PIN_MIN)?,
+        store.reader(hd.db)?,
         snapshot,
         drive.tables,
         scoped fn(id: triggers.Id) -> bool {
@@ -1178,7 +1178,7 @@ fn answer_trigger[G: send, H: shareable + inert + send](
                 Error(Closed)
             } else {
                 checked_boundary(triggers.boundary(
-                    store.reader(hd.db, store.READER_PIN_MIN)?,
+                    store.reader(hd.db)?,
                     store.snapshot(hd.db),
                     drive.tables,
                     a,
@@ -1199,7 +1199,7 @@ fn answer_trigger[G: send, H: shareable + inert + send](
                 Error(Closed)
             } else {
                 let seen = store.snapshot(hd.db)
-                match store.reader(hd.db, store.VALUE_LIMIT + 1048576u64) {
+                match store.reader(hd.db) {
                     Ok(
                         take read_handle,
                     ) => match checked_boundary(triggers.boundary(

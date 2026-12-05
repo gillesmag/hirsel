@@ -151,7 +151,7 @@ pub fn law_record(out: Stdout, c: Clock, r: Random) -> bool waits {
     }
     let held = store.snapshot(db)
     match store.get(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         held,
         h.ran,
         observe.key(0u64, a.stream, a.p),

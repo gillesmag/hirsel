@@ -493,7 +493,7 @@ fn admission_refusal(
 }
 
 fn request_row(h: Host, d: Bytes) -> Result[Option[RequestRow], Refused] waits {
-    st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.requests, d))
+    st(store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.requests, d))
 }
 
 // The admission of request d, if the host runs one.
@@ -604,12 +604,7 @@ fn fail_request(mut h: Host, d: Bytes, class: operator.Class, why: String) waits
 fn active_holds(mut h: Host, name: String, d: Bytes, now: Now) -> bool waits {
     let Ok(
         Some(other),
-    ) = store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.active,
-        name,
-    ) else {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.active, name) else {
         return false
     }
     if other == d {
@@ -1051,12 +1046,7 @@ fn abort_command(
 }
 
 pub fn deploy_outcome(h: Host, name: String) -> Option[DeployOutcome] waits {
-    match store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.deploys,
-        name,
-    ) {
+    match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.deploys, name) {
         Ok(Some(take d)) => {
             let DeployRow(outcome: take o, ..) = take d;
             Some(take o)
@@ -1141,7 +1131,7 @@ fn forget_pin_turn(mut h: Host, id: Bytes) -> Result[(), Refused] waits {
 // pin exists. A store error is an error, never `Gone`.
 pub fn resolve_pin(h: Host, id: Bytes, now: u64) -> Result[operator.Resolved, Refused] waits {
     Ok(pin_answer(
-        st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.pins, id))?,
+        st(store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.pins, id))?,
         now,
     ))
 }

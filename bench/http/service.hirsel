@@ -41,7 +41,7 @@ fn put_counter(mut db: store.Db, table: store.Table[u64, u64], value: u64) waits
 fn get_counter(db: store.Db, table: store.Table[u64, u64]) -> u64 waits {
     let read = result
         .unwrap(store.look(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         store.snapshot(db),
         None,
         table,

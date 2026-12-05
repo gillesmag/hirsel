@@ -467,7 +467,7 @@ fn journal_test_empty_commit_skip(
     options.create = false
     let mut reopened = open_funded(tasks, dir, c, r, options)?
     let r_rows = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_u64())?
-    let rd = reader(reopened, 0u64)?
+    let rd = reader(reopened)?
     let snap = snapshot(reopened)
     if version(snap) != v1 + 2
         || get(rd, snap, r_rows, 1u64)? != Some(100u64)
@@ -1346,7 +1346,7 @@ fn journal_follow_publishes_once(
     let rows = table(mut db, "followed", std.codec.key_u64(), std.codec.of_u64())?
     let main = main_branch(db)
     let followed = follow(mut db, main)?
-    let reading = reader(db, READER_PIN_MIN)?
+    let reading = reader(db)?
     let initial = version(latest.read(followed))
     assert(manage_journal_groups(mut db))
     let mut seen = initial
@@ -1390,7 +1390,7 @@ fn journal_follow_publishes_byte_cap_prefix(
     let rows = table(mut db, "followed", std.codec.key_u64(), std.codec.of_u64())?
     let main = main_branch(db)
     let followed = follow(mut db, main)?
-    let reading = reader(db, READER_PIN_MIN)?
+    let reading = reader(db)?
     let initial = version(latest.read(followed))
     let Some(UnitSync(synced)) = sync_notices(mut db) else {
         fail("Directory follower fixture needs journal completions")

@@ -183,7 +183,7 @@ fn object_writer_law(
         ?=> |Refusal(error: take problem, ..)| take problem
     let mut surviving = take successor
     let current = snapshot(surviving)
-    if get(result.unwrap(reader(surviving, 0u64)), current, rows, 7)? != Some(clone(value))
+    if get(result.unwrap(reader(surviving)), current, rows, 7)? != Some(clone(value))
         || current.head != saved.version
         || claim_of(surviving)?.epoch != 2 {
         fail("a new holder did not recover the durable checkpoint")

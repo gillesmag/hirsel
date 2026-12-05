@@ -1006,7 +1006,7 @@ fn unassembled_class(
     hub: String,
     request: Bytes,
 ) -> Result[Option[(ClassId, Bytes)], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let mut rows = st(store.scan(
         reader,
         store.snapshot(h.db),

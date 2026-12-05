@@ -213,7 +213,7 @@ fn law_start(mut law: LawDb, id: triggers.Id, revision: Bytes) -> triggers.Start
     let trigger_tables = view law.triggers
     let pending = result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(law.db, 0u64)),
+        result.unwrap(store.reader(law.db)),
         store.snapshot(law.db),
         trigger_tables,
         scoped fn(other: triggers.Id) -> bool {
@@ -383,7 +383,7 @@ pub fn journal_law_steps_own_rows(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let table: store.Table[u64, u64] = clone(reopened.handles.table)
     let counter = result
         .unwrap(store.get(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         store.snapshot(reopened.db),
         table,
         0u64,
@@ -405,7 +405,7 @@ pub fn journal_law_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let table: store.Table[u64, u64] = clone(reopened.handles.table)
     if let None = result
         .unwrap(store.get(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         store.snapshot(reopened.db),
         table,
         0u64,
@@ -437,7 +437,7 @@ pub fn journal_law_steps_typed_error(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let saved: Result[u64, LawError] = law_replay(replay)
     let row = result
         .unwrap(store.get(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         store.snapshot(reopened.db),
         table,
         0u64,
@@ -471,15 +471,10 @@ fn law_request_hold(
 ) -> bool waits {
     let snapshot = store.snapshot(law.db)
     let mark = result
-        .unwrap(triggers.hold_mark(
-        result.unwrap(store.reader(law.db, 0u64)),
-        snapshot,
-        law.triggers,
-        id,
-    ))
+        .unwrap(triggers.hold_mark(result.unwrap(store.reader(law.db)), snapshot, law.triggers, id))
     let None = result
         .unwrap(triggers.outcome(
-        result.unwrap(store.reader(law.db, 0u64)),
+        result.unwrap(store.reader(law.db)),
         snapshot,
         law.triggers,
         id,
@@ -604,7 +599,7 @@ pub fn journal_law_steps_fingerprint(d: Dir, c: Clock, r: Random, tasks: Tasks) 
     let saved: Result[u64, LawError] = law_replay(reply)
     let mark = result
         .unwrap(triggers.hold_mark(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         store.snapshot(reopened.db),
         reopened.triggers,
         formatted,
@@ -730,7 +725,7 @@ pub fn journal_law_steps_sealed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bo
     }
     let saved = result
         .unwrap(triggers.outcome(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         store.snapshot(reopened.db),
         reopened.triggers,
         id,
@@ -806,7 +801,7 @@ pub fn journal_law_steps_fence(d: Dir, c: Clock, r: Random, tasks: Tasks) -> boo
         Cancelled,
     ) = result
         .unwrap(triggers.outcome(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         store.snapshot(reopened.db),
         reopened.triggers,
         id,
@@ -833,7 +828,7 @@ pub fn journal_law_steps_revision(d: Dir, c: Clock, r: Random, tasks: Tasks) -> 
     let snapshot = store.snapshot(reopened.db)
     match result
         .unwrap(triggers.hold_mark(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         snapshot,
         reopened.triggers,
         id,
@@ -873,8 +868,7 @@ pub fn journal_law_steps_transaction_pair(d: Dir, c: Clock, r: Random, tasks: Ta
     ] = law_replay(law_transaction(mut law, b, 0u64, code.describe(law_bump), 1u64))
     let snapshot = store.snapshot(law.db)
     let table: store.Table[u64, u64] = clone(law.handles.table)
-    let count = result
-        .unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 0u64))
+    let count = result.unwrap(store.get(result.unwrap(store.reader(law.db)), snapshot, table, 0u64))
     match (first, second, count) {
         (Ok(6u64), Ok(7u64), Some(7u64)) => store.version(snapshot) == before + 2u64,
         _ => false
@@ -905,7 +899,7 @@ pub fn journal_law_steps_transaction_child(
     let snapshot = store.snapshot(reopened.db)
     let additional = result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         snapshot,
         reopened.triggers,
         scoped fn(observed: triggers.Id) -> bool {
@@ -917,7 +911,7 @@ pub fn journal_law_steps_transaction_child(
     }
     let present = result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(reopened.db, 0u64)),
+        result.unwrap(store.reader(reopened.db)),
         snapshot,
         reopened.triggers,
         scoped fn(observed: triggers.Id) -> bool {
@@ -1035,7 +1029,7 @@ fn law_first(law: LawDb) -> triggers.Pending waits {
     option
         .unwrap(result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(law.db, 0u64)),
+        result.unwrap(store.reader(law.db)),
         store.snapshot(law.db),
         law.triggers,
         fn(other: triggers.Id) -> bool {
@@ -1150,7 +1144,7 @@ fn law_park_cut(
             Cap,
         ) = result
             .unwrap(triggers.outcome(
-            result.unwrap(store.reader(law.db, 0u64)),
+            result.unwrap(store.reader(law.db)),
             store.snapshot(law.db),
             law.triggers,
             capped_run,
@@ -1174,11 +1168,11 @@ fn law_park_cut(
     let wake = triggers.due_time(pending)
     let snapshot = store.snapshot(law.db)
     let table: store.Table[u64, u64] = clone(law.handles.table)
-    if result.unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 0u64))
+    if result.unwrap(store.get(result.unwrap(store.reader(law.db)), snapshot, table, 0u64))
         != Some(1u64) {
         return false
     }
-    if result.unwrap(store.get(result.unwrap(store.reader(law.db, 0u64)), snapshot, table, 1u64))
+    if result.unwrap(store.get(result.unwrap(store.reader(law.db)), snapshot, table, 1u64))
         != Some(wake) {
         return false
     }
@@ -1210,7 +1204,7 @@ fn law_park_cut(
     law_finish(mut law, awoken, Returned(list.new()))
     let remaining = result
         .unwrap(triggers.next_pending(
-        result.unwrap(store.reader(law.db, 0u64)),
+        result.unwrap(store.reader(law.db)),
         store.snapshot(law.db),
         law.triggers,
         fn(other: triggers.Id) -> bool {

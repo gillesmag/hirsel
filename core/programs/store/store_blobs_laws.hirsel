@@ -196,7 +196,7 @@ fn test_blobs_staged_attach_erase_and_sweep(c: Clock) -> Result[(), Error] waits
         BlobLimits(chunk: BLOB_LAW_CHUNK, max: 4096),
     )?
     let _ = seal(mut db, take schema)?
-    let read_handle = reader(db, 0)?
+    let read_handle = reader(db)?
     let widths = blob_law_widths(2, 1024, 100)
     let u = blob_law_begin(mut db, b)?
     let _ = blob_law_append(mut db, b, u, 0, 1, 1024)?
@@ -345,7 +345,7 @@ fn test_blobs_tiered_resume_after_reopen_and_pinned_read(
         BlobLimits(chunk: 65536, max: 1048576),
     )?
     let _ = seal(mut again, take second_schema)?
-    let read_handle = reader(again, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(again)?
     blob_law_require(
         blob_info(read_handle, snapshot(again), files, 1u64)? == None,
         "no value before attach",
@@ -394,7 +394,7 @@ fn test_blobs_tiered_resume_after_reopen_and_pinned_read(
         BlobLimits(chunk: 65536, max: 1048576),
     )?
     drop(take last_schema)
-    let reopened_reader = reader(reopened, VALUE_LIMIT + 1048576)?
+    let reopened_reader = reader(reopened)?
     let Some(kept) = pinned(reopened, "held") else {
         return Error(Missing("pin after reopen"))
     }
@@ -654,7 +654,7 @@ fn blob_adoption_law(mut db: Db) -> Result[(Blobs[u64], BlobInfo), Error] waits 
     let start_bytes = queue_accounting(disk_state(db)).uncovered
     let value = blob_law_append(mut db, files, upload, 0, 2, 4096)?
     let held = snapshot(db)
-    let rd = reader(db, 0)?
+    let rd = reader(db)?
     blob_law_reads(rd, held, files, value, blob_law_widths(2, 4096, 0))?
     let end_bytes = queue_accounting(disk_state(db)).uncovered
     if end_bytes <= start_bytes || end_bytes - start_bytes >= 4096 {
@@ -713,7 +713,7 @@ fn direct_blob_directory_cut_adopts_resident_edges(
     let (take files, take named) = blob_adoption_law(mut db)?
     close(take db)?
     let mut opened = open_funded(tasks, dir, c, r, opts)?
-    blob_law_reads(reader(opened, 0)?, snapshot(opened), files, named, blob_law_widths(2, 4096, 0))?
+    blob_law_reads(reader(opened)?, snapshot(opened), files, named, blob_law_widths(2, 4096, 0))?
     close(take opened)
 }
 
@@ -743,7 +743,7 @@ fn direct_blob_bucket_cut_adopts_resident_edges(
     )
         ?=> |denied| clone(denied.error)
     blob_law_reads(
-        reader(reopened, 0)?,
+        reader(reopened)?,
         snapshot(reopened),
         files,
         named,
@@ -799,7 +799,7 @@ fn direct_blob_pin_after_delisted_suffix(
         }
     }
     let widths = blob_law_widths(2, 4096, 0)
-    blob_law_reads(reader(writing, 0)?, held, files, value, widths)?
+    blob_law_reads(reader(writing)?, held, files, value, widths)?
     let pinned_at = pin(mut writing, "historical", held)?
     durable(mut writing, pinned_at)?
     drop(take held)
@@ -808,7 +808,7 @@ fn direct_blob_pin_after_delisted_suffix(
     let Some(historical) = pinned(restored, "historical") else {
         return Error(Missing("historical direct pin"))
     }
-    blob_law_reads(reader(restored, 0)?, historical, files, value, widths)?
+    blob_law_reads(reader(restored)?, historical, files, value, widths)?
     drop(take historical)
     let freed = unpin(mut restored, "historical")?
     durable(mut restored, freed)?

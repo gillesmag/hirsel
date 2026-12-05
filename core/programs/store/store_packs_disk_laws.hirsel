@@ -438,13 +438,13 @@ fn disk_test_relocation_late_refusal(
     }
     let held = snapshot(reopened)
     let sh = view t
-    let Some(value) = get(result.unwrap(reader(reopened, 0u64)), held, sh, 1)? else {
+    let Some(value) = get(result.unwrap(reader(reopened)), held, sh, 1)? else {
         return Error(Foreign)
     }
     if list.len(value) != 1024
         || value[0u64] != 1
-        || get(result.unwrap(reader(reopened, 0u64)), held, sh, 2)? != None
-        || get(result.unwrap(reader(reopened, 0u64)), held, sh, 3)? != None {
+        || get(result.unwrap(reader(reopened)), held, sh, 2)? != None
+        || get(result.unwrap(reader(reopened)), held, sh, 3)? != None {
         return Error(Foreign)
     }
     close(take reopened)
@@ -554,9 +554,8 @@ fn check_blob_threshold(
     let again = open_funded(tasks, d, c, r, options)?
     let held = snapshot(again)
     let sh = view shape_table
-    let values_match = get(result.unwrap(reader(again, 0u64)), held, sh, 1)?
-        == Some(clone(inline_value))
-        && get(result.unwrap(reader(again, 0u64)), held, sh, 2)? == Some(clone(blob_value))
+    let values_match = get(result.unwrap(reader(again)), held, sh, 1)? == Some(clone(inline_value))
+        && get(result.unwrap(reader(again)), held, sh, 2)? == Some(clone(blob_value))
     close(take again)?
     if values_match {
         Ok(())

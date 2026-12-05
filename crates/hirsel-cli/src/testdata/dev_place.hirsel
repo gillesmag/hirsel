@@ -215,7 +215,7 @@ fn dev_fixture_seed_held(d: Dir, c: Clock, random: Random, tasks: Tasks) waits {
         take pending,
     ) = result
         .unwrap(triggers.pending_at(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         store.snapshot(db),
         h.triggers,
         id,
@@ -268,7 +268,7 @@ fn dev_fixture_print_held(
         fail("dev fixture: the identity is not hex")
     }
     let (take db, h) = dev_fixture_open(d, c, random, tasks)
-    let read_handle = result.unwrap(store.reader(db, 0u64))
+    let read_handle = result.unwrap(store.reader(db))
     let snap = store.snapshot(db)
     let Some(id) = result.unwrap(store.get(read_handle, snap, h.held, 0u64)) else {
         fail("dev fixture: no held run was seeded")

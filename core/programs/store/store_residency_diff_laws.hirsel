@@ -276,7 +276,7 @@ fn test_l109_differences_across_residency(
     let _ = checkpoint(mut db)?
     let demoted = snapshot(db)
     let forked = snapshot_of(db, side)?
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     residency_snapshot_diffs(read_handle, tiered, demoted, fixture.rows)?
     residency_catch_up(db, directory, demoted, tiered, fixture.rows)?
     // Both windows are [2, 4): seq 2 is 12 on both, seq 3 is 13 on main and

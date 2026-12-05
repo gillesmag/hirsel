@@ -724,7 +724,7 @@ fn rewrite_law_staged_range(
     }
     let current = snapshot(db)
     let (new_rows, due) = deploy_result(rewrite_law_declare(mut db, Open))?
-    let read = deploy_result(reader(db, 0))?
+    let read = deploy_result(reader(db))?
     if let Some(row) = deploy_result(get(read, prior, old_rows, 1))? {
         if row.due != 10 || row.body != 5 {
             fail("L51(e″): staged-range rewrite changed v − 1")
@@ -870,7 +870,7 @@ fn disk_test_activation_rewrites(
         fail("L51(e″): wrong activation version")
     }
     let current = snapshot(db)
-    let read = deploy_result(reader(db, 0))?
+    let read = deploy_result(reader(db))?
     if let Some(row) = deploy_result(get(read, prior, rows, 1))? {
         if row.due != 10 || row.body != 4 {
             fail("L51(e″): old snapshot changed")

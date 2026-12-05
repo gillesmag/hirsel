@@ -268,13 +268,7 @@ fn projector_run[K, V, E: inert + send](
 
 fn source_reader(db: Db, from: Source) -> Result[Reader, Error] waits {
     match from {
-        Local => reader(
-            db,
-            match pager.pager_requests(db.pager) {
-                Some(_) => maintenance.PROJECTOR_READ_PINS,
-                None => 0u64
-            },
-        ),
+        Local => reader(db),
         Follower(remote) => follower_reader(
             remote,
             match remote.pager {

@@ -24,7 +24,7 @@ fn fleet_genesis_redeploy_retains_every_recipient(
     ) = operator_ask(mut cl, PlaceCommand(placement(4, 2, Some(2), "b", false))) else {
         fail("could not redeploy to B")
     }
-    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let reader = result.unwrap(store.reader(cl.db))
     let snap = store.snapshot(cl.db)
     let a = live.GenesisRecipient(place: 2, node: 1, incarnation: 6)
     let b = live.GenesisRecipient(place: 2, node: 2, incarnation: 7)
@@ -320,7 +320,7 @@ fn fleet_removal_requires_roster_and_bucket_revocation(
     ) = operator_ask(mut cl, ConfirmBucketRevoked(1)) else {
         fail("revocation not recorded")
     }
-    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let reader = result.unwrap(store.reader(cl.db))
     if result
         .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.revoked_buckets, 1u64))
         != Some(revision) {
@@ -983,7 +983,7 @@ fn law_grant(
 
 // The inventory entries the controller holds for Place 2.
 fn law_inventory(cl: MoveCluster) -> u64 waits {
-    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let reader = result.unwrap(store.reader(cl.db))
     let from: store.Bound[platform.operator.StreamEntry] = Unbounded
     let mut rows = result
         .unwrap(store.scan(
@@ -1225,7 +1225,7 @@ fn fleet_records_only_covered_stream_nonuse(
         ))
         relay_stream_proof(mut cl, clock, random, wrong, signed)
     }
-    let before = result.unwrap(store.reader(cl.db, 0u64))
+    let before = result.unwrap(store.reader(cl.db))
     if let Some(
         _,
     ) = result
@@ -1241,7 +1241,7 @@ fn fleet_records_only_covered_stream_nonuse(
         relay_stream_proof(mut cl, clock, random, coverage, sig)
     }
     let _ = result.unwrap(store.checkpoint(mut cl.db))
-    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let reader = result.unwrap(store.reader(cl.db))
     let Some(
         evidence,
     ) = result
@@ -1353,7 +1353,7 @@ fn class_seat_registration(mut cl: MoveCluster, clock: Clock, random: Random) wa
         class_seat: Some(clone(proof)),
     )
     relay_registration(mut cl, clock, random, row)
-    let reader = result.unwrap(store.reader(cl.db, 0u64))
+    let reader = result.unwrap(store.reader(cl.db))
     let held = result
         .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.class_seats, 21u64))
     if let Some(recorded) = view held {

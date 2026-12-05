@@ -171,7 +171,7 @@ fn disk_test_scrub_misdirected(
         fail("scrub missed the sealed stale stamp at the live offset")
     }
     // Detection only: resident pages still answer.
-    if get(result.unwrap(reader(db, 0u64)), snapshot(db), t, 1999)? != Some(1999u64) {
+    if get(result.unwrap(reader(db)), snapshot(db), t, 1999)? != Some(1999u64) {
         return Error(MigrationFault)
     }
     trust_opt_out("scrub/misdirected", mut db)
@@ -1144,7 +1144,7 @@ fn repair_listed(db: Db, seq: u64) -> bool {
 }
 
 fn repair_rows_are(db: Db, t: Table[u64, u64], rows: u64, add: u64) -> Result[bool, Error] waits {
-    let r = result.unwrap(reader(db, 0u64))
+    let r = result.unwrap(reader(db))
     let s = snapshot(db)
     for k in 0u64 .. rows {
         if get(r, s, t, k)? != Some(k + add) {
@@ -1349,7 +1349,7 @@ fn repair_after_supersede(
         while let Some((stamp, _)) = std.omap.next(mut frames) forever {
             list.push(mut listed, stamp)
         }
-        let reads = result.unwrap(reader(db, 0u64))
+        let reads = result.unwrap(reader(db))
         let s = snapshot(db)
         for k in 0u64 .. 1000 {
             if get(reads, s, t, k)? != None {
@@ -1682,7 +1682,7 @@ fn tiered_repair_case(
     let _ = scrub_repair(mut reopened)?
     let status = repair_status(mut reopened)
     let back = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let rows = reader(reopened, VALUE_LIMIT + 1048576)?
+    let rows = reader(reopened)?
     let at = snapshot(reopened)
     if get(rows, at, back, 0)? != Some(l96_blob_value(1, 32)) {
         fail("repair changed an undamaged row")
@@ -1845,7 +1845,7 @@ fn archive_repair_case(
     let _ = scrub_repair(mut reopened)?
     let status = repair_status(mut reopened)
     let back = table(mut reopened, "rows", std.codec.key_u64(), std.codec.of_bytes())?
-    let readable = reader(reopened, VALUE_LIMIT + 1048576)?
+    let readable = reader(reopened)?
     let at = snapshot(reopened)
     if get(readable, at, back, 0)? != Some(l96_blob_value(1, 32)) {
         fail("repair changed an undamaged row")
@@ -2108,7 +2108,7 @@ fn disk_test_manifest_dual_slot_rot_recovery(
     failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_B, newer_raw))?
     let pick_b = open_funded(tasks, path, c, r, options)?
     if pick_b.accounting.checkpointed != gen_newer
-        || get(result.unwrap(reader(pick_b, 0u64)), snapshot(pick_b), t, 40u64)? != Some(400u64) {
+        || get(result.unwrap(reader(pick_b)), snapshot(pick_b), t, 40u64)? != Some(400u64) {
         fail("open must select higher valid generation in MANIFEST.b over older MANIFEST.a")
     }
     close(take pick_b)?
@@ -2116,7 +2116,7 @@ fn disk_test_manifest_dual_slot_rot_recovery(
     failure_result_from_rep(manifest.disk_write_synced(path, manifest.MANIFEST_B, healed_a))?
     let pick_a = open_funded(tasks, path, c, r, options)?
     if pick_a.accounting.checkpointed != gen_newer
-        || get(result.unwrap(reader(pick_a, 0u64)), snapshot(pick_a), t, 40u64)? != Some(400u64) {
+        || get(result.unwrap(reader(pick_a)), snapshot(pick_a), t, 40u64)? != Some(400u64) {
         fail("open must select higher valid generation in MANIFEST.a over older MANIFEST.b")
     }
     close(take pick_a)?

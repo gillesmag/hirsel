@@ -242,7 +242,7 @@ fn event_nested_rows(clock: Clock, random: Random) -> Result[(), String] waits {
         return Error("row and event commit")
     }
     result.unwrap(store.durable(mut db, ticket))
-    let read_handle = result.unwrap(store.reader(db, 0u64))
+    let read_handle = result.unwrap(store.reader(db))
     for letter in b"ABCDE" {
         let row = result
             .unwrap(store.get(read_handle, store.snapshot(db), tables.t, int.widen(letter)))
@@ -415,7 +415,7 @@ fn event_capacity_limits(clock: Clock, random: Random) -> Result[(), String] wai
             if store.main_commit_version(db) != before {
                 return Error("failed draft advanced head")
             }
-            let read_handle = result.unwrap(store.reader(db, 0u64))
+            let read_handle = result.unwrap(store.reader(db))
             if option
                 .is_some(result
                 .unwrap(store.get(read_handle, store.snapshot(db), handles.t, arm + 32u64))) {

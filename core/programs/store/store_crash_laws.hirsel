@@ -59,7 +59,7 @@ fn disk_crash_read(
     let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let sh = view t
     for k in 0u64 .. 96 {
-        let found = get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, k)?
+        let found = get(result.unwrap(reader(db)), snapshot(db), sh, k)?
         let old_value: Option[u64] = if scenario == "genesis" {
             if k + 1 < pages.holder_heads(db.holders)[0].head {
                 Some(k + 1)
@@ -113,7 +113,7 @@ fn disk_crash_read(
             || (required_new && pages.holder_heads(db.holders)[0].head != 100) {
             good = false
         }
-        match get(result.unwrap(reader(db, 0u64)), snapshot(db), big, 1)? {
+        match get(result.unwrap(reader(db)), snapshot(db), big, 1)? {
             Some(value) => {
                 if pages.holder_heads(db.holders)[0].head != 99
                     || string.byte_len(value) != 1048566 {
@@ -134,7 +134,7 @@ fn disk_crash_read(
         // k + 1001, and by_v lists all 96 in key order. Nothing between.
         let mut moved = true
         for k in 0u64 .. 96 {
-            if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, k)? != Some(k + 1001) {
+            if get(result.unwrap(reader(db)), snapshot(db), sh, k)? != Some(k + 1001) {
                 moved = false
             }
         }
@@ -165,13 +165,7 @@ fn disk_crash_read(
             )?
             let _ = finish(mut decl, take added_decl)?
             let _ = seal(mut db, take decl)?
-            let mut rows = find(
-                result.unwrap(reader(db, 0u64)),
-                snapshot(db),
-                ix,
-                Unbounded,
-                Unbounded,
-            )?
+            let mut rows = find(result.unwrap(reader(db)), snapshot(db), ix, Unbounded, Unbounded)?
             let mut expect = 0u64
             whole = true
             // Unbounded: walks a cursor until its rows run out.
@@ -210,8 +204,8 @@ fn disk_crash_read(
                 } else {
                     Some(1)
                 }
-                if get(result.unwrap(reader(db, 0u64)), at_b, sh, 0)? != k0
-                    || get(result.unwrap(reader(db, 0u64)), at_b, sh, 95)? != Some(96u64) {
+                if get(result.unwrap(reader(db)), at_b, sh, 0)? != k0
+                    || get(result.unwrap(reader(db)), at_b, sh, 95)? != Some(96u64) {
                     good = false
                 }
                 version(at_b)
@@ -546,12 +540,7 @@ fn crash_install_refusals(
         std.codec.of_u64(),
     ))?
     let _ = deploy_result(system_table(reopened, "kept", std.codec.key_u64(), std.codec.of_u64()))?
-    if deploy_result(get(
-        result.unwrap(reader(reopened, 0u64)),
-        snapshot(reopened),
-        migrated,
-        0u64,
-    ))?
+    if deploy_result(get(result.unwrap(reader(reopened)), snapshot(reopened), migrated, 0u64))?
         != Some(1077u64) {
         fail("fresh export lost the acknowledged row")
     }
@@ -601,7 +590,7 @@ fn crash_install_read(
         std.codec.key_u64(),
         std.codec.of_bytes(),
     )?
-    let found = option.unwrap(get(result.unwrap(reader(db, 0u64)), snap, activated, 0u8)?)
+    let found = option.unwrap(get(result.unwrap(reader(db)), snap, activated, 0u8)?)
     if found
         != install_fixture_bytes(
             32u64,
@@ -614,7 +603,7 @@ fn crash_install_read(
         || catalog.current_fence(db.schema) != 1 {
         return Ok(false)
     }
-    let new_release = get(result.unwrap(reader(db, 0u64)), snap, release, 98u64)?
+    let new_release = get(result.unwrap(reader(db)), snap, release, 98u64)?
     if installed {
         if option.unwrap(take new_release) != install_fixture_bytes(32u64, 67u8)
             || catalog.next_table_id(db.schema) != 10u32 {
@@ -625,7 +614,7 @@ fn crash_install_read(
     }
     let t = system_table(db, "rows", std.codec.key_u64(), std.codec.of_u64())?
     for k in 0u64 .. 96u64 {
-        if get(result.unwrap(reader(db, 0u64)), snap, t, k)?
+        if get(result.unwrap(reader(db)), snap, t, k)?
             != Some(
                 k
                     + if installed {
@@ -654,7 +643,7 @@ fn crash_install_read(
         let _ = declare_after(mut reopened, Open)?
         trust_store(mut reopened)?
         for k in 0u64 .. 96u64 {
-            if get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), t, k)?
+            if get(result.unwrap(reader(reopened)), snapshot(reopened), t, k)?
                 != Some(k + 1001u64) {
                 return Ok(false)
             }
@@ -1053,13 +1042,7 @@ fn lix_serves[J, K, V, P](
         Public => true,
         _ => false,
     }
-    let served = match find(
-        result.unwrap(reader(db, 0u64)),
-        snapshot(db),
-        ix,
-        Unbounded,
-        Unbounded,
-    ) {
+    let served = match find(result.unwrap(reader(db)), snapshot(db), ix, Unbounded, Unbounded) {
         Ok(_) => true,
         Error(NotReady(_)) => false,
         Error(take problem) => return Error(take problem),

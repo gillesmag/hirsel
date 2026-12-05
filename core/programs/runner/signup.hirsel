@@ -115,12 +115,7 @@ pub fn enroll(mut tx: store.Tx, h: Tables, id: u64) -> Result[triggers.Id, Write
 
 pub fn active(db: store.Db, h: Tables, id: u64) -> Result[bool, store.Error] waits {
     let snapshot = store.snapshot(db)
-    let row = store.get(
-        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
-        snapshot,
-        h.accounts,
-        id,
-    )?
+    let row = store.get(result.unwrap(store.reader(db)), snapshot, h.accounts, id)?
     Ok(
         match row {
             Some(account) => account.active,
@@ -528,7 +523,7 @@ fn exercise(
         Returned(take outcome),
     ) = result
         .unwrap(triggers.outcome(
-        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
+        result.unwrap(store.reader(db)),
         snapshot,
         h.triggers,
         run_id,

@@ -23,7 +23,7 @@ fn upkeep_law_count(
     s: store.Snapshot,
     ix: store.Index[u64, u64, u64, ()],
 ) -> Result[Option[u64], store.Error] waits {
-    let r = store.reader(db, 0u64)?
+    let r = store.reader(db)?
     let mut rows = match store.find(r, s, ix, Included(3u64), Included(3u64)) {
         Ok(take rows) => take rows,
         Error(NotReady(_)) => return Ok(None),
@@ -218,7 +218,7 @@ fn test_head_sweeps_log_retention(
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let swept = take kept
-    let r = store.reader(swept, 0u64)?
+    let r = store.reader(swept)?
     let mut released: Option[store.LogBounds] = None
     let mut expected_floor = 0u64
     while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {
@@ -670,7 +670,7 @@ fn test_head_steps_projector(
     let Some(take at) = take last else {
         fail("the head released no projection")
     }
-    let r = store.reader(stepped, 0u64)?
+    let r = store.reader(stepped)?
     let wanted: store.ProjectionDecl = clone(decl)
     let Seen(
         store.Seen(value: take shown, ..),
@@ -825,7 +825,7 @@ fn projector_under_load(
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
     let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
     let Head(db: take kept, ..) = take head
-    let r = store.reader(kept, 0)?
+    let r = store.reader(kept)?
     let mut rebound = false
     let mut published_image = false
     while let Ok(Command(take message)) = channel.try_receive(plain_messages(published)) {

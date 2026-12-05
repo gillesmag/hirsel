@@ -140,7 +140,7 @@ fn gate_snapshot_rows(
     edits: Map[u64, u8],
     deleted: Map[u64, ()],
 ) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for key in 0u64 .. 160 {
         let wanted: Option[Bytes] = if map.contains(deleted, key) {
             None
@@ -984,7 +984,7 @@ fn idle_l100_check_pin_rows(
     let Some(held) = pinned(db, "s") else {
         fail("L100 (d1)/(d2): pin s is present")
     }
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for key in 0u64 .. row_count {
         if get(read_handle, held, rows, key)? != Some(compact_value_of(key, 0u8, 48)) {
             fail("L100 (d1)/(d2): pin reads every row of all five leaves")

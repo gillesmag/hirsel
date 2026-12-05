@@ -943,7 +943,7 @@ fn mn_row(
 ) -> (u64, Option[triggers.Terminal]) waits {
     let mut db = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let tables = ping_tables(result.unwrap(store.bind_declaration(mut db, Open, ping_schema)))
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     let tried = match result.unwrap(triggers.pending_at(reader, store.snapshot(db), tables, id)) {
         Some(p) => triggers.attempts(p),
         None => 0u64,

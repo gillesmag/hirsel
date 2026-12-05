@@ -95,7 +95,7 @@ fn fleet_join_token_admits_once(
     if node != 3 {
         fail("node ID did not follow the durable roster")
     }
-    let reader = result.unwrap(store.reader(cl.db, 0))
+    let reader = result.unwrap(store.reader(cl.db))
     let installed_key = result
         .unwrap(store.get(reader, store.snapshot(cl.db), cl.deliveries.tables.catalog_keys, node))
     if installed_key != Some(clone(catalog)) {

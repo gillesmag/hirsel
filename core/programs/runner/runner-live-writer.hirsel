@@ -219,7 +219,7 @@ fn handle_live_writer[G: send, H: shareable + inert + send](
                     return Ok(())
                 }
             }
-            match store.reader(head.db, store.READER_PIN_MIN) {
+            match store.reader(head.db) {
                 Ok(take reader) => {
                     let _ = channel.try_send(reply, Ok((take reader, take snap)))
                 },

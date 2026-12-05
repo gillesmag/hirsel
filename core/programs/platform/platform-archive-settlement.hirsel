@@ -14,7 +14,7 @@ type PendingArchiveCut: codec + send {
 }
 
 fn archive_plan(h: Host, incarnation: u64) -> Result[Option[ArchiveLaunchPlan], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     st(store.get(reader, store.snapshot(h.db), h.t.archive_plans, incarnation))
 }
 
@@ -36,7 +36,7 @@ fn archive_opened(
         return Error(Missing("archive activation receipt"))
     }
     let active = committed_archive_scope(h)? ?=> |_| Missing("archive inspection scope")
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let a = st(store.get(reader, store.snapshot(h.db), h.t.assignments, c.group.name))?
         ?=> |_| Missing("archive assignment")
     let serving = view plan.serving
@@ -135,7 +135,7 @@ fn archive_policy_proof(
     proof: store.ArchivePolicyDecisionProof,
     mut out: List[launcher.Request],
 ) -> Result[operator.Answer, Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let pending = st(store.get(
         reader,
         store.snapshot(h.db),
@@ -236,7 +236,7 @@ fn same_archive_open(a: store.ArchiveOpen, b: store.ArchiveOpen) -> bool {
 }
 
 fn archive_intent(h: Host, incarnation: u64) -> Result[Option[ArchiveIntent], Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     st(store.get(reader, store.snapshot(h.db), h.t.archive_intents, incarnation))
 }
 
@@ -266,7 +266,7 @@ fn archive_register_intent(
     let Some(seed) = pinned_seed(h) else {
         return Error(LifecycleUnknownClass)
     }
-    let reader = store.reader(h.db, 0u64) ?=> |_| StoreClass
+    let reader = store.reader(h.db) ?=> |_| StoreClass
     let snap = store.snapshot(h.db)
     let selected = store.cell_get(reader, snap, h.t.archive_authority) ?=> |_| StoreClass
     let active = selected ?=> |_| LifecycleUnknownClass
@@ -353,7 +353,7 @@ fn archive_start(
         return Ok(Some(take req))
     }
     let scope = committed_archive_scope(h)? ?=> |_| Missing("committed archive attachment")
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
     let authority = st(store.cell_get(reader, snap, h.t.archive_authority))?
         ?=> |_| Missing("active archive attachment")

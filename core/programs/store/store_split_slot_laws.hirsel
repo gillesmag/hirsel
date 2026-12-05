@@ -132,7 +132,7 @@ fn ss_check_rows(
     extra: Option[(u64, u64)],
     what: String,
 ) -> Result[(), String] waits {
-    let rd = reader(db, READER_PIN_MIN) ?=> |e| ss_text(what, e)
+    let rd = reader(db) ?=> |e| ss_text(what, e)
     let s = snapshot(db)
     for k in 0u64 .. SS_ROWS {
         if get(rd, s, rows, k) ?=> |e| ss_text(what, e) != Some(ss_want(k)) {

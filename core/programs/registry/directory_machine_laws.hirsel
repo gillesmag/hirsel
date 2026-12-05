@@ -60,7 +60,7 @@ fn index_dispatch(take job: (Receiver[directory_service.Call], Clock, Tasks)) wa
 
 fn machine_projection(w: WebDb, slots: u64) -> directory_service.Ready waits {
     let mut ready = web_projection(w, slots)
-    let reader = result.unwrap(store.reader(w.db, 0))
+    let reader = result.unwrap(store.reader(w.db))
     ready
         .pin
         .head = result.unwrap(directory_service.release_head(reader, ready.pin.snapshot, w.tables))

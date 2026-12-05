@@ -130,7 +130,7 @@ fn fate_law_row(db: store.Db, t: triggers.Tables, id: triggers.Id) -> triggers.P
         take row,
     ) = result
         .unwrap(triggers.pending_at(
-        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
+        result.unwrap(store.reader(db)),
         store.snapshot(db),
         t,
         id,

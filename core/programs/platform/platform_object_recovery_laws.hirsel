@@ -632,7 +632,7 @@ fn moved_activation_case(
     trace_current(mut host_test, seen, take raw)
     let group = option.unwrap(must(group_row(host_test.h, "g"), "L54-H: the group disappeared"))
     let snapshot = store.snapshot(host_test.h.db)
-    let reader = store.reader(host_test.h.db, 0)?
+    let reader = store.reader(host_test.h.db)?
     let at_ten = store.get(reader, snapshot, host_test.h.t.activations, (group.incarnation, 10u64))?
     let expected = if schedule.prepared_applies {
         Some(image_two())

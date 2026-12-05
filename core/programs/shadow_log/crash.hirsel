@@ -70,7 +70,7 @@ fn crash_after_each_ack(tasks: Tasks) -> Result[(), store.Error] waits {
             fail("recovered interleaving or sibling changed")
         }
         {
-            let reader = store.reader(db, store.READER_PIN_MIN)?
+            let reader = store.reader(db)?
             let snap = store.snapshot(db)
             let bounds = store.log_bounds(reader, snap, h.parent)?
             if bounds.first != 0 || bounds.next != list.len(parents) {

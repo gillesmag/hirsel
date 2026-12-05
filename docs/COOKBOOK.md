@@ -345,7 +345,7 @@ fn store_table_and_index(clock: Clock, random: Random) -> Result[(), store.Error
   }
 
   let snap = store.snapshot(db)
-  let r = store.reader(db, 0u64)?
+  let r = store.reader(db)?
   let Some(ada) = store.get(r, snap, accounts, 1)? else {
     fail("missing account 1")
   }

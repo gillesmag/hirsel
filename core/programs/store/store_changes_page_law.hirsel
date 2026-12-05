@@ -239,7 +239,7 @@ fn projector_bounded(c: Clock) -> Result[(), ()] waits {
     let limits = Limits(rows: 2, byte_limit: 100)
     let first = result
         .unwrap(changes_page(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         Some(clone(base)),
         newer,
         bounded_law_key(2),
@@ -259,14 +259,7 @@ fn projector_bounded(c: Clock) -> Result[(), ()] waits {
         return Error(())
     }
     let final_item = result
-        .unwrap(changes_page(
-        result.unwrap(reader(db, 0u64)),
-        Some(base),
-        newer,
-        resume,
-        high,
-        limits,
-    ))
+        .unwrap(changes_page(result.unwrap(reader(db)), Some(base), newer, resume, high, limits))
     if list.len(final_item.changes) != 1
         || final_item.changes[0u64].tree_key != bounded_law_key(6) {
         return Error(())
@@ -295,7 +288,7 @@ fn desk_pin_page(
 ) -> Result[(List[desk_frame.Row], Option[Bytes]), desk_frame.Refusal] waits {
     let (_, at) = desk_lease(mut pins, db, number)?
     let session = match desk_session_bounded(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         take at,
         DeskBounds(rows_max: 1024, read_bytes_max: 1048576),
     ) {

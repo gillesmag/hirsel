@@ -244,7 +244,7 @@ fn test_directory_drain_to_baseline(
     if queued == 0 {
         fail("drain fixture did not publish deferred frees")
     }
-    let heads = log_bounds(reader(loaded, VALUE_LIMIT + 1048576)?, snapshot(loaded), events)?
+    let heads = log_bounds(reader(loaded)?, snapshot(loaded), events)?
     if heads.first != count_rows || heads.next != heads.first {
         fail("drain fixture still has live rows")
     }
@@ -527,7 +527,7 @@ fn test_l87_pin_materialization_adds_no_queue_row(
         let Some(held) = pinned(db, "history") else {
             fail("L87: the pin is published")
         }
-        let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+        let read_handle = reader(db)?
         for at in 0u64 .. appended {
             let expected: Option[Bytes] = if at < trim {
                 None
@@ -804,7 +804,7 @@ fn test_l87_cuts_drain_queued_pages(
         if let Some(take at) = replace(mut before_trim, None) {
             allowed += 1
             {
-                let reading = reader(db, READER_PIN_MIN)?
+                let reading = reader(db)?
                 let mut cursor = log_scan(reading, at, events, Unbounded, Unbounded)?
                 for seq in 0u64 .. appended {
                     let Some((key, take body)) = next(reading, mut cursor)? else {
@@ -1019,7 +1019,7 @@ fn l87_reads_row(
     rows: Table[u64, Bytes],
     edit: u8,
 ) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for key in 0u64 .. 160 {
         let wanted = compact_value_of(
             key,

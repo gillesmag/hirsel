@@ -231,7 +231,7 @@ pub fn redeem(
         || !p256.verify(point, message, proof.host_signature) {
         return JoinDenied(Invalid)
     }
-    let Ok(reader) = store.reader(db, 1048576) else {
+    let Ok(reader) = store.reader(db) else {
         return JoinDenied(StoreFailure)
     }
     let invitation_row = match store.get(
@@ -452,7 +452,7 @@ pub fn worker_recipients(
     me: u64,
     table: store.Table[u64, Bytes],
 ) -> OperatorAnswer waits {
-    let Ok(reader) = store.reader(db, 1048576u64) else {
+    let Ok(reader) = store.reader(db) else {
         return DeployRefused(Storage)
     }
     let snap = store.snapshot(db)
@@ -493,7 +493,7 @@ pub fn serve_worker_bucket(
     if member.status != Serving || member.incarnation != incarnation {
         return Ok(())
     }
-    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let Some(
         take key,

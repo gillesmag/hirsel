@@ -92,7 +92,7 @@ fn corpus_served(
     let handles = result.unwrap(corpus_install(mut db))
     let branch = store.main_branch(db)
     let followed = result.unwrap(store.follow(mut db, branch))
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     let (head, inbox) = calls_inbox()
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     let credential = ingress_fixture.credential(r)

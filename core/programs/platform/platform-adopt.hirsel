@@ -1,5 +1,5 @@
 fn restore_listener_available(h: Host, listen: String) -> bool waits {
-    let Ok(rd) = store.reader(h.db, 0u64) else {
+    let Ok(rd) = store.reader(h.db) else {
         return false
     }
     let Ok(

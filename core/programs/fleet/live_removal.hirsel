@@ -146,7 +146,7 @@ pub fn grant_stream(
     if !(stream_history_complete(snap) ?=> |_| Storage) {
         return Ok(None)
     }
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let Some(key) = store.get(reader, snap, orders.catalog_keys, from) ?=> |_| Storage else {
         return Ok(None)
     }
@@ -302,7 +302,7 @@ fn next_stream(
     place: u64,
     after: Option[platform.operator.StreamEntry],
 ) -> Result[Option[platform.operator.StreamEntry], MoveError] waits {
-    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let from: store.Bound[platform.operator.StreamEntry] = match after {
         Some(entry) if entry.place == place => Excluded(clone(entry)),
         Some(_) => return Error(UnknownPlace),
@@ -402,7 +402,7 @@ fn request_nonuse(
     place: u64,
     generation: u64,
 ) -> Result[(), MoveError] waits {
-    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     if let Some(row) = store.get(reader, snap, control.places, place) ?=> |_| Storage {
         if row.head_store != None {
@@ -497,7 +497,7 @@ pub fn record_removal(
         || !(stream_history_complete(snap) ?=> |_| Storage) {
         return Ok(HistoryUnavailable)
     }
-    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     if let Some(record) = store.get(reader, snap, control.removals, place) ?=> |_| Storage {
         return Ok(RemovalRecorded(record.generation, record.phase, record.outstanding))
     }
@@ -562,7 +562,7 @@ fn receive_fence(
     sig: Bytes,
 ) -> Result[(), MoveError] waits {
     let snap = store.snapshot(db)
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let Some(key) = store.get(reader, snap, orders.catalog_keys, who.node) ?=> |_| Storage else {
         return Ok(())
     }
@@ -586,7 +586,7 @@ fn finish_fence(
 ) -> Result[(), MoveError] waits {
     let snap = store.snapshot(db)
     let control = view c.tables
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let Some(removal) = store.get(reader, snap, control.removals, who.place) ?=> |_| Storage else {
         return Ok(())
     }
@@ -642,7 +642,7 @@ pub fn fence_pump(
     }
     c.fences_sent_ns = now
     let snap = store.snapshot(db)
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let mut evicted: List[(GenesisRecipient, u64, u64)] = list.new()
     for (place, generation) in c.fencing {
         request_nonuse(d, c.tables, mut db, mut hub, clock, place, generation)?
@@ -738,7 +738,7 @@ fn receive_erased(
     if !(genesis_history_complete(snap) ?=> |_| Storage) {
         return Ok(())
     }
-    let reader = store.reader(db, 0) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let Some(removal) = store.get(reader, snap, c.tables.removals, who.place) ?=> |_| Storage else {
         return Ok(())
     }
@@ -915,7 +915,7 @@ fn record_erase_order(
         || !(genesis_history_complete(snap) ?=> |_| Storage) {
         return Ok(None)
     }
-    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let Some(last) = store.get(reader, snap, d.tables.orders, place) ?=> |_| Storage else {
         return Ok(None)
     }
@@ -1029,7 +1029,7 @@ fn recheck_detached(
     let Ok(Some(take pair)) = take seen else {
         return Ok(false)
     }
-    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     if let Some(recorded) = store.get(reader, snap, c.tables.detached, place) ?=> |_| Storage {
         return Ok(
@@ -1070,7 +1070,7 @@ fn resume_erase_order(
     place: u64,
     removal: Removal,
 ) -> Result[Option[EraseDelivery], MoveError] waits {
-    let reader = store.reader(db, 1048576u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let Some(prior) = store.get(reader, snap, c.tables.erase_orders, place) ?=> |_| Storage else {
         return Ok(None)
@@ -1152,7 +1152,7 @@ pub fn erase_pump(
         list.push(mut pending, place)
     }
     for place in pending {
-        let reader = store.reader(db, 1048576) ?=> |_| Storage
+        let reader = store.reader(db) ?=> |_| Storage
         let snap = store.snapshot(db)
         let Some(removal) = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage else {
             continue

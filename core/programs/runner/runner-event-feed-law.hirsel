@@ -74,7 +74,7 @@ fn event_feed_admission(clock: Clock, random: Random) -> Result[(), String] wait
     let mut b = Board(
         r: take registered,
         h: arc.new(()),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,

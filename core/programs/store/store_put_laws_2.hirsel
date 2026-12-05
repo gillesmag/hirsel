@@ -341,7 +341,7 @@ fn test_aggregate_range_and_reader_reads(c: Clock) -> Result[(), Error] waits {
     agg_write(mut db, t, 3, Some(7))?
     agg_write(mut db, t, 4, Some(8))?
     agg_write(mut db, t, 6, Some(1))?
-    let r = reader(db, 0)?
+    let r = reader(db)?
     let before = snapshot(db)
     let hand: Inline[
         (u64, u64, u64),

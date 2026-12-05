@@ -146,7 +146,7 @@ pub fn staged_crash_main(
         .unwrap(store.fresh_snapshot(mut db, clock.deadline_after_ms(host.mono_ns(c), 30000u64)))
     let at = store.version(base)
     if phase == "read" {
-        let handle = result.unwrap(store.reader(db, 0))
+        let handle = result.unwrap(store.reader(db))
         let expected = if staged {
             (4u64, 3u64)
         } else {
@@ -171,7 +171,7 @@ pub fn staged_crash_main(
         registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
         staging: 1048576u64,
         h: arc.new(Qh(t: clone(data))),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         base: RowsAt(take base),
         from: take inbox,
         rounds: take rounds,
@@ -410,7 +410,7 @@ pub fn session_crash_main(
         let two_orphans = recovering && completed == 2u64
         let table = result.unwrap(session_table(db))
         let first = {
-            let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+            let read = result.unwrap(store.reader(db))
             let mut rows = result
                 .unwrap(store.scan(read, store.snapshot(db), table, Unbounded, Unbounded))
             result.unwrap(store.next(read, mut rows))
@@ -439,12 +439,7 @@ pub fn session_crash_main(
                 fail("faulting orphan cleanup was accepted")
             }
             if result
-                .unwrap(store.get(
-                result.unwrap(store.reader(db, 0u64)),
-                store.snapshot(db),
-                data,
-                2u64,
-            ))
+                .unwrap(store.get(result.unwrap(store.reader(db)), store.snapshot(db), data, 2u64))
                 != Some(1u64) {
                 fail("failed orphan cleanup committed an application write")
             }
@@ -476,7 +471,7 @@ pub fn session_crash_main(
                 ))
             }
             result.unwrap(recover_sessions(mut db, reg, h))
-            let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+            let read = result.unwrap(store.reader(db))
             let snap = store.snapshot(db)
             let expected: Option[u64] = if completed == 0u64 {
                 None

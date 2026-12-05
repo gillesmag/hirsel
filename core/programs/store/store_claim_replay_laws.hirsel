@@ -105,7 +105,7 @@ fn claim_recovery_reads_upload_by_reference(
     if frame == 0 || frame >= 1024 {
         fail("the attaching frame grew with the upload body")
     }
-    let attached = blob_info(reader(reopened, 0u64)?, snapshot(reopened), b, 9u64)?
+    let attached = blob_info(reader(reopened)?, snapshot(reopened), b, 9u64)?
     if attached != Some(clone(staged)) {
         fail("the recovered call did not attach the named upload")
     }

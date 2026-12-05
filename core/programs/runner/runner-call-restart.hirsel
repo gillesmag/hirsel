@@ -103,36 +103,16 @@ fn test_drain_reopened(
     let table = result.unwrap(open_data(mut db))
     let snap = store.snapshot(db)
     want(
-        result
-            .unwrap(store.get(
-            result.unwrap(store.reader(db, store.READER_PIN_MIN)),
-            snap,
-            table.t,
-            40u64,
-        ))
+        result.unwrap(store.get(result.unwrap(store.reader(db)), snap, table.t, 40u64))
             == Some(40u64),
         "drain: admitted effect did not survive reopen",
     )
     want(
-        result
-            .unwrap(store.get(
-            result.unwrap(store.reader(db, store.READER_PIN_MIN)),
-            snap,
-            table.t,
-            41u64,
-        ))
-            == None,
+        result.unwrap(store.get(result.unwrap(store.reader(db)), snap, table.t, 41u64)) == None,
         "drain: FIFO refusal wrote data",
     )
     want(
-        result
-            .unwrap(store.get(
-            result.unwrap(store.reader(db, store.READER_PIN_MIN)),
-            snap,
-            table.t,
-            42u64,
-        ))
-            == None,
+        result.unwrap(store.get(result.unwrap(store.reader(db)), snap, table.t, 42u64)) == None,
         "drain: closed admission wrote data",
     )
     let key = k_write()
@@ -931,7 +911,7 @@ pub fn law_ready_after_activation(
         .unwrap(store.table(mut reopened, "hirsel.runner.activation", std.codec.key_u8(), codec))
     let stored = result
         .unwrap(store.get(
-        result.unwrap(store.reader(reopened, store.READER_PIN_MIN)),
+        result.unwrap(store.reader(reopened)),
         store.snapshot(reopened),
         table,
         0u8,
@@ -949,12 +929,7 @@ pub fn law_ready_after_activation(
     let snap = store.snapshot(reopened)
     let version = store.version(snap)
     let installed = result
-        .unwrap(store.get(
-        result.unwrap(store.reader(reopened, store.READER_PIN_MIN)),
-        snap,
-        releases,
-        version,
-    ))
+        .unwrap(store.get(result.unwrap(store.reader(reopened)), snap, releases, version))
     result.unwrap(store.close(take reopened))
     result.unwrap(std.dir.remove_all(parent, name))
     if let Some(raw) = stored {
@@ -1050,13 +1025,7 @@ pub fn law_restart_reopens(
     let mut check = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let read = result.unwrap(open_data(mut check))
     let snap = store.snapshot(check)
-    let survived = result
-        .unwrap(store.get(
-        result.unwrap(store.reader(check, store.READER_PIN_MIN)),
-        snap,
-        read.t,
-        7u64,
-    ))
+    let survived = result.unwrap(store.get(result.unwrap(store.reader(check)), snap, read.t, 7u64))
         == Some(70u64)
     let unwritten = store.version(snap) == 2u64
     result.unwrap(store.close(take check))
@@ -1089,12 +1058,7 @@ pub fn law_restart_reopens(
     let mut last = result.unwrap(store.open(tasks, dir, clock, random, disk_options()))
     let rows = result.unwrap(open_data(mut last))
     let carried = result
-        .unwrap(store.get(
-        result.unwrap(store.reader(last, store.READER_PIN_MIN)),
-        store.snapshot(last),
-        rows.t,
-        7u64,
-    ))
+        .unwrap(store.get(result.unwrap(store.reader(last)), store.snapshot(last), rows.t, 7u64))
         == Some(70u64)
     result.unwrap(store.close(take last))
     result.unwrap(std.dir.remove_all(parent, name))

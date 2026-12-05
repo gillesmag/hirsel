@@ -849,7 +849,7 @@ fn replay_schema_assert(
     latest: u64,
 ) -> Result[(), Error] waits {
     let image = snapshot(db)
-    let reading = reader(db, 0)?
+    let reading = reader(db)?
     if version(image) != 2 * step_number + 2
         || get(reading, image, schema.control, 1)? != Some(anchor_value) {
         fail("schema replay lost the journal-only control write or version")
@@ -1040,7 +1040,7 @@ fn test_empty_commit_follower_and_weak_level(
     durable(mut writer, seed_done.ticket)?
     let trunk = main_branch(writer)
     let followed = follow(mut writer, trunk)?
-    let local_reader = reader(writer, READER_PIN_MIN)?
+    let local_reader = reader(writer)?
     let initial = latest.read(followed)
     // Commit W1: PUT head #5 is held at strongest, but volatile advances.
     let Committed(w1) = run(

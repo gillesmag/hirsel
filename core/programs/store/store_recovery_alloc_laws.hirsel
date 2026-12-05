@@ -111,7 +111,7 @@ fn recovery_history(db: Db, fixture: RecoveryHistory) -> Result[(), Error] waits
     if version(head) != fixture.floor || version(before) != fixture.pinned_version {
         return Error(Missing("recovery changed the acknowledged history floor"))
     }
-    let rd = reader(db, 0)?
+    let rd = reader(db)?
     if get(rd, before, fixture.rows, 1)? != Some(csim_value(1, 11))
         || get(rd, before, fixture.rows, 2)? != Some(csim_value(2, 12))
         || get(rd, head, fixture.rows, 1)? != Some(csim_value(1, 21))

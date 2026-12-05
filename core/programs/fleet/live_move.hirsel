@@ -524,7 +524,7 @@ fn lookup(
     h: lease_directory.DirectoryHandles[u64],
     key: u64,
 ) -> Result[Option[lease_directory.LeaseRow], MoveError] waits {
-    let reader = store.reader(db, 1048576) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let row = store.get(reader, store.snapshot(db), h.leases, key) ?=> |_| Storage
     Ok(take row)
 }

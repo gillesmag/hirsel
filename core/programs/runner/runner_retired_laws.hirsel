@@ -34,7 +34,7 @@ pub fn law_subs_reset_keeps_diff(c: Clock, r: Random) -> bool waits {
     let mut b = Board(
         r: take bound_registry,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,
@@ -105,8 +105,7 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     set(mut db, t, 2u64, 0u64)
     let base = store.snapshot(db)
     let mut keys: List[Bytes] = list.new()
-    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty, base))
-        .rows {
+    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db)), empty, base)).rows {
         list.push(mut keys, clone(ch.tree_key))
     }
     let reg = match placed(code.describe(subs_place), 1048576u64) {
@@ -176,7 +175,7 @@ pub fn law_subscribe_order(c: Clock, r: Random) -> bool waits {
     publisher(
         take bound_registry,
         arc.new(take h),
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         RowsAt(take base),
         take from,
         take rounds,
@@ -258,8 +257,7 @@ fn publisher_join_row_slots(c: Clock, r: Random, tasks: Tasks) -> Result[(), Str
     let initial = store.version(base)
     let churn = SESSION_OUTPUT_C * 2u64
     let mut keys: List[Bytes] = list.new()
-    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db, 0u64)), empty, base))
-        .rows {
+    for ch in result.unwrap(store.changes(result.unwrap(store.reader(db)), empty, base)).rows {
         list.push(mut keys, clone(ch.tree_key))
     }
     let (
@@ -499,7 +497,7 @@ fn retired_at_publisher(c: Clock, r: Random, tasks: Tasks, woken: bool) -> bool 
         registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
         staging: 1048576u64,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         base: RowsAt(take base),
         from: take from,
         rounds: take rounds,
@@ -620,7 +618,7 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
     let mut b = Board(
         r: take bound_registry,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(take base),
         newest: None,
@@ -1097,7 +1095,7 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
     let mut b = Board(
         r: take bound_registry,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,
@@ -1253,7 +1251,7 @@ fn trap_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         registration: result.unwrap(placed(code.describe(subs_place), 131072u64)),
         staging: 1048576u64,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         base: RowsAt(take base),
         from: take from,
         rounds: take rounds,
@@ -1350,7 +1348,7 @@ fn stale_trace(c: Clock, r: Random, tasks: Tasks) -> bool waits {
         registration: result.unwrap(placed(code.describe(subs_place), 1048576u64)),
         staging: 1048576u64,
         h: arc.new(take h),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         base: RowsAt(take base),
         from: take from,
         rounds: take rounds,
@@ -1543,7 +1541,7 @@ fn test_query_free_durable_round(c: Clock, r: Random) -> Result[(), String] wait
     publisher(
         take reg,
         arc.new(()),
-        result.unwrap(store.reader(db, 0)),
+        result.unwrap(store.reader(db)),
         take base,
         take inbox,
         take rounds,

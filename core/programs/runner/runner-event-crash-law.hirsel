@@ -133,7 +133,7 @@ pub fn event_crash_main(
     }
     let data = result.unwrap(store.table(mut db, "data", std.codec.key_u64(), std.codec.of_u64()))
     let base = store.snapshot(db)
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     let timestamp = option.unwrap(result.unwrap(store.get(reader, base, data, 17u64)))
     let stream = store.StreamKey(
         caller: law_caller(1u64),

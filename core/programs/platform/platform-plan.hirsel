@@ -9,7 +9,7 @@ fn registering(h: Host, name: String) -> bool waits {
 // registration and restore adoption allocate in the same catalog transaction.
 fn subject_of(h: Host, name: String) -> Result[operator.Precondition, Refused] waits {
     let snap = store.snapshot(h.db)
-    let rd = result.unwrap(store.reader(h.db, 0u64))
+    let rd = result.unwrap(store.reader(h.db))
     let generation = match st(store.get(rd, snap, h.t.name_generations, name))? {
         Some(v) => v,
         None => 0u64,
@@ -224,12 +224,7 @@ fn expire_registering(mut h: Host, name: String, now: Now) waits {
     }
     let Ok(
         Some(other),
-    ) = store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
-        store.snapshot(h.db),
-        h.t.active,
-        name,
-    ) else {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.active, name) else {
         return
     }
     let Ok(Some(r)) = request_row(h, other) else {
@@ -1111,7 +1106,7 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
 // A drop records its approval before retiring any child. The Hub's own deploy
 // starts only after the final child retires and its class row is gone.
 fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.Request]) waits {
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let Ok(Some(d)) = store.get(reader, store.snapshot(h.db), h.t.active, hub) else {
         return
     }
@@ -1178,7 +1173,7 @@ fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.
 }
 
 fn resume_class_drops(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
-    let reader = result.unwrap(store.reader(h.db, 0u64))
+    let reader = result.unwrap(store.reader(h.db))
     let snap = store.snapshot(h.db)
     let Ok(take active) = store.scan(reader, snap, h.t.active, Unbounded, Unbounded) else {
         return

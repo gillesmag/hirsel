@@ -33,7 +33,7 @@ fn directory_sources(
     db: store.Db,
     t: Tables,
 ) -> Result[List[operator.BucketSource], Refused] waits {
-    let reader = st(store.reader(db, 0u64))?
+    let reader = st(store.reader(db))?
     let snap = store.snapshot(db)
     let mut groups = st(store.scan(reader, snap, t.groups, Unbounded, Unbounded))?
     let mut sources: List[operator.BucketSource] = list.new()
@@ -743,12 +743,12 @@ fn hold_certs(mut h: Host) waits {
 }
 
 fn group_row(h: Host, name: String) -> Result[Option[GroupRow], Refused] waits {
-    st(store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.groups, name))
+    st(store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.groups, name))
 }
 
 fn host_config(h: Host) -> Result[LiveLimits, Refused] waits {
     match st(store.get(
-        result.unwrap(store.reader(h.db, 0u64)),
+        result.unwrap(store.reader(h.db)),
         store.snapshot(h.db),
         h.t.config,
         0u64,
@@ -763,12 +763,12 @@ pub fn status(h: Host) -> Status waits {
     let mut max_places = 0u64
     if let Ok(
         Some(m),
-    ) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.meta, 0u64) {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.meta, 0u64) {
         dirty = m.dirty
     }
     if let Ok(
         Some(c),
-    ) = store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.config, 0u64) {
+    ) = store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.config, 0u64) {
         max_places = c.max_places
     }
     let mut failing: List[Failing] = list.new()

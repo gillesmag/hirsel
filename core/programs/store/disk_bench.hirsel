@@ -185,12 +185,10 @@ fn disk_bench_journal(
         fail("disk bench replayed version")
     }
     let mut t2 = result.unwrap(table(mut reopened, "accounts", std.codec.key_u64(), dictionary))
-    let mut rows = result
-        .unwrap(scan(result.unwrap(reader(reopened, 0u64)), s, t2, Unbounded, Unbounded))
+    let mut rows = result.unwrap(scan(result.unwrap(reader(reopened)), s, t2, Unbounded, Unbounded))
     for k in 0u64 .. 16 {
         let expected_commit = (n - 1) - ((n - 1) % 16 + 16 - k) % 16
-        let row = option
-            .unwrap(result.unwrap(next(result.unwrap(reader(reopened, 0u64)), mut rows)))
+        let row = option.unwrap(result.unwrap(next(result.unwrap(reader(reopened)), mut rows)))
         if row.0 != k
             || row.1.id != k
             || row.1.balance != int.narrow(expected_commit)
@@ -198,7 +196,7 @@ fn disk_bench_journal(
             fail("disk bench replayed row")
         }
     }
-    if let Some(_) = result.unwrap(next(result.unwrap(reader(reopened, 0u64)), mut rows)) {
+    if let Some(_) = result.unwrap(next(result.unwrap(reader(reopened)), mut rows)) {
         fail("disk bench extra row")
     }
     let mut extra = string.new()
@@ -471,7 +469,7 @@ fn disk_bench_bl15(
     disk_bench_wait(mut gate, mut byte)?
     let reading_at = host.mono_ns(c)
     let s = snapshot(db)
-    let read = result.unwrap(reader(db, 0u64))
+    let read = result.unwrap(reader(db))
     let mut rows = result.unwrap(scan(read, s, t, Unbounded, Unbounded))
     for k in 0u64 .. n {
         let row = option.unwrap(result.unwrap(next(read, mut rows)))
@@ -756,7 +754,7 @@ fn disk_bench_body(
         take original_shape
     }
     let s = snapshot(holder[0])
-    let read = result.unwrap(reader(holder[0], 0u64))
+    let read = result.unwrap(reader(holder[0]))
     let mut rows = result.unwrap(scan(read, s, sh, Unbounded, Unbounded))
     for k in 0u64 .. n {
         let row = option.unwrap(result.unwrap(next(read, mut rows)))
@@ -844,7 +842,7 @@ fn disk_bench_sized(
     let t = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), dictionary))
     let before = snapshot(db).head
     if mode == "sized-delete" {
-        let _ = disk_bench_sized_verify(result.unwrap(reader(db, 0u64)), snapshot(db), t, n)
+        let _ = disk_bench_sized_verify(result.unwrap(reader(db)), snapshot(db), t, n)
     }
     let mut gate = result.unwrap(host.open(d, "gate", Read))
     let mut byte: Bytes = list.with_capacity(1)
@@ -857,7 +855,7 @@ fn disk_bench_sized(
         }
         (n, 0u64)
     } else if mode == "sized-scan" {
-        let read = result.unwrap(reader(db, 0u64))
+        let read = result.unwrap(reader(db))
         let mut rows = result.unwrap(scan(read, snapshot(db), t, Unbounded, Unbounded))
         let mut visited = 0u64
         let mut digest = 0u64

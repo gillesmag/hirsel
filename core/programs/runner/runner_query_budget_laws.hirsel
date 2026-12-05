@@ -68,7 +68,7 @@ fn budget_board(
     let b = Board(
         r: take registered,
         h: arc.new(clone(h)),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(clone(base)),
         newest: None,
@@ -84,7 +84,7 @@ fn budget_complete(owing: Owe) -> bool {
 }
 
 fn budget_reader_allocation(db: store.Db, h: Qh) -> bool waits {
-    let read_handle = result.unwrap(store.reader(db, 0u64))
+    let read_handle = result.unwrap(store.reader(db))
     let s = store.snapshot(db)
     let (_, id) = store.table_identity(h.t)
     let mut lo: Bytes = list.new()
@@ -347,7 +347,7 @@ fn budget_cover_trial(
 
 fn budget_cover_stop(mut db: store.Db, h: Qh, input: BudgetQuery, steps: u64) -> bool waits {
     let base = store.snapshot(db)
-    let read_handle = result.unwrap(store.reader(db, 0u64))
+    let read_handle = result.unwrap(store.reader(db))
     let other_key = budget_data_key(input.rows)
     let prior_other = option.unwrap(result.unwrap(store.get(read_handle, base, h.t, other_key)))
     set(mut db, h.t, other_key, prior_other + 1)

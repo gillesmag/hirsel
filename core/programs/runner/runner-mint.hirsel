@@ -365,7 +365,7 @@ fn watch_reading[G: send, H: shareable + inert + send, S: send](
     }
     let served = store.main_branch(db)
     let head = store.follow(mut db, served)?
-    Ok(Some((store.reader(db, store.READER_PIN_MIN)?, take head)))
+    Ok(Some((store.reader(db)?, take head)))
 }
 
 // The mint tasks, and the bind reader when the wire is watched. Without `reading` a

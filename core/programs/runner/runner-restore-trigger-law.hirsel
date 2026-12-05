@@ -76,7 +76,7 @@ fn restored_child_leaves_parent_work_inert(
         fail("child claim did not open")
     }
     let snap = store.snapshot(restored)
-    let rdr = store.reader(restored, store.READER_PIN_MIN)?
+    let rdr = store.reader(restored)?
     let tables = trigger_law_tables(mut restored)
     let before = result
         .unwrap(triggers.row_value(option.unwrap(triggers.pending_at(rdr, snap, tables, id)?)))

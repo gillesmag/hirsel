@@ -377,7 +377,7 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L54: retry after install started another deploy",
     )
     let shown: operator.Preview = match store.get(
-        result.unwrap(store.reader(recovered.h.db, 0u64)),
+        result.unwrap(store.reader(recovered.h.db)),
         store.snapshot(recovered.h.db),
         recovered.h.t.deploys,
         "g",
@@ -776,7 +776,7 @@ fn propose(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits 
 
 // The class rows of `hub`, in parameter order.
 fn class_rows(r: Rig, hub: String) -> List[(String, ClassRow)] waits {
-    let reader = result.unwrap(store.reader(r.h.db, 0u64))
+    let reader = result.unwrap(store.reader(r.h.db))
     let mut rows = result
         .unwrap(store.scan(
         reader,
@@ -1890,7 +1890,7 @@ fn cold_open_child_moves(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let indexed = result
         .unwrap(store.get(
-        result.unwrap(store.reader(recovered.h.db, 0u64)),
+        result.unwrap(store.reader(recovered.h.db)),
         store.snapshot(recovered.h.db),
         recovered.h.t.class_children,
         child_at(repos(), name),

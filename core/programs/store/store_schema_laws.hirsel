@@ -167,7 +167,7 @@ pub fn law_typed_indexes(c: Clock) -> bool waits {
         _ => return false
     }
     let mut rows = result
-        .unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Included(2), Included(2)))
+        .unwrap(find(result.unwrap(reader(db)), snapshot(db), ix, Included(2), Included(2)))
     let mut sum: u64 = 0
     // Unbounded: walks a cursor until its rows run out.
     while let Some((_, v)) = result.unwrap(next(law_reader(rows.capture), mut rows)) forever {
@@ -210,7 +210,7 @@ pub fn law_typed_indexes(c: Clock) -> bool waits {
     for bucket_id in 0u64 .. 4 {
         let mut bucket_rows = result
             .unwrap(find(
-            result.unwrap(reader(db, 0u64)),
+            result.unwrap(reader(db)),
             snapshot(db),
             ix,
             Included(bucket_id),
@@ -383,7 +383,7 @@ pub fn law_schema_numbers(c: Clock) -> bool waits {
         return false
     }
     let sh = view current
-    let before = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), held, sh, 1)))
+    let before = option.unwrap(result.unwrap(get(result.unwrap(reader(db)), held, sh, 1)))
     if before.balance != 10 || before.bonus != 7 {
         return false
     }
@@ -437,8 +437,8 @@ pub fn law_schema_numbers(c: Clock) -> bool waits {
         _ => return false
     }
     let rows = snapshot(db)
-    let one = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), rows, sh, 1)))
-    let two = option.unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), rows, sh, 2)))
+    let one = option.unwrap(result.unwrap(get(result.unwrap(reader(db)), rows, sh, 1)))
+    let two = option.unwrap(result.unwrap(get(result.unwrap(reader(db)), rows, sh, 2)))
     if one.balance != 10 || one.bonus != 7 || two.balance != 20 || two.bonus != 9 {
         return false
     }
@@ -534,7 +534,7 @@ pub fn law_published_value(c: Clock) -> bool waits {
     let sh = view current
     let acc = result
         .unwrap(span_changes(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         now,
         result.unwrap(failure_result_from_rep(catalog.prefix(sh.id))),
         result.unwrap(failure_result_from_rep(catalog.prefix(sh.id + 1))),
@@ -547,7 +547,7 @@ pub fn law_published_value(c: Clock) -> bool waits {
     // changes(empty, now) publishes the same values, and the row of "other" is not t's.
     let mut ours = 0u64
     let mut foreign = 0u64
-    for ch in result.unwrap(changes(result.unwrap(reader(db, 0u64)), empty, now)).rows {
+    for ch in result.unwrap(changes(result.unwrap(reader(db)), empty, now)).rows {
         match published_value(sh, ch) {
             Ok(Some(v)) => {
                 let i = if ch.tree_key == acc[0].tree_key {
@@ -594,7 +594,7 @@ pub fn law_published_value(c: Clock) -> bool waits {
         Ok(Committed(_)) => {},
         _ => return false
     }
-    let removed = result.unwrap(changes(result.unwrap(reader(db, 0u64)), now, snapshot(db))).rows
+    let removed = result.unwrap(changes(result.unwrap(reader(db)), now, snapshot(db))).rows
     list.len(removed) == 1
         && removed[0].tree_key == acc[0].tree_key
         && match published_value(sh, removed[0]) {
@@ -717,7 +717,7 @@ pub fn law_was_paths(c: Clock) -> bool waits {
     let kept = result.unwrap(table(mut db, "accounts", std.codec.key_u64(), was_kept_codec()))
     let kept_shape = view kept
     let account = option
-        .unwrap(result.unwrap(get(result.unwrap(reader(db, 0u64)), stored, kept_shape, 1)))
+        .unwrap(result.unwrap(get(result.unwrap(reader(db)), stored, kept_shape, 1)))
     if account.balance != 10 {
         return false
     }
@@ -749,8 +749,7 @@ pub fn law_was_paths(c: Clock) -> bool waits {
         .unwrap(table(mut moved_db, "accounts", std.codec.key_u64(), was_moved_codec()))
     let moved_shape = view moved
     let moved_row = option
-        .unwrap(result
-        .unwrap(get(result.unwrap(reader(moved_db, 0u64)), moved_stored, moved_shape, 1)))
+        .unwrap(result.unwrap(get(result.unwrap(reader(moved_db)), moved_stored, moved_shape, 1)))
     moved_row.balance == 10 && moved_row.bonus == 7
 }
 
@@ -996,25 +995,13 @@ pub fn law_index_refusal(c: Clock) -> bool waits {
         return false
     }
     let mut first = result
-        .unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), a, Included(3), Included(3)))
+        .unwrap(find(result.unwrap(reader(db)), snapshot(db), a, Included(3), Included(3)))
     let mut second = result
-        .unwrap(find(result.unwrap(reader(db, 0u64)), snapshot(db), b, Included(24), Included(24)))
+        .unwrap(find(result.unwrap(reader(db)), snapshot(db), b, Included(24), Included(24)))
     let mut absent = result
-        .unwrap(find(
-        result.unwrap(reader(db, 0u64)),
-        snapshot(db),
-        b,
-        Included(249),
-        Included(249),
-    ))
+        .unwrap(find(result.unwrap(reader(db)), snapshot(db), b, Included(249), Included(249)))
     let mut absent_second = result
-        .unwrap(find(
-        result.unwrap(reader(db, 0u64)),
-        snapshot(db),
-        b,
-        Included(499),
-        Included(499),
-    ))
+        .unwrap(find(result.unwrap(reader(db)), snapshot(db), b, Included(499), Included(499)))
     match (
         result.unwrap(next(law_reader(first.capture), mut first)),
         result.unwrap(next(law_reader(second.capture), mut second)),
@@ -1176,9 +1163,9 @@ fn typed_foreign_at(c: Clock, other_id: StoreId) -> bool waits {
     ))
     let sh = view t
     let other = snapshot(b)
-    if !is_foreign(get(result.unwrap(reader(b, 0u64)), other, sh, 1))
-        || !is_foreign(scan(result.unwrap(reader(b, 0u64)), other, sh, Unbounded, Unbounded))
-        || !is_foreign(find(result.unwrap(reader(b, 0u64)), other, ix, Unbounded, Unbounded)) {
+    if !is_foreign(get(result.unwrap(reader(b)), other, sh, 1))
+        || !is_foreign(scan(result.unwrap(reader(b)), other, sh, Unbounded, Unbounded))
+        || !is_foreign(find(result.unwrap(reader(b)), other, ix, Unbounded, Unbounded)) {
         return false
     }
     let commit_ticket = Ticket(store: a.store, open: 0, mark: Journal(0, 0, 0))
@@ -1783,7 +1770,7 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let _ = ev_refuse(bare, code.describe(ev_old), "SE101")?
     ev_activate(mut bare, code.describe(ev_tomb))?
     let cut = table(mut bare, "accounts", std.codec.key_u64(), tomb_codec())?
-    let Some(kept) = get(reader(bare, 0u64)?, snapshot(bare), cut, 1)? else {
+    let Some(kept) = get(reader(bare)?, snapshot(bare), cut, 1)? else {
         fail("EV-3: the tombstone lost a row")
     }
     if kept.balance != 10 {
@@ -1792,7 +1779,7 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut old = ev_old_store(c)?
     let _ = ev_refuse(old, code.describe(ev_bare), "SE102")?
     let serving = table(mut old, "accounts", std.codec.key_u64(), old_codec())?
-    let Some(still) = get(reader(old, 0u64)?, snapshot(old), serving, 2)? else {
+    let Some(still) = get(reader(old)?, snapshot(old), serving, 2)? else {
         fail("EV-7: the serving release lost a row to a refusal")
     }
     if still.balance != 10 {
@@ -1800,7 +1787,7 @@ fn test_evolution_remedies(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     }
     ev_activate(mut old, code.describe(ev_new))?
     let wide = table(mut old, "accounts", std.codec.key_u64(), new_codec())?
-    let Some(grown) = get(reader(old, 0u64)?, snapshot(old), wide, 1)? else {
+    let Some(grown) = get(reader(old)?, snapshot(old), wide, 1)? else {
         fail("EV-3: the default lost a row")
     }
     if grown.balance != 10 || grown.bonus != 7 {
@@ -1885,7 +1872,7 @@ fn test_evolution_validation_tombstone(c: Clock) -> Result[(), Error] waits {
             finish(mut d, take t)
         },
     )?
-    match get(reader(serving, 0u64)?, snapshot(serving), old, 2u64)? {
+    match get(reader(serving)?, snapshot(serving), old, 2u64)? {
         Some(Marked(5u64)) => (),
         _ => fail("EV-7: OLD could not read its retained row after validation refused"),
     }
@@ -2126,7 +2113,7 @@ pub fn law_desk_decode(c: Clock) -> bool waits {
     let record = result.unwrap(catalog_entry(db, current.catalog_key))
     let rows = result
         .unwrap(span_changes(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         now,
         result.unwrap(failure_result_from_rep(catalog.prefix(current.id))),
         result.unwrap(failure_result_from_rep(catalog.prefix(current.id + 1))),

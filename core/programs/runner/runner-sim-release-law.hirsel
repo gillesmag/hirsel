@@ -119,7 +119,7 @@ fn sim_release_round(
     let mut b = Board(
         r: take queries,
         h: arc.new(clone(handles)),
-        read_handle: store.reader(db, 0)?,
+        read_handle: store.reader(db)?,
         reads: publisher_reads(),
         base: RowsAt(take base),
         newest: None,
@@ -313,7 +313,7 @@ fn sim_release_round(
     std.sim.history.check(std.sim.history.recovered(history, store.version(saved)))
     let reopened_req = std.sim.history.request(history, 1, Fresh)
     let fresh = store.fresh_snapshot(mut reopened, due)?
-    let stored_value = option.unwrap(store.get(store.reader(reopened, 0)?, fresh, rows, 1)?)
+    let stored_value = option.unwrap(store.get(store.reader(reopened)?, fresh, rows, 1)?)
     std
         .sim
         .history

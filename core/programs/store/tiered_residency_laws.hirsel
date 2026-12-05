@@ -43,7 +43,7 @@ fn residency_check_rows(
     rows: Table[u64, Bytes],
     row_count: u64,
 ) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for key in 0u64 .. row_count {
         if get(read_handle, s, rows, key)? != Some(residency_value(key)) {
             fail("residency: every row reads back unchanged")
@@ -313,7 +313,7 @@ fn test_set_residency_empty_table_tiered_to_memory(
     if residency_mode(db, rows.id)? != (TableCollection, ResidentMemory) {
         fail("residency: main's descriptor names the empty table Memory")
     }
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     if get(read_handle, snapshot(db), rows, 0u64)? != None {
         fail("residency: point read on empty table after Tiered -> Memory is None")
     }
@@ -323,7 +323,7 @@ fn test_set_residency_empty_table_tiered_to_memory(
     if residency_mode(reopened, rows.id)? != (TableCollection, ResidentMemory) {
         fail("residency: empty table Memory residency survives reopen")
     }
-    let reopened_reader = reader(reopened, VALUE_LIMIT + 1048576)?
+    let reopened_reader = reader(reopened)?
     if get(reopened_reader, snapshot(reopened), rows, 0u64)? != None {
         fail("residency: point read after reopen is None")
     }
@@ -470,7 +470,7 @@ fn test_set_residency_refused_load_changes_nothing(
     if residency_mode(db, rows.id)? != (TableCollection, ResidentTiered) {
         fail("residency: a refused load leaves the table Tiered")
     }
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for key in 0u64 .. 5 {
         let Some(value) = get(read_handle, snapshot(db), rows, key)? else {
             fail("residency: a refused load keeps every row")
@@ -535,7 +535,7 @@ fn log_ranges_check(tx: Tx, events: Log[Bytes], first: u64, end: u64) -> Result[
 }
 
 fn log_ranges_look(db: Db, events: Log[Bytes], first: u64, end: u64) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let fixture: Log[Bytes] = clone(events)
     let Seen(
@@ -712,7 +712,7 @@ fn restored_bucket_delivery(
             Ok(take opened) => take opened,
             Error(Refusal(error: take e, ..)) => return Error(Store(take e)),
         }
-        let reading = deploy_result(reader(db, READER_PIN_MIN))?
+        let reading = deploy_result(reader(db))?
         let captured = snapshot(db)
         if pass == 0 {
             let work: (
@@ -956,7 +956,7 @@ fn l70_bucket_cycle(
     let rows = residency_rows(mut db, 144)?
     let before = snapshot(db)
     let initial = version(before)
-    let old_reader = reader(db, 0)?
+    let old_reader = reader(db)?
     let main = main_branch(db)
     let subscription = follow(mut db, main)?
     let plan = result
@@ -1064,7 +1064,7 @@ fn l70_bucket_cycle(
             || version(snapshot_of(db, sibling)?) != sibling_version {
             fail("promotion published an unsealed event or moved a sibling")
         }
-        let funded_reader = reader(db, READER_PIN_MIN)?
+        let funded_reader = reader(db)?
         let diff = changes(funded_reader, before, selected)?
         if list.len(diff.rows) != 0
             || get(funded_reader, selected, rows, 2)? != Some(residency_value(2))
@@ -1110,7 +1110,7 @@ fn l70_bucket_cycle(
     let prior = snapshot(cold)
     let cold_main = main_branch(cold)
     let cold_feed = follow(mut cold, cold_main)?
-    let held_reader = reader(cold, READER_PIN_MIN)?
+    let held_reader = reader(cold)?
     if mode == 0 {
         let _ = replace_projector_pin(mut cold, "hirsel.projector.residency.0", prior)?
     }
@@ -1246,7 +1246,7 @@ fn l70_sequence_cycle(mut db: Db) -> Result[(), Error] waits {
     let feed = follow(mut db, main)?
     set_residency(mut db, sequence.rows.id, Tiered)?
     let promoted = latest.read(feed)
-    let r = reader(db, READER_PIN_MIN)?
+    let r = reader(db)?
     if version(promoted) != version(before) + 1 || fence_level(db) != 2 {
         fail("sequence promotion did not publish one fenced schema cut")
     }
@@ -1445,7 +1445,7 @@ fn l70_bucket_collections(mut db: Db) -> Result[(), Error] waits {
         let Seen(
             Seen(value: Ok(true), ..),
         ) = look(
-            reader(db, READER_PIN_MIN)?,
+            reader(db)?,
             snapshot(db),
             Some(1000000),
             (copy_env(sparse), take expected),
@@ -1493,7 +1493,7 @@ fn l70_direct_cycle(
         durable(mut db, cut)?
     }
     let old = snapshot(db)
-    let before = reader(db, 0)?
+    let before = reader(db)?
     let widths = blob_law_widths(2, 4096, 0)
     let mut originals: List[pages.Roots] = list.new()
     list.push(mut originals, pages.share_roots(old.roots))
@@ -1505,7 +1505,7 @@ fn l70_direct_cycle(
     durable(mut db, memory_ticket)?
     set_residency(mut db, collection, Tiered)?
     blob_law_reads(before, old, files, value, widths)?
-    let funded = reader(db, READER_PIN_MIN)?
+    let funded = reader(db)?
     blob_law_reads(funded, snapshot(db), files, value, widths)?
     for seq in start .. start + 2 {
         let Some(
@@ -1592,7 +1592,7 @@ fn l70_direct_cycle(
         options,
     )
         ?=> |Refusal(error: take e, ..)| take e
-    blob_law_reads(reader(reopened, READER_PIN_MIN)?, snapshot(reopened), files, value, widths)?
+    blob_law_reads(reader(reopened)?, snapshot(reopened), files, value, widths)?
     if checkpointed {
         let kept = option.unwrap(pinned(reopened, "cold-chunks"))
         let cold_branch = option.unwrap(branch(reopened, "cold-fork"))
@@ -1620,9 +1620,9 @@ fn l70_direct_cycle(
                 fail("removing the last resident edge debited the Cold pin's frame")
             }
         }
-        blob_law_reads(reader(reopened, READER_PIN_MIN)?, kept, files, value, widths)?
+        blob_law_reads(reader(reopened)?, kept, files, value, widths)?
         blob_law_reads(
-            reader(reopened, READER_PIN_MIN)?,
+            reader(reopened)?,
             snapshot_of(reopened, cold_branch)?,
             files,
             value,
@@ -1673,8 +1673,8 @@ fn l70_direct_cycle(
         durable(mut moving, relocated)?
         let cold_pin = option.unwrap(pinned(moving, "returned-cold"))
         let hot_pin = option.unwrap(pinned(moving, "returned-memory"))
-        blob_law_reads(reader(moving, READER_PIN_MIN)?, cold_pin, files, value, widths)?
-        blob_law_reads(reader(moving, READER_PIN_MIN)?, hot_pin, files, value, widths)?
+        blob_law_reads(reader(moving)?, cold_pin, files, value, widths)?
+        blob_law_reads(reader(moving)?, hot_pin, files, value, widths)?
         let mut hot_roots: List[pages.Roots] = list.new()
         list.push(mut hot_roots, pages.share_roots(hot_pin.roots))
         let hot_chunks = failure_result_from_rep(pager.resident_chunks(
@@ -1725,7 +1725,7 @@ fn l70_direct_cycle(
         let published = checkpoint(mut moving)?
         durable(mut moving, published)?
         blob_law_reads(
-            reader(moving, READER_PIN_MIN)?,
+            reader(moving)?,
             snapshot_of(moving, last_owner)?,
             files,
             late_value,
@@ -1938,7 +1938,7 @@ fn l70_bucket_funding(
             || db.accounting.tiered_reserve != 0
             || pager.has_requests(db.pager)
             || db.accounting.resident != m
-            || get(reader(db, 0)?, snapshot(db), rows, 1)? != Some(10u64) {
+            || get(reader(db)?, snapshot(db), rows, 1)? != Some(10u64) {
             fail("unfunded promotion spent the grant or changed the row or checkpoint")
         }
     } else {
@@ -1947,13 +1947,12 @@ fn l70_bucket_funding(
             || db.accounting.tiered_reserve != installed
             || db.accounting.tiered != 94
             || db.accounting.resident != m - 94
-            || get(reader(db, READER_PIN_MIN)?, snapshot(db), rows, 1)? != Some(10u64) {
+            || get(reader(db)?, snapshot(db), rows, 1)? != Some(10u64) {
             fail("exactly funded promotion lost a charge or row")
         }
         {
-            let shared = 52232192u64 - 34471936
-            let full = reader(db, shared)?
-            match reader(db, READER_PIN_MIN) {
+            let full = reader(db)?
+            match reader(db) {
                 Error(
                     Full(Cache(cap)),
                 ) if cap.requested == READER_PIN_MIN && cap.available == 0 => (),
@@ -1977,7 +1976,7 @@ fn l70_bucket_funding(
                 fail("partition pressure changed a committed row")
             }
         }
-        let paid = reader(db, 52232192u64 - 34471936)?
+        let paid = reader(db)?
         set_residency(mut db, rows.id, Memory)?
         set_residency(mut db, rows.id, Tiered)?
         if get(paid, snapshot(db), rows, 1)? != Some(10u64)
@@ -2090,13 +2089,6 @@ fn residency_cache_case(
     }
     df_marker(model, tasks, "spare.test", "cache-reopen")?
     let mut cold = residency_cache_open(model, tasks, r, cache, false)?
-    if let Error(Missing(field)) = reader(cold, READER_PIN_MIN - 1) {
-        if field != "pin_bytes" {
-            fail("incorrect short pin refusal")
-        }
-    } else {
-        fail("one-byte-short Cold reader admitted")
-    }
     let at = snapshot(cold)
     residency_check_rows(cold, at, rows, 20)?
     df_marker(model, tasks, "spare.test", "cache-read")?
@@ -2167,7 +2159,7 @@ fn residency_cache_case(
     let _ = (take written) ?=> Remote
     drop(take probe)
     let mut broken = residency_cache_open(model, tasks, r, None, false)?
-    let rd = reader(broken, READER_PIN_MIN)?
+    let rd = reader(broken)?
     match get(rd, snapshot(broken), rows, 0) {
         Error(Corrupt(Fault(why: Checksum, ..))) => (),
         _ => fail("promoted frame damage did not produce a verified fault"),

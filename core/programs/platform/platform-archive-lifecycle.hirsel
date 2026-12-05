@@ -37,7 +37,7 @@ fn committed_archive_scope(
     let Some(coordinates) = fleet_bucket(h) else {
         return Ok(None)
     }
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let attachment = st(store.get(reader, store.snapshot(h.db), h.t.bucket_attachment, 0u64))?
     if enrollment.node != 1u64
         || coordinates != inspector.scope.coordinates
@@ -87,7 +87,7 @@ fn archive_decision(
     if list.len(request) != 16u64 || list.len(challenge) != 32u64 {
         return Error(Denied("invalid archive decision challenge"))
     }
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
     let pending = st(store.get(reader, snap, h.t.archive_decisions, request))?
         ?=> |_| Missing("durable archive decision")
@@ -179,7 +179,7 @@ fn verify_archive_open(
         return Error(BucketRequiredClass)
     }
     let scope = committed_archive_scope(h) ?=> |_| ConflictClass
-    let reader = store.reader(h.db, 0u64) ?=> |_| StoreClass
+    let reader = store.reader(h.db) ?=> |_| StoreClass
     let authority = store.cell_get(reader, store.snapshot(h.db), h.t.archive_authority)
         ?=> |_| StoreClass
     let Some(active) = authority else {

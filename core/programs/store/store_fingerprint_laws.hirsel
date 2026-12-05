@@ -68,7 +68,7 @@ fn fingerprint_list_case(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
             fail("L103(a): reopening must keep the index id")
         }
         let at = snapshot(reopened_db)
-        let read_handle = reader(reopened_db, 0)?
+        let read_handle = reader(reopened_db)?
         let mut found = find(read_handle, at, same, Included(5u64), Included(5u64))?
         let Some((5u64, data)) = next(read_handle, mut found)? else {
             return Error(MigrationFault)
@@ -319,7 +319,7 @@ fn fingerprint_key_case(c: Clock) -> Result[(), Error] waits {
         fail("L103(d): migration must rebuild the covering index")
     }
     let at = snapshot(db)
-    let read_handle = reader(db, 0)?
+    let read_handle = reader(db)?
     let observed = look(
         read_handle,
         at,

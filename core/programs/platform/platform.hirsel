@@ -443,7 +443,7 @@ fn attempt_bytes(a: launcher.Attempt) -> Bytes {
 }
 
 pub fn wake_row(h: Host, name: String) -> Option[WakeRow] waits {
-    match store.get(result.unwrap(store.reader(h.db, 0u64)), store.snapshot(h.db), h.t.wake, name) {
+    match store.get(result.unwrap(store.reader(h.db)), store.snapshot(h.db), h.t.wake, name) {
         Ok(Some(w)) => Some(w),
         _ => None
     }
@@ -808,7 +808,7 @@ fn wake_cause(
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
     let g = group_row(h, name)? ?=> |_| Unknown
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     if option.is_some(
         st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?,
     )
@@ -1216,7 +1216,7 @@ fn stop_or_ack(c: launcher.Child, p: launcher.Phase, mut out: List[launcher.Requ
 }
 
 fn dirty_names(h: Host) -> List[String] waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let mut names: List[String] = list.new()
     let Ok(
         take scanned,
@@ -1231,7 +1231,7 @@ fn dirty_names(h: Host) -> List[String] waits {
 }
 
 fn binds(h: Host, mut out: List[launcher.Request]) waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let Ok(
         take scanned,
     ) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {
@@ -1517,7 +1517,7 @@ fn set_quota_turn(
 
 // Whether a catalog group already holds store directory `path`.
 fn store_owned(h: Host, path: String) -> bool waits {
-    let read_handle = result.unwrap(store.reader(h.db, 0u64))
+    let read_handle = result.unwrap(store.reader(h.db))
     let Ok(
         take scanned,
     ) = store.scan(read_handle, store.snapshot(h.db), h.t.groups, Unbounded, Unbounded) else {

@@ -42,13 +42,13 @@ pub fn law_assembly_indexed_recreate(c: Clock, r: Random, tasks: Tasks) -> bool 
             Ok(Committed(_)) => {},
             _ => return false
         }
-        if result.unwrap(store.get(result.unwrap(reader(db, 0u64)), store.snapshot(db), t, 1))
+        if result.unwrap(store.get(result.unwrap(reader(db)), store.snapshot(db), t, 1))
             != Some(i) {
             return false
         }
         let mut rows = result
             .unwrap(store.find(
-            result.unwrap(reader(db, 0u64)),
+            result.unwrap(reader(db)),
             store.snapshot(db),
             ix,
             Unbounded,
@@ -290,17 +290,10 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
     }
     let one = Limits(rows: 1, byte_limit: 22)
     if !page_empty(result
-        .unwrap(scan_page(
-        result.unwrap(reader(db, 0u64)),
-        held,
-        sh,
-        Excluded(5),
-        Included(5),
-        one,
-    )))
+        .unwrap(scan_page(result.unwrap(reader(db)), held, sh, Excluded(5), Included(5), one)))
         || !page_empty(result
             .unwrap(find_page(
-            result.unwrap(reader(db, 0u64)),
+            result.unwrap(reader(db)),
             held,
             ix,
             Included(1),
@@ -312,21 +305,21 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
     let zero_rows = Limits(rows: 0, byte_limit: 22)
     let zero_bytes = Limits(rows: 1, byte_limit: 0)
     if !page_missing(
-        scan_page(result.unwrap(reader(db, 0u64)), held, sh, Unbounded, Unbounded, zero_rows),
+        scan_page(result.unwrap(reader(db)), held, sh, Unbounded, Unbounded, zero_rows),
         "rows",
     )
         || !page_missing(
-            find_page(result.unwrap(reader(db, 0u64)), held, ix, Unbounded, Unbounded, zero_bytes),
+            find_page(result.unwrap(reader(db)), held, ix, Unbounded, Unbounded, zero_bytes),
             "bytes",
         )
         || !page_missing(
             scan_next(
-                result.unwrap(reader(db, 0u64)),
+                result.unwrap(reader(db)),
                 held,
                 sh,
                 page_token(result
                     .unwrap(scan_page(
-                    result.unwrap(reader(db, 0u64)),
+                    result.unwrap(reader(db)),
                     held,
                     sh,
                     Unbounded,
@@ -339,12 +332,12 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
         )
         || !page_missing(
             find_next(
-                result.unwrap(reader(db, 0u64)),
+                result.unwrap(reader(db)),
                 held,
                 ix,
                 page_token(result
                     .unwrap(find_page(
-                    result.unwrap(reader(db, 0u64)),
+                    result.unwrap(reader(db)),
                     held,
                     ix,
                     Unbounded,
@@ -375,18 +368,11 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
     let fresh_shape = view newer
     let current = snapshot(db)
     match scan_next(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         current,
         fresh_shape,
         page_token(result
-            .unwrap(scan_page(
-            result.unwrap(reader(db, 0u64)),
-            held,
-            sh,
-            Unbounded,
-            Unbounded,
-            one,
-        ))),
+            .unwrap(scan_page(result.unwrap(reader(db)), held, sh, Unbounded, Unbounded, one))),
         one,
     ) {
         Ok(Moved(head)) => if head != version(current) {
@@ -395,18 +381,11 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
         _ => return false
     }
     match find_next(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         current,
         fresh_ix,
         page_token(result
-            .unwrap(find_page(
-            result.unwrap(reader(db, 0u64)),
-            held,
-            ix,
-            Unbounded,
-            Unbounded,
-            one,
-        ))),
+            .unwrap(find_page(result.unwrap(reader(db)), held, ix, Unbounded, Unbounded, one))),
         one,
     ) {
         Ok(Moved(head)) => if head != version(current) {
@@ -415,36 +394,22 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
         _ => return false
     }
     match scan_next(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         held,
         fresh_shape,
         page_token(result
-            .unwrap(scan_page(
-            result.unwrap(reader(db, 0u64)),
-            held,
-            sh,
-            Unbounded,
-            Unbounded,
-            one,
-        ))),
+            .unwrap(scan_page(result.unwrap(reader(db)), held, sh, Unbounded, Unbounded, one))),
         one,
     ) {
         Error(Stale(1)) => {},
         _ => return false
     }
     match find_next(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         held,
         fresh_ix,
         page_token(result
-            .unwrap(find_page(
-            result.unwrap(reader(db, 0u64)),
-            held,
-            ix,
-            Unbounded,
-            Unbounded,
-            one,
-        ))),
+            .unwrap(find_page(result.unwrap(reader(db)), held, ix, Unbounded, Unbounded, one))),
         one,
     ) {
         Error(Stale(2)) => true,

@@ -152,7 +152,7 @@ fn gate_pin_reads(db: Db, events: Log[Bytes], trim: u64, appended: u64) -> Resul
     let Some(held) = pinned(db, "history") else {
         fail("L87: the pin is published")
     }
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for at in 0u64 .. appended {
         let expected: Option[Bytes] = if at < trim {
             None
@@ -475,7 +475,7 @@ fn gate_reads_rows(
     row_total: u64,
     gone: Map[u64, ()],
 ) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot_of(db, b)?
     for key in 0u64 .. row_total {
         let wanted: Option[Bytes] = if map.contains(gone, key) {

@@ -57,7 +57,7 @@ fn crash_arm_check(
     exact: bool,
 ) -> Result[(), Error] waits {
     let unlisted = !compact_listed(db, retired)
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
         let walk = compact_walk_from(d, db, compact_branch_root(db, slot, rows.id)?)?
         for (seq, _) in walk.live {
@@ -692,7 +692,7 @@ fn residency_check_recovered_sequence(
     mode: page_descriptor.Residency,
     next_id: u64,
 ) -> Result[(), Error] waits {
-    let r = reader(db, VALUE_LIMIT + 1048576)?
+    let r = reader(db)?
     let s = snapshot(db)
     seq_check_residency(r, s, rows, mode, next_id)?
     let mut all = seq_scan(r, s, rows, Unbounded, Unbounded)?
@@ -946,13 +946,7 @@ fn residency_crash_case(
         fail("recovered sequence reused an acknowledged ID or skipped the rolled-back candidate")
     }
     durable(mut recovered, issued.ticket)?
-    seq_check_residency(
-        reader(recovered, READER_PIN_MIN)?,
-        snapshot(recovered),
-        restored,
-        descriptor,
-        next_id + 1,
-    )?
+    seq_check_residency(reader(recovered)?, snapshot(recovered), restored, descriptor, next_id + 1)?
     close(take recovered)?
     if let Some(take service_handle) = take restarted {
         close_journal_service(take service_handle)?

@@ -349,8 +349,7 @@ pub fn journal_law_drop(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits
     } else {
         None
     }
-    if result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 7))
-        != expected {
+    if result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 7)) != expected {
         return false
     }
     result.unwrap(close(take reopened))
@@ -448,7 +447,7 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
         return false
     }
     let source = snapshot(db)
-    let read = result.unwrap(reader(db, 0u64))
+    let read = result.unwrap(reader(db))
     let stopped = result.unwrap(look(
         read,
         source,
@@ -484,7 +483,7 @@ pub fn law_step_bounds(c: Clock) -> bool waits {
     }
     let inspected = result
         .unwrap(look(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         snapshot(db),
         None,
         t,
@@ -1089,7 +1088,7 @@ fn disk_window_read(
     if recovered > issued || acknowledged > recovered || (poisoned && recovered != acknowledged) {
         return Error(Missing("window receipts and recovered prefix"))
     }
-    let read_rows = reader(db, 0)?
+    let read_rows = reader(db)?
     for commit_number in 0u64 .. 5 {
         let row = get(read_rows, captured, t, commit_number)?
         if commit_number < recovered {
@@ -1510,7 +1509,7 @@ fn seq_prefix_cuts(
         )?
         let recovered_tables = seq_fixture(mut recovered, Open)?
         let capture = snapshot(recovered)
-        seq_model_rows(reader(recovered, 0)?, capture, recovered_tables.other, want)?
+        seq_model_rows(reader(recovered)?, capture, recovered_tables.other, want)?
         let next_id = run(
             mut recovered,
             None,
@@ -1595,7 +1594,7 @@ fn seq_journal_boundary(tasks: Tasks, root: Dir, c: Clock, r: Random) -> Result[
             },
             _ => fail("the 104-byte sequence frame used the wrong journal allowance"),
         }
-        let read_handle = reader(db, 0)?
+        let read_handle = reader(db)?
         if seq_get(read_handle, snapshot(db), seq, 0)? != Some(61u64) {
             fail("journal admission lost its sequence row")
         }

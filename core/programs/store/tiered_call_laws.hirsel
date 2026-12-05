@@ -770,7 +770,7 @@ fn l63_cold_snapshot_diffs(
         fail("L63 (j): the target's commit did not commit")
     }
     let target = snapshot(db)
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let whole = Limits(rows: 64, byte_limit: VALUE_LIMIT + 1048576)
     let single = Limits(rows: 1, byte_limit: 1)
     l63_check_diff(
@@ -1225,7 +1225,7 @@ fn test_l63_change_pages_between_large_cold_snapshots(
         fail("L63 (j): the large table's edits commit")
     }
     let target = snapshot(db)
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let whole = Limits(rows: 64, byte_limit: VALUE_LIMIT + 1048576)
     let single = Limits(rows: 1, byte_limit: 1)
     let mut forward: List[(u64, Option[u32])] = list.new()

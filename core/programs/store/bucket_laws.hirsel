@@ -251,7 +251,7 @@ fn bucket_law_rows(mut db: Db) -> Result[u64, Error] waits {
     let mut got = 0u64
     // Unbounded: ends at a break when the law has walked every row or step.
     loop forever {
-        match get(result.unwrap(reader(db, 0u64)), s, rows, got + 1)? {
+        match get(result.unwrap(reader(db)), s, rows, got + 1)? {
             Some(value) => {
                 if value != bucket_law_value(got + 1) {
                     return Error(Foreign)
@@ -467,7 +467,7 @@ fn bucket_law_fence(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(), 
     bucket_law_round(mut b, 2)?
     bucket_law_round(mut b, 3)?
     let rows = bucket_law_rows_table(mut b)?
-    if get(reader(b, 0u64)?, snapshot(b), rows, 4)? != None {
+    if get(reader(b)?, snapshot(b), rows, 4)? != None {
         fail("bucket fence: the stale writer's row became visible")
     }
     close(take b)?
@@ -1708,7 +1708,7 @@ fn cache_fill_read(
     cold: pages.HistoryRef,
     mut source: history.ObjectPackRead,
 ) -> Result[bool, Error] waits {
-    let reading = reader(db, READER_PIN_MIN)?
+    let reading = reader(db)?
     let snap = snapshot(db)
     // Hold the mutation lock even when the checkpoint scan has released it.
     let held = history.pack_cache_lock(local.dir)
@@ -1966,7 +1966,7 @@ fn seq_bucket_capture(tasks: Tasks, r: Random, sim: s3.bucket.Bucket) -> Result[
     )
         ?=> |Refusal(error: take problem, ..)| take problem
     let rebound = seq_fixture(mut next_writer, Open)?
-    seq_model_fixture(reader(next_writer, 0)?, snapshot(next_writer), rebound, model)?
+    seq_model_fixture(reader(next_writer)?, snapshot(next_writer), rebound, model)?
     let new_main = main_branch(next_writer)
     let next_ack = seq_model_one(mut next_writer, new_main, rebound.events, mut model, 12)?
     durable(mut next_writer, next_ack)?
@@ -2147,11 +2147,11 @@ fn seq_cut_recover(
     if through_second {
         let _ = seq_model_apply(mut model, SeqInsert(93))
     }
-    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, model)?
+    seq_model_fixture(reader(db)?, snapshot(db), fixture, model)?
     let main = main_branch(db)
     let next_ticket = seq_model_one(mut db, main, fixture.events, mut model, 94)?
     durable(mut db, next_ticket)?
-    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, model)?
+    seq_model_fixture(reader(db)?, snapshot(db), fixture, model)?
     close(take db)
 }
 

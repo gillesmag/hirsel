@@ -548,12 +548,7 @@ pub fn exercise_durable_body(
     let codec: std.codec.Codec[runner.Outcome] = std.codec.of()
     let reply = transact_reply(result.unwrap(std.codec.decode(codec, wire)))
     let stored = result
-        .unwrap(store.get(
-        result.unwrap(store.reader(db, 0u64)),
-        store.snapshot(db),
-        handles.table,
-        7u64,
-    ))
+        .unwrap(store.get(result.unwrap(store.reader(db)), store.snapshot(db), handles.table, 7u64))
     match reply {
         Ok(n) if committed && stored == Some(n - 14u64) => int.narrow(n),
         Error(n) if !committed && stored == None => -int.narrow(n),
@@ -586,7 +581,7 @@ fn scheduled(
     option
         .unwrap(result
         .unwrap(runner.triggers.pending_at(
-        result.unwrap(store.reader(db, 0u64)),
+        result.unwrap(store.reader(db)),
         store.snapshot(db),
         h.triggers,
         done.value,
@@ -638,7 +633,7 @@ pub fn exercise_trigger(
     let Committed(settled) = view ran else {
         fail("trigger did not settle")
     }
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     let snap = store.snapshot(db)
     let id = runner.triggers.pending_id(pending)
     if let Some(_) = result.unwrap(runner.triggers.pending_at(reader, snap, handles.triggers, id)) {
@@ -796,7 +791,7 @@ pub fn exercise_query(
     ] = code.slot(loader)
     let _ = result.unwrap(code.activate(mut slot, 0u64, dispatch))
     let (take db, take handles) = opened(clock, random)
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     let author = store.Caller(issuer: 0u8, subject: list.new())
     let (
         take queried,

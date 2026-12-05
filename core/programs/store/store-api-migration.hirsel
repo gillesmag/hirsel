@@ -1039,7 +1039,7 @@ fn scan_validators(
                 }
             }
         } else if tiered {
-            let reading = reader(db, READER_PIN_MIN)?
+            let reading = reader(db)?
             let mut cursor = open_span_changes(reading, snap, lo, hi)?
             while let Some(take row) = next_span_change(reading, mut cursor)? forever {
                 let Some(raw) = view row.value else {

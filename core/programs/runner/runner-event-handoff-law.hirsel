@@ -82,7 +82,7 @@ fn event_full_handoff(
         HandoffObservation(
             inbox: take inbox,
             head: take followed,
-            rows: result.unwrap(store.reader(db, 0u64)),
+            rows: result.unwrap(store.reader(db)),
             data: clone(handles.t),
             base: store.main_commit_version(db),
         ),

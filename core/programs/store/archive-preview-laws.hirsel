@@ -269,7 +269,7 @@ fn la14_directory(
     }
     let _ = s3.stat(opener, "read-begin", due)
     let t = deploy_result(table(mut child, "rows", std.codec.key_u64(), std.codec.of_bytes()))?
-    if deploy_result(get(deploy_result(reader(child, READER_PIN_MIN))?, snapshot(child), t, 7u64))?
+    if deploy_result(get(deploy_result(reader(child))?, snapshot(child), t, 7u64))?
         != Some(clone(payload)) {
         fail("foreign blob read changed the parent value")
     }
@@ -299,12 +299,7 @@ fn la14_directory(
     ))?
     for key in 0u64 .. 8 {
         if deploy_result(get(held_reader, read_only_snapshot(captured), capture_rows, key))?
-            != deploy_result(get(
-                deploy_result(reader(child, READER_PIN_MIN))?,
-                snapshot(child),
-                t,
-                key,
-            ))? {
+            != deploy_result(get(deploy_result(reader(child))?, snapshot(child), t, key))? {
             fail("read-only capture of a Preview child differs from its writer")
         }
     }
@@ -391,12 +386,7 @@ fn la14_directory(
         std.codec.of_bytes(),
     ))?
     let _ = s3.stat(opener, "read-begin", due)
-    if deploy_result(get(
-        deploy_result(reader(bucket_child, READER_PIN_MIN))?,
-        snapshot(bucket_child),
-        bt,
-        7u64,
-    ))?
+    if deploy_result(get(deploy_result(reader(bucket_child))?, snapshot(bucket_child), bt, 7u64))?
         != Some(clone(payload)) {
         fail("Bucket foreign read changed the parent value")
     }
@@ -429,18 +419,13 @@ fn la14_directory(
         if deploy_result(residency_mode(bucket_child, bt.id))? != (TableCollection, ResidentMemory)
             || version(snapshot(bucket_child)) != before_version + 1
             || deploy_result(get(
-                deploy_result(reader(bucket_child, READER_PIN_MIN))?,
+                deploy_result(reader(bucket_child))?,
                 snapshot(bucket_child),
                 bt,
                 7u64,
             ))?
                 != Some(clone(payload))
-            || deploy_result(get(
-                deploy_result(reader(bucket_child, READER_PIN_MIN))?,
-                held,
-                bt,
-                7u64,
-            ))?
+            || deploy_result(get(deploy_result(reader(bucket_child))?, held, bt, 7u64))?
                 != Some(clone(payload)) {
             fail("Preview demotion lost the foreign capture or failed to install Memory rows")
         }
@@ -451,12 +436,12 @@ fn la14_directory(
             let committed = deploy_result(checkpoint(mut bucket_child))?
             deploy_result(durable(mut bucket_child, committed))?
         }
-        if deploy_result(get(deploy_result(reader(bucket_child, READER_PIN_MIN))?, held, bt, 7u64))?
+        if deploy_result(get(deploy_result(reader(bucket_child))?, held, bt, 7u64))?
             != Some(clone(payload)) {
             fail("child cut invalidated old Snapshot")
         }
         if deploy_result(get(
-            deploy_result(reader(bucket_child, READER_PIN_MIN))?,
+            deploy_result(reader(bucket_child))?,
             snapshot(bucket_child),
             bt,
             7u64,
@@ -464,12 +449,7 @@ fn la14_directory(
             != Some(changed) {
             fail("child cut lost its local edit")
         }
-        if deploy_result(get(
-            deploy_result(reader(child, READER_PIN_MIN))?,
-            snapshot(child),
-            t,
-            7u64,
-        ))?
+        if deploy_result(get(deploy_result(reader(child))?, snapshot(child), t, 7u64))?
             != Some(clone(payload)) {
             fail("child edit modified the other Preview")
         }
@@ -488,12 +468,7 @@ fn la14_directory(
         object_opts,
         DF_OP_MS,
     ))?
-    if deploy_result(get(
-        deploy_result(reader(reopened, READER_PIN_MIN))?,
-        snapshot(reopened),
-        bt,
-        7u64,
-    ))?
+    if deploy_result(get(deploy_result(reader(reopened))?, snapshot(reopened), bt, 7u64))?
         != Some(l96_blob_value(18, 8192)) {
         fail("reopen lost child mutation")
     }
@@ -727,7 +702,7 @@ fn la14_directory(
     if independent.store != successor.child
         || successor.child == parent
         || deploy_result(get(
-            deploy_result(reader(independent, READER_PIN_MIN))?,
+            deploy_result(reader(independent))?,
             snapshot(independent),
             successor_rows,
             7u64,
@@ -791,7 +766,7 @@ fn la14_check_suffix(mut db: Db) -> Result[(), Error] waits {
     )?
     let _ = seal(mut db, take schema)?
     let snap = snapshot(db)
-    let client = reader(db, VALUE_LIMIT + 1048576)?
+    let client = reader(db)?
     let Some(value) = blob_info(client, snap, files, 21u64)? else {
         return Error(Missing("journal-only value"))
     }
@@ -877,7 +852,7 @@ fn la14_crash_cut(
             || archive_hold_exists(directory, "MANIFEST.tmp")? {
             fail("crash recovered the wrong child MANIFEST")
         }
-        let read = reader(db, READER_PIN_MIN)?
+        let read = reader(db)?
         let snap = snapshot(db)
         if get(read, snap, rows, 7u64)? != Some(clone(changed))
             || get(read, snap, rows, 6u64)? != Some(clone(original)) {

@@ -26,7 +26,7 @@ pub type Settings: cross {
     dirty_bytes: Option[u64],
     /// Tiered disk writers. Defaults to q divided by four, rounded up. The grant, dirty bytes, cache, cut pins and Memory floor must fit the resident share.
     pager_task_bytes: Option[u64],
-    /// Tiered disk writers. Total reader reservation in bytes. Defaults to the format value limit plus 1 MiB. This and the writer pin partition must fit the cache.
+    /// Tiered disk writers. The pin bytes each `store.reader` on the open reserves. Defaults to the format value limit plus 1 MiB, also its least value. This and the writer pin partition must fit the cache.
     readers: Option[u64],
     /// Genesis, all Stores. Assigns the frame, value and meta limits together. Genesis records them in the MANIFEST. Reopen adopts the recorded limits when omitted and refuses a conflicting explicit value with LimitsDiffer.
     limits: Option[StoreLimits],

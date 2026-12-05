@@ -375,9 +375,7 @@ fn activation_description_at(db: store.Db, key: u8) -> Result[Option[Bytes], sto
         std.codec.key_u8(),
         std.codec.of_bytes(),
     ) {
-        Ok(
-            take table,
-        ) => store.get(store.reader(db, store.READER_PIN_MIN)?, store.snapshot(db), table, key),
+        Ok(take table) => store.get(store.reader(db)?, store.snapshot(db), table, key),
         Error(Missing(_)) => Ok(None),
         Error(take problem) => Error(take problem),
     }
@@ -386,7 +384,7 @@ fn activation_description_at(db: store.Db, key: u8) -> Result[Option[Bytes], sto
 pub fn activation_version(db: store.Db) -> Result[u64, store.Error] waits {
     let codec: std.codec.Codec[ReleaseRecord] = std.codec.of()
     let table = store.system_table(db, "hirsel.runner.releases", std.codec.key_u64(), codec)?
-    let read = store.reader(db, store.READER_PIN_MIN)?
+    let read = store.reader(db)?
     let mut rows = store.scan(read, store.snapshot(db), table, Unbounded, Unbounded)?
     let mut latest = 0u64
     while let Some((version, _)) = store.next(read, mut rows)? {

@@ -170,17 +170,17 @@ pub fn law_read_liveness(c: Clock, tasks: Tasks) -> bool waits {
     let _ = result.unwrap(finish(mut d, take declared))
     let _ = result.unwrap(seal(mut db, take d))
     let before = snapshot(db)
-    if result.unwrap(get(result.unwrap(reader(db, 0u64)), before, old_shape, 1)) != Some(10u64) {
+    if result.unwrap(get(result.unwrap(reader(db)), before, old_shape, 1)) != Some(10u64) {
         return false
     }
     let mut old_matches = result
-        .unwrap(find(result.unwrap(reader(db, 0u64)), before, old_index, Included(2), Included(2)))
+        .unwrap(find(result.unwrap(reader(db)), before, old_index, Included(2), Included(2)))
     if result.unwrap(next(law_reader(old_matches.capture), mut old_matches))
         != Some((1u64, 10u64)) {
         return false
     }
     result.unwrap(law_drop(mut db, tasks))
-    match get(result.unwrap(reader(db, 0u64)), snapshot(db), old_shape, 1) {
+    match get(result.unwrap(reader(db)), snapshot(db), old_shape, 1) {
         Error(Stale(1)) => {},
         _ => return false
     }
@@ -203,15 +203,15 @@ pub fn law_read_liveness(c: Clock, tasks: Tasks) -> bool waits {
         return false
     }
     let current = snapshot(db)
-    match get(result.unwrap(reader(db, 0u64)), current, old_shape, 1) {
+    match get(result.unwrap(reader(db)), current, old_shape, 1) {
         Error(Stale(1)) => {},
         _ => return false
     }
-    match scan(result.unwrap(reader(db, 0u64)), current, old_shape, Unbounded, Unbounded) {
+    match scan(result.unwrap(reader(db)), current, old_shape, Unbounded, Unbounded) {
         Error(Stale(1)) => {},
         _ => return false
     }
-    match find(result.unwrap(reader(db, 0u64)), current, old_index, Unbounded, Unbounded) {
+    match find(result.unwrap(reader(db)), current, old_index, Unbounded, Unbounded) {
         Error(Stale(2)) => {},
         _ => return false
     }
@@ -232,7 +232,7 @@ pub fn law_read_liveness(c: Clock, tasks: Tasks) -> bool waits {
     }
     let query = result
         .unwrap(look(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         current,
         None,
         (copy_env(old_shape), copy_env(old_index)),
@@ -246,30 +246,30 @@ pub fn law_read_liveness(c: Clock, tasks: Tasks) -> bool waits {
         },
         _ => return false
     }
-    if result.unwrap(get(result.unwrap(reader(db, 0u64)), before, old_shape, 1)) != Some(10u64) {
+    if result.unwrap(get(result.unwrap(reader(db)), before, old_shape, 1)) != Some(10u64) {
         return false
     }
     let mut old_rows = result
-        .unwrap(scan(result.unwrap(reader(db, 0u64)), before, old_shape, Unbounded, Unbounded))
+        .unwrap(scan(result.unwrap(reader(db)), before, old_shape, Unbounded, Unbounded))
     if result.unwrap(next(law_reader(old_rows.capture), mut old_rows)) != Some((1u64, 10u64))
         || result.unwrap(next(law_reader(old_rows.capture), mut old_rows)) != None {
         return false
     }
-    match get(result.unwrap(reader(db, 0u64)), before, fresh_shape, 1) {
+    match get(result.unwrap(reader(db)), before, fresh_shape, 1) {
         Error(Stale(4)) => {},
         _ => return false
     }
-    match scan(result.unwrap(reader(db, 0u64)), before, fresh_shape, Unbounded, Unbounded) {
+    match scan(result.unwrap(reader(db)), before, fresh_shape, Unbounded, Unbounded) {
         Error(Stale(4)) => {},
         _ => return false
     }
-    match find(result.unwrap(reader(db, 0u64)), before, fresh_index, Unbounded, Unbounded) {
+    match find(result.unwrap(reader(db)), before, fresh_index, Unbounded, Unbounded) {
         Error(Stale(5)) => {},
         _ => return false
     }
     let old_query = result
         .unwrap(look(
-        result.unwrap(reader(db, 0u64)),
+        result.unwrap(reader(db)),
         before,
         None,
         (copy_env(fresh_index), copy_env(fresh_shape)),
@@ -299,7 +299,7 @@ pub fn law_overwrite_account(c: Clock) -> bool waits {
             return false
         }
     }
-    result.unwrap(get(result.unwrap(reader(db, 0u64)), snapshot(db), t, 1)) == Some(100000u64)
+    result.unwrap(get(result.unwrap(reader(db)), snapshot(db), t, 1)) == Some(100000u64)
 }
 
 // L30, AA1's trace by hand. Main is at v1 after its first declaration; b forks there
@@ -386,7 +386,7 @@ pub fn law_branches(c: Clock) -> bool waits {
     }
     let at_b = result.unwrap(snapshot_of(db, b))
     if version(at_b) != 2
-        || result.unwrap(get(result.unwrap(reader(db, 0u64)), at_b, sh, 1)) != Some(200u64) {
+        || result.unwrap(get(result.unwrap(reader(db)), at_b, sh, 1)) != Some(200u64) {
         return false
     }
     let (cb, _) = result.unwrap(fork(mut db, "c", at_b))
@@ -397,8 +397,7 @@ pub fn law_branches(c: Clock) -> bool waits {
         _ => return false
     }
     if version(snapshot(db)) != 2
-        || result.unwrap(get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, 1))
-            != Some(100u64) {
+        || result.unwrap(get(result.unwrap(reader(db)), snapshot(db), sh, 1)) != Some(100u64) {
         return false
     }
     let arg3 = main_branch(db)
@@ -450,8 +449,8 @@ pub fn law_branches(c: Clock) -> bool waits {
     let _ = result.unwrap(adopt(mut db, dd))
     let main_now = snapshot(db)
     if version(main_now) != 3
-        || result.unwrap(get(result.unwrap(reader(db, 0u64)), main_now, sh, 2)) != Some(300u64)
-        || result.unwrap(get(result.unwrap(reader(db, 0u64)), main_now, sh, 1)) != Some(100u64) {
+        || result.unwrap(get(result.unwrap(reader(db)), main_now, sh, 2)) != Some(300u64)
+        || result.unwrap(get(result.unwrap(reader(db)), main_now, sh, 1)) != Some(100u64) {
         return false
     }
     if let Some(_) = branch(db, "d") {
@@ -580,7 +579,7 @@ pub fn law_pin_settle(c: Clock) -> bool waits {
         || db.accounting.resident != 354 {
         return false
     }
-    result.unwrap(get(result.unwrap(reader(db, 0u64)), snapshot(db), t, 1)) == Some(7u64)
+    result.unwrap(get(result.unwrap(reader(db)), snapshot(db), t, 1)) == Some(7u64)
 }
 
 // AP15. The catalog and descriptor cost 260 and one row version costs 94.
@@ -653,8 +652,8 @@ fn pinned_draft_at_bound(mut db: Db) -> Result[(), Error] waits {
         || accounts(db).logical != 354
         || !accounts(db).exact
         || version(head) != 5
-        || get(result.unwrap(reader(db, 0u64)), head, rows, 1)? != Some(1u64)
-        || get(result.unwrap(reader(db, 0u64)), head, rows, 2)? != None {
+        || get(result.unwrap(reader(db)), head, rows, 1)? != Some(1u64)
+        || get(result.unwrap(reader(db)), head, rows, 2)? != None {
         return Error(Foreign)
     }
     Ok(())
@@ -683,8 +682,8 @@ fn test_pinned_draft_at_bound(
     if accounts(reopened).logical != 354
         || !accounts(reopened).exact
         || version(head) != 5
-        || get(result.unwrap(reader(reopened, 0u64)), head, rows, 1)? != Some(1u64)
-        || get(result.unwrap(reader(reopened, 0u64)), head, rows, 2)? != None {
+        || get(result.unwrap(reader(reopened)), head, rows, 1)? != Some(1u64)
+        || get(result.unwrap(reader(reopened)), head, rows, 2)? != None {
         return Error(Foreign)
     }
     close(take reopened)
@@ -710,12 +709,7 @@ pub fn law_fork_shared_head(c: Clock) -> bool waits {
                 && accounts(db).exact
                 && option.unwrap(branch(db, "fork")).id == b.id
                 && result
-                    .unwrap(get(
-                    result.unwrap(reader(db, 0u64)),
-                    result.unwrap(snapshot_of(db, b)),
-                    t,
-                    1,
-                ))
+                    .unwrap(get(result.unwrap(reader(db)), result.unwrap(snapshot_of(db, b)), t, 1))
                     == Some(1u64)
         },
         _ => false,
@@ -739,7 +733,7 @@ fn fork_tip_round(mut db: Db, from: Snapshot, rows: Table[u64, u64]) -> Result[b
     }
     let tip = snapshot_of(db, child)?
     Ok(
-        get(result.unwrap(reader(db, 0u64)), tip, rows, 1)? == Some(2u64)
+        get(result.unwrap(reader(db)), tip, rows, 1)? == Some(2u64)
             && get(law_reader(from), from, rows, 1)? == Some(1u64)
             && accounts(db).logical == before + 94,
     )
@@ -838,8 +832,8 @@ pub fn law_fork_old_snapshot(c: Clock) -> bool waits {
         && pages.holder_next_branch(db.holders) == next_id + 1
         && db.accounting.resident == 354
         && version(head) == 3
-        && result.unwrap(get(result.unwrap(reader(db, 0u64)), head, t, 1)) == Some(2u64)
-        && result.unwrap(get(result.unwrap(reader(db, 0u64)), held, t, 1)) == Some(1u64)
+        && result.unwrap(get(result.unwrap(reader(db)), head, t, 1)) == Some(2u64)
+        && result.unwrap(get(result.unwrap(reader(db)), held, t, 1)) == Some(1u64)
 }
 
 // L27(c). A pin of the empty table keeps the descriptor and catalog once.
@@ -870,20 +864,10 @@ pub fn law_fork_settle(c: Clock) -> bool waits {
             && db.accounting.settled == settled
             && db.accounting.checkpointed == cut
             && result
-                .unwrap(get(
-                result.unwrap(reader(db, 0u64)),
-                result.unwrap(snapshot_of(db, b)),
-                t,
-                1,
-            ))
+                .unwrap(get(result.unwrap(reader(db)), result.unwrap(snapshot_of(db, b)), t, 1))
                 == Some(4u64)
             && result
-                .unwrap(get(
-                result.unwrap(reader(db, 0u64)),
-                option.unwrap(pinned(db, "empty")),
-                t,
-                1,
-            ))
+                .unwrap(get(result.unwrap(reader(db)), option.unwrap(pinned(db, "empty")), t, 1))
                 == None,
         _ => false,
     }
@@ -1028,7 +1012,7 @@ fn digest_for(args: String) -> RequestDigest {
 
 fn seq_lineages(mut db: Db, fixture: SeqFixture, mut model: SeqModel) -> Result[(), Error] waits {
     let base = snapshot(db)
-    let read_handle = reader(db, 0)?
+    let read_handle = reader(db)?
     let earlier: SeqModel = clone(model)
     let pinned_ticket = pin(mut db, "sequence-earlier", base)?
     durable(mut db, pinned_ticket)?

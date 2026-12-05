@@ -254,7 +254,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(
     let mut b = Board(
         r: take board_reg,
         h: arc.new(()),
-        read_handle: result.unwrap(store.reader(db, 0u64)),
+        read_handle: result.unwrap(store.reader(db)),
         reads: publisher_reads(),
         base: RowsAt(store.snapshot(db)),
         newest: None,

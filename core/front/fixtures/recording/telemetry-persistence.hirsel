@@ -70,7 +70,7 @@ pub fn main(
     let cut = result.unwrap(store.checkpoint(mut db))
     result.unwrap(store.durable(mut db, cut))
     serve(mut db, table, stream, 1u64, t)
-    let reader = result.unwrap(store.reader(db, 0u64))
+    let reader = result.unwrap(store.reader(db))
     assert(result.unwrap(store.get(reader, store.snapshot(db), table, 0u64)) == Some(100u64))
     assert(result.unwrap(store.get(reader, store.snapshot(db), table, 1u64)) == Some(101u64))
     result.unwrap(store.close(take db))

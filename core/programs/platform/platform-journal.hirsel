@@ -134,7 +134,7 @@ fn journal_place(
         return Ok(None)
     }
     let snap = store.snapshot(h.db)
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let first: store.Bound[String] = Unbounded
     let mut assignment_scan = st(store.scan(reader, snap, h.t.assignments, first, Unbounded))?
     let mut found: Option[(launcher.Group, u64, String)] = None
@@ -318,7 +318,7 @@ fn journal_stream(
     let Some(node) = enrolled(h) else {
         return Ok(None)
     }
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let Some(a) = st(store.get(reader, store.snapshot(h.db), h.t.assignments, group))? else {
         return Ok(None)
     }
@@ -432,7 +432,7 @@ fn journal_offer_ready(h: Host, group: String) -> Result[bool, Refused] waits {
     let Some(seed) = pinned_seed(h) else {
         return Ok(false)
     }
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
     if let Some(floor) = st(store.get(reader, snap, h.t.genesis_floors, entry.place))? {
         if generation < floor {

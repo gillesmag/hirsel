@@ -48,7 +48,7 @@ pub fn archive_pump(
         return Ok(())
     }
     schedule.due_ns = std.clock.deadline_after_ms(now, 1000)
-    let reader = store.reader(db, 0) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let from: store.Bound[ArchiveInventoryKey] = match schedule.after {
         None => Unbounded,
         Some(last) => Excluded(clone(last)),

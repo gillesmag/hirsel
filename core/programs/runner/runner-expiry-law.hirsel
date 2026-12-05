@@ -413,7 +413,7 @@ fn bind_revoked_close(
     let h = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     let trunk = store.main_branch(db)
     let following = result.unwrap(store.follow(mut db, trunk))
-    let reader = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let reader = result.unwrap(store.reader(db))
     let mint: fn((), Hd, ()) -> Result[Hd, Capacity] = revocable_mint
     let given: runner.Grants[
         Hd,

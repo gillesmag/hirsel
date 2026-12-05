@@ -220,7 +220,7 @@ fn random_check(
         fail("L69 random: the store keeps exactly the model's branches")
     }
     let mut walk = CompactWalk(live: map.new(), places: map.new())
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     for slot in 0u64 .. list.len(pages.holder_heads(db.holders)) {
         let Some(expected) = map.get(model.heads, pages.holder_heads(db.holders)[slot].id) else {
             fail("L69 random: every branch is one the model forked")
@@ -300,7 +300,7 @@ fn random_residency_round_trip(
     let Some(expected) = map.get(model.heads, branch_id) else {
         fail("L69 random: main is in the model")
     }
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot_of(db, Branch(store: db.store, id: branch_id))?
     random_reads(read_handle, s, rows, random_part(expected, false), RANDOM_ROWS)?
     drop(take s)
@@ -1128,7 +1128,7 @@ fn random_arm(
             let sides = list.len(pages.holder_heads(db.holders)) + map.len(model.pins)
             let (take a, take a_model) = random_side(db, model, std.rand.below(mut g, sides))?
             let (take b, take b_model) = random_side(db, model, std.rand.below(mut g, sides))?
-            let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+            let read_handle = reader(db)?
             random_diff(
                 read_handle,
                 a,
@@ -1159,7 +1159,7 @@ fn random_arm(
                 clone(rows)
             }
             let part = random_part(side_model, on_marks)
-            let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+            let read_handle = reader(db)?
             if op == SWARM_SPAN {
                 let one_end = std.rand.below(mut g, n + 2)
                 let other_end = std.rand.below(mut g, n + 2)
@@ -1203,7 +1203,7 @@ fn random_arm(
             let Some(expected) = map.get(model.heads, branch_id) else {
                 fail("L69 random: main is in the model")
             }
-            let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+            let read_handle = reader(db)?
             let s = snapshot_of(db, Branch(store: db.store, id: branch_id))?
             random_reads(read_handle, s, marks, random_part(expected, true), MARK_ROWS)?
             drop(take s)

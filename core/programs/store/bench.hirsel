@@ -95,7 +95,7 @@ pub fn main(
             sum += insert(mut db, t, i)
         }
     } else if mode == "R2" {
-        let handle = result.unwrap(store.reader(db, 0u64))
+        let handle = result.unwrap(store.reader(db))
         let mut rows = result.unwrap(store.scan(handle, held, sh, Unbounded, Unbounded))
         // Unbounded: walks a cursor until its rows run out.
         while let Some((k, a)) = result.unwrap(store.next(handle, mut rows)) forever {
@@ -105,11 +105,7 @@ pub fn main(
             sum += a.id + string.byte_len(a.owner)
         }
     } else {
-        let payload = Reader(
-            handle: result.unwrap(store.reader(db, 0u64)),
-            held: take held,
-            sh: take sh,
-        )
+        let payload = Reader(handle: result.unwrap(store.reader(db)), held: take held, sh: take sh)
         let h = task.spawn(tasks, bytes 16777216, take payload, read_source)
         sum = result.unwrap(task.join(take h))
     }

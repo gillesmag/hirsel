@@ -244,7 +244,7 @@ fn open_restored_claim(
     let mut db = take opened
     result.unwrap(store.verify_restore_origin(db, restored))
     let rows = result.unwrap(store.bind_declaration(mut db, Open, restored_rows))
-    let read = result.unwrap(store.reader(db, store.READER_PIN_MIN))
+    let read = result.unwrap(store.reader(db))
     let mut walked = result.unwrap(store.scan(read, store.snapshot(db), rows, Unbounded, Unbounded))
     for key in 0u64 .. 12u64 {
         expect(

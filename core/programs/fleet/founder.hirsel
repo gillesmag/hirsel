@@ -222,7 +222,7 @@ fn selected_archive_launch(
     ) = local_catalog(c, ArchiveSelectionReadAsk(clone(request), clone(challenge)))? else {
         return Error(PlacementConflict)
     }
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let active = (store.cell_get(reader, snap, d.tables.archive_attachment) ?=> |_| Storage)
         ?=> |_| NoHead
@@ -310,7 +310,7 @@ fn signed_archive_cut(
     ) = local_catalog(c, ArchiveDecisionAsk(clone(request), clone(challenge)))? else {
         return Error(PlacementConflict)
     }
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     let snap = store.snapshot(db)
     let active = (store.cell_get(reader, snap, d.tables.archive_attachment) ?=> |_| Storage)
         ?=> |_| NoHead
@@ -449,7 +449,7 @@ fn place_restored(
     if map.contains(c.rows, input.place) {
         return Error(Busy)
     }
-    let reader = store.reader(db, 0u64) ?=> |_| Storage
+    let reader = store.reader(db) ?=> |_| Storage
     if let Some(
         _,
     ) = store.get(reader, store.snapshot(db), c.tables.removals, input.place) ?=> |_| Storage {

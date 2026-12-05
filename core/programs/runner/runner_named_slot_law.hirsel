@@ -72,7 +72,7 @@ fn test_named_slots(clock: Clock, random: Random) -> Result[(), String] waits {
         entry.described.recovery,
     )
     let base = store.snapshot(db)
-    let read_handle = result.unwrap(store.reader(db, 0u64))
+    let read_handle = result.unwrap(store.reader(db))
     let access = publisher_reads()
     let output = result.unwrap(row_log())
     let mut arg: Bytes = list.new()

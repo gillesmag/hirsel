@@ -191,7 +191,7 @@ fn disposition_attempt(
     let p = option
         .unwrap(result
         .unwrap(triggers.pending_at(
-        result.unwrap(store.reader(db, 0)),
+        result.unwrap(store.reader(db)),
         store.snapshot(db),
         h.pending,
         id,
@@ -264,7 +264,7 @@ fn disposition_verify(
     repaired: bool,
 ) waits {
     let snap = store.snapshot(db)
-    let r = result.unwrap(store.reader(db, 0))
+    let r = result.unwrap(store.reader(db))
     let names = disposition_names()
     let mut expected: Map[triggers.Id, ()] = map.new()
     for i in 0u64 .. list.len(ids) {
@@ -446,7 +446,7 @@ fn disposition_matrix(kind: DispositionKind, emitting: bool, tasks: Tasks, rando
     loop {
         let next = result
             .unwrap(triggers.next_pending(
-            result.unwrap(store.reader(reopened, 0)),
+            result.unwrap(store.reader(reopened)),
             store.snapshot(reopened),
             after.pending,
             fn(_id: triggers.Id) -> bool {

@@ -49,7 +49,7 @@ fn stack_get[K, V](
     table: store.Table[K, V],
     key: K,
 ) -> Result[Option[V], StackError] waits {
-    let reader = st(store.reader(h.db, 0u64)) ?=> |e| StackStore(take e)
+    let reader = st(store.reader(h.db)) ?=> |e| StackStore(take e)
     let found = st(store.get(reader, store.snapshot(h.db), table, key)) ?=> |e| StackStore(take e)
     Ok(take found)
 }
@@ -248,7 +248,7 @@ fn stack_validate_routes(h: Host, roots: List[operator.StackRoot]) -> Result[(),
         edge: list.new(),
     )
     let mut stores: Map[String, ()] = map.new()
-    let rd = st(store.reader(h.db, 0u64)) ?=> |e| StackStore(take e)
+    let rd = st(store.reader(h.db)) ?=> |e| StackStore(take e)
     let snap = store.snapshot(h.db)
     let mut cursor = st(store.scan(rd, snap, h.t.groups, Unbounded, Unbounded))
         ?=> |e| StackStore(take e)
@@ -1110,7 +1110,7 @@ fn stack_rollback(h: Host, digest: Bytes) -> Result[operator.Answer, StackError]
             }
         }
     }
-    let reader = st(store.reader(h.db, 0u64)) ?=> |e| StackStore(take e)
+    let reader = st(store.reader(h.db)) ?=> |e| StackStore(take e)
     let snap = store.snapshot(h.db)
     let mut roots: List[
         operator.StackRollbackRoot,

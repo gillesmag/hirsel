@@ -248,7 +248,7 @@ fn restore_parallel_law(
         std.codec.key_u64(),
         std.codec.of_bytes(),
     ))?
-    let read = deploy_result(reader(reopened, VALUE_LIMIT + 1048576))?
+    let read = deploy_result(reader(reopened))?
     for i in 0u64 .. 12 {
         if deploy_result(get(read, snapshot(reopened), rows, i))?
             != Some(l96_blob_value(int.truncate(i), 32768)) {

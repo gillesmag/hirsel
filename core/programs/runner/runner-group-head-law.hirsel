@@ -209,12 +209,7 @@ fn group_arm(
     let at_last = store.snapshot(rig.head.db)
     let version = store.version(at_last)
     let value = result
-        .unwrap(store.get(
-        result.unwrap(store.reader(rig.head.db, 0u64)),
-        at_last,
-        rig.head.h.data,
-        0u64,
-    ))
+        .unwrap(store.get(result.unwrap(store.reader(rig.head.db)), at_last, rig.head.h.data, 0u64))
     let _ = take lease
     w3c_close(take rig)
     GroupArm(rows: take rows, version: version, value: value, whole: whole)
@@ -493,7 +488,7 @@ pub fn law_group_deadline_in_flight(
     let stands = store.version(at_last) == 2u64
         && result
             .unwrap(store.get(
-            result.unwrap(store.reader(rig.head.db, 0u64)),
+            result.unwrap(store.reader(rig.head.db)),
             at_last,
             rig.head.h.data,
             0u64,

@@ -1935,7 +1935,7 @@ pub fn law_bind_watched(c: Clock, r: Random, tasks: Tasks) -> Result[(), String]
         clone(h),
         take given,
         watched,
-        result.unwrap(store.reader(db, store.READER_PIN_MIN)),
+        result.unwrap(store.reader(db)),
         head,
     )
     let supplied = grant_binds_of(running, take watched)

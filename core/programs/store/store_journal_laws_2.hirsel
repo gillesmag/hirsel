@@ -378,7 +378,7 @@ fn journal_test_fork_threshold(
         let reopened = open_funded(tasks, child, c, r, options)?
         if option.unwrap(branch(reopened, "beta")).id != 1
             || queue_accounting(disk_state(reopened)).uncovered != expected_journal
-            || get(result.unwrap(reader(reopened, 0u64)), snapshot_of(reopened, beta)?, rows, 1)?
+            || get(result.unwrap(reader(reopened)), snapshot_of(reopened, beta)?, rows, 1)?
                 != Some(11u64) {
             return Error(Foreign)
         }
@@ -1057,8 +1057,8 @@ fn journal_crash_fork_read(
             return Ok(false)
         }
         durable(mut db, done.ticket)?
-        if get(result.unwrap(reader(db, 0u64)), snapshot_of(db, old)?, rows, 9)? != Some(99u64)
-            || get(result.unwrap(reader(db, 0u64)), snapshot_of(db, gamma)?, rows, 9)? != None {
+        if get(result.unwrap(reader(db)), snapshot_of(db, old)?, rows, 9)? != Some(99u64)
+            || get(result.unwrap(reader(db)), snapshot_of(db, gamma)?, rows, 9)? != None {
             return Ok(false)
         }
         let _ = delete_branch(mut db, old)?
@@ -1161,7 +1161,7 @@ fn journal_crash_read(
         } else {
             None
         }
-        if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, k)? != expected {
+        if get(result.unwrap(reader(db)), snapshot(db), sh, k)? != expected {
             return Ok(false)
         }
         // A commit is whole or absent: its second row follows its first.
@@ -1170,7 +1170,7 @@ fn journal_crash_read(
         } else {
             None
         }
-        if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, k + 100)? != paired {
+        if get(result.unwrap(reader(db)), snapshot(db), sh, k + 100)? != paired {
             return Ok(false)
         }
     }
@@ -1191,7 +1191,7 @@ fn journal_crash_read(
             } else {
                 None
             }
-            if get(result.unwrap(reader(db, 0u64)), snapshot(db), sh, key)? != expected
+            if get(result.unwrap(reader(db)), snapshot(db), sh, key)? != expected
                 || journal_bank_value(db, sh, key)? != expected {
                 return Ok(false)
             }
@@ -1372,9 +1372,9 @@ pub fn journal_law_options(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool wa
     let sh = view t
     result.unwrap(close(take db))
     let reopened = result.unwrap(open_funded(tasks, d, c, r, options))
-    let good = result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 1))
+    let good = result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 1))
         == Some(11u64)
-        && result.unwrap(get(result.unwrap(reader(reopened, 0u64)), snapshot(reopened), sh, 2))
+        && result.unwrap(get(result.unwrap(reader(reopened)), snapshot(reopened), sh, 2))
             == Some(22u64)
     result.unwrap(close(take reopened))
     good

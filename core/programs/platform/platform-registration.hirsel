@@ -4,7 +4,7 @@ fn next_registration(
     h: Host,
     cursor: Option[operator.RegistrationKey],
 ) -> Result[operator.Answer, Refused] waits {
-    let reader = st(store.reader(h.db, 0u64))?
+    let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
     let version = store.version(snap)
     if option.is_some(enrolled(h)) {

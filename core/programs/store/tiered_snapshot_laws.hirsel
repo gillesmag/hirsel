@@ -180,7 +180,7 @@ fn l62_replay_log_window(mut db: Db, events: Log[u32], event_number: u32) -> Res
 }
 
 fn l62_log_window_reads(mut db: Db, events: Log[u32]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let before = snapshot(db)
     l62_replay_log_window(mut db, events, 13u32)?
     let after = snapshot(db)
@@ -275,7 +275,7 @@ fn test_l82_tiered_tail_window_resolves_entering_rows(
 }
 
 fn l62_snapshot_point_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     if get(read_handle, s, rows_handle, 1u64)? != Some(42u32)
         || get(read_handle, s, rows_handle, 1u64)? != Some(42u32)
@@ -456,7 +456,7 @@ fn l62_prepare_scan_overlay(mut db: Db, rows_handle: Table[u64, u32]) -> Result[
 }
 
 fn l62_snapshot_scan_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let mut forward = scan(read_handle, s, rows_handle, Unbounded, Unbounded)?
     if next(read_handle, mut forward)? != Some((1u64, 10u32))
@@ -569,7 +569,7 @@ fn test_l62_snapshot_scan_merges_cold_and_replayed_rows(
 }
 
 fn l62_snapshot_page_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let first = scan_page(
         read_handle,
@@ -637,7 +637,7 @@ fn l62_check_span_row(
 }
 
 fn l62_snapshot_span_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let lo: Bytes = list.new()
     let mut hi: Bytes = list.new()
@@ -682,7 +682,7 @@ fn test_l62_snapshot_span_resumes_cold_and_replay(
 }
 
 fn l62_initial_change_pages(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let lo: Bytes = list.new()
     let mut hi: Bytes = list.new()
@@ -737,7 +737,7 @@ fn l62_index_parity(_k: u64, value: u32) -> Result[List[u32], Capacity] {
 }
 
 fn l62_snapshot_index_reads(db: Db, parity: Index[u32, u64, u32, ()]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     let mut odds = find(read_handle, s, parity, Included(1u32), Included(1u32))?
     if next(read_handle, mut odds)? != Some((1u64, 43u32))

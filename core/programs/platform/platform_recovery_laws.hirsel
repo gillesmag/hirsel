@@ -114,7 +114,7 @@ pub fn hand_install_catalog(
         let d = option
             .unwrap(result
             .unwrap(store.get(
-            result.unwrap(store.reader(h.db, 0u64)),
+            result.unwrap(store.reader(h.db)),
             store.snapshot(h.db),
             h.t.deploys,
             name,
@@ -126,7 +126,7 @@ pub fn hand_install_catalog(
         expect(failed_outcome(d.outcome), "T1: adoption changed the deploy outcome")
         let selected = result
             .unwrap(store.get(
-            result.unwrap(store.reader(h.db, 0u64)),
+            result.unwrap(store.reader(h.db)),
             store.snapshot(h.db),
             h.t.activations,
             (g.incarnation, 12u64),
@@ -134,7 +134,7 @@ pub fn hand_install_catalog(
         expect(selected == Some(clone(g.assembly)), "T1: activation 12 was not indexed to OLD")
         let pending = result
             .unwrap(store.get(
-            result.unwrap(store.reader(h.db, 0u64)),
+            result.unwrap(store.reader(h.db)),
             store.snapshot(h.db),
             h.t.activations,
             (g.incarnation, 10u64),

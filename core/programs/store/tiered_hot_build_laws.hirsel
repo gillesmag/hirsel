@@ -119,7 +119,7 @@ fn l102_g_index(
     let Seen(
         Seen(value: Ok(true), ..),
     ) = look(
-        reader(db, READER_PIN_MIN)?,
+        reader(db)?,
         snapshot(db),
         Some(100000000u64),
         (copy_env(ix), take model),

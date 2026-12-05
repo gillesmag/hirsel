@@ -154,7 +154,7 @@ fn l62_prepare_count_snapshot(mut db: Db, d: Dir, collection: u32) -> Result[(),
 }
 
 fn l62_snapshot_counts(db: Db, rows_handle: Table[u64, u32]) -> Result[(), Error] waits {
-    let read_handle = reader(db, VALUE_LIMIT + 1048576)?
+    let read_handle = reader(db)?
     let s = snapshot(db)
     if count_at(read_handle, s, rows_handle, Included(2u64), Excluded(3u64))? != 1
         || count_at(read_handle, s, rows_handle, Included(3u64), Excluded(4u64))? != 0

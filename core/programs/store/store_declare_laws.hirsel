@@ -62,13 +62,7 @@ fn test_declaration_seal(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     if version(snapshot(db)) != 1 || !typed_put(mut db, rows, 7, 6) {
         return Error(Foreign)
     }
-    let mut found = find(
-        result.unwrap(reader(db, 0u64)),
-        snapshot(db),
-        ix,
-        Included(2),
-        Included(2),
-    )?
+    let mut found = find(result.unwrap(reader(db)), snapshot(db), ix, Included(2), Included(2))?
     if next(law_reader(found.capture), mut found)? != Some((7, 6))
         || next(law_reader(found.capture), mut found)? != None {
         return Error(Foreign)
@@ -125,11 +119,11 @@ fn test_declaration_seal(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let _ = seal(mut db, take moved)?
     let after = snapshot(db)
     if version(after) != version(pre_rename) + 1
-        || get(result.unwrap(reader(db, 0u64)), after, new_handle, 7)? != Some(6)
-        || get(result.unwrap(reader(db, 0u64)), pre_rename, rows, 7)? != Some(6) {
+        || get(result.unwrap(reader(db)), after, new_handle, 7)? != Some(6)
+        || get(result.unwrap(reader(db)), pre_rename, rows, 7)? != Some(6) {
         return Error(Foreign)
     }
-    match get(result.unwrap(reader(db, 0u64)), after, rows, 7) {
+    match get(result.unwrap(reader(db)), after, rows, 7) {
         Error(Stale(_)) => Ok(()),
         _ => Error(Foreign),
     }
@@ -717,7 +711,7 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
     }
     let unchanged = snapshot(db)
     if version(unchanged) != before
-        || get(result.unwrap(reader(db, 0)), unchanged, items, 1)? != None {
+        || get(result.unwrap(reader(db)), unchanged, items, 1)? != None {
         return Error(MigrationFault)
     }
     let stream = law_stream_bytes(types.key_word(23), keyed_time(db))
@@ -741,7 +735,7 @@ fn test_unique_conflict_atomic(c: Clock) -> Result[(), Error] waits {
         Ok(Kept(receipt)) if receipt.reply == types.key_word(7) => (),
         _ => return Error(MigrationFault),
     }
-    if get(result.unwrap(reader(db, 0)), snapshot(db), items, 1)? != None {
+    if get(result.unwrap(reader(db)), snapshot(db), items, 1)? != None {
         return Error(MigrationFault)
     }
     let next_admission = admit_law_stream(mut db, stream, 1, request)?
@@ -827,7 +821,7 @@ fn typed_cursor_case(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     let at = snapshot(db)
-    let read_handle = reader(db, 0)?
+    let read_handle = reader(db)?
     let observed = look(
         read_handle,
         at,
@@ -1067,7 +1061,7 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
         || bucket_reported(db)? != 1 {
         return Error(Foreign)
     }
-    match find(result.unwrap(reader(db, 0u64)), snapshot(db), ix, Unbounded, Unbounded) {
+    match find(result.unwrap(reader(db)), snapshot(db), ix, Unbounded, Unbounded) {
         Error(NotReady(name)) if name == "bucket" => (),
         _ => return Error(Foreign),
     }
@@ -1083,13 +1077,7 @@ fn test_index_drift_counted(c: Clock) -> Result[(), Error] waits {
     if !typed_put(mut db, rows, 7, 5) || typed_value(snapshot(db), rows, 7) != 5 {
         return Error(Foreign)
     }
-    let mut rebuilt = find(
-        result.unwrap(reader(db, 0u64)),
-        snapshot(db),
-        ix,
-        Included(1),
-        Included(1),
-    )?
+    let mut rebuilt = find(result.unwrap(reader(db)), snapshot(db), ix, Included(1), Included(1))?
     if next(law_reader(rebuilt.capture), mut rebuilt)? != Some((7u64, 5u64)) {
         return Error(Foreign)
     }
@@ -1123,7 +1111,7 @@ fn seq_unique_case(mut db: Db, fixture: SeqFixture, model: SeqModel) -> Result[(
     if version(snapshot(db)) != before {
         fail("Unique conflict created a version")
     }
-    seq_model_fixture(reader(db, 0)?, snapshot(db), fixture, model)
+    seq_model_fixture(reader(db)?, snapshot(db), fixture, model)
 }
 
 fn ev4_new(mut d: Declare) -> Result[Table[u64, u64], Error] {
@@ -1168,7 +1156,7 @@ fn ev4_late(mut d: Declare) -> Result[Table[u64, u64], Error] {
 }
 
 fn ev4_row(db: Db, t: Table[u64, u64], key: u64) -> Result[Option[u64], Error] waits {
-    get(result.unwrap(reader(db, 0u64)), snapshot(db), t, key)
+    get(result.unwrap(reader(db)), snapshot(db), t, key)
 }
 
 // One refusal with this code and collection, and nothing committed.
@@ -1418,7 +1406,7 @@ fn ev_put[V: inert](mut db: Db, t: Table[u64, V], k: u64, v: V) -> Result[(), Er
 }
 
 fn ev_get[V](db: Db, t: Table[u64, V], k: u64) -> Result[Option[V], Error] waits {
-    get(result.unwrap(reader(db, 0u64)), snapshot(db), t, k)
+    get(result.unwrap(reader(db)), snapshot(db), t, k)
 }
 
 fn ev_row(
@@ -1580,7 +1568,7 @@ fn test_evolve_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] wai
         if ev_numbers(db, evolved)? != 1 {
             fail("EV-5: the evolved table holds more than one number")
         }
-        let r = result.unwrap(reader(db, 0u64))
+        let r = result.unwrap(reader(db))
         let s = snapshot(db)
         for k in 0u64 .. n {
             let a = k * 3 + 1
@@ -1820,7 +1808,7 @@ fn test_seed_stored_shape(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     ev_put(mut rekey, before, 2, 6)?
     let after = bind_declaration(mut rekey, Migrate, sd_rekeyed)?
     let rekey_head = version(snapshot(rekey))
-    let rekey_reader = result.unwrap(reader(rekey, 0u64))
+    let rekey_reader = result.unwrap(reader(rekey))
     let rekey_rows = snapshot(rekey)
     if get(rekey_reader, rekey_rows, after, 1u32)? != Some(10u64)
         || get(rekey_reader, rekey_rows, after, 2u32)? != Some(12u64)
@@ -1904,7 +1892,7 @@ fn test_seed_build_boundaries(c: Clock, tasks: Tasks) -> Result[(), Error] waits
             fail("EV-5: planning the seed committed")
         }
         let (halves, copies) = bind_declaration(mut db, Migrate, sd_halved)?
-        let r = result.unwrap(reader(db, 0u64))
+        let r = result.unwrap(reader(db))
         let s = snapshot(db)
         for k in 0u64 .. n {
             if get(r, s, copies, k)? != Some(k * 7 + 1) {

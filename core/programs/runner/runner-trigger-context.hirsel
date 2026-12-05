@@ -132,7 +132,7 @@ fn open_trigger_drive[G: send, H: shareable + inert + send](
         return Error(Missing("trigger table selector"))
     }
     if !explicit {
-        let rdr = store.reader(db, store.READER_PIN_MIN)?
+        let rdr = store.reader(db)?
         let mut cursor = triggers.scan_pending(rdr, snapshot, opened)?
         if option.is_none(triggers.next_scanned(rdr, mut cursor)?) {
             return Ok(None)

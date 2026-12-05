@@ -160,10 +160,10 @@ fn test_seq_declaration_migration(c: Clock, tasks: Tasks) -> Result[(), Error] w
     if relabelled.rows.id != original.rows.id || relabelled.counter.id != original.counter.id {
         fail("rename changed sequence identities")
     }
-    if let Error(Stale(_)) = seq_get(reader(db, 0)?, snapshot(db), original, 0) {} else {
+    if let Error(Stale(_)) = seq_get(reader(db)?, snapshot(db), original, 0) {} else {
         fail("old name survived rename")
     }
-    if seq_get(reader(db, 0)?, historical, original, 0)? != None {
+    if seq_get(reader(db)?, historical, original, 0)? != None {
         fail("historical sequence changed")
     }
     let mut dropping = declare(db, Migrate)?
@@ -250,7 +250,7 @@ fn test_seq_prepared_install(
     let new_domain = deploy_result(law_bind_seq(mut reopened_schema, "new"))?
     let _ = deploy_result(seal(mut reopened, take reopened_schema))?
     let snap = snapshot(reopened)
-    let read = deploy_result(reader(reopened, 0))?
+    let read = deploy_result(reader(reopened))?
     if kept.rows.id != original.rows.id
         || deploy_result(law_counter_value(read, snap, kept.counter))? != Some(17u64)
         || new_domain.rows.id == kept.rows.id
@@ -547,7 +547,7 @@ fn test_seq_transactions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
     rebuild_index(mut db, fixture.by_value)?
     let _ = index_build_step(mut db, 128)?
     let _ = seq_model_one(mut db, main, fixture.events, mut model, 15)?
-    let read_handle = reader(db, 0)?
+    let read_handle = reader(db)?
     seq_model_fixture(read_handle, snapshot(db), fixture, model)?
     seq_model_rows(read_handle, snapshot(db), fixture.other, independent)?
     seq_bad_counter_cases(mut db, fixture.other)?
