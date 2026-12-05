@@ -81,7 +81,7 @@ RUNNER_R1_SPLITS = (
         (f"core-runner-r1-calls-{slug}-llvm", "r1-calls-counts", ("llvm",), False, True, False,
          {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic",
           "HIRSEL_CORE_RT_SCRIPTED_ARCHIVE": "//:core-scripted-runtime-pic"},
-         ("--call-law", law))
+         ("--case", law))
         for slug, law in (("runs-once", "calls_runs_once"), ("deadline-hung", "calls_deadline_hung"))
     ),
     ("core-runner-r1-calls-placement-cranelift", "r1-calls-placement", ("cranelift",), True, True, False,
@@ -89,7 +89,7 @@ RUNNER_R1_SPLITS = (
     *(
         (f"core-runner-r1-calls-{slug}-llvm", "r1-calls-placement", ("llvm",), True, True, False,
          {"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
-         ("--call-law", law))
+         ("--case", law))
         for slug, law in (("ready", "ready_after_activation"), ("lag", "lag_window"))
     ),
     *(

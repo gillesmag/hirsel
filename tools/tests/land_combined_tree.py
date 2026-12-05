@@ -52,6 +52,27 @@ def witness(compiler, libraries, backend, selector, *profile):
     return True
 
 
+def laws(compiler, libraries, backend, prefix, *profile):
+    """Run every Runner test whose definition starts with `prefix`; each must execute and pass."""
+    result = run(compiler, libraries, "test", "runner", "--backend", backend, *profile,
+                 "--filter", prefix, "--rerun", "--test-timeout", "300", "--json")
+    if result.stdout:
+        print(result.stdout, end="", flush=True)
+    try:
+        rows = [row for row in json.loads(result.stdout)["tests"] if row.get("refusal") is not True]
+    except (ValueError, KeyError):
+        rows = []
+    selected = [row for row in rows if row["definition"].startswith(prefix)]
+    bad = [row["definition"] for row in selected
+           if row.get("source") != "executed" or row.get("passed") is not True]
+    for definition in bad:
+        print(f"FAIL {definition} on {backend}", flush=True)
+    if not selected or len(selected) != len(rows):
+        print(f"Expected only executed {prefix}* bodies on {backend}, got {len(selected)} of {len(rows)}", flush=True)
+        return False
+    return result.returncode == 0 and not bad
+
+
 def main(args):
     verb, *arguments = args
     if verb == "stage":
@@ -70,6 +91,8 @@ def main(args):
             return result.returncode
         if verb == "witness":
             return int(not witness(compiler, libraries, *arguments))
+        if verb == "laws":
+            return int(not laws(compiler, libraries, *arguments))
         raise ValueError(f"unknown combined-tree action {verb!r}")
 
 

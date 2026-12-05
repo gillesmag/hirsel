@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Caller selection, explicit inputs and shard coverage at the launcher seam."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -88,6 +90,19 @@ class TestExecutor(unittest.TestCase):
             '--timeout', '86400', '--buck-test-info', 'ignored',
             '--env', 'FIXTURE=value', '--test-arg=--exact', '--test-arg=case',
         ])
+
+    def test_filter_reaches_the_test_as_its_case_selector(self):
+        path = Path(os.environ.get('HIRSEL_TEST_EXECUTOR', ROOT / 'tools/buck2/test_executor.py'))
+        namespace = {'__file__': str(path), '__name__': 'test_executor'}
+        exec(compile(path.read_text(), str(path), 'exec'), namespace)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.buckconfig').write_text('[test]\ntimeout_default_s = 60\n')
+            actual = namespace['command'](['--', 'ignored', '--buck-test-info', 'info', '--filter', 'law'], root)
+            self.assertEqual(actual[-3:], ['info', '--test-arg=--case', '--test-arg=law'])
+            for refused in (['--filter'], ['--filter', '--env'], ['--filter=a', '--filter', 'b']):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    namespace['command'](['--', 'ignored', *refused], root)
 
 
 class TestSupervisor(unittest.TestCase):

@@ -29,8 +29,8 @@ from frame_vectors import frame_module
 from runner_host import runner_idle_stop
 from runner_host_laws import HOST_LAWS, host_law, install_child_law
 from runner_rest import (
-    ADMISSION_PART_GROUPS, ALL_PARTS, EVAL_CALL_PARTS, EVAL_ONLY_PARTS, NATIVE_ENGINES, R1_CRASH_LAWS,
-    build_partitions, crash_part, no_jwt_at_rest, no_secret_at_rest, split_subs,
+    ADMISSION_PART_GROUPS, ALL_PARTS, CALLS, EVAL_CALL_PARTS, EVAL_ONLY_PARTS, NATIVE_ENGINES, R1_CRASH_LAWS,
+    build_partitions, case_refusal, crash_part, no_jwt_at_rest, no_secret_at_rest, split_subs,
 )
 from std_native import ROOT, simulation_support
 from store_crash_tests import checked, run_crashes
@@ -47,9 +47,6 @@ CHUNK = 500
 # evaluator (the registry's map grows while its old table is live).
 N_PLACE = 16 * 1024 * 1024
 
-CALLS = ('atomic_migration', 'serve_bounded_and_settled', 'duplicate_own_reply', 'release_digest', 'ready_after_activation', 'drain_answers_once', 'drain_reopened', 'lag_window', 'calls_two_streams', 'calls_group_version', 'calls_joiners', 'calls_duplicate', 'anonymous_fresh', 'granted_copied', 'bind_granted', 'calls_refusals',
-         'calls_runs_once', 'calls_session_charge', 'calls_store_refusal', 'calls_one_outcome_per_send', 'calls_deadline_held', 'calls_deadline_hung', 'calls_held_head', 'calls_retired_head', 'calls_session_mismatch', 'subs_wired', 'query_as_caller', 'publisher_never_blocks', 'repair_delivered',
-         'local_one_head', 'local_route_during_unload', 'local_idle_unload', 'local_reopen_keeps')
 # The in-process host's laws (RUNNER-SPEC §14.9) bind sockets and use disk stores.
 NATIVE_ONLY_CALLS = {'drain_reopened', 'lag_window', 'local_one_head', 'local_route_during_unload', 'local_idle_unload', 'local_reopen_keeps'}
 PERSISTENT_PLACE_CALLS = {'atomic_migration', 'ready_after_activation'}
@@ -695,7 +692,7 @@ def main():
     p.add_argument('--cc', type=Path)
     p.add_argument('--backend', action='append', choices=['evaluator', 'cranelift', 'llvm'])
     p.add_argument('--stop-case', choices=STOP_CASES)
-    p.add_argument('--call-law', action='append', choices=CALLS)
+    p.add_argument('--case', action='append', help='run only these laws of --part (`buck2 test -- --filter`)')
     p.add_argument('--host-law', choices=HOST_LAWS)
     p.add_argument('--report', type=Path)
     p.add_argument('--test-threads', type=int, choices=[1], default=1)
@@ -757,12 +754,15 @@ def main():
                   or ('evaluator' in engines and (do_r1_calls_persistent or part == 'shared-views')))
     if needs_eval and not args.evaluator:
         p.error('--evaluator is required')
-    selected_calls = args.call_law or EVAL_CALL_PARTS.get(part, CALLS)
+    if args.case and (refusal := case_refusal(part, args.case, {**R0_PARTITION, **R1_PARTITION}, CALLS)):
+        p.error(refusal)
+    call_cases = [name for name in args.case or () if name in CALLS]
+    selected_calls = call_cases or EVAL_CALL_PARTS.get(part, CALLS)
     root = args.root.resolve()
     evaluator = args.evaluator.resolve() if args.evaluator else None
-    if engines == ['evaluator'] and NATIVE_ONLY_CALLS.intersection(args.call_law or ()):
+    if engines == ['evaluator'] and NATIVE_ONLY_CALLS.intersection(call_cases):
         p.error('drain_reopened and lag_window require a native backend')
-    retired = sorted(set(args.call_law or ()) - set(COUNTS) - set(PLACEMENT_OBSERVERS))
+    retired = sorted(set(call_cases) - set(COUNTS) - set(PLACEMENT_OBSERVERS))
     if retired and engines != ['evaluator']:
         p.error(f'{", ".join(retired)} run natively under `hirsel test core/programs/runner`; pass --backend evaluator')
     if part in ('rc1', 'rc1-secret', 'rc1-jwt') and (not args.compiler or not args.runtime or not natives):

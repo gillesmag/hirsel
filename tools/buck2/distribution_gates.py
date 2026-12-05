@@ -339,6 +339,8 @@ def distribution_gates(out, call, Raw, reads, slots):
         "check-runner": ["check", "runner"],
         "check-platform": ["check", "platform"],
         "cranelift-sse": ["witness", "cranelift", "runner@1/runner/app_http_refuses_sse_handoff_over_budget"],
+        # Every app HTTP Runner law, SSE included, so a new app_http_* law joins without an edit.
+        "cranelift-app-http": ["laws", "cranelift", "runner@1/runner/app_http_"],
         "llvm-release-sse": ["witness", "llvm", "runner@1/runner/app_http_refuses_sse_handoff_over_budget", "--release"],
         "llvm-release-budget": ["witness", "llvm", "runner@1/runner/operate_derived_budgets", "--release"],
     }

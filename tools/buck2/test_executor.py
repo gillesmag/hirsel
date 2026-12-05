@@ -13,6 +13,23 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def case_selection(parser, runner_args):
+    """Turn `buck2 test TARGET -- --filter NAME` into the gate selector tools/test-filter sends."""
+    result, selected = [], None
+    arguments = iter(runner_args)
+    for argument in arguments:
+        if argument != '--filter' and not argument.startswith('--filter='):
+            result.append(argument)
+            continue
+        if selected is not None:
+            parser.error('--filter selects one test; pass it once')
+        selected = argument.partition('=')[2] if '=' in argument else next(arguments, '')
+        if not selected or selected.startswith('-'):
+            parser.error('--filter requires a test name')
+        result += ['--test-arg=--case', f'--test-arg={selected}']
+    return result
+
+
 def command(arguments, root=ROOT):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--buck-trace-id')
@@ -30,6 +47,7 @@ def command(arguments, root=ROOT):
     separator, program, *runner_args = args.runner_args
     if separator != '--':
         parser.error('expected the Buck executor/runner separator')
+    runner_args = case_selection(parser, runner_args)
     return [str(root / '.buck2/bin/buck2'), 'internal-test-runner', *transport, '--', program,
             '--timeout', str(seconds), *runner_args]
 

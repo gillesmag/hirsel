@@ -195,7 +195,7 @@ class RunnerPartitionTest(unittest.TestCase):
         for name, part, backends, _host, _comp, _ev, _env, extra in runner_gates.RUNNER_R1_SPLITS:
             self.assertIn(part, runner_tests.ALL_PARTS, name)
             self.assertIn(part, runner_tests.R1_PARTITION, name)
-            only_calls = {extra[i + 1] for i in range(len(extra) - 1) if extra[i] == "--call-law"}
+            only_calls = {extra[i + 1] for i in range(len(extra) - 1) if extra[i] == "--case"}
             if part in runner_tests.EVAL_ONLY_PARTS:
                 self.assertEqual(backends, (), name)
                 covered.extend(runner_tests.R1_PARTITION[part])

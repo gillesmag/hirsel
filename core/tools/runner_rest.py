@@ -149,6 +149,9 @@ def crash_part(args, root, work, engine, name, inputs_path, stop_cases, part):
     return rows
 
 
+CALLS = ('atomic_migration', 'serve_bounded_and_settled', 'duplicate_own_reply', 'release_digest', 'ready_after_activation', 'drain_answers_once', 'drain_reopened', 'lag_window', 'calls_two_streams', 'calls_group_version', 'calls_joiners', 'calls_duplicate', 'anonymous_fresh', 'granted_copied', 'bind_granted', 'calls_refusals',
+         'calls_runs_once', 'calls_session_charge', 'calls_store_refusal', 'calls_one_outcome_per_send', 'calls_deadline_held', 'calls_deadline_hung', 'calls_held_head', 'calls_retired_head', 'calls_session_mismatch', 'subs_wired', 'query_as_caller', 'publisher_never_blocks', 'repair_delivered',
+         'local_one_head', 'local_route_during_unload', 'local_idle_unload', 'local_reopen_keeps')
 NATIVE_ENGINES = ('cranelift', 'llvm')
 ADMISSION_STATE_LAWS = ('unread_client', 'hello_and_slots', 'join_cleanup', 'full_head_waits')
 ADMISSION_DURABLE_LAWS = ('gone_slot_v5', 'request_mismatch_wire', 'history_below_latest',
@@ -207,6 +210,16 @@ ALL_PARTS = (
 def split_subs(subs):
     mid = (len(subs) + 1) // 2
     return {'r1-subs-a': subs[:mid], 'r1-subs-b': subs[mid:]}
+
+
+def case_refusal(part, cases, partitions, calls):
+    """Why `--case` cannot narrow `--part`, or None. A selector outside the part fails loudly."""
+    laws = {law for _, law in partitions.get(part, ())}
+    if unknown := sorted(set(cases) - laws):
+        return f'--case {", ".join(unknown)} names no law of --part {part}; its laws: {", ".join(sorted(laws))}'
+    if laws - set(cases) and not set(cases) <= set(calls):
+        return f'--part {part} narrows only to call laws; run it whole'
+    return None
 
 
 def build_partitions(session_laws, laws, subs, calls, persistent_calls, counts, placement_observers):
