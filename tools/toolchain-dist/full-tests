@@ -5,6 +5,11 @@ When `--shard I/N` (1-based, 1 <= I <= N) is supplied, run only the deterministi
 sorted target partition `targets[I - 1 :: N]` and skip the unsharded workspace law
 board. The union of shards 1/N .. N/N equals the exact unsharded Buck test target set.
 
+An unsharded run executes the same partitions as `qualification.CHUNKS` sequential Buck
+commands (the sentinel's chunks), qualifies each against its own selection and writes one
+receipt for the whole universe. No single command then outlives the Buck daemon's idle
+timeout, which only a starting command resets.
+
 Every selected body runs: no `_rust_test` leaf opts into Buck's test-result cache, and
 qualification refuses a cached pass. Builds read and write the configured remote action cache,
 so the inputs of a run stay warm while its test verdicts are always fresh.
@@ -159,6 +164,40 @@ def wall_times(configured, sha, verdicts, event_records, invocation):
     return times
 
 
+def run_chunk(command, sha, targets):
+    """Run one Buck test command over `targets` and qualify it on its own."""
+    configured = qualification.configured_targets(ROOT, BUCK, targets)
+    invocation = {}
+    with tempfile.TemporaryDirectory(prefix="full-tests-") as scratch:
+        report_path = Path(scratch) / "build-report.json"
+        event_path = Path(scratch) / "events.pb.zst"
+        run_cmd = [*command, "--console", "simple", "--build-report", str(report_path),
+                   "--event-log", str(event_path), *targets]
+        output = []
+        with subprocess.Popen(run_cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="backslashreplace") as process:
+            for line in process.stdout:
+                print(line, end="", flush=True)
+                output.append(line)
+            buck_exit_code = process.wait()
+        try:
+            event_records = event_logs.test_results(event_path, history=event_logs.NoTestHistory(),
+                                                    all_results=True, buck2=BUCK, invocation=invocation)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            event_records = []
+            decode_error = [f"event log decode failed: {error}"]
+        else:
+            decode_error = []
+        buck_output = "".join(output)
+        verdicts, executions, errors = qualification.verify(configured, sha, read_json(report_path),
+                                                            event_records, invocation,
+                                                            returncode=buck_exit_code, output=buck_output)
+        errors.extend(decode_error + (first_errors(buck_output) if buck_exit_code else []))
+    return {"configured": configured, "verdicts": verdicts, "executions": executions, "errors": errors,
+            "buck_exit_code": buck_exit_code, "local_changes": invocation.get("has_local_changes"),
+            "wall_time": wall_times(configured, sha, verdicts, event_records, invocation)}
+
+
 def main(argv=None):
     args = parse_args(argv)
     all_targets = query_targets(BUCK, ROOT)
@@ -194,40 +233,29 @@ def main(argv=None):
         command.append("--keep-going")
 
     sha = qualification.checkout_sha(ROOT)
-    configured = qualification.configured_targets(ROOT, BUCK, targets)
-    invocation = {}
-    with tempfile.TemporaryDirectory(prefix="full-tests-") as scratch:
-        report_path = Path(scratch) / "build-report.json"
-        event_path = Path(scratch) / "events.pb.zst"
-        run_cmd = [*command, "--console", "simple", "--build-report", str(report_path),
-                   "--event-log", str(event_path), *targets]
-        output = []
-        with subprocess.Popen(run_cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="backslashreplace") as process:
-            for line in process.stdout:
-                print(line, end="", flush=True)
-                output.append(line)
-            buck_exit_code = process.wait()
-        try:
-            event_records = event_logs.test_results(event_path, history=event_logs.NoTestHistory(),
-                                                    all_results=True, buck2=BUCK, invocation=invocation)
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            event_records = []
-            decode_error = [f"event log decode failed: {error}"]
-        else:
-            decode_error = []
-        buck_output = "".join(output)
-        verdicts, executions, errors = qualification.verify(configured, sha, read_json(report_path),
-                                                            event_records, invocation,
-                                                            returncode=buck_exit_code, output=buck_output)
-        errors.extend(decode_error + (first_errors(buck_output) if buck_exit_code else []))
-    if not partial and invocation.get("has_local_changes") is not False:
+    chunks = [targets] if partial else [chunk for index in range(1, qualification.CHUNKS + 1)
+                                        if (chunk := select_shard(targets, (index, qualification.CHUNKS)))]
+    configured, verdicts, executions, wall, errors = {}, {}, {}, {}, []
+    buck_exit_code, local_changes = 0, False
+    for number, chunk in enumerate(chunks, 1):
+        if not partial:
+            print(f"full-tests: chunk {number}/{len(chunks)} ({len(chunk)} targets)", flush=True)
+        run = run_chunk(command, sha, chunk)
+        configured.update(run["configured"])
+        verdicts.update(run["verdicts"])
+        executions.update(run["executions"])
+        wall.update(run["wall_time"])
+        errors.extend(run["errors"])
+        buck_exit_code = buck_exit_code or run["buck_exit_code"]
+        if local_changes is not True and run["local_changes"] is not False:
+            local_changes = run["local_changes"]
+    if not partial and local_changes is not False:
         errors.append("complete qualification requires a clean checkout")
     if args.verdict_report is not None:
         write_json(args.verdict_report, {
             "version": qualification.VERSION,
             "sha": sha,
-            "local_changes": invocation.get("has_local_changes"),
+            "local_changes": local_changes,
             "partial": partial,
             "shard": shard_label,
             "total_targets": len(all_targets),
@@ -237,7 +265,7 @@ def main(argv=None):
             "configured": configured,
             "verdicts": verdicts,
             "executions": executions,
-            "wall_time": wall_times(configured, sha, verdicts, event_records, invocation),
+            "wall_time": wall,
             "errors": errors,
         })
     if buck_exit_code:

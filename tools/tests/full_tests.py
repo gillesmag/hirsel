@@ -220,17 +220,40 @@ class FullTestsCliTest(unittest.TestCase):
         self.assertEqual(len(combined), len(set(combined)))
         self.assertEqual(sorted(combined), full_targets)
 
-    def test_unsharded_run_preserves_qualification_and_law_board(self):
-        done = self.run_cli()
+    def test_unsharded_run_partitions_the_universe_into_chunks_with_one_receipt(self):
+        # One Buck command over the whole universe outlives the daemon's 3-hour idle timeout.
+        chunks = entry.qualification.CHUNKS
+        ordered = sorted(self.targets)
+        receipt = self.root / "selected-tests.json"
+        done = self.run_cli("--verdict-report", str(receipt))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         calls = self.read_calls()
-        self.assertEqual([call["tool"] for call in calls], ["buck", "buck", "law_board"])
-        test_argv = calls[0]["argv"]
-        self.assertEqual(test_argv[0], "test")
-        self.assertIn("--ignore-tests-attribute", test_argv)
-        self.assertNotIn("--no-remote-cache", test_argv)
-        selected = [item for item in test_argv if item.startswith("root//:")]
-        self.assertEqual(selected, sorted(self.targets))
+        self.assertEqual([call["tool"] for call in calls], ["buck"] * (chunks + 1) + ["law_board"])
+        tests = [call["argv"] for call in calls[:chunks]]
+        self.assertTrue(all(argv[0] == "test" and "--ignore-tests-attribute" in argv for argv in tests))
+        self.assertEqual([[item for item in argv if item.startswith("root//:")] for argv in tests],
+                         [ordered[index::chunks] for index in range(chunks)])
+        self.assertEqual(calls[chunks]["argv"][0], "build")
+        report = json.loads(receipt.read_text())
+        universe = [target.removeprefix("root") for target in ordered]
+        self.assertEqual((report["partial"], report["shard"], report["local_changes"]), (False, None, False))
+        self.assertEqual((report["total_targets"], report["selected_targets"]), (19, 19))
+        self.assertEqual((report["buck_exit_code"], report["errors"]), (0, []))
+        self.assertEqual(report["configured"], dict.fromkeys(universe, CONFIG))
+        self.assertEqual(report["verdicts"], dict.fromkeys(universe, "pass"))
+        self.assertEqual(report["executions"], dict.fromkeys(universe, "fresh"))
+
+    def test_a_failing_chunk_runs_the_rest_and_keeps_its_failure(self):
+        chunks = entry.qualification.CHUNKS
+        self.write_fake_buck(statuses={"root//:suite-00": 2})
+        receipt = self.root / "selected-tests.json"
+        done = self.run_cli("--verdict-report", str(receipt))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"] * chunks)
+        report = json.loads(receipt.read_text())
+        self.assertEqual(report["buck_exit_code"], 32)
+        self.assertEqual(report["verdicts"], {target.removeprefix("root"): "fail" if target == "root//:suite-00"
+                                              else "pass" for target in self.targets})
 
     def test_sharded_run_with_verdict_report_skips_laws_and_classifies_outcomes(self):
         shard1 = entry.select_shard(self.targets, (1, 8))
@@ -267,7 +290,7 @@ class FullTestsCliTest(unittest.TestCase):
         done = self.run_cli()
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("no passing execution for //:suite-03", done.stderr)
-        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"])
+        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"] * entry.qualification.CHUNKS)
 
     def test_untrusted_cache_hit_stays_incomplete_with_or_without_receipt(self):
         self.write_fake_buck(cached=("root//:suite-04",))

@@ -1,5 +1,6 @@
 """Build and qualify exact release candidates in retained Linux worktrees."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import partial
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from release_queue import read_json, sync_directory, sync_files, write_bytes, wr
 from release_record import check, decode, sha
 
 DIST = Path("tools/toolchain-dist")
+BUCK = Path(".buck2/bin/buck2")
 X86, ARM = linux_cut.TARGETS
 MEMORY_FLOOR = 25 * 10**9
 
@@ -47,6 +49,22 @@ def checkout_at(queue, name, commit):
     return path
 
 
+@contextmanager
+def disk_tests(run):
+    """Give the full test run a Buck2 daemon whose TMPDIR is on disk, and stop it after.
+
+    The tests' scratch reached 12 GiB in /dev/shm in the 0.4.5-pre prepare, and a daemon keeps
+    the TMPDIR it started with. Keep the path short: tests bind AF_UNIX sockets under it, and
+    sun_path holds 107 bytes.
+    """
+    with TemporaryDirectory(prefix="hirsel-release-tests-", dir="/var/tmp") as scratch:
+        run(BUCK, "kill")
+        try:
+            yield dict(os.environ, TMPDIR=scratch)
+        finally:
+            run(BUCK, "kill")
+
+
 def gates(directory, request, checkout, lock):
     gate_path = directory / "gates.json"
     if result := read_json(gate_path):
@@ -65,7 +83,8 @@ def gates(directory, request, checkout, lock):
     if request["kind"] == "pre":
         verdict = directory / "selected-tests.json"
         verdict.unlink(missing_ok=True)
-        run(DIST / "full-tests", "--verdict-report", verdict)
+        with disk_tests(run) as env:
+            run(DIST / "full-tests", "--verdict-report", verdict, env=env)
         data = verdict.read_bytes()
         verify_selected_tests(data, request["commit"])
         write_bytes(verdict, data)

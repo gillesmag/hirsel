@@ -8,6 +8,12 @@ import test_supervisor
 
 
 VERSION = 1
+# The whole universe runs as this many sequential `--shard I/N` Buck commands. The daemon's
+# 3-hour idle timeout restarts only when a command starts, so it bounds each command, not the run.
+# At -j 4 an eighth of the universe took 25 minutes to 2 hours with cold builds (2026-12-04/05)
+# unless a leaf hangs: //:core-store-no-sync never returns and holds its chunk to the timeout.
+# Fewer, larger chunks pay less build lead-in and fewer straggler tails.
+CHUNKS = 8
 TARGET = re.compile(r"(?:root)?//:[a-zA-Z0-9_][a-zA-Z0-9_.-]*")
 RE_INFRA = re.compile(r"Internal error \(stage: remote_\w+\)|Remote Execution Error")
 FAIL = {event_logs.FAIL, event_logs.FATAL, event_logs.TIMED_OUT}

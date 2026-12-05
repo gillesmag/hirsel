@@ -11,7 +11,7 @@ Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
 
 The tests worker accepts one candidate, the newest origin/main when it starts, counts the
 first-parent revisions it skipped since the previous candidate, and runs the whole Buck test
-universe of tools/toolchain-dist/full-tests at that one SHA, as TEST_CHUNKS sequential
+universe of tools/toolchain-dist/full-tests at that one SHA, as test_qualification.CHUNKS sequential
 `--shard I/N` commands in one checkout (each Buck command stays far under the daemon's 3-hour
 idle timeout). Test bodies always run (no universe leaf opts into the test-result cache) while
 their builds use the remote action cache. The raw verdict is green when the chunk receipts
@@ -53,11 +53,6 @@ MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
-# The daemon's 3-hour idle timeout restarts only when a command starts, so it bounds each chunk.
-# At -j 4 an eighth of the universe took 25 minutes to 2 hours with cold builds (2026-12-04/05)
-# unless a leaf hangs: //:core-store-no-sync never returns and holds its chunk to the timeout.
-# Fewer, larger chunks pay less build lead-in and fewer straggler tails.
-TEST_CHUNKS = 8
 TEST_JOBS = 4
 KNOWN_REDS = "tools/ci/known-reds.toml"
 REPOSITORY_SLUG = "hirsel-lang/hirsel"
@@ -78,7 +73,7 @@ PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-tool
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
 
 sys.path[:0] = [str(HERE / "ci"), str(HERE / "buck2")]
-from test_qualification import REDS  # noqa: E402
+from test_qualification import CHUNKS as TEST_CHUNKS, REDS  # noqa: E402
 from tiers import evaluate, load_baseline, union_problems  # noqa: E402
 # A leaf past its wall budget is a `timeout` red that decides like a fail, so a baselined hang
 # still lets its run complete.
