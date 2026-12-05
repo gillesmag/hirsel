@@ -765,11 +765,13 @@ impl CheckProduct {
             };
             raw_bodies.insert(code.body.hash, (Arc::clone(&instance.code), annex_bytes));
             codes.insert(identity.clone(), code);
+            // A Place keeps only its entry's unit, but every unit's annex
+            // stays memoized so the next edit's publication reuses it.
+            let annex = Arc::new(annex);
+            if let Some(key) = cached_key {
+                crate::working_sets::PUBLISHED_ANNEXES.insert(key, (code, annex.clone()));
+            }
             if let Some(module) = module {
-                let annex = Arc::new(annex);
-                if let Some(key) = cached_key {
-                    crate::working_sets::PUBLISHED_ANNEXES.insert(key, (code, annex.clone()));
-                }
                 units.insert(
                     identity.clone(),
                     Unit {
