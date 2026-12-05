@@ -360,3 +360,325 @@ fn csim_cut_edit_retire_scenario(tasks: Tasks) -> Result[(), String] waits {
     let _ = sim_disk_unmount(take root, take server)
     Ok(())
 }
+
+// ---- posting groups across residency, crash, power cut and rot --------------
+// A `store.postings` index over a dense u64 key keeps one group per term and
+// 64-key block of primaries, a PostingMask with one bit per member. The
+// script below drives groups across the 7-slot / 8-byte-word boundary both
+// ways on Memory transactions, through the Tiered build (`set_residency`)
+// and on Tiered transactions, with a term repeated in one row, deletes, a
+// rewrite moving members in two blocks in one transaction and a rewrite that
+// keeps one of a row's terms. Every acknowledged write is durable before any
+// crash, so the oracle is exact: a term -> {primary} model folded from the
+// script. The store is read only through posting_entries and next_posting,
+// the surface doc@1 reads.
+fn csim_posting_terms(_k: u64, v: Bytes) -> Result[List[u64], Capacity] {
+    let mut terms: List[u64] = list.with_capacity(list.len(v))
+    for term in v {
+        list.push(mut terms, int.widen(term))
+    }
+    Ok(take terms)
+}
+
+fn csim_posting_schema(mut db: Db) -> Result[(Table[u64, Bytes], Postings[u64, u64]), Error] waits {
+    let mut d = declare(db, Migrate)?
+    let mut declared = declare_table(mut d, "docs", std.codec.key_u64(), std.codec.of_bytes())?
+    let p = postings(mut d, mut declared, "by_term", code.describe(csim_posting_terms))?
+    let t = finish(mut d, take declared)?
+    let _ = seal(mut db, take d)?
+    Ok((t, take p))
+}
+
+type CsimPostingTx {
+    table: Table[u64, Bytes],
+    edits: List[(u64, Option[Bytes])]
+}
+
+fn csim_posting_commit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    mut model: Map[u64, Bytes],
+    take edits: List[(u64, Option[Bytes])],
+) -> Result[(), String] waits {
+    for (k, edit) in edits {
+        match edit {
+            Some(terms) => map.insert(mut model, k, clone(terms)),
+            None => {
+                let _ = map.remove(mut model, k)
+            },
+        }
+    }
+    let job = CsimPostingTx(table: clone(rows), edits: take edits)
+    let on = main_branch(db)
+    let outcome = run_on(
+        mut db,
+        on,
+        Some(CSIM_TX_STEPS),
+        copy_env(job),
+        fn(mut tx: Tx, env: CsimPostingTx) -> Result[(), Error] {
+            for (k, edit) in env.edits {
+                match edit {
+                    Some(terms) => put(mut tx, env.table, k, clone(terms))?,
+                    None => {
+                        let _ = delete(mut tx, env.table, k)?
+                    },
+                }
+            }
+            Ok(())
+        },
+    )
+        ?=> |_| "posting groups: a commit failed"
+    let Committed(done) = take outcome else {
+        return Error("posting groups: a commit did not commit")
+    }
+    durable(mut db, done.ticket) ?=> |_| "posting groups: a commit did not become durable"
+    Ok(())
+}
+
+// Every (term, primary) pair of the model, in the order next_posting yields
+// them: by term, then by primary.
+fn csim_posting_model(model: Map[u64, Bytes]) -> List[(u64, u64)] {
+    let mut pairs: List[(u64, u64)] = list.new()
+    for (k, terms) in model {
+        for term in terms {
+            let pair: (u64, u64) = (int.widen(term), k)
+            if !list.contains(pairs, pair) {
+                list.push(mut pairs, pair)
+            }
+        }
+    }
+    list.sort_ordered(mut pairs)
+    take pairs
+}
+
+fn csim_posting_pairs(tx: Tx, p: Postings[u64, u64]) -> Result[List[(u64, u64)], Error] {
+    let mut walk = posting_entries(tx, p, Unbounded, Unbounded)?
+    let mut pairs: List[(u64, u64)] = list.new()
+    // Unbounded: walks the posting cursor until it ends.
+    while let Some(pair) = next_posting(mut walk)? forever {
+        list.push(mut pairs, pair)
+    }
+    Ok(take pairs)
+}
+
+// The head's postings, or the store's refusal.
+fn csim_posting_scan(
+    db: Db,
+    p: Postings[u64, u64],
+) -> Result[Result[List[(u64, u64)], Error], String] waits {
+    let rd = match reader(db, READER_PIN_MIN) {
+        Ok(rd) => rd,
+        Error(e) => return Ok(Error(e)),
+    }
+    match look(rd, snapshot(db), Some(100000), copy_env(p), csim_posting_pairs) {
+        Ok(Seen(Seen(value: take got, ..))) => Ok(take got),
+        Ok(_) => Error("posting groups: the posting look did not complete"),
+        Error(e) => Ok(Error(e)),
+    }
+}
+
+fn csim_posting_expect(
+    db: Db,
+    p: Postings[u64, u64],
+    model: Map[u64, Bytes],
+    at: String,
+) -> Result[(), String] waits {
+    let mut why = string.from("posting groups: ")
+    match csim_posting_scan(db, p)? {
+        Ok(got) => {
+            if got == csim_posting_model(model) {
+                return Ok(())
+            }
+            string.push(mut why, "the postings differ from the model after ")
+        },
+        Error(_) => string.push(mut why, "the store refused the posting read after "),
+    }
+    string.push(mut why, at)
+    Error(take why)
+}
+
+fn csim_posting_tiered(db: Db, id: u32, at: String) -> Result[(), String] {
+    let (_, mode) = residency_mode(db, id) ?=> |_| "posting groups: no index descriptor"
+    if mode != ResidentTiered {
+        let mut why = string.from("posting groups: the index is not Tiered after ")
+        string.push(mut why, at)
+        return Error(take why)
+    }
+    Ok(())
+}
+
+fn csim_posting_put(mut edits: List[(u64, Option[Bytes])], first: u64, through: u64, terms: Bytes) {
+    for k in first .. through + 1 {
+        list.push(mut edits, (k, Some(clone(terms))))
+    }
+}
+
+fn csim_posting_scenario(tasks: Tasks) -> Result[(), String] waits {
+    let world_seed = 6464u64
+    let (c, _hand) = provide.clock(0, 0)
+    let r = provide.random(world_seed)
+    let options = csim_index_options()
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(world_seed), CSIM_ROOM)
+    host.mkdir(root, "s") ?=> |_| "posting groups: setup mkdir failed"
+    host.sync_dir(root) ?=> |_| "posting groups: setup sync_dir failed"
+    let dir = host.open_dir(root, "s") ?=> |_| "posting groups: setup open_dir failed"
+    let mut db = open_funded(tasks, dir, c, r, clone(options))
+        ?=> |_| "posting groups: setup open failed"
+    let (rows, p) = csim_posting_schema(mut db) ?=> |_| "posting groups: setup schema failed"
+    let (_, id) = posting_identity(p)
+    let mut model: Map[u64, Bytes] = map.new()
+    // Memory: term 7 holds 7 members of block 0, term 8 eight, term 9 nine
+    // plus key 30, whose row names term 5 twice; terms 7 and 5 reach blocks
+    // 1 and 3.
+    let mut edits: List[(u64, Option[Bytes])] = list.new()
+    csim_posting_put(mut edits, 0, 6, b"\x07")
+    csim_posting_put(mut edits, 8, 15, b"\x08")
+    csim_posting_put(mut edits, 16, 24, b"\x09")
+    list.push(mut edits, (30u64, Some(clone(b"\x05\x05\x09"))))
+    csim_posting_put(mut edits, 64, 65, b"\x07")
+    list.push(mut edits, (200u64, Some(clone(b"\x05"))))
+    csim_posting_commit(mut db, rows, mut model, take edits)?
+    csim_posting_expect(db, p, model, "the first Memory write")?
+    // Memory: term 8 drops to 7 members and comes back to 8; keys 2 and 64
+    // move from term 7 to term 9 in blocks 0 and 1 in one transaction.
+    edits = list.new()
+    list.push(mut edits, (15u64, None))
+    list.push(mut edits, (6u64, Some(clone(b"\x08"))))
+    list.push(mut edits, (2u64, Some(clone(b"\x09"))))
+    list.push(mut edits, (64u64, Some(clone(b"\x09"))))
+    csim_posting_commit(mut db, rows, mut model, take edits)?
+    csim_posting_expect(db, p, model, "the Memory delete and rewrites")?
+    // The Tiered build.
+    set_residency(mut db, id, Tiered) ?=> |_| "posting groups: set_residency refused"
+    csim_posting_tiered(db, id, "set_residency")?
+    csim_posting_expect(db, p, model, "the Tiered build")?
+    // Tiered: term 6 goes from none to 8 members in one transaction, term 8
+    // to 9, and key 30 keeps term 9 while trading term 5 for term 4.
+    edits = list.new()
+    list.push(mut edits, (7u64, Some(clone(b"\x07\x08"))))
+    csim_posting_put(mut edits, 40, 47, b"\x06")
+    list.push(mut edits, (30u64, Some(clone(b"\x09\x04"))))
+    csim_posting_commit(mut db, rows, mut model, take edits)?
+    csim_posting_expect(db, p, model, "the Tiered write")?
+    // A process crash: the Db dropped without close.
+    drop(take db)
+    let mut image = sim_disk_unmount(take root, take server)
+    let (
+        crashed,
+        crashed_server,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(world_seed + 1), CSIM_ROOM)
+    let crashed_dir = host.open_dir(crashed, "s")
+        ?=> |_| "posting groups: open_dir after the crash failed"
+    let mut reopened = open_funded(tasks, crashed_dir, c, r, clone(options))
+        ?=> |_| "posting groups: reopen after the crash failed"
+    // A reopened store binds the posting extractor again by declaring it.
+    let (
+        again,
+        _,
+    ) = csim_posting_schema(mut reopened)
+        ?=> |_| "posting groups: declaring again after the crash failed"
+    csim_posting_tiered(reopened, id, "the process crash")?
+    csim_posting_expect(reopened, p, model, "the process crash")?
+    // Tiered: term 6 drops back to 7 members, term 9 loses key 64 in block 1
+    // and the group goes, then a power cut keeps only synced bytes.
+    edits = list.new()
+    list.push(mut edits, (44u64, None))
+    list.push(mut edits, (64u64, Some(clone(b"\x05"))))
+    csim_posting_commit(mut reopened, again, mut model, take edits)?
+    drop(take reopened)
+    image = sim_disk_unmount(take crashed, take crashed_server)
+    let mut cut = std.sim.world.plan(world_seed + 2)
+    std.sim.fs.crash(mut image, mut cut)
+    let (
+        cut_root,
+        cut_server,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(world_seed + 3), CSIM_ROOM)
+    let cut_dir = host.open_dir(cut_root, "s")
+        ?=> |_| "posting groups: open_dir after the power cut failed"
+    let recovered = open_funded(tasks, cut_dir, c, r, clone(options))
+        ?=> |_| "posting groups: reopen after the power cut failed"
+    csim_posting_tiered(recovered, id, "the power cut")?
+    csim_posting_expect(recovered, p, model, "the power cut")?
+    close(take recovered) ?=> |_| "posting groups: close failed"
+    let clean = sim_disk_unmount(take cut_root, take cut_server)
+    // Bit rot at rest: each round opens a copy of the clean image on a disk
+    // that rots durable bytes as it serves. The postings read must equal the
+    // model, or the store must refuse with damage a damaged read excuses
+    // (store_crash_sim_oracle.hirsel).
+    let rates: Inline[u64, 6] = [50, 200, 1000, 50, 200, 1000]
+    let mut rotted = 0u64
+    let mut exact = 0u64
+    let mut round = 0u64
+    for rate in rates {
+        round += 1
+        let mut plan = std.sim.world.plan(world_seed + 100 + round)
+        std.sim.world.set_rest_faults(mut plan, std.sim.world.RestFaults(rot: rate))
+        let (
+            tx,
+            rx,
+        ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(CSIM_TAP)
+        let (
+            rot_root,
+            rot_server,
+        ) = sim_disk_mount_tapped(tasks, c, clone(clean), take plan, CSIM_ROOM, Some(take tx))
+        let rot_dir = host.open_dir(rot_root, "s")
+            ?=> |_| "posting groups: open_dir on a rotting disk failed"
+        let outcome: Result[
+            List[(u64, u64)],
+            Error,
+        ] = match open_funded(tasks, rot_dir, c, r, clone(options)) {
+            Error(e) => Error(e),
+            Ok(take opened) => {
+                let mut rotting = take opened
+                let got = csim_posting_scan(rotting, p)?
+                // Rot reaches files no read has touched; this round's check
+                // is the read above, not the teardown walk.
+                trust_opt_out("crash-sim/fault", mut rotting)
+                drop(take rotting)
+                take got
+            },
+        }
+        let _ = sim_disk_unmount(take rot_root, take rot_server)
+        let mut ev = csim_evidence(1)
+        // Unbounded: drains the receipts the stopped server queued.
+        while let Ok(take receipt) = channel.try_receive(rx) forever {
+            if let Rotted = receipt.outcome {
+                rotted += 1
+            }
+            csim_note(mut ev, take receipt, 0)
+        }
+        match outcome {
+            Ok(got) => {
+                if got != csim_posting_model(model) {
+                    return Error(
+                        "posting groups: a rotted disk read postings that differ from the model",
+                    )
+                }
+                exact += 1
+            },
+            Error(e) => {
+                if !csim_excused(ev, e) {
+                    return Error(
+                        "posting groups: a rotted disk refused with damage no damaged read excuses",
+                    )
+                }
+            },
+        }
+    }
+    if rotted == 0 || exact == 0 {
+        return Error(
+            "posting groups: the rot rounds rotted nothing or never read, so they check nothing",
+        )
+    }
+    Ok(())
+}
+
+// The scripted index scenarios test_store_crash_sim runs before its seeds.
+fn csim_index_scenarios(tasks: Tasks) -> Result[(), String] waits {
+    csim_index_conversion_scenario(tasks)?
+    csim_cut_edit_retire_scenario(tasks)?
+    csim_posting_scenario(tasks)
+}

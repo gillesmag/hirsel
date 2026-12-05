@@ -2341,8 +2341,7 @@ const CSIM_QUICK: Inline[
 
 @test
 fn test_store_crash_sim(tasks: Tasks, seed_grant: Env) -> Result[(), String] waits {
-    csim_index_conversion_scenario(tasks)?
-    csim_cut_edit_retire_scenario(tasks)?
+    csim_index_scenarios(tasks)?
     twin_scenario(tasks, std.sim.world.test_seed(seed_grant))?
     match std.sim.world.test_seed(seed_grant) {
         Some(seed) => match csim_seed_soak(tasks, seed_grant, seed) {
