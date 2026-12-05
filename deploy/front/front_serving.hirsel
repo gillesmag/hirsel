@@ -42,11 +42,10 @@ fn connection(rate: front_rate.Handle) -> Connection {
 
 // Releases the lease once the request has ended on the wire. A promoted stream holds it
 // in the context it took with the socket, and drops it when the stream ends.
-fn request_done(selected: Handled, end: std.http.RequestEnd) waits {
+fn request_done(own: Connection, end: std.http.RequestEnd) waits {
     if let Transferred = end {
         return
     }
-    let own = view selected.connection
     let Ok(take parked) = channel.try_receive(own.parked) else {
         return
     }
