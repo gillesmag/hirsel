@@ -214,6 +214,7 @@ pkg_v1.Package(
             ("removal_laws.hirsel", "laws"),
             ("removal_status_laws.hirsel", "fleet_control"),
             ("fleet_control_election_laws.hirsel", "fleet_control"),
+            ("fleet_control_election_model_laws.hirsel", "election_model"),
             ("steering_laws.hirsel", "laws"),
             ("steering_drain_model_laws.hirsel", "drain_model"),
             ("steering_route53_laws.hirsel", "laws"),

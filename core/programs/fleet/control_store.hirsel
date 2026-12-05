@@ -87,7 +87,7 @@ fn control_client(
 
 // The election's timing and the Store it claims. A controller reads them from
 // SharedControl; a law states its own.
-type Election {
+pub type Election {
     expected: store.StoreId,
     beat_ms: u64,
     window_ms: u64,
@@ -117,12 +117,6 @@ fn shared_client(
     control_client(cfg, n, tasks, c, r, election_lanes())
 }
 
-fn control_window(e: Election, r: Random) -> u64 {
-    let mut draw: Bytes = list.with_capacity(8)
-    host.random(r, mut draw)
-    e.window_ms + list.word_le(draw, 0) % (e.jitter_ms + 1)
-}
-
 fn open_shared_control(
     cfg: SharedControl,
     n: Net,
@@ -134,11 +128,106 @@ fn open_shared_control(
     Ok((take db, Some(take observer)))
 }
 
-// The first observation starts suspicion. Any committed progress or unhealthy
-// observer interval starts a new window. The final Store CAS checks the same
-// two witnesses as the probes, including a beat committed after the last GET.
-// `connect` opens one client to the control prefix: the observer once, and a
-// fresh claimant for each Adopt.
+// A standby's watch over the control head, as a pure reducer. The shell feeds each
+// answer back, performs each effect `elect` returns, and stops on Serve or Quit. Every
+// decision of the election is here; the shell only reads the head, draws, sleeps and
+// opens the Store.
+//
+// The first observation starts suspicion. Any change of claim or committed progress, or
+// an observer interval longer than two beats, starts a new window of `window_ms` plus a
+// jitter draw. Once a window passes with no reset, the standby sends its Adopt claim
+// conditioned on both witnesses of its last observation, so a beat committed after that
+// GET still vetoes the takeover.
+pub type Watch: key {
+    prior: Option[(store.Claim, u64)],
+    due: u64,
+    next_healthy: u64,
+    phase: WatchPhase
+}
+
+// Drawing and Adopting hold the observation's start and end, in monotonic nanoseconds,
+// for the pace that follows.
+pub type WatchPhase: key = Looking | Drawing(u64, u64) | Adopting(u64, u64)
+
+// Observed: one head GET that began at `start` and answered at `now`. HeadFailed: the GET
+// failed; the flag says whether the failure is retriable. Drawn: the jitter word.
+pub type WatchInput: key =
+    Observed(store.Claim, u64, u64, u64)
+    | HeadFailed(bool)
+    | Drawn(u64)
+    | Claimed(ClaimAnswer)
+
+// Outrun: the head moved since the GET, so the Adopt CAS was refused before any write.
+pub type ClaimAnswer: key = Adopted | Outrun | Unclaimed
+
+pub type WatchEffect: key = Look | Pause(u64) | Draw | Contend(store.Claim, u64) | Serve | Quit
+
+pub fn watch_idle() -> Watch {
+    Watch(prior: None, due: 0u64, next_healthy: 0u64, phase: Looking)
+}
+
+// The next GET waits for one beat from the start of the last.
+fn pace(e: Election, mut w: Watch, start: u64, now: u64, mut out: List[WatchEffect]) {
+    let next = std.clock.deadline_after_ms(start, e.beat_ms)
+    if next > now {
+        list.push(mut out, Pause(next - now))
+    }
+    list.push(mut out, Look)
+    w.phase = Looking
+}
+
+pub fn elect(e: Election, take watch: Watch, input: WatchInput) -> (Watch, List[WatchEffect]) {
+    let mut w = take watch
+    let mut out: List[WatchEffect] = list.new()
+    match input {
+        Observed(claim, progress, start, now) => {
+            let reset = w.prior != Some((clone(claim), progress)) || now > w.next_healthy
+            w.next_healthy = std.clock.deadline_after_ms(now, int.saturating_mul(2u64, e.beat_ms))
+            w.prior = Some((clone(claim), progress))
+            if reset {
+                list.push(mut out, Draw)
+                w.phase = Drawing(start, now)
+            } else if now >= w.due {
+                list.push(mut out, Contend(clone(claim), progress))
+                w.phase = Adopting(start, now)
+            } else {
+                pace(e, mut w, start, now, mut out)
+            }
+        },
+        HeadFailed(true) => {
+            w.prior = None
+            list.push(mut out, Pause(int.saturating_mul(e.beat_ms, 1000000u64)))
+            list.push(mut out, Look)
+            w.phase = Looking
+        },
+        HeadFailed(false) => list.push(mut out, Quit),
+        Drawn(word) => {
+            let Drawing(start, now) = w.phase else {
+                fail("election: a jitter draw outside a reset")
+            }
+            w.due = std.clock.deadline_after_ms(now, e.window_ms + word % (e.jitter_ms + 1u64))
+            pace(e, mut w, start, now, mut out)
+        },
+        Claimed(answer) => {
+            let Adopting(start, now) = w.phase else {
+                fail("election: a claim answer without a Contend")
+            }
+            match answer {
+                Adopted => list.push(mut out, Serve),
+                Outrun => {
+                    w.prior = None
+                    pace(e, mut w, start, now, mut out)
+                },
+                Unclaimed => list.push(mut out, Quit),
+            }
+        },
+    }
+    (take w, take out)
+}
+
+// The shell of the election: it performs `elect`'s effects and feeds each answer back.
+// `connect` opens one client to the control prefix: the observer once, and a fresh
+// claimant for each Adopt.
 fn elect_controller[L](
     link: L,
     connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
@@ -150,63 +239,101 @@ fn elect_controller[L](
 ) -> Result[(store.Db, s3.Client), store.Error] waits {
     let lanes = election_lanes()
     let mut observer = connect(link, n, tasks, c, r)?
-    let mut prior: Option[(store.Claim, u64)] = None
-    let mut due = 0u64
-    let mut next_healthy = 0u64
+    let mut w = watch_idle()
+    let mut effects: List[WatchEffect] = list.new()
+    list.push(mut effects, Look)
+    let mut failure: Option[store.Error] = None
+    let mut owner: Option[store.Db] = None
     loop {
-        let start = host.mono_ns(c)
-        let seen = match store.head_view(mut observer, Some(e.expected), 5000) {
-            Ok(take current) => take current,
-            Error(Remote(Retriable(_))) => {
-                prior = None
-                std.clock.sleep_ns(c, int.saturating_mul(e.beat_ms, 1000000))
-                continue
-            },
-            Error(take reason) => return Error(take reason),
-        }
-        let now = host.mono_ns(c)
-        let reset = prior != Some((clone(seen.claim), seen.progress)) || now > next_healthy
-        if reset {
-            due = std.clock.deadline_after_ms(now, control_window(e, r))
-        }
-        next_healthy = std.clock.deadline_after_ms(now, int.saturating_mul(2, e.beat_ms))
-        prior = Some((clone(seen.claim), seen.progress))
-        if !reset && now >= due {
-            let client = connect(link, n, tasks, c, r)?
-            let mut attempt: Bytes = list.with_capacity(16)
-            host.random(r, mut attempt)
-            let mut opening = store.writer_opening(
-                Bucket(lanes),
-                2147483648u64,
-                store.default_settings(),
-            )
-            opening.settings.create = Some(false)
-            opening.expect = Some(e.expected)
-            opening
-                .claim_auth = Some(store.ClaimAuth(
-                expect: Some(clone(seen.claim)),
-                expect_progress: Some(seen.progress),
-                attempt: take attempt,
-                class: Adopt,
-            ))
-            match store.open_authority(
-                tasks,
-                store.object_authority(take client, "bucket", 5000),
-                c,
-                r,
-                opening,
-            ) {
-                Ok(take owner) => return Ok((take owner, take observer)),
-                Error(store.Refusal(error: Superseded(..), ..)) => {
-                    prior = None
+        let mut answer: Option[WatchInput] = None
+        for effect in effects {
+            match effect {
+                Look => {
+                    let start = host.mono_ns(c)
+                    answer = Some(
+                        match store.head_view(mut observer, Some(e.expected), 5000) {
+                            Ok(
+                                seen,
+                            ) => Observed(clone(seen.claim), seen.progress, start, host.mono_ns(c)),
+                            Error(Remote(Retriable(_))) => HeadFailed(true),
+                            Error(take reason) => {
+                                failure = Some(take reason)
+                                HeadFailed(false)
+                            },
+                        },
+                    )
                 },
-                Error(store.Refusal(error: take reason, ..)) => return Error(take reason),
+                Pause(ns) => std.clock.sleep_ns(c, ns),
+                Draw => {
+                    let mut draw: Bytes = list.with_capacity(8)
+                    host.random(r, mut draw)
+                    answer = Some(Drawn(list.word_le(draw, 0)))
+                },
+                Contend(claim, progress) => {
+                    answer = Some(Claimed(
+                        match connect(link, n, tasks, c, r) {
+                            Ok(take client) => {
+                                let mut attempt: Bytes = list.with_capacity(16)
+                                host.random(r, mut attempt)
+                                let mut opening = store.writer_opening(
+                                    Bucket(lanes),
+                                    2147483648u64,
+                                    store.default_settings(),
+                                )
+                                opening.settings.create = Some(false)
+                                opening.expect = Some(e.expected)
+                                opening
+                                    .claim_auth = Some(store.ClaimAuth(
+                                    expect: Some(clone(claim)),
+                                    expect_progress: Some(progress),
+                                    attempt: take attempt,
+                                    class: Adopt,
+                                ))
+                                match store.open_authority(
+                                    tasks,
+                                    store.object_authority(take client, "bucket", 5000),
+                                    c,
+                                    r,
+                                    opening,
+                                ) {
+                                    Ok(take db) => {
+                                        owner = Some(take db)
+                                        Adopted
+                                    },
+                                    Error(store.Refusal(error: Superseded(..), ..)) => Outrun,
+                                    Error(store.Refusal(error: take reason, ..)) => {
+                                        failure = Some(take reason)
+                                        Unclaimed
+                                    },
+                                }
+                            },
+                            Error(take reason) => {
+                                failure = Some(take reason)
+                                Unclaimed
+                            },
+                        },
+                    ))
+                },
+                Serve => {
+                    let Some(take db) = take owner else {
+                        fail("election: Serve without a won Store")
+                    }
+                    return Ok((take db, take observer))
+                },
+                Quit => {
+                    let Some(take reason) = take failure else {
+                        fail("election: Quit without a failure")
+                    }
+                    return Error(take reason)
+                },
             }
         }
-        let next = std.clock.deadline_after_ms(start, e.beat_ms)
-        if next > now {
-            std.clock.sleep_ns(c, next - now)
+        let Some(take input) = take answer else {
+            fail("election: effects ended without an answer")
         }
+        let (take next, take more) = elect(e, take w, take input)
+        w = take next
+        effects = take more
     }
 }
 

@@ -1,0 +1,571 @@
+// An exhaustive std.model of the Fleet controller election reducer `fleet_control.elect`
+// against FLT-3 (docs/spec/fleet.md) and proofs/fleet/FleetControl.tla, for one incumbent
+// and one standby.
+//
+// The world plays the shell's part for the standby: it performs every effect the real
+// `elect` returns and feeds the answer back. The objects@1 head is the environment: every
+// head write is a compare-and-swap decided when it applies, as in the TLA's Apply, and its
+// reply may be lost. The incumbent commits beats under its claim (a refused beat deposes
+// it), and a controller that leads answers maintenance checks from a GET that shows its own
+// claim. The jitter draw is a model choice over 0, `jitter_ms`, `jitter_ms + 1` and the
+// largest word, so a draw is taken modulo `jitter_ms + 1` and never shortens the window.
+// The standby may stall between GETs for any number of ticks, and a GET may fail retriably.
+//
+// The laws are written from the TLA and FLT-3, not from `elect`. The world keeps its own
+// record of what the standby observed and when (ghost fields). An unbroken run is a
+// sequence of observations of one (claim, progress), each within two beats of the last
+// (the observer's healthy interval); a retriable failure or a refused Adopt ends it.
+//
+// Bounds: the clock stops at TICKS milliseconds, the incumbent sends at most BEATS beats,
+// and a standby that wins leads without beating. One standby: a second one meets the first
+// only at the head CAS, which is the environment here and FleetControl.tla's subject, and
+// it multiplies the space (719k states at four ticks). Restarting an exited controller (the
+// TLA's Restart) is not modelled.
+const BEAT_MS: u64 = 1u64
+
+const WINDOW_MS: u64 = 2u64
+
+const JITTER_MS: u64 = 1u64
+
+const TICKS: u64 = 8u64
+
+const BEATS: u64 = 2u64
+
+const SEATS: u64 = 1u64
+
+const NS: u64 = 1000000u64
+
+fn model_election() -> fleet_control.Election {
+    fleet_control.Election(
+        expected: store.StoreId(hi: 1u64, lo: 1u64),
+        beat_ms: BEAT_MS,
+        window_ms: WINDOW_MS,
+        jitter_ms: JITTER_MS,
+    )
+}
+
+fn draws() -> List[u64] {
+    let mut out: List[u64] = list.new()
+    list.push(mut out, 0u64)
+    list.push(mut out, JITTER_MS)
+    list.push(mut out, JITTER_MS + 1u64)
+    list.push(mut out, 18446744073709551615u64)
+    out
+}
+
+// The head register and its ETag. holder 1 is the incumbent; a standby that wins writes
+// holder 2 + its seat.
+type Head: key {
+    epoch: u64,
+    holder: u8,
+    progress: u64,
+    version: u64
+}
+
+// Ready(wake): the next GET may start at `wake`. Claiming: an Adopt is in flight with the
+// expectations the reducer chose. Leading: this standby won and leads under `epoch`.
+type At: key = Ready(u64) | Drawing | Claiming(store.Claim, u64) | Leading(u64) | Exited
+
+// Ghost: the standby's last observation (epoch, holder, progress, time) and the start of
+// its unbroken run, plus the progress its window watched when it sent its Adopt.
+type Seat: key {
+    watch: fleet_control.Watch,
+    at: At,
+    last: Option[(u64, u8, u64, u64)],
+    run_from: u64,
+    watched: u64
+}
+
+// An applied head write: its epoch, writer (0 the incumbent, 1 + seat a standby), kind,
+// the progress its window watched and the progress it replaced.
+type Write: key {
+    epoch: u64,
+    writer: u64,
+    adopt: bool,
+    watched: u64,
+    replaced: u64
+}
+
+type World: key {
+    t: u64,
+    head: Head,
+    incumbent: bool,
+    etag: u64,
+    beats: u64,
+    seats: List[Seat],
+    log: List[Write],
+    answers: List[(u64, u64)],
+    deposed: bool
+}
+
+type Act: key =
+    Tick
+    | Beat
+    | BeatLost
+    | Answer(u64)
+    | Observe(u64)
+    | Unreadable(u64)
+    | Jitter(u64, u64)
+    | Apply(u64)
+    | ApplyLost(u64)
+
+fn seat_holder(i: u64) -> u8 {
+    if i == 0u64 {
+        2u8
+    } else {
+        3u8
+    }
+}
+
+fn claim_of(h: Head) -> store.Claim {
+    let mut holder: Bytes = list.new()
+    list.push(mut holder, h.holder)
+    store.Claim(epoch: h.epoch, holder: take holder)
+}
+
+// Feeds one input to the standby's reducer and performs its effects as the shell does.
+fn feed(mut w: World, i: u64, input: fleet_control.WatchInput) {
+    let (
+        take next,
+        take effects,
+    ) = fleet_control.elect(
+        model_election(),
+        replace(mut w.seats[i].watch, fleet_control.watch_idle()),
+        input,
+    )
+    w.seats[i].watch = take next
+    let mut wake = w.t
+    for effect in effects {
+        match effect {
+            Look => {
+                w.seats[i].at = Ready(wake)
+            },
+            Pause(ns) => {
+                wake = w.t + (ns + NS - 1u64) / NS
+            },
+            Draw => {
+                w.seats[i].at = Drawing
+            },
+            Contend(claim, progress) => {
+                w.seats[i].at = Claiming(clone(claim), progress)
+                // The progress the window watched, from the world's own record.
+                if let Some(last) = w.seats[i].last {
+                    w.seats[i].watched = last.2
+                }
+            },
+            Serve => {
+                w.seats[i].at = Leading(w.head.epoch)
+            },
+            Quit => {
+                w.seats[i].at = Exited
+            },
+        }
+    }
+}
+
+fn seat_lead_epoch(s: Seat) -> Option[u64] {
+    match s.at {
+        Leading(epoch) => Some(epoch),
+        _ => None,
+    }
+}
+
+fn answered(w: World, epoch: u64, who: u64) -> bool {
+    for a in w.answers {
+        if a.0 == epoch && a.1 == who {
+            return true
+        }
+    }
+    false
+}
+
+fn election_actions(w: World, mut out: List[Act]) {
+    if w.t < TICKS {
+        list.push(mut out, Tick)
+    }
+    if w.incumbent {
+        if w.beats < BEATS {
+            list.push(mut out, Beat)
+            list.push(mut out, BeatLost)
+        }
+        if w.head.epoch == 1u64 && w.head.holder == 1u8 && !answered(w, 1u64, 0u64) {
+            list.push(mut out, Answer(0u64))
+        }
+    }
+    for i in 0u64 .. SEATS {
+        match w.seats[i].at {
+            Ready(wake) => if wake <= w.t {
+                list.push(mut out, Observe(i))
+                list.push(mut out, Unreadable(i))
+            },
+            Drawing => {
+                for word in draws() {
+                    list.push(mut out, Jitter(i, word))
+                }
+            },
+            Claiming(..) => {
+                list.push(mut out, Apply(i))
+                list.push(mut out, ApplyLost(i))
+            },
+            Leading(
+                epoch,
+            ) => if w.head.epoch == epoch
+                && w.head.holder == seat_holder(i)
+                && !answered(w, epoch, 1u64 + i) {
+                list.push(mut out, Answer(1u64 + i))
+            },
+            Exited => (),
+        }
+    }
+}
+
+// The incumbent's beat: an If-Match PUT against its own last ETag.
+fn beat(mut n: World) -> bool {
+    n.beats = n.beats + 1u64
+    if n.head.version != n.etag {
+        n.incumbent = false
+        n.deposed = true
+        return false
+    }
+    list.push(
+        mut n.log,
+        Write(
+            epoch: n.head.epoch,
+            writer: 0u64,
+            adopt: false,
+            watched: 0u64,
+            replaced: n.head.progress,
+        ),
+    )
+    n.head.progress = n.head.progress + 1u64
+    n.head.version = n.head.version + 1u64
+    n.etag = n.head.version
+    true
+}
+
+// The Adopt CAS: applied only when the head still holds both expectations.
+fn adopt(mut n: World, i: u64) -> bool {
+    let Claiming(expect, progress) = clone(n.seats[i].at) else {
+        fail("election model: no Adopt in flight")
+    }
+    if claim_of(n.head) != expect || n.head.progress != progress {
+        return false
+    }
+    list.push(
+        mut n.log,
+        Write(
+            epoch: n.head.epoch + 1u64,
+            writer: 1u64 + i,
+            adopt: true,
+            watched: n.seats[i].watched,
+            replaced: n.head.progress,
+        ),
+    )
+    n
+        .head = Head(
+        epoch: n.head.epoch + 1u64,
+        holder: seat_holder(i),
+        progress: n.head.progress + 1u64,
+        version: n.head.version + 1u64,
+    )
+    true
+}
+
+// The world's record of one observation, by the run rule in the header.
+fn record(mut n: World, i: u64) {
+    let seen = (n.head.epoch, n.head.holder, n.head.progress, n.t)
+    let continues = match n.seats[i].last {
+        Some(
+            last,
+        ) => last.0 == seen.0
+            && last.1 == seen.1
+            && last.2 == seen.2
+            && n.t - last.3 <= 2u64 * BEAT_MS,
+        None => false,
+    }
+    if !continues {
+        n.seats[i].run_from = n.t
+    }
+    n.seats[i].last = Some(seen)
+}
+
+fn election_step(w: World, a: Act) -> World {
+    let mut n = clone(w)
+    match a {
+        Tick => {
+            n.t = n.t + 1u64
+        },
+        Beat => {
+            let _ = beat(mut n)
+        },
+        // The PUT is decided and its reply lost: the incumbent exits either way.
+        BeatLost => {
+            let _ = beat(mut n)
+            n.incumbent = false
+        },
+        Answer(who) => {
+            let epoch = n.head.epoch
+            list.push(mut n.answers, (epoch, who))
+        },
+        Observe(i) => {
+            record(mut n, i)
+            let claim = claim_of(n.head)
+            let progress = n.head.progress
+            let at = n.t * NS
+            feed(mut n, i, Observed(take claim, progress, at, at))
+        },
+        Unreadable(i) => {
+            n.seats[i].last = None
+            feed(mut n, i, HeadFailed(true))
+        },
+        Jitter(i, word) => feed(mut n, i, Drawn(word)),
+        Apply(i) => {
+            let answer: fleet_control.ClaimAnswer = if adopt(mut n, i) {
+                Adopted
+            } else {
+                n.seats[i].last = None
+                Outrun
+            }
+            feed(mut n, i, Claimed(answer))
+        },
+        // The CAS is decided and its reply lost: the standby exits.
+        ApplyLost(i) => {
+            let _ = adopt(mut n, i)
+            feed(mut n, i, Claimed(Unclaimed))
+        },
+    }
+    take n
+}
+
+fn writers_of(w: World, epoch: u64, mut out: List[u64]) {
+    for e in w.log {
+        if e.epoch == epoch && !list.contains(out, e.writer) {
+            list.push(mut out, e.writer)
+        }
+    }
+    for a in w.answers {
+        if a.0 == epoch && !list.contains(out, a.1) {
+            list.push(mut out, a.1)
+        }
+    }
+}
+
+// TLA OneActorPerEpoch: at most one controller writes or answers current per epoch.
+fn one_actor_per_epoch(prev: World, a: Act, next: World) -> bool {
+    for epoch in 1u64 .. next.head.epoch + 1u64 {
+        let mut actors: List[u64] = list.new()
+        writers_of(next, epoch, mut actors)
+        if list.len(actors) > 1u64 {
+            return false
+        }
+    }
+    true
+}
+
+// TLA DeposedWritesNothing: applied head writes never go back in epoch.
+fn deposed_writes_nothing(prev: World, a: Act, next: World) -> bool {
+    for k in 1u64 .. list.len(next.log) {
+        if next.log[k - 1u64].epoch > next.log[k].epoch {
+            return false
+        }
+    }
+    true
+}
+
+// TLA AdoptReplacesWatchedHead: every applied Adopt replaced the progress its window watched.
+fn adopt_replaces_watched_head(prev: World, a: Act, next: World) -> bool {
+    for e in next.log {
+        if e.adopt && e.replaced != e.watched {
+            return false
+        }
+    }
+    true
+}
+
+// TLA LeadersHoldDistinctEpochs: two controllers that both lead hold different epochs.
+fn leaders_hold_distinct_epochs(prev: World, a: Act, next: World) -> bool {
+    let mut epochs: List[u64] = list.new()
+    if next.incumbent {
+        list.push(mut epochs, 1u64)
+    }
+    for s in next.seats {
+        if let Some(epoch) = seat_lead_epoch(s) {
+            if list.contains(epochs, epoch) {
+                return false
+            }
+            list.push(mut epochs, epoch)
+        }
+    }
+    true
+}
+
+// FLT-3 and the TLA's Claim guard: a standby sends an Adopt only after a full window of
+// unbroken observations of one head, and conditions it on both witnesses of the last one.
+fn adopt_after_full_window(prev: World, a: Act, next: World) -> bool {
+    let Observe(i) = a else {
+        return true
+    }
+    let Claiming(expect, progress) = next.seats[i].at else {
+        return true
+    }
+    let Some(last) = next.seats[i].last else {
+        return false
+    }
+    let head = Head(epoch: last.0, holder: last.1, progress: last.2, version: 0u64)
+    expect == claim_of(head) && progress == last.2 && next.t - next.seats[i].run_from >= WINDOW_MS
+}
+
+fn adopt_applied(w: World) -> bool {
+    for e in w.log {
+        if e.adopt {
+            return true
+        }
+    }
+    false
+}
+
+fn deposed_beat_refused(w: World) -> bool {
+    w.deposed
+}
+
+// An Adopt is refused because a beat landed after the GET it was conditioned on.
+fn adopt_outrun(prev: World, a: Act, next: World) -> bool {
+    match a {
+        Apply(i) => match next.seats[i].at {
+            Ready(_) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// An Adopt sent only after the full jitter: the run lasted window plus jitter.
+fn adopt_after_full_jitter(prev: World, a: Act, next: World) -> bool {
+    let Observe(i) = a else {
+        return false
+    }
+    let Claiming(..) = next.seats[i].at else {
+        return false
+    }
+    next.t - next.seats[i].run_from >= WINDOW_MS + JITTER_MS
+}
+
+// An observation of an unchanged head after an unhealthy interval restarts the run.
+fn stall_restarts_window(prev: World, a: Act, next: World) -> bool {
+    let Observe(i) = a else {
+        return false
+    }
+    let Some(before) = prev.seats[i].last else {
+        return false
+    }
+    before.0 == prev.head.epoch
+        && before.1 == prev.head.holder
+        && before.2 == prev.head.progress
+        && next.seats[i].run_from == next.t
+}
+
+fn election_done(w: World) -> bool {
+    w.t == TICKS
+}
+
+fn show_act(a: Act, mut out: String) {
+    let (text, who): (String, Option[u64]) = match a {
+        Tick => ("tick", None),
+        Beat => ("beat", None),
+        BeatLost => ("beat, reply lost", None),
+        Answer(who) => ("answer current by controller ", Some(who)),
+        Observe(i) => ("head read by standby ", Some(i)),
+        Unreadable(i) => ("head read fails at standby ", Some(i)),
+        Jitter(_, word) => ("jitter draw ", Some(word)),
+        Apply(i) => ("adopt decided for standby ", Some(i)),
+        ApplyLost(i) => ("adopt decided, reply lost, for standby ", Some(i)),
+    }
+    string.push(mut out, text)
+    if let Some(n) = who {
+        string.push_u64(mut out, n)
+    }
+}
+
+fn always_law(
+    mut out: List[std.model.Always[World, Act]],
+    take label: String,
+    holds: fn(World, Act, World) -> bool,
+) {
+    list.push(mut out, std.model.Always(label: label, holds: holds))
+}
+
+fn step_law(
+    mut out: List[std.model.SometimesStep[World, Act]],
+    take label: String,
+    holds: fn(World, Act, World) -> bool,
+) {
+    list.push(mut out, std.model.SometimesStep(label: label, holds: holds))
+}
+
+fn election_model() -> std.model.Model[World, Act] {
+    let mut seats: List[Seat] = list.new()
+    for _ in 0u64 .. SEATS {
+        list.push(
+            mut seats,
+            Seat(
+                watch: fleet_control.watch_idle(),
+                at: Ready(0u64),
+                last: None,
+                run_from: 0u64,
+                watched: 0u64,
+            ),
+        )
+    }
+    let mut init: List[World] = list.new()
+    list.push(
+        mut init,
+        World(
+            t: 0u64,
+            head: Head(epoch: 1u64, holder: 1u8, progress: 0u64, version: 1u64),
+            incumbent: true,
+            etag: 1u64,
+            beats: 0u64,
+            seats: take seats,
+            log: list.new(),
+            answers: list.new(),
+            deposed: false,
+        ),
+    )
+    let mut always: List[std.model.Always[World, Act]] = list.new()
+    always_law(mut always, "one_actor_per_epoch", one_actor_per_epoch)
+    always_law(mut always, "deposed_writes_nothing", deposed_writes_nothing)
+    always_law(mut always, "adopt_replaces_watched_head", adopt_replaces_watched_head)
+    always_law(mut always, "leaders_hold_distinct_epochs", leaders_hold_distinct_epochs)
+    always_law(mut always, "adopt_after_full_window", adopt_after_full_window)
+    let mut sometimes: List[std.model.Sometimes[World]] = list.new()
+    list.push(mut sometimes, std.model.Sometimes(label: "adopt_applied", holds: adopt_applied))
+    list.push(
+        mut sometimes,
+        std.model.Sometimes(label: "deposed_beat_refused", holds: deposed_beat_refused),
+    )
+    let mut steps: List[std.model.SometimesStep[World, Act]] = list.new()
+    step_law(mut steps, "adopt_outrun_by_beat", adopt_outrun)
+    step_law(mut steps, "adopt_after_full_jitter", adopt_after_full_jitter)
+    step_law(mut steps, "stall_restarts_window", stall_restarts_window)
+    std.model.Model(
+        init: take init,
+        start: Tick,
+        actions: election_actions,
+        step: election_step,
+        done: election_done,
+        always: take always,
+        sometimes: take sometimes,
+        sometimes_step: take steps,
+        show: show_act,
+    )
+}
+
+/// bug: A standby sends its Adopt before a full healthy window of one unchanged head (a reset that ignores committed progress, an unhealthy interval, or a jitter draw that shortens the window), or conditions it on anything but its last observation, so a live incumbent is deposed.
+/// oracle: FLT-3's takeover rule and FleetControl.tla's invariants, over the world's own record of each observation; std.model closes every interleaving of the real `elect` with beats, lost replies, stalls, failed reads and every jitter draw.
+@test
+fn control_election_reducer_closed() -> Result[(), ()] {
+    std.model.check(
+        election_model(),
+        std.model.Bounds(depth: 200, states: 4000000, step_steps: 200000, step_bytes: 1048576),
+    )
+}
