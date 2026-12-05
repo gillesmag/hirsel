@@ -487,6 +487,21 @@ pub fn corpus_files(dir: &Path, tests: bool) -> Vec<hirsel_core_resolve::ModuleS
 
 /// The suite program: core from `core`, std from `root`, langarena from
 /// `langarena`, tests included.
+/// `std@1` as the toolchain loads it: its modules come from the source inventory in
+/// `core/std/hirsel.hcfg`, where several files can make up one module.
+pub fn std_manifest(root: &Path) -> PackageManifest {
+    let dir = root.join("core/std");
+    let mapping = hirsel_config_schema::std_sources(&dir)
+        .unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+    PackageManifest::mapped(
+        &dir,
+        PackageId::v1("std"),
+        mapping,
+        false,
+        vec![PackageId::v1("core")],
+    )
+}
+
 pub fn langarena_inputs(root: &Path, core: &Path, langarena: &Path) -> CorpusManifest {
     CorpusManifest {
         core: PackageId::v1("core"),
@@ -498,13 +513,7 @@ pub fn langarena_inputs(root: &Path, core: &Path, langarena: &Path) -> CorpusMan
                 dependencies: vec![],
                 toolchain: false,
             },
-            PackageManifest {
-                namespace: None,
-                package: PackageId::v1("std"),
-                sources: corpus_files(&root.join("core/std"), false),
-                dependencies: vec![PackageId::v1("core")],
-                toolchain: false,
-            },
+            std_manifest(root),
             PackageManifest {
                 namespace: None,
                 package: PackageId::v1("langarena"),

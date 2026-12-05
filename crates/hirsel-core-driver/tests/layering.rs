@@ -430,7 +430,10 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if from == "hirsel-driver-fixtures" => {
             matches!(
                 to,
-                "hirsel-core-ids" | "hirsel-core-resolve" | "hirsel-tape-format"
+                "hirsel-config-schema"
+                    | "hirsel-core-ids"
+                    | "hirsel-core-resolve"
+                    | "hirsel-tape-format"
             ) && kind == Kind::Production
         }
         (Class::TestFixture, _) => to == "hirsel-core-ids" && kind == Kind::Production,

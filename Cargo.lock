@@ -1584,6 +1584,7 @@ dependencies = [
 name = "hirsel-driver-fixtures"
 version = "0.2.0-pre"
 dependencies = [
+ "hirsel-config-schema",
  "hirsel-core-ids",
  "hirsel-core-resolve",
  "hirsel-tape-format",
