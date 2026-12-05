@@ -32,6 +32,18 @@ fn store(files: Dir, snapshot: Bytes) -> String waits {
     string.from(plan.digest)
 }
 
+fn ask(rate: front_rate.Handle, rule: front_rate.Rule, ip: Ip) -> front_rate.Decision waits {
+    let mut leaseless: Option[front_rate.Lease] = None
+    front_rate.admit(rate, rule, ip, mut leaseless)
+}
+
+fn limited(decision: front_rate.Decision) -> bool noalloc {
+    match decision {
+        Limited(_) => true,
+        _ => false,
+    }
+}
+
 fn receipt[G: shareable + send](coord: front_reload.Coordinator[G], epoch: u64, digest: String) {
     let current = front_reload.current(coord)
     assert(current.epoch == epoch && current.digest == digest)
@@ -161,20 +173,34 @@ fn debt_outlives_generation_and_bucket_resize(
     let mut coordinator = result.unwrap(front_reload.open(state, first, stage))
     let source = V4(192, 0, 2, 1)
     let other = V4(192, 0, 2, 2)
-    let initial = front_rate.Rule(zone: 0, class_id: 0, client: (60000000000, 2), global: None)
+    let initial = front_rate.Rule(
+        zone: 0,
+        class_id: 0,
+        client: (60000000000, 2),
+        global: None,
+        active: None,
+        per_client: None,
+    )
     for _ in 0u64 .. 3 {
-        assert(front_rate.admit(rate, initial, source) == Admit)
+        assert(ask(rate, initial, source) == Admit)
     }
-    assert(front_rate.admit(rate, initial, source) == Limited)
+    assert(limited(ask(rate, initial, source)))
     assert(
         result.unwrap(front_reload.apply(mut coordinator, 1, Reload(string.from(second)), stage))
             == 2,
     )
-    let smaller = front_rate.Rule(zone: 0, class_id: 0, client: (60000000000, 1), global: None)
-    assert(front_rate.admit(rate, smaller, source) == Limited)
-    assert(front_rate.admit(rate, smaller, other) == Admit)
-    assert(front_rate.admit(rate, smaller, other) == Admit)
-    assert(front_rate.admit(rate, smaller, other) == Limited)
+    let smaller = front_rate.Rule(
+        zone: 0,
+        class_id: 0,
+        client: (60000000000, 1),
+        global: None,
+        active: None,
+        per_client: None,
+    )
+    assert(limited(ask(rate, smaller, source)))
+    assert(ask(rate, smaller, other) == Admit)
+    assert(ask(rate, smaller, other) == Admit)
+    assert(limited(ask(rate, smaller, other)))
     let _ = std.task.cancel_join(take worker)
     let _ = take coordinator
     result.unwrap(host.remove_tree(base, name))

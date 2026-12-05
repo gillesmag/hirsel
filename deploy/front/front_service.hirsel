@@ -79,19 +79,17 @@ pub fn main(
     out: Stdout,
     err: Stderr,
 ) -> Result[(), Exit] waits {
-    if args.len(argv) == 1 {
-        if args.get(argv, 0) == Some("--serve") {
-            serve(files, asset_files, state, n, c, tasks, process, reload_wake, err)
-                ?=> |error| bad(err, take error)
-            return Ok(())
-        }
+    if args.len(argv) == 1 && args.get(argv, 0) == Some("--serve") {
+        serve(files, asset_files, state, n, c, tasks, process, reload_wake, err)
+            ?=> |error| front_check.refused(err, take error)
+        return Ok(())
     }
-    front_check.main(argv, files, out, err)
-}
-
-fn bad(err: Stderr, take error: front_reload.ReloadError) -> Exit waits {
-    let _ = stderr.write(err, "Front: \(front_reload.describe(error))\n")
-    Exit(status: 65)
+    if args.len(argv) == 2 && args.get(argv, 0) == Some("--check-config") {
+        let path = option.unwrap(args.get(argv, 1))
+        return front_check.run(files, asset_files, n, c, tasks, path, out, err)
+    }
+    let _ = stderr.write(err, "Usage: hirsel-front --serve | --check-config FILE\n")
+    Error(Exit(status: 64))
 }
 
 fn serve(
@@ -109,16 +107,15 @@ fn serve(
     std.file.read_bounded(files, mut raw, "baseline.hcfg", front_plan.CONFIG_BYTES_MAX)
         ?=> |error| ReadFailure(error)
     let plan = front_plan.compile(raw) ?=> |_| Binding("invalid launcher baseline")
-    if list.len(plan.intakes) != 2 {
-        return Error(Binding("launch requires an origin and a private readiness intake"))
-    }
-    let baseline = arc.new(take plan)
-    let launch = front_serving.Launch(
-        plan: arc.share(baseline),
-        files: files,
-        asset_files: asset_files,
-        endpoints: front_proxy.endpoints(baseline, n, c, tasks)?,
-    )
+    let launch = front_serving.make_launch(take plan, files, asset_files, n, c, tasks)?
+    let baseline = arc.share(launch.plan)
+    let front_serving.Prepared(
+        ready: take ready,
+        origin_cfg: take origin_cfg,
+        ready_cfg: take ready_cfg,
+        origin_budget,
+        ready_budget,
+    ) = front_serving.prepare(launch)?
     let stage: scoped[view] fn(
         take front_plan.Plan,
     ) -> Result[
@@ -130,33 +127,7 @@ fn serve(
         front_serving.stable_intakes(proposed, launch)?
         front_serving.bind(arc.new(take proposed), 0, launch)
     }
-    let ready = front_serving.bind(arc.share(baseline), 1, launch)?
-    let origin_cfg = front_serving.limits(baseline.intakes[0])
-    let ready_cfg = front_serving.limits(baseline.intakes[1])
-    let Some(
-        origin_budget,
-    ) = std.http.planned_supervisor_bytes(
-        origin_cfg,
-        1,
-        0,
-        0,
-        None,
-        Some(front_proxy.STREAM_GROUP_BYTES),
-    ) else {
-        return Error(Binding("invalid origin supervisor budget"))
-    }
-    let Some(
-        ready_budget,
-    ) = std.http.planned_supervisor_bytes(
-        ready_cfg,
-        2,
-        0,
-        0,
-        None,
-        Some(front_proxy.STREAM_GROUP_BYTES),
-    ) else {
-        return Error(Binding("invalid readiness supervisor budget"))
-    }
+    let (rate, take ledger) = front_rate.start(baseline.admission, c, tasks)?
     let origin = front_serving.bind_origin(n, baseline.intakes[0])?
     let readiness = front_serving.bind_readiness(n, baseline.intakes[1])?
     let control = host.listen_unix(n, "control", "reload.sock", 1)
@@ -177,6 +148,7 @@ fn serve(
                 err: err,
                 cfg: take origin_cfg,
                 plans: front_reload.plans(coordinator),
+                rate: front_rate.share(rate),
                 stop: take public_stop,
             ),
             channel.sender(events),
@@ -194,6 +166,7 @@ fn serve(
                 err: err,
                 cfg: take ready_cfg,
                 plans: take readiness_root,
+                rate: front_rate.share(rate),
                 stop: take private_stop,
             ),
             channel.sender(events),
@@ -240,6 +213,9 @@ fn serve(
     let _ = std.task.cancel_join(take signaller)
     let public_exit = task.join(take public)
     let private_exit = task.join(take private)
+    // Every connection, and with it every lease, has ended; the ledger still waits on
+    // this function's own handle.
+    let _ = std.task.cancel_join(take ledger)
     match (failure, public_exit, private_exit) {
         (false, Ok(Ok(())), Ok(Ok(()))) => Ok(()),
         _ => Error(Binding("a serving supervisor failed")),

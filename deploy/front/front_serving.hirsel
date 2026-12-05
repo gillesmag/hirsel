@@ -5,13 +5,54 @@ pub type Serving: shareable + send {
     state: Arc[State],
 }
 
-// What a handler sees: the head's plan state; each connection owns nothing yet.
-type Handled = std.http.PlannedState[State, ()]
+// What a handler sees: the head's plan state beside its connection's own context.
+type Handled = std.http.PlannedState[State, Connection]
 
 pub opaque type State: shareable + send {
     plan: Arc[front_plan.Plan],
     intake: u64,
     actions: List[Action],
+    rules: List[Option[front_rate.Rule]],
+}
+
+/// What one connection owns: a sender to the rate ledger and a one-item park for its
+/// lease. A capped request parks its armed lease there until the request ends on the
+/// wire; a promoted stream keeps it until the stream ends.
+pub type Connection: send {
+    rate: front_rate.Handle,
+    slot: Sender[front_rate.Lease],
+    parked: Receiver[front_rate.Lease],
+}
+
+/// The per-connection allowance: the park, the lease and room for one context.
+pub fn connection_bytes() -> Option[u64] noalloc {
+    int.checked_add(
+        int.checked_add(charge.channel(bytes[front_rate.Lease], 1)?, front_rate.lease_bytes()?)?,
+        bytes[Connection],
+    )
+}
+
+fn connection(rate: front_rate.Handle) -> Connection {
+    let (slot, parked): (Sender[front_rate.Lease], Receiver[front_rate.Lease]) = channel.new(1)
+    if let Some(take lease) = front_rate.unarmed(rate) {
+        let _ = channel.try_send(slot, take lease)
+    }
+    Connection(rate: front_rate.share(rate), slot: take slot, parked: take parked)
+}
+
+// Releases the lease once the request has ended on the wire. A promoted stream holds it
+// in the context it took with the socket, and drops it when the stream ends.
+fn request_done(selected: Handled, end: std.http.RequestEnd) waits {
+    if let Transferred = end {
+        return
+    }
+    let own = view selected.connection
+    let Ok(take parked) = channel.try_receive(own.parked) else {
+        return
+    }
+    let mut lease = take parked
+    front_rate.release(mut lease)
+    let _ = channel.try_send(own.slot, take lease)
 }
 
 type Action: shareable + send =
@@ -94,6 +135,7 @@ pub fn bind(
 ) -> Result[Arc[Serving], front_reload.ReloadError] waits {
     let table = plan.intakes[intake].table
     let mut actions: List[Action] = list.with_capacity(list.len(plan.routes))
+    let mut rules: List[Option[front_rate.Rule]] = list.with_capacity(list.len(plan.routes))
     for route in plan.routes {
         let action = if route.table == table {
             bind_action(route, plan.intakes[intake].limits.handler_bytes, launch)?
@@ -101,6 +143,14 @@ pub fn bind(
             OtherIntake
         }
         list.push(mut actions, take action)
+        let rule = match (route.table == table, view route.admission) {
+            (
+                true,
+                Some(name),
+            ) => Some(front_rate.bind_rule(name, plan.admission, launch.plan.admission)?),
+            _ => None,
+        }
+        list.push(mut rules, take rule)
     }
     let mut builder: std.router.Builder[Handled] = std.router.builder()
     for row in plan.tables[table].rows {
@@ -112,7 +162,8 @@ pub fn bind(
             ?=> |_| Binding("could not register route")
     }
     let routes = std.router.build(take builder) ?=> |_| Binding("could not index routes")
-    let state = arc.new(State(plan: take plan, intake: intake, actions: take actions))
+    let state = arc
+        .new(State(plan: take plan, intake: intake, actions: take actions, rules: take rules))
     Ok(arc.new(Serving(router: arc.new(take routes), state: take state)))
 }
 
@@ -121,9 +172,6 @@ fn bind_action(
     handler_bytes: u64,
     launch: Launch,
 ) -> Result[Action, front_reload.ReloadError] waits {
-    if route.admission != None {
-        return Error(Binding("route \(route.id) requires a stable rate handle in planned dispatch"))
-    }
     if let Some((_, gzip)) = route.gzip {
         let Proxy(..) = route.action else {
             return Error(Binding("route \(route.id) applies gzip, which only proxy routes serve"))
@@ -219,8 +267,71 @@ fn handle(
             }
             Ok(Reply(take response))
         },
-        Admit(index) => reply(req, mut out, state, index),
+        Admit(index) => {
+            if let Some(rule) = view state.rules[index] {
+                let decision = admitted(req, selected.connection, rule, state)
+                if decision != Admit {
+                    return Ok(Reply(refusal(decision)?))
+                }
+            }
+            reply(req, mut out, state, index)
+        },
     }
+}
+
+fn admitted(
+    req: std.http.Request,
+    own: Connection,
+    rule: front_rate.Rule,
+    state: State,
+) -> front_rate.Decision waits {
+    let Some(ip) = source_ip(req, state.plan.intakes[state.intake].source) else {
+        return Unavailable
+    }
+    let mut lease: Option[front_rate.Lease] = None
+    if front_rate.leased(rule) {
+        if let Ok(take parked) = channel.try_receive(own.parked) {
+            lease = Some(take parked)
+        }
+    }
+    let decision = front_rate.admit(own.rate, rule, ip, mut lease)
+    if let Some(take back) = take lease {
+        let _ = channel.try_send(own.slot, take back)
+    }
+    decision
+}
+
+// Hirsel gap: std.http.Request does not expose the source its ingress attributed, so
+// the Front reads its connector field again. The ingress has already refused a missing,
+// repeated or invalid field, and keys its own per-source sockets by the same address.
+fn source_ip(req: std.http.Request, source: front_v1.Source) -> Option[Ip] {
+    match (view source, std.http.transport_peer(req)) {
+        (_, IpPeer(ip)) => Some(std.net.unmap_v4(ip)),
+        (RestrictedConnector(field, ..), UnixPeer) => {
+            let raw = std.http.field(req, string.as_bytes(field))?
+            Some(std.net.unmap_v4(std.net.parse_canonical_ip(raw)?))
+        },
+        _ => None,
+    }
+}
+
+// nginx answers limit_req with its status and limit_conn with 503; the Front's rate
+// status is 429 with Retry-After (RFC 6585 section 4).
+fn refusal(decision: front_rate.Decision) -> Result[std.http.Response, std.http.HandlerError] {
+    let mut response = match decision {
+        Limited(wait) => {
+            let mut limited = std.http.response(429, list.new(), false)?
+            std.http.header(
+                mut limited,
+                std.http.copy_bytes(b"Retry-After"),
+                string.into_bytes(string.from("\(wait)")),
+            )?
+            take limited
+        },
+        _ => std.http.response(503, list.new(), false)?,
+    }
+    front_proxy.no_store(mut response)?
+    Ok(take response)
 }
 
 fn reply(
@@ -287,18 +398,118 @@ pub fn limits(intake: front_plan.Intake) -> std.http.Config noalloc {
     take config
 }
 
-pub fn bind_origin(
+/// Everything the image's grants decide before a listener binds. `--check-config` and
+/// `--serve` both build their launch here and `prepare` it, so check accepts exactly
+/// what serve accepts.
+pub fn make_launch(
+    take plan: front_plan.Plan,
+    files: Dir,
+    asset_files: Dir,
     n: Net,
-    intake: front_plan.Intake,
-) -> Result[std.http.Ingress, front_reload.ReloadError] waits {
+    c: Clock,
+    tasks: Tasks,
+) -> Result[Launch, front_reload.ReloadError] {
+    if list.len(plan.intakes) != 2 {
+        return Error(Binding("launch requires an origin and a private readiness intake"))
+    }
+    let baseline = arc.new(take plan)
+    let endpoints = front_proxy.endpoints(baseline, n, c, tasks)?
+    Ok(Launch(
+        plan: take baseline,
+        files: files,
+        asset_files: asset_files,
+        endpoints: take endpoints,
+    ))
+}
+
+/// The launch plan bound on both intakes, with its listener shapes, rate ledger and
+/// supervisor budgets checked.
+pub type Prepared: send {
+    ready: Arc[Serving],
+    origin_cfg: std.http.Config,
+    ready_cfg: std.http.Config,
+    origin_budget: u64,
+    ready_budget: u64,
+}
+
+pub fn prepare(launch: Launch) -> Result[Prepared, front_reload.ReloadError] waits {
+    let plan = view launch.plan
+    origin_shape(plan.intakes[0])?
+    readiness_shape(plan.intakes[1])?
+    let _ = front_rate.funding(plan.admission)?
+    let Some(context) = connection_bytes() else {
+        return Error(Binding("connection context budget overflows"))
+    }
+    let _ = bind(arc.share(launch.plan), 0, launch)?
+    let ready = bind(arc.share(launch.plan), 1, launch)?
+    let origin_cfg = limits(plan.intakes[0])
+    let ready_cfg = limits(plan.intakes[1])
+    let Some(
+        origin_budget,
+    ) = std.http.planned_supervisor_bytes(
+        origin_cfg,
+        1,
+        context,
+        0,
+        None,
+        Some(front_proxy.STREAM_GROUP_BYTES),
+    ) else {
+        return Error(Binding("invalid origin supervisor budget"))
+    }
+    let Some(
+        ready_budget,
+    ) = std.http.planned_supervisor_bytes(
+        ready_cfg,
+        2,
+        context,
+        0,
+        None,
+        Some(front_proxy.STREAM_GROUP_BYTES),
+    ) else {
+        return Error(Binding("invalid readiness supervisor budget"))
+    }
+    Ok(Prepared(
+        ready: take ready,
+        origin_cfg: take origin_cfg,
+        ready_cfg: take ready_cfg,
+        origin_budget: origin_budget,
+        ready_budget: ready_budget,
+    ))
+}
+
+fn origin_shape(intake: front_plan.Intake) -> Result[(), front_reload.ReloadError] {
     let (
-        Unix(grant: root, path, backlog),
-        RestrictedConnector(field, pending_heads: pending),
+        Unix(backlog, ..),
+        RestrictedConnector(field, ..),
     ) = (view intake.listener, view intake.source) else {
         return Error(Binding("public origin requires a restricted Unix grant"))
     }
     if field != "cf-connecting-ip" || backlog > 65535 {
         return Error(Binding("public origin has an unsupported connector field or backlog"))
+    }
+    Ok(())
+}
+
+fn readiness_shape(intake: front_plan.Intake) -> Result[(), front_reload.ReloadError] {
+    let (TcpPair(backlog, ..), TransportPeer) = (view intake.listener, view intake.source) else {
+        return Error(Binding("private readiness requires two TCP grants"))
+    }
+    if backlog > 65535 {
+        return Error(Binding("private readiness backlog exceeds u16"))
+    }
+    Ok(())
+}
+
+pub fn bind_origin(
+    n: Net,
+    intake: front_plan.Intake,
+) -> Result[std.http.Ingress, front_reload.ReloadError] waits {
+    origin_shape(intake)?
+    let (
+        Unix(grant: root, path, backlog),
+        RestrictedConnector(pending_heads: pending, ..),
+    ) = (view intake.listener, view intake.source) else {
+        fail("prepared origin lost its shape")
     }
     let listener = host.listen_unix(n, root, path, int.truncate(backlog))
         ?=> |_| Binding("could not bind public origin listener")
@@ -327,11 +538,9 @@ pub fn bind_readiness(
     n: Net,
     intake: front_plan.Intake,
 ) -> Result[std.http.Ingress, front_reload.ReloadError] waits {
+    readiness_shape(intake)?
     let (TcpPair(port, backlog), TransportPeer) = (view intake.listener, view intake.source) else {
-        return Error(Binding("private readiness requires two TCP grants"))
-    }
-    if backlog > 65535 {
-        return Error(Binding("private readiness backlog exceeds u16"))
+        fail("prepared readiness lost its shape")
     }
     let (
         take v6,
@@ -358,6 +567,7 @@ pub type Server: send {
     err: Stderr,
     cfg: std.http.Config,
     plans: front_reload.Plans[Serving],
+    rate: front_rate.Handle,
     stop: Receiver[u64],
 }
 
@@ -394,21 +604,27 @@ pub fn run(take server: Server) -> Result[(), std.http.ServeError] waits {
         err,
         cfg: take cfg,
         plans: take plans,
+        rate: take rate,
         stop: take stop,
     ) = take server
+    let Some(context) = connection_bytes() else {
+        fail("prepared connection context lost its budget")
+    }
     let serving: std.http.PlanServing[
         Generation,
         State,
-        (),
+        Connection,
         (),
         (),
     ] = std.http.PlanServing(
         routes: router,
         body_policy: Some(std.http.BodyPolicy(steps: 32768, decide: body_policy)),
         state: serving_state,
-        connection_bytes: 0,
-        make_connection: fn() {},
-        request_done: None,
+        connection_bytes: context,
+        make_connection: fn() -> Connection {
+            connection(rate)
+        },
+        request_done: Some(request_done),
         stream_bytes: 0,
         make_stream: fn(_plan: Arc[Generation]) -> Option[()] {
             None

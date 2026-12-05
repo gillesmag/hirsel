@@ -53,5 +53,5 @@ pkg_v1.Package(
             ),
         ],
     )),
-    program: Some(Program(module: Some("front_check"), grants: None)),
+    program: Some(Program(module: Some("main"), grants: None)),
 )

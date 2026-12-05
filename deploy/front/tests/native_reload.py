@@ -8,8 +8,10 @@ script keeps only what that law does not check: `--check-config`, the asset
 mount, the over-cap 413 with nothing forwarded, the control-socket trigger, a
 refusal while the previous epoch still drains, an ungranted file route, the
 `rollback` manifest, forwarded-header stripping, recovery from the
-committed record after a restart, and response gzip in the shape of nginx-tests
-`gzip.t`, with the transform taken from `fixtures/registry.hcfg`.
+committed record after a restart, response gzip in the shape of nginx-tests
+`gzip.t`, and admission in the shape of `limit_req.t` and `limit_conn.t`. The
+transform and the admission are taken from `fixtures/registry.hcfg`, and
+`--check-config` must accept that file and refuse what a reload refuses.
 """
 
 import argparse
@@ -37,6 +39,27 @@ TRANSFORM = re.search(r'\(\s*"text-gzip",\s*(Gzip\(.*?\)),\s*\)',
 MIN_BYTES = int(re.search(r"min_bytes: (\d+)", TRANSFORM)[1])
 MAX_BYTES = int(re.search(r"max_bytes: (\d+)", TRANSFORM)[1])
 MEDIA = re.search(r'media_prefixes: \["([^"]+)"', TRANSFORM)[1]
+
+
+def balanced(text, start):
+    """The parenthesized expression that opens at the first `(` from start."""
+    depth, at = 0, text.index("(", start)
+    for end in range(at, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[end], 0)
+        if depth == 0:
+            return text[start:end + 1]
+    raise AssertionError("unbalanced")
+
+
+REGISTRY = (PACKAGE / "fixtures/registry.hcfg").read_text()
+# The Registry's admission, verbatim, with its submit class's client bucket and caps.
+ADMISSION = balanced(REGISTRY, REGISTRY.index("Admission("))
+SUBMIT = balanced(ADMISSION, re.search(r'"submit",\s*Class\(', ADMISSION).end() - 1)
+CLIENT = re.search(r'client: "([^"]+)"', SUBMIT)[1]
+INTERVAL_NS, BURST = map(int, re.search(
+    r'\("%s", Bucket\(interval_ns: (\d+), burst: (\d+)\)\)' % CLIENT, ADMISSION).groups())
+PER_CLIENT = int(re.search(r"active_per_client: Some\((\d+)\)", SUBMIT)[1])
+ACTIVE = int(re.search(r"\bactive: Some\((\d+)\)", SUBMIT)[1])
 # Incompressible: its gzip stream is longer than the input, the codec's worst case.
 NOISE = random.Random(4492).randbytes(MAX_BYTES + 1)
 # Served by the upstream on GET and HEAD; `ETag` is strong so its weakening is visible.
@@ -62,7 +85,7 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
             limits: Limits(sockets: 4, per_source: 4, body_max: 64, body_ms: 1500,
                 handler_ms: 2000, handler_bytes: 262144, streams: 1))),
     ],
-    queries: [], admission: Admission(clients_max: 1, clients: [], classes: []),
+    queries: [], admission: {ADMISSION},
     transforms: [("text-gzip", {TRANSFORM})], cache: CachePolicy(private_request_fields: [], private_upstream_fields: [],
         overrides: []),
     files: [
@@ -87,6 +110,9 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
             request_body_max: Some({cap}), response_body_max: Some(64))),
         ("reference", Route(table: "public", paths: [Exact("/reference")],
             action: Proxy(upstream: "next", failure: Gateway), response_body_max: Some(64))),
+        ("submit", Route(table: "public", paths: [Exact("/v1/submit")], methods: Some([Post]),
+            admission: Some("submit"), action: Proxy(upstream: "old", failure: Gateway),
+            request_body_max: Some(1), response_body_max: Some(64))),
         ("text", Route(table: "public", paths: [Exact("/text/large"), Exact("/text/small"),
             Exact("/text/ceiling"), Exact("/text/over")],
             action: Proxy(upstream: "old", failure: Gateway), transform: Some("text-gzip"))),
@@ -172,8 +198,17 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         assert self.headers.get("CF-Connecting-IP") is None
         assert self.headers.get("X-Forwarded-For") is None
         assert self.headers.get("Cookie") is None
-        length = int(self.headers["Content-Length"])
+        length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length)
+        if self.path == "/v1/submit":
+            # An empty reply ends its exchange Completed; a body is relayed as a stream.
+            reply = b"ok" if body == b"s" else b""
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            if reply:
+                self.wfile.write(reply)
+            return
         self.server.transfers.append((self.headers["Host"], body))
         if len(body) != length:
             return
@@ -295,6 +330,99 @@ def compression(origin):
     assert "Content-Encoding" not in headers, headers
 
 
+def source(ip):
+    return f"Host: front.example\r\nCF-Connecting-IP: {ip}\r\n".encode()
+
+
+def submit(sock, incoming, ip):
+    sock.sendall(b"POST /v1/submit HTTP/1.1\r\n" + source(ip) + b"Content-Length: 0\r\n\r\n")
+    return read_full(incoming)
+
+
+def hold(origin, ip):
+    """A submit admitted and held open: its 100 (Continue) means the handler has it."""
+    sock = unix(origin)
+    incoming = sock.makefile("rb")
+    sock.sendall(b"POST /v1/submit HTTP/1.1\r\n" + source(ip) +
+                 b"Content-Length: 1\r\nExpect: 100-continue\r\n\r\n")
+    return sock, incoming, read_full(incoming)[0]
+
+
+def admitted_again(origin, ip):
+    """A released lease reaches the ledger after its reply: retry the refusal briefly."""
+    deadline = time.monotonic() + 4
+    while True:
+        sock, incoming, status = hold(origin, ip)
+        if status == 100:
+            return sock, incoming
+        incoming.close()
+        sock.close()
+        assert status == 503 and time.monotonic() < deadline, status
+        time.sleep(0.02)
+
+
+def rate(origin):
+    """limit_req.t with burst=N nodelay: N+1 pass, N+2 gets 429, and returns the refill time."""
+    first = "198.51.100.1"
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        for _ in range(BURST + 1):
+            status, headers, _ = submit(sock, incoming, first)
+            assert status == 200, (status, dict(headers))
+        status, headers, _ = submit(sock, incoming, first)
+        refilled = time.monotonic() + INTERVAL_NS / 1e9
+        assert status == 429, status
+        assert 1 <= int(headers["Retry-After"]) <= -(-INTERVAL_NS // 10**9), dict(headers)
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        assert submit(sock, incoming, "198.51.100.2")[0] == 200
+    return first, refilled
+
+
+def leases(origin):
+    """limit_conn.t: a client holds at most its per-client cap, and each end returns a lease."""
+    client, other = "198.51.100.3", "198.51.100.4"
+    with contextlib.ExitStack() as live:
+        held = []
+        for _ in range(PER_CLIENT):
+            sock, incoming, status = hold(origin, client)
+            live.callback(sock.close)
+            live.callback(incoming.close)
+            assert status == 100, status
+            held.append((sock, incoming))
+        sock, incoming, status = hold(origin, client)
+        incoming.close()
+        sock.close()
+        assert status == 503, status
+        # The class cap is wider than one client's: another source is admitted meanwhile.
+        assert PER_CLIENT < ACTIVE
+        sock, incoming, status = hold(origin, other)
+        live.callback(sock.close)
+        live.callback(incoming.close)
+        assert status == 100, status
+        # A peer that goes away returns its lease.
+        lost, lost_reading = held.pop(0)
+        lost_reading.close()
+        lost.close()
+        sock, incoming = admitted_again(origin, client)
+        live.callback(sock.close)
+        live.callback(incoming.close)
+        held.append((sock, incoming))
+        # A completed exchange returns its lease while its connection stays open.
+        done, done_reading = held.pop(0)
+        done.sendall(b"x")
+        assert read_full(done_reading)[0] == 200
+        sock, incoming = admitted_again(origin, client)
+        live.callback(sock.close)
+        live.callback(incoming.close)
+        held.append((sock, incoming))
+        # A reply relayed as a stream returns its lease when the stream ends.
+        streamed, streamed_reading = held.pop(0)
+        streamed.sendall(b"s")
+        assert read_full(streamed_reading)[::2] == (200, b"ok")
+        sock, incoming = admitted_again(origin, client)
+        live.callback(sock.close)
+        live.callback(incoming.close)
+
+
 def run(hirsel, binary, work, libraries, server):
     config, state, tunnel, control_dir, asset_files = [
         work / name for name in ("config", "state", "tunnel", "control", "assets")]
@@ -313,11 +441,20 @@ def run(hirsel, binary, work, libraries, server):
         (config / name).write_bytes(body)
     (asset_files / "asset.txt").write_bytes(b"static asset\n")
     first, next_digest = bundle(state, a), bundle(state, b)
-    unbound = bundle(state, b.replace(b'"front-config"', b'"not-granted"', 1))
+    unbound_config = b.replace(b'"front-config"', b'"not-granted"', 1)
+    unbound = bundle(state, unbound_config)
+    (config / "unbound.hcfg").write_bytes(unbound_config)
+    (config / "registry.hcfg").write_text(REGISTRY)
+    (config / "enrollment.json").write_bytes(b"{}\n")
+    registry_ports = sorted(int(p) for p in re.findall(r"Upstream\(port: (\d+)", REGISTRY))
+    ready_port = re.search(r"TcpPair\(port: (\d+)", REGISTRY)[1]
     net = (f"UnixRoot tunnel {tunnel};UnixListen tunnel origin.sock;"
            f"UnixRoot control {control_dir};UnixListen control reload.sock;"
            f"Listen ::/0 {port}-{port};Listen 0.0.0.0/0 {port}-{port};"
-           f"Connect 127.0.0.1/32 {upstream_port}-{upstream_port}")
+           f"Connect 127.0.0.1/32 {upstream_port}-{upstream_port};"
+           # The Registry's own listener and upstreams, for `--check-config registry.hcfg`.
+           f"Listen ::/0 {ready_port}-{ready_port};Listen 0.0.0.0/0 {ready_port}-{ready_port};"
+           f"Connect 127.0.0.1/32 {registry_ports[0]}-{registry_ports[-1]}")
     # `assets@1` comes from the package's committed vendor store, offline.
     command = [hirsel, "build", PACKAGE, "--frozen", "--package-store", PACKAGE / "vendor",
                "--entry", "hirsel.ai/front@1/main/main",
@@ -331,8 +468,19 @@ def run(hirsel, binary, work, libraries, server):
     subprocess.run(command, check=True)
     checked = subprocess.check_output([binary, "--check-config", "baseline.hcfg"], cwd=work)
     assert checked.splitlines()[0] == f"sha256={first}".encode(), checked
+    subprocess.run([binary, "--check-config", "registry.hcfg"], cwd=work, check=True,
+                   stdout=subprocess.DEVNULL)
+    unchecked = subprocess.run([binary, "--check-config", "unbound.hcfg"], cwd=work,
+                               capture_output=True)
+    assert unchecked.returncode == 65, unchecked
     child = start(binary, work, origin, control)
     try:
+        # The refill wait outlasts an idle connection, so admission runs before any is held.
+        limited_source, refilled = rate(origin)
+        leases(origin)
+        time.sleep(max(0, refilled - time.monotonic()) + 0.05)
+        with unix(origin) as sock, sock.makefile("rb") as incoming:
+            assert submit(sock, incoming, limited_source)[0] == 200
         with contextlib.ExitStack() as live:
             keep = live.enter_context(unix(origin))
             reading = live.enter_context(keep.makefile("rb"))
@@ -356,6 +504,8 @@ def run(hirsel, binary, work, libraries, server):
             assert read_response(holding)[0] == 200
             refused = settled(control, state, 2, unbound)
             assert refused.startswith(b"error file route"), refused
+            # `--check-config` refuses with the reload's own diagnostic.
+            assert unchecked.stderr == b"Front: " + refused[len(b"error "):] + b"\n", unchecked
             assert wake(control, state, 2, rollback=True) == b"ok 3"
             assert request(keep, reading) == (200, b"old\n")
     finally:

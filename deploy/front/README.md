@@ -8,7 +8,9 @@ HCFG bundle, and replaces that policy without restarting or rebinding.
 ## Commands
 
 - `hirsel-front --check-config FILE` compiles `FILE` from the config directory and
-  prints the plan summary, starting with `sha256=<bundle digest>`.
+  binds it as `--serve` binds its baseline, under the image's own grants, without
+  listening. It prints the plan summary, starting with `sha256=<bundle digest>`;
+  a refusal is printed as `Front: <reason>`, the reason a reload would give.
 - `hirsel-front --serve` serves the epoch last committed in the state directory
   and accepts reloads until SIGTERM. With no commit yet, it starts from
   `baseline.hcfg` in the config directory, whose bundle must already be in the

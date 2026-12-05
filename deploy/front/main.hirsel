@@ -1,16 +1,15 @@
-pub fn main(argv: Args, files: Dir, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
-    if args.len(argv) == 2 {
-        let flag = option.unwrap(args.get(argv, 0))
-        if flag == "--check-config" {
-            let path = option.unwrap(args.get(argv, 1))
-            return check_file(files, path, out, err)
-        }
-    }
-    let _ = stderr.write(err, "Usage: hirsel-front --check-config FILE\n")
-    Error(Exit(status: 64))
-}
-
-fn check_file(files: Dir, path: String, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+/// `--check-config FILE` compiles FILE from the config directory and prepares it as
+/// `--serve` prepares its baseline, under the same grants, without binding a listener.
+pub fn run(
+    files: Dir,
+    asset_files: Dir,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    path: String,
+    out: Stdout,
+    err: Stderr,
+) -> Result[(), Exit] waits {
     let mut snapshot: Bytes = list.new()
     if let Error(
         _,
@@ -20,7 +19,11 @@ fn check_file(files: Dir, path: String, out: Stdout, err: Stderr) -> Result[(), 
     }
     match front_plan.compile(snapshot) {
         Ok(plan) => {
-            stdout.write(out, summary(plan)) ?=> |_| Exit(status: 74)
+            let text = summary(plan)
+            let launch = front_serving.make_launch(take plan, files, asset_files, n, c, tasks)
+                ?=> |error| refused(err, take error)
+            let _ = front_serving.prepare(launch) ?=> |error| refused(err, take error)
+            stdout.write(out, text) ?=> |_| Exit(status: 74)
             Ok(())
         },
         Error(report) => {
@@ -35,6 +38,12 @@ fn check_file(files: Dir, path: String, out: Stdout, err: Stderr) -> Result[(), 
             Error(Exit(status: 65))
         },
     }
+}
+
+/// The one refusal line `--serve` and `--check-config` print for a launch they refuse.
+pub fn refused(err: Stderr, take error: front_reload.ReloadError) -> Exit waits {
+    let _ = stderr.write(err, "Front: \(front_reload.describe(error))\n")
+    Exit(status: 65)
 }
 
 fn summary(plan: front_plan.Plan) -> String {
