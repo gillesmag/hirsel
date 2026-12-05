@@ -576,6 +576,10 @@ pkg_v1.Package(
                 "store@1/store/store_directory_admission_native",
                 TestRun(root_limit: Some(268435456)),
             ),
+            (
+                "store@1/store/idle_answers_past_refused_second_open",
+                TestRun(root_limit: Some(1610612736)),
+            ),
             ("store@1/store/journal_follow_publishes_once", TestRun(root_limit: Some(134217728))),
             (
                 "store@1/store/journal_follow_publishes_byte_cap_prefix",

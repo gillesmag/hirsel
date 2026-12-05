@@ -169,6 +169,44 @@ fn idle_past_connection_waits_across_units(tasks: Tasks) -> u32 waits {
     got + sent
 }
 
+// Hand the root unit a client of a new connection, then wait on it.
+fn parked_receiver(take back: Client[Client[u32]]) -> u32 waits {
+    let made: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
+    let (client, take inbox) = result.unwrap(take made)
+    result.unwrap(conn.send(back, take client))
+    match conn.receive(inbox) {
+        Ok(n) => n,
+        Error(_) => 0,
+    }
+}
+
+// FAIL-15 and Cells across units: a helper unit that starts waiting in
+// conn.receive before the run's first provided clock waits like any other
+// connection wait (a Store's journal unit opened before the test's clock). The
+// run is quiet once the root sleeps on the virtual clock, so the driver's idle
+// answers the sleep's deadline. The root then sends 7 to the helper.
+// expect: run idle_past_a_unit_waiting_before_the_clock(tasks) = 7
+fn idle_past_a_unit_waiting_before_the_clock(tasks: Tasks) -> u32 waits {
+    let backs: Result[(Client[Client[u32]], Inbox[Client[u32]]), Capacity] = conn.new(1, bytes 0)
+    let (back, take answers) = result.unwrap(take backs)
+    let helper = result.unwrap(task.spawn_unit(tasks, bytes 4096, take back, parked_receiver))
+    let poke = result.unwrap(conn.receive(answers))
+    let (c, h) = provide.clock(0, 0)
+    let (stop, stopping): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let driver = task.spawn(
+        tasks,
+        bytes 65536,
+        IdleDriver(hand: take h, stop: take stopping),
+        idle_driver,
+    )
+    host.sleep_until(c, 1000000)
+    send_last(take poke, 7u32)
+    let got = result.unwrap(task.join(take helper))
+    result.unwrap(channel.send(stop, ()))
+    result.unwrap(task.join(take driver))
+    got
+}
+
 // An idle host listener leaves the net poller installed. The internal connection
 // waiter must still let the served port return None before the root sends its reply.
 // test-net: Listen 127.0.0.1/32 1-65535

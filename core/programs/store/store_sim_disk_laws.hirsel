@@ -408,3 +408,58 @@ fn idle_answers_past_open_directory_and_dropped_listener(
     result.unwrap(task.join(take driver))
     close(take db)
 }
+
+type RefusedProbe: send {
+    dir: Dir,
+    clock: Clock,
+    tasks: Tasks,
+    random: Random
+}
+
+fn refused_then_sleep(take job: RefusedProbe) -> bool waits {
+    let RefusedProbe(dir, clock, tasks, random) = take job
+    match open(
+        tasks,
+        dir,
+        clock,
+        random,
+        writer_opening(Directory, 536870912u64, default_settings()),
+    ) {
+        Ok(take db) => {
+            let _ = close(take db)
+            true
+        },
+        Error(_) => {
+            host.sleep_until(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 125))
+            false
+        },
+    }
+}
+
+// 4456 repro: a second open of a held Directory Store is refused, and its task then sleeps
+// on a virtual clock. clock.idle must answer that 125 ms deadline. On tmpfs and ext4
+// data=ordered it does; with the Store on ext4 data=writeback (zero_extension = false)
+// clock.idle never returns.
+@test
+fn idle_answers_past_refused_second_open(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let held = result
+        .unwrap(open(tasks, dir, c, r, writer_opening(Directory, 536870912u64, default_settings())))
+    let (vclock, take initial) = provide.clock(0, 0)
+    let mut hand = take initial
+    let worker = task.spawn(
+        tasks,
+        bytes 805306368,
+        RefusedProbe(dir, clock: vclock, tasks, random: r),
+        refused_then_sleep,
+    )
+    assert(clock.idle(mut hand) == Some(125000000u64))
+    clock.advance_to(mut hand, 125000000u64)
+    assert(result.unwrap(task.join(take worker)) == false)
+    close(take held)
+}

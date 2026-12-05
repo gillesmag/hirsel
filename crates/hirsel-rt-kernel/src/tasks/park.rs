@@ -1,5 +1,6 @@
 //! Fiber entry, stack mount/unmount, checkpoints, TLS transitions and local parking.
 use super::*;
+use crate::readiness::quiescence::Decision;
 
 /// # Safety
 /// Called on the active fiber, with no Rust references held to scheduler/task state.
@@ -124,9 +125,26 @@ pub unsafe fn park_unit_alone(
         if returnable && run.vacates {
             return false;
         }
+        // A connection wait is inside the run (FAIL-15): parked here, the unit
+        // counts quiet as its scheduler's idle would count it, so the run can
+        // still quiesce once a clock is provided after this park.
+        let quiet = run.lang_waits();
+        if quiet {
+            match run.quiet() {
+                Decision::Park | Decision::Idle => {}
+                Decision::Run => {
+                    run.active();
+                    return false;
+                }
+                Decision::Deadlock => unreachable!("a connection wait is never a deadlock"),
+            }
+        }
         leave_task_tls();
         crate::funding::Funding::unbind();
         crate::units::park(None);
+        if quiet {
+            run.active();
+        }
         stop::resume_parked_guest(task);
     }
     true
