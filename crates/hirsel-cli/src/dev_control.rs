@@ -1,4 +1,6 @@
-use super::{CONTROL_POLL, Error, STOP, fallback_sources, link, source_state, sources, stopped};
+use super::{
+    CONTROL_POLL, Error, STOP, fallback_sources, link, served, source_state, sources, stopped,
+};
 use crate::launcher::{dev::DeskEndpoint, session::InstallRefusal};
 use crate::operator_cli::{
     finite::{Envelope, Failure},
@@ -53,6 +55,7 @@ pub(super) struct State {
     addresses: Arc<Value>,
     desk: Arc<Mutex<Option<DeskEndpoint>>>,
     desk_ask: Arc<AtomicU64>,
+    served: Arc<Mutex<Option<served::Served>>>,
 }
 
 struct Session {
@@ -153,6 +156,7 @@ impl State {
             addresses: Arc::new(addresses),
             desk: Arc::new(Mutex::new(None)),
             desk_ask: Arc::new(AtomicU64::new(0)),
+            served: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -166,6 +170,10 @@ impl State {
 
     pub(super) fn active(&self, active: Option<Value>) {
         self.session.lock().unwrap().active = active;
+    }
+
+    pub(super) fn served(&self, served: Option<served::Served>) {
+        *self.served.lock().unwrap() = served;
     }
 
     pub(super) fn begin(&self, edit: String) -> io::Result<u64> {
@@ -240,7 +248,7 @@ fn outcome(reply: &Value) -> Result<Option<Outcome>, Failure> {
     serde_json::from_value(reply["state"].clone()).map_err(|error| Failure::io(error.into()))
 }
 
-fn socket_path(server: &Path) -> io::Result<PathBuf> {
+pub(super) fn socket_path(server: &Path) -> io::Result<PathBuf> {
     let identity = fs::metadata(server)?;
     let digest = Sha256::digest(server.as_os_str().as_encoded_bytes());
     let path = hirsel_host_tools::runtime_directory("hirsel")?;
@@ -252,7 +260,7 @@ fn socket_path(server: &Path) -> io::Result<PathBuf> {
     )))
 }
 
-fn at_socket<T: Send>(
+pub(super) fn at_socket<T: Send>(
     path: &Path,
     open: impl FnOnce(&Path) -> io::Result<T> + Send,
 ) -> io::Result<T> {
@@ -330,6 +338,10 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     (&mut peer).take(max_read).read_to_end(&mut request)?;
     if let Some(body) = request.strip_prefix(DESK_PREFIX) {
         return serve_desk(peer, state, body);
+    }
+    if request == served::REQUEST {
+        let current = state.served.lock().unwrap().clone();
+        return served::answer(peer, current);
     }
     if request.len() as u64 > MESSAGE_BYTES {
         return Err(io::ErrorKind::InvalidInput.into());

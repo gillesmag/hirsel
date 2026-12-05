@@ -168,11 +168,16 @@ pub(crate) fn run_swift_remote(options: Options) -> Result<i32, Error> {
     })
 }
 
+/// The Describe of `executable`: from the live dev session that serves it when it is
+/// one of that session's packed generations, otherwise from a bounded child.
 pub(crate) fn describe(
     executable: &Path,
     n_place: u64,
     timeout: Duration,
 ) -> Result<Vec<u8>, Error> {
+    if let Some(response) = crate::request::launch::dev::served::describe(executable, n_place)? {
+        return Ok(response);
+    }
     describe_at(executable, n_place, timeout, None)
 }
 

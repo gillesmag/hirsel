@@ -212,11 +212,6 @@ ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:hirsel-cli-unittest-openat2-23"]
-ticket = "linux-ci run 47473359485 (B0)"
-owner = "Compiler"
-first_red = "41e2cba6"
-
 [reds."//:hirsel-cli-unittest-openat2-25"]
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"

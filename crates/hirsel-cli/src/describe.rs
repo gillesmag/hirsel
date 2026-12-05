@@ -96,7 +96,7 @@ pub(crate) fn describe_child_at(
     child(executable, n_place, timeout, None, workdir, &[])
 }
 
-fn packed_module_recipe(path: &Path) -> Option<hirsel_core_ids::ContentHash> {
+pub(crate) fn packed_module_recipe(path: &Path) -> Option<hirsel_core_ids::ContentHash> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut header = [0u8; 120];
     file.read_exact(&mut header).ok()?;

@@ -33,6 +33,8 @@ mod directory;
 mod link;
 #[path = "dev_proxy.rs"]
 mod proxy;
+#[path = "dev_served.rs"]
+pub(crate) mod served;
 #[path = "dev_session.rs"]
 mod session;
 #[path = "dev_telemetry.rs"]
@@ -305,9 +307,17 @@ impl Supervisor<'_> {
             proof,
         });
         self.control.set_desk(desk_endpoint);
-        self.control.active(Some(image_ref_json(
-            self.active.as_ref().unwrap().image.reference,
-        )));
+        let active = self.active.as_ref().unwrap();
+        self.control
+            .active(Some(image_ref_json(active.image.reference)));
+        self.control
+            .served(active.image.packed.as_ref().zip(active.proof.as_ref()).map(
+                |(packed, proof)| served::Served {
+                    digest: packed.digest,
+                    n_place: self.options.n_place,
+                    describe: proof.describe.as_slice().into(),
+                },
+            ));
         self.publish_sdk()?;
         self.lifecycle(
             "Serving",
@@ -399,6 +409,7 @@ impl Supervisor<'_> {
         self.current.lock().unwrap().publish(None);
         self.control.set_desk(None);
         self.control.active(None);
+        self.control.served(None);
         if let Some(active) = self.active.take()
             && active.child.is_none()
             && let Some(packed) = &mut self.packed

@@ -686,6 +686,17 @@ Both commands accept a program directory or a built executable. They share
 the Describe allowance, timeout, and native build options. Only `sdk ts`
 takes `--output`.
 
+A built executable that is a generation of a live `hirsel dev` session, the
+packed Place module at `<package>/.hirsel-dev/gen/<n>/place`, is described by
+that session: the command takes the Describe the session's Place reported over
+the session's control socket, because the session already admitted and verified
+that release. The module's digest must equal the digest of the module the session
+serves. Otherwise the command refuses with `DevSessionStale`, or with
+`DevSessionUnready` when the session serves no release, and the user waits for
+the session's reload. A session that serves the module under another Describe
+allowance cannot answer for that allowance, so the command admits the release
+itself, as it does when no session serves the package.
+
 The manifest is a compact UTF-8 JSON object with lexicographically sorted
 object keys and a final newline. The writer omits the optional hooks field when the Place has no session hooks.
 

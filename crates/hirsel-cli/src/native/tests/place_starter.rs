@@ -458,8 +458,11 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
     dev.wait_for(PUBLIC);
     let stdout = fs::read_to_string(&dev.output).unwrap();
     let public = address(&stdout, PUBLIC);
-    checked(
-        Command::new(&fixture.compiler)
+    // The session serving `image` answers its Describe; a generation it does not
+    // serve is refused rather than described from the session's release.
+    let sdk = |image: &Path| {
+        let mut command = Command::new(&fixture.compiler);
+        command
             .args(["sdk", "ts"])
             .arg(image)
             .args([
@@ -470,8 +473,24 @@ pub(super) fn keyed_place_wire(fixture: &super::Fixture, image: &Path) {
                 "--output",
             ])
             .arg(fixture.law.path("sdk/runner"))
-            .current_dir(fixture.law.dir.path()),
+            .current_dir(fixture.law.dir.path())
+            .env("XDG_RUNTIME_DIR", fixture.law.path("run"));
+        command
+    };
+    let stale = fixture.law.path("runner/.hirsel-dev/gen/stale/place");
+    let mut bytes = fs::read(image).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fixture
+        .law
+        .write("runner/.hirsel-dev/gen/stale/place", bytes);
+    let refused = sdk(&stale).output().unwrap();
+    let why = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && why.contains("DevSessionStale"),
+        "{why}"
     );
+    fs::remove_dir_all(stale.parent().unwrap()).unwrap();
+    checked(&mut sdk(image));
     fixture.law.write(
         "dev_keyed.mjs",
         include_str!("../../testdata/dev_keyed.mjs"),
