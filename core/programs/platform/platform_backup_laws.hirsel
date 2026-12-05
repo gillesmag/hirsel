@@ -67,7 +67,7 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
         release: image(),
         ready_ns: SECOND_NS,
         ingress_sockets: 0u64,
-        read: list.new(),
+        read: opened_read(11u64, 22u64),
         describe: list.new(),
         archive: None,
     )
@@ -197,7 +197,7 @@ fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(
             release: image(),
             ready_ns: SECOND_NS,
             ingress_sockets: 0u64,
-            read: list.new(),
+            read: opened_read(11u64, 22u64),
             describe: list.new(),
             archive: None,
         )),

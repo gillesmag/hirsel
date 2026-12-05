@@ -126,9 +126,19 @@ fn restored_report(
     desc: runner.Describe,
     claim: Option[runner.PlaceClaim],
 ) -> runner.PlaceReady {
+    restored_report_of(registered, registered.child, desc, claim)
+}
+
+// The open of `opened`, whose read evidence names the same Store as the report.
+fn restored_report_of(
+    registered: store.Restored,
+    opened: store.StoreId,
+    desc: runner.Describe,
+    claim: Option[runner.PlaceClaim],
+) -> runner.PlaceReady {
     let read = runner.PlaceRead(
-        store_hi: registered.child.hi,
-        store_lo: registered.child.lo,
+        store_hi: opened.hi,
+        store_lo: opened.lo,
         binding: result.unwrap(runner.identity_digest(desc)),
         n_place: Some(desc.n_place),
         prepared: list.new(),
@@ -140,8 +150,8 @@ fn restored_report(
     result.unwrap(std.codec.encode(codec, mut payload, read))
     runner.PlaceReady(
         version: registered.point.activation,
-        store_hi: registered.child.hi,
-        store_lo: registered.child.lo,
+        store_hi: opened.hi,
+        store_lo: opened.lo,
         release: result.unwrap(runner.described_release(desc)),
         ready_ns: 0,
         ingress_sockets: 0u64,
@@ -291,9 +301,7 @@ fn finish_restored_parent(
     add(mut fixture, "source", "t")
     op_wake(mut fixture, "source")
     let serving = last(fixture, "source")
-    let mut report = restored_report(restored, desc, None)
-    report.store_hi = restored.point.token.parent.hi
-    report.store_lo = restored.point.token.parent.lo
+    let report = restored_report_of(restored, restored.point.token.parent, desc, None)
     let replies = apply(mut fixture, Got(Placed(clone(serving), PlaceOpened(take report))))
     pump(mut fixture, take replies)
     let subject = must(subject_of(fixture.h, "source"), "parent subject")
@@ -395,12 +403,12 @@ fn test_la11_host_adopts_restored_child(
         )
         expect(restored_routed(fixture.h) == (case == 3), "route did not follow durable acceptance")
         if case == 3 {
+            // The launcher replays the child's retained PlaceOpened after the host's Hello.
             let mut recovered_host = restart(take fixture, 2)
-            let replay = apply(
-                mut recovered_host,
-                Got(Placed(clone(ch), PlaceOpened(clone(report)))),
+            expect(
+                saw_accept(recovered_host.asked),
+                "host lost durable acceptance of the replayed PlaceOpened",
             )
-            expect(saw_accept(replay), "host lost durable acceptance of repeated PlaceOpened")
             unplug(mut recovered_host)
         }
     }
@@ -456,7 +464,7 @@ fn report_cutover_backing(mut fixture: Rig, name: String, lo: u64, capable: bool
         release: result.unwrap(runner.described_release(description)),
         ready_ns: 0u64,
         ingress_sockets: 0u64,
-        read: list.new(),
+        read: opened_read(2u64, lo),
         describe: result.unwrap(runner.encode_describe(description)),
         archive: None,
     )

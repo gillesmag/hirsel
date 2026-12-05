@@ -189,6 +189,24 @@ fn failed_outcome(outcome: DeployOutcome) -> bool {
     }
 }
 
+// The read evidence of a persistent open of Store hi:lo running image().
+fn opened_read(hi: u64, lo: u64) -> Bytes {
+    let description = describe_of(image())
+    let read = runner.PlaceRead(
+        store_hi: hi,
+        store_lo: lo,
+        binding: result.unwrap(runner.identity_digest(description)),
+        n_place: Some(description.n_place),
+        prepared: list.new(),
+        witness_present: false,
+        claim: None,
+    )
+    let codec: std.codec.Codec[runner.PlaceRead] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, read))
+    take raw
+}
+
 fn cutover_read(store_at: u64) -> Bytes {
     let description = describe_of(
         if store_at == 2u64 {
