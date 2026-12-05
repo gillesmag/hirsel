@@ -361,11 +361,19 @@ fn source_by_content(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     install_admitted(mut r, old)
     expect(is_installed(phase_on(r, first)), "content: the source deploy was not Installed")
+    // The group already runs this tree: the second Begin is answered AlreadyAt without
+    // asking for a blob or admitting again.
     let second = begin_with(mut r, request_id(62u64), input)
-    let (again, last_came) = needed_on(r, second)
+    let (again, _) = needed_on(r, second)
+    let mut already = false
+    for x in got_on(r, second) {
+        if let AlreadyAtAnswer(_, _) = x {
+            already = true
+        }
+    }
     expect(
-        last_came && list.len(again) == 0u64 && admits(r) == 2u64,
-        "content: a second Begin of the unchanged tree was asked for blobs",
+        already && list.len(again) == 0u64 && admits(r) == 1u64,
+        "content: a second Begin of the unchanged tree was not answered AlreadyAt without blobs",
     )
     unplug(mut r)
     Ok(())
