@@ -1,0 +1,188 @@
+/// The publisher validates names against the launch-time namespace. Debt lives
+/// in this one process-wide owner and remains charged across generation changes.
+pub type Rule: shareable + send {
+    zone: u64,
+    class_id: u64,
+    client: (u64, u64),
+    global: Option[(u64, u64)],
+}
+
+pub opaque type Handle: send {
+    queue: Sender[Request],
+}
+
+pub type Decision: key + send = Admit | Limited | Unavailable
+
+type Request: send {
+    rule: Rule,
+    ip: Ip,
+    reply: Sender[Decision],
+}
+
+type ClientKey: key = (u64, Ip)
+
+type Ledger {
+    clients: Map[ClientKey, u64],
+    seen: List[ClientKey],
+    shared: List[u64],
+    clients_max: u64,
+    next_sweep: u64,
+}
+
+type Job: send {
+    clock: Clock,
+    queue: Receiver[Request],
+    clients_max: u64,
+    classes: u64,
+}
+
+pub fn start(launch: front_v1.Admission, c: Clock, tasks: Tasks) -> Result[(Handle, Task[()]),
+    front_reload.ReloadError] {
+    let clients = launch.clients_max
+    let classes = map.len(launch.classes)
+    let Some(funding) = ledger_bytes(clients, classes) else {
+        return Error(Binding("rate ledger budget overflows"))
+    }
+    let (take queue, take inbox): (Sender[Request], Receiver[Request]) = channel.new(64)
+    let owner = task.try_spawn(tasks, bytes funding, Job(clock: c, queue: take inbox,
+        clients_max: clients, classes: classes), run) ?=> |(capacity, _)| StageCapacity(capacity)
+    Ok((Handle(queue: take queue), take owner))
+}
+
+fn ledger_bytes(clients: u64, classes: u64) -> Option[u64] noalloc {
+    let keys = charge.seq(bytes[ClientKey], clients)?
+    let debt = charge.map(bytes[ClientKey], bytes[u64], clients)?
+    let shared = charge.seq(bytes[u64], classes)?
+    int.checked_add(int.checked_add(keys, debt)?, shared)
+}
+
+pub fn validate(proposed: front_v1.Admission, launch: front_v1.Admission) -> Result[(),
+    front_reload.ReloadError] {
+    if proposed.clients_max != launch.clients_max || map.len(proposed.clients) !=
+        map.len(launch.clients) || map.len(proposed.classes) != map.len(launch.classes) {
+        return Error(Binding("rate namespace or client budget changed"))
+    }
+    for (name, _) in proposed.clients {
+        if !map.contains(launch.clients, name) {
+            return Error(Binding("unbound rate client bucket \(name)"))
+        }
+    }
+    for (name, class) in proposed.classes {
+        let Some(initial) = map.get(launch.classes, name) else {
+            return Error(Binding("unbound rate class \(name)"))
+        }
+        if class.client != initial.client {
+            return Error(Binding("rate class \(name) cannot change client buckets"))
+        }
+    }
+    Ok(())
+}
+
+pub fn bind_rule(name: String, config: front_v1.Admission, launch: front_v1.Admission) -> Result[Rule,
+    front_reload.ReloadError] {
+    let class = option.unwrap(map.get(config.classes, name))
+    if class.active != None || class.active_per_client != None {
+        return Error(Binding("rate class \(name) requires wire-retired leases"))
+    }
+    let client = option.unwrap(map.get(config.clients, class.client))
+    Ok(Rule(zone: position(launch.clients, class.client), class_id: position(launch.classes, name),
+        client: (client.interval_ns, client.burst), global: match class.global {
+            Some(g) => Some((g.interval_ns, g.burst)),
+            None => None,
+        }))
+}
+
+fn position[T](rows: Map[String, T], name: String) -> u64 noalloc {
+    let mut index = 0u64
+    for (key, _) in rows {
+        if key == name {
+            return index
+        }
+        index += 1
+    }
+    fail("validated rate namespace lost a binding")
+}
+
+pub fn admit(ledger: Handle, rule: Rule, ip: Ip) -> Decision waits {
+    let (reply, result): (Sender[Decision], Receiver[Decision]) = channel.new(1)
+    if let Error(_) = channel.try_send(ledger.queue, Request(rule: clone(rule), ip: ip,
+        reply: take reply)) {
+        return Unavailable
+    }
+    match channel.receive(result) {
+        Ok(outcome) => outcome,
+        Error(_) => Unavailable,
+    }
+}
+
+fn run(take job: Job) waits {
+    let Job(clock: c, queue: take queue, clients_max, classes) = take job
+    let mut ledger = Ledger(clients: map.new(), seen: list.with_capacity(clients_max),
+        shared: list.with_capacity(classes), clients_max: clients_max, next_sweep: 0)
+    map.reserve(mut ledger.clients, clients_max)
+    list.fill(mut ledger.shared, classes, 0u64)
+    while let Ok(take request) = channel.receive(queue) {
+        let outcome: Decision = if charge_debt(mut ledger, request, host.mono_ns(c)) {
+            Admit
+        } else {
+            Limited
+        }
+        let _ = channel.try_send(request.reply, outcome)
+    }
+}
+
+fn reserve(previous: u64, at: u64, bucket: (u64, u64)) -> Option[u64] noalloc {
+    let (interval, burst) = bucket
+    let next = int.checked_add(order.max(previous, at), interval)?
+    let window = (burst + 1) * interval
+    if next - at > window {
+        return None
+    }
+    Some(next)
+}
+
+fn expire(mut ledger: Ledger, at: u64) {
+    if at < ledger.next_sweep {
+        return
+    }
+    ledger.next_sweep = int.saturating_add(at, 1000000000)
+    let mut i = 0u64
+    while i < list.len(ledger.seen) {
+        let key = ledger.seen[i]
+        if option.unwrap(map.get(ledger.clients, key)) <= at {
+            let _ = map.remove(mut ledger.clients, key)
+            list.swap(mut ledger.seen, i, list.len(ledger.seen) - 1)
+            let _ = list.pop(mut ledger.seen)
+        } else {
+            i += 1
+        }
+    }
+}
+
+fn charge_debt(mut ledger: Ledger, request: Request, at: u64) -> bool {
+    expire(mut ledger, at)
+    let rule = view request.rule
+    let key: ClientKey = (rule.zone, request.ip)
+    let prior = option.copied(map.get(ledger.clients, key))
+    if prior == None && list.len(ledger.seen) >= ledger.clients_max {
+        return false
+    }
+    let previous = match prior {
+        Some(value) => value,
+        None => 0u64,
+    }
+    let Some(paid) = reserve(previous, at, rule.client) else {
+        return false
+    }
+    if let Some(global) = rule.global {
+        let Some(shared) = reserve(ledger.shared[rule.class_id], at, global) else {
+            return false
+        }
+        ledger.shared[rule.class_id] = shared
+    }
+    if prior == None {
+        list.push(mut ledger.seen, key)
+    }
+    map.insert(mut ledger.clients, key, paid)
+    true
+}

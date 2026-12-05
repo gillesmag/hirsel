@@ -1,0 +1,165 @@
+type Event: send = Wake(Sender[String]) | Stop | ServingEnded
+
+type Control: send {
+    listener: UnixListener,
+    clock: Clock,
+    events: Sender[Event],
+}
+
+// A connected peer under the private launcher grant can queue one wake. The
+// listener takes another peer only after it reports this outcome.
+fn accept_wake(take job: Control) waits {
+    let Control(listener: take owned, clock: c, events: take events) = take job
+    let mut listener = take owned
+    while let Ok(take socket) = host.accept_unix(mut listener, Never) {
+        let Some(take line) = request_wake(events) else {
+            return
+        }
+        let (take _reader, take output) = net.split(take socket)
+        let mut writer = take output
+        let deadline = clock.deadline_after_ms(host.mono_ns(c), 1000)
+        let _ = std.http.write_wire(mut writer, string.as_bytes(line), b"", c, deadline)
+    }
+    let _ = channel.try_send(events, ServingEnded)
+}
+
+fn request_wake(events: Sender[Event]) -> Option[String] waits {
+    let (reply, receipt): (Sender[String], Receiver[String]) = channel.new(1)
+    if let Error(_) = channel.send(events, Wake(take reply)) {
+        return None
+    }
+    match channel.receive(receipt) {
+        Ok(take line) => Some(take line),
+        Error(_) => None,
+    }
+}
+
+fn await_reload(take input: (Stdin, Stderr, Sender[Event])) waits {
+    let (reload_wake, err, take events) = take input
+    let mut record: Bytes = list.with_capacity(128)
+    loop {
+        list.clear(mut record)
+        let Ok(128) = stdin.read(reload_wake, mut record, Never) else {
+            return
+        }
+        let Some(line) = request_wake(events) else {
+            return
+        }
+        if string.starts_with(line, "error ") {
+            let _ = stderr.write(err, line)
+        }
+    }
+}
+
+fn await_stop(take input: (Process, Sender[Event])) waits {
+    let (process, take events) = take input
+    host.stopped(process)
+    let _ = channel.try_send(events, Stop)
+}
+
+fn listen(take input: (front_serving.Server, Sender[Event])) -> Result[(),
+    std.http.ServeError] waits {
+    let (take serving, take events) = take input
+    let outcome = front_serving.run(take serving)
+    let _ = channel.try_send(events, ServingEnded)
+    take outcome
+}
+
+pub fn main(argv: Args, files: Dir, asset_files: Dir, state: Dir, n: Net, c: Clock, tasks: Tasks, process: Process,
+    reload_wake: Stdin, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
+    if args.len(argv) == 1 {
+        if args.get(argv, 0) == Some("--serve") {
+            serve(files, asset_files, state, n, c, tasks, process, reload_wake, err) ?=> |error| bad(err, take error)
+            return Ok(())
+        }
+    }
+    front_check.main(argv, files, out, err)
+}
+
+fn bad(err: Stderr, take error: front_reload.ReloadError) -> Exit waits {
+    let _ = stderr.write(err, "Front: \(front_reload.describe(error))\n")
+    Exit(status: 65)
+}
+
+fn serve(files: Dir, asset_files: Dir, state: Dir, n: Net, c: Clock, tasks: Tasks, process: Process,
+    reload_wake: Stdin, err: Stderr) -> Result[(), front_reload.ReloadError] waits {
+    let mut raw: Bytes = list.new()
+    std.file.read_bounded(files, mut raw, "baseline.hcfg",
+        front_plan.CONFIG_BYTES_MAX) ?=> |error| ReadFailure(error)
+    let plan = front_plan.compile(raw) ?=> |_| Binding("invalid launcher baseline")
+    if list.len(plan.intakes) != 2 {
+        return Error(Binding("launch requires an origin and a private readiness intake"))
+    }
+    let baseline = arc.new(take plan)
+    let launch = front_serving.Launch(plan: arc.share(baseline), files: files, asset_files: asset_files,
+        endpoints: front_proxy.endpoints(baseline, n, c, tasks)?)
+    let stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[front_serving.Serving],
+        front_reload.ReloadError] waits = fn(take proposed: front_plan.Plan) -> Result[
+        Arc[front_serving.Serving], front_reload.ReloadError] waits {
+        front_serving.stable_intakes(proposed, launch)?
+        front_serving.bind(arc.new(take proposed), 0, launch)
+    }
+    let ready = front_serving.bind(arc.share(baseline), 1, launch)?
+    let origin_cfg = front_serving.limits(baseline.intakes[0])
+    let ready_cfg = front_serving.limits(baseline.intakes[1])
+    let Some(origin_budget) = std.http.planned_supervisor_bytes(origin_cfg, 1, 0, None,
+        Some(front_proxy.STREAM_GROUP_BYTES)) else {
+        return Error(Binding("invalid origin supervisor budget"))
+    }
+    let Some(ready_budget) = std.http.planned_supervisor_bytes(ready_cfg, 2, 0, None,
+        Some(front_proxy.STREAM_GROUP_BYTES)) else {
+        return Error(Binding("invalid readiness supervisor budget"))
+    }
+    let origin = front_serving.bind_origin(n, baseline.intakes[0])?
+    let readiness = front_serving.bind_readiness(n, baseline.intakes[1])?
+    let control = host.listen_unix(n, "control", "reload.sock",
+        1) ?=> |_| Binding("could not bind private reload listener")
+    let mut coordinator = front_reload.open(state, baseline.digest, stage)?
+    let readiness_root = front_reload.fixed(take ready, baseline.digest)
+    let (events, inbox): (Sender[Event], Receiver[Event]) = channel.new(4)
+    let (stop_origin, public_stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (stop_readiness, private_stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let public = task.spawn(tasks, bytes origin_budget, (front_serving.Server(ingress: take origin,
+        clock: c, tasks: tasks, err: err, cfg: take origin_cfg,
+        plans: front_reload.plans(coordinator), stop: take public_stop), channel.sender(events)),
+        listen)
+    let private = task.spawn(tasks, bytes ready_budget, (front_serving.Server(
+        ingress: take readiness, clock: c, tasks: tasks, err: err, cfg: take ready_cfg,
+        plans: take readiness_root, stop: take private_stop), channel.sender(events)), listen)
+    let listener = task.spawn(tasks, bytes 16384, Control(listener: take control, clock: c,
+        events: channel.sender(events)), accept_wake)
+    let signal = task.spawn(tasks, bytes 16384, (reload_wake, err, channel.sender(events)),
+        await_reload)
+    let signaller = task.spawn(tasks, bytes 64, (process, take events), await_stop)
+    let mut failure = false
+    while let Ok(take event) = channel.receive(inbox) {
+        match take event {
+            Wake(take reply) => {
+                let result = front_reload.wake(mut coordinator, stage)
+                let line = match result {
+                    Ok(epoch) => "ok \(epoch)\n",
+                    Error(error) => "error \(front_reload.describe(error))\n",
+                }
+                let _ = channel.try_send(reply, take line)
+            },
+            Stop => break,
+            ServingEnded => {
+                failure = true
+                break
+            },
+        }
+    }
+    front_reload.stop(mut coordinator)
+    let deadline = clock.deadline_after_ms(host.mono_ns(c), 2000)
+    let _ = channel.try_send(stop_origin, deadline)
+    let _ = channel.try_send(stop_readiness, deadline)
+    let _ = std.task.cancel_join(take listener)
+    let _ = std.task.cancel_join(take signal)
+    let _ = std.task.cancel_join(take signaller)
+    let public_exit = task.join(take public)
+    let private_exit = task.join(take private)
+    match (failure, public_exit, private_exit) {
+        (false, Ok(Ok(())), Ok(Ok(()))) => Ok(()),
+        _ => Error(Binding("a serving supervisor failed")),
+    }
+}

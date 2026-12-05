@@ -1,0 +1,304 @@
+/// Each head sees this router and state together. The underlying listener,
+/// connection accounting and source policy belong to the serving task.
+pub type Serving: shareable + send {
+    router: Arc[std.router.Router[State]],
+    state: Arc[State],
+}
+
+pub opaque type State: shareable + send {
+    plan: Arc[front_plan.Plan],
+    intake: u64,
+    actions: List[Action],
+}
+
+type Action: shareable + send = Refusal(u16) | Text(Arc[Bytes], String) |
+    StaticAssets(Arc[assets.Manifest]) | Forward(front_proxy.Endpoint, Option[u64]) | OtherIntake
+
+pub type Launch: shareable + send {
+    plan: Arc[front_plan.Plan],
+    files: Dir,
+    asset_files: Dir,
+    endpoints: List[front_proxy.Endpoint],
+}
+
+pub fn stable_intakes(proposed: front_plan.Plan, launch: Launch) -> Result[(),
+    front_reload.ReloadError] {
+    if list.len(proposed.intakes) != list.len(launch.plan.intakes) {
+        return Error(Binding("intake count changed"))
+    }
+    for i in 0u64 .. list.len(proposed.intakes) {
+        let x = view proposed.intakes[i]
+        let y = view launch.plan.intakes[i]
+        if x.id != y.id || x.host != y.host || !same_listener(x.listener, y.listener) ||
+            !same_source(x.source, y.source) || !same_limits(x.limits, y.limits) ||
+            proposed.tables[x.table].name != launch.plan.tables[y.table].name {
+            return Error(Binding("listener, source or intake ceiling changed"))
+        }
+    }
+    front_rate.validate(proposed.admission, launch.plan.admission)
+}
+
+fn same_listener(a: front_v1.Listener, b: front_v1.Listener) -> bool noalloc {
+    match (view a, view b) {
+        (Unix(grant: root_a, path: path_a, backlog: backlog_a), Unix(grant: root_b, path: path_b, backlog: backlog_b)) =>
+            root_a == root_b && path_a == path_b && backlog_a == backlog_b,
+        (TcpPair(port: port_a, backlog: backlog_a), TcpPair(port: port_b, backlog: backlog_b)) =>
+            port_a == port_b && backlog_a == backlog_b,
+        _ => false,
+    }
+}
+
+fn same_source(a: front_v1.Source, b: front_v1.Source) -> bool noalloc {
+    match (view a, view b) {
+        (RestrictedConnector(field: a_field, pending_heads: a_max), RestrictedConnector(field: b_field, pending_heads: b_max)) =>
+            a_field == b_field && a_max == b_max,
+        (TransportPeer, TransportPeer) => true,
+        _ => false,
+    }
+}
+
+fn same_limits(a: front_v1.Limits, b: front_v1.Limits) -> bool noalloc {
+    a.sockets == b.sockets && a.per_source == b.per_source && a.body_max == b.body_max &&
+        a.body_ms == b.body_ms && a.handler_ms == b.handler_ms &&
+        a.handler_bytes == b.handler_bytes && a.streams == b.streams
+}
+
+/// Bind all route payloads before publication. Files are read into immutable storage
+/// from the named launcher directory and are never reopened for a request.
+pub fn bind(take plan: Arc[front_plan.Plan], intake: u64, launch: Launch) -> Result[Arc[Serving],
+    front_reload.ReloadError] waits {
+    let table = plan.intakes[intake].table
+    let mut actions: List[Action] = list.with_capacity(list.len(plan.routes))
+    for route in plan.routes {
+        let action = if route.table == table {
+            bind_action(route, launch)?
+        } else {
+            OtherIntake
+        }
+        list.push(mut actions, take action)
+    }
+    let mut builder: std.router.Builder[State] = std.router.builder()
+    for row in plan.tables[table].rows {
+        let route = view plan.routes[row.route]
+        let mut handler = std.router.raw(handle)
+        handler.body_max = Some(route.registration_body_max)
+        handler.stream_bytes = Some(front_proxy.STREAM_GROUP_BYTES)
+        std.router.add_tagged(mut builder, row.method, row.pattern, row.route + 1,
+            take handler) ?=> |_| Binding("could not register route")
+    }
+    let routes = std.router.build(take builder) ?=> |_| Binding("could not index routes")
+    let state = arc.new(State(plan: take plan, intake: intake, actions: take actions))
+    Ok(arc.new(Serving(router: arc.new(take routes), state: take state)))
+}
+
+fn bind_action(route: front_plan.Route, launch: Launch) -> Result[Action,
+    front_reload.ReloadError] waits {
+    if route.admission != None {
+        return Error(Binding("route \(route.id) requires a stable rate handle in planned dispatch"))
+    }
+    if option.is_some(route.gzip) {
+        return Error(Binding("route \(route.id) requires a bounded response transform"))
+    }
+    let action = match route.action {
+        Refuse(status) => Refusal(status),
+        File(dir, path, cap, media, ..) => {
+            if dir != "front-config" {
+                return Error(Binding("file route \(route.id) has no directory grant \(dir)"))
+            }
+            let mut raw: Bytes = list.new()
+            std.file.read_bounded(launch.files, mut raw, path,
+                order.min(cap, response_cap(route))) ?=> |error| ReadFailure(error)
+            Text(arc.new(take raw), string.from(media))
+        },
+        Sitemap(raw) => {
+            if list.len(raw) > response_cap(route) {
+                return Error(Binding("sitemap exceeds its response cap"))
+            }
+            Text(arc.new(clone(raw)), string.from("application/xml"))
+        },
+        Assets(dir, mount, ..) => {
+            if dir != "registry-assets" || route.response_body_max != None {
+                return Error(Binding("asset route \(route.id) needs an authorized immutable root and no fixed response cap"))
+            }
+            if let Constant(_) = route.cache {
+                return Error(Binding("asset route \(route.id) cannot replace its validator cache fields"))
+            }
+            let mut segments: List[String] = list.new()
+            std.router.request_segments(mut segments, string.as_bytes(mount)) ?=>
+                |_| Binding("invalid asset mount")
+            let manifest = assets.from_dir(launch.asset_files, take segments) ?=>
+                |_| Binding("could not index the granted asset directory")
+            StaticAssets(arc.new(take manifest))
+        },
+        Proxy(endpoint, ..) => {
+            let Some(bound) = front_proxy.find(launch.endpoints, endpoint) else {
+                return Error(Binding("proxy route \(route.id) has no endpoint grant"))
+            }
+            if let AssetValidators = route.cache {
+                return Error(Binding("proxy route \(route.id) has an unsupported cache policy"))
+            }
+            Forward(clone(bound), route.response_body_max)
+        },
+    }
+    Ok(take action)
+}
+
+fn response_cap(route: front_plan.Route) -> u64 noalloc {
+    match route.response_body_max {
+        Some(cap) => cap,
+        None => 18446744073709551615u64,
+    }
+}
+
+fn handle(req: std.http.Request, _region: Region, mut out: std.http.Responder,
+    state: State) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let Some(take origin) = std.http.origin_target(req) else {
+        return Ok(Reply(std.http.response(400, list.new(), false)?))
+    }
+    let chosen = front_plan.select(state.plan, state.intake, std.http.method(req),
+        string.as_bytes(origin), std.http.field(req, b"host"))
+    match take chosen {
+        Refused(status, allow: take allow) => {
+            let mut response = std.http.response(status, list.new(), false)?
+            if let Some(take methods) = take allow {
+                std.http.header(mut response, std.http.copy_bytes(b"Allow"),
+                    string.into_bytes(take methods))?
+            }
+            Ok(Reply(take response))
+        },
+        Admit(index) => reply(req, mut out, state, index),
+    }
+}
+
+fn reply(req: std.http.Request, mut out: std.http.Responder, state: State, index: u64) -> Result[std.http.Outcome,
+    std.http.HandlerError] waits {
+    let route = view state.plan.routes[index]
+    let mut response = match state.actions[index] {
+        Refusal(status) => std.http.response(status, list.new(), false)?,
+        Text(raw, media) => {
+            let mut response = std.http.response_shared(200, arc.share(raw), false)?
+            std.http.header(mut response, std.http.copy_bytes(b"Content-Type"),
+                std.http.copy_bytes(string.as_bytes(media)))?
+            take response
+        },
+        StaticAssets(manifest) => assets.respond(req, manifest)?,
+        Forward(endpoint, max) => return front_proxy.relay(req, mut out, state.plan, index,
+            endpoint, max),
+        OtherIntake => fail("route escaped its intake"),
+    }
+    if front_proxy.private_request(req, state.plan.cache) {
+        front_proxy.no_store(mut response)?
+    } else {
+        match route.cache {
+            NoStore => front_proxy.no_store(mut response)?,
+            Constant(value) => std.http.header(mut response,
+                std.http.copy_bytes(b"Cache-Control"), std.http.copy_bytes(string.as_bytes(value)))?,
+            _ => {},
+        }
+    }
+    Ok(Reply(take response))
+}
+
+pub fn limits(intake: front_plan.Intake) -> std.http.Config noalloc {
+    let mut config = std.http.defaults()
+    config.sockets_max = intake.limits.sockets
+    config.http_max = intake.limits.sockets
+    config.conns_max = intake.limits.sockets
+    config.ip_sockets_max = intake.limits.per_source
+    config.body_max = intake.limits.body_max
+    config.body_ms = intake.limits.body_ms
+    config.handler_ms = intake.limits.handler_ms
+    config.handler_bytes = intake.limits.handler_bytes
+    config.streams_max = intake.limits.streams
+    config.write_ms = intake.limits.handler_ms
+    let Ok(lease) = std.stream.lease(intake.limits.handler_ms) else {
+        fail("validated intake has no stream lifetime")
+    }
+    config.lease = lease
+    take config
+}
+
+pub fn bind_origin(n: Net, intake: front_plan.Intake) -> Result[std.http.Ingress,
+    front_reload.ReloadError] waits {
+    let (Unix(grant: root, path, backlog), RestrictedConnector(field, pending_heads: pending)) =
+        (view intake.listener, view intake.source) else {
+        return Error(Binding("public origin requires a restricted Unix grant"))
+    }
+    if field != "cf-connecting-ip" || backlog > 65535 {
+        return Error(Binding("public origin has an unsupported connector field or backlog"))
+    }
+    let listener = host.listen_unix(n, root, path,
+        int.truncate(backlog)) ?=> |_| Binding("could not bind public origin listener")
+    let source = arc.new(std.http.SourcePolicy(prefixes: list.new(),
+        trusted_pre_head_max: Some(pending), resolve: connector))
+    Ok(UnixIngress(take listener, take source))
+}
+
+fn connector(raw: Bytes, head: std.http1.Head, peer: std.http.TransportPeer,
+    _prefixes: List[std.net.Prefix]) -> Result[Ip, u16] noalloc {
+    match peer {
+        UnixPeer => front_plan.connector_ip("cf-connecting-ip", raw, head),
+        _ => Error(400),
+    }
+}
+
+pub fn bind_readiness(n: Net, intake: front_plan.Intake) -> Result[std.http.Ingress,
+    front_reload.ReloadError] waits {
+    let (TcpPair(port, backlog), TransportPeer) = (view intake.listener, view intake.source) else {
+        return Error(Binding("private readiness requires two TCP grants"))
+    }
+    if backlog > 65535 {
+        return Error(Binding("private readiness backlog exceeds u16"))
+    }
+    let (take v6, _) = host.listen(n, std.net.unspecified_v6(port),
+        int.truncate(backlog)) ?=> |_| Binding("could not bind IPv6 readiness")
+    let (take v4, _) = host.listen(n, std.net.unspecified(port),
+        int.truncate(backlog)) ?=> |_| Binding("could not bind IPv4 readiness")
+    let mut listeners: List[Listener] = list.with_capacity(2)
+    list.push(mut listeners, take v4)
+    list.push(mut listeners, take v6)
+    Ok(Listeners(take listeners, None))
+}
+
+type Generation = front_reload.Generation[Serving]
+
+pub type Server: send {
+    ingress: std.http.Ingress,
+    clock: Clock,
+    tasks: Tasks,
+    err: Stderr,
+    cfg: std.http.Config,
+    plans: front_reload.Plans[Serving],
+    stop: Receiver[u64],
+}
+
+fn router(plan: Generation) -> Arc[std.router.Router[State]] noalloc {
+    arc.share(plan.value.router)
+}
+
+fn serving_state(plan: Generation) -> Arc[State] noalloc {
+    arc.share(plan.value.state)
+}
+
+fn body_policy(plan: Generation, head: std.http.AdmissionHead[State]) -> std.http.BodyDecision {
+    let Some(origin) = head.origin_target else {
+        return KeepCap
+    }
+    let state = view plan.value.state
+    match front_plan.select(state.plan, state.intake, head.method, string.as_bytes(origin),
+        head.authority) {
+        Admit(index) => LowerCap(state.plan.routes[index].request_body_max),
+        Refused(..) => KeepCap,
+    }
+}
+
+pub fn run(take server: Server) -> Result[(), std.http.ServeError] waits {
+    let Server(ingress: take ingress, clock, tasks, err, cfg: take cfg, plans: take plans,
+        stop: take stop) = take server
+    let serving: std.http.PlanServing[Generation, State, (), ()] = std.http.PlanServing(
+        routes: router, body_policy: Some(std.http.BodyPolicy(steps: 32768, decide: body_policy)),
+        state: serving_state, stream_bytes: 0, make_stream: fn(_plan: Arc[Generation]) ->
+        Option[()] { None }, drive: fn(take _work: std.stream.Work, take _context: ()) {},
+        retired: None, make_session: None)
+    front_reload.serve(take plans, take ingress, clock, tasks, err, take cfg, serving, take stop)
+}

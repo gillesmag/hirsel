@@ -1,12 +1,20 @@
 // hirsel.lock: written by hirsel; do not edit.
 pkg_v1.Lock(
     packages: [
+        ("hirsel.ai/assets@1", LockRow(
+            kind: Published(
+                version: "1.1.0",
+                root: "sha256:cb6f312e2d1ffaefb419324127476341d75efd70ac179eb285b44f50313e8d3a",
+                source: Git(url: "https://github.com/hirsel-lang/assets", rev: "ebd21ed028b96f62a4a738f1d2c220feb329d722"),
+            ),
+            edges: ["std@1"],
+        )),
         ("hirsel.ai/front@1", LockRow(
             kind: Member(
                 version: "1.0.0",
                 dir: ".",
             ),
-            edges: ["std@1"],
+            edges: ["hirsel.ai/assets@1", "std@1"],
         )),
         ("std@1", LockRow(
             kind: Toolchain,

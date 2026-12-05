@@ -1,0 +1,147 @@
+fn stage(take plan: front_plan.Plan) -> Result[Arc[String], front_reload.ReloadError] {
+    Ok(arc.new(string.from(plan.host)))
+}
+
+fn revoked(take _plan: front_plan.Plan) -> Result[Arc[String], front_reload.ReloadError] {
+    Error(Binding("revoked grant"))
+}
+
+fn is_original(host: String) -> bool noalloc {
+    host == "pkg.hirsel.ai"
+}
+
+fn config(files: Dir, host: String) -> Bytes waits {
+    let mut raw = string.new()
+    result.unwrap(std.file.read_string_bounded(files, mut raw, "registry.hcfg",
+        front_plan.CONFIG_BYTES_MAX))
+    let (beginning, end) = option.unwrap(std.string.split_once(raw, "pkg.hirsel.ai"))
+    let mut new = string.from(beginning)
+    string.push(mut new, host)
+    string.push(mut new, end)
+    string.into_bytes(take new)
+}
+
+fn store(files: Dir, snapshot: Bytes) -> String waits {
+    let plan = result.unwrap(front_plan.compile(snapshot))
+    result.unwrap(std.file.replace(files, "bundle-\(plan.digest).hcfg", snapshot))
+    string.from(plan.digest)
+}
+
+fn receipt[G: shareable + send](coord: front_reload.Coordinator[G], epoch: u64, digest: String) {
+    let current = front_reload.current(coord)
+    assert(current.epoch == epoch && current.digest == digest)
+}
+
+@test
+fn generations_refuse_stale_invalid_and_overlap(files: Dir, base: Dir) -> Result[(), String] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "front-reload-")
+    let state = result.unwrap(host.mkdtemp(base, mut name))
+    let first = config(files, "pkg.hirsel.ai")
+    let next = config(files, "next.hirsel.ai")
+    let third = config(files, "third.hirsel.ai")
+    let first_id = store(state, first)
+    let next_id = store(state, next)
+    let third_id = store(state, third)
+    let mut coord = result.unwrap(front_reload.open(state, first_id, stage))
+    assert(match front_reload.open(state, first_id, stage) {
+        Error(StateHeld) => true,
+        _ => false,
+    })
+    let held = front_reload.current(coord)
+    assert(result.unwrap(front_reload.apply(mut coord, 1, Reload(string.from(next_id)), stage)) == 2)
+    receipt(coord, 2, next_id)
+    assert(held.epoch == 1 && held.digest == first_id && is_original(held.value))
+    assert(match front_reload.apply(mut coord, 1, Reload(string.from(third_id)), stage) {
+        Error(Stale(2)) => true,
+        _ => false,
+    })
+    assert(match front_reload.apply(mut coord, 2, Reload(string.from(third_id)), stage) {
+        Error(Draining(1)) => true,
+        _ => false,
+    })
+    let _ = take held
+    result.unwrap(std.file.replace(state, "bundle-\(third_id).hcfg", b"invalid"))
+    assert(match front_reload.apply(mut coord, 2, Reload(string.from(third_id)), stage) {
+        Error(DigestMismatch) => true,
+        _ => false,
+    })
+    receipt(coord, 2, next_id)
+    let invalid = "f123456789012345678901234567890123456789012345678901234567890123456"
+    assert(match front_reload.apply(mut coord, 2, Reload(string.from(invalid)), stage) {
+        Error(BadDigest) => true,
+        _ => false,
+    })
+    front_reload.stop(mut coord)
+    assert(match front_reload.apply(mut coord, 2, Rollback, stage) {
+        Error(Stopped) => true,
+        _ => false,
+    })
+    let _ = take coord
+    let mut recovered = result.unwrap(front_reload.open(state, "", stage))
+    receipt(recovered, 2, next_id)
+    assert(match front_reload.apply(mut recovered, 2, Rollback, revoked) {
+        Error(Binding(_)) => true,
+        _ => false,
+    })
+    receipt(recovered, 2, next_id)
+    assert(result.unwrap(front_reload.apply(mut recovered, 2, Rollback, stage)) == 3)
+    receipt(recovered, 3, first_id)
+    let _ = take recovered
+    result.unwrap(host.remove_tree(base, name))
+    Ok(())
+}
+
+@test
+fn recovery_refuses_corrupt_receipt_and_revoked_active(files: Dir, base: Dir) -> Result[(), String] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "front-recovery-")
+    let state = result.unwrap(host.mkdtemp(base, mut name))
+    let snapshot = config(files, "pkg.hirsel.ai")
+    let digest = store(state, snapshot)
+    let coord = result.unwrap(front_reload.open(state, digest, stage))
+    let _ = take coord
+    assert(match front_reload.open(state, digest, revoked) {
+        Error(Binding(_)) => true,
+        _ => false,
+    })
+    result.unwrap(std.file.replace(state, "committed.front", b"incomplete"))
+    assert(match front_reload.open(state, digest, stage) {
+        Error(BadRecord) => true,
+        _ => false,
+    })
+    result.unwrap(host.remove_tree(base, name))
+    Ok(())
+}
+
+@test
+fn debt_outlives_generation_and_bucket_resize(files: Dir, base: Dir, c: Clock, tasks: Tasks) ->
+    Result[(), String] waits {
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "front-rate-")
+    let state = result.unwrap(host.mkdtemp(base, mut name))
+    let before = config(files, "pkg.hirsel.ai")
+    let after = config(files, "next.hirsel.ai")
+    let first = store(state, before)
+    let second = store(state, after)
+    let compiled = result.unwrap(front_plan.compile(before))
+    let (rate, take worker) = result.unwrap(front_rate.start(compiled.admission, c, tasks))
+    let mut coordinator = result.unwrap(front_reload.open(state, first, stage))
+    let source = V4(192, 0, 2, 1)
+    let other = V4(192, 0, 2, 2)
+    let initial = front_rate.Rule(zone: 0, class_id: 0, client: (60000000000, 2), global: None)
+    for _ in 0u64 .. 3 {
+        assert(front_rate.admit(rate, initial, source) == Admit)
+    }
+    assert(front_rate.admit(rate, initial, source) == Limited)
+    assert(result.unwrap(front_reload.apply(mut coordinator, 1, Reload(string.from(second)), stage)) == 2)
+    let smaller = front_rate.Rule(zone: 0, class_id: 0, client: (60000000000, 1), global: None)
+    assert(front_rate.admit(rate, smaller, source) == Limited)
+    assert(front_rate.admit(rate, smaller, other) == Admit)
+    assert(front_rate.admit(rate, smaller, other) == Admit)
+    assert(front_rate.admit(rate, smaller, other) == Limited)
+    let _ = std.task.cancel_join(take worker)
+    let _ = take coordinator
+    result.unwrap(host.remove_tree(base, name))
+    Ok(())
+}
