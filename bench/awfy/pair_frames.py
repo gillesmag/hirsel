@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 import build
+from bench_cpus import smt_activity
 
 
 RATES = (60, 120, 240)
@@ -102,6 +103,51 @@ def session(kit, work, output, rates, seconds, *, env=None, place_cpu=None, acti
         raise PlaceFailure(f"the Place exited with {status}" if status is not None
                            else f"the Place did not stop within {STOP_SECONDS} s")
     return results
+
+
+def inputs(kit, locked):
+    """The 12 Frames rows of a locked Frames kit, as {row: (contract, identity)}."""
+    from perf_board import wire
+    from perf_producer import digest
+
+    wire.require(locked["peers"] == {} and set(locked["identities"]) == {"frames"}, "foreign Frames kit")
+    identity = locked["identities"]["frames"]
+    wire.object_fields(identity, {"mode", "place", "client"})
+    wire.object_fields(identity["place"], {"image_sha256", "flags", "grants"})
+    wire.object_fields(identity["client"], {"image_sha256", "rustc_sha256", "flags"})
+    wire.require(identity["mode"] == "release" and "--release" in identity["place"]["flags"],
+                 "frames: missing matching release build")
+    for role, image in (("place", "frames/place"), ("client", "frames/corpus")):
+        path = kit / image
+        wire.require(os.access(path, os.X_OK) and build.sha256(path) == identity[role]["image_sha256"]
+                     == locked["files"].get(image), f"frames: {role} image differs from the release kit")
+    method = (identity["place"]["flags"], identity["place"]["grants"], identity["client"]["flags"], PLACEMENT)
+    return {f"frames/{hz}hz/{stat}": (digest((1, ("frames", hz, SECONDS, stat, *method))), identity)
+            for hz in RATES for stat in STATS}
+
+
+def observe(kit, output, env, cpu, place_cpu, siblings):
+    """Measures one arm's 12 Frames rows: the client on `cpu`, where the caller is pinned, and the Place on
+    `place_cpu`. Returns {row: sample fields without the contract}."""
+    output.mkdir(parents=True)
+    (output / "cpus.json").write_text(json.dumps({"cpu": cpu, "place_cpu": place_cpu}) + "\n")
+    try:
+        results = session(kit, output / "work", output, RATES, SECONDS, env=env, place_cpu=place_cpu,
+                          activity=lambda hz: smt_activity(siblings, f"frames/{hz}hz"))
+    except PlaceFailure as error:
+        reason = " ".join(str(error).split())
+        return {row: {"outcome": "invalid-oracle", "reason": reason} for row in ROWS}
+    samples = {}
+    for hz in RATES:
+        outcome, value = results[hz]
+        for stat in STATS:
+            row = f"frames/{hz}hz/{stat}"
+            if outcome != "ok":
+                samples[row] = {"outcome": outcome, "reason": " ".join(value.split())}
+            else:
+                samples[row] = {"outcome": "ok",
+                                "metrics": {"over" if stat == "over_budget" else "work_ns": value[stat]}}
+    return samples
 
 
 def closure(kit, scratch):

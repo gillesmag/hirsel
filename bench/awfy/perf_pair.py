@@ -5,6 +5,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import socket
+import stat
 import sys
 
 import awfy_measure
@@ -15,36 +16,62 @@ import receipt
 
 sys.path.insert(0, str(build.ROOT / "tools"))
 from perf_board import wire
-from perf_board.nightly import METRICS, PAIR_SCHEMA, i9_host
+from perf_board.nightly import PAIR_SCHEMA, i9_host, row_metrics
 from perf_board_guest import calibrate
 from perf_producer import digest
+import pair_frames
+
+KITS = ("awfy", "langarena", "frames")
+
+
+def tree_digest(kit):
+    """Digest of every entry under `kit`: its path, kind, executable bit and content or link target."""
+    entries = []
+    for directory, names, files in os.walk(kit, followlinks=False):
+        for name in [*names, *files]:
+            path = Path(directory, name)
+            mode = path.lstat().st_mode
+            relative = path.relative_to(kit).as_posix()
+            if stat.S_ISLNK(mode):
+                entries.append([relative, "link", False, sha256(os.readlink(path).encode()).hexdigest()])
+            elif stat.S_ISREG(mode):
+                entries.append([relative, "file", bool(mode & stat.S_IXUSR), build.sha256(path)])
+            else:
+                wire.require(stat.S_ISDIR(mode), f"kit holds an unsupported file type at {relative}")
+    return sha256(wire.canonical(sorted(entries))).hexdigest()
 
 
 def inputs(root, arm):
     wire.object_fields(arm, {"commit", "kits"})
     wire.digest(arm["commit"], "kit source", (40,))
-    wire.object_fields(arm["kits"], {"awfy", "langarena"})
+    wire.object_fields(arm["kits"], set(KITS))
     plans, manifests = {}, {}
-    for name in ("awfy", "langarena"):
+    for name in KITS:
         asset = arm["kits"][name]
         wire.object_fields(asset, {"path", "tree", "manifest", "action", "producer", "source_commit"})
         wire.require(asset["source_commit"] == arm["commit"], "kit was produced for a different source commit")
         wire.digest(asset["action"], "kit action")
         wire.text(asset["producer"], "original kit execution")
-        wire.digest(asset["tree"], "original action tree")
         relative = Path(asset["path"])
         kit = (root / relative).resolve()
         wire.require(not relative.is_absolute() and kit.is_relative_to(root), "kit escaped staged inputs")
         wire.require(build.sha256(kit / "kit.json") == wire.digest(asset["manifest"], "kit manifest"),
                      "kit manifest differs from dispatched action output")
+        # The tree digest also sees files kit.json does not name: extra, missing or with another mode.
+        wire.require(tree_digest(kit) == wire.digest(asset["tree"], "kit tree"),
+                     f"{name} kit tree differs from the produced kit")
         locked = receipt.read(kit / "kit.json")
-        wire.require(locked["suite"] == name and locked["peers"][name] == PINS[name], "foreign workload fixture")
+        wire.require(locked["suite"] == name, "foreign workload fixture")
         for path, digest_value in locked["files"].items():
             file = (kit / path).resolve()
             wire.require(file.is_relative_to(kit) and build.sha256(file) == digest_value,
                          f"prepared {path} differs from its locked input")
-        release = locked["release"]
         manifests[name] = {key: asset[key] for key in ("tree", "manifest", "action", "producer", "source_commit")}
+        if name == "frames":
+            plans |= pair_frames.inputs(kit, locked)
+            continue
+        wire.require(locked["peers"][name] == PINS[name], "foreign workload fixture")
+        release = locked["release"]
         for suite, identities in locked["identities"].items():
             directory = kit / ("arena" if suite == "arena" else "awfy")
             config = directory / "run.js" if suite == "arena" else None
@@ -69,10 +96,15 @@ def inputs(root, arm):
                 method = tuple(identity[key] for key in ("argv", "marker", "fixture_sha256", "mode", "flags"))
                 plans[runtime_id(suite, case)] = (digest((1, method)), identity | {
                     "cwd": str(directory), "line_marker": True})
-    inventory = ("awfy/", "pool/", "arena/")
-    wire.require(all(any(name.startswith(prefix) for name in plans) for prefix in inventory),
+    inventory = ("awfy/", "pool/", "arena/", "frames/")
+    wire.require(all(any(name.startswith(prefix) for name in plans) for prefix in inventory)
+                 and tuple(name for name in plans if name.startswith("frames/")) == pair_frames.ROWS,
                  "nightly kit omitted an expected workload family")
     return digest(manifests), plans
+
+
+def request_kit(plan, arm, name):
+    return (plan.resolve().parent / arm["kits"][name]["path"]).resolve()
 
 
 def acquire(plan, destination, *, preflight=False, started_at=None, expected_plan=None):
@@ -115,25 +147,34 @@ def acquire(plan, destination, *, preflight=False, started_at=None, expected_pla
     method["host"] = host
     method["microcode"] = Path(f"/sys/devices/system/cpu/cpu{cpu}/microcode/version").read_text().strip()
     evidence(destination / "host.json", facts | {"boot": boot, "method": method})
+    place_cpus = set(facts["reserved_cpus"]) - {cpu} - set(siblings)
+    wire.require(bool(place_cpus), "the reservation has no second physical core for the Frames Place")
     arms = {}
     for name in request["order"]:
         kit_id, cases = staged[name]
         output = raw / name
         output.mkdir()
         samples = {}
+        frames = {}
         for index, (case, (contract, identity)) in enumerate(cases.items()):
+            if case.startswith("frames/"):
+                frames[case] = contract
+                continue
             fields = {"contract": contract}
             location = output / f"{index:03d}"
             run = receipt.observe(identity, location, env, siblings, cycles=True, label=case)
             evidence(location / "qualification.json", {"row": case, "identity": identity, "sample": run})
             try:
                 values = runtime_metrics(run)
-                fields.update(outcome="ok", metrics={metric: values[metric] for metric in METRICS})
+                fields.update(outcome="ok", metrics={metric: values[metric] for metric in row_metrics(case)})
             except ValueError as error:
                 outcome = ("counter-unavailable" if run["status"] in ("inactive-counter", "missing-counter")
                            else "timeout" if run["status"] == "timeout" else "invalid-oracle")
                 fields.update(outcome=outcome, reason=" ".join(str(error).split()))
             samples[case] = fields
+        frames_kit = request_kit(plan, request["arms"][name], "frames")
+        observed = pair_frames.observe(frames_kit, output / "frames", env, cpu, min(place_cpus), siblings)
+        samples |= {row: {"contract": contract} | observed[row] for row, contract in frames.items()}
         arms[name] = {"kit_sha256": kit_id, "release_platform": "//tools/buck2:release", "samples": samples}
     result = {"schema": PAIR_SCHEMA, "lease": request["lease"], "base": base, "head": head,
               "mode": "aa" if base == head else "ab", "host": host, "boot": boot,

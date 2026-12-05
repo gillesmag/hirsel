@@ -139,7 +139,7 @@ def python_gates(out, reads, root):
                   "//tools/toolchain-dist:hcfg.py"]
     perf_page = perf_feed + [
         "tools/tests/perf_board_fixture.py",
-        "tools/perf_board/output.py", "tools/perf_board/render.py",
+        "tools/perf_board/output.py", "tools/perf_board/render.py", "tools/perf_board/nightly.py",
         "tools/perf_board/live.py", "tools/perf_board/vopr_status.py",
         "tools/perf_schedule.py", "tools/perf_build.py",
     ] + check_jobs
@@ -221,6 +221,17 @@ def python_gates(out, reads, root):
         ("test-boat-dispatch", "tools/test_boat_dispatch.py", ["tools/boat-dispatch", "tools/sim-campaign",
                                                              "tools/perf_board_guest.py", "tools/perf_core_lease.py",
                                                              "core/tools/bench_cpus.py"]),
+        ("test-perf-nightly", "tools/tests/perf_nightly.py",
+         ["bench/awfy/" + name + ".py" for name in ("arena", "awfy_measure", "build", "elf_census", "pair_frames",
+                                                   "perf_language", "perf_pair", "profile_diff", "profile_peer",
+                                                   "receipt", "receipt_identity")]
+         + ["core/tools/" + name + ".py" for name in ("bench_cpus", "case_progress", "contract_exec", "langarena",
+                                                     "measure", "measurement_artifacts", "scratch_xdg",
+                                                     "std_contracts", "std_native", "timing_shield")]
+         + ["bench/structures/structures_bench.py", "tools/perf_board/nightly.py", "tools/perf_board/output.py",
+            "tools/perf_board/wire.py",
+            "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_board_guest.py",
+            "tools/perf_core_lease.py"]),
         ("test-decoder-core-projections", "tools/tests/decoder_core_projections.py",
          ["//tools/decoder-fuzz:fixtures.py", "core/std/tests/json.hirsel", "core/std/tests/jwt.hirsel",
           "core/programs/store/store_format14_laws.hirsel",

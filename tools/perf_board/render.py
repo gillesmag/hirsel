@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from perf_board import output, wire
+from perf_board.nightly import OUTCOMES
 
 
 SEVERITY = ("failed", "timed-out", "startup-failed", "refused", "unavailable",
@@ -58,11 +59,16 @@ def nightly(state):
     previous = report["admitted_week_ago"]
     previous = "unavailable" if previous is None else wire.count(previous, "previously admitted rows")
     commit = wire.digest(report["head"], "nightly head", (40,))
-    wire.require(report["outcome"] in ("complete", "deferred-capacity", "infrastructure",
-                                       "timeout", "invalid-input"), "invalid nightly outcome")
+    wire.require(report["outcome"] in OUTCOMES, "invalid nightly outcome")
     wire.require(measured <= admitted, "nightly measured count exceeds admission")
-    coverage = f"{measured}/{admitted} admitted rows measured" if admitted else "0 rows admitted"
-    return f"Nightly · {report['outcome']} at {commit[:12]} · {coverage} · admitted a week ago {previous}"
+    fields = [f"{report['outcome']} at {commit[:12]}",
+              f"{measured}/{admitted} admitted rows measured" if admitted else "0 rows admitted"]
+    if frames := report["families"].get("frames"):
+        paired = wire.count(frames["paired"], "paired Frames rows")
+        rows = wire.count(frames["rows"], "Frames rows")
+        over = wire.count(report["frames_over"]["head"], "head frames over budget")
+        fields.append(f"Frames {paired}/{rows} paired, {over} over budget")
+    return f"Nightly · {' · '.join(fields)} · admitted a week ago {previous}"
 
 
 def publish(store, catalog, destination, *, wait=True):

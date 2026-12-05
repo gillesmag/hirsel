@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 
 from lib.atomic import sync_dir
 from perf_board import wire
-from perf_board.nightly import FAILURES, PAIR_COUNT, admit, eligibility, pair_document, read_json, summarize
+from perf_board.nightly import OUTCOMES, PAIR_COUNT, admit, eligibility, pair_document, read_json, summarize
 
 
 def seal_pair(acquisition_path, restoration_path, destination):
@@ -114,14 +114,15 @@ def main():
     control = sub.add_parser("admit")
     control.add_argument("state", type=Path)
     control.add_argument("row")
-    control.add_argument("--max-error", type=float, required=True)
+    control.add_argument("--max-error", type=float, action="append", default=[],
+                         help="a noise bound of the ladder; repeat for each rung, none for a count row")
     control.add_argument("pairs", type=Path, nargs=3)
     record = sub.add_parser("record")
     record.add_argument("state", type=Path)
     record.add_argument("night")
     record.add_argument("base")
     record.add_argument("head")
-    record.add_argument("--outcome", choices=("complete", *FAILURES), required=True)
+    record.add_argument("--outcome", choices=OUTCOMES, required=True)
     record.add_argument("pairs", type=Path, nargs="*")
     run = sub.add_parser("run", help="acquire five staged windows on the reserved i9 host")
     run.add_argument("state", type=Path)
