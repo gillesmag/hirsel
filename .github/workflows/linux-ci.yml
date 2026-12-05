@@ -336,14 +336,15 @@ jobs:
       - name: Run the Runner Front laws on the evaluator and Cranelift
         id: runner-front-run
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.runner-front.outputs.run == 'true' && !inputs.release_cut) }}
-        # The evaluator's known-red groups (core-runner-front-*-{entry,guard}-evaluator) run per leaf in tier N.
+        # The evaluator's known-red groups (core-runner-front-*-{guard,threads}-evaluator) and its
+        # 370 s edge-idle leaf run per leaf in tier N.
         run: |
           .buck2/bin/buck2 test -j4 //:core-runner-front-h2-cranelift //:core-runner-front-h3-cranelift \
             //:core-runner-front-route-cranelift //:core-runner-front-edge-cranelift \
             //:core-runner-front-edge-idle-cranelift //:core-runner-front-fairness-cranelift \
             //:core-runner-front-row-cranelift //:core-runner-front-h3-early-cranelift \
-            //:core-runner-front-h2-evaluator //:core-runner-front-route-evaluator //:core-runner-front-edge-evaluator \
-            //:core-runner-front-fairness-evaluator //:core-runner-front-row-evaluator
+            //:core-runner-front-h2-evaluator //:core-runner-front-h3-evaluator //:core-runner-front-route-evaluator \
+            //:core-runner-front-edge-evaluator //:core-runner-front-fairness-evaluator //:core-runner-front-row-evaluator
       - name: Select the Autobahn WebSocket gate
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: autobahn
