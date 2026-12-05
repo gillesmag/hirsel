@@ -79,7 +79,12 @@ pub(crate) fn check(
     resolved: &Resolution,
     selected: Option<&Id>,
 ) -> Result<Checked, Failure> {
-    check_with_libraries(compiler, resolved, selected, None)
+    check_with_libraries(
+        compiler,
+        resolved,
+        selected,
+        resolved.workspace.library_root(),
+    )
 }
 
 pub(crate) fn check_with_libraries(

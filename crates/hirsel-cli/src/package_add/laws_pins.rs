@@ -1,6 +1,6 @@
-// Toolchain pin laws L57-L62 (packages.md section 5): a vendored copy is checked against its
-// root, std binds no published package, a pinned package resolves offline, and the toolchain
-// workspace's bare-named members stand in for the toolchain packages. Included in
+// Toolchain pin laws L57-L62 and L66 (packages.md section 5): a vendored copy is checked
+// against its root, std binds no published package, a pinned package resolves offline, and the
+// toolchain workspace's bare-named members stand in for the toolchain packages. Included in
 // `package_add_laws` beside laws.rs.
 
 /// L57: the toolchain build reads a pin's content only from core/vendor, so a copy that does
@@ -217,6 +217,99 @@ fn package_l61_edited_member_rechecks_its_library() {
     assert!(stderr.contains("user.hirsel"), "{stderr}");
 }
 
+/// L66: `hirsel update` resolves by the same toolchain rule as `lock`: under the library root
+/// an update of another package rebinds only that package and keeps the toolchain identity
+/// bound to its member; without the root the same update refuses the clash, naming both.
+/// bug: update takes no library root, so it refuses every update in a workspace whose member
+/// is a toolchain package that a published library binds (S&R 30360, `hirsel update s3` in
+/// core/programs), or it rebinds the toolchain identity to the installed copy.
+/// oracle: packages.md section 5 and cli.md library sources, one rule for every resolving
+/// command; `app` checks only when `user` 1.0.1 and `app` name one `replay`.
+#[test]
+fn package_l66_update_keeps_the_toolchain_member_binding() {
+    let law = PackageLaw::new();
+    toolchain_workspace(&law);
+    PackageLaw::pass(law.run(&["lock", "tw/programs", "--libraries", "tw"]));
+    let lock = || fs::read_to_string(law.path("tw/programs/hirsel.lock")).unwrap();
+    let manifest = || fs::read_to_string(law.path("tw/programs/app/hirsel.hcfg")).unwrap();
+    let replay_row = |lock: &str| {
+        let start = lock.find("(\"replay@1\", LockRow(").expect(lock);
+        lock[start..]
+            .split("\n        )),\n")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let (locked, bound) = (lock(), manifest());
+    let old = bound
+        .split("root: \"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    // Republish user as 1.0.1 into the archive app's row reads.
+    law.library(
+        "src/programs/user",
+        "fixture.test/user",
+        "1.0.1",
+        "pub fn made(n: u64) -> Result[replay.Window, replay.WindowError] { replay.window(n) }\n",
+        r#"dependencies: [("replay", Path(package: "replay", major: 1, path: "../replay", authority: []))],"#,
+    );
+    let packed = PackageLaw::pass(law.with_store(
+        &[
+            "pack",
+            "src/programs/user",
+            "--libraries",
+            "src",
+            "--output",
+            "tw/programs/app/user.hpkg",
+        ],
+        "fixtures",
+    ));
+    let new = packed.trim().rsplit(' ').next().unwrap().to_owned();
+    assert_ne!(new, old);
+
+    let update = |libraries: &[&str]| {
+        let mut args = vec!["user"];
+        args.extend_from_slice(libraries);
+        result(
+            invocation_command(&law, "tw/programs/app", "update", &args)
+                .output()
+                .unwrap(),
+        )
+    };
+    let (status, stdout, stderr) = update(&[]);
+    assert_eq!(status, Some(2), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("replay@1 is bound both to the toolchain, by fixture.test/user@1 1.0.")
+            && stderr.contains("and to the member replay 1.0.0;"),
+        "{stderr}"
+    );
+    assert_eq!((lock(), manifest()), (locked.clone(), bound.clone()));
+
+    let tw = law.path("tw");
+    PackageLaw::pass(update(&["--libraries", tw.to_str().unwrap()]));
+    let (relocked, rebound) = (lock(), manifest());
+    assert!(
+        rebound.contains(&new) && !rebound.contains(&old),
+        "{rebound}"
+    );
+    assert_eq!(replay_row(&relocked), replay_row(&locked));
+    assert_eq!(
+        relocked.matches("(\"replay@1\", LockRow(").count(),
+        1,
+        "{relocked}"
+    );
+    assert!(
+        relocked.contains(&new) && !relocked.contains(&old),
+        "{relocked}"
+    );
+    PackageLaw::pass(law.run(&["check", "tw/programs/app", "--libraries", "tw", "--frozen"]));
+}
+
 /// L62: outside the toolchain workspace an id bound both to the toolchain and to a member is
 /// refused by name.
 /// bug: a user workspace's `replay` member shadows the toolchain's `replay` for a published
@@ -231,7 +324,9 @@ fn package_l62_toolchain_and_member_outside_the_toolchain_workspace() {
     assert_eq!(status, Some(2), "{stdout}\n{stderr}");
     assert!(
         stderr.contains(
-            "replay@1 is bound both to the toolchain and to a member or published library"
+            "replay@1 is bound both to the toolchain, by fixture.test/user@1 1.0.0, and to the \
+             member replay 1.0.0; only a library root (--libraries ROOT) whose programs/ holds \
+             replay supplies a toolchain package from source"
         ),
         "{stderr}"
     );

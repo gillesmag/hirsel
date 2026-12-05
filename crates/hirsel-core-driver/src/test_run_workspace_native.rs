@@ -77,7 +77,7 @@ fn same_member() -> Result[(), ()] { main() }
     let app = "core/programs/app";
     PackageLaw::refuse(
         law.run(&["check", app]),
-        "jwtbind@1 is bound both to the toolchain and to a member or published library",
+        "jwtbind@1 is bound both to the toolchain, by fixture.test/mcp@1 1.0.0, and to the member jwtbind 1.0.0; only a library root (--libraries ROOT) whose programs/ holds jwtbind supplies a toolchain package from source",
     );
     std::os::unix::fs::symlink(law.libraries.join("core"), law.path("core/core")).unwrap();
     PackageLaw::pass(law.run(&["lock", "core/programs", "--libraries", "core"]));

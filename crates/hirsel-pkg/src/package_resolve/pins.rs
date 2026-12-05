@@ -5,7 +5,7 @@ use super::{Declarations, Graph, Members};
 use crate::package_content::{Id, Root};
 use crate::package_store::Libraries;
 use crate::package_workspace::Edge;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The installed toolchain packages other than std that the members and published libraries bind.
 pub(super) fn toolchain_bound(graph: &Graph<'_>, libraries: &Libraries) -> BTreeSet<Id> {
@@ -53,6 +53,70 @@ pub(super) fn incoming(
     });
     let pinned = crate::package_content::toolchain_pins(toolchain);
     direct.chain(transitive).chain(pinned).collect()
+}
+
+/// The refusal for an identity bound both to the toolchain and to a member or published
+/// root, naming each binding: what binds it to the toolchain and the member or root it is
+/// otherwise bound to, with its version.
+pub(super) fn toolchain_clash(
+    graph: &Graph<'_>,
+    libraries: &Libraries,
+    toolchain: &BTreeSet<Id>,
+    incoming: &BTreeSet<(Id, Root)>,
+    id: &Id,
+) -> String {
+    let member_name = |member: &Id| {
+        let dir = graph.members[member].directory.display().to_string();
+        format!(
+            "the member {}",
+            if dir.is_empty() { ".".into() } else { dir }
+        )
+    };
+    let rootless = |bindings: &BTreeMap<String, (Id, crate::package_content::Binding)>| {
+        bindings
+            .values()
+            .any(|(bound, binding)| bound == id && binding.root().is_none())
+    };
+    let by = (graph.members.iter())
+        .find(|(_, member)| matches!(member.edges.get(id), Some(Edge::Toolchain)))
+        .map(|(member, _)| member_name(member))
+        .or_else(|| {
+            (libraries.values())
+                .find(|library| rootless(&library.content.bindings))
+                .map(|library| format!("{} {}", library.content.id, library.content.version))
+        })
+        .or_else(|| {
+            toolchain
+                .iter()
+                .find(|package| {
+                    crate::package_content::toolchain_bindings(package)
+                        .is_some_and(|bindings| bindings.get(id).is_some_and(Option::is_none))
+                })
+                .map(|package| format!("the toolchain package {package}"))
+        })
+        .unwrap_or_else(|| "the toolchain".into());
+    let other = match graph.members.get(id) {
+        Some(member) => format!("{} {}", member_name(id), member.content.version),
+        None => {
+            let root = incoming
+                .iter()
+                .find(|(bound, _)| bound == id)
+                .map(|(_, root)| *root)
+                .expect("a clash without a member has an incoming edge");
+            let version = libraries.get(&root).map_or(String::new(), |library| {
+                format!(" {}", library.content.version)
+            });
+            match via(libraries, toolchain, root) {
+                Some(binder) => format!("{root}{version}, bound by {binder}"),
+                None => format!("{root}{version}"),
+            }
+        }
+    };
+    format!(
+        "{id} is bound both to the toolchain, by {by}, and to {other}; only a library root \
+         (--libraries ROOT) whose programs/ holds {} supplies a toolchain package from source",
+        id.name
+    )
 }
 
 /// The least package that binds `root`: a published library, or a toolchain package of

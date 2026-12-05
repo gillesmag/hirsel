@@ -134,9 +134,11 @@ pub(crate) fn execute(
     let mut settings = crate::launch_settings::Assignments::default();
     let mut path = None;
     let mut offline = false;
+    let mut libraries = None;
     for option in &request.options {
         match option {
             RemoveOption::Setting(value) => settings.insert(value)?,
+            RemoveOption::Libraries(root) => libraries = Some(Path::new(root)),
             RemoveOption::Offline => offline = true,
             RemoveOption::PackageStore(store) => path = Some(PathBuf::from(store)),
             RemoveOption::PackagePlan | RemoveOption::Json => {}
@@ -152,7 +154,7 @@ pub(crate) fn execute(
     };
     let store = PackageStore::with_transport(path, mode.transport())?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
-    let workspace = current_scope(cwd, &scope, "remove")?;
+    let workspace = current_scope(cwd, &scope, "remove")?.with_library_root(libraries);
     receipt.target(
         &workspace.directory,
         workspace.member.as_ref().map(ToString::to_string),

@@ -257,6 +257,11 @@ impl Workspace {
         self
     }
 
+    /// The invoker's library root, when the request named one.
+    pub fn library_root(&self) -> Option<&Path> {
+        self.library_root.as_deref()
+    }
+
     pub fn discover(dir: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         Self::discover_for(dir, true)
     }
@@ -397,7 +402,9 @@ impl Workspace {
         for (target, manifest) in edits {
             manifests.insert(identity(target)?, Some((*manifest).clone()));
         }
-        Self::discover_with_budget(
+        // The edited workspace keeps the invoker's library root, so a member it supplies still
+        // stands in for its toolchain package.
+        Ok(Self::discover_with_budget(
             dir,
             needs_package,
             false,
@@ -406,7 +413,8 @@ impl Workspace {
             None,
             &mut CaptureBudget::default(),
             tolerant,
-        )
+        )?
+        .map(|workspace| workspace.with_library_root(self.library_root.as_deref())))
     }
 
     fn discover_with(

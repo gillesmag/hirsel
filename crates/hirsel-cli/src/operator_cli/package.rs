@@ -126,6 +126,7 @@ impl<'a> EditReceipt<'a> {
             RemoveOption::PackagePlan | RemoveOption::Json => {}
             RemoveOption::Setting(value) => pair(args, "--set", value),
             RemoveOption::PackageStore(value) => pair(args, "--package-store", value),
+            RemoveOption::Libraries(value) => pair(args, "--libraries", value),
             RemoveOption::Offline => args.push("--offline".into()),
         }));
     }
@@ -135,6 +136,7 @@ impl<'a> EditReceipt<'a> {
             UpdateOption::PackagePlan | UpdateOption::Json => {}
             UpdateOption::Setting(value) => pair(args, "--set", value),
             UpdateOption::PackageStore(value) => pair(args, "--package-store", value),
+            UpdateOption::Libraries(value) => pair(args, "--libraries", value),
             UpdateOption::Locked => args.push("--locked".into()),
             UpdateOption::Offline => args.push("--offline".into()),
             UpdateOption::Frozen => args.push("--frozen".into()),

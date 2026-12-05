@@ -116,6 +116,7 @@ pub enum UpdateOption {
     Locked,
     Offline,
     PackageStore(String),
+    Libraries(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +126,7 @@ pub enum RemoveOption {
     Json,
     Offline,
     PackageStore(String),
+    Libraries(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

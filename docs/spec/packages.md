@@ -341,7 +341,13 @@ refusal stops it:
      cannot stand in for the binding is refused ([library sources](cli.md#library-sources)).
      In a toolchain source workspace, a published pin's `Toolchain(X@1)` edge binds to
      the matching bare-named member supplied by the invoker's library root. The closure
-     uses that member's own bindings.
+     uses that member's own bindings, and the identity has one binding, the member's.
+     Without such a root, an identity the closure binds to the toolchain that a member or a
+     published edge also binds is refused, naming what binds it to the toolchain and the
+     member or root, with its version, it is otherwise bound to: the installed copy and
+     that source would both load. `lock`, `check`, `update`, `remove` and every other
+     resolving command apply this one rule, and each takes the library root as
+     `--libraries` ([library sources](cli.md#library-sources)).
    - A member binds to the member. Each published edge to its identity must accept the
      member's root (section 6) as an edge accepts a selected root, below.
    - An identity in `selections` binds to the selected root, and every edge to it must
@@ -1701,7 +1707,7 @@ writing. A ceiling violation is a refusal.
 
 ### Updating dependencies
 
-`hirsel update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]`
+`hirsel update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--libraries ROOT] [--json]`
 
 Only `update` writes selections; `remove` only drops unreached ones. Use the same workspace
 transaction as `add`.
@@ -1742,7 +1748,7 @@ refuse; under `--offline` update fetches nothing. Update uses the same operator 
 
 ### Removing dependencies
 
-`hirsel remove ALIAS [--plan] [--offline] [--package-store DIR] [--json]`
+`hirsel remove ALIAS [--plan] [--offline] [--package-store DIR] [--libraries ROOT] [--json]`
 
 1. **Find the row.** `ALIAS` names a row of the current package's `dependencies`, in its own
    manifest or in the workspace root's `root_package`. Any other alias is refused, naming it,
@@ -1871,6 +1877,7 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L63 | GIT-1, GIT-2, §12 | [A commit in a local repository is added, tested and refilled on a cold store][laws_git_add] |
 | L64 | §7, §12 | [An archive outside the workspace is put in the store and bound to it][laws_workspace] |
 | L65 | §6 | [Publish refuses a closure bound to a `file://` repository][laws_git_add] |
+| L66 | §5 | [Update under the library root rebinds only its package and keeps the toolchain member's binding; without the root it refuses the clash naming both][laws_pins] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_pins]: ../../crates/hirsel-cli/src/package_add/laws_pins.rs

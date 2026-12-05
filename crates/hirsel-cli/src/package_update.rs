@@ -317,9 +317,11 @@ pub(crate) fn execute(
     let mut settings = crate::launch_settings::Assignments::default();
     let mut path = None;
     let mut offline = false;
+    let mut libraries = None;
     for option in request.options {
         match option {
             UpdateOption::Setting(value) => settings.insert(&value)?,
+            UpdateOption::Libraries(root) => libraries = Some(PathBuf::from(root)),
             UpdateOption::Locked => return Err("hirsel update refuses --locked".into()),
             UpdateOption::Frozen => return Err("hirsel update refuses --frozen".into()),
             UpdateOption::Offline => offline = true,
@@ -334,7 +336,7 @@ pub(crate) fn execute(
     };
     let store = PackageStore::with_transport(path, mode.transport())?.bind_registry(settings)?;
     let scope = lock_scope(cwd)?;
-    let workspace = current_scope(cwd, &scope, "update")?;
+    let workspace = current_scope(cwd, &scope, "update")?.with_library_root(libraries.as_deref());
     receipt.target(
         &workspace.directory,
         workspace.member.as_ref().map(ToString::to_string),

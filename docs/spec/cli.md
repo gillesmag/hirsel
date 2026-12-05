@@ -863,8 +863,8 @@ name one package or one output.
 `--libraries ROOT` names a library root: `ROOT/core`, `ROOT/std` and, under
 `ROOT/programs`, toolchain package sources. `--source-core` and `--source-std` check core
 and std from those sources, from `./core` when `--libraries` is absent. Every command that
-resolves a package (`check`, `build`, `run`, `test`, `inspect`, `lock`, `pack`, `vendor`,
-`publish` and the others that take `--libraries`) binds toolchain packages by one rule:
+resolves a package (`check`, `build`, `run`, `test`, `inspect`, `lock`, `update`, `remove`,
+`pack`, `vendor`, `publish` and the others that take `--libraries`) binds toolchain packages by one rule:
 
 - A toolchain package the closure binds, whether a member's `Toolchain` dependency or a
   published library's toolchain binding, resolves to `ROOT/programs/NAME` when that
@@ -2109,7 +2109,7 @@ needs `--allow`, and 75 means the edit is blocked. [Packages](packages.md#adding
 
 ## Updating dependencies
 
-`hirsel update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--json]`<!-- doc-ref: planned -->
+`hirsel update [ALIAS|ID[@VERSION]] [--plan] [--package-store DIR] [--libraries ROOT] [--json]`<!-- doc-ref: planned -->
 re-reads the named dependency rows' sources (a git row's `ref`, a URL or archive's bytes),
 rebinds rows whose source now yields another root, and, for every identity whose edges do not
 agree on one root, selects the highest root every edge accepts and writes it to the root

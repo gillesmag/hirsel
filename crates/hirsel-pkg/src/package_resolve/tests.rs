@@ -79,7 +79,7 @@ fn published_toolchain_edge_reaches_the_source_workspace_member() {
     .expect("an ordinary workspace cannot supply jwtbind for a toolchain edge");
     assert_eq!(
         untrusted.to_string(),
-        "jwtbind@1 is bound both to the toolchain and to a member or published library"
+        "jwtbind@1 is bound both to the toolchain, by fixture.test/mcp@1 1.0.0, and to the member jwtbind 1.0.0; only a library root (--libraries ROOT) whose programs/ holds jwtbind supplies a toolchain package from source"
     );
     let workspace = workspace().with_library_root(Some(dir.path()));
     let selected = workspace.selected().unwrap().clone();

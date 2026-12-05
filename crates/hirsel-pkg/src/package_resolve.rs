@@ -432,10 +432,7 @@ fn settle(
         .iter()
         .find(|id| members.contains_key(id) || incoming.iter().any(|(bound, _)| bound == *id))
     {
-        return Err(format!(
-            "{id} is bound both to the toolchain and to a member or published library"
-        )
-        .into());
+        return Err(pins::toolchain_clash(graph, libraries, &toolchain, &incoming, id).into());
     }
     let edges = requirements(members, libraries, &paths, packed.as_ref());
     let mut published = BTreeMap::new();
