@@ -542,6 +542,7 @@ pkg_v1.Package(
             ("store_scrub_origin_law.hirsel", "store"),
             ("store_sim_disk_laws.hirsel", "store"),
             ("store_layout_laws.hirsel", "store"),
+            ("store_group_format_laws.hirsel", "store"),
             ("bucket_catchup_laws.hirsel", "store"),
         ],
         root_limit: Some(67108864),

@@ -216,10 +216,7 @@ fn hot_combine(
         GroupKeys(encoding) => {
             let (members, sum) = group_totals(encoding, kept)?
             let (more, part) = group_totals(encoding, again)?
-            let Some(total) = int.checked_add(sum, part) else {
-                return Error(Limit(Value))
-            }
-            totals_bytes(encoding, members + more, total)
+            failure_result_from_rep(indexes.added_totals(encoding, members, sum, more, part))
         },
     }
 }

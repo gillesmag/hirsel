@@ -1,0 +1,111 @@
+// GroupFormat laws (§13.10a): the group encodings' bytes and the merge that
+// adds parts to a group's stored totals. Every expected byte string below is
+// laid out by hand from the format, never by the encoder under test.
+//
+// A posting group's members are distinct bits of one 64-key block. A part
+// that names a bit the group already holds is malformed, so the merge must
+// refuse it: an integer add carries the bit into its neighbour and writes a
+// primary no row holds, or a word with fewer than eight bits that the reader
+// refuses as a store it wrote.
+fn group_failed(mut failures: String, take case: String, take got: String) {
+    string.push(mut failures, case)
+    string.push(mut failures, ": ")
+    string.push(mut failures, got)
+    string.push(mut failures, "; ")
+}
+
+fn group_malformed(e: Error) -> bool {
+    match e {
+        Corrupt(Fault(file: name, why: Malformed, ..)) => name == "catalog",
+        _ => false,
+    }
+}
+
+fn group_shown(r: Result[Bytes, Error]) -> String {
+    match r {
+        Ok(raw) => {
+            let mut out = string.from("wrote [")
+            for byte in raw {
+                string.push_u64(mut out, int.widen(byte))
+                string.push(mut out, " ")
+            }
+            string.push(mut out, "]")
+            take out
+        },
+        Error(e) if group_malformed(e) => string.from("refused as malformed"),
+        Error(_) => string.from("refused with another error"),
+    }
+}
+
+// `expected`: None when the result must refuse as malformed, else the exact
+// bytes it must write.
+fn group_expect(mut failures: String, take case: String, take got: Result[Bytes, Error],
+    expected: Option[Bytes]) {
+    let ok = match (view got, view expected) {
+        (Ok(raw), Some(want)) => raw == want,
+        (Error(e), None) => group_malformed(e),
+        _ => false,
+    }
+    if !ok {
+        group_failed(mut failures, take case, group_shown(take got))
+    }
+}
+
+fn group_merge(mut failures: String, take case: String, encoding: indexes.GroupFormat, kept: Bytes,
+    again: Bytes, expected: Option[Bytes]) {
+    let got = hot_combine(GroupKeys(encoding), string.from("by_term"), clone(kept), again)
+    group_expect(mut failures, take case, take got, expected)
+}
+
+fn group_encoded(mut failures: String, take case: String, encoding: indexes.GroupFormat, members: u64,
+    sum: u64, expected: Option[Bytes]) {
+    let got = failure_result_from_rep(indexes.totals_bytes(encoding, members, sum))
+    group_expect(mut failures, take case, take got, expected)
+}
+
+@test
+fn group_merge_refuses_overlapping_posting_parts() -> Result[(), String] {
+    let mut failures = string.new()
+    let word_0_7 = b"\xff\x00\x00\x00\x00\x00\x00\x00"
+    // Overlapping parts.
+    group_merge(mut failures, string.from("mask {0} + {0}"), PostingMask, b"\x00", b"\x00", None)
+    group_merge(mut failures, string.from("mask {0..6} + {6}"), PostingMask,
+        b"\x00\x01\x02\x03\x04\x05\x06", b"\x06", None)
+    group_merge(mut failures, string.from("mask word {0..7} + {0}"), PostingMask, word_0_7,
+        b"\x00", None)
+    group_merge(mut failures, string.from("mask {63} + {63}"), PostingMask, b"\x3f", b"\x3f", None)
+    group_merge(mut failures, string.from("singleton + singleton"), PostingSingleton, b"", b"",
+        None)
+    // Disjoint parts, across the 7-slot to 8-byte-word boundary and inside a word.
+    group_merge(mut failures, string.from("mask {0,2} + {1}"), PostingMask, b"\x00\x02", b"\x01",
+        Some(clone(b"\x00\x01\x02")))
+    group_merge(mut failures, string.from("mask {0..3} + {4..7}"), PostingMask, b"\x00\x01\x02\x03",
+        b"\x04\x05\x06\x07", Some(clone(word_0_7)))
+    group_merge(mut failures, string.from("mask word {0..7} + {63}"), PostingMask, word_0_7,
+        b"\x3f", Some(clone(b"\xff\x00\x00\x00\x00\x00\x00\x80")))
+    // Count-sum groups add sums whose bits overlap: (3, 6) + (2, 3) = (5, 9).
+    group_merge(mut failures, string.from("count-sum (3, 6) + (2, 3)"), CountSum,
+        b"\x03\x00\x00\x00\x00\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00",
+        b"\x02\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00", Some(clone(
+        b"\x05\x00\x00\x00\x00\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00")))
+    // The encoder refuses a member count that is not the mask's popcount:
+    // eight slot bytes would read back as a word, and a word with seven bits
+    // set is refused by the reader.
+    group_encoded(mut failures, string.from("encode mask (7, {0..7})"), PostingMask, 7, 0xff, None)
+    group_encoded(mut failures, string.from("encode mask (8, {0..6})"), PostingMask, 8, 0x7f, None)
+    // One build batch holding the same (term, primary) twice: merged_groups
+    // counts two parts whose bits sum to the next bit up.
+    let mut parts: List[indexes.GroupPart] = list.new()
+    list.push(mut parts, indexes.GroupPart(key: clone(b"g"), value: 1))
+    list.push(mut parts, indexes.GroupPart(key: clone(b"g"), value: 1))
+    match indexes.merged_groups(take parts) {
+        Ok((_, counts, sums)) => group_encoded(mut failures, string.from(
+            "batch {0} twice"), PostingMask, counts[0], sums[0], None),
+        Error(_) => group_failed(mut failures, string.from("batch {0} twice"), string.from(
+            "merged_groups refused")),
+    }
+    if string.byte_len(failures) != 0 {
+        return Error(take failures)
+    }
+    Ok(())
+}

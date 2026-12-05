@@ -551,10 +551,7 @@ fn add_chunk_totals(
             },
             None => (0u64, 0u64),
         }
-        let Some(next_sum) = int.checked_add(sum, total) else {
-            return Error(Limit(Value))
-        }
-        let value = indexes.totals_bytes(encoding, members + added, next_sum)?
+        let value = indexes.added_totals(encoding, members, sum, added, total)?
         live_bytes = int.saturating_add(live_bytes, txn.entry(group, value))
         catalog.over_ceiling(live_bytes, ceiling)?
         pages.put_page_row(mut collections, group, value, first, mut next_stamp)?

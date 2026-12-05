@@ -123,10 +123,8 @@ fn draft_tiered_index_chunk(
                         Some(body) => group_totals(encoding, body)?,
                         None => (0u64, 0u64),
                     }
-                    let Some(total) = int.checked_add(sum, sums[part]) else {
-                        return Error(Limit(Value))
-                    }
-                    totals_bytes(encoding, members + 1, total)?
+                    failure_result_from_rep(indexes.added_totals(encoding, members, sum, 1,
+                        sums[part]))?
                 },
             }
             part += 1
