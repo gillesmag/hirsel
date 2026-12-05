@@ -943,8 +943,13 @@ fn unsuccessful(
     }
     vol_put(mut h, name, take v)
     if retry && delay == 0u64 {
-        let _ = launch_dirty(mut h, name, false, mut out)
+        if let Ok(()) = launch_dirty(mut h, name, false, mut out) {
+            return
+        }
     }
+    // The start is not retried at once: a request waiting for this group's Store to open
+    // ends now with the start failure instead of waiting for a later start.
+    start_failed(mut h, name, why)
 }
 
 fn clean_report(e: launcher.End) -> Option[Option[u64]] {

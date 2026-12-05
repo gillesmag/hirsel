@@ -236,6 +236,42 @@ fn finish_store_wait(
     Ok(())
 }
 
+// Ends the group's active request that waits for its Store to open when its start failed
+// or could not be made: Installed, as committed, with the start failure as its pause
+// (launch.md "Registering a group"). A later start that opens the Store finds it done.
+fn start_failed(mut h: Host, name: String, why: String) waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (store.copy_env(name), store.copy_env(t), store.copy_env(why)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let Some(g) = st(store.fetch(tx, call_env.1.groups, call_env.0))? else {
+                    return Ok(())
+                }
+                let Some(d) = st(store.fetch(tx, call_env.1.active, call_env.0))? else {
+                    return Ok(())
+                }
+                let Some(row) = st(store.fetch(tx, call_env.1.requests, d))? else {
+                    return Ok(())
+                }
+                let Done(AwaitStorePhase(waiting)) = view row.status else {
+                    return Ok(())
+                }
+                if row.group.incarnation != g.incarnation {
+                    return Ok(())
+                }
+                let mut report: operator.Report = clone(waiting)
+                report.pause = StartFailed(string.from(call_env.2))
+                let phase: operator.Phase = InstalledPhase(g.activation, clone(g.assembly), report)
+                finish_request(mut tx, call_env.1, call_env.0, d, phase)
+            },
+        )
+    }
+    let _ = decided(mut h, take made)
+}
+
 fn binding_of(description: runner.Describe) -> Option[Binding] {
     match runner.identity_digest(description) {
         Ok(

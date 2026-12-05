@@ -1779,3 +1779,39 @@ fn recipe_refused(mut r: Rig, conn: u64, why: String) waits {
     feed(mut r, [AdmissionFailed(a, Invalid(clone(why)))])
     expect(recipe_needs(r, conn) == before, "the host asked for a recipe the launcher refused")
 }
+
+// L51 `genesis_start_failure_ends_wait` (launch.md "Registering a group"): the genesis start
+// ends before its Store opens, and so does its immediate retry. The registration is
+// Installed with the start failure instead of waiting for a later start.
+@test
+fn genesis_start_failure_ends_wait(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    let doomed = request_id(7u64)
+    let _ = register_as(mut r, clone(doomed), registration("q", "s7"))
+    r.req = clone(doomed)
+    let mut events: List[launcher.Event] = list.new()
+    list.push(
+        mut events,
+        Admitted(r.a, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), ""),
+    )
+    feed(mut r, take events)
+    assembled_new(mut r)
+    let mut child = last(r, "q")
+    finish(mut r, child, Code(103i32), None)
+    expect(
+        !is_installed(status_of(mut r, clone(doomed))),
+        "L51: a genesis start failure was reported before its immediate retry",
+    )
+    child = last(r, "q")
+    finish(mut r, child, Code(103i32), None)
+    let reported = match status_of(mut r, clone(doomed)) {
+        Some(InstalledPhase(0u64, _, report)) => match report.pause {
+            StartFailed(why) => why == "exit status 103",
+            _ => false,
+        },
+        _ => false,
+    }
+    expect(reported, "L51: a genesis whose start failed kept waiting for its Store")
+    unplug(mut r)
+    Ok(())
+}

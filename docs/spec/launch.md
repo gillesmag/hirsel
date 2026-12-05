@@ -2122,9 +2122,13 @@ admission rules above. The phases are a Begin's: Need, Data, EndInput, Display, 
 Assembling. A group without a wake row is *registering*: no arrival, due wake or dirty scan
 reaches it, LookupGroup and Begin answer `UnknownGroup`, and collection names no root for
 it. When its release is assembled, one transaction makes it the group's assembly at
-activation 0, gives the group its wake row and records D `Installed(0, assembly, report)`.
-The host then sends `Release(A)` and wakes the group, whose first serving start at
-activation 0 on its empty store is its genesis ("Place activation"). A registration that
+activation 0, gives the group its wake row and leaves D waiting for its Store
+(`AwaitStore(report)`). The host then sends `Release(A)` and wakes the group, whose first
+serving start at activation 0 on its empty store is its genesis ("Place activation"). The
+first start that opens the Store records D `Installed(activation, assembly, report)` with
+the opened activation. If the wake is refused, or the start ends before opening and is not
+retried at once, D records `Installed(activation, assembly, report)` with pause
+`StartFailed(detail)` instead; the group stays registered and keeps its retries. A registration that
 fails (an admission failure, a refused confirmation, a lost deadline, or a listener the
 launcher cannot bind) records D `Failed` and removes the group row and its quota charge in
 the same transaction, then sends `Close` for its listener, so the name can be registered

@@ -225,12 +225,12 @@ owner = "Compiler"
 first_red = "225e14729784"
 
 [reds."//:core-store-no-sync"]
-ticket = "m1b2/30348/BRIEF.md"
-owner = "S&R"
+ticket = "orchestrators/runtime/briefs/9373-op-decide-wait-await-store-hang.md"
+owner = "Runtime"
 first_red = "a1f2fcaf8daf"
 
 [reds."//:fleet-host-move"]
-ticket = "m1b2/30348/BRIEF.md"
+ticket = "orchestrators/runtime/briefs/9373-op-decide-wait-await-store-hang.md"
 owner = "Runtime"
 first_red = "4cfdb01170cc"
 

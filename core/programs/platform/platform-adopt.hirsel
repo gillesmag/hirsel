@@ -224,8 +224,8 @@ fn install_first(
         Ok(()) => {
             if let Ok(Some(intent)) = archive_intent(h, d.incarnation) {
                 queue_archive_placement(h, name, intent)
-            } else {
-                let _ = wake_cause(mut h, name, Operator, now, mut out)
+            } else if let Error(e) = wake_cause(mut h, name, Operator, now, mut out) {
+                start_failed(mut h, name, refused_text(e))
             }
         },
         Error(e) => fail_request(mut h, d.request, class_of(e), refused_text(e)),
