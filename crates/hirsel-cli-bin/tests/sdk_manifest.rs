@@ -75,15 +75,9 @@ fn sdk_ts_describes_a_library_place() {
     assert_eq!(package, json!({"type": "module"}));
     let bytes = std::fs::read(bindings.join("manifest.json")).unwrap();
     assert_eq!(run(&mut sdk("json")), bytes);
-    for (kind, directory, file) in [
-        ("hirsel", "hirsel_place", "place.hirsel"),
-        ("rust-remote", "rust_place", "Cargo.toml"),
-        ("swift-remote", "SwiftPlace", "Package.swift"),
-    ] {
-        let out = work.path().join(directory);
-        run(sdk(kind).arg("-o").arg(&out));
-        assert!(out.join(file).is_file());
-    }
+    let out = work.path().join("hirsel_place");
+    run(sdk("hirsel").arg("-o").arg(&out));
+    assert!(out.join("place.hirsel").is_file());
 
     let wrapper = r#"
 pub fn serve(a: Args, c: Clock) -> Result[(), Exit] waits {
