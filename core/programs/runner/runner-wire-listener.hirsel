@@ -17,7 +17,7 @@ type ServeInput: send =
     | CreditsBack(List[CreditRelease])
     | ServeStart
     | ServeWake
-    | Regenerated(Option[Sender[()]])
+    | Regenerated(Sender[()])
     | RowRenewed(u64)
     | ServeRetire
     | OpeningWorkers(Sender[u64])
@@ -1478,9 +1478,7 @@ fn serve_rows_loop(
                 site_lookup = lookup
                 renewing = Some((retired, take holders))
                 renew_settle(mut renewing, None)
-                if let Some(take done) = take applied {
-                    let _ = channel.try_send(done, ())
-                }
+                let _ = channel.try_send(applied, ())
             },
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),
             CheckServeIdle => if let Some(control) = lifecycle {

@@ -627,7 +627,7 @@ fn generation_law_switch(
     // The head wakes the session task once the allocator is in its slot.
     loop {
         match channel.receive(serve_inbox) {
-            Ok(Regenerated(Some(take done))) => {
+            Ok(Regenerated(take done)) => {
                 let _ = shared_regenerate(mut shared, regenerated)
                 result.unwrap(channel.send(done, ()))
                 break
@@ -1194,13 +1194,14 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
     }
     let mut next = result.unwrap(placed(code.describe(generation_law_queries), 1048576u64))
     result.unwrap(bind_query_slots(mut next, h))
+    let (ignored_ack, _): (Sender[()], Receiver[()]) = channel.new(1u64)
     result
         .unwrap(channel.send(
         next_to,
         box
             .new(PublisherGeneration(
             registry: take next,
-            retire: GenerationRetire(handle: 0u64, sessions: None, applied: None),
+            retire: GenerationRetire(handle: 0u64, sessions: None, applied: take ignored_ack),
         )),
     ))
     result.unwrap(send_input(to, Regenerate))
@@ -1426,6 +1427,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
         1u64,
         None,
     )
+    let (ignored_ack, _): (Sender[()], Receiver[()]) = channel.new(1u64)
     retire_generation(GenerationRetire(
         handle: handle,
         sessions: Some(SessionGeneration(
@@ -1434,7 +1436,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
             generation: 1u64,
             site_lookup: None,
         )),
-        applied: None,
+        applied: take ignored_ack,
     ))
     let _ = clock.idle(mut timer)
     if adopted_law_reply(handle, 0u64) != 14u64 {

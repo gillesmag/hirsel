@@ -504,7 +504,7 @@ fn regenerate_sessions[C: send](
     generation: u64,
     retired: u64,
     site_lookup: Option[AssetLookup],
-    take applied: Option[Sender[()]],
+    take applied: Sender[()],
 ) waits {
     if let Ok(
         (),

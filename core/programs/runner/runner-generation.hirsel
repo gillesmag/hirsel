@@ -52,7 +52,7 @@ type Generations[G: send, H: shareable + inert + send]: send {
 type GenerationRetire[G: send]: send {
     handle: u64,
     sessions: Option[SessionGeneration[G]],
-    applied: Option[Sender[()]],
+    applied: Sender[()],
 }
 
 // What the publisher takes at a switch: the activated generation's Registry, and the
@@ -279,7 +279,7 @@ fn switch_generation[G: send, H: shareable + inert + send](
             let retired = GenerationRetire(
                 handle: replace(mut state.serving, handle),
                 sessions: take serving,
-                applied: Some(take applied),
+                applied: take applied,
             )
             match channel.send(
                 ports.publisher,
