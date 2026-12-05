@@ -120,6 +120,9 @@ pub(crate) enum Hold {
     Assign,
     /// A place a `mut` pattern binding names, lent to the arm at this depth (OWN-15).
     Lent(u32),
+    /// A scrutinee's view once its arm is chosen, or on the path where its pattern did
+    /// not match (OWN-8): it freezes nothing; a binding that reaches it holds its own.
+    Released,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -143,6 +146,7 @@ pub(crate) enum Act {
 /// overlap (OWN-9), a view's freeze (OWN-10), an assignment's reservation (OWN-12).
 pub(crate) fn breaks(hold: Hold, act: Act) -> Option<&'static str> {
     match (hold, act) {
+        (Hold::Released, _) => None,
         (Hold::CallMut(..) | Hold::Lent(_), _) => Some("OWN-9"),
         (_, Act::Read) => None,
         (Hold::CallView(..), Act::Write) => Some("OWN-9"),

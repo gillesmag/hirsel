@@ -112,19 +112,6 @@ fn while_body(mut s: String) -> Result[(), Capacity] {
     Ok(())
 }
 
-// 20: every variant is frozen, an empty arm included.
-fn empty_arm(mut s: String) -> Result[(), Capacity] {
-    match step(mut s)? {
-        Some(line) => {
-            let _ = string.byte_len(line)
-        },
-        None => {
-            s = string.new()
-        },
-    }
-    Ok(())
-}
-
 // 33: the inner owner cannot be cleaned while the outer view needs it.
 fn inner_owner() -> u64 {
     let v = {
@@ -181,17 +168,15 @@ fn carried(mut s: String) {
 // expect: cause OWN-10 at 94:5 from 90:16
 // 16: the back edge.
 // expect: refuse OWN-17 at 103:5
-// 18, 20: the body write and the empty arm.
+// 18: the body write.
 // expect: refuse OWN-10 at 109:9
 // expect: cause OWN-10 at 109:9 from 108:20
-// expect: refuse OWN-10 at 122:13
-// expect: cause OWN-10 at 122:13 from 117:16
 // 33: the inner block's close.
-// expect: refuse OWN-10 at 133:5
-// expect: cause OWN-10 at 133:5 from 132:14
+// expect: refuse OWN-10 at 120:5
+// expect: cause OWN-10 at 120:5 from 119:14
 // 34: only the second assignment.
-// expect: refuse OWN-10 at 142:5
-// expect: cause OWN-10 at 142:5 from 141:13
+// expect: refuse OWN-10 at 129:5
+// expect: cause OWN-10 at 129:5 from 128:13
 // 35: the carried anchor.
-// expect: refuse OWN-10 at 159:5
-// expect: cause OWN-10 at 159:5 from 158:13
+// expect: refuse OWN-10 at 146:5
+// expect: cause OWN-10 at 146:5 from 145:13

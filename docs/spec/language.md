@@ -13,7 +13,7 @@ its condition's temporaries before the `else` branch runs or the loop exits; in 
 a match arm's expression, it ends when the arm's value has been produced, before the match's
 own cleanup, unless the arm's value reaches it, and then it lives as long as the match's
 value; a scrutinee's temporaries follow the expression the match is in, so they live across
-every arm; in a block's tail, a function
+every arm, though a view among them freezes only as long as OWN-8 says; in a block's tail, a function
 body's included, it lives to that block's exit and ends before the block's locals are
 cleaned, unless the block's value reaches it; a temporary that a `let` binding's value, or
 a block's value, reaches lives as long as that value. A moved argument stays a

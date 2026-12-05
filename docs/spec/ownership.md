@@ -346,6 +346,11 @@ for a lexical **extent**:
 - bound by a match arm or `if let`: to the end of the arm;
 - bound by `while let` or a `for` pattern: to the end of the body, in each iteration
   ([OWN-17](#own-17-loops));
+- held by the scrutinee of a `match`, `if let`, `while let` or `let`, `let .. else`
+  included: while its patterns and guards are tested. Once a pattern and its guard
+  succeed, it lasts only as a binding that reaches it does, for that binding's extent; it
+  does not last into an `else`, a `let .. else` block, an arm that binds nothing from it,
+  or the code after a `while let` stops matching;
 - otherwise a temporary: to the end of its statement; in an `if` or `while` condition or
   an operand of `&&` or `||`, to the end of that condition or operand; in a match arm's
   expression, to the end of the arm unless the arm's value reaches it; in a block's tail, to the block's exit unless the block's
@@ -485,6 +490,19 @@ fn g() -> bool { let b = { let xs: List[u64] = list.new(); match list.get(xs, 0)
 ```hirsel
 type T { name: String }
 fn h(take t: T) { if t.name == "x" { let T(name: _) = take t } }
+```
+```hirsel
+fn count(mut m: Map[u64, String], k: u64) -> u64 {
+  if let Some(s) = map.get(m, k) { string.byte_len(s) } else { map.insert(mut m, k, string.new()); 0 }
+}
+```
+```hirsel
+fn reset(mut m: Map[u64, String], k: u64) -> u64 {
+  match map.get(m, k) {
+    Some(s) => { map.insert(mut m, k, string.new()); string.byte_len(s) }   // refused: OWN-10, s views m
+    None => 0
+  }
+}
 ```
 ```hirsel
 type Inbox { items: List[String] }

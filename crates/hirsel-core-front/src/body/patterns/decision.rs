@@ -180,14 +180,17 @@ impl Cx<'_, '_, '_> {
             _ => {}
         }
     }
-    pub(super) fn bind_chosen_arm(
+    /// Bind the chosen arm's pattern after its guard holds, and check `arm` with the
+    /// scrutinee's selection released (OWN-8).
+    pub(super) fn bind_chosen_arm<R>(
         &mut self,
         id: u32,
         subject: Subject,
         pattern: NodeId,
         guard: Option<NodeId>,
         no: Option<BlockId>,
-    ) {
+        arm: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         if let Some(predicate) = guard {
             let owners = self.owner_mark();
             let holds = self.freezes.len();
@@ -212,9 +215,12 @@ impl Cx<'_, '_, '_> {
             }
             self.unfreeze(holds, |_| None);
         }
-        let chosen = self.chosen_pattern(id, subject, pattern);
-        let outer = std::mem::replace(&mut self.patterns.rebind, guard.is_some());
-        self.bind_pattern(id, chosen, false);
-        self.patterns.rebind = outer;
+        self.selection_released(|cx| {
+            let chosen = cx.chosen_pattern(id, subject, pattern);
+            let outer = std::mem::replace(&mut cx.patterns.rebind, guard.is_some());
+            cx.bind_pattern(id, chosen, false);
+            cx.patterns.rebind = outer;
+            arm(cx)
+        })
     }
 }

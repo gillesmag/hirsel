@@ -1,0 +1,51 @@
+// OWN-8, OWN-10, OWN-15: a binding that reaches a scrutinee's view keeps its anchors
+// frozen for the binding's extent, so writing the map while it lives is refused at the
+// write, with the binding as the cause: in an `if let` branch, a `match` arm, a
+// `while let` body, and an arm whose guard read the view through the same binding.
+// A checker that freed the view once the arm was chosen, without the binding's own
+// freeze, would accept each of these.
+// expect: refuse OWN-10 at 17:20
+// expect: refuse OWN-10 at 27:24
+// expect: refuse OWN-10 at 37:20
+// expect: refuse OWN-10 at 46:24
+// expect: cause OWN-10 at 17:20 from 16:17
+// expect: cause OWN-10 at 27:24 from 26:14
+// expect: cause OWN-10 at 37:20 from 36:20
+// expect: cause OWN-10 at 46:24 from 45:14
+fn used(mut m: Map[u64, String], k: u64) -> u64 {
+    if let Some(x) = map.get(m, k) {
+        map.insert(mut m, k, string.from("v"))
+        string.byte_len(x)
+    } else {
+        0
+    }
+}
+
+fn arm(mut m: Map[u64, String], k: u64) -> u64 {
+    match map.get(m, k) {
+        Some(x) => {
+            map.insert(mut m, k, string.from("v"))
+            string.byte_len(x)
+        }
+        None => 0
+    }
+}
+
+fn body(mut m: Map[u64, String], k: u64) -> u64 {
+    let mut n = 0u64
+    while let Some(x) = map.get(m, k) {
+        map.insert(mut m, k + 1, string.from("v"))
+        n += string.byte_len(x)
+    }
+    n
+}
+
+fn guarded(mut m: Map[u64, String], k: u64) -> u64 {
+    match map.get(m, k) {
+        Some(x) if string.byte_len(x) > 0 => {
+            map.insert(mut m, k, string.from("v"))
+            string.byte_len(x)
+        }
+        _ => 0
+    }
+}

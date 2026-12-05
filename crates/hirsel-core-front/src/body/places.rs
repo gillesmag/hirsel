@@ -281,17 +281,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn check_holds_at(&mut self, p: Place, act: Act, site: Span) -> bool {
         self.check_holds_skipping(p, act, site, |_, _| false)
     }
-    /// As `check_holds`, ignoring the records in `skip`: the selection views a `mut`
-    /// pattern binding's loan subsumes (OWN-15).
-    pub(super) fn check_holds_except(
-        &mut self,
-        p: Place,
-        act: Act,
-        n: NodeId,
-        skip: std::ops::Range<usize>,
-    ) -> bool {
-        self.check_holds_skipping(p, act, self.span(n), |i, _| skip.contains(&i))
-    }
     pub(super) fn check_holds_skipping(
         &mut self,
         p: Place,
@@ -316,7 +305,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             {
                 let name = self.shown_place(f.place);
                 let (why, role) = match f.hold {
-                    Hold::View(_) => ("is viewed", CausalRole::ViewedHere),
+                    Hold::View(_) | Hold::Released => ("is viewed", CausalRole::ViewedHere),
                     Hold::CallView(..) => (
                         "is viewed by an argument of this call",
                         CausalRole::ViewedHere,
@@ -407,6 +396,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn unfreeze_at(&mut self, i: usize) {
         let x = self.freezes.remove(i);
         self.vars[x.place.slot as usize].as_mut().unwrap().holds -= 1;
+    }
+    /// The first freeze record that holds and meets `test`; a released selection's
+    /// records hold nothing (OWN-8).
+    pub(super) fn holding_freeze(&self, test: impl Fn(&Freeze) -> bool) -> Option<Freeze> {
+        self.freezes
+            .iter()
+            .find(|f| f.hold != Hold::Released && test(f))
+            .copied()
     }
     /// Freeze `place` for `hold`, by the construct at `site`.
     pub(super) fn freeze(&mut self, place: Place, hold: Hold, site: NodeId) {

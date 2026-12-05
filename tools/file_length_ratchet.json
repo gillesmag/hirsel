@@ -289,7 +289,7 @@
     "reason": "simd-fields-a-6384: SEM-11 stored vectors add a FieldTy::Vector arm to exhaustive matches"
   },
   "crates/hirsel-core-front/src/body/patterns.rs": {
-    "lines": 1895,
+    "lines": 1708,
     "raise_revision": 2,
     "reason": "tigerstyle-n1-noalloc-6221"
   },

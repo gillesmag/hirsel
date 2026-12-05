@@ -1,0 +1,178 @@
+// OWN-8, OWN-10, OWN-15, LANG-6: a scrutinee's view freezes its anchors while the
+// patterns and guards are tested. In the arm chosen, only a binding that reaches the view
+// keeps them frozen, so an `else`, a `None` or `_` arm, a `let .. else` block and a
+// `while let` body that binds nothing from the view may write the map it views. A checker
+// that kept the view live through the whole construct refuses every function here.
+// Hand-derived: seeded() maps 1 -> "one" (3 bytes); a miss inserts "fresh" (5 bytes).
+// if_let, matched, let_else: the first lookup gives 3 on a hit, 0 on a miss; the second
+// finds "one" or "fresh": 1 -> 3 * 10 + 3 = 33, 2 -> 0 * 10 + 5 = 5.
+// nested: k misses and k + 1 hits "one" at k == 0; at k == 5 both miss and the inner
+// `else` inserts "fresh": 0 -> 33, 5 -> 5.
+// replaced, and kept after a `let .. else` that binds nothing: a hit overwrites k with
+// "fresh" and gives 1: 1 -> 1 * 10 + 5 = 15; 2 -> 0.
+// drained: the body removes k once: 1 -> 1 * 10 + 0 = 10; 2 -> 0.
+// taken (Figments egress): the binding is a copied width, so the branch may take `s`:
+// 1 -> "abc" = 3; 0 -> "none" = 4.
+// expect: run if_let(1) = 33
+// expect: run if_let(2) = 5
+// expect: run matched(1) = 33
+// expect: run matched(2) = 5
+// expect: run let_else(1) = 33
+// expect: run let_else(2) = 5
+// expect: run nested(0) = 33
+// expect: run nested(5) = 5
+// expect: run replaced(1) = 15
+// expect: run replaced(2) = 0
+// expect: run kept(1) = 15
+// expect: run kept(2) = 0
+// expect: run drained(1) = 10
+// expect: run drained(2) = 0
+// expect: run taken(1) = 3
+// expect: run taken(0) = 4
+fn seeded() -> Map[u64, String] {
+    let mut m: Map[u64, String] = map.new()
+    map.insert(mut m, 1, string.from("one"))
+    m
+}
+
+fn len_at(m: Map[u64, String], k: u64) -> u64 {
+    match map.get(m, k) {
+        Some(x) => string.byte_len(x),
+        None => 0
+    }
+}
+
+fn if_let_at(mut m: Map[u64, String], k: u64) -> u64 {
+    if let Some(x) = map.get(m, k) {
+        string.byte_len(x)
+    } else {
+        map.insert(mut m, k, string.from("fresh"))
+        0
+    }
+}
+
+fn if_let(k: u64) -> u64 {
+    let mut m = seeded()
+    let first = if_let_at(mut m, k)
+    first * 10 + len_at(m, k)
+}
+
+fn matched_at(mut m: Map[u64, String], k: u64) -> u64 {
+    match map.get(m, k) {
+        Some(x) => string.byte_len(x),
+        None => {
+            map.insert(mut m, k, string.from("fresh"))
+            0
+        }
+    }
+}
+
+fn matched(k: u64) -> u64 {
+    let mut m = seeded()
+    let first = matched_at(mut m, k)
+    first * 10 + len_at(m, k)
+}
+
+fn let_else_at(mut m: Map[u64, String], k: u64) -> u64 {
+    let Some(x) = map.get(m, k) else {
+        map.insert(mut m, k, string.from("fresh"))
+        return 0
+    }
+    string.byte_len(x)
+}
+
+fn let_else(k: u64) -> u64 {
+    let mut m = seeded()
+    let first = let_else_at(mut m, k)
+    first * 10 + len_at(m, k)
+}
+
+fn nested_at(mut m: Map[u64, String], k: u64) -> u64 {
+    if let Some(x) = map.get(m, k) {
+        string.byte_len(x)
+    } else {
+        if let Some(y) = map.get(m, k + 1) {
+            string.byte_len(y)
+        } else {
+            map.insert(mut m, k, string.from("fresh"))
+            0
+        }
+    }
+}
+
+fn nested(k: u64) -> u64 {
+    let mut m = seeded()
+    let first = nested_at(mut m, k)
+    first * 10 + nested_at(mut m, k)
+}
+
+fn replaced_at(mut m: Map[u64, String], k: u64) -> u64 {
+    match map.get(m, k) {
+        Some(_) => {
+            map.insert(mut m, k, string.from("fresh"))
+            1
+        }
+        None => 0
+    }
+}
+
+fn replaced(k: u64) -> u64 {
+    let mut m = seeded()
+    let first = replaced_at(mut m, k)
+    first * 10 + len_at(m, k)
+}
+
+fn kept_at(mut m: Map[u64, String], k: u64) -> u64 {
+    let Some(_) = map.get(m, k) else {
+        return 0
+    }
+    map.insert(mut m, k, string.from("fresh"))
+    1
+}
+
+fn kept(k: u64) -> u64 {
+    let mut m = seeded()
+    let first = kept_at(mut m, k)
+    first * 10 + len_at(m, k)
+}
+
+fn drained_at(mut m: Map[u64, String], k: u64) -> u64 {
+    let mut n = 0u64
+    while let Some(_) = map.get(m, k) {
+        let _ = map.remove(mut m, k)
+        n += 1
+    }
+    n
+}
+
+fn drained(k: u64) -> u64 {
+    let mut m = seeded()
+    let first = drained_at(mut m, k)
+    first * 10 + len_at(m, k)
+}
+
+fn width(b: Bytes) -> Option[u64] {
+    if list.len(b) > 0 {
+        Some(list.len(b))
+    } else {
+        None
+    }
+}
+
+fn host(take s: String) -> String {
+    if let Some(w) = width(string.as_bytes(s)) {
+        if w > 0 {
+            return take s
+        }
+    }
+    string.from("none")
+}
+
+fn taken(n: u64) -> u64 {
+    let s = if n == 1 {
+        string.from("abc")
+    } else {
+        string.new()
+    }
+    string.byte_len(host(take s))
+}

@@ -76,6 +76,19 @@ fn across(mut s: String) -> Result[(), Capacity] {
     Ok(())
 }
 
+// 20: an arm that binds nothing from the view may write its anchor (OWN-8).
+fn empty_arm(mut s: String) -> Result[(), Capacity] {
+    match step(mut s)? {
+        Some(line) => {
+            let _ = string.byte_len(line)
+        },
+        None => {
+            s = string.new()
+        },
+    }
+    Ok(())
+}
+
 // 21: fail after installing a value.
 fn fails(mut s: String) -> View[String] in s {
     s = string.new()

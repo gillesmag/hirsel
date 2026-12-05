@@ -296,18 +296,22 @@ impl Cx<'_, '_, '_> {
             self.depth += 1;
             let (scope, holds) = (self.scope_slots.len(), self.freezes.len());
             let owners = self.owner_mark();
-            self.bind_chosen_arm(id, subject, a[0], guarded.then(|| a[1]), no);
-            let taken = temp.is_some_and(|i| !self.temp_live(i));
             let body = *a.last().unwrap();
-            let (at, v) = self.arm_expr(n, body, self.arm_want(want, self.joined(n, ty)));
-            if ty.is_none() && at != NEVER {
-                ty = Some(at);
-            }
-            if !self.dead {
-                took |= taken;
-                kept |= !taken;
-            }
-            self.pattern_scope_end(scope, holds, owners, body, at, v);
+            let (at, v) =
+                self.bind_chosen_arm(id, subject, a[0], guarded.then(|| a[1]), no, |cx| {
+                    let taken = temp.is_some_and(|i| !cx.temp_live(i));
+                    let arm_want = cx.arm_want(want, cx.joined(n, ty));
+                    let (at, v) = cx.arm_expr(n, body, arm_want);
+                    if ty.is_none() && at != NEVER {
+                        ty = Some(at);
+                    }
+                    if !cx.dead {
+                        took |= taken;
+                        kept |= !taken;
+                    }
+                    cx.pattern_scope_end(scope, holds, owners, body, at, v);
+                    (at, v)
+                });
             self.depth -= 1;
             if let Some(edge) = self.arm_edge(mark) {
                 self.patterns.edges.push(edge);
@@ -348,6 +352,7 @@ impl Cx<'_, '_, '_> {
         self.merge(mark, &edges[edge_mark..], n);
         edges.truncate(edge_mark);
         self.patterns.edges = edges;
+        self.end_selection();
         self.pattern_escapes(escape_mark);
         self.patterns.selection = selection;
         self.dead |= was_dead;

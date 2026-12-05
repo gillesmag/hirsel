@@ -2538,7 +2538,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return;
         }
         if kind(&self.p.decls, &self.t, ty, &self.params) == Kind::Scoped
-            && let Some(f) = self.freezes.iter().find(|f| {
+            && let Some(f) = self.holding_freeze(|f| {
                 // A view parameter, or a `mut` one a result is anchored to (OWN-20).
                 frame.outer[f.place.slot as usize].is_none()
                     && matches!(
