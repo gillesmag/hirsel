@@ -2101,8 +2101,8 @@ fn recorded_start(r: Rig, name: String) -> bool waits {
 
 // L51 `operator_register` (launch.md "Registering a group"): a Register binds the group's
 // listener before it opens the first release's admission, which has no OLD; nothing reaches
-// the group until that release is assembled. The assembled release is Installed at
-// activation 0 and the group's genesis starts serving at activation 0. The same request ID
+// the group until that release is assembled. Its genesis starts serving at activation 0 and is
+// Installed at activation 0 only once that Place opens its Store. The same request ID
 // gets the recorded outcome and admits nothing; with other content it is a Conflict, as is a
 // second group on the same store. A registration whose admission fails, or whose listener
 // cannot be bound, removes its group and closes its listener, and the name registers again.
@@ -2130,10 +2130,9 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let a = r.a
     assembled_new(mut r)
     expect(
-        is_installed(phase_on(r, reg)) && rooted_at(r, image_two(), 0u64),
-        "L51: the assembled first release was not Installed at activation 0",
+        !is_installed(phase_on(r, reg)) && rooted_at(r, image_two(), 0u64) && released(r, a),
+        "L51: the first release was Installed before its Store opened, or kept its attempt",
     )
-    expect(released(r, a), "L51: the first release's attempt was not released")
     expect(
         serving_at(r, "g", 0u64, image_two()),
         "L51: the group's genesis did not start serving at activation 0",
@@ -2142,10 +2141,11 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         recorded_start(r, "g"),
         "L51: the genesis start lost its arguments, or ran unrecorded or before its pin",
     )
+    answer_opened(mut r, "g", 0u64)
     let again = register_as(mut r, d1, take recorded)
     expect(
         is_installed(phase_on(r, again)) && admits(r) == 1u64,
-        "L51: a repeated Register admitted again or lost its outcome",
+        "L51: the opened genesis was not Installed, or a repeated Register admitted again",
     )
     let other = register_as(mut r, d1, registration("g", "s9"))
     expect(

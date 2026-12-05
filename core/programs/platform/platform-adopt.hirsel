@@ -206,26 +206,16 @@ fn install_first(
                     preview: operator.no_preview(),
                     archive: None,
                 )
-                if option.is_some(call_env.6)
-                    || option.is_some(
-                        st(store.fetch(tx, call_env.5.archive_intents, g.incarnation))?,
-                    ) {
-                    let Some(
-                        found_request,
-                    ) = st(store.fetch(tx, call_env.5.requests, call_env.1.request))? else {
-                        return Error(Unknown)
-                    }
-                    let mut saved = found_request
-                    saved.status = Done(AwaitStorePhase(report))
-                    return st(store.put(mut tx, call_env.5.requests, call_env.1.request, saved))
+                // Every first install completes when its Place opens the Store
+                // (`record_store`), so the Installed phase always carries a store identity.
+                let Some(
+                    found_request,
+                ) = st(store.fetch(tx, call_env.5.requests, call_env.1.request))? else {
+                    return Error(Unknown)
                 }
-                finish_request(
-                    mut tx,
-                    call_env.5,
-                    call_env.4,
-                    call_env.1.request,
-                    InstalledPhase(g.activation, clone(call_env.3), report),
-                )
+                let mut saved = found_request
+                saved.status = Done(AwaitStorePhase(report))
+                st(store.put(mut tx, call_env.5.requests, call_env.1.request, saved))
             },
         )
     }
