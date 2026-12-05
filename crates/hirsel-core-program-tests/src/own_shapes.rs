@@ -20,7 +20,8 @@
 //! order; a construction that fails drops its completed temporaries in reverse
 //! evaluation order; a cleaned value drops its parts in reverse declaration
 //! order; a `List` drops its elements from index 0 up; scopes are cleaned
-//! innermost first, each in reverse declaration order. So each Mark is logged
+//! innermost first, each in reverse declaration order; a failure inside an
+//! initializer's arm drops the arm's own locals first. So each Mark is logged
 //! exactly once.
 //!
 //! Seeds below 18 are the 18 hand laws of `core/core/tests/own_initializer_join.hirsel`
@@ -74,20 +75,26 @@ enum Site {
     Part,
     /// `let s = settle(r, last)` after the statement.
     After,
+    /// `let s = settle(r, last)` inside an initializer's arm, after the arm's
+    /// Mark is made.
+    Arm,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Part {
     /// `mark(r, k)`: a Mark.
     Mark,
-    /// An `Option[Mark]` from an initializer. A `match` or `if` takes arm 0 on
-    /// rounds where `r % m == p`, and `some[a]` says arm `a` makes a Mark; a
-    /// block always makes one.
+    /// An `Option[Mark]`, or a `Mark` when `bare`, from an initializer. A
+    /// `match` or `if` takes arm 0 on rounds where `r % m == p`, and `some[a]`
+    /// says arm `a` makes a Mark (both do when `bare`); a block always makes
+    /// one. When `fails`, each arm holds the [`Site::Arm`] failure edge.
     Init {
         kind: Init,
         m: u64,
         p: u64,
         some: [bool; 2],
+        bare: bool,
+        fails: bool,
     },
     /// `settle(r, last)`: a u64 that fails `Unwrap` on round `last`.
     Settle,
@@ -107,7 +114,7 @@ struct Case {
 }
 
 /// The coverage key the smoke report counts.
-type Key = (Init, Place, Control, Sink, Option<Site>);
+type Key = (Init, bool, Place, Control, Sink, Option<Site>);
 
 impl Case {
     fn last(&self) -> u64 {
@@ -118,7 +125,9 @@ impl Case {
         self.parts
             .iter()
             .filter_map(|p| match p {
-                Part::Init { kind, .. } => Some((*kind, self.into, self.control, self.sink, site)),
+                Part::Init { kind, bare, .. } => {
+                    Some((*kind, *bare, self.into, self.control, self.sink, site))
+                }
                 _ => None,
             })
             .collect()
@@ -182,11 +191,24 @@ impl Case {
                     Part::Settle => None,
                     Part::Mark => Some(Self::id(r, j, 0)),
                     Part::Init {
-                        kind: Init::Block, ..
-                    } => Some(Self::id(r, j, 0)),
-                    Part::Init { m, p, some, .. } => {
-                        let a = usize::from(r % m != p);
-                        some[a].then(|| Self::id(r, j, a))
+                        kind,
+                        m,
+                        p,
+                        some,
+                        fails,
+                        ..
+                    } => {
+                        let a = usize::from(kind != Init::Block && r % m != p);
+                        let made = (kind == Init::Block || some[a]).then(|| Self::id(r, j, a));
+                        if fails && failing(Site::Arm) {
+                            // The arm's own `h` first (innermost scope), then the
+                            // construction's completed temporaries.
+                            trace.extend(made);
+                            trace.extend(temps.iter().rev().flatten());
+                            exit(&rows, &lets, &mut trace);
+                            return (None, trace);
+                        }
+                        made
                     }
                 };
                 temps.push(made);
@@ -216,49 +238,54 @@ impl Case {
 
     fn part_type(part: &Part) -> &'static str {
         match part {
-            Part::Mark => "Mark",
+            Part::Mark | Part::Init { bare: true, .. } => "Mark",
             Part::Init { .. } => "Option[Mark]",
             Part::Settle => "u64",
         }
     }
 
     fn part(&self, j: usize, r: &str) -> String {
-        let arm = |a: usize, some: [bool; 2]| {
-            if some[a] {
-                format!("Some(mark({r}, {}u64))", j * 10 + a)
-            } else {
-                "None".into()
-            }
+        let Part::Init {
+            kind,
+            m,
+            p,
+            some,
+            bare,
+            fails,
+        } = self.parts[j]
+        else {
+            return match self.parts[j] {
+                Part::Settle => format!("settle({r}, last)"),
+                _ => format!("mark({r}, {}u64)", j * 10),
+            };
         };
-        match self.parts[j] {
-            Part::Mark => format!("mark({r}, {}u64)", j * 10),
-            Part::Settle => format!("settle({r}, last)"),
-            Part::Init {
-                kind: Init::Match,
-                m,
-                p,
-                some,
-            } => format!(
+        let wrap = |x: String| if bare { x } else { format!("Some({x})") };
+        let settle = format!("\n            let s = settle({r}, last)");
+        // Arm `a`'s value: a Mark made straight into it, or through `h` and
+        // past the failure edge.
+        let arm = |a: usize| match (bare || some[a] || kind == Init::Block, fails) {
+            (true, false) if kind != Init::Block => wrap(format!("mark({r}, {}u64)", j * 10 + a)),
+            (true, _) => format!(
+                "{{\n            let h = mark({r}, {}u64){}\n            {}\n        }}",
+                j * 10 + a,
+                if fails { settle.as_str() } else { "" },
+                wrap("take h".into())
+            ),
+            (false, false) => "None".into(),
+            (false, true) => format!("{{{settle}\n            None\n        }}"),
+        };
+        match kind {
+            Init::Match => format!(
                 "match pick({r}, {m}u64, {p}u64) {{\n            Some(_) => {},\n            None => {},\n        }}",
-                arm(0, some),
-                arm(1, some)
+                arm(0),
+                arm(1)
             ),
-            Part::Init {
-                kind: Init::If,
-                m,
-                p,
-                some,
-            } => format!(
+            Init::If => format!(
                 "if on({r}, {m}u64, {p}u64) {{\n            {}\n        }} else {{\n            {}\n        }}",
-                arm(0, some),
-                arm(1, some)
+                arm(0),
+                arm(1)
             ),
-            Part::Init {
-                kind: Init::Block, ..
-            } => format!(
-                "{{\n            let h = mark({r}, {}u64)\n            Some(take h)\n        }}",
-                j * 10
-            ),
+            Init::Block => arm(0),
         }
     }
 
@@ -291,7 +318,7 @@ impl Case {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Place::Element => "Option[Mark]".into(),
+            Place::Element => Self::part_type(&self.parts[0]).into(),
         }
     }
 
@@ -395,6 +422,8 @@ impl Case {
                     m: 1,
                     p: 0,
                     some: [true, false],
+                    bare: false,
+                    fails: false,
                 },
                 Part::Settle,
             ],
@@ -421,18 +450,25 @@ impl Case {
         let init = |rng: &mut Rng| {
             let kind = *rng.pick(&[Init::Match, Init::If, Init::Block]);
             let m = 1 + rng.below(3);
-            let some = *rng.pick(&[[true, false], [false, true], [true, true]]);
+            let bare = rng.chance(30);
+            let some = if bare {
+                [true, true]
+            } else {
+                *rng.pick(&[[true, false], [false, true], [true, true]])
+            };
             Part::Init {
                 kind,
                 m,
                 p: rng.below(m),
                 some,
+                bare,
+                fails: false,
             }
         };
-        let site = if into != Place::Element && rng.chance(50) {
-            Site::Part
-        } else {
-            Site::After
+        let site = match rng.below(3) {
+            0 if into != Place::Element => Site::Part,
+            1 => Site::Arm,
+            _ => Site::After,
         };
         let mut parts = vec![];
         if into == Place::Element {
@@ -451,6 +487,14 @@ impl Case {
             if site == Site::Part {
                 let at = rng.below(parts.len() as u64 + 1) as usize;
                 parts.insert(at, Part::Settle);
+            }
+        }
+        if site == Site::Arm {
+            let inits: Vec<usize> = (0..parts.len())
+                .filter(|&j| matches!(parts[j], Part::Init { .. }))
+                .collect();
+            if let Part::Init { fails, .. } = &mut parts[*rng.pick(&inits)] {
+                *fails = true;
             }
         }
         let fail = (!rng.chance(20)).then(|| (site, rng.below(rounds)));
@@ -556,8 +600,10 @@ fn check(seeds: std::ops::Range<u64>) {
         }
     }
     eprintln!(
-        "own shapes: seeds {seeds:?}, {} (init, into, control, sink, failure) keys, 4407 shape on seeds {reach_4407:?}",
-        keys.len()
+        "own shapes: seeds {seeds:?}, {} (init, bare, into, control, sink, failure) keys, 4407 shape on {} seeds, first {:?}",
+        keys.len(),
+        reach_4407.len(),
+        &reach_4407[..reach_4407.len().min(8)]
     );
     assert!(report.is_empty(), "\n{}", report.join("\n"));
 }
