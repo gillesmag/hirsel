@@ -9,12 +9,12 @@ const ID: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 fn root_header() -> Vec<u8> {
     // The published example, including the published check.
     [
-        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x1b\0\x01".as_slice(),
+        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x1c\0\x01".as_slice(),
         &ID,
         &[0; 37],
         b"\0\0\x01\0\0\0\0\0",
         &[0; 11],
-        b"\x82\x8c\xa6\x84\x69\xe5\xc8\x68",
+        b"\x8e\xff\xc4\x97\x7a\xae\x06\xb7",
     ]
     .concat()
 }
@@ -440,9 +440,19 @@ fn unit_ops() {
 }
 
 fn port_delivery() {
+    // A parked wait: the issue's literal arguments are empty.
     let issue = [0x11, 7, 59, 1, 0];
-    // Call 42: written 1, then the nine call words 1..=9 lead the payload.
-    let words: Vec<u8> = (1..=9u64).flat_map(u64::to_le_bytes).collect();
+    // The nine little-endian call words of `Write(file, len)`: variant 12 in
+    // `DirOp` declaration order, then the file and the written field's length.
+    let call = |len: u64| -> Vec<u8> {
+        [12, 1, len, 0, 0, 0, 0, 0, 0]
+            .into_iter()
+            .flat_map(u64::to_le_bytes)
+            .collect()
+    };
+    // Call 42: written 1, then a write of 65_467 bytes whose last three
+    // arrive in a DATA continuation.
+    let words = call(65_539 - 72);
     let mut first = vec![0x42, 0, 0, 42, 1];
     first.extend(varint(65_539));
     first.extend(varint(65_536));
@@ -510,7 +520,7 @@ fn port_delivery() {
     ));
     // Total 73, a first chunk of 72, then a DATA of 2 overruns it.
     let mut decoder = Decoder::default();
-    let overrun = [[0x42, 0, 0, 42, 1, 73, 72].as_slice(), &words].concat();
+    let overrun = [[0x42, 0, 0, 42, 1, 73, 72].as_slice(), &call(1)].concat();
     assert!(
         decoder
             .block(&[issue.as_slice(), &overrun].concat(), false)
@@ -623,7 +633,7 @@ fn entry_and_end() {
 }
 
 #[test]
-fn format_27_bytes_rl6() {
+fn format_28_bytes_rl6() {
     let root = root_header();
     let source = [root.clone(), EXAMPLE_END.to_vec()].concat();
     let (mut index, header) = Index::open(read(&source)).unwrap();
@@ -662,7 +672,7 @@ fn format_27_bytes_rl6() {
         .collect();
     assert_eq!(block(&ID, 2, 1, &reencoded), EXAMPLE_END);
 
-    for version in [20, 21, 24, 25, 26] {
+    for version in [20, 21, 24, 25, 26, 27] {
         let mut old = root[..root.len() - 8].to_vec();
         old[20] = version;
         assert!(matches!(
