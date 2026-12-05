@@ -60,3 +60,7 @@ StoreInPlace - restamp_after_release inplace StampFunctional      the edit ends 
 StoreInPlace - ancestor_keeps_stamp inplace CutComplete           an in-place edit restamps the leaf and not the root, so the next cut skips the recorded root and the edit is lost once its journal retires (AP6, AP16)
 StoreInPlace - seal_after_next_apply inplace SnapshotStable       a group's seal is taken after the next group's first apply, so the Snapshot for one version reads the next (S1)
 StoreInPlace - stale_binding_unchecked inplace SnapshotStable     a head directory binding is used without its stamp check, so the writer edits a leaf the head copied away from and a Snapshot still holds (§1.11)
+StoreInPlace - plan_reads_live_root inplace PlanPinned            a plan quantum reads the head's root, not the root the cut pinned, so a commit made between quanta enters the planned cut above its watermark (TEND-5)
+StoreInPlace - journal_retires_at_pin inplace PlanCrashRecovers   the journal retires up to the pinned watermark before the publish, so a crash mid-plan recovers the old cut without the commits it covered (TEND-5)
+StoreInPlace - backpressure_blocks_tend inplace TendRelieves      tend defers to a commit waiting on the high-water mark, so neither runs and the due cut never publishes (TEND-6)
+StoreRetention tend retire_before_publish tend ListedKept        file removal reads the planned cut's pack list, so a pack it retires is unlinked before the MANIFEST that drops it is published (TEND-5)

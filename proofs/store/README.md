@@ -17,8 +17,8 @@ both by sha256 and the runner refuses any other jar. The nightly `store-proofs` 
 default checks.
 
 **Standing rule (STORE-SPEC §3.9).** A STORE-SPEC revision that touches retention (the probe,
-deadlists and Tiered-idle cuts, promotion, leases, export and catch-up, archive holds, retirement or the
-janitor) updates these models to the new text and passes `check_proofs.py` before an
+deadlists and Tiered-idle cuts, promotion, leases, export and catch-up, archive holds, retirement, the
+cut's staging (TEND-5) or the janitor) updates these models to the new text and passes `check_proofs.py` before an
 implementation lane starts.
 
 ## Artifacts
@@ -29,7 +29,7 @@ implementation lane starts.
 | `StoreCatchUp.tla` | Export catch-up and install over a Tiered index across a demotion and a rebuild (§3.5a, §13.10a, §13.7 D-D7-5), the holder's own replay and fold, and recovery of a commit prefix at or past the last acknowledged ticket. |
 | `StorePreviewHold.tla` | Preview holds in `archive-head` over a service that compares only a tag (§15.7 "Preview holds"): admission, extension, retirement, the floor and erasure against the archiver, time, a skewed operator clock and an archive erased and created again. `StorePreviewHold.cfg` is the baseline (`tools/tla-check.sh -deadlock proofs/store/StorePreviewHold.tla`) and `StorePreviewHoldNaive.cfg` lane 3435's renewal, which must violate `NoResurrection` (`tools/tla-check.sh -deadlock -config proofs/store/StorePreviewHoldNaive.cfg proofs/store/StorePreviewHold.tla`). The bounds end every behaviour, so both need `-deadlock`. |
 | `StoreJanitor.tla` | Host-stream retirement: the §12.11.8 release rule that lets `low` pass a batch. |
-| `StoreInPlace.tla` | The writer's in-place page edit (AP6, AP10) beside held Snapshots, non-owning head directory bindings, the paused cut (AP16), journal retirement, crash and recovery. See "In-place edit" below. |
+| `StoreInPlace.tla` | The writer's in-place page edit (AP6, AP10) beside held Snapshots, non-owning head directory bindings, the tended cut (AP16, TEND-5: a pin, plan quanta between commits, one publish), backpressure (TEND-6), journal retirement, crash and recovery. See "In-place edit" and "The tended cut" below. |
 | `StoreFollowerCapture.tla` | Directory (log@1) follower capture retention (§13.5 "Followers"): a follower process's capture of a MANIFEST identity, its Cold reads through a cache or a pack open, the witness at the waiting boundary, O1 on a changed generation, against a writer whose rename and directory sync are separate steps, AP16 Remove and out-of-band damage. |
 | `StoreBucketFollower.tla` | Conditional checkpoint publication, retained and leased closures, and Cold reads across observed MARK eviction (§§12.5–12.6, 13.5). |
 | `StoreBucketResidency.tla` | A bound Bucket residency cycle using `StoreRetention.Cut` and the HEAD, MARK and read rules shared with the Follower in `StoreBucketCheckpoint.tla`. |
@@ -104,12 +104,13 @@ Counts are from one run with 8 workers. `check_proofs.py` prints them and never 
 | `StoreCatchUp` v2161 | no error; 577,192 distinct states, depth 15, about 7 s |
 | `StoreCatchUp` v2157 | `SupersedePremise`, `NoFalseCorrupt` and `BackfillNoneEmpty` violated: 3150 F1 (`traces/catchup-f1-*.txt`) |
 | `StoreJanitor` | no error; 229,799 distinct states, depth 19, 2 s |
-| `StoreInPlace` (`inplace`: two slots, three operations, two Snapshots, one crash) | no error; 42,507 distinct states, depth 20, 2 s. Its 5 mutants are each caught by the named invariant in under 1 s |
+| `StoreRetention` tend (`tend`: one key, two packs, one crash) | no error; 188,518 distinct states, about 20 s. At three packs (run once by hand): no error, 3,797,879 distinct states, about 20 min |
+| `StoreInPlace` (`inplace`: two slots, three operations, two Snapshots, one crash), with `CutPublishes` under weak fairness of `tend` and recovery | no error; 74,609 distinct states, about 15 s. Its 8 mutants are each caught by the named invariant in under 2 s |
 | `StorePreviewHold` (`preview`: `LastTime = 2`, `MaxPut = 5`, `MaxWipe = 1`) | no error; 1,474,603 distinct states, depth 22, about 37 s |
 | `StorePreviewHold` at `LastTime = 3`, `MaxPut = 6` (run by hand under `tools/tla-check.sh`, not in the runner) | not finished, and measured on the v2.184 model, not run again for v2.187: no error in 14,389,333 distinct states when the 300 s cap stopped it. With `MaxWipe = 0` the same bound passes: 7,541,572 distinct states, depth 24, about 160 s, the v2.182 count. No eraser is ever old at `MaxWipe = 0`, so v2.187 leaves that state space as it was |
 | `StorePreviewHold`, operator clock unbounded (`Skew = LastTime`, `Grace = 0`) | `ArchiveComplete`, `HeldReadable`, `NoResurrection` and `HoldStable` hold (2,300,547 distinct states, depth 22, about 53 s); `PromiseKept` is violated at depth 7, which is the clock assumption |
 | `StorePreviewHold` mutants and witnesses | 5 of 5 caught and 7 of 7 reached, each in under 7 s. `preview_flat_keys` also violates `ArchiveComplete` (run once by hand, 7 states: the old eraser needs no hold to break the new head) |
-| Mutants | 52 of 52 caught (18 `StoreRetention`, 5 each `StoreBucketFollower`, `StoreDirectPack`, `StoreInPlace` and `StorePreviewHold`, 4 each `StoreCatchUp` and `StoreFollowerCapture`, 2 each `StoreDirectReplay`, `StoreJanitor` and `StorePreviewPack`), each in under 5 s; `idle_predicts_drain` is review 3177 F1's broken reading (`traces/idle-predicts-drain-f1.txt`) |
+| Mutants | 56 of 56 caught (19 `StoreRetention`, 8 `StoreInPlace`, 5 each `StoreBucketFollower`, `StoreDirectPack` and `StorePreviewHold`, 4 each `StoreCatchUp` and `StoreFollowerCapture`, 2 each `StoreDirectReplay`, `StoreJanitor` and `StorePreviewPack`), each in under 5 s; `idle_predicts_drain` is review 3177 F1's broken reading (`traces/idle-predicts-drain-f1.txt`) |
 | Reachability witnesses | 42 of 42 reached with `Track = TRUE`, each in under 8 s: 11 on `retention_fork`, 3 on `retention_build` (a build cut's probe moves U, the graft leaves a pin frame out, a holder-free cut drops an orphan pin), 2 on `retention_tail` (an image-only pack retires under a live capture, and its file goes after expiry), and the replay, bucket, follower-capture, direct and foreign pack witnesses |
 | Python models (§3.9) | 7 of 7 pass; `model_v221_scope.py` takes about 28 s |
 | Whole default run | 2,020 s on 2026-11-30 (shared host; the two retention baselines are most of it). The nightly `store-proofs` board job reruns it |
@@ -294,6 +295,27 @@ A head directory binding names a leaf and the stamp it had when bound, and holds
 | `stale_binding_unchecked` | `SnapshotStable` | Edit a slot in place (bound), seal, edit it again (copied, the binding left stale), edit it a third time: the writer follows the binding to the Snapshot's leaf, which has one owner. |
 
 Abstracted: a group is one operation; a journal append is durable at once; a tree has two levels and a fixed shape (no split or merge); the stamp counter survives a crash (`StoreDirectReplay` checks its recovery); records are never reclaimed (`StoreRetention` checks reclaim); recovery's replay is one step that restamps what it touches.
+
+## The tended cut
+
+STORE-SPEC TEND-5 runs every cut as `tend` quanta against a root pinned at the cut's start, and TEND-6 makes a write above the high-water mark wait for `tend`. Two models check it (verdict 2026-12-04 §4.4).
+
+`StoreInPlace` splits the cut into a pin (`CutBegin`: a root share and the watermark), plan quanta (`PlanStep`: one page of the pinned tree into a volatile plan, while commits and in-place edits continue) and one publish (`CutInstall`: the plan joins the record map and the watermark moves). A crash drops the pin and the plan. A commit waits while the journal above the installed watermark holds `HighWater` operations. `Spec` makes `tend` and recovery weakly fair.
+
+| Invariant | Verdict §4.4 | Control |
+|---|---|---|
+| `PlanPinned` | 1: a commit made between plan quanta is in the planned cut only if it is in the pinned base | `plan_reads_live_root`: a quantum plans the head's root, so a later commit's leaf enters the plan |
+| `PlanCrashRecovers` | 3: a crash at any plan stage recovers the pre-cut state with the journal intact | `journal_retires_at_pin`: the journal retires to the pinned watermark before the publish, and a crash mid-plan loses those commits |
+| `TendRelieves` | 5: backpressure never blocks the `tend` that relieves it | `backpressure_blocks_tend`: `tend` defers to the waiting commit, so nothing runs (also violates `CutPublishes`) |
+| `CutPublishes` (temporal, baseline only) | 4: under fair `tend`, a due cut eventually publishes | a temporal property is not a mutant's kill; `backpressure_blocks_tend` violates it when checked by hand |
+
+`StoreRetention` under `Rules = "tend"` splits the atomic `Cut` into the plan, which writes the cut's pack and stages the generation, the install and the pin's ack in `stg`, and `TendPublish`, the MANIFEST rename and the install. Commits, Snapshots, file removal and a crash run between them, and a crash drops `stg`. Removal takes only a file that neither the published generation nor the staged plan lists. At the publish a key written since the pin keeps its newer ref and every other key takes the cut's (the Tiered re-base, §13.10a's precedent). A write that would cross a staged residency change waits for the publish. Every other rule reads as `v2164`.
+
+| Invariant | Verdict §4.4 | Control |
+|---|---|---|
+| `ListedKept` | 2: retirement follows a durable MANIFEST publish (every pack the published generation lists has its file) | `retire_before_publish`: removal reads the staged plan's list and unlinks a pack the plan retires before its MANIFEST |
+
+The witnesses `NoTendWrite`, `NoTendRetire` and `NoTendRebase` are each reached under `tend`: a write lands while a planned cut waits, a planned cut that retires a pack is staged under such a write, and the re-base meets a key both the cut and a later write changed. The re-base is exercised and not checked: no invariant reads the head's refs, so a re-base that dropped the newer ref would pass. `ListedKept` holds in every other `StoreRetention` baseline too. Abstracted: the plan stages of AP16 are one action in `StoreRetention` and one page per quantum in `StoreInPlace`; a cut-made operation's caller waiting for its publish; the eligibility states TEND-5 discharges other than Tiered residency and Snapshot leases (STORE-SPEC "The tended cut" gives each one's argument).
 
 ## Format 15 direct and foreign packs
 

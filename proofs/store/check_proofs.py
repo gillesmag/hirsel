@@ -10,9 +10,11 @@ Checks, in order:
      counterexample (the Tiered-idle partial-probe hole, export catch-up F1).
   3. Mutants: every line of mutants.txt must be caught by its named invariant.
      The retention mutants include review 3177 F1's broken idle reading. The
-     StoreInPlace mutants are the in-place edit's controls (README "In-place edit").
+     StoreInPlace mutants are the in-place edit's controls (README "In-place edit")
+     and the tended cut's (STORE-SPEC TEND-5, TEND-6; README "The tended cut").
   4. Reachability witnesses: each behaviour the v2.164 fold adds (the idle
-     step, lineage cells under a fork row, the optional drain) must occur.
+     step, lineage cells under a fork row, the optional drain) must occur, and
+     under "tend" a write between a cut's plan and its publish.
   5. Preview holds (StorePreviewHold.tla, STORE-SPEC §15.7): removal of a hold
      at any time keeps every listed hold restorable, an operator clock further
      ahead than the grace breaks only PromiseKept, and each race the protocol
@@ -104,11 +106,14 @@ BOUNDS["follower_capture"] = {"MaxPub": "3", "MaxPack": "3", "MaxCrash": "1", "M
 BOUNDS["bucket_follower"] = {}
 BOUNDS["bucket_cycle"] = BOUNDS["retention_tail"]
 BOUNDS["inplace"] = {"NSlots": "2", "MaxOps": "3", "MaxSnaps": "2", "MaxCrash": "1"}
+# The tended cut (STORE-SPEC TEND-5, Rules "tend"): one key, two packs, one crash.
+BOUNDS["tend"] = {**BOUNDS["retention"], "NKeys": "1", "MaxPack": "2"}
 ARCHIVE_INVARIANTS = ["ArchiveComplete", "ArchiveIntervals", "ArchiveBounded", "ArchiveSourceReadable", "ArchiveStagedSafe"]
 
 INVARIANTS = {
     "StoreRetention": ["RetainReachable", "SnapReadable", "ImageComplete", "AckedDurable",
-                       "IdleReachesNoFrame", "ProbeClaim", "Progress", "CellsListed", "IdleProgress"],
+                       "IdleReachesNoFrame", "ProbeClaim", "Progress", "CellsListed", "IdleProgress",
+                       "ListedKept"],
     "StoreDirectReplay": ["StampDisjoint", "CounterCovers"],
     "StoreBucketFollower": ["HeadComplete", "ProtectedClosure", "WholeCapture", "AckSelected", "NoExpiredValue",
                             "NoFalseReclaim", "MissingVerdict"],
@@ -120,11 +125,13 @@ INVARIANTS = {
     "StoreCatchUp": ["NoFalseCorrupt", "InstallExact", "BackfillNoneEmpty", "HolderNoCorrupt",
                      "RecoveredPrefix", "SupersedePremise"],
     "StoreJanitor": ["HeadBatchesKept"],
-    "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete", "CutSnapshotStable"],
+    "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete", "CutSnapshotStable",
+                     "PlanPinned", "PlanCrashRecovers", "TendRelieves"],
     "StorePreviewHold": ["ArchiveComplete", "HeldReadable", "NoResurrection"],
 }
 # Action properties a baseline also checks.
-PROPERTIES = {"StorePreviewHold": ["PromiseKept", "HoldStable", "HeadNeverRepeats"]}
+PROPERTIES = {"StorePreviewHold": ["PromiseKept", "HoldStable", "HeadNeverRepeats"],
+              "StoreInPlace": ["CutPublishes"]}
 # Each must occur (`Watch` set, `NoWitness` violated): a retirement applied over
 # an extension in flight and the reverse, an extension of a lapsed hold, an
 # archiver write over other PUTs in flight, a child reporting expiry, an erase
@@ -151,6 +158,7 @@ BASELINES = [
     ("retention-count3157", "StoreRetention", "count3157", "retention", False),
     ("retention-v2164-build", "StoreRetention", "v2164", "retention_build", False),
     ("retention-v2164-tail", "StoreRetention", "v2164", "retention_tail", False),
+    ("retention-tend", "StoreRetention", "tend", "tend", False),
     ("catchup-v2161", "StoreCatchUp", "v2161", "catchup", False),
     ("janitor", "StoreJanitor", None, "janitor", False),
     ("inplace", "StoreInPlace", None, "inplace", False),
@@ -197,6 +205,7 @@ COVERS = [
     ("NoBuildMovesU", "retention_build"), ("NoGraftLeavesPinFrame", "retention_build"),
     ("NoOrphanDropped", "retention_build"),
     ("NoTailRetire", "retention_tail"), ("NoTailReclaim", "retention_tail"),
+    ("NoTendWrite", "tend"), ("NoTendRetire", "tend"), ("NoTendRebase", "tend"),
 ]
 
 PYTHON_MODELS = [
@@ -573,7 +582,7 @@ def main():
         print("== reachability witnesses (retention, replay and Preview pack reads)", flush=True)
         for inv, bounds in COVERS:
             ok, violated, stats, out = tlc(COVER_MODULE.get(bounds, "StoreRetention"),
-                                           None if bounds in UNRULED else "v2164", "none",
+                                           None if bounds in UNRULED else "tend" if bounds == "tend" else "v2164", "none",
                                            bounds, [inv], tmp, track=True)
             hit = inv in violated
             print(f"  {'REACHED' if hit else 'UNREACHED'}  {inv}; {stats}", flush=True)

@@ -1,7 +1,7 @@
 ---------------------------- MODULE StoreInPlace ----------------------------
 (*
  * Bounded model of the writer's in-place page edit (STORE-SPEC AP6, AP10) beside
- * held Snapshots and the paused cut (AP16), for S4 throughput.
+ * held Snapshots and the tended cut (AP16, TEND-5), for S4 throughput.
  *
  * One branch: a root page over NSlots leaves. A page carries a stamp and its
  * content. A share is an edge: the head holder, a held Snapshot and a cut in
@@ -20,13 +20,21 @@
  * subtree under a recorded stamp (AP16). Recovery loads the cut's root and
  * replays the journal above the cut's watermark.
  *
+ * TEND-5: the cut runs as `tend` quanta. The pin (CutBegin) takes a root share
+ * and the watermark. Each plan quantum (PlanStep) plans one page of the pinned
+ * tree into a volatile plan while the writer keeps committing. The publish
+ * (CutInstall) adds the plan to the record map and moves the watermark in one
+ * step. A crash drops the pin and the plan. TEND-6: a commit that finds the
+ * journal above the installed watermark at HighWater operations waits while
+ * `tend` runs; it never stages first.
+ *
  * A head directory binding names a leaf and the stamp it had when bound, and
  * holds no share. The writer uses it only when the leaf the head's root
  * reaches carries that stamp, and walks otherwise. The comparison is with the
  * head's tree: a leaf the head copied away from keeps its stamp for as long as
  * a Snapshot holds it. Every copy leaves its binding stale, the worst case.
  *)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS NSlots, MaxOps, MaxSnaps, MaxCrash, Mutant
 
@@ -51,10 +59,11 @@ VARIABLES
     cutAt,    \* the installed cut's watermark: operations 1..cutAt are in it
     log,      \* the journal: log[k] is the slot operation k writes
     low,      \* operations 1..low are retired from the journal
+    plan,     \* the cut's plan so far: stamp -> record (volatile)
     crashes
 
 vars == <<pages, head, snaps, cut, bind, pend, owed, due, up, next, recs, cutRoot, cutAt,
-          log, low, crashes>>
+          log, low, plan, crashes>>
 
 NoKids == [i \in Slots |-> 0]
 Free == [stamp |-> 0, leaf |-> TRUE, val |-> 0, kids |-> NoKids]
@@ -62,6 +71,9 @@ Leaf(s, v) == [stamp |-> s, leaf |-> TRUE, val |-> v, kids |-> NoKids]
 Root(s, k) == [stamp |-> s, leaf |-> FALSE, val |-> 0, kids |-> k]
 NoCut == [root |-> 0, at |-> 0, stamp |-> 0]
 NoBind == [page |-> 0, stamp |-> 0]
+NoPlan == [s \in {} |-> 0]
+\* TEND-6's high-water mark: journal operations above the installed watermark.
+HighWater == 2
 
 Min(S) == CHOOSE n \in S : \A m \in S : n <= m
 Max(S) == CHOOSE n \in S : \A m \in S : m <= n
@@ -85,6 +97,7 @@ CutImage == [i \in Slots |-> recs[recs[cutRoot].kids[i]].val]
 Durable == [i \in Slots |-> IF Writes(i, cutAt + 1, Len(log)) = {} THEN CutImage[i]
                             ELSE Max(Writes(i, cutAt + 1, Len(log)))]
 Applied == IF pend = 0 THEN Len(log) ELSE pend - 1
+Over == Len(log) - cutAt >= HighWater
 
 Init ==
     /\ pages = [p \in Ids |-> IF p \in Slots THEN Leaf(p, 0)
@@ -93,14 +106,15 @@ Init ==
     /\ pend = 0 /\ owed = 0 /\ due = 0 /\ up = TRUE /\ next = RootId + 1
     /\ recs = [s \in 1..RootId |-> IF s \in Slots THEN [leaf |-> TRUE, val |-> 0, kids |-> NoKids]
                                    ELSE [leaf |-> FALSE, val |-> 0, kids |-> [i \in Slots |-> i]]]
-    /\ cutRoot = RootId /\ cutAt = 0 /\ log = <<>> /\ low = 0 /\ crashes = 0
+    /\ cutRoot = RootId /\ cutAt = 0 /\ log = <<>> /\ low = 0 /\ plan = NoPlan /\ crashes = 0
 
-\* The commit frame reaches the journal before the apply.
+\* The commit frame reaches the journal before the apply. Above the high-water
+\* mark the commit waits for `tend` (TEND-6).
 Stage(i) ==
-    /\ up /\ pend = 0 /\ owed = 0 /\ Len(log) < MaxOps
+    /\ up /\ pend = 0 /\ owed = 0 /\ Len(log) < MaxOps /\ ~Over
     /\ log' = Append(log, i) /\ pend' = Len(log) + 1
     /\ UNCHANGED <<pages, head, snaps, cut, bind, owed, due, up, next, recs, cutRoot, cutAt,
-                   low, crashes>>
+                   low, plan, crashes>>
 
 \* The leaf the writer edits for slot i.
 \* Mutant stale_binding_unchecked: a binding is used without its stamp check.
@@ -136,13 +150,14 @@ InPlaceEdit ==
           /\ owed' = IF late THEN i ELSE 0
     /\ due' = IF due = 0 THEN pend ELSE due
     /\ pend' = 0
-    /\ UNCHANGED <<head, snaps, cut, up, recs, cutRoot, cutAt, log, low, crashes>>
+    /\ UNCHANGED <<head, snaps, cut, up, recs, cutRoot, cutAt, log, low, plan, crashes>>
 
 InPlaceRestamp ==
     /\ up /\ owed # 0
     /\ pages' = [pages EXCEPT ![pages[head].kids[owed]].stamp = next, ![head].stamp = next + 1]
     /\ next' = next + 2 /\ owed' = 0
-    /\ UNCHANGED <<head, snaps, cut, bind, pend, due, up, recs, cutRoot, cutAt, log, low, crashes>>
+    /\ UNCHANGED <<head, snaps, cut, bind, pend, due, up, recs, cutRoot, cutAt, log, low, plan,
+                   crashes>>
 
 ApplyInPlace == InPlaceEdit \/ InPlaceRestamp
 
@@ -172,7 +187,7 @@ ApplyCopy ==
                   /\ next' = IF keep THEN next + 1 ELSE next + 2
     /\ due' = IF due = 0 THEN pend ELSE due
     /\ pend' = 0
-    /\ UNCHANGED <<snaps, cut, bind, owed, up, recs, cutRoot, cutAt, log, low, crashes>>
+    /\ UNCHANGED <<snaps, cut, bind, owed, up, recs, cutRoot, cutAt, log, low, plan, crashes>>
 
 \* The seal decision for version `due`: share the head's root, or decline.
 Seal ==
@@ -182,55 +197,78 @@ Seal ==
        \/ snaps' = snaps
     /\ due' = 0
     /\ UNCHANGED <<pages, head, cut, bind, pend, owed, up, next, recs, cutRoot, cutAt, log, low,
-                   crashes>>
+                   plan, crashes>>
 
 DropSnapshot(s) ==
     /\ up /\ s \in snaps
     /\ snaps' = snaps \ {s}
     /\ pages' = Norm(pages, Roots(head, snaps', cut))
     /\ UNCHANGED <<head, cut, bind, pend, owed, due, up, next, recs, cutRoot, cutAt, log, low,
-                   crashes>>
+                   plan, crashes>>
 
-\* The paused cut (AP16): it captures a root share and the watermark, and the
-\* writer continues.
+\* Mutant backpressure_blocks_tend: `tend` defers to a commit waiting on the
+\* high-water mark, so neither runs.
+TendGate == Mutant # "backpressure_blocks_tend" \/ ~Over
+
+\* The cut's pin (TEND-5): a `tend` quantum takes a root share and the
+\* watermark, and the writer continues.
 CutBegin ==
-    /\ up /\ cut.root = 0 /\ Applied > cutAt
+    /\ up /\ TendGate /\ cut.root = 0 /\ Applied > cutAt
     /\ cut' = [root |-> head, at |-> Applied, stamp |-> pages[head].stamp]
     /\ UNCHANGED <<pages, head, snaps, bind, pend, owed, due, up, next, recs, cutRoot, cutAt, log,
-                   low, crashes>>
+                   low, plan, crashes>>
 
 RecOf(p) == [leaf |-> pages[p].leaf, val |-> pages[p].val,
              kids |-> [i \in Slots |-> IF pages[p].leaf THEN 0 ELSE pages[pages[p].kids[i]].stamp]]
 
+\* The root the plan reads. Mutant plan_reads_live_root: the head's root.
+PlanRoot == IF Mutant = "plan_reads_live_root" THEN head ELSE cut.root
+
+\* The pages the cut still has to plan: none under a recorded root, else the
+\* root and each child whose stamp has no record and is not yet planned.
+Todo ==
+    LET r == PlanRoot
+        known == DOMAIN recs \cup DOMAIN plan
+    IN IF pages[r].stamp \in DOMAIN recs THEN {}
+       ELSE {p \in {r} \cup {pages[r].kids[i] : i \in Slots} : pages[p].stamp \notin known}
+
+\* One plan quantum: one page of the pinned tree, while commits continue.
+PlanStep ==
+    /\ up /\ TendGate /\ cut.root # 0
+    /\ \E p \in Todo : plan' = plan @@ (pages[p].stamp :> RecOf(p))
+    /\ UNCHANGED <<pages, head, snaps, cut, bind, pend, owed, due, up, next, recs, cutRoot, cutAt,
+                   log, low, crashes>>
+
+\* The publish: the plan joins the record map and the watermark moves, in one
+\* step (the MANIFEST rename).
 CutInstall ==
-    /\ up /\ cut.root # 0
-    /\ LET r == cut.root
-           new == IF pages[r].stamp \in DOMAIN recs THEN {}
-                  ELSE {r} \cup {pages[r].kids[i] : i \in {j \in Slots :
-                                    pages[pages[r].kids[j]].stamp \notin DOMAIN recs}}
-           stamps == {pages[p].stamp : p \in new}
-       IN /\ recs' = [s \in DOMAIN recs \cup stamps |->
-                        IF s \in DOMAIN recs THEN recs[s]
-                        ELSE RecOf(CHOOSE p \in new : pages[p].stamp = s)]
-          /\ cutRoot' = pages[r].stamp
-    /\ cutAt' = cut.at /\ cut' = NoCut
+    /\ up /\ TendGate /\ cut.root # 0 /\ Todo = {}
+    /\ recs' = [s \in DOMAIN recs \cup DOMAIN plan |->
+                   IF s \in DOMAIN recs THEN recs[s] ELSE plan[s]]
+    /\ cutRoot' = pages[PlanRoot].stamp
+    /\ cutAt' = cut.at /\ cut' = NoCut /\ plan' = NoPlan
     /\ pages' = Norm(pages, Roots(head, snaps, NoCut))
     /\ UNCHANGED <<head, snaps, bind, pend, owed, due, up, next, log, low, crashes>>
 
-Cut == CutBegin \/ CutInstall
-
 \* The journal below the installed cut's watermark retires.
+\* Mutant journal_retires_at_pin: it retires up to the pinned watermark of the
+\* cut in flight, before the publish.
 RetireSegment ==
-    /\ up /\ low < cutAt
-    /\ low' = cutAt
-    /\ UNCHANGED <<pages, head, snaps, cut, bind, pend, owed, due, up, next, recs, cutRoot, cutAt,
-                   log, crashes>>
+    LET to == IF Mutant = "journal_retires_at_pin" /\ cut.root # 0 THEN cut.at ELSE cutAt
+    IN /\ up /\ low < to
+       /\ low' = to
+       /\ UNCHANGED <<pages, head, snaps, cut, bind, pend, owed, due, up, next, recs, cutRoot,
+                      cutAt, log, plan, crashes>>
 
-\* A crash keeps the record map, the installed cut and the journal.
+Tend == CutBegin \/ PlanStep \/ CutInstall
+
+\* A crash keeps the record map, the installed cut and the journal, and drops
+\* the cut's pin and plan.
 Crash ==
     /\ up /\ crashes < MaxCrash
     /\ pages' = [p \in Ids |-> Free] /\ head' = 0 /\ snaps' = {} /\ cut' = NoCut
     /\ bind' = [i \in Slots |-> NoBind] /\ pend' = 0 /\ owed' = 0 /\ due' = 0 /\ up' = FALSE
+    /\ plan' = NoPlan
     /\ crashes' = crashes + 1
     /\ UNCHANGED <<next, recs, cutRoot, cutAt, log, low>>
 
@@ -249,15 +287,17 @@ Recover ==
                               ELSE Free]
           /\ next' = IF touched = {} THEN next ELSE next + Cardinality(touched) + 1
     /\ head' = RootId /\ up' = TRUE /\ due' = Len(log)
-    /\ UNCHANGED <<snaps, cut, bind, pend, owed, recs, cutRoot, cutAt, log, low, crashes>>
+    /\ UNCHANGED <<snaps, cut, bind, pend, owed, recs, cutRoot, cutAt, log, low, plan, crashes>>
 
 Next ==
     \/ \E i \in Slots : Stage(i)
     \/ ApplyInPlace \/ ApplyCopy \/ Seal
     \/ \E s \in snaps : DropSnapshot(s)
-    \/ Cut \/ RetireSegment \/ Crash \/ Recover
+    \/ Tend \/ RetireSegment \/ Crash \/ Recover
 
-Spec == Init /\ [][Next]_vars
+\* `tend` and recovery are weakly fair (TEND-1: the owner's loop calls `tend`
+\* whenever its debt is not idle).
+Spec == Init /\ [][Next]_vars /\ WF_vars(Tend) /\ WF_vars(Recover)
 
 \* A held Snapshot reads the state of the version it was sealed for.
 SnapshotStable ==
@@ -284,5 +324,29 @@ CutSnapshotStable ==
 
 \* The installed cut and the retained journal recover every journaled operation.
 CutComplete == low <= cutAt /\ Durable = State(Len(log))
+
+\* TEND-5 (§4.4 invariant 1): a commit made between plan quanta is in the
+\* planned cut only if it is in the pinned base. Every planned record is the
+\* record of a page the pin reaches, and no planned leaf holds an operation
+\* above the pinned watermark.
+PlanPinned ==
+    \A s \in DOMAIN plan :
+        /\ cut.root # 0
+        /\ \E p \in Reach(pages, {cut.root}) : pages[p].stamp = s /\ RecOf(p) = plan[s]
+        /\ plan[s].leaf => plan[s].val <= cut.at
+
+\* §4.4 invariant 3: a crash at any plan stage recovers the pre-cut state with
+\* the journal intact. The journal above the installed watermark is never
+\* retired, and a crashed Store holds no pin and no plan, so recovery reads only
+\* the installed cut and that journal.
+PlanCrashRecovers ==
+    /\ low <= cutAt
+    /\ ~up => (cut = NoCut /\ plan = NoPlan /\ Durable = State(Len(log)))
+
+\* §4.4 invariant 5: backpressure never blocks the `tend` that relieves it.
+TendRelieves == (up /\ Over) => ENABLED Tend
+
+\* §4.4 invariant 4: under fair `tend`, a due cut eventually publishes.
+CutPublishes == \A k \in 1..MaxOps : (up /\ Applied >= k) ~> (cutAt >= k)
 
 =============================================================================
