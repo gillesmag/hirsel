@@ -1,0 +1,545 @@
+// G-57 §4 credit coverage through the shipped entry points: a Front admission
+// credit attached to a fixed (stream.spec_fixed) or relayed
+// (stream.spec_relay_fixed) stream stays held until the body has settled on
+// the wire, and returns exactly once. A planned owned-state server keeps a
+// slow sink's credit across a plan publication, refuses a fresh connection
+// while its class is full, and admits one once the credit's own drop refills
+// the class.
+fn send_request(mut w: WriteHalf, data: Bytes, until: Until) waits {
+    let end = list.len(data)
+    let mut at = 0u64
+    while at < end {
+        let n = result.unwrap(host.send_pair(mut w, list.slice(data, at, end), b"", until))
+        assert(n > 0)
+        at += n
+    }
+}
+
+// Reads until the response head is complete; returns the wire and the head.
+fn response_head(mut input: ReadHalf, until: Until) -> (Bytes, http1.Head) waits {
+    let mut wire: Bytes = list.with_capacity(8192)
+    let mut head = http1.head()
+    while http1.response(wire, mut head) == Partial {
+        let room = list.capacity(wire) - list.len(wire)
+        assert(result.unwrap(host.recv_bounded(mut input, mut wire, room, until)) > 0)
+    }
+    (take wire, head)
+}
+
+// Reads until the wire holds `want` bytes, or EOF.
+fn read_to(mut input: ReadHalf, mut wire: Bytes, want: u64, until: Until) waits {
+    while list.len(wire) < want {
+        let room = list.capacity(wire) - list.len(wire)
+        if result.unwrap(host.recv_bounded(mut input, mut wire, room, until)) == 0 {
+            return
+        }
+    }
+}
+
+fn credit_returned(returns: Receiver[()], c: Clock, ms: u64) -> bool waits {
+    let end = clock.deadline_after_ms(host.mono_ns(c), ms)
+    loop {
+        match channel.try_receive(returns) {
+            Ok(()) => return true,
+            Error(Empty) => {},
+            Error(Closed) => return false,
+        }
+        if host.mono_ns(c) >= end {
+            return false
+        }
+        host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 5))
+    }
+}
+
+fn credit_absent(returns: Receiver[()]) -> bool noalloc {
+    match channel.try_receive(returns) {
+        Error(Empty) => true,
+        _ => false,
+    }
+}
+
+// Each body is eight bytes. Its source makes the first four at once and holds
+// the last four until the test releases them.
+type StreamCredit: send {
+    pool: Sender[()],
+    pull: Sender[stream.Read],
+    clock: Clock,
+    network: Net,
+    origin: Addr
+}
+
+type Gated: send {
+    pull: Sender[stream.Read],
+    step: u64
+}
+
+fn gated_next(mut g: Gated) -> Result[Option[stream.Piece], ()] waits {
+    g.step += 1
+    if g.step == 1 {
+        return Ok(Some(Made(http.copy_bytes(b"abcd"))))
+    }
+    if g.step > 2 {
+        return Ok(None)
+    }
+    let (
+        reply,
+        incoming,
+    ): (Sender[Result[stream.Slice, ()]], Receiver[Result[stream.Slice, ()]]) = channel.new(1)
+    channel.send(g.pull, stream.Read(offset: 4, length: 4, reply: take reply)) ?=> |_| ()
+    let data = (channel.receive(incoming) ?=> |_| ())?
+    Ok(Some(Lent(take data)))
+}
+
+fn hold_credit(
+    take spec: stream.Spec,
+    pool: Sender[()],
+) -> Result[http.Outcome, http.HandlerError] {
+    let mut held = take spec
+    let credit = match http.send_credit(channel.sender(pool)) {
+        Ok(take credit) => take credit,
+        Error(_) => return http.empty_reply(503, true),
+    }
+    let Ok(()) = stream.hold_send_credit(mut held, take credit) else {
+        return http.empty_reply(503, true)
+    }
+    Ok(Stream(take held))
+}
+
+fn stream_credit_route(
+    req: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    state: StreamCredit,
+) -> Result[http.Outcome, http.HandlerError] waits {
+    let room = stream.Bounds(event_max: 4096, producer_bytes: 32768, producer_steps: 8192)
+    if http.path(req) == b"/fixed" {
+        let driver = fn(take seed: stream.Seed, take reader: Sender[stream.Read]) waits {
+            stream.produce_pieces(take seed, Gated(pull: take reader, step: 0), gated_next)
+        }
+        let spec = stream.spec_fixed(req, 200, 8, room, channel.sender(state.pull), take driver)?
+        return hold_credit(take spec, state.pool)
+    }
+    let ask = http_client.Request(method: "GET", target: "/up", headers: list.new(), body: Fixed(0))
+    let deadline = http.handler_deadline(req)
+    let mut up = match http_client.dial(
+        state.network,
+        state.origin,
+        "origin",
+        state.clock,
+        ask,
+        deadline,
+    ) {
+        Ok(take conn) => take conn,
+        Error(_) => return http.empty_reply(502, true),
+    }
+    if let Error(_) = http_client.finish_request(mut up, 64) {
+        return http.empty_reply(502, true)
+    }
+    let spec = stream.spec_relay_fixed(req, 200, 8, room, list.new(), take up, 1000)?
+    hold_credit(take spec, state.pool)
+}
+
+// The relayed body's origin: four bytes, then the last four once released.
+fn gated_origin(take job: (Listener, Receiver[()], Until)) waits {
+    let (take accepting, take gate, until) = take job
+    let mut listener = take accepting
+    let (take socket, _) = result.unwrap(host.accept(mut listener, until))
+    let (take from, take to) = net.split(take socket)
+    let mut input = take from
+    let mut output = take to
+    let mut raw: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    while http1.request(raw, mut head) == Partial {
+        let room = 512 - list.len(raw)
+        assert(result.unwrap(host.recv_bounded(mut input, mut raw, room, until)) > 0)
+    }
+    send_request(mut output, b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabcd", until)
+    result.unwrap(channel.receive_until(gate, until))
+    send_request(mut output, b"efgh", until)
+}
+
+type StreamCreditServer: send {
+    listener: Listener,
+    pool: Sender[()],
+    pull: Sender[stream.Read],
+    c: Clock,
+    n: Net,
+    origin: Addr,
+    tasks: Tasks,
+    stop: Receiver[u64]
+}
+
+fn stream_credit_config() -> http.Config {
+    let mut config = http.defaults()
+    config.sockets_max = 4
+    config.http_max = 4
+    config.conns_max = 4
+    config.ip_sockets_max = 4
+    config.refuse_max = 1
+    config.streams_max = 1
+    config.out_cap = 512
+    config.write_ms = 2000
+    config.heartbeat_ms = 1000
+    config
+}
+
+fn run_stream_credit_server(take job: StreamCreditServer) waits {
+    let StreamCreditServer(
+        listener: take listener,
+        pool,
+        pull,
+        c,
+        n,
+        origin,
+        tasks,
+        stop: take stop,
+    ) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let mut builder: router.Builder[StreamCredit] = router.builder()
+    for path in ["/fixed", "/relayed"] {
+        let mut streaming = router.raw(stream_credit_route)
+        streaming.stream_bytes = Some(131072)
+        result.unwrap(router.add(mut builder, "GET", path, take streaming))
+    }
+    let make: scoped[view] fn() -> StreamCredit = fn() -> StreamCredit {
+        StreamCredit(
+            pool: channel.sender(pool),
+            pull: channel.sender(pull),
+            clock: c,
+            network: n,
+            origin,
+        )
+    }
+    let (err, _) = provide.stderr(bytes 0, None)
+    result
+        .unwrap(http.serve_with_factory(
+        take listeners,
+        c,
+        tasks,
+        err,
+        stream_credit_config(),
+        result.unwrap(router.build(take builder)),
+        bytes[StreamCredit] + 64,
+        make,
+        Some(take stop),
+    ))
+}
+
+// The first four body bytes arrive while the source holds the last four, so
+// the stream's transport owner is still live: its credit must not be back.
+// Once all eight bytes have been written the credit returns, and only once.
+fn credit_spans_gated_body(n: Net, c: Clock, tasks: Tasks, relayed: bool) -> bool waits {
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let (take up_listener, origin) = result.unwrap(host.listen(n, net.localhost(0), 2))
+    let (open, gate): (Sender[()], Receiver[()]) = channel.new(1)
+    let upstream = task.spawn(
+        tasks,
+        bytes 16384,
+        (take up_listener, take gate, until),
+        gated_origin,
+    )
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (pool, returns): (Sender[()], Receiver[()]) = channel.new(2)
+    let (pull, pulls): (Sender[stream.Read], Receiver[stream.Read]) = channel.new(1)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        StreamCreditServer(
+            listener: take listener,
+            pool: channel.sender(pool),
+            pull: take pull,
+            c,
+            n,
+            origin,
+            tasks,
+            stop: take stop,
+        ),
+        run_stream_credit_server,
+    )
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut input = take from
+    let mut output = take to
+    if relayed {
+        send_request(mut output, b"GET /relayed HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    } else {
+        send_request(mut output, b"GET /fixed HTTP/1.1\r\nHost: a\r\n\r\n", until)
+    }
+    let (take wire, head) = response_head(mut input, until)
+    let mut received = take wire
+    read_to(mut input, mut received, head.end + 4, until)
+    let held = list.len(received) == head.end + 4 && credit_absent(returns)
+    if relayed {
+        result.unwrap(channel.send(open, ()))
+    } else {
+        let stream.Read(
+            offset: _,
+            length: _,
+            reply: take reply,
+        ) = result.unwrap(channel.receive_until(pulls, until))
+        let tail = shared.new(http.copy_bytes(b"efgh"))
+        result
+            .unwrap(channel.send(reply, Ok(option.unwrap(stream.slice(shared.share(tail), 0, 4)))))
+    }
+    read_to(mut input, mut received, head.end + 8, until)
+    let body = list.slice(received, head.end, list.len(received)) == b"abcdefgh"
+    let settled = credit_returned(returns, c, 2000)
+    host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 20))
+    let once = credit_absent(returns)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    let _ = task.cancel_join(take upstream)
+    drop(take pool)
+    head.status == 200 && held && body && settled && once
+}
+
+// expect: run fixed_stream_credit_returns_once_after_its_body_settles(network) = true
+fn fixed_stream_credit_returns_once_after_its_body_settles(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> bool waits {
+    credit_spans_gated_body(n, c, tasks, false)
+}
+
+// expect: run relayed_stream_credit_returns_once_after_its_body_settles(network) = true
+fn relayed_stream_credit_returns_once_after_its_body_settles(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> bool waits {
+    credit_spans_gated_body(n, c, tasks, true)
+}
+
+// The slow-sink reload law. The class has one slot. Its pool is a bounded
+// channel that lives outside every published plan. Each connection's state is
+// made by a launch-configured, byte-bounded factory: it captures the current
+// plan's router and the class Sender, and takes the class token if one is
+// queued. A connection that holds the token answers with a credit made from
+// that Sender, so the token goes back only when the credit drops after the
+// response's write settles.
+type ClassState: send {
+    routes: Arc[router.Router[ClassState]],
+    pool: Sender[()],
+    admitted: bool
+}
+
+type ClassPlan: shareable + send {
+    routes: Arc[router.Router[ClassState]]
+}
+
+fn class_routes(state: ClassState) -> Arc[router.Router[ClassState]] noalloc {
+    arc.share(state.routes)
+}
+
+// Larger than every buffer between the server and an unread client socket.
+const SINK_BODY: u64 = 4096
+
+fn class_reply(code: u16, state: ClassState) -> Result[http.Outcome, http.HandlerError] {
+    if !state.admitted {
+        return http.empty_reply(429, true)
+    }
+    let mut payload: Bytes = list.with_capacity(SINK_BODY)
+    list.fill(mut payload, SINK_BODY, b's')
+    let mut granted = http.response(code, take payload, true)?
+    let credit = match http.send_credit(channel.sender(state.pool)) {
+        Ok(take credit) => take credit,
+        Error(_) => return http.empty_reply(503, true),
+    }
+    let Ok(()) = http.hold_send_credit(mut granted, take credit) else {
+        return http.empty_reply(503, true)
+    }
+    Ok(Reply(take granted))
+}
+
+fn old_plan_reply(
+    _request: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    state: ClassState,
+) -> Result[http.Outcome, http.HandlerError] {
+    class_reply(201, state)
+}
+
+fn new_plan_reply(
+    _request: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    state: ClassState,
+) -> Result[http.Outcome, http.HandlerError] {
+    class_reply(202, state)
+}
+
+fn class_plan(first: bool) -> Arc[ClassPlan] {
+    let mut builder: router.Builder[ClassState] = router.builder()
+    if first {
+        result.unwrap(router.add(mut builder, "GET", "/sink", router.raw(old_plan_reply)))
+    } else {
+        result.unwrap(router.add(mut builder, "GET", "/sink", router.raw(new_plan_reply)))
+    }
+    arc.new(ClassPlan(routes: arc.new(result.unwrap(router.build(take builder)))))
+}
+
+fn unused_stream(take _job: stream.Work, take _context: ()) {
+    fail("no stream route")
+}
+
+type ClassServer: send {
+    listener: Listener,
+    c: Clock,
+    tasks: Tasks,
+    plans: Latest[ClassPlan],
+    pool: Sender[()],
+    permits: Receiver[()],
+    made: Sender[()],
+    stop: Receiver[u64]
+}
+
+fn run_class_server(take job: ClassServer) waits {
+    let ClassServer(
+        listener: take listener,
+        c,
+        tasks,
+        plans: take plans,
+        pool: take pool,
+        permits: take permits,
+        made: take made,
+        stop: take stop,
+    ) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let first = latest.read(plans)
+    let initial = arc.share(first.routes)
+    let promotion: http.PromotionConfig[
+        ClassState,
+        (),
+        (),
+        (),
+    ] = http.PromotionConfig(
+        lifecycle: http.promotion_defaults(bytes[ClassState] + 64),
+        make_state: fn() -> http.ConnectionPlan[ClassState, ()] {
+            let plan = latest.read(plans)
+            let admitted = match channel.try_receive(permits) {
+                Ok(()) => true,
+                _ => false,
+            }
+            result.unwrap(channel.try_send(made, ()))
+            http.ConnectionPlan(
+                state: ClassState(
+                    routes: arc.share(plan.routes),
+                    pool: channel.sender(pool),
+                    admitted,
+                ),
+                retire: None,
+            )
+        },
+        make_stream: fn(_retirement: Option[()]) -> Option[()] {
+            None
+        },
+        drive: unused_stream,
+        retired: None,
+        make_session: None,
+    )
+    let mut cfg = http.defaults()
+    cfg.sockets_max = 4
+    cfg.http_max = 4
+    cfg.conns_max = 4
+    cfg.ip_sockets_max = 4
+    cfg.refuse_max = 1
+    cfg.out_cap = 512
+    // Far beyond the stall below, so only the client's drain settles the write.
+    cfg.write_ms = 30000
+    let (err, _) = provide.stderr(bytes 0, None)
+    result
+        .unwrap(http.serve_ingress(
+        Listeners(take listeners, None),
+        c,
+        tasks,
+        err,
+        take cfg,
+        StateRoutes(take initial, class_routes),
+        promotion,
+        Some(take stop),
+    ))
+}
+
+// Opens a connection and waits until the server has made its state.
+fn class_connection(
+    n: Net,
+    addr: Addr,
+    made: Receiver[()],
+    until: Until,
+) -> (ReadHalf, WriteHalf) waits {
+    let (take from, take to) = net.split(result.unwrap(host.connect(n, addr, until)))
+    result.unwrap(channel.receive_until(made, until))
+    (take from, take to)
+}
+
+// expect: run slow_sink_keeps_its_credit_across_a_reload(network) = true
+fn slow_sink_keeps_its_credit_across_a_reload(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 10000))
+    let root = latest.new(class_plan(true))
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (pool, permits): (Sender[()], Receiver[()]) = channel.new(1)
+    result.unwrap(channel.try_send(pool, ()))
+    let (made, observed): (Sender[()], Receiver[()]) = channel.new(8)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        ClassServer(
+            listener: take listener,
+            c,
+            tasks,
+            plans: latest.handle(root),
+            pool: take pool,
+            permits: take permits,
+            made: take made,
+            stop: take stop,
+        ),
+        run_class_server,
+    )
+    let query = b"GET /sink HTTP/1.1\r\nHost: a\r\n\r\n"
+    // The old-plan sink takes the only slot and then stops reading.
+    let (take sink_in, take sink_out) = class_connection(n, addr, observed, until)
+    let mut sink = take sink_in
+    let mut to_sink = take sink_out
+    send_request(mut to_sink, query, until)
+    let (take sink_wire, sink_head) = response_head(mut sink, until)
+    assert(sink_head.status == 201)
+    latest.publish(root, class_plan(false))
+    // While the old response is unsettled its credit holds the class full.
+    let (take full_in, take full_out) = class_connection(n, addr, observed, until)
+    let mut full = take full_in
+    let mut to_full = take full_out
+    send_request(mut to_full, query, until)
+    let (take _full_wire, full_head) = response_head(mut full, until)
+    assert(full_head.status == 429)
+    // Draining the sink settles its write; the credit's drop refills the class.
+    let mut drained = take sink_wire
+    read_to(mut sink, mut drained, sink_head.end + SINK_BODY + 1, until)
+    assert(list.len(drained) == sink_head.end + SINK_BODY)
+    // The returned slot admits one connection, which the published plan routes.
+    let end = clock.deadline_after_ms(host.mono_ns(c), 2000)
+    let mut admitted = 0u16
+    while admitted != 202 && host.mono_ns(c) < end {
+        let (take next_in, take next_out) = class_connection(n, addr, observed, until)
+        let mut next = take next_in
+        let mut to_next = take next_out
+        send_request(mut to_next, query, until)
+        let (take next_wire, next_head) = response_head(mut next, until)
+        admitted = next_head.status
+        if admitted == 202 {
+            let mut rest = take next_wire
+            read_to(mut next, mut rest, next_head.end + SINK_BODY + 1, until)
+            assert(list.len(rest) == next_head.end + SINK_BODY)
+        } else {
+            assert(admitted == 429)
+            host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 10))
+        }
+    }
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    admitted == 202
+}
