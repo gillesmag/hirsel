@@ -100,7 +100,7 @@ pub fn serve_reader_wire[G: send, H: shareable + inert + send](
         site_lookup,
         fn(mut _row: WireRow[WireSession[G]]) -> () {},
         fn(mut _row: WireRow[WireSession[G]], take _stored: ()) {},
-        fn(_cut: bool) -> bool {
+        fn(take _asked: FrontStep) -> bool {
             false
         },
         true,

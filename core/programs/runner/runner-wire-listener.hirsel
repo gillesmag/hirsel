@@ -21,6 +21,8 @@ type ServeInput: send =
     | RowRenewed(u64)
     // A connection state of the app HTTP front ended after its generation was replaced.
     | FrontReleased
+    // A granted call of the app HTTP front, kept until its generation is cut.
+    | HttpGranted(Box[HttpGrantWatch])
     | ServeRetire
     | OpeningWorkers(Sender[u64])
     | CheckServeIdle
@@ -349,6 +351,7 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
                 clock,
                 tasks,
                 random,
+                copy_call_grants(session_grants),
             )?,
         ),
         None => None,
@@ -447,14 +450,16 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
     let site_lookup = registered.site_lookup
     // The app HTTP front moves to the activated generation in the same step as the
     // sessions, so no connection made after it binds the replaced one.
-    // With `cut`, it publishes the activated generation first. Answers whether a front
-    // connection state still holds the replaced one.
-    let front_holds: scoped fn(bool) -> bool = fn(cut: bool) -> bool {
+    // Answers whether a front connection state still holds the replaced one.
+    let front_holds: scoped fn(take FrontStep) -> bool = fn(take asked: FrontStep) -> bool {
         match app_tasks {
-            Some(mut running_app) => if cut {
-                publish_place_http(mut running_app)
-            } else {
-                place_http_holds(mut running_app)
+            Some(mut running_app) => match take asked {
+                PublishFront => publish_place_http(mut running_app),
+                CheckFront => place_http_holds(mut running_app),
+                WatchFrontGrant(take watch) => {
+                    watch_place_http_grant(mut running_app, take watch)
+                    false
+                },
             },
             None => false,
         }
@@ -518,7 +523,7 @@ fn serve_sockets[C: send](
         None,
         fn(mut _row: WireRow[C]) -> () {},
         fn(mut _row: WireRow[C], take _stored: ()) {},
-        fn(_cut: bool) -> bool {
+        fn(take _asked: FrontStep) -> bool {
             false
         },
         false,
@@ -538,6 +543,7 @@ type ServeRowOp =
     | MeasureStatus
     | RegenerateRows
     | FrontHolds
+    | FrontGrant(Box[HttpGrantWatch])
     | WakeSeated(WireNudge, bool)
     | SeatRow(u64, bool)
     | DeliverEvent(u64, Box[WireEvent])
@@ -1423,6 +1429,16 @@ fn serve_rows_loop(
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),
             // The check before the next input settles the front.
             FrontReleased => (),
+            HttpGranted(take watch) => {
+                let _ = step_ops(
+                    front_fence,
+                    FrontGrant(take watch),
+                    mut due,
+                    mut wall_due,
+                    mut effects,
+                    mut ready,
+                )?
+            },
             CheckServeIdle => if let Some(control) = lifecycle {
                 if idle
                     && option.is_some(accepting)
@@ -1932,9 +1948,9 @@ fn serve_rows[C: send, S: send](
     site_lookup: Option[AssetLookup],
     park_service: scoped[view] fn(mut WireRow[C]) -> S,
     resume_service: scoped[view] fn(mut WireRow[C], take S),
-    // With true, runs when the sessions take an activated generation, before any row
+    // PublishFront runs when the sessions take an activated generation, before any row
     // renews. Answers whether the app HTTP front still holds the replaced generation.
-    front_holds: scoped fn(bool) -> bool,
+    front_holds: scoped fn(take FrontStep) -> bool,
     one_read: bool,
 ) -> Result[u64, std.wsock.Error] waits {
     let hooked = option.is_some(sessions)
@@ -2057,7 +2073,7 @@ fn serve_rows[C: send, S: send](
                 (generation, retired, lookup),
             ) = shared_regenerate(mut shared, regenerated) {
                 let mut holding: Map[u64, ()] = map.new()
-                if front_holds(true) {
+                if front_holds(PublishFront) {
                     map.insert(mut holding, APP_HTTP_HOLDER, ())
                 }
                 seat_walk(
@@ -2073,7 +2089,11 @@ fn serve_rows[C: send, S: send](
             } else {
                 Ok(RowRegenerated(None))
             },
-            FrontHolds => Ok(RowFlag(front_holds(false))),
+            FrontHolds => Ok(RowFlag(front_holds(CheckFront))),
+            FrontGrant(take watch) => {
+                let _ = front_holds(WatchFrontGrant(take watch))
+                Ok(RowDone)
+            },
             WakeSeated(nudge, include_unseated) => {
                 seat_walk(
                     owners,

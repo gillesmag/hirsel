@@ -545,6 +545,7 @@ type JobGrant[
     Direct(G)
     | FromCall(Sender[MintRequest[(), G]])
     | FromAttempt(Sender[MintRequest[TriggerContext, G]], TriggerContext)
+    | FromHttp(Box[HttpMint[G]])
 
 type Job[G: send, A, R]: send {
     f: StaticFn[fn(G, Caller, take A) -> Result[R, Capacity] waits],
@@ -580,6 +581,22 @@ fn adapt_granted[G: send, A, R](take j: Job[G, A, R]) -> Outcome waits {
             FromAttempt(to, take ctx) => match ask_mint(to, take ctx) {
                 Ok(take value) => take value,
                 Error(take fault) => return Failed(take fault),
+            },
+            // The request's admission is checked again after the mint, and once the grant is
+            // taken the call can only end in doubt.
+            FromHttp(take http) => {
+                if let Some(take why) = http_grant_refusal(http.authority) {
+                    return Refused(take why)
+                }
+                let fresh = match ask_mint(http.to, ()) {
+                    Ok(take value) => take value,
+                    Error(take fault) => return Failed(take fault),
+                }
+                if let Some(take why) = http_grant_refusal(http.authority) {
+                    return Refused(take why)
+                }
+                latest.publish(http.started, arc.new(true))
+                take fresh
             },
         }
         let body = code.callable(f)

@@ -28,6 +28,8 @@ pub opaque type HttpConnection[G: send, H: shareable + inert + send, A: send]: s
     producer: Option[Sender[A]],
     wire: Option[BindGrant[G]],
     grants: Option[Sender[MintRequest[(), G]]],
+    // The Place's call grant, for the Granted entries a managed route lists.
+    calls: Option[CallGrant[G]],
     relay: Relay,
     random: Random,
     clock: Clock,
@@ -64,6 +66,7 @@ pub fn http_connection[G: send, H: shareable + inert + send, A: send](
         producer: None,
         wire: take supplied,
         grants: None,
+        calls: None,
         relay: take relay,
         random: random,
         clock: clock,

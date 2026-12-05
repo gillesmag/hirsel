@@ -25,6 +25,16 @@ pub fn call_unrecovered(
     runner.context_call_unrecovered(context, take key, take arg, deadline_ms)
 }
 
+/// Calls a listed Granted entry with the admitted request Caller and one fresh Place call grant.
+pub fn call_granted(
+    context: runner.Ctx,
+    take key: Bytes,
+    take arg: Bytes,
+    deadline_ms: u32,
+) -> runner.Outcome waits {
+    runner.context_call_granted(context, take key, take arg, deadline_ms)
+}
+
 /// Reads an allowed query through the managed publisher.
 pub fn read(
     context: runner.Ctx,

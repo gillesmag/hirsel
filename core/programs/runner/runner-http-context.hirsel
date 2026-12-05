@@ -3,6 +3,7 @@ pub opaque scoped type Ctx {
     caller: View[Caller],
     random: Random,
     invoke: scoped[view] fn(take CallWant) -> Outcome waits,
+    invoke_granted: scoped[view] fn(take Bytes, take Bytes, u32) -> Outcome waits,
     invoke_unrecovered: scoped[view] fn(take Bytes, take Bytes, u32) -> Outcome waits,
     read: scoped[view] fn(
         std.http.Responder,
@@ -78,6 +79,15 @@ pub fn context_random(context: Ctx) -> Random noalloc {
 
 pub fn context_call(context: Ctx, take want: CallWant) -> Outcome waits {
     (context.invoke)(take want)
+}
+
+pub fn context_call_granted(
+    context: Ctx,
+    take key: Bytes,
+    take arg: Bytes,
+    deadline_ms: u32,
+) -> Outcome waits {
+    (context.invoke_granted)(take key, take arg, deadline_ms)
 }
 
 pub fn context_call_unrecovered(
@@ -178,7 +188,7 @@ fn add_http_handler[G: send, H: shareable + inert + send, A: send](
     for key in route.calls {
         let index = find_binding_entry(registered.t.exported, key) ?=> |_| invalid(NoEntry)
         let entry = view registered.t.exported[index].described
-        if entry.kind != Compute && entry.kind != Transact {
+        if entry.kind != Compute && entry.kind != Transact && entry.kind != Granted {
             return Error(invalid(Mode))
         }
     }
@@ -464,10 +474,23 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
             )?,
         ))
     }
+    let released = cell.new(false)
+    let invoke_granted: scoped[view] fn(
+        take Bytes,
+        take Bytes,
+        u32,
+    ) -> Outcome waits = fn(take key: Bytes, take arg: Bytes, deadline_ms: u32) -> Outcome waits {
+        let outcome = http_granted_call(state, route, context, req, take key, take arg, deadline_ms)
+        if let Returned(_) = view outcome {
+            cell.set(released, true)
+        }
+        take outcome
+    }
     let access = Ctx(
         caller: view context.caller,
         random: state.random,
         invoke,
+        invoke_granted,
         invoke_unrecovered,
         read,
         subscribe,
@@ -475,10 +498,21 @@ fn http_managed_handler[G: send, H: shareable + inert + send, A: send](
     let Some(callbacks) = view state.managed else {
         fail("managed HTTP handler table was not installed")
     }
-    match callbacks[handler_index] {
+    let mut result = match callbacks[handler_index] {
         Scoped(run) => run(req, scratch, mut resp, access),
         WithApp(run) => run(req, scratch, mut resp, access, state.app),
+    }?
+    // A granted result reaches the client only while the request's admission still holds.
+    if cell.get(released) {
+        if let Reply(mut reply) = result {
+            std.http.guard_read(
+                mut reply,
+                std.stream_watch.copy_guard(context.guard),
+                context.expires_at_ms,
+            )
+        }
     }
+    Ok(take result)
 }
 
 fn http_context_query[G: send, H: shareable + inert + send, A: send](

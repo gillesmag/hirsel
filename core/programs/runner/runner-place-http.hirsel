@@ -168,15 +168,19 @@ type HttpPlan[G: send, H: shareable + inert + send, A: send]: send {
     seed: HttpSeed,
 }
 
+// What a connection's projection runs of one registered row: a Compute body in its own
+// task, a Granted job with its byte allowance, or nothing.
+type HttpRowKind: shareable + send = OtherRow | ComputeRow | GrantedRow(u64)
+
 // What a generation's session registration seeds each connection's projection with:
-// its checked arguments and scalar limits, and which of its rows are Compute.
+// its checked arguments and scalar limits, and what each of its rows runs.
 type HttpSeed: send {
     arguments: List[Option[CheckedArgument]],
     reply_max: u64,
     emission_limits: EventLimits,
     event_width: u64,
     event_bytes: u64,
-    computes: List[bool],
+    rows: List[HttpRowKind],
 }
 
 // The activated generation the serving task publishes to the front when its sessions
@@ -219,14 +223,14 @@ type HttpGeneration[G: send, H: shareable + inert + send, A: send]: shareable + 
     managed: Arc[List[HttpHandler[A]]],
     handle: u64,
     // The projection seed: the Template with the bind's retired routes, the checked
-    // arguments and the scalar limits, and which rows are Compute.
+    // arguments and the scalar limits, and what each row runs.
     template: Arc[Template[G]],
     arguments: List[Option[CheckedArgument]],
     reply_max: u64,
     emission_limits: EventLimits,
     event_width: u64,
     event_bytes: u64,
-    computes: List[bool],
+    rows: List[HttpRowKind],
     labels: Arc[Map[u32, String]],
 }
 
@@ -265,7 +269,7 @@ fn seeded_generation[G: send, H: shareable + inert + send, A: send](
         emission_limits,
         event_width: width,
         event_bytes,
-        computes: take computes,
+        rows: take rows,
     ) = take seed
     HttpGeneration(
         routes: arc.new(take routes),
@@ -278,7 +282,7 @@ fn seeded_generation[G: send, H: shareable + inert + send, A: send](
         emission_limits,
         event_width: width,
         event_bytes,
-        computes: take computes,
+        rows: take rows,
         labels: arc.new(take labels),
     )
 }
@@ -300,39 +304,41 @@ fn http_seed[G: send, H: shareable + inert + send](sessions: Registry[G, H]) -> 
         emission_limits: sessions.emission_limits,
         event_width: sessions.event_width,
         event_bytes: sessions.event_bytes,
-        computes: compute_rows(sessions),
+        rows: row_kinds(sessions),
     )
 }
 
-// Which of a session registration's rows are Compute.
-fn compute_rows[G: send, H: shareable + inert + send](seed: Registry[G, H]) -> List[bool] {
-    let mut flags: List[bool] = list.new()
+// What each of a session registration's rows runs on a connection.
+fn row_kinds[G: send, H: shareable + inert + send](seed: Registry[G, H]) -> List[HttpRowKind] {
+    let mut kinds: List[HttpRowKind] = list.new()
     match view seed.slots {
         TaskRows(_, rows) => for row in rows {
             list.push(
-                mut flags,
+                mut kinds,
                 match row {
-                    Some(Compute(_)) => true,
-                    _ => false,
+                    Some(adapter) => slot_kind(adapter),
+                    None => OtherRow,
                 },
             )
         },
         CapturedRows(rows) => for row in rows {
-            list.push(
-                mut flags,
-                match row.adapter {
-                    Compute(_) => true,
-                    _ => false,
-                },
-            )
+            list.push(mut kinds, slot_kind(row.adapter))
         },
     }
-    take flags
+    take kinds
+}
+
+fn slot_kind[G: send, H: shareable + inert + send](adapter: Slot[G, H]) -> HttpRowKind {
+    match adapter {
+        Compute(_) => ComputeRow,
+        Granted(launch) => GrantedRow(launch().allowance),
+        _ => OtherRow,
+    }
 }
 
 // One more session owner of a generation, for a connection of a Place whose calls other
-// than Compute run on its head: the generation's Template and this task's own Compute
-// adapters on its handle.
+// than Compute and Granted run on its head: the generation's Template and this task's own
+// Compute and Granted adapters on its handle.
 fn generation_owner[G: send, H: shareable + inert + send, A: send](
     current: HttpGeneration[G, H, A],
     plan: RoomPlan,
@@ -351,16 +357,16 @@ fn generation_owner[G: send, H: shareable + inert + send, A: send](
     )
     let handle = current.handle
     let mut next = 0u64
-    for is_compute in current.computes {
+    for kind in current.rows {
         let ordinal = next
-        let member: Option[Slot[G, H]] = if is_compute {
-            Some(Compute(
+        let member: Option[Slot[G, H]] = match kind {
+            ComputeRow => Some(Compute(
                 fn(raw: Bytes) -> Outcome {
                     installed_compute(handle, ordinal, raw)
                 },
-            ))
-        } else {
-            None
+            )),
+            GrantedRow(allowance) => Some(installed_grant_slot(handle, ordinal, allowance)),
+            OtherRow => None,
         }
         push_task_slot(mut owner, take member)
         next = next + 1u64
@@ -579,6 +585,7 @@ fn publish_place_http[G: send, H: shareable + inert + send, A: send](
         let replaced = latest.read(running.generations)
         latest.publish(running.generations, arc.new(take generation))
         running.replaced = Some(take replaced)
+        cut_place_http_grants(mut running)
     }
     place_http_holds(mut running)
 }
@@ -927,6 +934,8 @@ type PlaceHttpTasks[G: send, H: shareable + inert + send, A: send] {
     successors: Receiver[Box[HttpSuccessor[G, H, A]]],
     // The generation the last publication replaced, until no connection state holds it.
     replaced: Option[Arc[HttpGeneration[G, H, A]]],
+    // The granted calls in flight, each until its waiter ends or its generation is cut.
+    granted: List[HttpGrantWatch],
 }
 
 // Runs in the serving task before it publishes the route table. The app router
@@ -942,6 +951,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
     clock: Clock,
     tasks: Tasks,
     random: Random,
+    take calls: Option[CallGrant[G]],
 ) -> Result[PlaceHttpTasks[G, H, A], StartError] waits {
     let ServeHttp(
         prepared: take prepared,
@@ -1019,6 +1029,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         outcome: http_outcome_plan(),
         head: channel.sender(head),
         binding: take binding,
+        calls: take calls,
         claims: take claims,
         clock,
         tasks,
@@ -1050,6 +1061,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         generations: take generations,
         successors: take successors,
         replaced: None,
+        granted: list.new(),
     ))
 }
 
@@ -1252,6 +1264,7 @@ type HttpPlaceFront[G: send, H: shareable + inert + send, A: send]: send {
     outcome: Arc[std.json.JsonPlan],
     head: Sender[HeadInput],
     binding: Option[BindGrant[G]],
+    calls: Option[CallGrant[G]],
     claims: Option[Sender[MintRequest[(), G]]],
     clock: Clock,
     tasks: Tasks,
@@ -1279,6 +1292,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         outcome: take outcome,
         head: take head,
         binding: take supplied,
+        calls: take calls,
         claims: take claims,
         clock,
         tasks,
@@ -1319,6 +1333,7 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
             request_bytes,
         )
         client.managed = Some(arc.share(current.managed))
+        client.calls = copy_call_grants(calls)
         client
             .generation = Some(result
             .unwrap(HttpHold(

@@ -1,0 +1,1103 @@
+// The provider is a local inbox. Only the call mint can give the entry its sender.
+type ProviderLawSeed: send {
+    mode: Latest[u32],
+    live: Latest[bool],
+    serial: Latest[u32],
+    hits: Sender[(u32, Caller)],
+}
+
+type ProviderLawGrant: send =
+    Binder(Latest[bool])
+    | Outbound(u32, Sender[(u32, Caller)], Latest[bool])
+
+fn provider_seed(seed: ProviderLawSeed) -> ProviderLawSeed {
+    ProviderLawSeed(
+        mode: latest.handle(seed.mode),
+        live: latest.handle(seed.live),
+        serial: latest.handle(seed.serial),
+        hits: channel.sender(seed.hits),
+    )
+}
+
+fn provider_bind_mint(
+    seed: ProviderLawSeed,
+    _h: SseLawTables,
+    _arg: (),
+) -> Result[ProviderLawGrant, Capacity] {
+    Ok(Binder(latest.handle(seed.live)))
+}
+
+fn provider_call_mint(
+    seed: ProviderLawSeed,
+    _h: SseLawTables,
+    _arg: (),
+) -> Result[ProviderLawGrant, Capacity] {
+    let previous: u32 = latest.read(seed.serial)
+    let serial = previous + 1u32
+    latest.publish(seed.serial, arc.new(serial))
+    let mode: u32 = latest.read(seed.mode)
+    if mode == 1u32 {
+        latest.publish(seed.live, arc.new(false))
+    }
+    if mode == 2u32 {
+        return Error(Capacity(requested: 72u64, available: 8u64))
+    }
+    Ok(Outbound(serial, channel.sender(seed.hits), latest.handle(seed.live)))
+}
+
+fn provider_service() -> Caller {
+    store.Caller(issuer: 7u8, subject: b"service\x00via\xffepoch")
+}
+
+fn provider_bind(
+    g: ProviderLawGrant,
+    offered: Bytes,
+) -> Result[BindAnswer[WatchedCaller], BindRefusal] {
+    let Binder(_) = g else {
+        return Error(Rejected)
+    }
+    let presented = fixture.presented(offered)
+    let who = if presented == b"service" || presented == b"expired" {
+        provider_service()
+    } else if presented == b"member" {
+        store.Caller(issuer: 7u8, subject: b"reader")
+    } else {
+        return Error(Rejected)
+    }
+    Ok(Named(WatchedCaller(
+        binding: BoundCaller(
+            caller: take who,
+            expires_at_ms: if presented == b"expired" {
+                Some(1u64)
+            } else {
+                None
+            },
+        ),
+        key: b"acl",
+    )))
+}
+
+fn provider_live(g: ProviderLawGrant, _r: store.Reader, _s: store.Snapshot, key: Bytes) -> bool {
+    if let Binder(live) = view g {
+        let current: bool = latest.read(live)
+        return key == b"acl" && current
+    }
+    false
+}
+
+fn provider_fetch(
+    g: ProviderLawGrant,
+    author: Caller,
+    take action: u32,
+) -> Result[u32, Capacity] waits {
+    let Outbound(serial, hits, live) = view g else {
+        fail("wrong grant path")
+    }
+    if author != provider_service() {
+        return Ok(0u32)
+    }
+    result.unwrap(channel.send(hits, (serial, clone(author))))
+    if action == 2u32 {
+        latest.publish(live, arc.new(false))
+    }
+    Ok(serial)
+}
+
+fn provider_attempt(
+    _g: ProviderLawGrant,
+    _author: Caller,
+    take _action: u32,
+) -> Result[u32, Capacity] {
+    fail("attempt-only entry was launched")
+}
+
+fn provider_ingress(
+    _g: ProviderLawGrant,
+    _author: Caller,
+    take _action: u32,
+) -> Result[u32, Capacity] {
+    fail("ingress-only entry was launched")
+}
+
+fn provider_key() -> Bytes {
+    client.entry_key(client.granted_entry(code.describe(provider_fetch)))
+}
+
+fn provider_attempt_key() -> Bytes {
+    client.entry_key(client.granted_entry(code.describe(provider_attempt)))
+}
+
+fn provider_ingress_key() -> Bytes {
+    client.entry_key(client.granted_entry(code.describe(provider_ingress)))
+}
+
+fn provider_place(mut reg: Registry[ProviderLawGrant, SseLawTables]) -> Result[(), RegisterError] {
+    transact_recovered(mut reg, code.describe(unrec_http_recovered_add), 65536u64, DEFAULT_STEPS)?
+    compute(mut reg, code.describe(unrec_http_compute), 16384u64, DEFAULT_STEPS)?
+    granted(mut reg, code.describe(provider_fetch), 16384u64, DEFAULT_STEPS)?
+    granted(mut reg, code.describe(provider_attempt), 16384u64, DEFAULT_STEPS)?
+    granted(mut reg, code.describe(provider_ingress), 16384u64, DEFAULT_STEPS)?
+    require_ingress(mut reg, provider_ingress_key())
+}
+
+fn provider_http(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _resp: std.http.Responder,
+    context: Ctx,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let path = std.http.path(req)
+    let key = if path == b"/attempt" {
+        provider_attempt_key()
+    } else if path == b"/kind" {
+        unrec_http_compute_key()
+    } else if path == b"/ingress" {
+        provider_ingress_key()
+    } else {
+        provider_key()
+    }
+    let arg = if path == b"/malformed" {
+        b"?"
+    } else if path == b"/budget" {
+        b"12345"
+    } else {
+        unrec_encode_u32(
+            if path == b"/lost" {
+                2u32
+            } else {
+                1u32
+            },
+        )
+    }
+    let outcome = if path == b"/ordinary" {
+        ctx.call(
+            context,
+            CallWant(
+                key: take key,
+                stream: store.StreamId(t: 1u64, n: 1u64),
+                p: 0u64,
+                arg: take arg,
+                deadline_ms: 1000u32,
+            ),
+        )
+    } else if path == b"/local" {
+        ctx.call_unrecovered(context, take key, take arg, 1000u32)
+    } else {
+        ctx.call_granted(
+            context,
+            take key,
+            take arg,
+            if path == b"/deadline" {
+                0u32
+            } else {
+                1000u32
+            },
+        )
+    }
+    match take outcome {
+        Returned(raw) => {
+            let serial = result.unwrap(std.codec.decode(std.codec.of_u32(), raw))
+            http_law_reply(200u16, string.into_bytes(string.from("grant=\(serial)")), false)
+        },
+        Refused(take why) => std.http.empty_reply(http_law_refused(why), false),
+        InDoubt => http_law_reply(409u16, b"uncertain", false),
+        Failed(
+            OutOfBytes(Room(requested: 72u64, available: 8u64)),
+        ) => std.http.empty_reply(507u16, false),
+        _ => std.http.empty_reply(500u16, false),
+    }
+}
+
+fn provider_after(
+    req: std.http.Request,
+    scratch: Region,
+    mut resp: std.http.Responder,
+    context: Ctx,
+    live: Latest[bool],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let answer = provider_http(req, scratch, mut resp, context)?
+    latest.publish(live, arc.new(false))
+    Ok(take answer)
+}
+
+fn provider_config(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    telemetry: Telemetry,
+    seed: ProviderLawSeed,
+    mint_calls: bool,
+) -> PlaceConfig[ProviderLawGrant, SseLawTables, ProviderLawSeed, Latest[bool]] {
+    let mut managed: List[HttpHandlerRoute[Latest[bool]]] = list.new()
+    for path in [
+        "/fetch",
+        "/attempt",
+        "/ingress",
+        "/kind",
+        "/scope",
+        "/ordinary",
+        "/local",
+        "/malformed",
+        "/deadline",
+        "/budget",
+        "/lost",
+        "/after",
+        "/undeclared",
+    ] {
+        let key = if path == "/scope" || path == "/attempt" {
+            provider_attempt_key()
+        } else if path == "/kind" {
+            unrec_http_compute_key()
+        } else if path == "/ingress" {
+            provider_ingress_key()
+        } else {
+            provider_key()
+        }
+        let mut calls: List[Bytes] = list.new()
+        if path != "/undeclared" {
+            list.push(mut calls, take key)
+        }
+        list.push(
+            mut managed,
+            HttpHandlerRoute(
+                method: "GET",
+                path: string.from(path),
+                handler: if path == "/after" {
+                    WithApp(provider_after)
+                } else {
+                    Scoped(provider_http)
+                },
+                calls: take calls,
+                reads: list.new(),
+                subscriptions: list.new(),
+                renderer: None,
+                stream_bytes: None,
+                arg_max: if path == "/budget" {
+                    2u64
+                } else {
+                    4096u64
+                },
+                body_max: Some(0u64),
+                steps: None,
+            ),
+        )
+    }
+    let mut stored: List[Bytes] = list.new()
+    list.push(mut stored, unrec_http_recovered_key())
+    list.push(
+        mut managed,
+        HttpHandlerRoute(
+            method: "POST",
+            path: "/stored",
+            handler: Scoped(unrec_http_recovered_post),
+            calls: take stored,
+            reads: list.new(),
+            subscriptions: list.new(),
+            renderer: None,
+            stream_bytes: None,
+            arg_max: 4096u64,
+            body_max: Some(0u64),
+            steps: None,
+        ),
+    )
+    let raw: std.router.Builder[
+        HttpConnection[ProviderLawGrant, SseLawTables, Latest[bool]],
+    ] = std.router.builder()
+    let app = PlaceHttp(
+        raw: take raw,
+        app: HttpApp(
+            seed: latest.handle(seed.live),
+            connect: fn(live: Latest[bool]) -> Latest[bool] {
+                latest.handle(live)
+            },
+            drive: None,
+        ),
+        managed: take managed,
+        http: app_http_law_http(),
+        err: http_law_log(),
+        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
+        server_bytes: Some(16777216u64),
+        state_bytes: Some(2097152u64),
+        request_bytes: Some(98304u64),
+        subscription_read_bytes: None,
+        frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64),
+    )
+    let mut allowed = triggers.empty_entries()
+    result
+        .unwrap(triggers.allow(
+        mut allowed,
+        result.unwrap(triggers.granted(code.describe(provider_fetch))),
+    ))
+    result
+        .unwrap(triggers.allow(
+        mut allowed,
+        result.unwrap(triggers.granted(code.describe(provider_ingress))),
+    ))
+    let call_mint = if mint_calls {
+        Some(CallMint(
+            mint: Mint(
+                seed: provider_seed(seed),
+                mint: provider_call_mint,
+                mint_bytes: 8192u64,
+                mint_steps: DEFAULT_STEPS,
+            ),
+            entries: take allowed,
+        ))
+    } else {
+        None
+    }
+    let binding = Mint(
+        seed: provider_seed(seed),
+        mint: provider_bind_mint,
+        mint_bytes: 8192u64,
+        mint_steps: DEFAULT_STEPS,
+    )
+    PlaceConfig(
+        startup: None,
+        backing: memory_backing(),
+        sizes: store.default_settings(),
+        selection: Current(0u64),
+        place: code.describe(provider_place),
+        n_place: HTTP_LAW_PLACE_BYTES,
+        schema: code.describe(sse_law_schema),
+        session: wire_defaults(262144u64, std.http_origin.native_origin()),
+        max_sessions: 4u64,
+        proxies: list.new(),
+        publisher_bytes: Some(8388608u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks,
+        clock: c,
+        random: r,
+        telemetry,
+        stop: Stop(lag_ms: 1u64, grace_ms: 2000u64),
+        wire: Some(watched_wire(
+            code.describe(provider_bind),
+            code.describe(provider_live),
+            65536u64,
+            DEFAULT_STEPS,
+        )),
+        grants: Some(Grants(
+            attempt: None,
+            call: take call_mint,
+            claim: None,
+            bind: Some(take binding),
+        )),
+        triggers: None,
+        idle: None,
+        http: Some(take app),
+        members: None,
+    )
+}
+
+fn provider_get(
+    n: Net,
+    c: Clock,
+    addr: Addr,
+    path: String,
+    credential: String,
+) -> HttpLawReply waits {
+    let request = string.from(
+        "GET \(path) HTTP/1.1\r\nHost: a\r\nAuthorization: \(credential)\r\nConnection: close\r\n\r\n",
+    )
+    http_law_exchange(n, c, addr, string.as_bytes(request))
+}
+
+/// The adopted bound table is projected into the real HTTP listener and each connection.
+/// The only provider effect is a message carrying its fresh grant serial and exact Caller.
+@test
+fn app_http_granted_request_authority(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let (to, hits): (Sender[(u32, Caller)], Receiver[(u32, Caller)]) = channel.new(8u64)
+    let seed = ProviderLawSeed(
+        mode: latest.new(arc.new(0u32)),
+        live: latest.new(arc.new(true)),
+        serial: latest.new(arc.new(0u32)),
+        hits: take to,
+    )
+    let served = result
+        .unwrap(fixture.start(provider_config(c, r, tasks, n, trace_sink, seed, true), 5000u64))
+    let addr = app_http_law_addr(served)
+    for (
+        path,
+        status,
+    ) in [
+        ("/attempt", 403u16),
+        ("/ingress", 403u16),
+        ("/kind", 403u16),
+        ("/scope", 403u16),
+        ("/ordinary", 403u16),
+        ("/local", 403u16),
+        ("/undeclared", 403u16),
+        ("/malformed", 400u16),
+        ("/deadline", 504u16),
+        ("/budget", 503u16),
+    ] {
+        let answer = provider_get(n, c, addr, path, "service")
+        if answer.status != status {
+            fail("wrong pre-mint refusal for \(path): \(answer.status)")
+        }
+    }
+    for credential in ["expired", "invalid"] {
+        assert(provider_get(n, c, addr, "/fetch", credential).status == 401u16)
+    }
+    let before: u32 = latest.read(seed.serial)
+    assert(before == 0u32)
+    for serial in [1u32, 2u32] {
+        let answer = provider_get(n, c, addr, "/fetch", "service")
+        if answer.status != 200u16
+            || answer.body != string.as_bytes(string.from("grant=\(serial)")) {
+            fail("fetch \(serial) returned \(answer.status) body bytes \(list.len(answer.body))")
+        }
+        assert(result.unwrap(channel.try_receive(hits)) == (serial, provider_service()))
+    }
+    let member = provider_get(n, c, addr, "/fetch", "member")
+    assert(member.status == 200u16 && member.body == b"grant=0")
+    latest.publish(seed.mode, arc.new(2u32))
+    assert(provider_get(n, c, addr, "/fetch", "service").status == 507u16)
+    latest.publish(seed.mode, arc.new(1u32))
+    assert(provider_get(n, c, addr, "/fetch", "service").status == 403u16)
+    assert(provider_get(n, c, addr, "/fetch", "service").status == 401u16)
+    let after_mint: u32 = latest.read(seed.serial)
+    assert(after_mint == 5u32)
+    if let Error(Empty) = channel.try_receive(hits) {} else {
+        fail("provider ran after refusal")
+    }
+    latest.publish(seed.mode, arc.new(0u32))
+    latest.publish(seed.live, arc.new(true))
+    let lost = provider_get(n, c, addr, "/lost", "service")
+    assert(lost.status == 409u16 && lost.body == b"uncertain")
+    assert(result.unwrap(channel.try_receive(hits)) == (6u32, provider_service()))
+    latest.publish(seed.live, arc.new(true))
+    let late = provider_get(n, c, addr, "/after", "service")
+    assert(late.status == 401u16 && late.body != b"grant=7")
+    assert(result.unwrap(channel.try_receive(hits)) == (7u32, provider_service()))
+    latest.publish(seed.live, arc.new(true))
+    let stream = http_law_stream(host.wall_ms(c), 1u32)
+    let stored = http_law_post(n, c, addr, "/stored", b"service", stream, 0u64, b"", 1000u32)
+    assert(stored.status == 201u16 && stored.body == b"recovered=5")
+    app_http_law_end(take served)
+    let missing = result
+        .unwrap(fixture.start(provider_config(c, r, tasks, n, trace_sink, seed, false), 5000u64))
+    assert(provider_get(n, c, app_http_law_addr(missing), "/fetch", "service").status == 403u16)
+    app_http_law_end(take missing)
+    let final_serial: u32 = latest.read(seed.serial)
+    assert(final_serial == 7u32)
+    if let Error(Empty) = channel.try_receive(hits) {} else {
+        fail("unexpected replay")
+    }
+    Ok(())
+}
+
+// What the cut law's call mint gives its granted job: a fresh serial, the clock the job
+// blocks on, and where a blocking job says it is running.
+type GrantCutGrant: send {
+    serial: u32,
+    clock: Clock,
+    running: Sender[u32],
+}
+
+type GrantCutSeed: send {
+    serial: Latest[u32],
+    clock: Clock,
+    running: Sender[u32],
+}
+
+fn grant_cut_mint(seed: GrantCutSeed, _h: (), _call: ()) -> Result[GrantCutGrant, Capacity] {
+    let previous: u32 = latest.read(seed.serial)
+    latest.publish(seed.serial, arc.new(previous + 1u32))
+    Ok(GrantCutGrant(
+        serial: previous + 1u32,
+        clock: seed.clock,
+        running: channel.sender(seed.running),
+    ))
+}
+
+// Answers its grant's serial. With a nonzero `block_ms` it first says it is running and
+// sleeps that long, past the call's deadline.
+fn grant_cut_job(
+    g: GrantCutGrant,
+    _author: Caller,
+    take block_ms: u64,
+) -> Result[u32, Capacity] waits {
+    if block_ms != 0u64 {
+        let _ = channel.try_send(g.running, g.serial)
+        std.clock.sleep_ns(g.clock, block_ms * 1000000u64)
+    }
+    Ok(g.serial)
+}
+
+fn grant_cut_key() -> Bytes {
+    client.entry_key(client.granted_entry(code.describe(grant_cut_job)))
+}
+
+fn grant_cut_value_key() -> Bytes {
+    client.entry_key(client.compute_entry(code.describe(http_switch_old_value)))
+}
+
+fn grant_cut_tables(mut reg: Registry[GrantCutGrant, TriggerLawTables]) {
+    use_trigger_tables(
+        mut reg,
+        fn(h: TriggerLawTables) -> triggers.Tables {
+            clone(h.triggers)
+        },
+    )
+}
+
+// Row 0 is the Compute entry `/ordinary` calls, and the probe of slice 6 reads it.
+fn grant_cut_old(mut reg: Registry[GrantCutGrant, TriggerLawTables]) -> Result[(), RegisterError] {
+    grant_cut_tables(mut reg)
+    compute(mut reg, code.describe(http_switch_old_value), 65536u64, DEFAULT_STEPS)?
+    granted(mut reg, code.describe(grant_cut_job), 16384u64, DEFAULT_STEPS)
+}
+
+// The successor registers the granted entry at another row, so a launch through the
+// replaced projection would not reach it.
+fn grant_cut_new(mut reg: Registry[GrantCutGrant, TriggerLawTables]) -> Result[(), RegisterError] {
+    grant_cut_tables(mut reg)
+    compute(mut reg, code.describe(http_switch_old_value), 65536u64, DEFAULT_STEPS)?
+    compute(mut reg, code.describe(http_switch_added), 65536u64, DEFAULT_STEPS)?
+    granted(mut reg, code.describe(grant_cut_job), 16384u64, DEFAULT_STEPS)
+}
+
+// A candidate without the granted entry the routes call, which the head refuses.
+fn grant_cut_dropped(
+    mut reg: Registry[GrantCutGrant, TriggerLawTables],
+) -> Result[(), RegisterError] {
+    grant_cut_tables(mut reg)
+    compute(mut reg, code.describe(http_switch_old_value), 65536u64, DEFAULT_STEPS)
+}
+
+// `/ordinary` makes an ordinary call to the Compute entry; `/grant` and `/block` make a
+// granted call, `/block` one that blocks past the cut.
+fn grant_cut_http(
+    req: std.http.Request,
+    _scratch: Region,
+    mut _resp: std.http.Responder,
+    context: Ctx,
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let path = std.http.path(req)
+    let ordinary = path == b"/ordinary"
+    let outcome = if ordinary {
+        ctx.call_unrecovered(context, grant_cut_value_key(), list.new(), 20000u32)
+    } else {
+        let codec: std.codec.Codec[u64] = std.codec.of()
+        let mut arg: Bytes = list.new()
+        result.unwrap(std.codec.encode(
+            codec,
+            mut arg,
+            if path == b"/block" {
+                60000u64
+            } else {
+                0u64
+            },
+        ))
+        ctx.call_granted(context, grant_cut_key(), take arg, 20000u32)
+    }
+    match take outcome {
+        Returned(raw) => if ordinary {
+            let value = result.unwrap(std.codec.decode(std.codec.of_u64(), raw))
+            http_law_reply(200u16, string.into_bytes(string.from("value=\(value)")), false)
+        } else {
+            let serial = result.unwrap(std.codec.decode(std.codec.of_u32(), raw))
+            http_law_reply(200u16, string.into_bytes(string.from("grant=\(serial)")), false)
+        },
+        Refused(take why) => {
+            let named = match why {
+                Overloaded => b"overloaded",
+                Budget(_) => b"budget",
+                Deadline => b"deadline",
+                NotAllowed => b"not allowed",
+                _ => b"refused",
+            }
+            http_law_reply(http_law_refused(why), clone(named), false)
+        },
+        InDoubt => http_law_reply(409u16, b"uncertain", false),
+        _ => std.http.empty_reply(500u16, false),
+    }
+}
+
+fn grant_cut_route(path: String, take key: Bytes) -> HttpHandlerRoute[Sender[()]] {
+    let mut calls: List[Bytes] = list.new()
+    list.push(mut calls, take key)
+    HttpHandlerRoute(
+        method: "GET",
+        path: string.from(path),
+        handler: Scoped(grant_cut_http),
+        calls: take calls,
+        reads: list.new(),
+        subscriptions: list.new(),
+        renderer: None,
+        stream_bytes: None,
+        arg_max: 4096u64,
+        body_max: Some(0u64),
+        steps: None,
+    )
+}
+
+fn grant_cut_expect(reply: HttpLawReply, status: u16, body: Bytes, when: String) {
+    if reply.status != status || reply.body != body {
+        fail(http_switch_seen(when, reply))
+    }
+}
+
+// Stages `place` on the resident head and answers its verdict. A successor is published
+// once `publish` is sent the applied signal.
+fn grant_cut_stage(
+    seed: u8,
+    take made: Activation[GrantCutGrant, TriggerLawTables],
+    store_id: (u64, u64),
+    installed: u64,
+    predecessor: Bytes,
+    take published: Receiver[Sender[()]],
+    take ports: StagePorts[GrantCutGrant, TriggerLawTables],
+) -> (Result[u64, GenerationRefusal], Activation[GrantCutGrant, TriggerLawTables]) waits {
+    let mut staged = take made
+    let submitted = submit_candidate(
+        result.unwrap(activation_owners(mut staged)),
+        ReleaseImage(
+            revision: trigger_scan_law_bytes(32u64, seed),
+            digest: trigger_scan_law_bytes(32u64, seed + 1u8),
+            target: string.new(),
+        ),
+        store_id,
+        installed,
+        clone(predecessor),
+        5000u64,
+        take published,
+        take ports,
+    )
+    let Ok((take verdict, _)) = take submitted else {
+        fail("the candidate did not reach the head")
+    }
+    let Ok(take answer) = channel.receive(verdict) else {
+        fail("the head did not answer the candidate")
+    }
+    (take answer, take staged)
+}
+
+/// Granted calls follow the generation the exchange's state bound. Against an ordinary
+/// call from the same state: a refused candidate leaves launches working; a job blocked
+/// across the cut is cancelled and joined, and only then is the replaced generation
+/// released; a launch after the cut runs on the successor.
+@test
+fn app_http_granted_calls_follow_the_cut(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    n: Net,
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    let dir = triggers.law_directory(d)
+    let options = triggers.law_options()
+    let n_place = 1048576u64
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, options))
+    let (
+        take old,
+        _,
+        _,
+    ) = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        true,
+        code.describe(grant_cut_old),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
+    let (_, take old_record) = result.unwrap(prepare_activation(old, n_place, list.new()))
+    let installed = result.unwrap(activation_version(db))
+    let store_id = store.identity_words(db)
+    result.unwrap(store.close(take db))
+    let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
+    let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
+    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (
+        stage_to,
+        staged_from,
+    ): (
+        Sender[Box[StagedGeneration[GrantCutGrant, TriggerLawTables]]],
+        Receiver[Box[StagedGeneration[GrantCutGrant, TriggerLawTables]]],
+    ) = channel.new(1u64)
+    let (
+        reads_to,
+        reads_from,
+    ): (
+        Sender[Box[PublisherGeneration[GrantCutGrant, TriggerLawTables]]],
+        PublisherGenerations[GrantCutGrant, TriggerLawTables],
+    ) = channel.new(1u64)
+    let (made_to, made): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let mut managed: List[HttpHandlerRoute[Sender[()]]] = list.new()
+    list.push(mut managed, grant_cut_route("/grant", grant_cut_key()))
+    list.push(mut managed, grant_cut_route("/block", grant_cut_key()))
+    list.push(mut managed, grant_cut_route("/ordinary", grant_cut_value_key()))
+    // The blocked call's deadline outlasts the release bound, so only the cut ends it.
+    let mut http = app_http_law_http()
+    http.handler_ms = 20000u64
+    let app: PlaceHttp[
+        GrantCutGrant,
+        TriggerLawTables,
+        Sender[()],
+    ] = PlaceHttp(
+        raw: std.router.builder(),
+        app: HttpApp(seed: take made_to, connect: http_switch_connect, drive: None),
+        managed: take managed,
+        http: take http,
+        err: http_law_log(),
+        relay: RelayConfig(http_max: 4u64, sends_max: 4u64, positions_max: 4u64, arg_max: 4096u64),
+        server_bytes: Some(16777216u64),
+        state_bytes: Some(2097152u64),
+        request_bytes: Some(98304u64),
+        subscription_read_bytes: None,
+        frame_bytes: Some(65536u64),
+        stream_queue: Some(4u64),
+    )
+    let settings = operator.defaults()
+    let funds = result.unwrap(place_http_funding(settings, Some(8388608u64), app))
+    let unbound: Option[BindGrant[GrantCutGrant]] = None
+    let (
+        take head_http,
+        take serve_http,
+        take _stopping,
+    ) = split_place_http(take app, take funds, take unbound, settings, false)
+    let mut made_old = activate_place(code.describe(grant_cut_old), n_place)
+    let ServingActivation(
+        handle: old_handle,
+        rooms,
+        registries: ServingRegistries(
+            head: take head_registry,
+            publisher: take publisher_registry,
+            sessions: take sessions_registry,
+            ..,
+        ),
+        ..,
+    ) = result.unwrap(activation_owners(mut made_old))
+    let initial_window: Option[DrainWindow] = None
+    let drain = latest.new(arc.new(initial_window))
+    let serve_drain = latest.handle(drain)
+    let job: ManagedHead[
+        GrantCutGrant,
+        TriggerLawTables,
+        (),
+        Sender[()],
+    ] = ManagedHead(
+        recorder: None,
+        backing: disk_backing(dir),
+        options: clone(options),
+        follower_plan: None,
+        selection: Current(installed),
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: Some(trace_sink),
+        head_registry: take head_registry,
+        publisher_registry: take publisher_registry,
+        settings: take settings,
+        schema: code.describe(trigger_law_schema),
+        n_place: n_place,
+        n_publisher: 1048576u64,
+        inbox: take inbox,
+        finish_from: take finish_from,
+        to: take to,
+        drain: take drain,
+        head_to: channel.sender(head_to),
+        cut: result.unwrap(cut_activity()),
+        triggering: None,
+        granting: None,
+        idle: None,
+        fields: standalone_fields(launch_env()),
+        hosted: true,
+        generations: Some(Generations(
+            staged: take staged_from,
+            publisher: take reads_to,
+            serving: old_handle,
+            http: None,
+        )),
+        publishing: Some(take reads_from),
+        http: Some(take head_http),
+    )
+    let writer = store.writer_bytes(result.unwrap(store.writer_plan(Directory, options)))
+    let allowance = writer + job.n_place + job.n_publisher
+    let server = task.spawn(tasks, bytes allowance, take job, head_ended)
+    if let Ok(Recovered) = channel.receive(events) {} else {
+        fail("resident head did not recover")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let Ok(Activated(..)) = channel.receive(events) else {
+        fail("resident head did not activate")
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let publisher_post = match next_life_event(events) {
+        Ok(Published(take published)) => take published,
+        _ => fail("resident head did not publish"),
+    }
+    result.unwrap(channel.send(head_to, HeadContinue))
+    let (running_to, running): (Sender[u32], Receiver[u32]) = channel.new(4u64)
+    let serial = latest.new(arc.new(0u32))
+    let mut entries = triggers.empty_entries()
+    result
+        .unwrap(triggers.allow(
+        mut entries,
+        result.unwrap(triggers.granted(code.describe(grant_cut_job))),
+    ))
+    let given: Grants[
+        GrantCutGrant,
+        (),
+        GrantCutSeed,
+    ] = Grants(
+        attempt: None,
+        call: Some(CallMint(
+            mint: Mint(
+                seed: GrantCutSeed(
+                    serial: latest.handle(serial),
+                    clock: c,
+                    running: take running_to,
+                ),
+                mint: grant_cut_mint,
+                mint_bytes: 65536u64,
+                mint_steps: DEFAULT_STEPS,
+            ),
+            entries: take entries,
+        )),
+        claim: None,
+        bind: None,
+    )
+    let grants = grant_task(tasks, (), take given)
+    let (take app_listener, app_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
+    let (
+        routes_to,
+        _routes,
+    ): (Sender[List[(String, String)]], Receiver[List[(String, String)]]) = channel.new(8u64)
+    let (
+        exchanges_to,
+        exchanges,
+    ): (Sender[std.http.Exchange], Receiver[std.http.Exchange]) = channel.new(4u64)
+    let (responses_to, _responses): (Sender[Bytes], Receiver[Bytes]) = channel.new(8u64)
+    let mut front = HttpSwitchFront(
+        listener: take app_listener,
+        addr: app_addr,
+        exchanges: take exchanges_to,
+        responses: take responses_to,
+        made: take made,
+    )
+    let mut serving_http = take serve_http
+    serving_http.front = Some(http_front.Front(routes: take routes_to, exchanges: take exchanges))
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.socket.max_frame = 65536u64
+    config.socket.idle_ms = 60000u64
+    config.n_pool = 4194304u64
+    let (take wire_listener, _) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
+    let (
+        take place_front,
+        take wire_owner,
+    ) = result.unwrap(start_wire_front(BoundListener(take wire_listener), 1u64, config, tasks, c))
+    let (
+        serve_events_to,
+        serve_events,
+    ): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
+    let (
+        serve_to,
+        serve_inbox,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(4u64))
+    let (
+        pool_to,
+        pool_from,
+    ): (
+        Sender[SessionPool[WireSession[GrantCutGrant]]],
+        Receiver[SessionPool[WireSession[GrantCutGrant]]],
+    ) = channel.new(1u64)
+    let serving = task.spawn(
+        tasks,
+        bytes 41943040u64,
+        ServePlace(
+            listener: take place_front,
+            config: clone(config),
+            window: operator.Window(calls: 16u64, byte_count: 65536u64, reclaim_ns: 1000000000u64),
+            tasks,
+            clock: c,
+            random: r,
+            telemetry: None,
+            wire: None,
+            grants: grant_calls_of(grants),
+            max_sessions: 4u64,
+            proxies: list.new(),
+            target: string.new(),
+            publisher: take publisher_post,
+            registration: take sessions_registry,
+            handle: old_handle,
+            digest: arc.new(list.new()),
+            n_place: n_place,
+            rooms,
+            head: channel.sender(head_to),
+            replace_front: false,
+            inbox: take serve_inbox,
+            to: channel.sender(serve_to),
+            events: take serve_events_to,
+            drain: take serve_drain,
+            status: result.unwrap(status_root()),
+            idle: None,
+            first_write: None,
+            report: None,
+            pool: Some(take pool_to),
+            http: Some(take serving_http),
+            members: None,
+            measure_charge: false,
+        ),
+        run_serve_place,
+    )
+    if let Ok(ServePrepared) = channel.receive(serve_events) {} else {
+        fail("the serving task did not prepare")
+    }
+    result.unwrap(channel.send(serve_to, ServeStart))
+    let Ok(take pool) = channel.receive(pool_from) else {
+        fail("the serving task announced no pool")
+    }
+    grant_cut_expect(http_switch_get(n, c, mut front, "/grant"), 200u16, b"grant=1", "first launch")
+    grant_cut_expect(
+        http_switch_get(n, c, mut front, "/ordinary"),
+        200u16,
+        b"value=1",
+        "first ordinary call",
+    )
+    // (c) A candidate the head refuses leaves launches working, as it leaves ordinary calls.
+    let (
+        _refused_publish,
+        refused_published,
+    ): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
+    let (
+        take refused,
+        take made_dropped,
+    ) = grant_cut_stage(
+        25u8,
+        activate_place(code.describe(grant_cut_dropped), n_place),
+        store_id,
+        installed,
+        old_record.binding,
+        take refused_published,
+        StagePorts(
+            staged: channel.sender(stage_to),
+            head: channel.sender(head_to),
+            pool: Some(copy_session_pool(pool)),
+            schema: code.describe(trigger_law_schema),
+            clock: c,
+            n_place: n_place,
+        ),
+    )
+    if let Error(GenerationRefused(_)) = refused {} else {
+        fail("the head did not refuse a candidate without the granted entry")
+    }
+    release_activation(take made_dropped)
+    grant_cut_expect(
+        http_switch_get(n, c, mut front, "/ordinary"),
+        200u16,
+        b"value=1",
+        "ordinary call after the refused candidate",
+    )
+    grant_cut_expect(
+        http_switch_get(n, c, mut front, "/grant"),
+        200u16,
+        b"grant=2",
+        "launch after the refused candidate",
+    )
+    // (b) A job blocked across the cut: its exchange is answered within the reply bound,
+    // far inside the call's deadline, and the replaced generation is then released.
+    let (
+        take blocked_input,
+        take blocked_output,
+    ) = http_switch_open(n, c, mut front, "GET", "/block")
+    let mut blocked_writer = take blocked_output
+    http_switch_send(c, mut blocked_writer, http_switch_get_request("/block"))
+    if let Ok(3u32) = channel.receive(running) {} else {
+        fail("the blocked job did not start under the third grant")
+    }
+    let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
+    let (
+        take switched,
+        take made_new,
+    ) = grant_cut_stage(
+        23u8,
+        activate_place(code.describe(grant_cut_new), n_place),
+        store_id,
+        installed,
+        old_record.binding,
+        take published,
+        StagePorts(
+            staged: channel.sender(stage_to),
+            head: channel.sender(head_to),
+            pool: Some(copy_session_pool(pool)),
+            schema: code.describe(trigger_law_schema),
+            clock: c,
+            n_place: n_place,
+        ),
+    )
+    let Ok(_) = switched else {
+        fail("the head did not activate the successor")
+    }
+    if http_switch_answers(old_handle) != Some(1u64) {
+        fail("the replaced generation did not answer before the cut")
+    }
+    let (applied, did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
+    result.unwrap(channel.send(publish_to, take applied))
+    result.unwrap(channel.receive(did_apply))
+    grant_cut_expect(
+        http_switch_reply(c, take blocked_input),
+        409u16,
+        b"uncertain",
+        "the job blocked across the cut",
+    )
+    let _ = take blocked_writer
+    if !http_switch_released(c, old_handle) {
+        fail("the replaced generation was not released after the blocked job's cut")
+    }
+    // (a) A launch after the cut runs on the successor: the replaced generation is
+    // released, and the successor's granted row is not where the replaced one's was.
+    grant_cut_expect(
+        http_switch_get(n, c, mut front, "/ordinary"),
+        200u16,
+        b"value=1",
+        "ordinary call after the cut",
+    )
+    grant_cut_expect(
+        http_switch_get(n, c, mut front, "/grant"),
+        200u16,
+        b"grant=4",
+        "launch after the cut",
+    )
+    let minted: u32 = latest.read(serial)
+    if minted != 4u32 {
+        fail("a refused or cut launch took a grant of its own")
+    }
+    if let Error(Empty) = channel.try_receive(running) {} else {
+        fail("a job blocked that no request asked to")
+    }
+    let _ = std.task.cancel_join(take serving)
+    let _ = (take front, take wire_owner, take pool)
+    result.unwrap(channel.send(head_to, HeadClose))
+    loop {
+        match next_life_event(events) {
+            Ok(Settled) => break,
+            Ok(WritesPaused) => continue,
+            Ok(WritesResumed) => continue,
+            _ => fail("resident head did not settle"),
+        }
+    }
+    result.unwrap(channel.send(finish_to, ()))
+    result.unwrap(channel.send(head_to, HeadFinish))
+    if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
+        fail("resident head did not close")
+    }
+    result.unwrap(task.join(take server))
+    release_activation(take made_new)
+    release_activation(take made_old)
+    stop_grants(Some(take grants))
+    Ok(())
+}

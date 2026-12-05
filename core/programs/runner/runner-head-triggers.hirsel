@@ -841,7 +841,10 @@ type WireGrantReport: send {
 
 const GRANTED_WATCH_BYTES: u64 = 4096u64
 
-type JobReport: send = Triggered(TriggerNotice) | WireGrant(WireGrantReport)
+type JobReport: send =
+    Triggered(TriggerNotice)
+    | WireGrant(WireGrantReport)
+    | HttpGrant(Sender[HttpGrantNote])
 
 type WatchedJob[J: send]: send {
     job: J,
@@ -869,6 +872,18 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
     match take report {
         Triggered(note) => {
             let _ = channel.send(note.to, TriggerDone(note.attempt, take finished))
+        },
+        // The waiter's channel holds this note and the cut's.
+        HttpGrant(to) => {
+            let _ = channel.try_send(
+                to,
+                GrantFinished(
+                    match take finished {
+                        Some(take outcome) => take outcome,
+                        None => InDoubt,
+                    },
+                ),
+            )
         },
         WireGrant(take note) => {
             let WireGrantReport(

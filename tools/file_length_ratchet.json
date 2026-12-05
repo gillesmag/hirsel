@@ -90,9 +90,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-wire-listener.hirsel": {
-    "lines": 2599,
-    "raise_revision": 2,
-    "reason": "runner-drain-cut-30338: drain ordered behind earlier Front closes"
+    "lines": 2619,
+    "raise_revision": 3,
+    "reason": "lane 30344: the serving task keeps app HTTP granted calls until their generation's cut"
   },
   "core/programs/runner/runner-wire-owner.hirsel": {
     "lines": 2384,

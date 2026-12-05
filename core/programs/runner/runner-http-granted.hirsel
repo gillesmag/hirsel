@@ -1,0 +1,228 @@
+// What a granted call's waiter receives: its job's outcome, or the cut of the generation
+// the call launched on.
+type HttpGrantNote: send = GrantFinished(Outcome) | GrantCut
+
+// A granted call in flight on the generation `handle`, which the serving task keeps until
+// that generation is cut. `alive` closes once the call's waiter has ended.
+type HttpGrantWatch: send {
+    handle: u64,
+    cut: Sender[HttpGrantNote],
+    alive: Receiver[()],
+}
+
+// What the serving task asks of the app HTTP front: publish the activated generation and
+// cut the calls on the replaced one, check whether a connection state still holds the
+// replaced one, or keep a granted call until its generation is cut.
+type FrontStep: send = PublishFront | CheckFront | WatchFrontGrant(Box[HttpGrantWatch])
+
+// What a granted call's job checks before and after its mint: the request's admission and
+// the call's deadline.
+type HttpGrantAuthority: send {
+    clock: Clock,
+    guard: Option[std.stream_watch.Guard],
+    expires: Option[u64],
+    deadline: u64,
+}
+
+type HttpMint[G: send]: send {
+    to: Sender[MintRequest[(), G]],
+    authority: HttpGrantAuthority,
+    started: Latest[bool],
+}
+
+fn http_grant_authority(context: Admitted, clock: Clock, deadline: u64) -> HttpGrantAuthority {
+    HttpGrantAuthority(
+        clock,
+        guard: std.stream_watch.copy_guard(context.guard),
+        expires: context.expires_at_ms,
+        deadline,
+    )
+}
+
+fn http_grant_refusal(authority: HttpGrantAuthority) -> Option[Refusal] waits {
+    if std.stream_watch.revoked(authority.guard, authority.clock)
+        || std.stream.auth_lapsed(authority.clock, authority.expires) {
+        return Some(NotAllowed)
+    }
+    if host.mono_ns(authority.clock) >= authority.deadline {
+        return Some(Deadline)
+    }
+    None
+}
+
+// A granted call runs on the generation the exchange's state bound. The serving task keeps
+// it until that generation is cut, and the cut cancels and joins its job before the state,
+// the generation's last user, can end.
+fn http_granted_call[G: send, H: shareable + inert + send, A: send](
+    state: HttpConnection[G, H, A],
+    route: HttpHandlerPlan,
+    context: Admitted,
+    req: std.http.Request,
+    take key: Bytes,
+    take arg: Bytes,
+    deadline_ms: u32,
+) -> Outcome waits {
+    if !list.contains(route.calls, key) {
+        return Refused(NotAllowed)
+    }
+    let Some(calls) = view state.calls else {
+        return Refused(NotAllowed)
+    }
+    if !wire_origin_allows(state.registered, key, false)
+        || !call_grant_allows(calls, state.registered, key) {
+        return Refused(NotAllowed)
+    }
+    let Some(Granted(launch)) = registered_adapter(state.registered, key) else {
+        return Refused(NotAllowed)
+    }
+    let Some(hold) = view state.generation else {
+        return Refused(NotAllowed)
+    }
+    let Some(held) = view hold.generation else {
+        return Refused(NotAllowed)
+    }
+    let deadline = match validate_admitted_call(
+        state.registered,
+        context,
+        key,
+        arg,
+        int.widen(deadline_ms),
+    ) {
+        Ok(end) => order.min(end, std.http.handler_deadline(req)),
+        Error(take why) => return Refused(take why),
+    }
+    if host.mono_ns(state.clock) >= deadline {
+        return Refused(Deadline)
+    }
+    let authority = http_grant_authority(context, state.clock, deadline)
+    if let Some(take why) = http_grant_refusal(authority) {
+        return Refused(take why)
+    }
+    // The one lifecycle refusal: the generation this exchange bound was cut, so a retry
+    // binds its successor.
+    if latest.read(hold.published).handle != held.handle {
+        return Refused(Overloaded)
+    }
+    let (cut, notes): (Sender[HttpGrantNote], Receiver[HttpGrantNote]) = channel.new(2u64)
+    let (alive, ended): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let watch = HttpGrantWatch(handle: held.handle, cut: channel.sender(cut), alive: take ended)
+    if let Error(_) = channel.try_send(hold.released, HttpGranted(box.new(take watch))) {
+        return Refused(Overloaded)
+    }
+    let started = latest.new(arc.new(false))
+    let source = HttpMint(
+        to: call_mint_of(calls),
+        authority: http_grant_authority(context, state.clock, deadline),
+        started: latest.handle(started),
+    )
+    // A managed invocation holds its admitted HTTP slot, reply backing and job reservation
+    // through join. No Store request or stream position is created.
+    let maximum = entry_reply_max(state.registered, key)
+    let ran = bound bytes state.budget {
+        let mut reply: Bytes = list.new()
+        if let Error(cap) = list.try_reserve(mut reply, maximum) {
+            return Refused(Budget(capacity_room(cap)))
+        }
+        let prepared = launch()
+        let child_job = match (prepared.go)(
+            state.tasks,
+            FromHttp(box.new(take source)),
+            clone(context.caller),
+            take arg,
+            Some(HttpGrant(take cut)),
+        ) {
+            Ok(take child) => take child,
+            Error(cap) => return Refused(Budget(capacity_room(cap))),
+        }
+        wait_http_granted(authority, started, take child_job, notes)
+    }
+    let _ = take alive
+    match take ran {
+        Ok(take outcome) => take outcome,
+        Error(cap) => Refused(Budget(capacity_room(cap))),
+    }
+}
+
+fn wait_http_granted(
+    authority: HttpGrantAuthority,
+    started: Latest[bool],
+    take child_job: Task[Outcome],
+    notes: Receiver[HttpGrantNote],
+) -> Outcome waits {
+    match channel.receive_until(notes, At(authority.clock, authority.deadline)) {
+        Ok(GrantFinished(take outcome)) => {
+            let _ = task.join(take child_job)
+            let Some(take why) = http_grant_refusal(authority) else {
+                return take outcome
+            }
+            http_grant_unsettled(started, take why)
+        },
+        Ok(GrantCut) => {
+            let _ = std.task.cancel_join(take child_job)
+            http_grant_unsettled(started, Overloaded)
+        },
+        Error(Empty) => {
+            let _ = std.task.cancel_join(take child_job)
+            http_grant_unsettled(started, Deadline)
+        },
+        Error(Closed) => {
+            let _ = task.join(take child_job)
+            InDoubt
+        },
+    }
+}
+
+// A call stopped before its result is released: refused while its mint has not been taken,
+// in doubt after.
+fn http_grant_unsettled(started: Latest[bool], take why: Refusal) -> Outcome {
+    let minted: bool = latest.read(started)
+    if minted {
+        InDoubt
+    } else {
+        Refused(take why)
+    }
+}
+
+// Keeps a granted call launched on the published generation until the cut. A call on a
+// generation already cut, or past what this task can hold, is cut at once.
+fn watch_place_http_grant[G: send, H: shareable + inert + send, A: send](
+    mut running: PlaceHttpTasks[G, H, A],
+    take watch: Box[HttpGrantWatch],
+) {
+    list.retain(
+        mut running.granted,
+        scoped fn(kept: HttpGrantWatch) -> bool {
+            match channel.try_receive(kept.alive) {
+                Error(Closed) => false,
+                _ => true,
+            }
+        },
+    )
+    let entry = box.unbox(take watch)
+    if latest.read(running.generations).handle != entry.handle {
+        let _ = channel.try_send(entry.cut, GrantCut)
+        return
+    }
+    if let Error(_) = list.try_reserve(mut running.granted, 1u64) {
+        let _ = channel.try_send(entry.cut, GrantCut)
+        return
+    }
+    list.push(mut running.granted, take entry)
+}
+
+// At the cut: every granted call on a generation other than the published one is cut.
+fn cut_place_http_grants[G: send, H: shareable + inert + send, A: send](
+    mut running: PlaceHttpTasks[G, H, A],
+) {
+    let current = latest.read(running.generations).handle
+    list.retain(
+        mut running.granted,
+        scoped fn(kept: HttpGrantWatch) -> bool {
+            if kept.handle == current {
+                return true
+            }
+            let _ = channel.try_send(kept.cut, GrantCut)
+            false
+        },
+    )
+}
