@@ -6,6 +6,7 @@ import json
 
 from action_sizes_from_log import CALIBRATED_CPUS, CPU_CLASSES, MAX_CPUS, compile_cpus
 from cargo_units import PlatformValue
+from host_test_timing import host_timing
 from test_inputs import REVIEWED_HTTP1
 
 
@@ -45,9 +46,13 @@ def starlark(value, indent: int = 4) -> str:
     raise TypeError(value)
 
 
-def call(rule: str, **attrs) -> str:
+def call(rule: str, *, expected_wall_time=None, host_partition=None, **attrs) -> str:
+    timing = ''
+    if rule == 'hirsel_script_test' and attrs.get('host') is True:
+        timing = host_timing(attrs['name'], attrs['script'], attrs.get('args') or (),
+                             expected_wall_time, host_partition)
     body = "".join(f"    {key} = {starlark(value)},\n" for key, value in attrs.items() if value is not None)
-    return f"{rule}(\n{body})\n"
+    return f"{timing}{rule}(\n{body})\n"
 
 
 def emit(out: list[str], rule: str, **attrs) -> None:

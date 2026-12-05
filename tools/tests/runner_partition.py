@@ -27,6 +27,39 @@ import store_journal_tests
 import store_tests
 
 
+class HostWallTimeTest(unittest.TestCase):
+    def test_refuses_a_measured_unpartitioned_host_test_over_five_minutes(self):
+        attrs = dict(name='slow-host-test', script='tools/tests/example.py', host=True)
+        self.assertIn('300s', starlark_emit.call('hirsel_script_test', **attrs,
+                                                expected_wall_time=(300, 'fixture')))
+        with self.assertRaisesRegex(ValueError, 'unsharded host test.*301s from fixture'):
+            starlark_emit.call('hirsel_script_test', **attrs, expected_wall_time=(301, 'fixture'))
+        del attrs['host']
+        self.assertNotIn('301s', starlark_emit.call('hirsel_script_test', **attrs,
+                                                   expected_wall_time=(301, 'fixture')))
+
+    def test_a_partition_annotation_must_select_real_work(self):
+        attrs = dict(name='slow-host-leaf', script='tools/tests/example.py', host=True,
+                     expected_wall_time=(301, 'fixture'),
+                     host_partition=(('--case', 'one'), 'single physical-host case'))
+        with self.assertRaisesRegex(ValueError, 'partition annotation must name an argument selector'):
+            starlark_emit.call('hirsel_script_test', args=['--case', 'two'], **attrs)
+        result = starlark_emit.call('hirsel_script_test', args=['--case', 'one'], **attrs)
+        self.assertIn('301s (fixture), single physical-host case', result)
+        self.assertNotIn('host_partition =', result)
+
+    def test_store_requires_a_real_shard_even_if_the_monolith_is_renamed(self):
+        for backend in ('llvm', 'llvm-release'):
+            attrs = dict(name='store-all-' + backend, script='core/tools/store_tests.py', host=True)
+            args = ['--backend', backend, '--no-checker']
+            for selection in ([], ['--native-shard', '1/1'], ['--native-shard', '3/2']):
+                with self.subTest(backend=backend, selection=selection), self.assertRaisesRegex(
+                        ValueError, 'unsharded host test.*m1b2/30248/REPORT.md'):
+                    starlark_emit.call('hirsel_script_test', args=args + selection, **attrs)
+            result = starlark_emit.call('hirsel_script_test', args=args + ['--native-shard', '1/16'], **attrs)
+            self.assertIn('Store package shard 1/16', result)
+
+
 class PlaceFixtureTest(unittest.TestCase):
     def test_std_inventory_keeps_physical_files_in_a_shared_module(self):
         with tempfile.TemporaryDirectory() as temporary:

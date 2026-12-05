@@ -362,7 +362,7 @@ def first_party(meta: dict, fixture_deps) -> str:
     out.append("\n" + call("hirsel_script_test", name="test-consumers", script="tools/tests/consumers.py",
                            args=["-v"],
                            data=Raw('["tools/consumers", "tools/capped", '
-                                    '"//tools/buck2:sync.py", "//tools/buck2:starlark_emit.py", "//tools/buck2:runner_gates.py", "//tools/buck2:test_inputs.py", '
+                                    '"//tools/buck2:sync.py", "//tools/buck2:starlark_emit.py", "//tools/buck2:host_test_timing.py", "//tools/buck2:runner_gates.py", "//tools/buck2:test_inputs.py", '
                                     '"//tools/buck2:core_gates.py", "//tools/buck2:distribution_gates.py", "//tools/buck2:python_gates.py", '
                                     '"//tools/buck2:generated.py", "//tools/buck2:action_sizes_from_log.py", '
                                     '"//tools/buck2:test_sizes_from_usage.py", "//tools/buck2:test_requirements.bzl"]')))

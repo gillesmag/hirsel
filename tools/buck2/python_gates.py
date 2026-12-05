@@ -14,7 +14,7 @@ def python_gates(out, reads, root):
     inventory = "crates/hirsel-distribution/src/tree/host-inventory-v1.hcfg"
     product = ["//tools/toolchain-dist:product.py", "//tools/toolchain-dist:hcfg.py", "//tools/toolchain-dist:product.hcfg", inventory]
     sync_test_sources = ["//tools/buck2:" + file for file in (
-        "sync.py", "starlark_emit.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
+        "sync.py", "starlark_emit.py", "host_test_timing.py", "prepare.py", "cargo_units.py", "rust_environment.py", "generated.py",
         "action_sizes_from_log.py", "test_sizes_from_usage.py", "supply_chain.py", "bootstrap_store.py",
         "bootstrap_llvm.py", "runner_gates.py", "test_inputs.py", "core_gates.py", "distribution_gates.py",
         "python_gates.py", "apple_records.py", "build_script_inputs.py", "compiler_source.py",
@@ -252,6 +252,7 @@ def python_gates(out, reads, root):
           "core/tools/store_crash_tests.py", "core/tools/observe_drive_tests.py",
           "core/tools/observe_model_tests.py", "core/tools/observe_tests.py",
           "//tools/buck2:runner_gates.py", "//tools/buck2:starlark_emit.py",
+          "//tools/buck2:host_test_timing.py",
           "//tools/buck2:action_sizes_from_log.py", "//tools/buck2:cargo_units.py",
           "//tools/buck2:test_inputs.py", "//tools/buck2:rust_environment.py"] + std_inputs),
     ]
