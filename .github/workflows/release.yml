@@ -68,6 +68,10 @@ jobs:
 
   test-linux:
     needs: plan
+    # linux-ci.yml's ci/main jobs declare statuses; they are skipped on a release cut.
+    permissions:
+      contents: read
+      statuses: write
     uses: ./.github/workflows/linux-ci.yml
     with:
       release_cut: true

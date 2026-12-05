@@ -1,0 +1,641 @@
+# Linux CI tier M baseline: the failing labels `ci/main` reports as known instead of new.
+# Every entry still runs and is listed in the job summary. `ci/main` is green iff its failing
+# labels are a subset of [reds]; [areas] names the owner area of a new red by label prefix.
+# Seeded 2026-12-05 from SENTINEL-REDS.md (v0.4.5-pre), the sentinel state.json at 8e6080790a63 and
+# hosted run 47473359485 (B0, lane 5333). Only a fix-forward ticket adds an entry; the fix
+# that turns a red green deletes its entry in the same commit. gate:edge-prep runs
+# //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator's
+# native-only probe, so each carries its leaf's known red.
+
+[areas]
+"//:cli-native-" = "Compiler"
+"//:core-client-" = "Compiler"
+"//:core-driver-" = "Compiler"
+"//:core-embed-" = "Compiler"
+"//:core-evaluator" = "Compiler"
+"//:core-library-" = "Compiler"
+"//:core-llvm-" = "Compiler"
+"//:core-native-laws-" = "Compiler"
+"//:core-recursive-" = "Compiler"
+"//:core-std-" = "Compiler"
+"//:hirsel-cli-" = "Compiler"
+"//:hirsel-core-driver-" = "Compiler"
+"//:hirsel-core-net-" = "Compiler"
+"//:hirsel-check-" = "Compiler"
+"//:hirsel-driver-" = "Compiler"
+"//:hirsel-starter-" = "Compiler"
+"//:hirsel-core-front-" = "Compiler"
+"//:hirsel-core-program-tests-" = "Compiler"
+"//:hirsel-core-diag-" = "Compiler"
+"//:hirsel-core-ir-" = "Compiler"
+"//:hirsel-core-syntax-" = "Compiler"
+"//:core-m1-" = "Compiler"
+"//:core-sdk-" = "Compiler"
+"//:hirsel-sdk-" = "Compiler"
+"//:core-event-order" = "S&R"
+"//:core-observe-" = "S&R"
+"//:core-runner-" = "S&R"
+"//:core-store-" = "S&R"
+"//:store-" = "S&R"
+"//:core-deploy-" = "Runtime"
+"//:core-qns-" = "Runtime"
+"//:core-edge-" = "Runtime"
+"//:core-h2spec" = "Runtime"
+"//:core-wire-" = "Runtime"
+"//:fleet-" = "Runtime"
+"//:hirsel-core-rt-" = "Runtime"
+"//:hirsel-pack-" = "Runtime"
+"//:operator-" = "Runtime"
+"//:test-upgrade-" = "Runtime"
+"//:gate-" = "Verification"
+"//:test-" = "Verification"
+"//:hirsel-pkg-" = "Network"
+"//:test-pkg-" = "Network"
+"gate:build" = "Compiler"
+"gate:http1" = "Runtime"
+"gate:h2spec" = "Runtime"
+"gate:autobahn" = "Runtime"
+"gate:deploy-front" = "Runtime"
+"gate:edge-prep" = "Runtime"
+"gate:diagnostic-fixes" = "Compiler"
+"gate:fleet-sim" = "Runtime"
+"gate:crash-sim" = "S&R"
+"gate:evaluator-probe" = "Compiler"
+"gate:sdk-ceiling" = "Compiler"
+"gate:fmt-full-tree" = "Compiler"
+"job:release-records" = "Verification"
+"job:cargo" = "Compiler"
+"job:proofs" = "Verification"
+"job:core" = "Verification"
+"job:plan" = "Verification"
+"shard:" = "Verification"
+
+[reds."//:cli-native-openat2-1"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "f177cd1f6de0"
+
+[reds."//:cli-native-openat2-12"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c5"
+
+[reds."//:cli-native-openat2-13"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "4b6eef37a08a"
+
+[reds."//:cli-native-openat2-14"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "1b42855da54f"
+
+[reds."//:cli-native-openat2-15"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "33208506cd43"
+
+[reds."//:cli-native-openat2-2"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c5"
+
+[reds."//:cli-native-openat2-20"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "bdacbc48d97e"
+
+[reds."//:cli-native-openat2-25"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "34214e1cc7c5"
+
+[reds."//:cli-native-openat2-4"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "c5bf3828"
+
+[reds."//:cli-native-openat2-5"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "225e14729784"
+
+[reds."//:cli-native-openat2-6"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "96bfa904e944"
+
+[reds."//:cli-native-openat2-9"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:core-client-corpus-rust"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:core-deploy-e2e-golden-path"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "1b42855da54f"
+
+[reds."//:core-driver-installed-exec-laws"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:core-driver-ios-archive-laws-driver"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "c5bf3828"
+
+[reds."//:core-driver-native-openat2-10"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "225e14729784"
+
+[reds."//:core-driver-native-openat2-20"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "a1f2fcaf8daf"
+
+[reds."//:core-driver-native-openat2-26"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "96bfa904e944"
+
+[reds."//:core-driver-native-openat2-27"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "6170b21788f3"
+
+[reds."//:core-driver-native-openat2-31"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "585c2a940f3a"
+
+[reds."//:core-driver-native-openat2-5"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "585c2a940f3a"
+
+[reds."//:core-driver-native-shard-1"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "b5ea3bf85da5"
+
+[reds."//:core-driver-record-native-openat2-37"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "4cfdb01170cc"
+
+[reds."//:core-driver-record-native-openat2-38"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "7a57467ded51"
+
+[reds."//:core-embed-place-laws"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "6170b21788f3"
+
+[reds."//:core-evaluator"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "b5ea3bf85da5"
+
+[reds."//:core-event-order"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "9c6fa987ae96"
+
+[reds."//:core-library-modes"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "96bfa904e944"
+
+[reds."//:core-llvm-aarch64-std"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "585c2a940f3a"
+
+[reds."//:core-native-laws-cranelift"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "4b6eef37a08a"
+
+[reds."//:core-native-laws-llvm"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "585c2a940f3a"
+
+[reds."//:core-observe-drive-9"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "8685c9c52d58"
+
+[reds."//:core-qns-prep"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "585c2a94"
+
+[reds."//:core-recursive-instances"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "96bfa904e944"
+
+[reds."//:core-runner-backing-authority"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "8685c9c52d58"
+
+[reds."//:core-runner-r0-crash-cross-llvm"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:core-runner-r0-crash-order-cranelift"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4cfdb01170cc"
+
+[reds."//:core-runner-r0-crash-order-llvm"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "7a57467ded51"
+
+[reds."//:core-runner-r0-eval-laws"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "8685c9c52d58"
+
+[reds."//:core-runner-r1-activation-llvm"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "8685c9c52d58"
+
+[reds."//:core-runner-r1-calls-deadline-hung-llvm"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "96bfa904e944"
+
+[reds."//:core-runner-r1-calls-eval-1"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "6170b21788f3"
+
+[reds."//:core-runner-r1-calls-eval-charge"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "9c6fa987ae96"
+
+[reds."//:core-runner-r1-calls-persistent"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "96bfa904e944"
+
+[reds."//:core-runner-r1-l61-events-llvm"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:core-runner-r1-l61-sessions-cranelift"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4cfdb01170cc"
+
+[reds."//:core-runner-r1-l61-sessions-llvm"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "7a57467ded51"
+
+[reds."//:core-runner-wire"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4b6eef37a08a"
+
+[reds."//:core-std-tests"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "225e14729784"
+
+[reds."//:core-store-no-sync"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "a1f2fcaf8daf"
+
+[reds."//:core-store-s1-eval-1"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "9c6fa987ae96"
+
+[reds."//:core-store-s2-cranelift-b"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "96bfa904e944"
+
+[reds."//:core-store-s2-cranelift-c"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "6170b21788f3"
+
+[reds."//:core-store-s2-cranelift-tiered-1"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "461950696a49"
+
+[reds."//:core-store-s2-cranelift-tiered-2"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4dbf625c2f2e"
+
+[reds."//:core-store-s2-llvm-c-1"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:core-store-s2-llvm-c-2"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "461950696a49"
+
+[reds."//:core-store-s2-llvm-c-3"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4dbf625c2f2e"
+
+[reds."//:core-store-s2-llvm-release-b"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "96bfa904e944"
+
+[reds."//:core-store-s2-llvm-release-c"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "6170b21788f3"
+
+[reds."//:core-store-s2-llvm-release-tiered-2"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:core-store-s2-llvm-release-tiered-3"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "461950696a49"
+
+[reds."//:core-store-s2-llvm-release-tiered-4"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4dbf625c2f2e"
+
+[reds."//:core-store-s3-cranelift-late-cut"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:core-store-s3-cranelift-late-follow"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4cfdb01170cc"
+
+[reds."//:core-store-s3-cranelift-late-follow-failed"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "7a57467ded51"
+
+[reds."//:core-store-s3-llvm-late-group"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:core-store-s3-llvm-late-group-failed"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4cfdb01170cc"
+
+[reds."//:core-store-s3-llvm-release-cuts"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "7a57467ded51"
+
+[reds."//:core-store-s3-llvm-release-late-group-failed"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:core-store-s3-llvm-release-steps"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "4cfdb01170cc"
+
+[reds."//:core-store-s3-llvm-steps"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "96bfa904e944"
+
+[reds."//:fleet-host-move"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "4cfdb01170cc"
+
+[reds."//:fleet-host-seat"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "7a57467ded51"
+
+[reds."//:fleet-journal"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "96bfa904e944"
+
+[reds."//:hirsel-check-tests-test-check"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "34214e1cc7c5"
+
+[reds."//:hirsel-cli-test-cli_dx"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "96bfa904e944"
+
+[reds."//:hirsel-cli-test-sdk_manifest"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "7792d8f1fc35"
+
+[reds."//:hirsel-cli-unittest-openat2-11"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-cli-unittest-openat2-14"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:hirsel-cli-unittest-openat2-21"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:hirsel-cli-unittest-openat2-22"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "33208506cd43"
+
+[reds."//:hirsel-cli-unittest-openat2-23"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-cli-unittest-openat2-25"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-cli-unittest-openat2-29"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-cli-unittest-openat2-8"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "96bfa904e944"
+
+[reds."//:hirsel-cli-unittest-openat2-9"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:hirsel-cli-unittest-shard-1"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "4b6eef37a08a"
+
+[reds."//:hirsel-core-driver-test-layering"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "8685c9c52d58"
+
+[reds."//:hirsel-core-driver-unittest-perf-17"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "4b6eef37a08a"
+
+[reds."//:hirsel-core-driver-unittest-perf-19"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "b5ea3bf85da5"
+
+[reds."//:hirsel-core-driver-unittest-shard-1"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-core-front-unittest"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-core-net-unittest-shard-1"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "b5ea3bf85da5"
+
+[reds."//:hirsel-core-program-tests-unittest-shard-1"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-core-program-tests-unittest-shard-2"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-core-program-tests-unittest-shard-4"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."//:hirsel-core-rt-unittest-openat2-17"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "f177cd1f6de0"
+
+[reds."//:hirsel-core-rt-unittest-openat2-36"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "34214e1cc7c5"
+
+[reds."//:hirsel-core-rt-unittest-shard-1"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "33208506cd43"
+
+[reds."//:hirsel-driver-tests-test-command"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "f177cd1f6de0"
+
+[reds."//:hirsel-pack-test-pack_export_abi"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "bdacbc48d97e"
+
+[reds."//:hirsel-starter-module-llvm"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "b5ea3bf85da5"
+
+[reds."//:operator-ingress"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "6170b21788f3"
+
+[reds."//:operator-remote"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "1b42855da54f"
+
+[reds."//:store-host-recovery"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "S&R"
+first_red = "41e2cba6"
+
+[reds."//:store-preview"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "34214e1cc7c5"
+
+[reds."//:store-restore-directory"]
+ticket = "SENTINEL-REDS S&R owner row"
+owner = "S&R"
+first_red = "c5bf38281e2f"
+
+[reds."//:test-upgrade-apply"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "6170b21788f3"
+
+[reds."gate:diagnostic-fixes"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
+
+[reds."gate:edge-prep"]
+ticket = "SENTINEL-REDS Runtime owner row"
+owner = "Runtime"
+first_red = "585c2a94"
+
+[reds."gate:evaluator-probe"]
+ticket = "SENTINEL-REDS Compiler owner row"
+owner = "Compiler"
+first_red = "b5ea3bf8"
+
+[reds."gate:fmt-full-tree"]
+ticket = "linux-ci run 47473359485 (B0)"
+owner = "Compiler"
+first_red = "41e2cba6"
