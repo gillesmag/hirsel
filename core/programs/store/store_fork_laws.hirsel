@@ -628,7 +628,8 @@ fn pinned_draft_at_bound(mut db: Db) -> Result[(), Error] waits {
     let Committed(done) = restored else {
         return Error(Foreign)
     }
-    if db.accounting.checkpointed != cut + 1 {
+    // I4 settles by the exact walk and the commit installs no cut (TEND-5).
+    if db.accounting.checkpointed != cut || !accounts(db).exact {
         return Error(Foreign)
     }
     durable(mut db, done.ticket)?
