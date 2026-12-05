@@ -109,7 +109,12 @@ pub fn main(e: Exec) -> Result[(), Exit] waits {
     ];
     let (code, out, err) = hirsel_native_fixtures::process::tape_request(&arguments, work);
     assert_eq!(code, Some(2));
-    assert!(out.is_empty() && err.contains("--include-credentials"));
+    // a6789f66: a refusal also prints its human summary, which names the missing field.
+    assert!(err.contains("--include-credentials"), "{err}");
+    assert_eq!(
+        out,
+        "tape inspect Invalid (effect none, exit 2)\nfield include-credentials\n"
+    );
     assert!(!export_file.exists());
     arguments.push("--include-credentials".into());
     let (code, _, err) = hirsel_native_fixtures::process::tape_request(&arguments, work);
