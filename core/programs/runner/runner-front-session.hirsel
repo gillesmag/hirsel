@@ -114,6 +114,8 @@ type FrontIn: codec + send =
     | Closed(u64, FrontCause)
     | Written(u64, u64)
     | AcceptParked(u64, u64, u64)
+    // The answer to CutSessions: every Closed the Front sent before it is ahead of it.
+    | SessionsCut(u64)
     | Sent(u64)
     | Hint(store.Position)
     | Gone(u64)
@@ -158,6 +160,8 @@ type FrontOut: codec + send =
     | WriteLegCredential(u64, Bytes)
     // A locally owned Front and its Place share this absolute monotonic cutoff.
     | DrainAccept(u64, u64)
+    // The Place's session task asks for a cut in the Front's session closes as it drains.
+    | CutSessions(u64)
 
 fn front_address(p: FrontPeer) -> Option[Addr] noalloc {
     match p {
@@ -260,6 +264,7 @@ pub type FrontAdmission: send =
     HttpOpen(std.http.Exchange)
     | LocalOpen(FrontLocalExchange)
     | Parked(u64, u64, u64)
+    | Cut(u64)
     | Traffic(FrontIn)
 
 pub opaque type FrontFence: send {
@@ -425,6 +430,18 @@ fn receive_front(take job: FrontReceiver) waits {
                     return
                 }
                 if let Error(_) = channel.send(to, Parked(g, heads, active)) {
+                    break
+                }
+            },
+            // Behind every Closed this reader passed on, on the same channel.
+            SessionsCut(g) => {
+                if g != generation {
+                    break
+                }
+                let Some(to) = front_admissions(incoming) else {
+                    return
+                }
+                if let Error(_) = channel.send(to, Cut(g)) {
                     break
                 }
             },
@@ -788,6 +805,7 @@ fn front_incoming(
         WriteLegOpened(..) => false,
         ReaderHoldFrom(..) => false,
         AcceptParked(..) => false,
+        SessionsCut(_) => false,
         GuardProbe(_) => false,
         Hint(_) => false,
         Sent(_) => false,

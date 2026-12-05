@@ -10,6 +10,8 @@ type WireTransport {
     id: u64,
     hooked: bool,
     end_reported: bool,
+    // The session task told this row of the drain, behind every earlier Front Close.
+    drain_told: bool,
     session_work: Option[SessionWork],
     ready: bool,
     window_lease: Option[CreditEpoch],

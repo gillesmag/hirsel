@@ -302,6 +302,8 @@ type WireNudge: send =
     | JoinedPublisher
     | Retire
     | Drain
+    // Wakes a row to read the drain window's deadline; only Drain tells it of the drain.
+    | Rouse
     | Renew(u64)
     | Written
     | Gone
@@ -314,6 +316,7 @@ fn nudge_event(nudge: WireNudge) -> WireInput noalloc {
         JoinedPublisher => JoinReady,
         Retire => RetireWire,
         Drain => DrainWake,
+        Rouse => ServeRouse,
         Renew(generation) => RenewWire(generation),
         Written => Sent,
         Gone => FrontGone(PeerLost),
@@ -429,6 +432,7 @@ type WireInput: send =
     | FrontGone(CloseCause)
     | Ended(u16)
     | DrainWake
+    | ServeRouse
     | RetireWire
     | RenewWire(u64)
     | HttpStream(std.stream.Delivery)

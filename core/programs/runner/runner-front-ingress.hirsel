@@ -1050,6 +1050,7 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         ParkAccept(_) => false,
         ResumeAccept(_) => false,
         DrainAccept(_, _) => false,
+        CutSessions(_) => false,
         OpenWriteLeg(request) => open_front_write_leg(mut group, request, out),
         ReaderHold(take request) => {
             forward_reader_hold(group.routing, take request)
@@ -1704,6 +1705,13 @@ fn run_front_group(
                 }
                 admission_cut = Some(cut)
                 true
+            },
+            // The answer queues behind every Closed this loop has sent, backlog included.
+            PlaceOutput(CutSessions(generation)) => {
+                if generation != limits.generation {
+                    break
+                }
+                front_send(mut group, out, SessionsCut(generation))
             },
             PlaceOutput(ParkAccept(generation)) => {
                 if generation != limits.generation || parked {

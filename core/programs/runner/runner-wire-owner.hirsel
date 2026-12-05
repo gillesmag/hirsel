@@ -105,6 +105,7 @@ fn wire_row_open[C: send](
         id,
         hooked,
         end_reported: false,
+        drain_told: false,
         session_work: None,
         ready: true,
         window_lease: None,
@@ -294,13 +295,14 @@ fn wire_row_turn[C: send](
         if row.transport.hooked && row.transport.closing && !row.transport.end_reported {
             let why: CloseCause = match row.turn.binding.auth_close {
                 Some(cause) => cause,
-                None if wire_admission_closed(row.work, row.turn.turn_route.clock) => Draining,
+                None if row.transport.drain_told
+                    || wire_cut(row.work, row.turn.turn_route.clock) => Draining,
                 None => Protocol,
             }
             deque.push_back(mut effects, SessionEnding(row.transport.id, why))
             row.transport.end_reported = true
         }
-        if option.is_none(row.turn.output.done) {
+        if option.is_none(row.turn.output.done) && !wire_open_awaits_tell(row) {
             if let Some(held) = view row.turn.opening.opening {
                 let received: Option[SessionDecision] = match channel.try_receive(held.waiting) {
                     Ok(answer) => Some(answer),
@@ -343,10 +345,7 @@ fn wire_row_turn[C: send](
                 Ended(4401u16) => Some(AuthExpired),
                 Ended(_) => Some(PeerLost),
                 RetireWire => Some(Draining),
-                DrainWake if wire_admission_closed(
-                    row.work,
-                    row.turn.turn_route.clock,
-                ) => Some(Draining),
+                DrainWake => Some(Draining),
                 _ => None,
             }
             if let Some(cause) = observed {
@@ -479,6 +478,7 @@ fn wire_row_turn[C: send](
             Decided(pending_decision) => {
                 let answer: Option[SessionDecision] = match pending_decision {
                     Some(given) => Some(given),
+                    None if wire_open_awaits_tell(row) => None,
                     None => match view row.turn.opening.opening {
                         Some(held) => match channel.try_receive(held.waiting) {
                             Ok(given) => Some(given),
@@ -515,7 +515,8 @@ fn wire_row_turn[C: send](
                 if !row.transport.closing {
                     let reason: Option[
                         (u16, CloseCause),
-                    ] = if wire_admission_closed(row.work, row.turn.turn_route.clock) {
+                    ] = if row.transport.drain_told
+                        || wire_cut(row.work, row.turn.turn_route.clock) {
                         Some((1001u16, Draining))
                     } else {
                         auth_refusal(guard, row.turn.turn_route.clock, auth_end)
@@ -562,7 +563,12 @@ fn wire_row_turn[C: send](
                 wire_room_bell(row.work, token);
                 None
             },
-            DrainWake => None,
+            DrainWake => {
+                row.transport.drain_told = true
+                wire_owner_admission(mut row)
+                None
+            },
+            ServeRouse => None,
             HttpStream(_) => None,
             AuthExpired => {
                 if !row.transport.closing {
@@ -1362,6 +1368,15 @@ fn wire_owner_next[C: send](mut st: WireRow[C]) {
         st.turn.output.done = None
         return
     }
+    wire_owner_admission(mut st)
+}
+
+// Admission closes when the session task tells the row of the drain; the deadline cut needs no
+// telling.
+fn wire_owner_admission[C: send](mut st: WireRow[C]) {
+    if !st.transport.drain_told {
+        return
+    }
     let closes: Option[u64] = match st.work.state.retained.drain {
         Some(drain_root) => match drain_window(latest.read(drain_root)) {
             Some(
@@ -1375,6 +1390,14 @@ fn wire_owner_next[C: send](mut st: WireRow[C]) {
     if let Some(deadline) = closes {
         let _ = wire_owner_step(mut st, WClose(deadline))
     }
+}
+
+// A decision taken once admission closed waits for the drain's telling, which comes behind
+// any Close the Front sent first; the deadline cut ends the wait.
+fn wire_open_awaits_tell[C: send](row: WireRow[C]) -> bool {
+    !row.transport.drain_told
+        && wire_admission_closed(row.work, row.turn.turn_route.clock)
+        && !wire_cut(row.work, row.turn.turn_route.clock)
 }
 
 // The session's deadlines. One wait covers the earliest; none of them has a task.

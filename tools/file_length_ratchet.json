@@ -90,14 +90,14 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-wire-listener.hirsel": {
-    "lines": 2573,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2599,
+    "raise_revision": 2,
+    "reason": "runner-drain-cut-30338: drain ordered behind earlier Front closes"
   },
   "core/programs/runner/runner-wire-owner.hirsel": {
-    "lines": 2364,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2384,
+    "raise_revision": 2,
+    "reason": "runner-drain-cut-30338: drain ordered behind earlier Front closes"
   },
   "core/programs/runner/runner-wire-service.hirsel": {
     "lines": 2315,
@@ -105,9 +105,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner_owner_laws.hirsel": {
-    "lines": 2641,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2676,
+    "raise_revision": 2,
+    "reason": "runner-drain-cut-30338: drain ordered behind earlier Front closes"
   },
   "core/programs/runner/session-laws.hirsel": {
     "lines": 2603,
