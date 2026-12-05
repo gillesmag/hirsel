@@ -269,6 +269,9 @@ def main(root):
         prior = line_count(snapshot(root, 'HEAD', {path}).get(path, b''))
         if path not in entries and lines <= default_limit(path):
             parser.error(f'{path} is within the {default_limit(path):,} default limit')
+        # check_transition raises an existing cap only from above the default limit.
+        if path in entries and prior <= default_limit(path):
+            parser.error(f'{path} must exceed {default_limit(path):,} lines in HEAD to raise its limit')
         if lines <= prior:
             parser.error(f'LINES must exceed the length of {prior:,} in HEAD')
         # A raise can set a stale cap to the same or a lower number. Record a

@@ -493,7 +493,7 @@ if __name__ == '__main__':
             'core/std/int.hirsel': ('source', 'fn f() {}\n'),
             'core/programs/m1/files/main.hirsel': ('source', 'fn f() {}\n'),
             'core/langarena/sort.hirsel': ('source', 'fn f() {}\n'),
-            'deploy/example.hcfg': ('data', 'settings.Config(enabled: true)\n'),
+            'deploy/example.hcfg': ('data', 'settings.Config(\n    enabled: true,\n)\n'),
         }
         for path, (_, source) in cases.items():
             self.write(path, source)
