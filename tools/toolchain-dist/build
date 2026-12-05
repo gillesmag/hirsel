@@ -231,6 +231,91 @@ def check_glibc_elfs(elfs, required, *, target=HOST_TARGET):
     print(f'dist: glibc {floor} baseline passed', flush=True)
 
 
+X86_64 = 'x86_64-unknown-linux-gnu'
+BASELINE_QEMU = '//tools/buck2/native-toolchain:qemu'
+BASELINE_SYSROOT = '//tools/buck2/native-toolchain:dist-run-sysroot-amd64'
+
+
+def baseline_cpu(target):
+    """The command prefix that runs an x86_64 image as an x86-64-v2 CPU (qemu's
+    Nehalem) on the glibc floor's loader and libraries (PROG-6), or None for a
+    target with no such baseline.
+
+    qemu's -L serves a guest path from the sysroot only when the sysroot has that
+    file and otherwise serves this machine's, so a guest search of /lib for a
+    library the floor keeps in /usr/lib would bind this machine's copy. The
+    library path names the sysroot's own directories, which have no twin here,
+    and keeps the floor loader off this machine's ld.so.cache."""
+    if target != X86_64:
+        return None
+    built = subprocess.run([str(BUCK), 'build', '--show-full-json-output', BASELINE_QEMU, BASELINE_SYSROOT],
+                           cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+    paths = json.loads(built.stdout)
+    sysroot = Path(paths['root' + BASELINE_SYSROOT]).resolve()
+    libraries = ':'.join(str(sysroot / directory / 'x86_64-linux-gnu') for directory in ('lib', 'usr/lib'))
+    return [str(Path(paths['root' + BASELINE_QEMU]) / 'qemu-x86_64'), '-cpu', 'Nehalem',
+            '-L', str(sysroot), '-E', f'LD_LIBRARY_PATH={libraries}']
+
+
+def run_on_baseline(cpu, name, command, **options):
+    """Run `command` under the baseline CPU `cpu`. Return its completed process,
+    or raise naming `name` and the faulting instruction when the CPU or the
+    floor's loader refuses it."""
+    done = subprocess.run([*cpu, *command], stdin=subprocess.DEVNULL, capture_output=True, **options)
+    if done.returncode in (-4, 132):  # SIGILL, from qemu or from a shell it ran
+        with tempfile.TemporaryDirectory(prefix='hirsel-baseline-') as scratch:
+            log = Path(scratch) / 'in_asm'
+            subprocess.run([cpu[0], '-d', 'in_asm,nochain', '-D', log, *cpu[1:], *command],
+                           stdin=subprocess.DEVNULL, capture_output=True, **options)
+            # qemu logs each block before running it, so the faulting instruction ends the last one.
+            fault = [line for line in log.read_text(errors='replace').splitlines() if line.startswith('0x')]
+        raise SystemExit(f'{name}: illegal instruction on x86-64-v2: {fault[-1] if fault else "(no block logged)"}')
+    for line in done.stderr.decode(errors='replace').splitlines():
+        if 'error while loading shared libraries' in line or 'version `GLIBC_' in line:
+            raise SystemExit(f'{name}: the glibc floor loader refuses it: {line}')
+    return done
+
+
+def check_cpu_baseline(prefix, worker=None, *, target=HOST_TARGET):
+    """Start every executable of an x86_64 bundle (and the installer worker) as an
+    x86-64-v2 CPU on the glibc floor. An exit status is not a failure: the run
+    shows the loader, the libraries it binds and startup take no newer instruction
+    or symbol. Shared objects run as the executables that load them start."""
+    cpu = baseline_cpu(target)
+    if cpu is None:
+        return
+    executables = []
+    for path in [*sorted(prefix.rglob('*')), *([worker] if worker else [])]:
+        relative = path.name if path == worker else path.relative_to(prefix).as_posix()
+        if not path.is_file() or relative.startswith('link/kit/') or '/.hirsel-debug/' in f'/{relative}':
+            continue
+        parts = Path(relative).parts
+        if parts[0] == 'runtime' and len(parts) > 2 and parts[1] != target:
+            continue
+        with path.open('rb') as binary:
+            header = binary.read(20)
+        if header[:4] != b'\x7fELF' or int.from_bytes(header[18:20], 'little') != 62:
+            continue
+        # An executable is ET_EXEC, or a PIE (dynamic or static), never a shared object.
+        facts = subprocess.check_output(['readelf', '--wide', '--file-header', '--dynamic', path],
+                                        env=dict(os.environ, LC_ALL='C'), text=True)
+        if re.search(r'Type:\s+EXEC\b', facts) or re.search(r'\(FLAGS_1\)\s+Flags:.*\bPIE\b', facts):
+            executables.append((relative, path))
+
+    def start(item):
+        relative, path = item
+        try:
+            done = run_on_baseline(cpu, relative, [path, '--version'], timeout=300)
+        except subprocess.TimeoutExpired:
+            return f'dist: {relative} ran on x86-64-v2 until the 300 s limit'
+        return f'dist: {relative} started on x86-64-v2 (exit {done.returncode})'
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+        for line in pool.map(start, executables):
+            print(line, flush=True)
+    print(f'dist: x86-64-v2 baseline passed for {len(executables)} executables', flush=True)
+
+
 def build_targets(mode, options, *targets, bolt='off'):
     done = subprocess.run([str(BUCK), 'build',
                            *options, '-c', 'hirsel.dist_pgo=' + mode, '-c', 'hirsel.dist_bolt=' + bolt,
@@ -374,7 +459,15 @@ def witness(output, target):
             for name in ('QEMU_LD_PREFIX', 'QEMU_SET_ENV'):
                 if value := os.environ.get(name):
                     env[name] = value
-            relocation_witness(moved / 'hirsel', work, env, cross=target != HOST_TARGET)
+            images = relocation_witness(moved / 'hirsel', work, env, cross=target != HOST_TARGET)
+            if cpu := baseline_cpu(target):
+                # The images link the shipped runtime, std and link kit: they run on the baseline too.
+                for image in images:
+                    ran = run_on_baseline(cpu, f'{image.name} image', [image], cwd=work, env=env)
+                    if ran.stdout != b'42\n':
+                        raise ValueError(f'{image.name} image on x86-64-v2 wrote {ran.stdout!r} '
+                                         f'(exit {ran.returncode}), expected 42')
+                    print(f'dist: {image.name} image passed on x86-64-v2', flush=True)
             check_compute(moved, work, target)
             shutil.rmtree(packages)
             shipped.rename(packages)
@@ -631,9 +724,9 @@ def main():
     action.add_argument('--train-profile', type=Path, metavar='DIR',
                         help='train once and write DIR/<sha256>.profdata for --pgo')
     action.add_argument('--check-fresh', type=Path, metavar='PREFIX',
-                        help='check the glibc floor and fresh-machine behavior (requires readelf and bwrap)')
+                        help='check the glibc floor, the x86-64-v2 baseline and fresh-machine behavior (requires readelf and bwrap)')
     action.add_argument('--check-glibc', type=Path, metavar='PREFIX',
-                        help='check the glibc floor on an existing bundle (requires readelf)')
+                        help='check the glibc floor and the x86-64-v2 baseline on an existing bundle (requires readelf)')
     action.add_argument('--check-link', choices=['generate', 'off'], metavar='MODE',
                         help="link the compiler as PGO mode MODE (generate or off) does and run the release's "
                              'glibc and BOLT gates on it, before any training or packing')
@@ -714,11 +807,13 @@ def main():
         return
     if args.check_glibc is not None:
         check_glibc(args.check_glibc.resolve(), args.check_worker, target=target)
+        check_cpu_baseline(args.check_glibc.resolve(), args.check_worker, target=target)
         return
     if args.check_fresh is not None:
         if target != HOST_TARGET:
             parser.error('run the fresh-machine check on the target architecture')
         check_glibc(args.check_fresh.resolve(), args.check_worker, target=target)
+        check_cpu_baseline(args.check_fresh.resolve(), args.check_worker, target=target)
         fresh_witness(args.check_fresh.resolve(), linux_only=args.linux_only)
         return
     profile = pinned_profile(args.pgo.resolve(), '.profdata') if args.pgo else None

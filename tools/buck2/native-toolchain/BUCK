@@ -105,6 +105,7 @@ FLOOR_DEBS = {
     for name, arch, extra in [
         ("dist-sysroot-amd64", "amd64", []),
         ("dist-sysroot-arm64", "arm64", []),
+        ("dist-run-sysroot-amd64", "amd64", [":dist-sysroot-zlib-amd64"]),
         ("dist-run-sysroot-arm64", "arm64", [":dist-sysroot-zlib-arm64"]),
     ]
 ]
