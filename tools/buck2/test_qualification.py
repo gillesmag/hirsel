@@ -4,12 +4,16 @@ import re
 import subprocess
 
 import event_logs
+import test_supervisor
 
 
 VERSION = 1
 TARGET = re.compile(r"(?:root)?//:[a-zA-Z0-9_][a-zA-Z0-9_.-]*")
 RE_INFRA = re.compile(r"Internal error \(stage: remote_\w+\)|Remote Execution Error")
 FAIL = {event_logs.FAIL, event_logs.FATAL, event_logs.TIMED_OUT}
+# Definite red outcomes: a failing body, and one its wall budget (leaf_timeouts.bzl) or Buck's outer
+# bound stopped. Both decide the leaf; anything else is unknown.
+REDS = ("fail", "timeout")
 
 
 def canonical_label(name):
@@ -86,7 +90,12 @@ def verify(configured, sha, build, results, invocation, *, returncode, output):
         record = records[0]
         run = record.get("provenance", {})
         if record.get("status") in FAIL:
-            verdicts[label] = "fail"
+            # The launcher's supervisor reserves 124 for its deadline and 125 for its own interruption.
+            exit_code = run.get("signed_exit_code")
+            if record.get("status") == event_logs.TIMED_OUT or exit_code == test_supervisor.TIMED_OUT:
+                verdicts[label] = "timeout"
+            elif exit_code != test_supervisor.INFRASTRUCTURE:
+                verdicts[label] = "fail"
         elif run.get("signed_exit_code") == 0 and (execution := event_logs.passing_execution(record)):
             executions[label] = execution
             if execution == "cached":

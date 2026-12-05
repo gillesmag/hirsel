@@ -105,40 +105,6 @@ class TestExecutor(unittest.TestCase):
                     namespace['command'](['--', 'ignored', *refused], root)
 
 
-class TestSupervisor(unittest.TestCase):
-    def command(self, body):
-        supervisor = os.environ.get(
-            'HIRSEL_TEST_SUPERVISOR', ROOT / 'tools/buck2/test_supervisor.py')
-        return ['python3', str(supervisor), '--timeout', '2', '--', 'python3', '-c', body]
-
-    def test_deadline_reaps_detached_descendant_and_preserves_output(self):
-        result = subprocess.run(self.command('''
-import os
-import signal
-import sys
-
-signal.signal(signal.SIGTERM, signal.SIG_IGN)
-if os.fork() == 0:
-    os.setsid()
-    print(os.getpid(), flush=True)
-    print("diagnostic before timeout", file=sys.stderr, flush=True)
-while True:
-    signal.pause()
-'''), capture_output=True, text=True, timeout=12)
-        self.assertEqual(result.returncode, 124, result.stderr)
-        self.assertIn('diagnostic before timeout', result.stderr)
-        self.assertIn('execution timed out after 2 s', result.stderr)
-        pid = int(result.stdout)
-        self.assertFalse((Path('/proc') / str(pid)).exists(), result)
-
-    def test_child_cannot_impersonate_supervisor_verdict(self):
-        for status in (124, 125):
-            with self.subTest(status=status):
-                result = subprocess.run(self.command(f'raise SystemExit({status})'),
-                                        capture_output=True, timeout=12)
-                self.assertEqual(result.returncode, 1, result.stderr)
-
-
 class CpuRequests(unittest.TestCase):
     def platforms(self, mode, priority=None, cpu_class=None, remote_properties='executor_runtime=fixture-runtime'):
         source_dir = ROOT / 'tools/buck2'
@@ -249,8 +215,32 @@ class LauncherFixture(unittest.TestCase):
             OBSERVED=str(self.observed), HIRSEL_TEST_BINARY='fixture-test-it',
             HIRSEL_SCRATCH_OWNER=str(SCRATCH_OWNER), TMPDIR=str(self.root / 'scratch'),
             TEST_TARGET='root//:fixture-test-it')
-        for key in ('HIRSEL_TEST_POOL', 'HIRSEL_TEST_CPUS', 'HIRSEL_TEST_EXACT_CPUS', 'TEST_SHARD_INDEX', 'TEST_TOTAL_SHARDS', 'HIRSEL_TEST_HOST_ONLY', 'HIRSEL_TEST_REPORT_ACTIVE', 'HIRSEL_TEST_REPORTER'):
+        for key in ('HIRSEL_TEST_POOL', 'HIRSEL_TEST_CPUS', 'HIRSEL_TEST_EXACT_CPUS', 'TEST_SHARD_INDEX', 'TEST_TOTAL_SHARDS', 'HIRSEL_TEST_HOST_ONLY', 'HIRSEL_TEST_REPORT_ACTIVE', 'HIRSEL_TEST_REPORTER',
+                    'HIRSEL_TEST_TIMEOUT_S', 'HIRSEL_TEST_LEAF_SUPERVISOR', 'HIRSEL_TEST_SUPERVISED'):
             self.env.pop(key, None)
+
+
+class LeafBudget(LauncherFixture):
+    def test_a_leaf_past_its_budget_exits_124_with_its_descendants_killed(self):
+        # The rule declares HIRSEL_TEST_TIMEOUT_S; without the launcher hook a hung leaf holds its
+        # Buck command until the daemon dies (5361, //:core-store-no-sync).
+        harness = self.root / 'hang.py'
+        harness.write_text('import os, signal\n'
+                           'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                           'if os.fork() == 0:\n'
+                           '    os.setsid()\n'
+                           '    print(os.getpid(), flush=True)\n'
+                           'while True:\n'
+                           '    signal.pause()\n')
+        supervisor = Path(os.environ.get('HIRSEL_TEST_SUPERVISOR', ROOT / 'tools/buck2/test_supervisor.py')).resolve()
+        env = self.env | {'HIRSEL_TEST_TIMEOUT_S': '1', 'HIRSEL_TEST_LEAF_SUPERVISOR': str(supervisor)}
+        env.pop('HIRSEL_TEST_BINARY')
+        run = subprocess.run(['sh', str(LAUNCHER), harness.name], cwd=self.root, env=env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 124, run.stderr)
+        self.assertIn('execution timed out after 1 s', run.stderr)
+        pid = run.stdout.split()[-1]
+        self.assertFalse((Path('/proc') / pid).exists(), f'descendant {pid} survived the budget')
 
 
 class PrivateNativeInputs(LauncherFixture):

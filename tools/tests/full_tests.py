@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tools/toolchain-dist/full-tests"
 EVENT_LOGS = ROOT / "tools/buck2/event_logs.py"
 QUALIFICATION = ROOT / "tools/buck2/test_qualification.py"
+SUPERVISOR = ROOT / "tools/buck2/test_supervisor.py"
 SHA = "a" * 40
 CONFIG = "root//tools/buck2:checked#1234"
 
@@ -77,6 +78,7 @@ class FullTestsCliTest(unittest.TestCase):
         (self.root / "tools/toolchain-dist/full-tests").chmod(0o755)
         shutil.copyfile(EVENT_LOGS, self.root / "tools/buck2/event_logs.py")
         shutil.copyfile(QUALIFICATION, self.root / "tools/buck2/test_qualification.py")
+        shutil.copyfile(SUPERVISOR, self.root / "tools/buck2/test_supervisor.py")
         self.calls = Path(scratch.name) / "calls.jsonl"
         self.targets = [f"root//:suite-{i:02d}" for i in range(19)]
         self.write_fake_law_board()
@@ -304,7 +306,7 @@ class FullTestsCliTest(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         report = json.loads(verdict_file.read_text())
         self.assertEqual(report["verdicts"], {
-            "//:suite-01": "fail",
+            "//:suite-01": "timeout",
             "//:suite-09": "unknown",
             "//:suite-17": "unknown",
         })

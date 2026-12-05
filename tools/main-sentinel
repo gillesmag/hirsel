@@ -16,7 +16,7 @@ universe of tools/toolchain-dist/full-tests at that one SHA, as TEST_CHUNKS sequ
 idle timeout). Test bodies always run (no universe leaf opts into the test-result cache) while
 their builds use the remote action cache. The raw verdict is green when the chunk receipts
 partition one universe at that SHA exactly once and every leaf passes, red when any leaf fails
-there, otherwise unknown. The workspace law board is not part of it (full-tests runs it only
+or exceeds its wall budget (a `timeout`) there, otherwise unknown. The workspace law board is not part of it (full-tests runs it only
 unsharded).
 
 `ci/sentinel` follows ci/main's and ci/nightly's known-reds rule (tools/ci/tiers.py), with the
@@ -77,8 +77,12 @@ PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-tool
                          r"|^\.buckconfig$)")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
 
-sys.path.insert(0, str(HERE / "ci"))
+sys.path[:0] = [str(HERE / "ci"), str(HERE / "buck2")]
+from test_qualification import REDS  # noqa: E402
 from tiers import evaluate, load_baseline, union_problems  # noqa: E402
+# A leaf past its wall budget is a `timeout` red that decides like a fail, so a baselined hang
+# still lets its run complete.
+OUTCOMES = ("pass", *REDS)
 
 
 def now():
@@ -166,9 +170,10 @@ def chunk_receipt_problems(report, sha, index, total):
 def tests_verdict(sha, reports, total):
     """(complete, failing labels, errors, valid receipts) for chunk receipts {index: report} at one candidate.
 
-    failing holds every definite fail in a valid receipt at sha. Complete needs all `total` receipts
-    at sha, partitioning one universe exactly once, every leaf passing or failing, and every chunk
-    with no failing leaf exiting 0 with no reported error; errors says why a run is not complete."""
+    failing holds every definite red (fail or timeout) in a valid receipt at sha. Complete needs all
+    `total` receipts at sha, partitioning one universe exactly once, every leaf passing or red, and
+    every chunk with no red leaf exiting 0 with no reported error; errors says why a run is not
+    complete."""
     errors = []
     valid = {}
     for index in range(1, total + 1):
@@ -186,12 +191,12 @@ def tests_verdict(sha, reports, total):
             valid[index] = report
     errors += union_problems(valid, total, sha) if len(valid) == total else []
     failing = sorted({label for report in valid.values() for label, outcome in report["verdicts"].items()
-                      if outcome == "fail"})
+                      if outcome in REDS})
     for index, report in sorted(valid.items()):
         outcomes = set(report["verdicts"].values())
-        if outcomes - {"pass", "fail"}:
+        if outcomes - set(OUTCOMES):
             errors.append(f"chunk {index}/{total} has leaves with no fresh verdict")
-        elif "fail" not in outcomes and (report.get("buck_exit_code") != 0 or report.get("errors")):
+        elif not outcomes & set(REDS) and (report.get("buck_exit_code") != 0 or report.get("errors")):
             errors += [f"chunk {index}/{total}: {error}" for error in report.get("errors") or ["buck2 test failed"]]
     return not errors, failing, errors, valid
 
@@ -434,7 +439,7 @@ def judge_tests(checkout, share):
                 outcomes = list((report.get("verdicts") or {}).values()) if report else []
                 run = {"chunk": f"{index}/{TEST_CHUNKS}",
                        "seconds": round(datetime.now(timezone.utc).timestamp() - started),
-                       **{key: outcomes.count(key) for key in ("pass", "fail", "unknown")}}
+                       **{key: outcomes.count(key) for key in (*OUTCOMES, "unknown")}}
                 update_tests(share, lambda before, state: record_chunk(state, sha, run))
                 log(f"tests chunk {index}/{TEST_CHUNKS} at {sha[:12]}: {run}")
     finally:
@@ -449,8 +454,8 @@ def judge_tests(checkout, share):
     # Counts come only from receipts at the accepted SHA.
     universe = next((len(report["universe"]) for report in valid.values()), 0)
     leaves = [outcome for report in valid.values() for outcome in report["verdicts"].values()]
-    counts = {key: leaves.count(key) for key in ("pass", "fail")}
-    counts["unknown"] = universe - counts["pass"] - counts["fail"] if universe else None
+    counts = {key: leaves.count(key) for key in OUTCOMES}
+    counts["unknown"] = universe - sum(counts.values()) if universe else None
     status = post_status(sha, gate, description) if gate else None
     finished = now()
     new_reds = None if known is None else [label for label in failing if label not in known]
@@ -470,7 +475,8 @@ def judge_tests(checkout, share):
         if gate == "success":
             state["tests_green_sha"] = sha
     state = update_tests(share, finish)
-    log(f"tests at {sha[:12]} is {verdict} ({counts['pass']} pass, {counts['fail']} fail of {universe})"
+    log(f"tests at {sha[:12]} is {verdict} ({counts['pass']} pass, {counts['fail']} fail, "
+        f"{counts['timeout']} timeout of {universe})"
         + (f": {errors[0]}" if errors and not failing else "")
         + (f"; {STATUS_CONTEXT} {status}" if status else f"; {STATUS_CONTEXT} not posted"))
     if alerted:

@@ -16,6 +16,7 @@ load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
 load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
+load(":leaf_timeouts.bzl", "LEAF_TIMEOUTS_S", "LEAF_TIMEOUT_DEFAULT_S")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
 load(":runtime_archives.bzl", _hirsel_exec_helpers = "hirsel_exec_helpers")
 load("@toolchains//:llvm.bzl", "llvm_for_target")
@@ -520,13 +521,18 @@ def _rust_test_impl(ctx):
     binaries.update(ctx.attrs.release_bin_exes)
     binaries.update(ctx.attrs.front_observer_bin_exes)
     exes = {bin: dep[DefaultInfo].default_outputs[0] for bin, dep in binaries.items()}
-    inputs = ctx.attrs.data + [exe for _, exe in sorted(exes.items())] + [ctx.attrs._test_reporter, ctx.attrs._scratch_owner]
+    inputs = ctx.attrs.data + [exe for _, exe in sorted(exes.items())] + [ctx.attrs._test_reporter, ctx.attrs._scratch_owner,
+                                                                           ctx.attrs._test_supervisor]
     tools = {name: dep[DefaultInfo].default_outputs[0] for name, dep in ctx.attrs.native_tools.items()}
     inputs += list(tools.values())
     env = {
         "HIRSEL_TEST_CWD": ctx.attrs.cwd,
         "HIRSEL_TEST_TMPDIR": TEST_TMPDIR,
         "HIRSEL_SCRATCH_OWNER": cmd_args(ctx.attrs._scratch_owner),
+        # The launcher runs the leaf under this supervisor with its measured wall budget
+        # (leaf_timeouts.bzl); a leaf past it is killed with its process tree and exits 124.
+        "HIRSEL_TEST_LEAF_SUPERVISOR": cmd_args(ctx.attrs._test_supervisor),
+        "HIRSEL_TEST_TIMEOUT_S": str(LEAF_TIMEOUTS_S.get(ctx.label.name, LEAF_TIMEOUT_DEFAULT_S)),
         # The same effective request as the executor, including focus mode.
         "HIRSEL_TEST_CPUS": ctx.attrs.request[0],
         # A pool worker's action supervisor can attribute a test run's CPU to
@@ -604,6 +610,7 @@ _rust_test = rule(
         "_launcher": attrs.source(default = "root//tools/buck2:test_launcher.sh"),
         "_scratch_owner": attrs.source(default = "root//tools/buck2:scratch.py"),
         "_test_reporter": attrs.source(default = "root//tools/buck2:test_report.py"),
+        "_test_supervisor": attrs.source(default = "root//tools/buck2:test_supervisor.py"),
         "_private_native_inputs": attrs.source(default = "root//tools/buck2:private_native_inputs.py"),
         "_native_environment": attrs.source(default = "root//tools/buck2/native-toolchain:environment.tsv"),
     },

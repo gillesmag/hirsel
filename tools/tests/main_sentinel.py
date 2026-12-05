@@ -81,6 +81,7 @@ class Cycle(unittest.TestCase):
         (self.author / 'tools/toolchain-dist/full-tests').chmod(0o755)
         shutil.copyfile(ROOT / 'tools/buck2/event_logs.py', self.author / 'tools/buck2/event_logs.py')
         shutil.copyfile(ROOT / 'tools/buck2/test_qualification.py', self.author / 'tools/buck2/test_qualification.py')
+        shutil.copyfile(ROOT / 'tools/buck2/test_supervisor.py', self.author / 'tools/buck2/test_supervisor.py')
         self.base = self.commit('base', notes='base', **{entry.KNOWN_REDS: self.KNOWN_REDS})
         for name in ('checkout', 'aggregate-checkout', 'tests-checkout'):
             self.git('worktree', 'add', '-q', '--detach', self.share / name, self.base)
@@ -170,6 +171,31 @@ class Cycle(unittest.TestCase):
                         any_infra = True
                         exit_code = 3
                         print('Remote Execution Error')
+                    elif mode == 'hang':
+                        # The body ignores SIGTERM and leaves a detached descendant; Buck reports
+                        # the launcher's supervisor exit as a failed TestRun.
+                        hang = ('import os, signal, sys\\n'
+                                'signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n'
+                                'if os.fork() == 0:\\n'
+                                '    os.setsid()\\n'
+                                '    print(os.getpid(), flush=True)\\n'
+                                'while True:\\n'
+                                '    signal.pause()\\n')
+                        done = subprocess.run([sys.executable, 'tools/buck2/test_supervisor.py', '--timeout', '1',
+                                               '--', sys.executable, '-c', hang], capture_output=True, text=True)
+                        with Path({str(self.top / 'hung')!r}).open('a') as log:
+                            log.write(done.stdout)
+                        results[target] = dict(success='SUCCESS', configured={{platform: dict(success='SUCCESS')}})
+                        exit_code = exit_code or 32
+                        name = target.split(':')[1]
+                        run = dict(suite=dict(suite_name=name, target_label=dict(
+                                       label=dict(name=name), configuration=dict(full_name=platform))),
+                                   command_report=dict(status=dict(Failure={{}}), details=dict(
+                                       command_kind=dict(command=dict(LocalCommand={{}})),
+                                       signed_exit_code=done.returncode)))
+                        events.append(event('SpanEnd', TestRun=run))
+                        events.append(event('Instant', TestResult=dict(name=target, status=2, duration_us=1000,
+                                                                       details='')))
                     elif mode == 'fail':
                         results[target] = dict(success='SUCCESS', configured={{platform: dict(success='SUCCESS')}})
                         exit_code = exit_code or 32
@@ -436,6 +462,23 @@ class Cycle(unittest.TestCase):
         self.assertEqual((tests['verdict'], tests['gate'], tests['status']), ('red', None, None))
         self.assertIn(f'{entry.KNOWN_REDS} at {broken[:12]} does not load', ' '.join(tests['errors']))
         self.assertEqual((self.posted, self.alerts()), ([(sha, 'success')], []))
+
+    def test_a_hung_leaf_is_a_timeout_red_and_its_run_still_decides(self):
+        # 5361: //:core-store-no-sync hung, so its chunk never ended and its known red never let
+        # ci/sentinel post. Past its budget it must be killed with its descendants and count as red.
+        known = self.commit('a known red hangs', **{'test-outcomes.json': json.dumps({'root//:qual-test-03': 'hang'})})
+        self.tick()
+        tests = self.run_tests()['tests']
+        self.assertEqual((tests['verdict'], tests['gate'], tests['reds'], tests['new_reds'], tests['errors']),
+                         ('red', 'success', {'//:qual-test-03': known}, [], []))
+        self.assertEqual((tests['pass'], tests['fail'], tests['timeout'], tests['unknown']), (15, 0, 1, 0))
+        new = self.commit('a new leaf hangs', **{'test-outcomes.json': json.dumps({'root//:qual-test-05': 'hang'})})
+        self.tick()
+        tests = self.run_tests()['tests']
+        self.assertEqual((tests['gate'], tests['new_reds']), ('failure', ['//:qual-test-05']))
+        self.assertEqual(self.posted, [(known, 'success'), (new, 'failure')])
+        for pid in (self.top / 'hung').read_text().split():
+            self.assertFalse((Path('/proc') / pid).exists(), f'hung descendant {pid} survived its timeout')
 
     def test_any_red_posts_failure_and_keeps_each_first_red(self):
         red1 = self.commit('break qual-test-00', **{'test-outcomes.json': json.dumps({

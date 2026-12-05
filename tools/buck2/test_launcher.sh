@@ -5,6 +5,11 @@
 # run `clang` by name, and its lib on the loader path), and test threads and
 # campaign workers bounded by the action's CPU share.
 set -eu
+# Outermost: the leaf's wall budget (tools/buck2/leaf_timeouts.bzl). Past it the supervisor kills
+# the whole owned process tree, bwrap and pool reporter included, and exits 124 (a `timeout` red).
+if [ -n "${HIRSEL_TEST_TIMEOUT_S:-}" ] && [ -z "${HIRSEL_TEST_SUPERVISED:-}" ]; then
+  HIRSEL_TEST_SUPERVISED=1 exec python3 "$HIRSEL_TEST_LEAF_SUPERVISOR" --timeout "$HIRSEL_TEST_TIMEOUT_S" -- sh "$0" "$@"
+fi
 if [ -n "${HIRSEL_TEST_REPORTER:-}" ] && [ -z "${HIRSEL_TEST_REPORT_ACTIVE:-}" ]; then
   exec python3 "$HIRSEL_TEST_REPORTER" sh "$0" "$@"
 fi

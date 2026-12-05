@@ -145,7 +145,7 @@ def wall_times(configured, sha, verdicts, event_records, invocation):
     observed = set()
     for name, result in event_records:
         label = qualification.canonical_label(name)
-        if verdicts.get(label) not in ("pass", "fail"):
+        if verdicts.get(label) not in ("pass", *qualification.REDS):
             continue
         if label in observed:
             times[label] = None
