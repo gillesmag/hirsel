@@ -10,6 +10,12 @@ use std::{
 const LINK: &str = "hirsel dev listen service=link address=";
 
 pub(super) fn checked(command: &mut Command) {
+    checked_beside(command, None);
+}
+
+/// Runs `command`; when it fails, also prints the output of the `hirsel dev`
+/// it ran against, which says why the Place refused or closed.
+fn checked_beside(command: &mut Command, dev: Option<&Dev>) {
     eprintln!("{command:?} started");
     let started = Instant::now();
     let output = command
@@ -17,9 +23,14 @@ pub(super) fn checked(command: &mut Command) {
         .unwrap_or_else(|error| panic!("{command:?}: {error}"));
     assert!(
         output.status.success(),
-        "{command:?}\n{}\n{}",
+        "{command:?}\n{}\n{}{}",
         String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        String::from_utf8_lossy(&output.stderr),
+        dev.map_or_else(String::new, |dev| format!(
+            "\n---- hirsel dev stdout ----\n{}\n---- hirsel dev stderr ----\n{}",
+            fs::read_to_string(&dev.output).unwrap_or_default(),
+            fs::read_to_string(&dev.error).unwrap_or_default(),
+        )),
     );
     eprintln!("{command:?} took {:.3}s", started.elapsed().as_secs_f64());
     eprint!("{}", String::from_utf8_lossy(&output.stdout));
@@ -573,7 +584,10 @@ fn generated_place_serves_authenticated_rows() {
         .current_dir(law.path("app"));
         test
     };
-    checked(&mut exercise(&dev, &origin).env("HIRSEL_PLACE_LINK_URL", format!("http://{link}")));
+    checked_beside(
+        exercise(&dev, &origin).env("HIRSEL_PLACE_LINK_URL", format!("http://{link}")),
+        Some(&dev),
+    );
     dev.stop();
 
     let strict = "caller.subject == b\"local\"";
@@ -592,7 +606,10 @@ fn generated_place_serves_authenticated_rows() {
     admitting.wait_for("Sign in http://127.0.0.1:");
     let output = fs::read_to_string(&admitting.output).unwrap();
     let origin = format!("http://{}", address(&output, PUBLIC));
-    checked(&mut exercise(&admitting, &origin).env("HIRSEL_PLACE_TEST_ADMITTED_SUBJECT", "1"));
+    checked_beside(
+        exercise(&admitting, &origin).env("HIRSEL_PLACE_TEST_ADMITTED_SUBJECT", "1"),
+        Some(&admitting),
+    );
     admitting.stop();
 }
 

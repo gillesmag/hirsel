@@ -75,6 +75,8 @@ globalThis.WebSocket = class extends NativeSocket {
   constructor(...args) {
     super(...args);
     latestSocket = this;
+    // Say why a socket ended, so a failed connect names the Place's close code.
+    this.addEventListener('close', ({code, reason}) => console.log(`socket closed ${code} ${reason}`));
   }
 
   send(data) {
