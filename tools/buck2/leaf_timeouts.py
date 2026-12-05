@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Write tools/buck2/leaf_timeouts.bzl: each test leaf's wall budget from its measured history.
 
-A leaf's budget is FACTOR times the longest wall time measured for it, or for its family (the
-label without a trailing `-N` or `-shard-N`) when the leaf itself was never measured, at least
-FLOOR and at most CEILING seconds. A leaf with no measured family gets DEFAULT. The launcher runs
+A leaf's budget is FACTOR times the longest wall time measured for it or any leaf of its family
+(the label without a trailing `-N` or `-shard-N`), at least FLOOR and at most CEILING seconds.
+Shards of one family split similar work, and a leaf seldom has more than a few measurements, so
+the family's slowest run guards a shard whose own few runs were fast. A leaf with no measured family gets DEFAULT. The launcher runs
 each leaf under tools/buck2/test_supervisor.py with that budget, so a hang becomes a `timeout` red
 instead of holding its Buck command until the daemon's idle timeout.
 
@@ -47,7 +48,7 @@ def budgets(universe, measured):
         families[family] = max(families.get(family, 0), seconds)
     result = {}
     for name in universe:
-        seconds = measured.get(name, families.get(FAMILY.sub("", name)))
+        seconds = families.get(FAMILY.sub("", name))
         result[name] = DEFAULT if seconds is None else budget(seconds)
     return result
 
@@ -76,7 +77,7 @@ def event_log_times(paths, buck2):
 
 def render(table):
     lines = ["# Written by tools/buck2/leaf_timeouts.py from measured wall times; regenerate, do not edit.",
-             f"# Budget: {FACTOR}x the leaf's (else its family's) longest measured wall time, within "
+             f"# Budget: {FACTOR}x the longest measured wall time of the leaf's family, within "
              f"[{FLOOR}, {CEILING}] s.",
              f"LEAF_TIMEOUT_DEFAULT_S = {DEFAULT}", "", "LEAF_TIMEOUTS_S = {"]
     lines += [f'    "{name}": {seconds},' for name, seconds in sorted(table.items()) if seconds != DEFAULT]

@@ -11,7 +11,7 @@ Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
 
 The tests worker accepts one candidate, the newest origin/main when it starts, counts the
 first-parent revisions it skipped since the previous candidate, and runs the whole Buck test
-universe of tools/toolchain-dist/full-tests at that one SHA, as test_qualification.CHUNKS sequential
+universe of tools/toolchain-dist/full-tests at that one SHA, as TEST_CHUNKS sequential
 `--shard I/N` commands in one checkout (each Buck command stays far under the daemon's 3-hour
 idle timeout). Test bodies always run (no universe leaf opts into the test-result cache) while
 their builds use the remote action cache. The raw verdict is green when the chunk receipts
@@ -53,7 +53,12 @@ MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
-TEST_JOBS = 4
+# A chunk's wall is about its leaves' summed wall over TEST_JOBS (a cycle holds about 127k
+# leaf-seconds; eighths at -j 4 took 3,139-3,758 s, 2026-12-05, SENTINEL-SPEED-5366), and every
+# chunk must stay far under the daemon's 3-hour idle timeout. Halves at -j 16 take about 66
+# minutes. Release prepare runs at -j 4 and so keeps its own test_qualification.CHUNKS.
+TEST_CHUNKS = 2
+TEST_JOBS = 16
 KNOWN_REDS = "tools/ci/known-reds.toml"
 REPOSITORY_SLUG = "hirsel-lang/hirsel"
 STATUS_CONTEXT = "ci/sentinel"
@@ -73,7 +78,7 @@ PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-tool
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
 
 sys.path[:0] = [str(HERE / "ci"), str(HERE / "buck2")]
-from test_qualification import CHUNKS as TEST_CHUNKS, REDS  # noqa: E402
+from test_qualification import REDS  # noqa: E402
 from tiers import evaluate, load_baseline, union_problems  # noqa: E402
 # A leaf past its wall budget is a `timeout` red that decides like a fail, so a baselined hang
 # still lets its run complete.
@@ -511,11 +516,14 @@ def start_worker(track, sha=None):
     if active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed"):
         return
     # The tests run is the whole universe in one process; its limit only stops a hung run.
+    # Its CPU quota matches TEST_JOBS, since a leaf uses about one CPU; the low weight and nice
+    # still yield that CPU to every other host user.
     limits = ([f"--property=ExecStopPost=/usr/bin/rm -rf -- {worker_scratch(track)}",
-               "--property=RuntimeMaxSec=24h"] if track == "tests" else ["--property=RuntimeMaxSec=4h"])
+               "--property=RuntimeMaxSec=24h", f"--property=CPUQuota={TEST_JOBS * 100}%"]
+              if track == "tests" else ["--property=RuntimeMaxSec=4h", "--property=CPUQuota=400%"])
     done = subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", "--no-block", f"--unit={unit}",
-         "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20", "--property=CPUQuota=400%",
+         "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20",
          "--property=KillMode=control-group", *limits,
          "--setenv=PYTHONDONTWRITEBYTECODE=1", "--setenv=PATH=/usr/local/bin:/usr/bin:/bin",
          sys.executable, str(HERE / "main-sentinel"), "worker", track, *([sha] if sha else [])],
