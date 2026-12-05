@@ -19,16 +19,18 @@ release branch. An editor tag must match the extension version on origin/main.
 
 Dispatch requires these gates in order:
 
-1. the pinned actionlint passes on that commit's workflows (tools/check_workflows.py);
-2. no run of WORKFLOW is queued or in progress at REF's commit; when one is, whatever
+1. no run of WORKFLOW is queued or in progress at REF's commit; when one is, whatever
    started it (a push, a schedule or an earlier dispatch), ci-dispatch prints that run's
    id, URL, event and status, tells the caller to wait on it, and exits 0 without
    dispatching. A completed run does not block: a release on an existing tag or a
    second Mac CI mode at the same commit still dispatches. A --push-tag cut is refused
    instead of reused;
-3. for release.yml and nightly.yml, the ARM64 link probe passes at that commit
+2. for release.yml and nightly.yml, the ARM64 link probe passes at that commit
    (tools/toolchain-dist/link-probe/check), so a link, glibc or BOLT failure
    shows here in about a minute instead of on a runner after 50.
+
+The pinned actionlint is not a dispatch gate: the commit is on origin, so the
+pre-commit hook and `fmt.py --check` already ran it (tools/check_workflows.py).
 
 Then it runs `gh workflow run WORKFLOW --ref REF`, or tags HEAD and pushes the
 tag. `--dry-run` runs every gate and stops before dispatching.
@@ -53,9 +55,7 @@ import sys
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tools/toolchain-dist'))
-from check_workflows import check as check_workflows  # noqa: E402
 from release_version import CORE, RELEASE_TAG, check_release_tag  # noqa: E402
 
 PROBED = {'release.yml', 'nightly.yml'}
@@ -247,8 +247,6 @@ def main(argv):
         return refuse('the checkout has tracked changes; the gates must see the commit the run builds')
 
     print(f'ci-dispatch: {workflow} at {args.ref} ({commit[:12]})', flush=True)
-    if not check_workflows(ROOT):
-        return refuse('actionlint')
     if run := run_at(workflow, commit):
         if args.push_tag:
             return refuse(f"{workflow} run {run['databaseId']} is in flight at {commit[:12]}; "
