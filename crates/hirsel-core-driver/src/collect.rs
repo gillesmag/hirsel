@@ -132,16 +132,64 @@ pub fn gc(root: &Path, capacity: u64) -> io::Result<u64> {
     Ok(before.saturating_sub(after))
 }
 
+/// The names a compiler store keeps in its root. Each is written by the
+/// store (`packs`, `tmp`, `links`), a build (`slab`, `support`, `code-store`,
+/// `products`, `images`) or the test cache (`locks`, `disputes`, `tapes`).
+/// `clean` removes no root that holds anything else.
+const ENTRIES: &[&str] = &[
+    "FORMAT",
+    super::PACKS,
+    super::TMP,
+    LINKS,
+    "slab",
+    "support",
+    "code-store",
+    "products",
+    "images",
+    "locks",
+    "disputes",
+    "tapes",
+];
+
+/// Remove the compiler store at `root`, only when `root` is, in full, a
+/// store: a directory, not a symlink, whose `FORMAT` is a regular file with
+/// the store format and whose every entry is a store entry (`ENTRIES`).
+/// Otherwise refuse and leave the tree as it is.
 pub fn clean(root: &Path) -> io::Result<()> {
-    if !root.try_exists()? {
-        return Ok(());
+    let refuse = |why: String| {
+        Err(io::Error::other(format!(
+            "refusing to clean {}: {why}",
+            root.display()
+        )))
+    };
+    match fs::symlink_metadata(root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_dir() => {
+            return refuse("it is not a directory with the compiler store format".into());
+        }
+        Ok(_) => {}
     }
-    if !fs::symlink_metadata(root)?.is_dir()
-        || !root.join("FORMAT").is_file()
-        || fs::read(root.join("FORMAT"))? != FORMAT
+    let format = root.join("FORMAT");
+    if !fs::symlink_metadata(&format).is_ok_and(|meta| meta.is_file())
+        || fs::read(&format)? != FORMAT
     {
-        return Err(io::Error::other(
-            "refusing to clean a directory without the compiler store format",
+        return refuse(format!(
+            "{} is not a regular file holding the compiler store format",
+            format.display()
+        ));
+    }
+    let mut names = fs::read_dir(root)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<Vec<_>>>()?;
+    names.sort();
+    if let Some(stray) = names
+        .iter()
+        .find(|name| !name.to_str().is_some_and(|name| ENTRIES.contains(&name)))
+    {
+        return refuse(format!(
+            "{} is not a compiler store entry",
+            root.join(stray).display()
         ));
     }
     let parent = root

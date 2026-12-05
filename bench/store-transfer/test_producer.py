@@ -233,14 +233,12 @@ class LawBoardEnvironmentTest(unittest.TestCase):
             }),
             Path("/opt/hirsel/store"),
         )
-        self.assertEqual(
+        with self.assertRaisesRegex(ValueError, "HIRSEL_CACHE_DIR must be absolute"):
             law_board.default_compiler_store({
                 "HOME": "/home/alice",
                 "XDG_CACHE_HOME": "/var/cache/xdg",
-                "HIRSEL_CACHE_DIR": "relative/ignored",
-            }),
-            Path("/var/cache/xdg/hirsel/store"),
-        )
+                "HIRSEL_CACHE_DIR": "relative/refused",
+            })
         self.assertEqual(
             law_board.default_compiler_store({
                 "HOME": "/home/alice",

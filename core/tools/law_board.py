@@ -71,7 +71,9 @@ def temporary_scratch(prefix, parent):
 def default_compiler_store(env=None):
     source = os.environ if env is None else env
     explicit = source.get("HIRSEL_CACHE_DIR")
-    if explicit and Path(explicit).is_absolute():
+    if explicit is not None:
+        if not Path(explicit).is_absolute():
+            raise ValueError("HIRSEL_CACHE_DIR must be absolute")
         return Path(explicit)
     xdg = source.get("XDG_CACHE_HOME")
     if xdg and Path(xdg).is_absolute():

@@ -885,7 +885,11 @@ removes the rest. A slot that fails its check is linked again. `hirsel test` lin
 each test into the request's temporary directory and keeps no image. The content store is `hirsel/store` under an
 absolute `$XDG_CACHE_HOME`, or `$HOME/.cache/hirsel/store` if only `$HOME` supplies
 an absolute path. A build that needs the user cache refuses if neither path is
-available. An absolute `HIRSEL_CACHE_DIR` replaces that path. An explicit
+available. An absolute `HIRSEL_CACHE_DIR` replaces that path. Every command
+that reads `HIRSEL_CACHE_DIR` refuses a relative value with
+`HIRSEL_CACHE_DIR must be absolute`; it never resolves it against the working
+directory, so `cache clean` and `cache gc` act on the same tree wherever they
+run. An explicit
 `--store DIR` selects a request store. A build keeps checked code objects in
 packs that a MAC under the user's store key vouches for. The key is
 `hirsel/store.key` under an absolute `$XDG_STATE_HOME`, or
@@ -1061,7 +1065,15 @@ pack counts and stored bytes and entries by kind and origin per generation.
 `hirsel cache gc [--max-bytes N]` rotates the generations synchronously and
 prints bytes freed. `store_capacity_bytes` in the user configuration sets
 the capacity. A command-line override applies to this invocation.
-`hirsel cache clean` renames the compiler store aside and removes it.
+`hirsel cache clean` renames the compiler store aside and removes it. It
+cleans only a directory that is, in full, a compiler store: the root is a
+directory, not a symlink; `FORMAT` in it is a regular file, not a symlink,
+holding exactly `hirsel store 1` and a newline; and every other entry in the
+root is one the store writes (`packs`, `tmp`, `links`, `slab`, `support`,
+`code-store`, `products`, `images`, `locks`, `disputes`, `tapes`). Otherwise
+it exits nonzero, names the first offending path, and changes nothing. A
+store directory claimed while empty and later given the user's own files is
+therefore never removed.
 `cache export DIR [--max-bytes N] [--older-than D]` selects signed packs in
 most-recently-used order from the configured file depot. The byte limit
 includes catalogs. D takes a duration in seconds, minutes, hours or days
