@@ -136,36 +136,6 @@ fn plan_cut_frames(
     )
 }
 
-// The layout (TEND-5 plan item 7): blob packs, then data packs, applied to a
-// share of the settled locations.
-fn plan_cut_layout(
-    base: manifest.PageRetryBase,
-    emission: manifest.CutFrames,
-    first_pack: u64,
-    cap: u64,
-) -> Result[(manifest.PageLocations, manifest.PackRun, manifest.PackRun), Error] {
-    disk_allocation(
-        scoped fn() -> Result[(manifest.PageLocations, manifest.PackRun, manifest.PackRun), Error] {
-            let blobs = failure_result_from_rep(manifest.layout_packs(
-                manifest.blob_frames(emission),
-                1,
-                first_pack,
-                cap,
-            ))?
-            let data_pages = failure_result_from_rep(manifest.layout_packs(
-                manifest.page_frames(emission),
-                0,
-                blobs.next_pack,
-                cap,
-            ))?
-            let mut candidate = manifest.share_page_locations(base.locations)
-            failure_result_from_rep(manifest.apply_pack_layout(mut candidate, blobs))?
-            failure_result_from_rep(manifest.apply_pack_layout(mut candidate, data_pages))?
-            Ok((take candidate, take blobs, take data_pages))
-        },
-    )
-}
-
 // List planning (TEND-5 plan item 8). The list pages draw their stamps from
 // `next_stamp`, which keeps every draw even when the plan is refused (AP6).
 fn plan_cut_lists(
@@ -237,7 +207,7 @@ fn plan_page_cut(
         take candidate,
         take blobs,
         take data_pages,
-    ) = plan_cut_layout(base, emission, first_pack, cap)?
+    ) = plan_cut_layout(base, take emission, first_pack, cap)?
     plan_cut_lists(
         take candidate,
         take blobs,

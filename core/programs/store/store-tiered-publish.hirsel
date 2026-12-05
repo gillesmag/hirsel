@@ -328,17 +328,30 @@ pub fn write_tiered_cut(
     cut_stage: TieredCutStage,
     mut buffers: manifest.PackBuffers,
 ) -> Result[(), types.Failure] waits {
-    for written in cut_stage.packs {
-        string.truncate(mut buffers.destination, 0)
-        string.push(mut buffers.destination, "p-\(written.seq)")
-        string.truncate(mut buffers.temporary, 0)
-        string.push(mut buffers.temporary, buffers.destination)
-        string.push(mut buffers.temporary, ".tmp")
-        write_tiered_body(id, written, cut_stage.emitted, mut buffers.out)?
-        manifest.disk_write_synced(d, buffers.temporary, buffers.out)?
-        manifest.disk_io(host.rename(d, buffers.temporary, buffers.destination))?
+    for index in 0u64 .. list.len(cut_stage.packs) {
+        write_tiered_pack(d, id, cut_stage, index, mut buffers)?
     }
     Ok(())
+}
+
+// Writes, syncs and renames the stage's Tiered pack `index`: one emission
+// quantum (TEND-2).
+pub fn write_tiered_pack(
+    d: Dir,
+    id: types.StoreKey,
+    cut_stage: TieredCutStage,
+    index: u64,
+    mut buffers: manifest.PackBuffers,
+) -> Result[(), types.Failure] waits {
+    let written = view cut_stage.packs[index]
+    string.truncate(mut buffers.destination, 0)
+    string.push(mut buffers.destination, "p-\(written.seq)")
+    string.truncate(mut buffers.temporary, 0)
+    string.push(mut buffers.temporary, buffers.destination)
+    string.push(mut buffers.temporary, ".tmp")
+    write_tiered_body(id, written, cut_stage.emitted, mut buffers.out)?
+    manifest.disk_write_synced(d, buffers.temporary, buffers.out)?
+    manifest.disk_io(host.rename(d, buffers.temporary, buffers.destination))
 }
 
 // AP15's Tiered class figure: each distinct Tiered root's descriptor bytes.

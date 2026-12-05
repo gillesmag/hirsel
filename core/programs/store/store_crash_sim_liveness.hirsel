@@ -626,7 +626,9 @@ fn o5_interleave_point(tasks: Tasks, after: u64) -> Result[Option[()], String] w
         return Error(string.from("O5: the commits for quantum \(after) did not become durable"))
     }
     let mut model = o5_expected(commits)
-    let mut installed = false
+    // The first cut installs in a quantum, or in a commit's journal relief
+    // once the interleaved commits pass H_w (TEND-6).
+    let generation = owned.accounting.checkpointed
     let mut reached = false
     let mut mixed = 0u64
     for q in 0u64 .. 4096 {
@@ -634,9 +636,7 @@ fn o5_interleave_point(tasks: Tasks, after: u64) -> Result[Option[()], String] w
             Ok(take debt) => take debt,
             Error(_) => return Error(string.from("O5: quantum \(q) before \(after) was refused")),
         }
-        if let Cut(Install) = debt.did {
-            installed = true
-        }
+        let installed = owned.accounting.checkpointed != generation
         if q == after {
             reached = true
             break

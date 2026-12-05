@@ -106,6 +106,27 @@ type CutAttempt {
     first: bool
 }
 
+// The layout's work across quanta (TEND-5 plan item 7): the frames drafted
+// into packs, blobs then data pages, then the packs placed in the candidate.
+type LayoutWork =
+    Drafting(
+        emission: manifest.CutFrames,
+        draft: manifest.PackDraft,
+        blobs: Option[manifest.PackRun],
+    )
+    | Placing(
+        candidate: manifest.PageLocations,
+        blobs: manifest.PackRun,
+        data_pages: manifest.PackRun,
+        run: u64,
+        at: manifest.LayoutPlacing,
+    )
+    | LaidOut(
+        candidate: manifest.PageLocations,
+        blobs: manifest.PackRun,
+        data_pages: manifest.PackRun,
+    )
+
 type CutWork =
     WorkParticipants
     | WorkStaging(
@@ -130,7 +151,7 @@ type CutWork =
     )
     | WorkClosure(plan: CutBasis)
     | WorkFrames(plan: CutBasis, attempt: CutAttempt)
-    | WorkLayout(plan: CutBasis, attempt: CutAttempt, emission: manifest.CutFrames)
+    | WorkLayout(plan: CutBasis, attempt: CutAttempt, layout: LayoutWork)
     | WorkLists(
         plan: CutBasis,
         attempt: CutAttempt,
@@ -143,6 +164,9 @@ type CutWork =
         attempt: CutAttempt,
         cut_plan: manifest.PagedCutLayout,
         buffers: manifest.PackBuffers,
+        // The Tiered packs written, then the page packs' progress.
+        tiered: u64,
+        emission: manifest.CutEmission,
     )
     | WorkRetire(
         plan: CutBasis,
@@ -305,13 +329,14 @@ fn pinned_quantum(
     mut flight: CutFlight,
     take work: CutWork,
     write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    units: u64,
 ) -> Result[CutWork, Error] waits {
     let live_next = pages.holder_next_node(db.holders)
     if pages.holder_next_node(flight.pinned) < live_next {
         pages.set_next_node(mut flight.pinned, live_next)
     }
     let live_holders = replace(mut db.holders, replace(mut flight.pinned, pages.empty_holders()))
-    let done = plan_quantum(mut db, mut flight, take work, write_seal)
+    let done = plan_quantum(mut db, mut flight, take work, write_seal, units)
     flight.pinned = replace(mut db.holders, take live_holders)
     let pinned_next = pages.holder_next_node(flight.pinned)
     if pages.holder_next_node(db.holders) < pinned_next {
@@ -320,11 +345,13 @@ fn pinned_quantum(
     take done
 }
 
+// `units` bounds a stage's quantum in TEND-2 units.
 fn plan_quantum(
     mut db: Db,
     mut flight: CutFlight,
     take work: CutWork,
     write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    units: u64,
 ) -> Result[CutWork, Error] waits {
     match take work {
         WorkParticipants => {
@@ -476,22 +503,27 @@ fn plan_quantum(
         },
         WorkFrames(plan: take plan, attempt: take attempt) => {
             match plan_cut_frames(plan.base, plan.holders, attempt.marks) {
-                Ok(
-                    take emission,
-                ) => Ok(WorkLayout(
-                    plan: take plan,
-                    attempt: take attempt,
-                    emission: take emission,
-                )),
+                Ok(take emission) => {
+                    let draft = manifest.pack_draft(1, plan.staged.next_pack, flight.pack_bytes)
+                    Ok(WorkLayout(
+                        plan: take plan,
+                        attempt: take attempt,
+                        layout: Drafting(emission: take emission, draft: take draft, blobs: None),
+                    ))
+                },
                 Error(
                     take problem,
                 ) => attempt_refused(mut db, take plan, take attempt, take problem),
             }
         },
-        WorkLayout(plan: take plan, attempt: take attempt, emission: take emission) => {
-            match plan_cut_layout(plan.base, emission, plan.staged.next_pack, flight.pack_bytes) {
+        WorkLayout(plan: take plan, attempt: take attempt, layout: take layout) => {
+            match layout_quantum(plan.base, take layout, flight.pack_bytes, units) {
                 Ok(
-                    (take candidate, take blobs, take data_pages),
+                    LaidOut(
+                        candidate: take candidate,
+                        blobs: take blobs,
+                        data_pages: take data_pages,
+                    ),
                 ) => Ok(WorkLists(
                     plan: take plan,
                     attempt: take attempt,
@@ -499,6 +531,9 @@ fn plan_quantum(
                     blobs: take blobs,
                     data_pages: take data_pages,
                 )),
+                Ok(
+                    take owed,
+                ) => Ok(WorkLayout(plan: take plan, attempt: take attempt, layout: take owed)),
                 Error(
                     take problem,
                 ) => attempt_refused(mut db, take plan, take attempt, take problem),
@@ -572,6 +607,8 @@ fn plan_quantum(
                 attempt: take tried,
                 cut_plan: take cut_plan,
                 buffers: take ready,
+                tiered: 0,
+                emission: manifest.cut_emission(),
             ))
         },
         WorkEmit(
@@ -579,16 +616,32 @@ fn plan_quantum(
             attempt: take attempt,
             cut_plan: take cut_plan,
             buffers: take buffers,
+            tiered,
+            emission: take emission,
         ) => {
-            match emit_cut(db, plan, take cut_plan, take buffers) {
+            let mut output = take buffers
+            let mut written = tiered
+            let mut at = take emission
+            match emit_quantum(db, plan, take cut_plan, mut output, mut written, mut at, units) {
                 Ok(
-                    (take layout, take record),
-                ) => Ok(WorkRetire(
+                    (take layout, false),
+                ) => Ok(WorkEmit(
                     plan: take plan,
                     attempt: take attempt,
-                    layout: take layout,
-                    record: take record,
+                    cut_plan: take layout,
+                    buffers: take output,
+                    tiered: written,
+                    emission: take at,
                 )),
+                Ok((take layout, true)) => {
+                    let manifest.PackBuffers(out: take record, ..) = take output
+                    Ok(WorkRetire(
+                        plan: take plan,
+                        attempt: take attempt,
+                        layout: take layout,
+                        record: take record,
+                    ))
+                },
                 Error(
                     take problem,
                 ) => attempt_refused(mut db, take plan, take attempt, take problem),
@@ -701,25 +754,167 @@ fn attempt_refused(
     Error(cut_io_error(mut db, take problem))
 }
 
-// Emission (AP16 step 3): the Tiered packs, then the page packs.
-fn emit_cut(
+// One layout quantum (TEND-2): at most `units` frames drafted into packs, or
+// at most `units` frames placed in the candidate, and at least one.
+fn layout_quantum(
+    base: manifest.PageRetryBase,
+    take work: LayoutWork,
+    cap: u64,
+    units: u64,
+) -> Result[LayoutWork, Error] {
+    match take work {
+        Drafting(emission: take emission, draft: take draft, blobs: take blobs) => {
+            let mut drafting = take draft
+            let pages = match blobs {
+                Some(_) => true,
+                None => false,
+            }
+            let owed = if pages {
+                list.len(emission.pages)
+            } else {
+                list.len(emission.blobs)
+            }
+            let mut done = 0u64
+            while list.len(drafting.run.frames) < owed && done < units limit units {
+                let slot = list.len(drafting.run.frames)
+                let frame = if pages {
+                    manifest.page_frame(emission.pages[slot])
+                } else {
+                    manifest.blob_frame(emission.blobs[slot])
+                }
+                failure_result_from_rep(manifest.draft_frame(mut drafting, take frame))?
+                done += 1
+            }
+            if list.len(drafting.run.frames) < owed {
+                return Ok(Drafting(
+                    emission: take emission,
+                    draft: take drafting,
+                    blobs: take blobs,
+                ))
+            }
+            let finished = failure_result_from_rep(manifest.finish_draft(take drafting))?
+            match take blobs {
+                None => {
+                    let data_draft = manifest.pack_draft(0, finished.next_pack, cap)
+                    Ok(Drafting(
+                        emission: take emission,
+                        draft: take data_draft,
+                        blobs: Some(take finished),
+                    ))
+                },
+                Some(
+                    take laid,
+                ) => Ok(Placing(
+                    candidate: manifest.share_page_locations(base.locations),
+                    blobs: take laid,
+                    data_pages: take finished,
+                    run: 0,
+                    at: manifest.layout_placing(),
+                )),
+            }
+        },
+        Placing(
+            candidate: take candidate,
+            blobs: take blobs,
+            data_pages: take data_pages,
+            run: placed_run,
+            at: take at,
+        ) => {
+            let mut known = take candidate
+            let mut placing = take at
+            let placed = if placed_run == 0 {
+                failure_result_from_rep(manifest.apply_pack_layout_units(
+                    mut known,
+                    blobs,
+                    mut placing,
+                    units,
+                ))?
+            } else {
+                failure_result_from_rep(manifest.apply_pack_layout_units(
+                    mut known,
+                    data_pages,
+                    mut placing,
+                    units,
+                ))?
+            }
+            if !placed {
+                return Ok(Placing(
+                    candidate: take known,
+                    blobs: take blobs,
+                    data_pages: take data_pages,
+                    run: placed_run,
+                    at: take placing,
+                ))
+            }
+            if placed_run == 0 {
+                return Ok(Placing(
+                    candidate: take known,
+                    blobs: take blobs,
+                    data_pages: take data_pages,
+                    run: 1,
+                    at: manifest.layout_placing(),
+                ))
+            }
+            Ok(LaidOut(candidate: take known, blobs: take blobs, data_pages: take data_pages))
+        },
+        LaidOut(..) => fail("store: a laid-out cut moves to list planning"),
+    }
+}
+
+// The whole layout in one call, for a cut that runs as one quantum.
+fn plan_cut_layout(
+    base: manifest.PageRetryBase,
+    take emission: manifest.CutFrames,
+    first_pack: u64,
+    cap: u64,
+) -> Result[(manifest.PageLocations, manifest.PackRun, manifest.PackRun), Error] {
+    let mut work = Drafting(
+        emission: take emission,
+        draft: manifest.pack_draft(1, first_pack, cap),
+        blobs: None,
+    )
+    // Bounded: each pass drafts or places every frame of a run.
+    loop forever {
+        match layout_quantum(base, take work, cap, 18446744073709551615u64)? {
+            LaidOut(
+                candidate: take candidate,
+                blobs: take blobs,
+                data_pages: take data_pages,
+            ) => return Ok((take candidate, take blobs, take data_pages)),
+            take owed => {
+                work = take owed
+            },
+        }
+    }
+}
+
+// One emission quantum (AP16 step 3, TEND-2): the next Tiered pack, or at
+// most `units` frames of the next page pack. Returns the layout and whether
+// every pack is written.
+fn emit_quantum(
     db: Db,
     plan: CutBasis,
     take cut_plan: manifest.PagedCutLayout,
-    take buffers_in: manifest.PackBuffers,
-) -> Result[(manifest.PagedCutLayout, Bytes), Error] waits {
+    mut buffers: manifest.PackBuffers,
+    mut tiered: u64,
+    mut at: manifest.CutEmission,
+    units: u64,
+) -> Result[(manifest.PagedCutLayout, bool), Error] waits {
     let d = log_directory(db)?
     let id = store_key_to_rep(db.store)
-    let mut buffers = take buffers_in
-    failure_result_from_rep(pager.write_tiered_cut(d, id, plan.staged, mut buffers))?
-    let layout = failure_result_from_rep(manifest.write_page_cut(
+    if tiered < list.len(plan.staged.packs) {
+        failure_result_from_rep(pager.write_tiered_pack(d, id, plan.staged, tiered, mut buffers))?
+        tiered += 1
+        return Ok((take cut_plan, false))
+    }
+    failure_result_from_rep(manifest.write_page_cut_units(
         d,
         id,
         take cut_plan,
         mut buffers,
-    ))?
-    let manifest.PackBuffers(out: take out, ..) = take buffers
-    Ok((take layout, take out))
+        mut at,
+        units,
+    ))
 }
 
 // Retirement computation and the MANIFEST it publishes.
@@ -972,6 +1167,7 @@ fn cut_quantum(
     take flight: CutFlight,
     write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
     mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
+    units: u64,
 ) -> Result[Option[Ticket], Error] waits {
     let mut flying = take flight
     let work = replace(mut flying.work, WorkParticipants)
@@ -979,7 +1175,7 @@ fn cut_quantum(
         flying.work = take work
         return Ok(Some(install_cut(mut db, take flying, mut emitted_out)?))
     }
-    let next_work = pinned_quantum(mut db, mut flying, take work, write_seal)?
+    let next_work = pinned_quantum(mut db, mut flying, take work, write_seal, units)?
     flying.work = take next_work
     db.tend.flight = Some(take flying)
     Ok(None)
@@ -991,13 +1187,15 @@ fn finish_cut_flight(
     write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
     mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
 ) -> Result[Option[Ticket], Error] waits {
-    // Bounded by the stage count, which each quantum advances, and the one
-    // retry a page plan may take.
+    // Bounded by the stage count and each stage's units, and the one retry a
+    // page plan may take.
     loop forever {
         let Some(take flight) = replace(mut db.tend.flight, None) else {
             return Ok(None)
         }
-        if let Some(t) = cut_quantum(mut db, take flight, write_seal, mut emitted_out)? {
+        if let Some(
+            t,
+        ) = cut_quantum(mut db, take flight, write_seal, mut emitted_out, db.limits.frame)? {
             return Ok(Some(t))
         }
     }
@@ -1073,12 +1271,12 @@ fn tend_class(db: Db) -> Option[u8] {
 // flight. On objects@1 every commit waits from pin to publish (TEND-6), so
 // its cut is one quantum; a Tiered cut is one quantum until the install
 // re-bases a head that changed after the pin (§13.10a).
-fn tend_cut(mut db: Db) -> Result[CutStage, Error] waits {
+fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
     let mut none: Option[Map[u64, page_layout.PagePtr]] = None
     match replace(mut db.tend.flight, None) {
         Some(take flight) => {
             let ran = work_stage(flight.work)
-            let _ = cut_quantum(mut db, take flight, seal_page_manifest_file, mut none)?
+            let _ = cut_quantum(mut db, take flight, seal_page_manifest_file, mut none, units)?
             Ok(ran)
         },
         None => {
@@ -1177,7 +1375,7 @@ pub fn tend(mut db: Db, limits: Limits) -> Result[Debt, ProjectError[Error]] wai
     }
     db.tend.served = class
     let did = match class {
-        0 => match tend_cut(mut db) {
+        0 => match tend_cut(mut db, limits.rows) {
             Ok(ran) => (Cut(ran) : Tended),
             Error(take problem) => return Error(Store(take problem)),
         },
@@ -1224,7 +1422,7 @@ fn relieve_journal(mut db: Db) -> Result[(), Error] waits {
     // would be refused again.
     while queue_accounting(disk_state(db)).uncovered >= journal_high_water(db)
         && cut_owed(db) forever {
-        match tend_cut(mut db) {
+        match tend_cut(mut db, db.limits.frame) {
             Ok(_) => (),
             Error(Full(_)) => break,
             Error(Limit(Ids)) => break,
