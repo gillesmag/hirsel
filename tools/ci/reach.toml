@@ -6,22 +6,9 @@
 # landing lane of that slice deletes the entry. An entry that no longer matches anything fails the
 # census, so this file only shrinks as lanes wire targets in.
 #
-# Tier M's planner (tools/ci/tier_m.py plan, hourly) runs every leaf of the default full-tests
-# universe that a landing affects, so a target escapes only when the default universe drops it
-# (a label filter or an `except` clause) or when no landed step runs it whole.
-
-# full-tests drops sentinel-only targets unless --target names them, so tier M never plans them.
-[[gap]]
-owner = "Verification"
-slice = "B2"
-reason = "sentinel-only: run only by the host sentinel; tier N deletes the label and runs it nightly"
-labels = ["//:core-fleet-handoff-seed-9272"]
-
-[[label_filter]]
-label = "sentinel-only"
-owner = "Verification"
-slice = "B2"
-reason = "full-tests drops sentinel-only targets unless --target names them; tier N deletes the label"
+# Tier N (linux-full.yml, nightly) runs every universe leaf in 16 `full-tests --shard` jobs at one SHA,
+# so a target escapes only when the universe query drops it or when that matrix stops running.
+# Tier M runs a capped subset and reaches nothing whole on its own.
 
 [[outside]]
 target = "//tools/buck2/native-toolchain:proof"

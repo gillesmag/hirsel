@@ -1,0 +1,178 @@
+name: Linux full
+# Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board, then
+# `ci/nightly` on that SHA: green iff every failing label is in tools/ci/known-reds.toml and the
+# shard reports cover the universe exactly once. The lint fails on a known red that passed here.
+# Tier R: the release call passes `strict`, which posts nothing and fails on any red.
+on:
+  schedule:
+    - cron: '10 0 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      strict:
+        type: boolean
+        required: true
+
+concurrency:
+  group: linux-full-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  shards:
+    name: Universe shard ${{ matrix.shard }}/16
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap lld python3-venv strace zstd
+          # The Exec law pins this system tool with O_NOFOLLOW.
+          if [[ -L /bin/cat ]]; then
+            cp -L -- /bin/cat "$RUNNER_TEMP/hirsel-cat"
+            sudo install -m 0755 -- "$RUNNER_TEMP/hirsel-cat" /bin/cat
+          fi
+          [[ -f /bin/cat && -x /bin/cat && ! -L /bin/cat ]]
+      - name: Cache Cargo downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      # Every known red runs here too; the verdict job separates known from new reds.
+      - name: Run the shard's universe leaves
+        run: |
+          mkdir -p "$RUNNER_TEMP/verdicts"
+          tools/toolchain-dist/full-tests --fresh -j 4 --keep-going --shard ${{ matrix.shard }}/16 \
+            --verdict-report "$RUNNER_TEMP/verdicts/verdicts.json"
+      - name: Keep the shard's verdicts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tier-n-verdicts-${{ matrix.shard }}
+          path: ${{ runner.temp }}/verdicts/verdicts.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  law-board:
+    # full-tests --shard skips the workspace law board, so it runs here once.
+    name: Workspace law board
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap lld python3-venv strace zstd
+      - name: Cache Cargo downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - name: Run every workspace member's laws
+        run: |
+          built=$(.buck2/bin/buck2 build -j 4 --show-full-json-output root//:hirsel-toolchain)
+          compiler="$(jq -r '."root//:hirsel-toolchain"' <<< "$built")/hirsel"
+          work="$RUNNER_TEMP/law-board"
+          mkdir -p "$work"
+          HIRSEL_JOBS=4 HIRSEL_LAWS_SCRATCH_DIR="$RUNNER_TEMP" python3 core/tools/law_board.py workspace \
+            --compiler "$compiler" --logs "$work/logs" --compiler-scratch "$work" --test-cache "$work/cache"
+
+  verdict:
+    # Posts ci/nightly on the main commit it tested; never issues or comments.
+    name: Universe verdict
+    needs: [shards, law-board]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      statuses: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      POST: ${{ !inputs.strict && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch the shard verdicts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: tier-n-verdicts-*
+          path: ${{ runner.temp }}/verdicts
+      - name: Check the shard union and compare the failing labels with the known reds
+        if: ${{ !cancelled() }}
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          SHARDS: '16'
+          STRICT: ${{ inputs.strict && 'true' || 'false' }}
+          HEAD_SHA: ${{ github.sha }}
+          WINDOW: ${{ format('nightly at {0}', github.sha) }}
+        run: python3 tools/ci/tiers.py status ci/nightly "$RUNNER_TEMP/verdicts" "$RUNNER_TEMP/status.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the passing leaves for the known-reds lint
+        if: ${{ env.POST == 'true' && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-nightly-results
+          path: ${{ runner.temp }}/status.json
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Post ci/nightly on the tested commit
+        if: ${{ always() && env.POST == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -s "$RUNNER_TEMP/status.json" ]]; then
+            state=$(jq -r .state "$RUNNER_TEMP/status.json")
+            description=$(jq -r .description "$RUNNER_TEMP/status.json")
+          else
+            state=error
+            description="ci/nightly could not compare this run with the known reds"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f context=ci/nightly -f state="$state" \
+            -f description="$description" -f target_url="$RUN_URL" > /dev/null
+      - name: Fail a strict release run on any red
+        if: ${{ always() && inputs.strict }}
+        run: |
+          [[ -s "$RUNNER_TEMP/status.json" ]] && [[ "$(jq -r .state "$RUNNER_TEMP/status.json")" == success ]]

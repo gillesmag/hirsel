@@ -76,6 +76,16 @@ jobs:
     with:
       release_cut: true
 
+  test-full:
+    # Tier R: every universe leaf and the workspace law board; strict fails on any red, known or not.
+    needs: plan
+    permissions:
+      contents: read
+      statuses: write
+    uses: ./.github/workflows/linux-full.yml
+    with:
+      strict: true
+
   dist:
     needs: plan
     uses: ./.github/workflows/_dist-pipeline.yml
@@ -85,7 +95,7 @@ jobs:
       smoke: ${{ needs.plan.outputs.smoke }}
 
   publish:
-    needs: [plan, test-linux, dist]
+    needs: [plan, test-linux, test-full, dist]
     if: github.ref_type == 'tag' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:

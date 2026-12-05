@@ -155,7 +155,7 @@ def core_gates(out, call, Raw, reads, fixture_deps, test_sizes, special_requests
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-record-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", "core/programs/hirsel.hcfg", "core/programs/hirsel.lock", "core/programs/**/hirsel.hcfg", "core/programs/**/*.hirsel", "core/programs/ffi_laws/**", "core/programs/wasm_laws/**"])')))
     out.append("\n" + call("hirsel_script_test", name="core-fleet-handoff-seed-9272",
-                            script="tools/tests/fleet_handoff.py", host=True, labels=["sentinel-only"],
+                            script="tools/tests/fleet_handoff.py", host=True,
                             args=["buck-out/tmp/cargo-bin-exe/core-fleet-handoff-seed-9272/hirsel"],
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},

@@ -173,36 +173,42 @@ class CiReachCensusTests(unittest.TestCase):
     def test_landed_full_tests_reaches_only_the_default_universe(self):
         always = REACH_WORKFLOW.replace('if: ${{ inputs.release_cut }}', "if: github.event_name == 'schedule'")
         self.assertEqual(reach_census({'pr_only': [PR_ENTRY]}, always), [])
-        # A label filter in full-tests drops law-d from its default universe: the planner misses it.
-        shard = always.replace('run: tools/toolchain-dist/full-tests', 'run: |\n'
-                               '          mapfile -t leaves < <(python3 tools/ci/tier_m.py shard plan.json 1/4)\n'
-                               '          tools/toolchain-dist/full-tests "${args[@]}"')
+        # A label filter in full-tests drops law-d from its default universe: tier N's shards miss it.
+        shard = always.replace('run: tools/toolchain-dist/full-tests',
+                               'run: tools/toolchain-dist/full-tests --shard ${{ matrix.shard }}/16')
         problems = reach_census({'pr_only': [PR_ENTRY]}, shard, default=REACH_UNIVERSE - {'//:law-d'})
         self.assertEqual([p.split(': ')[0] for p in problems], ['//:law-d'], problems)
-        # A plan with no step that runs its leaves reaches nothing.
-        plan_only = always.replace('run: tools/toolchain-dist/full-tests', 'run: python3 tools/ci/tier_m.py plan B o')
-        problems = reach_census({'pr_only': [PR_ENTRY]}, plan_only)
+        # Tier M's planned leaves are a capped subset: they reach nothing whole.
+        planned = always.replace('run: tools/toolchain-dist/full-tests', 'run: |\n'
+                                 '          mapfile -t leaves < <(python3 tools/ci/tiers.py shard plan.json 1/6)\n'
+                                 '          tools/toolchain-dist/full-tests "${args[@]}"')
+        problems = reach_census({'pr_only': [PR_ENTRY]}, planned)
         self.assertEqual(sorted(p.split(': ')[0] for p in problems), ['//:law-b', '//:law-d'], problems)
 
     def test_known_reds_rot(self):
-        with tempfile.TemporaryDirectory() as directory:
-            briefs = Path(directory)
-            (briefs / 'tickets').mkdir()
-            (briefs / 'tickets/open.md').write_text('# open red\n')
-            (briefs / 'tickets/shut.md').write_text('# shut red\n\nStatus: closed\n')
-            data = {'areas': {'//:law-': 'V'},
-                    'reds': {'//:law-a': {'ticket': 'tickets/open.md'}, 'root//:law-b': {'ticket': 'tickets/shut.md'},
-                             '//:renamed': {'ticket': 'tickets/open.md'},
-                             '//:law-c': {'ticket': 'tickets/missing.md'},
-                             'gate:h2spec': {'ticket': 'FIG-1'}, 'gate:gone': {'ticket': 'FIG-2'}}}
-            problems = check_ci_reach.known_red_problems(data, REACH_UNIVERSE, briefs, gates={'h2spec'})
-        self.assertEqual(len(problems), 4, problems)
+        data = {'areas': {'//:law-': 'V'},
+                'reds': {'//:law-a': {'ticket': 'T'}, '//:renamed': {'ticket': 'T'}, '//:law-c': {'ticket': ''},
+                         'gate:h2spec': {'ticket': 'FIG-1'}, 'gate:gone': {'ticket': 'FIG-2'}}}
+        problems = check_ci_reach.known_red_problems(data, REACH_UNIVERSE, gates={'h2spec'})
+        self.assertEqual(len(problems), 3, problems)
         self.assertTrue(any('`gate:gone`' in p and 'no test target, workflow step id or job' in p for p in problems),
                         problems)
-        self.assertTrue(any('`//:law-b`' in p and 'closed' in p for p in problems), problems)
         self.assertTrue(any('`//:renamed`' in p and 'not in the full-tests universe' in p for p in problems), problems)
-        self.assertTrue(any('`//:law-c`' in p and 'does not exist' in p for p in problems), problems)
-        self.assertIn('unrecognised shape', check_ci_reach.known_red_problems({'red': 'x'}, REACH_UNIVERSE, briefs)[0])
+        self.assertTrue(any('`//:law-c`' in p and 'names no ticket' in p for p in problems), problems)
+        self.assertIn('unrecognised shape', check_ci_reach.known_red_problems({'red': 'x'}, REACH_UNIVERSE)[0])
+
+    def test_a_known_red_that_passed_on_ci_nightly_fails_until_deleted(self):
+        # History: old -> nightly -> new. law-a went red at `old` and passed at `nightly`: stale.
+        # law-b went red again at `new`, after the nightly: a re-added red is not judged by it.
+        # law-c failed on the nightly; law-d was not selected (absent from `passed`).
+        order = ['old', 'nightly', 'new']
+        nightly = {'sha': 'nightly', 'passed': ['root//:law-a', '//:law-b']}
+        data = {'reds': {label: {'ticket': 'T', 'first_red': first} for label, first in
+                         (('//:law-a', 'old'), ('//:law-b', 'new'), ('//:law-c', 'old'), ('//:law-d', 'old'))}}
+        problems = check_ci_reach.known_red_problems(data, REACH_UNIVERSE, nightly=nightly,
+                                                     is_ancestor=lambda a, b: order.index(a) <= order.index(b))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('`//:law-a` passed on ci/nightly at nightly', problems[0])
 
 
 if __name__ == '__main__':

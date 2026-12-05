@@ -1,7 +1,8 @@
 name: Linux CI
 # Tier M: hourly over `<TESTED>..HEAD`, where TESTED is the newest first-parent ancestor with a
 # completed `ci/main` status. Adding `push: branches: [main]` beside the schedule is the whole
-# change to run it per landing; every job already keys off TESTED, not the event.
+# change to run it per landing; every job already keys off TESTED, not the event. Tier M runs the
+# fixed set plus a small affected set; the whole universe is tier N's (linux-full.yml, ci/nightly).
 on:
   schedule:
     - cron: '23 * * * *'
@@ -62,7 +63,7 @@ jobs:
             echo "base=$PR_BASE" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          tested=$(python3 tools/ci/tier_m.py tested "$GITHUB_REPOSITORY" "$HEAD_SHA")
+          tested=$(python3 tools/ci/tiers.py tested "$GITHUB_REPOSITORY" "$HEAD_SHA")
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
           echo "base=$tested" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT" == schedule && "$tested" == "$HEAD_SHA" ]]; then
@@ -86,22 +87,22 @@ jobs:
         env:
           BASE: ${{ steps.base.outputs.base }}
         run: |
-          python3 tools/ci/tier_m.py plan "$BASE" "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/ci/tiers.py plan "$BASE" "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
           {
             echo "source=$(jq -r .source "$RUNNER_TEMP/plan.json")"
             echo "plan=$(jq -c . "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
 
   shards:
-    name: Laws shard ${{ matrix.shard }}/4
+    name: Laws shard ${{ matrix.shard }}/6
     needs: plan
     if: ${{ !inputs.release_cut && needs.plan.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         shell: bash
@@ -136,16 +137,16 @@ jobs:
           python3 tools/buck2/prepare.py --local
       # Every known red runs here too; ci/main separates known from new reds.
       - name: Run the shard's test leaves
-        timeout-minutes: 310
         env:
           PLAN: ${{ needs.plan.outputs.plan }}
           SHARD: ${{ matrix.shard }}
+          TOTAL: ${{ strategy.job-total }}
         run: |
           mkdir -p "$RUNNER_TEMP/verdicts/$SHARD"
           printf '%s' "$PLAN" > "$RUNNER_TEMP/plan.json"
-          python3 tools/ci/tier_m.py shard "$RUNNER_TEMP/plan.json" "$SHARD/4" > "$RUNNER_TEMP/leaves.txt"
+          python3 tools/ci/tiers.py shard "$RUNNER_TEMP/plan.json" "$SHARD/$TOTAL" > "$RUNNER_TEMP/leaves.txt"
           mapfile -t leaves < "$RUNNER_TEMP/leaves.txt"
-          echo "Shard $SHARD/4: ${#leaves[@]} leaves" >> "$GITHUB_STEP_SUMMARY"
+          echo "Shard $SHARD/$TOTAL: ${#leaves[@]} leaves" >> "$GITHUB_STEP_SUMMARY"
           if (( ${#leaves[@]} == 0 )); then
             echo '{"verdicts": {}}' > "$RUNNER_TEMP/verdicts/$SHARD/verdicts.json"
             exit 0
@@ -222,7 +223,7 @@ jobs:
     # A plan failure still runs these; ci/main then reports job:plan.
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.release_cut && 240 || 180 }}
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -401,9 +402,6 @@ jobs:
         id: sdk-ceiling
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
         run: tools/test-filter //:hirsel-sdk-unittest -- tests::sdk_compute_loader_fits_release_ceiling --exact
-      - name: Run the full Linux test and law suites
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.release_cut }}
-        run: tools/toolchain-dist/full-tests
       - name: Check formatting and source metadata
         id: fmt-full-tree
         if: ${{ !cancelled() }}
@@ -603,9 +601,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           NEEDS: ${{ toJSON(needs) }}
-          SHARDS: '4'
+          SHARDS: '6'
+          HEAD_SHA: ${{ github.sha }}
           WINDOW: ${{ needs.plan.outputs.tested && format('{0}..{1}', needs.plan.outputs.tested, github.sha) || format('(no tested base)..{0}', github.sha) }}
-        run: python3 tools/ci/tier_m.py status "$RUNNER_TEMP/verdicts" "$RUNNER_TEMP/status.json" >> "$GITHUB_STEP_SUMMARY"
+        run: python3 tools/ci/tiers.py status ci/main "$RUNNER_TEMP/verdicts" "$RUNNER_TEMP/status.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Post ci/main on the tested commit
         if: ${{ always() }}
         env:

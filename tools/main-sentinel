@@ -8,8 +8,7 @@
 
 The primary result describes //:hirsel-toolchain. The aggregate checks first-party
 Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
-The Fleet handoff worker runs one fixed Cranelift seed on the sampled head. The tests worker
-rotates through 8 deterministic shards of tools/toolchain-dist/full-tests, recording
+The tests worker rotates through 8 deterministic shards of tools/toolchain-dist/full-tests, recording
 per-target verdicts and first_red_sha in state.json without blocking last_green_sha.
 All workers use separate checkouts and update their own fields in state.json when they
 finish. A failed build action or newly failing test writes a fix-forward alert.
@@ -37,8 +36,7 @@ REPOSITORY = HERE.parent
 NAMES = ("hirsel-main-sentinel.service", "hirsel-main-sentinel.timer")
 MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
-FLEET_HANDOFF = "//:core-fleet-handoff-seed-9272"
-CHECK_WORKERS = ("aggregate", "fleet-handoff")
+CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
 FULL_TEST_SHARDS = 8
 TEST_SHARD_JOBS = 2
@@ -205,9 +203,6 @@ class Checkout:
                 if errors:
                     return "unknown", errors, [], None
                 prepared = head
-            if track == "fleet-handoff":
-                verdict, errors, failed = self.fleet_handoff(head)
-                return verdict, errors, failed, prepared
             if track == "aggregate":
                 targets = self.census()
                 state, errors, failed = (self.buck(targets) if targets else
@@ -309,20 +304,6 @@ class Checkout:
         done = subprocess.run(command, cwd=self.root, env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         return done, read_json(report_path)
-
-    def fleet_handoff(self, head):
-        done, report = self.run_full_tests("--target", FLEET_HANDOFF)
-        errors = report.get("errors") or first_errors(done.stdout)
-        if (report.get("version") == 1 and report.get("sha") == head and report.get("local_changes") is False
-                and report.get("partial") is True and report.get("shard") is None
-                and report.get("selected_targets") == 1 and report.get("configured", {}).keys() == {FLEET_HANDOFF}):
-            outcomes = report.get("verdicts")
-            if outcomes == {FLEET_HANDOFF: "fail"}:
-                return "red", errors, [FLEET_HANDOFF]
-            if (done.returncode == 0 and report.get("buck_exit_code") == 0 and report.get("errors") == []
-                    and outcomes == {FLEET_HANDOFF: "pass"} and report.get("executions") == {FLEET_HANDOFF: "fresh"}):
-                return "green", [], []
-        return "unknown", errors or ["no fresh Fleet handoff verdict for the sampled head"], []
 
 
 def publish(share, track, sha, verdict, errors, failed):

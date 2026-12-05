@@ -1,0 +1,114 @@
+"""ci/main and ci/nightly are green iff the failing labels are a subset of the known reds; tier M
+never runs more than the fixed set plus a small affected set; tier N's shards partition one universe."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import tiers
+
+BASELINE = {
+    "//:core-store-s2-llvm-c-1": {"ticket": "FIG-1", "owner": "S&R", "first_red": "aaaa"},
+    "gate:fmt-full-tree": {"ticket": "FIG-2", "owner": "Compiler", "first_red": "bbbb"},
+}
+AREAS = {"//:core-": "Compiler", "//:core-store-": "S&R", "gate:": "Verification"}
+WINDOW = "1111111..2222222"
+
+
+class StatusRule(unittest.TestCase):
+    def test_known_reds_only_is_green_and_counted(self):
+        state, description, _ = tiers.evaluate(
+            {"//:core-store-s2-llvm-c-1", "gate:fmt-full-tree"}, [], BASELINE, AREAS, WINDOW)
+        self.assertEqual((state, description), ("success", "green, 2 known reds"))
+
+    def test_no_reds_is_green(self):
+        self.assertEqual(tiers.evaluate(set(), [], BASELINE, AREAS, WINDOW)[:2], ("success", "green, 0 known reds"))
+
+    def test_a_label_outside_the_baseline_is_red_with_window_and_owner(self):
+        state, description, lines = tiers.evaluate(
+            {"//:core-store-s2-llvm-c-1", "//:core-store-no-sync"}, [], BASELINE, AREAS, WINDOW)
+        self.assertEqual(state, "failure")
+        self.assertEqual(description, f"1 new red: //:core-store-no-sync (S&R) in {WINDOW}")
+        self.assertIn("| `//:core-store-no-sync` | S&R |", lines)
+
+    def test_a_shard_with_no_report_is_red(self):
+        state, description, _ = tiers.evaluate(set(), ["2/4"], BASELINE, AREAS, WINDOW)
+        self.assertEqual(state, "failure")
+        self.assertTrue(description.startswith("1 new red: shard:2/4"), description)
+
+    def test_failures_read_gates_jobs_and_every_non_pass_verdict(self):
+        needs = {
+            "plan": {"result": "success", "outputs": {}},
+            "shards": {"result": "failure", "outputs": {}},
+            "core": {"result": "failure", "outputs": {"gates": json.dumps(
+                {"build": "success", "fmt-full-tree": "failure", "h2spec": "skipped"})}},
+            "cargo": {"result": "failure", "outputs": {}},
+            "proofs": {"result": "success", "outputs": {}},
+        }
+        with tempfile.TemporaryDirectory() as reports:
+            for index, verdicts in ((1, {"//:a": "pass", "//:b": "fail"}), (2, {"//:c": "unknown"})):
+                path = Path(reports) / f"tier-m-verdicts-{index}"
+                path.mkdir()
+                (path / "verdicts.json").write_text(json.dumps({"verdicts": verdicts}))
+            failing, missing = tiers.failures(needs, tiers.read_reports(reports, "tier-m-verdicts", 3), 3)
+        self.assertEqual(failing, {"gate:fmt-full-tree", "job:cargo", "//:b", "//:c"})
+        self.assertEqual(missing, ["3/3"])
+
+    def test_an_entry_without_an_owner_is_refused(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".toml") as baseline:
+            baseline.write('[areas]\n[reds."//:x"]\nticket = "FIG-1"\nfirst_red = "aaaa"\n')
+            baseline.flush()
+            with self.assertRaises(ValueError):
+                tiers.load_baseline(baseline.name)
+
+
+class TierMPlan(unittest.TestCase):
+    FIXED = {"//:f1", "//:f2"}
+
+    def test_an_oversized_affected_set_runs_the_fixed_set_only(self):
+        affected = {f"//:a{i}" for i in range(tiers.CAP + 1)} | self.FIXED
+        selected, source = tiers.select(self.FIXED, affected, "c0ffee" * 7)
+        self.assertEqual(selected, ["//:f1", "//:f2"])
+        self.assertIn(f"{tiers.CAP + 1} affected leaves exceed {tiers.CAP}", source)
+
+    def test_a_small_affected_set_runs_with_the_fixed_set(self):
+        affected = {f"//:a{i}" for i in range(tiers.CAP)} | {"//:f1"}
+        selected, _ = tiers.select(self.FIXED, affected, "c0ffee" * 7)
+        self.assertEqual(set(selected), affected | self.FIXED)
+
+    def test_no_tested_base_never_runs_the_universe(self):
+        self.assertEqual(tiers.select(self.FIXED, None, "")[0], ["//:f1", "//:f2"])
+
+
+HEAD = "a" * 40
+
+
+def report(index, selected, verdict="pass", **overrides):
+    return {"sha": HEAD, "shard": f"{index}/2", "universe": ["//:a", "//:b", "//:c"],
+            "configured": {f"root{label}": "cfg" for label in selected},
+            "verdicts": {f"root{label}": verdict for label in selected}} | overrides
+
+
+class TierNUnion(unittest.TestCase):
+    def test_shards_that_partition_the_universe_pass(self):
+        found = {1: report(1, ["//:a", "//:c"]), 2: report(2, ["//:b"], "fail")}
+        self.assertEqual(tiers.union_problems(found, 2, HEAD), [])
+        self.assertEqual(tiers.passed_leaves(found), ["//:a", "//:c"])
+
+    def test_a_shard_union_other_than_the_universe_fails(self):
+        cases = {
+            "no shard ran //:b": {1: report(1, ["//:a", "//:c"]), 2: report(2, [])},
+            "//:a ran in shards 1 and 2": {1: report(1, ["//:a", "//:c"]), 2: report(2, ["//:a", "//:b"])},
+            "different or empty universes": {1: report(1, ["//:a", "//:c"]),
+                                             2: report(2, ["//:b"], universe=["//:b"])},
+            "not aaaaaaaaaaaa": {1: report(1, ["//:a", "//:c"]), 2: report(2, ["//:b"], sha="b" * 40)},
+        }
+        for expected, found in cases.items():
+            with self.subTest(expected):
+                problems = tiers.union_problems(found, 2, HEAD)
+                self.assertTrue(any(expected in problem for problem in problems), problems)
+
+
+if __name__ == "__main__":
+    unittest.main()

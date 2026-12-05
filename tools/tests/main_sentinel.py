@@ -73,7 +73,7 @@ class Cycle(unittest.TestCase):
         shutil.copyfile(ROOT / 'tools/buck2/event_logs.py', self.author / 'tools/buck2/event_logs.py')
         shutil.copyfile(ROOT / 'tools/buck2/test_qualification.py', self.author / 'tools/buck2/test_qualification.py')
         self.base = self.commit('base', notes='base')
-        for name in ('checkout', 'aggregate-checkout', 'fleet-handoff-checkout', 'tests-checkout'):
+        for name in ('checkout', 'aggregate-checkout', 'tests-checkout'):
             self.git('worktree', 'add', '-q', '--detach', self.share / name, self.base)
             self.fake_buck(self.share / name)
         self.jobs = []
@@ -121,8 +121,6 @@ class Cycle(unittest.TestCase):
                     sys.exit(0)
                 test_targets = (json.loads(Path('test-universe.json').read_text())
                                 if Path('test-universe.json').exists() else {self.TEST_TARGETS!r})
-                if 'sentinel-only' not in sys.argv[-1]:
-                    test_targets = [*test_targets, 'root' + {entry.FLEET_HANDOFF!r}]
                 for target in test_targets:
                     print(target)
                 sys.exit(0)
@@ -153,8 +151,6 @@ class Cycle(unittest.TestCase):
                 any_infra = False
                 for target in targets:
                     mode = outcomes.get(target, 'pass')
-                    if target == 'root' + {entry.FLEET_HANDOFF!r}:
-                        assert '--no-remote-cache' not in sys.argv
                     if mode == 'infra':
                         results[target] = {{'success': 'FAIL'}}
                         any_infra = True
@@ -248,26 +244,6 @@ class Cycle(unittest.TestCase):
         self.assertEqual((alert['kind'], alert['sha'], alert['targets'], alert['errors']),
                          ('toolchain-red', head, [entry.TARGET], [f'Action failed: {entry.TARGET}']))
         self.assertTrue(all('first_red' not in key for key in state))
-
-    def test_fleet_handoff_requires_a_fresh_exact_verdict_for_each_sampled_head(self):
-        track, target = 'fleet-handoff', 'root' + entry.FLEET_HANDOFF
-        self.tick()
-        state = self.finish(track, self.base)
-        self.assertEqual(state[f'{track}_green_sha'], self.base)
-        self.assertEqual(self.calls()[-1], [f'{track}-checkout', self.base, [target]])
-        self.tick()
-        self.assertNotIn((track, self.base), self.jobs)
-
-        for outcome in ('cached', 'fail'):
-            sha = self.commit(outcome, **{'test-outcomes.json': json.dumps({target: outcome})})
-            self.tick()
-            state = self.finish(track, sha)
-            self.assertEqual(state['last_green_sha'], sha)
-            self.assertEqual(state[f'{track}_green_sha'], self.base)
-            self.assertEqual(state[f'{track}_red_sha'], sha if outcome == 'fail' else None)
-            self.assertEqual(self.calls()[-1], [f'{track}-checkout', sha, [target]])
-        alert, = self.alerts()
-        self.assertEqual((alert['kind'], alert['sha'], alert['targets']), (f'{track}-red', sha, [entry.FLEET_HANDOFF]))
 
     def test_aggregate_census_red_is_reported_asynchronously_without_changing_primary(self):
         self.tick()

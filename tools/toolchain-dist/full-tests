@@ -91,9 +91,8 @@ def first_errors(text):
     return list(dict.fromkeys(found))[:20]
 
 
-def query_targets(buck=BUCK, root=ROOT, *, exact=False):
-    query = TESTS if exact else TESTS + ' except attrfilter(labels, "sentinel-only", //:)'
-    raw = subprocess.check_output([buck, "uquery", query], cwd=root, text=True).splitlines()
+def query_targets(buck=BUCK, root=ROOT):
+    raw = subprocess.check_output([buck, "uquery", TESTS], cwd=root, text=True).splitlines()
     if any(not qualification.TARGET.fullmatch(target) for target in raw) or len(raw) != len(set(raw)):
         raise ValueError("Buck test discovery returned invalid or duplicate labels")
     return select_shard(raw, None)
@@ -160,7 +159,7 @@ def wall_times(configured, sha, verdicts, event_records, invocation):
 
 def main(argv=None):
     args = parse_args(argv)
-    all_targets = query_targets(BUCK, ROOT, exact=args.target is not None)
+    all_targets = query_targets(BUCK, ROOT)
     if not all_targets:
         raise SystemExit("full-tests: Buck selected no test targets")
     if args.target is None:

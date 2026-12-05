@@ -238,7 +238,7 @@ def python_gates(out, reads, root):
           "tools/store-chaos/recover.py", "tools/store-chaos/relay.py"]),
         ("test-mac-aggregate", "tools/ci/test_mac_aggregate.py",
          [".github/workflows/mac-ci.yml", "tools/ci/mac_aggregate.py"]),
-        ("test-ci-tier-m", "tools/ci/test_tier_m.py", ["tools/ci/tier_m.py", "tools/ci/known-reds.toml"]),
+        ("test-ci-tiers", "tools/ci/test_tiers.py", ["tools/ci/tiers.py", "tools/ci/known-reds.toml"]),
         ("test-redteam-ctf", "tools/redteam_ctf/test_oracle.py",
          ["tools/redteam_ctf/ctf.py", "tools/redteam_ctf/oracle.py", "tools/redteam_ctf/stub_host.py",
           "tools/redteam_ctf/challenges/control_benign.hirsel", "tools/redteam_ctf/challenges/mod_truncated.hirsel"]),
