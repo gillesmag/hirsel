@@ -25,6 +25,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -183,6 +184,14 @@ def raw_status(endpoint, target, method='GET', length=None, client_ip=None,
     return status
 
 
+def origin_socket(cls, directory):
+    # A Unix socket path holds at most 107 bytes and a test action's TMPDIR can be longer,
+    # so connect through the short /proc/self/fd name of the socket's directory.
+    fd = os.open(directory, os.O_PATH | os.O_DIRECTORY)
+    cls.addClassCleanup(os.close, fd)
+    return Path(f'/proc/self/fd/{fd}/origin.sock')
+
+
 def wait_socket(origin, timeout=10.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -278,7 +287,7 @@ class PkgNginxEdgeTests(unittest.TestCase):
         assert shutil.which('docker'), 'docker is required to test deploy/pkg/nginx.conf'
         directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(directory.cleanup)
-        cls.origin = Path(directory.name) / 'origin.sock'
+        cls.origin = origin_socket(cls, directory.name)
         cls.nginx = Path(directory.name) / 'nginx.conf'
         cls.nginx.write_text(rendered_nginx((DEPLOY / 'nginx.conf').read_text()))
         cls.container = subprocess.check_output(
@@ -501,7 +510,7 @@ class PkgNginxLiveUpstreamTests(unittest.TestCase):
         cls.nginx = Path(cls.tmpdir.name) / 'nginx.conf'
         cls.nginx.write_text(rendered_nginx((DEPLOY / 'nginx.conf').read_text()))
         cls.sockdir = tempfile.TemporaryDirectory()
-        cls.origin = Path(cls.sockdir.name) / 'origin.sock'
+        cls.origin = origin_socket(cls, cls.sockdir.name)
         cls.container = subprocess.check_output(
             [
                 'docker', 'run', '--rm', '-d',
