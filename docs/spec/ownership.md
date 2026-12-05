@@ -596,6 +596,8 @@ fn pop_name(mut p: Person) -> String { replace(mut p.name, string.new()) }
 ### OWN-14: No partial moves
 
 `take r.f` where `r.f` is not copyable is refused: use `replace` or a whole destructure.
+The refusal names the part, as a read of `r.f` that would move it (a tuple `(a.x, a.y)`
+built from moving fields), and offers its copy `clone(r.f)` or a view of it.
 `let T(a, b, ..) = take r` (whole destructure) marks `r` moved, makes each bound field an
 owner of the enclosing scope in pattern order, then drops the omitted fields in
 declaration order ([T3.7](#own-26-the-transition-table)). A resource is destructured only in

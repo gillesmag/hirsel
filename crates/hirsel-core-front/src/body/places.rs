@@ -766,11 +766,11 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     return;
                 }
                 if at.place.len > 0 {
-                    self.refuse(
-                        "OWN-14",
-                        n,
-                        "only a whole slot is moved; use `replace` or a whole destructure",
+                    let part = self.shown_place(at.place);
+                    let message = format!(
+                        "`{part}` is part of a slot, and only a whole slot is moved: copy it with `clone({part})`, view it, or use `replace` or a whole destructure"
                     );
+                    self.refuse("OWN-14", n, message);
                     return;
                 }
                 match v.origin {

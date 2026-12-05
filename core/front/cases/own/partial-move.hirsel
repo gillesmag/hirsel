@@ -2,3 +2,12 @@
 // expect: refuse OWN-14 at 4:40
 type Person { name: String, age: u64 }
 fn name_of(take p: Person) -> String { take p.name }
+
+// Ramshoot 14071: a tuple built from moving fields moves a part; the refusal names it
+// and offers a copy or a view.
+type Pair { x: String, y: String }
+fn both(take a: Pair) -> (String, String) { (a.x, a.y) }
+// expect: refuse OWN-14 at 9:46
+// expect: message OWN-14 at 9:46 | `a.x` is part of a slot, and only a whole slot is moved: copy it with `clone(a.x)`, view it
+// expect: refuse OWN-14 at 9:51
+// expect: message OWN-14 at 9:51 | `a.y` is part of a slot, and only a whole slot is moved: copy it with `clone(a.y)`, view it
