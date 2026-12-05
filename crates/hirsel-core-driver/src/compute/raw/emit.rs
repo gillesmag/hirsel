@@ -347,12 +347,15 @@ impl Code<'_> {
                                 self.recipes,
                                 PHYSICAL,
                             );
-                            write!(self.out, "{{ static const unsigned char program[] = {{")
-                                .unwrap();
-                            for byte in program {
-                                write!(self.out, "{byte},").unwrap();
-                            }
-                            writeln!(self.out, "}}; record_unwrap({at}, {value}, program); }}")
+                            // Sized to the bytes, so the literal carries no NUL.
+                            write!(
+                                self.out,
+                                "{{ static const unsigned char program[{}] = ",
+                                program.len().max(1)
+                            )
+                            .unwrap();
+                            literal(self.out, &program);
+                            writeln!(self.out, "; record_unwrap({at}, {value}, program); }}")
                                 .unwrap();
                         }
                         RaiseCause::Bounds => writeln!(self.out, "cause(1, {at});").unwrap(),
@@ -502,11 +505,9 @@ pub(super) fn program(
     if sites.is_none() {
         for (i, item) in module.items.iter().enumerate() {
             let path = item.to_string();
-            write!(out, "static const char item{i}[] = {{").unwrap();
-            for byte in path.bytes() {
-                write!(out, "{byte},").unwrap();
-            }
-            writeln!(out, "0}};").unwrap();
+            write!(out, "static const char item{i}[] = ").unwrap();
+            literal(&mut out, path.as_bytes());
+            writeln!(out, ";").unwrap();
         }
     }
     for (i, data) in module.statics.iter().enumerate() {
@@ -518,13 +519,12 @@ pub(super) fn program(
         let (align, bytes) = data.physical(PHYSICAL, &module.types, recipes);
         write!(
             out,
-            "static _Alignas({align}) const unsigned char data{i}[] = {{"
+            "static _Alignas({align}) const unsigned char data{i}[] = "
         )
         .unwrap();
-        for byte in bytes.iter() {
-            write!(out, "{byte},").unwrap();
-        }
-        writeln!(out, "0}};").unwrap();
+        // The literal's NUL is the byte past the data every static has held.
+        literal(&mut out, &bytes);
+        writeln!(out, ";").unwrap();
     }
     let max = module
         .signatures
@@ -623,3 +623,20 @@ switch(id) {{").unwrap();
 
 #[cfg(test)]
 mod tests;
+
+/// Bytes as one C string literal: one token where a `{b,b,...}` list costs a
+/// token and an initializer node per byte; the object bytes are the same.
+/// Printable ASCII stays as it is except `"`, `\` and `?` (`??x` can read as a
+/// trigraph); every other byte is a three-digit octal escape, which a following
+/// digit cannot extend.
+pub(super) fn literal(out: &mut String, bytes: &[u8]) {
+    out.push('"');
+    for &byte in bytes {
+        match byte {
+            b'"' | b'\\' | b'?' => write!(out, "\\{byte:03o}").unwrap(),
+            b' '..=b'~' => out.push(byte as char),
+            _ => write!(out, "\\{byte:03o}").unwrap(),
+        }
+    }
+    out.push('"');
+}

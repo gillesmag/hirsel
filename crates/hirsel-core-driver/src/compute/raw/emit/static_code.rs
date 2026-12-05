@@ -40,23 +40,18 @@ pub(super) fn emit(module: &Module, revisions: &Revisions, out: &mut String) -> 
         let carrier = 24 + identity.next_multiple_of(8);
         write!(
             out,
-            "static const struct {{ CodePrefix prefix; unsigned char identity[{identity}]; Revision carrier; }} descriptor{n} = {{{{enter{n}, 0, {}u, {carrier}u}}, {{",
+            "static const struct {{ CodePrefix prefix; unsigned char identity[{identity}]; Revision carrier; }} descriptor{n} = {{{{enter{n}, 0, {}u, {carrier}u}}, ",
             bytes.len()
         )
         .unwrap();
-        if bytes.is_empty() {
-            write!(out, "0").unwrap();
-        }
-        for byte in bytes {
-            write!(out, "{byte},").unwrap();
-        }
-        write!(out, "}}, {{32u, {{").unwrap();
-        for byte in revision.0 {
-            write!(out, "{byte},").unwrap();
-        }
+        // Each literal is sized exactly, so it carries no NUL; an empty
+        // identity keeps its one zero byte.
+        literal(out, &bytes);
+        write!(out, ", {{32u, ").unwrap();
+        literal(out, &revision.0);
         writeln!(
             out,
-            "}}}}}};\n_Static_assert(__builtin_offsetof(__typeof__(descriptor{n}), carrier) == {carrier}, \"revision carrier distance\");"
+            "}}}};\n_Static_assert(__builtin_offsetof(__typeof__(descriptor{n}), carrier) == {carrier}, \"revision carrier distance\");"
         )
         .unwrap();
     }
