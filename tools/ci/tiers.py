@@ -26,6 +26,11 @@ and with `known-reds:rot` when a test-target known red passed here and on the pr
 (PREVIOUS, that run's results) after its first_red: two consecutive passes, so one lucky pass of an
 intermittent red does not drop it. The summary names each rotted entry's owner and TOML lines.
 With STRICT (a release call) the baseline is empty: every red fails.
+
+Tier N's law-board job names each red law with its own label (`law:<package>@<major>/<module>/<law>`,
+or `law:<package>@<major>:infra` for a member that failed with no red law to name; see
+core/tools/law_board.py) in its LAW_LABELS artifact. When that list is missing or unreadable, or the
+job failed with an empty list, the board itself is red as `law:board:infra`.
 """
 
 from datetime import datetime, timezone
@@ -40,6 +45,10 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "tools/ci/known-reds.toml"
 CONTEXT = "ci/main"
+# The law-board job's labels list, under the tier's reports directory.
+LAW_BOARD = "law-board"
+LAW_LABELS = Path("tier-n-law-board") / "labels.json"
+BOARD_INFRA = "law:board:infra"
 # Artifact name prefix of each tier's shard verdict reports.
 REPORTS = {"ci/main": "tier-m-verdicts", "ci/nightly": "tier-n-verdicts"}
 COMPLETED = {"success", "failure", "error"}
@@ -259,10 +268,25 @@ def read_reports(reports, prefix, total):
     return found
 
 
-def failures(needs, found, total):
-    """Failing labels from the jobs' results and the shard verdict reports; shards with no report."""
+def read_law_labels(reports):
+    """The law board's red labels, or None when its list is missing or malformed."""
+    try:
+        labels = json.loads((Path(reports) / LAW_LABELS).read_text())
+    except (OSError, ValueError):
+        return None
+    if isinstance(labels, list) and all(isinstance(label, str) and label.startswith("law:") for label in labels):
+        return set(labels)
+    return None
+
+
+def failures(needs, found, total, laws=None):
+    """Failing labels from the jobs' results, the shard verdict reports and the law board's labels
+    (LAWS, None when it wrote none); shards with no report."""
     failing = set()
     for job, need in needs.items():
+        if job == LAW_BOARD:
+            failing |= {BOARD_INFRA} if laws is None or (need["result"] != "success" and not laws) else laws
+            continue
         if job in ("plan", "shards"):
             if job == "plan" and need["result"] != "success":
                 failing.add("job:plan")
@@ -360,7 +384,7 @@ def status(context, reports, out):
     if os.environ.get("STRICT") == "true":
         baseline = {}
     found = read_reports(reports, REPORTS[context], total)
-    failing, missing = failures(needs, found, total)
+    failing, missing = failures(needs, found, total, read_law_labels(reports))
     union = union_problems(found, total, os.environ["HEAD_SHA"]) if context == "ci/nightly" else []
     if union:
         failing.add("shard:union")

@@ -1,5 +1,6 @@
 name: Linux full
-# Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board and
+# Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board (one
+# `law:` label per red law, or per member that failed with none to name) and
 # native differential, ownership shape and resolver seed campaigns on new windows each night, then
 # `ci/nightly` on that SHA: green iff every failing label is in tools/ci/known-reds.toml and the
 # shard reports cover the universe exactly once, and red with known-reds:rot when a known red passed
@@ -129,7 +130,17 @@ jobs:
           work="$RUNNER_TEMP/law-board"
           mkdir -p "$work"
           HIRSEL_JOBS=4 HIRSEL_LAWS_SCRATCH_DIR="$RUNNER_TEMP" python3 core/tools/law_board.py workspace \
-            --compiler "$compiler" --logs "$work/logs" --compiler-scratch "$work" --test-cache "$work/cache"
+            --compiler "$compiler" --logs "$work/logs" --compiler-scratch "$work" --test-cache "$work/cache" \
+            --labels "$work/labels.json"
+      # The verdict reads one label per red law from this list; no list is law:board:infra.
+      - name: Keep the law board's red labels
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tier-n-law-board
+          path: ${{ runner.temp }}/law-board/labels.json
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Keep the law board's reports
         if: ${{ failure() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -338,10 +349,10 @@ jobs:
           persist-credentials: false
           # known-reds:rot compares each first_red with the previous nightly's SHA.
           fetch-depth: 0
-      - name: Fetch the shard verdicts
+      - name: Fetch the shard verdicts and the law board's labels
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: tier-n-verdicts-*
+          pattern: tier-n-*
           path: ${{ runner.temp }}/verdicts
       - name: Fetch the previous nightly's results
         if: ${{ env.POST == 'true' && !cancelled() }}

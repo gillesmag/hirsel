@@ -185,6 +185,35 @@ class LawBoardS4CliTest(unittest.TestCase):
             self.assertEqual(json.loads((logs / "s4.json").read_text()), rows)
 
 
+class LawBoardLabelsTest(unittest.TestCase):
+    def test_each_red_row_is_its_own_label_and_a_failed_member_without_one_is_infra(self):
+        def row(definition, passed=True, source="executed"):
+            return {"definition": definition, "passed": passed, "source": source}
+        runner = {"tests": [
+            row("runner@1/runner/http_stream_route_round_trip", passed=False),
+            row("runner@1/runner_calls/lifecycle_close_causes", passed=False),
+            row("runner@1/runner/test_l16"),
+            row("runner@1/runner/test_release_after_durable", source="cached"),
+            row("refusals/ctx-escape.hirsel", source="checked"),
+            row("refusals/ctx-send.hirsel", passed=False, source="checked"),
+        ]}
+        cases = {
+            "red rows": ("runner@1", 1, runner, [
+                "law:runner@1/refusals/ctx-send.hirsel",
+                "law:runner@1/runner/http_stream_route_round_trip",
+                "law:runner@1/runner/test_release_after_durable",
+                "law:runner@1/runner_calls/lifecycle_close_causes"]),
+            "green": ("runner@1", 0, {"tests": [row("runner@1/runner/test_l16"),
+                                                row("refusals/ctx-escape.hirsel", source="checked")]}, []),
+            "no tests declared": ("hirsel.ai/compute@1", 2, {"tests": []}, []),
+            "no or a bad report": ("hirsel.ai/fleet@1", 71, {}, ["law:hirsel.ai/fleet@1:infra"]),
+            "crash after green rows": ("store@1", 101, {"tests": [row("store@1/store/a")]}, ["law:store@1:infra"]),
+        }
+        for name, (package, status, report, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(law_board.law_labels(package, status, report), expected)
+
+
 class LawBoardEnvironmentTest(unittest.TestCase):
     def test_package_environment_uses_ephemeral_tmpdir_and_preserves_persistent_cache(self):
         with tempfile.TemporaryDirectory() as tmp:

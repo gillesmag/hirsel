@@ -1,8 +1,20 @@
 #!/usr/bin/env python3
 """Run the core workspace's law suites and collect S4 counts.
 
-`workspace` runs every workspace member's suite with `--laws`. `nightly` also runs
-the pinned external revisions declared by external_pins.COHORTS. `s4` collects the S4 counts."""
+`workspace` runs every workspace member's suite with `--laws --rerun` and names each red with one
+label, written to `--labels` as a JSON list (tier N's ci/nightly compares them with
+tools/ci/known-reds.toml):
+
+    law:<package>@<major>/<module>/<law>   a law row that did not pass on a fresh execution
+    law:<package>@<major>/<refusal path>   a refusal case that did not refuse as written
+    law:<package>@<major>:infra            the member failed with no failing row to name: it
+                                           crashed, ran out of memory, or wrote no or a bad report
+    law:board:infra                        the board did not finish, or no member completed a
+                                           test body
+
+A member that declares no tests (exit 2 with an empty report) is green. The board exits nonzero
+iff it names a label. `nightly` also runs the pinned external revisions declared by
+external_pins.COHORTS. `s4` collects the S4 counts."""
 
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -47,6 +59,7 @@ FOREIGN_GRANTS = {
     "ffi_laws": ("Foreign=hirsel.ai/ffi_laws@1/laws/Laws",),
 }
 SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+BOARD_INFRA = "law:board:infra"
 
 
 def exit_on_signal(signum, _frame):
@@ -115,6 +128,24 @@ def run_test_report(command, env, output, errors):
     return status or int(not report), report
 
 
+def package_id(manifest):
+    """`name@major` from a package manifest: the prefix of its law definitions."""
+    return f"{manifest['name']}@{manifest['version'].split('.')[0]}"
+
+
+def law_labels(package, status, report):
+    """The red labels of one member's fresh `--rerun` run: one per row that did not pass on a fresh
+    verdict (executed, or a checked refusal case), else `law:<package>:infra` when the member still
+    failed. An empty report with exit 2 is a member that declares no tests."""
+    rows = report.get("tests") or []
+    if status == 2 and report.get("tests") == []:
+        return []
+    red = sorted({row.get("definition") or "?" for row in rows
+                  if row.get("passed") is not True or row.get("source") not in ("executed", "checked")})
+    labels = [f"law:{name}" if name.startswith(f"{package}/") else f"law:{package}/{name}" for name in red]
+    return labels or ([f"law:{package}:infra"] if status or not rows else [])
+
+
 def run_package(args, member, env, compiler_scratch):
     package = WORKSPACE / member
     inputs = [str(package), "--libraries", str(ROOT / "core")]
@@ -130,24 +161,23 @@ def run_package(args, member, env, compiler_scratch):
         command += ['--set', 'tests.root_limit=67108864']
     for grant in FOREIGN_GRANTS.get(member, ()):
         command += ["--grant", grant]
-    if args.mode == "workspace":
-        command.append("--rerun")
-    return run_tests(member, command, env, logs, fresh=args.mode == "workspace")
+    if args.mode != "workspace":
+        return run_tests(member, command, env, logs)
+    status, report = run_test_report(command + ["--rerun"], env, logs / "tests.jsonl", logs / "stderr.log")
+    labels = law_labels(package_id(manifest), status, report)
+    print(f"{member}: {'no tests' if status == 2 and not labels else f'exit {status}'}", flush=True)
+    for label in labels:
+        print(f"  red {label}", flush=True)
+    if labels:
+        print((logs / "stderr.log").read_text(), file=sys.stderr, end="")
+    return labels
 
 
-def run_tests(label, command, env, logs, *, fresh=False):
+def run_tests(label, command, env, logs):
     """Run a package and, if it used the pass cache, repeat one cached test."""
     status, report = run_test_report(command, env, logs / "tests.jsonl", logs / "stderr.log")
     empty = status == 2 and report.get("tests") == []
     print(f"{label}: {'no tests' if empty else f'exit {status}'}", flush=True)
-    if fresh:
-        if empty:
-            return 0
-        rows = report.get("tests", [])
-        if status or not rows or any(row.get("source") != "executed" or not row.get("passed") for row in rows):
-            print((logs / "stderr.log").read_text(), file=sys.stderr, end="")
-            return status or 1
-        return 0
     cached = sorted(row["definition"] for row in report.get("tests", [])
                     if row.get("source") == "cached")
     if cached:
@@ -351,6 +381,7 @@ def main():
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--test-cache", type=Path,
                         default=default_compiler_store())
+    parser.add_argument("--labels", type=Path, help="workspace: write the red labels here as a JSON list")
     parser.add_argument("--compiler-scratch", type=Path,
                         help="Parent directory for per-package --store directories. Law scratch "
                              "uses HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
@@ -362,6 +393,8 @@ def main():
         parser.error("--packages requires nightly")
     if args.pinset is not None and args.mode != "nightly":
         parser.error("--pinset requires nightly")
+    if args.labels is not None and args.mode != "workspace":
+        parser.error("--labels requires workspace")
     args.compiler = args.compiler.absolute()
     args.test_cache = args.test_cache.absolute()
     args.logs = args.logs.absolute()
@@ -391,10 +424,19 @@ def main():
             if unknown:
                 raise SystemExit(f"unknown workspace member(s): {', '.join(unknown)}")
             selected = [member for member in selected if member in requested]
-        for member in selected:
-            with package_environment(member, compiler_scratch) as env:
-                status |= int(run_package(args, member, env, compiler_scratch) != 0)
         if args.mode == "workspace":
+            def publish(found):
+                if args.labels is not None:
+                    args.labels.write_text(json.dumps(found, indent=1) + "\n")
+            # Until the board finishes, its list ends in law:board:infra: a board cut off at any
+            # member keeps the reds it already named and is never green.
+            labels = []
+            publish([BOARD_INFRA])
+            for member in selected:
+                with package_environment(member, compiler_scratch) as env:
+                    labels += run_package(args, member, env, compiler_scratch)
+                publish(labels + [BOARD_INFRA])
+
             def tests(member):
                 try:
                     return read_test_report(args.logs / member / "tests.jsonl")[0].get("tests")
@@ -402,8 +444,13 @@ def main():
                     return None
             if not any(tests(member) for member in selected):
                 print("workspace: no completed test bodies", file=sys.stderr)
-                return 1
-        elif args.packages is None:
+                labels.append(BOARD_INFRA)
+            publish(labels)
+            return int(bool(labels))
+        for member in selected:
+            with package_environment(member, compiler_scratch) as env:
+                status |= int(run_package(args, member, env, compiler_scratch) != 0)
+        if args.packages is None:
             status |= run_pins(args, compiler_scratch)
     return status
 

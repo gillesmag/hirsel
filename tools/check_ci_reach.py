@@ -18,7 +18,9 @@ This reads the `full-tests` universe with one `buck2 uquery` and the workflow te
 - a selector that filters on a Buck `labels` value (an attrfilter over labels) or an `except` clause of the
   universe query is not declared, or a declaration no longer matches anything;
 - a `tools/ci/known-reds.toml` entry names a target outside the universe, a gate or job no workflow
-  has, or no ticket.
+  has, a law label not of the law board's form (`law:<package>@<major>/<path>`,
+  `law:<package>@<major>:infra`, `law:board:infra`), or no ticket. Which laws a package has needs the
+  compiler, so a law entry is checked for its form only.
 
 A filtered run (`tools/test-filter`, or `buck2 test //:x -- <args>`) does not reach its target: it
 runs a subset. `full-tests` with no `--target` reaches the whole universe; a literal `--shard I/N`
@@ -584,9 +586,12 @@ def known_red_entries(data):
     return None
 
 
+LAW_LABEL = re.compile(r'law:(board:infra|[^@\s]+@[0-9]+(/\S+|:infra))')
+
+
 def known_red_problems(data, universe, gates=(), jobs=()):
     """Rot in the known-reds baseline. A label is a universe target, `gate:<step id>` or `job:<job>`
-    of a workflow, and names a ticket. Pure."""
+    of a workflow, or a law board label, and names a ticket. Pure."""
     entries = known_red_entries(data)
     if entries is None:
         return [f'{KNOWN_REDS}: unrecognised shape; expected per-label tables with a ticket']
@@ -595,6 +600,9 @@ def known_red_problems(data, universe, gates=(), jobs=()):
         kind, _, name = label.partition(':')
         if label.startswith('//') and label not in universe:
             problems.append(f'{KNOWN_REDS}: `{label}` is not in the full-tests universe; delete its entry')
+        elif kind == 'law':
+            if not LAW_LABEL.fullmatch(label):
+                problems.append(f'{KNOWN_REDS}: `{label}` is not a law board label; delete its entry')
         elif not label.startswith('//') and not (kind == 'gate' and name in gates or kind == 'job' and name in jobs):
             problems.append(f'{KNOWN_REDS}: `{label}` names no test target, workflow step id or job; delete its entry')
         if not entry.get('ticket'):

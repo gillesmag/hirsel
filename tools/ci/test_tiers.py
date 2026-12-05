@@ -63,6 +63,38 @@ class StatusRule(unittest.TestCase):
                 tiers.load_baseline(baseline.name)
 
 
+class LawBoard(unittest.TestCase):
+    """The law board's labels reach the verdict one per law; a board with no labels is never green."""
+    LAW = "law:runner@1/runner/http_stream_route_round_trip"
+    BASELINE = {LAW: {"ticket": "FIG-3", "owner": "Network", "first_red": "cccc"}}
+    AREAS = {"law:runner@1": "S&R", "law:board:": "Verification"}
+
+    def verdict(self, result, labels):
+        with tempfile.TemporaryDirectory() as reports:
+            if labels is not None:
+                path = Path(reports) / tiers.LAW_LABELS
+                path.parent.mkdir()
+                path.write_text(labels)
+            failing, _ = tiers.failures({"law-board": {"result": result, "outputs": {}}}, {}, 0,
+                                        tiers.read_law_labels(reports))
+        return tiers.evaluate(failing, [], self.BASELINE, self.AREAS, WINDOW, "ci/nightly")[:2]
+
+    def test_a_red_law_outside_the_baseline_is_red_under_its_own_label(self):
+        other = "law:runner@1/runner/test_wire_session"
+        self.assertEqual(self.verdict("failure", json.dumps([self.LAW, other])),
+                         ("failure", f"1 new red: {other} (S&R) in {WINDOW}"))
+
+    def test_a_baselined_red_law_alone_is_green(self):
+        self.assertEqual(self.verdict("failure", json.dumps([self.LAW])), ("success", "green, 1 known reds"))
+
+    def test_a_board_with_no_labels_is_never_green(self):
+        infra = ("failure", f"1 new red: law:board:infra (Verification) in {WINDOW}")
+        for result, labels in (("failure", None), ("cancelled", None), ("success", None),
+                               ("failure", "[]"), ("failure", '{"law": 1}'), ("failure", "[\"//:x\"]")):
+            with self.subTest(result=result, labels=labels):
+                self.assertEqual(self.verdict(result, labels), infra)
+
+
 class TestedBase(unittest.TestCase):
     def test_the_newest_ci_main_is_found_however_far_back_it_is(self):
         # 130 untested landings after the last ci/main (main on 2026-12-05) once shrank tier M to

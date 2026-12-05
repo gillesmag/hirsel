@@ -8,6 +8,13 @@
 # that turns a red green deletes its entry in the same commit. gate:edge-prep runs
 # //:core-qns-prep (intermittent red) and gate:evaluator-probe runs //:core-evaluator's
 # native-only probe, so each carries its leaf's known red.
+# The workspace law board (tier N's law-board job, core/tools/law_board.py) names one label per red
+# law: `law:<package>@<major>/<module>/<law>`, the law's definition path in the hcfg TestRun and
+# `hirsel test --exact` (e.g. `law:runner@1/runner/http_stream_route_round_trip`), and
+# `law:<package>@<major>/<refusal path>` for a refusal case. `law:<package>@<major>:infra` is a
+# member that failed with no red law to name (crash, out of memory, no or a bad report);
+# `law:board:infra` is the board itself (it crashed, wrote no labels, or no member ran a body).
+# Law entries are not checked for rot: delete one when its law turns green.
 
 [areas]
 "//:cli-native-" = "Compiler"
@@ -79,7 +86,27 @@
 "job:proofs" = "Verification"
 "job:core" = "Verification"
 "job:plan" = "Verification"
-"job:law-board" = "Verification"
+"law:board:" = "Verification"
+"law:runner@1" = "S&R"
+"law:store@1" = "S&R"
+"law:hirsel.ai/store_archive_tool@1" = "S&R"
+"law:hirsel.ai/store_crash@1" = "S&R"
+"law:hirsel.ai/shadow_log@1" = "S&R"
+"law:hirsel.ai/runner_fixtures@1" = "S&R"
+"law:hirsel.ai/sized_" = "S&R"
+"law:registry_policy@1" = "S&R"
+"law:platform@1" = "Runtime"
+"law:hirsel.ai/fleet@1" = "Runtime"
+"law:fleet_kernel@1" = "Runtime"
+"law:lease_directory@1" = "Runtime"
+"law:hirsel.ai/compute@1" = "Runtime"
+"law:hirsel.ai/wire@1" = "Runtime"
+"law:hirsel.ai/checkbox" = "Network"
+"law:replay@1" = "Network"
+"law:hirsel.ai/replay_receive_laws@1" = "Network"
+"law:hirsel.ai/realtime_cohort@1" = "Network"
+"law:hirsel.ai/ffi_laws@1" = "Compiler"
+"law:hirsel.ai/wasm_" = "Compiler"
 "shard:" = "Verification"
 "known-reds:" = "Verification"
 

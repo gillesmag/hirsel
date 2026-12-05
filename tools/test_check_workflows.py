@@ -196,6 +196,11 @@ class CiReachCensusTests(unittest.TestCase):
         self.assertTrue(any('`//:renamed`' in p and 'not in the full-tests universe' in p for p in problems), problems)
         self.assertTrue(any('`//:law-c`' in p and 'names no ticket' in p for p in problems), problems)
         self.assertIn('unrecognised shape', check_ci_reach.known_red_problems({'red': 'x'}, REACH_UNIVERSE)[0])
+        laws = {'reds': {label: {'ticket': 'T'} for label in (
+            'law:runner@1/runner/test_wire_session', 'law:hirsel.ai/fleet@1:infra', 'law:board:infra',
+            'law:runner/test_wire_session', 'law:runner@1')}}
+        problems = check_ci_reach.known_red_problems(laws, REACH_UNIVERSE)
+        self.assertEqual(sorted(p.split('`')[1] for p in problems), ['law:runner/test_wire_session', 'law:runner@1'])
 
 
 if __name__ == '__main__':
