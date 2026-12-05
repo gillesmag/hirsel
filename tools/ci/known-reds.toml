@@ -69,6 +69,10 @@
 "//:test-" = "Verification"
 "//:core-checkbox-" = "Network"
 "//:hirsel-pkg-" = "Compiler"
+"//:hirsel-compiler-" = "Compiler"
+"//:hirsel-prof-" = "Compiler"
+"//:land-" = "Verification"
+"//:cold-wake-probe" = "Verification"
 "gate:build" = "Compiler"
 "gate:http1" = "Runtime"
 "gate:h2spec" = "Runtime"
@@ -260,6 +264,18 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
+[reds."//:hirsel-core-driver-test-layering"]
+# Production edges cli-args -> guard (d40cb257) and prof -> launch (6b452448) break the layering table.
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#crate-layering"
+owner = "Compiler"
+first_red = "d40cb257"
+
+[reds."//:hirsel-core-driver-unittest-openat2-6"]
+# secret_prompt_fixture opens core/programs/cli, which 8e2490ac moved out of the toolchain.
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#secret-prompt-fixture"
+owner = "Compiler"
+first_red = "8e2490ac"
+
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
@@ -284,3 +300,10 @@ first_red = "585c2a94"
 ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
+
+[reds."job:resolver-campaign"]
+# Seed 127015: select refuses a model the brute-force oracle settles. While this stands, a new
+# failing seed in the same job is hidden; delete the entry when the seed passes.
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#resolver-seed-127015"
+owner = "Compiler"
+first_red = "7d4e959d"
