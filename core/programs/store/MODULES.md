@@ -136,7 +136,7 @@ Layer 13:  main
 | `reclaim_preview` / `open_object_writer` | they call root durability, pause via a live `Db`, and build and checkpoint the root `Db` (`store-reclaim.hirsel:526-542`, `store-object-writer.hirsel:252,315-318`) | Both stay at the root (R3). `object_writer` receives owned state and inputs. |
 | Tx-bound index reads | `registered_index` borrows from `Tx`; `probe_index_keys` and `totals` read `Tx` (`store-index-registry.hirsel:138,187`, `store-aggregate.hirsel:109`) | L10 extracts the registry and the pure functions. The Tx adapters stay with `Tx` and are rewritten over `txn.TxState` at L12. |
 | `staged_reader(Preparation)` | is public in `store-read.hirsel:59` and reads `source.db` (`store-export.hirsel:607`) | `read` takes a neutral `read.ReaderInput` (roots, catalog, limits, pool). `staged_reader` stays at the root. |
-| Commit path | `available_journal(db,..)`; `settle_draft` calls root `cut_install` (`store-keyed-journal.hirsel:172-182`, `store-commit.hirsel:286,326`) | `txn` takes limits and an accounting snapshot as arguments. `settle_draft` returns `txn.CutDecision` (`NoCut \| PreCut \| Reseal`) to the root coordinator, which runs the cut and the handoff. |
+| Commit path | `available_journal(db,..)`; `settle_draft` admits an over-bound retained-root draft on its exact walk (`store-commit.hirsel`) | `txn` takes limits and an accounting snapshot as arguments. The commit plans no cut (TEND-5); the root runs the handoff. |
 | `Preparation` | it owns a full `Db`; `begin_copy` calls checkpoint and durable; activation installs projectors (`store-export.hirsel:391-412`, `store-activation.hirsel:203-229`) | The prepared `Db` and the publication and install orchestration stay at the root. `transfer` owns copy and lease state. |
 | Verify and repair | `verify_release` invokes a root-typed declaration on a `Db`; `verify_step` takes the `Db` (`store-inspect.hirsel:97-124`) | Both are public and stay at the root. `maintenance` owns `IndexWalk` and the pure fold and walk steps. |
 | Pack cache | `ObjectsCache` and `history_read_pack` (`store-object-cache.hirsel:2,284`) are used by history; `objects_cache` builds the public authority option | The `ObjectsCache` type goes to `pager` (L5), which stores it; cache I/O goes to `history` (L7), and scan, trim, write and `history_read_pack` to `object_writer` (L9) beside the pager worker loop (§3.5). Public `objects_cache` stays at the root. |
@@ -550,12 +550,12 @@ Fields moved from `DiskState`/`Db` into the object arm are additions, not part o
 
 The root is the only foreground coordinator.
 
-1. **Draft:** `txn` stages the transaction and returns its outcome and a `txn.CutDecision`. On drift, the root records it in `indexes.IndexOwner` (as an internal `DriftRep`), bumps `attention_seq` and returns `Failed(Drift)`.
+1. **Draft:** `txn` stages the transaction and returns its outcome. On drift, the root records it in `indexes.IndexOwner` (as an internal `DriftRep`), bumps `attention_seq` and returns `Failed(Drift)`.
 2. **Empty-commit skip:**
    - On Directory, there is zero I/O and no increment.
    - On Bucket or host-stream, the root runs a fresh head check even when the ticket is covered. A changed head or a lost claim returns `Fenced`.
    - Neither path cuts. This uses the v2.147 empty-commit check (§8).
-3. **Admission and optional pre-commit cut:** check `uncovered + len(frame) <= available_journal(limits, state)`. `txn` receives that bound as an argument. On `PreCut` or `Reseal`, the root runs `cut_install(NoHolderChange)`. `Reseal` then binds the frame to the post-cut `(file_seq, file_end)`.
+3. **Admission:** check `uncovered + len(frame) <= available_journal(limits, state)`. `txn` receives that bound as an argument. An over-bound draft that retains roots is admitted on the exact walk of its proposed union (I4), with no cut (TEND-5).
 4. **Headroom:** `wait_for_frame_room` waits while `inflight > db.limits.frame - size` (`store.hirsel:1385-1394`). `db.limits.frame` is the open's recorded frame limit, and a store may record a limit smaller than `FRAME_LIMIT`. Using `FRAME_LIMIT` would let more bytes into flight than the open's budget allows.
 5. **Install:**
    - update `CallStreamState`;
@@ -945,7 +945,7 @@ Each step of the split:
 
 ### L12 — `txn`
 - **Move.** `store-tx.hirsel`, commit, attempts, the rest of mux, fork, cell, log, edge, streams (including `check_stream_quota`), keyed-claims, keyed-lifecycle, reexec, tiered-tx-read and the §7.2 `txn` row. Tx-bound functions are rewritten over `txn.TxState`. `available_resident`, `available_journal` and `draft_credit` take limits and accounting as arguments.
-- **Stays.** Callback invocation over nominal `Tx`, `stage_call`'s use of the root callback, the pre-commit cut, the final handoff, `settle_admit`'s handoff and the commit functions that take `Db` (`commit_prepared`, `settle_draft`'s cut call, `prepare_run_commit` and so on) stay at the root. `settle_draft` returns `txn.CutDecision` to the root.
+- **Stays.** Callback invocation over nominal `Tx`, `stage_call`'s use of the root callback, the final handoff, `settle_admit`'s handoff and the commit functions that take `Db` (`commit_prepared`, `settle_draft`, `prepare_run_commit` and so on) stay at the root.
 - **State.** `accounting: txn.AccountingState` (mutable `ceiling`) and `call_streams: txn.CallStreamState`.
 - **Laws.** `store_put_laws`(`_2`), `store_tx_range_laws`, `cell_log_laws`, `store_claim_crash_laws`, `store_claim_quota_laws`, `store_reexec_laws`, `store_trust_laws`; O1; O4 (`TxState` control).
 

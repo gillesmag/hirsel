@@ -243,23 +243,6 @@ fn visit_materialized_edit(
     ))
 }
 
-pub type CutDecision = NoCut | PreCut | Reseal
-
-pub fn settlement_cut(
-    accounting: AccountingState,
-    tiered: Option[u64],
-    has_frame: bool,
-) -> CutDecision {
-    if accounting.settled == accounting.changes || tiered != None {
-        return NoCut
-    }
-    if has_frame {
-        Reseal
-    } else {
-        PreCut
-    }
-}
-
 // Storage edits and publication state for a body whose outcome can commit.
 pub type Prepared {
     roots: Option[pages.Roots],

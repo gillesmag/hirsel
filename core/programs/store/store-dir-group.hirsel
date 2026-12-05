@@ -194,18 +194,6 @@ pub fn group_buffer(group: GroupHead) -> View[core.Cell[Bytes]] in group {
     view group.active
 }
 
-pub fn copy_draft(group: GroupHead, size: u64) -> Result[Bytes, Capacity] {
-    cell.with(
-        group.active,
-        (cell.get(group.mark).size, size),
-        fn(mut active: Bytes, take at: (u64, u64)) -> Result[Bytes, Capacity] {
-            let mut frame: Bytes = list.with_capacity(at.1 + format.BINDING_BYTES)
-            list.append(mut frame, list.slice(active, at.0, at.0 + at.1))
-            Ok(take frame)
-        },
-    )
-}
-
 fn append_bytes(mut into: Bytes, take input: (u64, Bytes)) {
     list.truncate(mut into, input.0)
     list.append(mut into, input.1)

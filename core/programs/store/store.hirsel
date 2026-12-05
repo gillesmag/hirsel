@@ -805,7 +805,7 @@ fn finish_served(
     take staged: Ran[Bytes, ServeReply],
     retry: bool,
 ) -> Result[Served, ServeError] waits {
-    let ready = serve_before(settle_and_wait(mut db, 0, take staged))?
+    let ready = serve_before(settle_and_prepare(mut db, 0, take staged))?
     match take ready {
         OverLimit(_, Journal(problem)) => {
             if let Some(_) = pending_run.completion.keyed {
@@ -2278,8 +2278,8 @@ fn reserve_settles_pin(c: Clock, rows: u64, plan: Plan) -> bool waits {
         Ok(
             Committed(receipt),
         ) => receipt.reply == types.key_word(7)
-            && accounts(db).exact
-            && db.accounting.checkpointed == cut + 1,
+            && settled_by_walk(db)
+            && db.accounting.checkpointed == cut,
         _ => false,
     }
 }

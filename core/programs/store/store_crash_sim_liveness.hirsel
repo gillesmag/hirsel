@@ -278,6 +278,55 @@ fn tend_commit_path_plans_no_cut(tasks: Tasks) -> Result[(), String] waits {
     Ok(())
 }
 
+// O4 (I4, TEND-5): a commit over the limit under a pin settles by the exact
+// walk inside the commit grant, installs no cut, and leaves A exact. An inline
+// settle cut took 151,462 steps here.
+@test
+fn tend_settle_plans_no_cut(tasks: Tasks) -> Result[(), String] waits {
+    let (c, _) = provide.clock(0, 0)
+    let r = provide.random(3700)
+    let (take db, rows, root, take server) = match tend_store(tasks, c, r, false, TEND_SEED_ROWS) {
+        Ok(take made) => take made,
+        Error(_) => return Error("O4: the seeded store did not open"),
+    }
+    let mut owned = take db
+    let base = snapshot(owned)
+    if let Error(_) = pin(mut owned, string.from("settle"), base) {
+        return Error("O4: the pin was refused")
+    }
+    // Overwrites under the pin add charges the exact walk does not count.
+    let mut edit = 2u8
+    for i in 0u64 .. 8 {
+        if !tend_commit(mut owned, rows, tend_edits(0, 4, edit)) {
+            return Error(string.from("O4: overwrite \(i) failed"))
+        }
+        edit += 1u8
+    }
+    owned.accounting.ceiling = owned.accounting.resident
+    let before = owned.accounting.checkpointed
+    let measured = bound steps TEND_COMMIT_STEPS {
+        let mut active = take owned
+        let done = tend_commit(mut active, rows, tend_edits(0, 4, 40u8))
+        (take active, done)
+    }
+    let Ok((take back, done)) = take measured else {
+        return Error("O4: the settling commit passed its grant: the commit path planned a cut")
+    }
+    owned = take back
+    if !done {
+        return Error("O4: the settling commit was refused")
+    }
+    if owned.accounting.settled != owned.accounting.changes {
+        return Error("O4: the settling commit left A conservative")
+    }
+    if owned.accounting.checkpointed != before {
+        return Error("O4: the settling commit installed a cut")
+    }
+    drop(take owned)
+    let _ = sim_disk_unmount(take root, take server)
+    Ok(())
+}
+
 // ---- O5: a power cut at each TEND-5 stage boundary ---------------------------
 const O5_SEED_ROWS: u64 = 1024
 
@@ -742,3 +791,4 @@ fn tend_cut_survives_power_cut_with_commits_between_quanta(
     }
     Ok(())
 }
+

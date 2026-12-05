@@ -386,15 +386,15 @@ fn draft_row_account(db: Db, i: u64, proposed: pages.Roots) -> Result[u64, Error
     )
 }
 
-// AP15: an over-bound retained-root draft is admitted on its proposed union.
-// If settling old charges rotates the journal, rebind the staged frame.
+// AP15: an over-bound retained-root draft is admitted on its proposed union,
+// the exact walk, and that figure becomes A. The commit plans no cut (TEND-5).
 fn settle_draft[R, A](
     mut db: Db,
     i: u64,
     take ran: Ran[R, A],
-) -> Result[(AdmittedDraft[R, A], Option[txn.CutDecision]), Error] waits {
+) -> Result[AdmittedDraft[R, A], Error] waits {
     if ran.skipped {
-        return Ok((Ready(take ran, NoSnapshot), None))
+        return Ok(Ready(take ran, NoSnapshot))
     }
     if is_disk(db) {
         let refusal = match ran.frame {
@@ -411,17 +411,17 @@ fn settle_draft[R, A](
             None => None,
         }
         if let Some(overflow) = refusal {
-            return Ok((OverLimit(take ran, Journal(overflow)), None))
+            return Ok(OverLimit(take ran, Journal(overflow)))
         }
     }
     if !over_bound(db, ran) || !retaining(db) {
         wait_for_frame_room(mut db, ran.frame)?
-        return Ok((prepare_run_commit(mut db, i, take ran)?, None))
+        return prepare_run_commit(mut db, i, take ran)
     }
     let mut settled = take ran
     match candidate_for_admission(mut db, i, mut settled) {
         Ok(()) => (),
-        Error(Full(problem)) => return Ok((OverLimit(take settled, problem), None)),
+        Error(Full(problem)) => return Ok(OverLimit(take settled, problem)),
         Error(take problem) => return Error(take problem),
     }
     let counted = {
@@ -432,102 +432,35 @@ fn settle_draft[R, A](
     }
     let live_bytes = match take counted {
         Ok(live_bytes) => live_bytes,
-        Error(Full(problem)) => return Ok((OverLimit(take settled, problem), None)),
+        Error(Full(problem)) => return Ok(OverLimit(take settled, problem)),
         Error(take problem) => return Error(take problem),
     }
     settled.live = live_bytes
     settled.exact = true
     let checked = prepare_run_commit(mut db, i, take settled)?
-    let (take admitted, take publication) = match take checked {
-        Ready(take ready, take plan) => (take ready, take plan),
-        OverLimit(take rejected, problem) => return Ok((OverLimit(take rejected, problem), None)),
+    if let Ready(draft, _) = checked {
+        wait_for_frame_room(mut db, draft.frame)?
     }
-    let cut = txn.settlement_cut(db.accounting, admitted.tiered, option.is_some(admitted.frame))
-    Ok((Ready(take admitted, take publication), Some(cut)))
+    Ok(take checked)
 }
 
-fn settle_and_wait[R, A](
+// I4 by AP15's open walk over the live heads and pins: A is exact and equals it.
+fn settled_by_walk(db: Db) -> bool {
+    let walked = result.unwrap(disk_allocation(
+        scoped fn() -> Result[pages.State, Error] {
+            failure_result_from_rep(types.capacity(state_with_delta(db, NoHolderChange)))
+        },
+    ))
+    accounts(db).exact && db.accounting.resident == result.unwrap(memory_cut_account(walked))
+}
+
+fn settle_and_prepare[R, A](
     mut db: Db,
     i: u64,
     take ran: Ran[R, A],
 ) -> Result[AdmittedDraft[R, A], Error] waits {
-    let (take checked, cut) = settle_draft(mut db, i, take ran)?
-    let Some(decision) = cut else {
-        return prepare_directory_publication(mut db, i, take checked)
-    }
-    let (take admitted, take publication) = match take checked {
-        Ready(take ready, take plan) => (take ready, take plan),
-        OverLimit(take rejected, problem) => return Ok(OverLimit(take rejected, problem)),
-    }
-    let mut publishing = take publication
-    let mut draft = take admitted
-    if let NoCut = decision {} else {
-        if let Some(InGroup(n)) = draft.frame {
-            let saved = disk_allocation(
-                scoped fn() -> Result[Bytes, Error] {
-                    failure_result_from_rep(types
-                        .capacity(journal.copy_draft(
-                        journal.draft_group(dir_state(disk_state(db))),
-                        n,
-                    )))
-                },
-            )
-            match take saved {
-                Ok(take raw) => {
-                    draft.frame = Some(Detached(take raw))
-                },
-                Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
-                Error(take problem) => return Error(take problem),
-            }
-        }
-        draft.directory = KeepDirectory
-        match cut_install(mut db, NoHolderChange) {
-            Ok(_) => {},
-            Error(Full(c)) => return Ok(OverLimit(take draft, c)),
-            Error(take e) => return Error(take e)
-        }
-        if let (Reseal, Some(Detached(take frame))) = (decision, replace(mut draft.frame, None)) {
-            let mut raw = take frame
-            if pages.draft_has_chunks(draft.edits) {
-                match rebind_direct_after_cut(mut db, i, mut draft, mut raw) {
-                    Ok(take revised) => {
-                        publishing = take revised
-                    },
-                    Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
-                    Error(take problem) => return Error(take problem),
-                }
-            }
-            let needs_head_seal = match disk_state(db).backend {
-                DirBackend(
-                    directory,
-                ) => list.len(raw) > journal.group_limit(journal.draft_group(directory)),
-                ObjectBackend(_) => true,
-            }
-            if needs_head_seal {
-                if let Error(
-                    c,
-                ) = format.seal_frame(
-                    mut raw,
-                    format.DiskContext(
-                        store: store_key_to_rep(db.store),
-                        role: 2,
-                        seq: file_seq(db),
-                    ),
-                    file_end(db),
-                ) {
-                    return Ok(OverLimit(take draft, Allocation(c)))
-                }
-            }
-            draft.frame = Some(Detached(take raw))
-        }
-        match prepare_draft_directory(mut db, i, mut draft) {
-            Ok(()) => (),
-            Error(Full(problem)) => return Ok(OverLimit(take draft, problem)),
-            Error(take problem) => return Error(take problem),
-        }
-    }
-    wait_for_frame_room(mut db, draft.frame)?
-    prepare_directory_publication(mut db, i, Ready(take draft, take publishing))
+    let checked = settle_draft(mut db, i, take ran)?
+    prepare_directory_publication(mut db, i, take checked)
 }
 
 fn settle_admit[R, A](
@@ -535,7 +468,7 @@ fn settle_admit[R, A](
     i: u64,
     take ran: Ran[R, A],
 ) -> Result[Outcome[R, A], Error] waits {
-    let checked = settle_and_wait(mut db, i, take ran)?
+    let checked = settle_and_prepare(mut db, i, take ran)?
     match take checked {
         Ready(take draft, take publication) => {
             if draft.skipped {
