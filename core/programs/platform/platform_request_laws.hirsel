@@ -1672,8 +1672,66 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
         errored(r, 40, BucketRequiredClass) && store.version(store.snapshot(r.h.db)) == before_edit,
         "StackSave durably recorded a PITR edit without a bucket",
     )
+    // Creating Stack roots take Register's archive admission: with no effective bucket the
+    // whole Stack refuses, and with a bucket whose lifecycle is unverified it refuses too,
+    // each before anything is recorded.
+    let pitr_stack = pitr_register_stack(r)
+    send(mut r, 41, clone(pitr_stack))
+    expect(
+        errored(r, 41, BucketRequiredClass) && store.version(store.snapshot(r.h.db)) == before_edit,
+        "StackSave recorded PITR roots without a bucket",
+    )
+    must(enroll(mut r.h, 1u64, join_seed()), "enroll a Fleet bucket")
+    let before_bucket = store.version(store.snapshot(r.h.db))
+    send(mut r, 42, take pitr_stack)
+    expect(
+        errored(r, 42, LifecycleUnknownClass)
+            && store.version(store.snapshot(r.h.db)) == before_bucket
+            && admits(r) == 0u64,
+        "StackSave recorded PITR roots on an unverified bucket lifecycle",
+    )
     unplug(mut r)
     Ok(())
+}
+
+// A Stack whose roots each register a new group that keeps 30 days of PITR history.
+fn pitr_register_stack(r: Rig) -> operator.Ask waits {
+    let mut roots: List[operator.StackRoot] = list.new()
+    let mut i = 0u64
+    for name in ["control", "integrations"] {
+        i += 1u64
+        let mut spec = registration(name, name)
+        spec.pitr_days = Some(30u32)
+        spec
+            .desired = string.into_bytes(
+            "[\"hirsel.deploy.desired.v1\",{\"local/\(name)\":{\"recipe\":null,\"package\":{\"name\":\"local/\(name)\",\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[30]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}}]}}}}]",
+        )
+        let frame = operator
+            .ask_bytes(RegisterAsk(
+            request_id(120u64 + i),
+            take spec,
+            AttestedInput(image_two()),
+            list.new(),
+            list.new(),
+            must(subject_of(r.h, name), "absence"),
+            true,
+        ))
+        list.push(
+            mut roots,
+            operator.StackRoot(
+                begin: clone(frame),
+                intent_digest: digest_of(frame),
+                dependencies: list.new(),
+                job: false,
+            ),
+        )
+    }
+    StackSaveAsk(operator.StackPlan(
+        name: "pitr",
+        previous: None,
+        parallel: 2u64,
+        roots: take roots,
+    ))
 }
 
 // The RecipeKey Needs the host has sent on `conn`.

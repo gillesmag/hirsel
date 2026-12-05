@@ -180,7 +180,11 @@ pub(super) fn submit(
             return Ok(());
         }
         Answer::StackSaved(hash) if hash.len() == 32 => hash,
-        Answer::Error(c, v) => return Err(Failure::authority(c, v)),
+        Answer::Error(c, v) => {
+            // The host refused the revision before saving or starting any root.
+            env.outcome["effect"] = json!("none");
+            return Err(Failure::authority(c, v));
+        }
         _ => return Err(Failure::damaged("expected stack revision digest")),
     };
     env.operation["revision"] = json!(hex::encode(&digest));
@@ -446,7 +450,11 @@ pub(super) fn rollback(
                 None
             }
             Answer::StackSaved(hash) if hash.len() == 32 => Some(hash),
-            Answer::Error(c, v) => return Err(Failure::authority(c, v)),
+            Answer::Error(c, v) => {
+                // The rollback's children are only queued; a refused StackSave started none.
+                env.outcome["effect"] = json!("none");
+                return Err(Failure::authority(c, v));
+            }
             _ => return Err(Failure::damaged("expected stack revision digest")),
         };
         if let Some(new_digest) = saved {

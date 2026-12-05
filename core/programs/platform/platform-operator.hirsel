@@ -1342,15 +1342,11 @@ fn begin(
             return
         },
     }
-    if let Ok(Some(_)) = archive_intent(h, row.incarnation) {
-        refuse(mut h, conn, BusyClass, "a managed archive requires a verified policy cutover")
-        return
-    }
     if option.is_some(row.class) {
         refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
         return
     }
-    if let Some((kind, why)) = registration_policy_refusal(h, spec, false) {
+    if let Some((kind, why)) = edit_policy_refusal(h, row.incarnation, spec) {
         refuse(mut h, conn, kind, why)
         return
     }

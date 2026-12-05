@@ -235,6 +235,44 @@ fn same_archive_open(a: store.ArchiveOpen, b: store.ArchiveOpen) -> bool {
         && a.op_ms == b.op_ms
 }
 
+// The Catalog assigns the incarnation when it creates the group, so a reviewed proposal
+// matches its creation-time selection in every field but that one.
+fn same_reviewed_archive(reviewed: store.ArchiveOpen, created: store.ArchiveOpen) -> bool {
+    let mut expected: store.ArchiveOpen = clone(reviewed)
+    expected.binding.group_incarnation = created.binding.group_incarnation
+    same_archive_open(expected, created)
+}
+
+// Register's archive admission: the retention policy refusals, then the reviewed archive
+// selection. A single-group Register and every creating Stack root take this one path.
+fn register_archive_admission(
+    h: Host,
+    request: Bytes,
+    spec: operator.Registration,
+    input: operator.Input,
+) -> Result[Option[ArchiveIntent], (operator.Class, String)] waits {
+    if let Some(policy) = registration_policy_refusal(h, spec, true) {
+        return Error(take policy)
+    }
+    match archive_register_intent(h, request, spec, input) {
+        Ok(take selection) => Ok(take selection),
+        Error(class) => Error((class, "the Fleet refused the reviewed archive selection")),
+    }
+}
+
+// Begin's policy admission for an existing group: a managed archive holds every release
+// until its policy cutover, and retention changes refuse as for Register without an archive.
+fn edit_policy_refusal(
+    h: Host,
+    incarnation: u64,
+    spec: operator.Registration,
+) -> Option[(operator.Class, String)] waits {
+    if let Ok(Some(_)) = archive_intent(h, incarnation) {
+        return Some((BusyClass, "a managed archive requires a verified policy cutover"))
+    }
+    registration_policy_refusal(h, spec, false)
+}
+
 fn archive_intent(h: Host, incarnation: u64) -> Result[Option[ArchiveIntent], Refused] waits {
     let reader = st(store.reader(h.db))?
     st(store.get(reader, store.snapshot(h.db), h.t.archive_intents, incarnation))

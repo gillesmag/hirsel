@@ -312,6 +312,24 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         assert_eq!(roots[0]["recipe_resolved"], false);
         assert_eq!(roots[0]["create"]["pitr_days"], 30);
         assert_eq!(roots[0]["create"]["spread"], serde_json::json!(["fr-par"]));
+        // Bug: the plan claimed `Planned` for a root the host refuses with `BucketRequired`
+        // or `LifecycleUnknown`. Law: offline, the plan names the bucket and lifecycle
+        // condition on the root, in the outcome and in the text.
+        assert_eq!(
+            env.outcome["conditions"],
+            serde_json::json!(["FleetArchiveLifecycle"])
+        );
+        assert_eq!(
+            roots[0]["conditions"][0]["condition"],
+            "FleetArchiveLifecycle"
+        );
+        assert!(
+            env.text.iter().any(|line| line.starts_with("web: ")
+                && line.contains("Fleet bucket")
+                && line.contains("lifecycle")),
+            "{:?}",
+            env.text
+        );
     }
 
     // 4. --offline refuses invalid flag combinations and missing recipes in --code-store.

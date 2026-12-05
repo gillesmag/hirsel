@@ -536,3 +536,32 @@ impl Point {
         Ok(receipt)
     }
 }
+
+/// The condition an offline plan cannot settle: the host admits a group with `pitr_days`
+/// only on an effective Fleet bucket whose lifecycle it has verified, and refuses it with
+/// `BucketRequired` or `LifecycleUnknown` otherwise. The plan names it on the group, in the
+/// outcome and in the text instead of claiming the group is plainly `Planned`.
+pub(super) fn archive_condition(
+    group: &str,
+    registration: &crate::operator::Registration,
+    plan: &mut Value,
+    env: &mut Envelope<'_>,
+) {
+    const CONDITION: &str = "FleetArchiveLifecycle";
+    let Some(days) = registration.pitr_days else {
+        return;
+    };
+    let detail = format!(
+        "admission requires an effective Fleet bucket and a verified archive lifecycle (pitr_days {days})"
+    );
+    plan["conditions"] = json!([{"condition": CONDITION, "detail": detail}]);
+    let conditions = &mut env.outcome["conditions"];
+    if !conditions.is_array() {
+        *conditions = json!([]);
+    }
+    let listed = conditions.as_array_mut().unwrap();
+    if !listed.iter().any(|c| c == CONDITION) {
+        listed.push(json!(CONDITION));
+    }
+    env.text.push(format!("{group}: {detail}"));
+}

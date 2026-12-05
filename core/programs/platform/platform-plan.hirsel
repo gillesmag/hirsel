@@ -603,16 +603,12 @@ fn register(
         reattach(mut h, conn, d, r, now, mut out)
         return
     }
-    if let Some((kind, why)) = registration_policy_refusal(h, spec, true) {
-        refuse(mut h, conn, kind, why)
-        return
-    }
     let proposed_archive: Option[
         ArchiveIntent,
-    ] = match archive_register_intent(h, d, spec, requested) {
+    ] = match register_archive_admission(h, d, spec, requested) {
         Ok(take selection) => take selection,
-        Error(class) => {
-            refuse(mut h, conn, class, "the Fleet refused the reviewed archive selection")
+        Error((class, why)) => {
+            refuse(mut h, conn, class, why)
             return
         },
     }
@@ -851,7 +847,7 @@ fn create_approved(
                     let reviewed = st(store.fetch(tx, call_env.5.archive_proposals, call_env.0))?
                         ?=> |_| Missing("reviewed archive proposal")
                     if intent.opening.binding.group_incarnation != g.incarnation
-                        || !same_archive_open(reviewed.opening, intent.opening) {
+                        || !same_reviewed_archive(reviewed.opening, intent.opening) {
                         return Error(Denied("archive selection changed before creation"))
                     }
                     st(store.put(mut tx, call_env.5.archive_intents, g.incarnation, intent))?
