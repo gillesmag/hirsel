@@ -236,7 +236,7 @@ fn query_lookup(raw_target: Bytes, key: String) -> (Result[bool, QueryError], St
         segments: list.new(),
         route: view entry.pattern,
         route_tag: 0,
-        peer: net.LOCALHOST_V4,
+        peer: IpPeer(net.LOCALHOST_V4),
         inline_body: None,
         deadline: 0,
         stop: None,
