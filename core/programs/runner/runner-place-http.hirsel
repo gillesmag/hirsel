@@ -163,6 +163,93 @@ type HttpPrepared[G: send, H: shareable + inert + send, A: send]: send {
     relay_sizing: (u64, u64, u64),
 }
 
+// Everything the app HTTP front reads from one registration. Each connection binds one
+// generation when its state is made, and its router, plans, handler table and session
+// projection all come from it. The bind and call grants are not `shareable`; they travel
+// beside it on the front.
+type HttpGeneration[G: send, H: shareable + inert + send, A: send]: shareable + send {
+    routes: Arc[std.router.Router[HttpConnection[G, H, A]]],
+    plans: Arc[HttpRoutes],
+    managed: Arc[List[HttpHandler[A]]],
+    handle: u64,
+    // The projection seed: the Template with the bind's retired routes, the checked
+    // arguments and the scalar limits, and which rows are Compute.
+    template: Arc[Template[G]],
+    arguments: List[Option[CheckedArgument]],
+    reply_max: u64,
+    emission_limits: EventLimits,
+    event_width: u64,
+    event_bytes: u64,
+    computes: List[bool],
+    labels: Arc[Map[u32, String]],
+}
+
+// The generation a connection's state was made with names its router.
+fn http_generation_routes[G: send, H: shareable + inert + send, A: send](
+    state: HttpConnection[G, H, A],
+) -> Arc[std.router.Router[HttpConnection[G, H, A]]] noalloc {
+    let Some(current) = view state.generation else {
+        fail("runner: HTTP state without a generation")
+    }
+    arc.share(current.routes)
+}
+
+// Which of a task registration's rows are Compute.
+fn compute_rows[G: send, H: shareable + inert + send](seed: Registry[G, H]) -> List[bool] {
+    let TaskRows(_, rows) = view seed.slots else {
+        fail("runner: task registration")
+    }
+    let mut flags: List[bool] = list.with_capacity(list.len(rows))
+    for row in rows {
+        list.push(
+            mut flags,
+            match row {
+                Some(Compute(_)) => true,
+                _ => false,
+            },
+        )
+    }
+    take flags
+}
+
+// One more session owner of a generation, for a connection of a Place whose calls other
+// than Compute run on its head: the generation's Template and this task's own Compute
+// adapters on its handle.
+fn generation_owner[G: send, H: shareable + inert + send, A: send](
+    current: HttpGeneration[G, H, A],
+    plan: RoomPlan,
+) -> Registry[G, H] {
+    let mut owner: Registry[
+        G,
+        H,
+    ] = seeded_projection(
+        current.template,
+        current.arguments,
+        current.reply_max,
+        current.emission_limits,
+        current.event_width,
+        current.event_bytes,
+        plan,
+    )
+    let handle = current.handle
+    let mut next = 0u64
+    for is_compute in current.computes {
+        let ordinal = next
+        let member: Option[Slot[G, H]] = if is_compute {
+            Some(Compute(
+                fn(raw: Bytes) -> Outcome {
+                    installed_compute(handle, ordinal, raw)
+                },
+            ))
+        } else {
+            None
+        }
+        push_task_slot(mut owner, take member)
+        next = next + 1u64
+    }
+    take owner
+}
+
 // The serving task's share. `front` is set once the Place's Front is attached.
 type ServeHttp[G: send, H: shareable + inert + send, A: send]: send {
     prepared: Receiver[Box[HttpPrepared[G, H, A]]],
@@ -581,10 +668,12 @@ fn place_http_server_need(transport: u64, sessions: u64, relay: u64) -> Result[u
     add_place_bytes(add_place_bytes(transport, sessions)?, relay)
 }
 
-type PlaceHttpTasks {
+type PlaceHttpTasks[G: send, H: shareable + inert + send, A: send] {
     server: Task[Result[(), HttpServeError]],
     relaying: Task[()],
     stopping: Sender[u64],
+    // The serving task publishes each generation the front serves here.
+    generations: Latest[HttpGeneration[G, H, A]],
 }
 
 // Runs in the serving task before it publishes the route table. The app router
@@ -599,7 +688,7 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
     clock: Clock,
     tasks: Tasks,
     random: Random,
-) -> Result[PlaceHttpTasks, StartError] waits {
+) -> Result[PlaceHttpTasks[G, H, A], StartError] waits {
     let ServeHttp(
         prepared: take prepared,
         front: take attached,
@@ -648,20 +737,34 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
         Error(RelayBudget(cap)) => return Error(hosting_shortage(cap)),
         Error(RelayFailure(_)) => return Error(Missing("HTTP relay")),
     }
-    let reads = http_read_labels(pub_to, take labels, funds.frame_bytes, read_bytes, err, held)
-    let mut sessions = session_owner(handle, seed)
-    sessions.t = take template
+    // Each connection's labels come from the generation its state binds.
+    let reads = http_read_labels(pub_to, map.new(), funds.frame_bytes, read_bytes, err, held)
+    let TaskRows(rooms, _) = view seed.slots else {
+        fail("runner: task registration")
+    }
+    let generation = HttpGeneration(
+        routes: arc.new(take routes),
+        plans: take plans,
+        managed: take callbacks,
+        handle,
+        template: take template,
+        arguments: clone(seed.arguments),
+        reply_max: seed.reply_max,
+        emission_limits: seed.emission_limits,
+        event_width: seed.event_width,
+        event_bytes: seed.event_bytes,
+        computes: compute_rows(seed),
+        labels: arc.new(take labels),
+    )
+    let generations = latest.new(arc.new(take generation))
     let job = HttpPlaceFront(
         front: take front,
         app: take state,
         http: take http,
         err,
-        routes: take routes,
-        plans: take plans,
-        managed: take callbacks,
+        generations: latest.handle(generations),
         reads: take reads,
-        handle,
-        sessions: take sessions,
+        rooms,
         session_hooks,
         relay: take endpoint,
         outcome: http_outcome_plan(),
@@ -691,16 +794,25 @@ fn start_place_http[G: send, H: shareable + inert + send, A: send](
             return Error(hosting_shortage(cap))
         },
     }
-    Ok(PlaceHttpTasks(server: take server, relaying: take relaying, stopping: take stopping))
+    Ok(PlaceHttpTasks(
+        server: take server,
+        relaying: take relaying,
+        stopping: take stopping,
+        generations: take generations,
+    ))
 }
 
 // The Wire side has ended. An app router still admitting stops now, and one
 // already draining keeps the deadline it was given.
-fn finish_place_http(take running: PlaceHttpTasks, clock: Clock) -> Result[(), StartError] waits {
+fn finish_place_http[G: send, H: shareable + inert + send, A: send](
+    take running: PlaceHttpTasks[G, H, A],
+    clock: Clock,
+) -> Result[(), StartError] waits {
     let PlaceHttpTasks(
         server: take server,
         relaying: take relaying,
         stopping: take stopping,
+        ..,
     ) = take running
     let _ = channel.try_send(stopping, host.mono_ns(clock))
     let ended = task.join(take server)
@@ -879,12 +991,9 @@ type HttpPlaceFront[G: send, H: shareable + inert + send, A: send]: send {
     app: HttpApp[A],
     http: std.http.Config,
     err: Stderr,
-    routes: std.router.Router[HttpConnection[G, H, A]],
-    plans: Arc[HttpRoutes],
-    managed: Arc[List[HttpHandler[A]]],
+    generations: Latest[HttpGeneration[G, H, A]],
     reads: HttpReadAccess,
-    handle: u64,
-    sessions: Registry[G, H],
+    rooms: RoomPlan,
     session_hooks: bool,
     relay: Relay,
     outcome: Arc[std.json.JsonPlan],
@@ -908,12 +1017,9 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         app: take state,
         http: take http,
         err,
-        routes: take routes,
-        plans: take plans,
-        managed: take callbacks,
+        generations: take generations,
         reads: take reads,
-        handle,
-        sessions: take seed,
+        rooms,
         session_hooks,
         relay: take endpoint,
         outcome: take outcome,
@@ -939,9 +1045,12 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
     } else {
         None
     }
+    // One read of the published generation per connection: the state keeps what it read,
+    // and its router, plans, handler table and projection all come from that one value.
     let make: scoped[view] fn() -> HttpConnection[G, H, A] = fn() -> HttpConnection[G, H, A] {
-        let registered = session_owner(handle, seed)
-        let compiled = arc.share(plans)
+        let current = latest.read(generations)
+        let registered = generation_owner(current, rooms)
+        let compiled = arc.share(current.plans)
         let binding: Option[BindGrant[G]] = copy_bind_grant(supplied)
         let relay_copy = relay_endpoint(endpoint)
         let mut client = http_connection(
@@ -955,7 +1064,8 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
             tasks,
             request_bytes,
         )
-        client.managed = Some(arc.share(callbacks))
+        client.managed = Some(arc.share(current.managed))
+        client.generation = Some(take current)
         if let Some((to, _, _)) = view sessions {
             client
                 .sessions = Some(box
@@ -967,14 +1077,15 @@ fn serve_http_place_front[G: send, H: shareable + inert + send, A: send](
         }
         take client
     }
+    let first = latest.read(generations)
     let served = serve_http_planned(
         take front,
         clock,
         tasks,
         err,
         take http,
-        take routes,
-        plans,
+        StateRoutes(arc.share(first.routes), http_generation_routes),
+        first.plans,
         reads,
         state_bytes,
         make,

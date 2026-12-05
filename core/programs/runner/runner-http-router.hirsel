@@ -36,6 +36,8 @@ pub opaque type HttpConnection[G: send, H: shareable + inert + send, A: send]: s
     reads: Option[HttpReadAccess],
     retire: Latest[Option[Bytes]],
     sessions: Option[Box[HttpSessions]],
+    // The generation a Place front's connection bound when its state was made.
+    generation: Option[Arc[HttpGeneration[G, H, A]]],
 }
 
 pub fn http_connection[G: send, H: shareable + inert + send, A: send](
@@ -69,6 +71,7 @@ pub fn http_connection[G: send, H: shareable + inert + send, A: send](
         reads: None,
         retire: latest.new(arc.new(None)),
         sessions: None,
+        generation: None,
     )
 }
 
@@ -1186,6 +1189,10 @@ type HttpConnectionRetirement[A: send]: send {
     register: Latest[Option[Bytes]],
     sessions: Option[Box[HttpSessions]],
     producer: Option[Receiver[A]],
+    // The plans and read labels the connection's state was made with, which a stream
+    // promoted from it serves.
+    routes: Arc[HttpRoutes],
+    tables: Option[Arc[Map[u32, String]]],
 }
 
 fn http_needs_retirement[A: send](ended: HttpConnectionRetirement[A]) -> bool {
@@ -1231,11 +1238,17 @@ fn http_connection_plan[G: send, H: shareable + inert + send, A: send](
         Some(link) => Some(box.new(copy_http_sessions(link))),
         None => None,
     }
+    let tables = match view conn.reads {
+        Some(access) => Some(http_read_tables(access)),
+        None => None,
+    }
     let cleanup = HttpConnectionRetirement(
         relay: take relay,
         register: take register,
         sessions: take sessions,
         producer: take producer,
+        routes: arc.share(conn.routes),
+        tables: take tables,
     )
     std.http.ConnectionPlan(state: take conn, retire: Some(take cleanup))
 }

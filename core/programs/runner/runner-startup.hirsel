@@ -525,42 +525,37 @@ fn task_projection[G: send, H: shareable + inert + send](
     reg: Registry[G, H],
     plan: RoomPlan,
 ) -> Registry[G, H] {
-    let mut projected: Registry[G, H] = registry()
-    projected.t = arc.share(reg.t)
-    projected.slots = TaskRows(plan, list.new())
-    projected.arguments = clone(reg.arguments)
-    projected.reply_max = reg.reply_max
-    projected.emission_limits = reg.emission_limits
-    projected.event_width = reg.event_width
-    projected.event_bytes = reg.event_bytes
-    take projected
+    seeded_projection(
+        reg.t,
+        reg.arguments,
+        reg.reply_max,
+        reg.emission_limits,
+        reg.event_width,
+        reg.event_bytes,
+        plan,
+    )
 }
 
-// One more session owner of an activation, for a connection of a Place whose calls other
-// than Compute run on its head: the shared Template and this task's own Compute adapters.
-fn session_owner[G: send, H: shareable + inert + send](
-    handle: u64,
-    seed: Registry[G, H],
+// A task's projection of an activation from its seed: the shared Template, the
+// checked arguments and the scalar limits, with no slots yet.
+fn seeded_projection[G: send, H: shareable + inert + send](
+    t: Arc[Template[G]],
+    arguments: List[Option[CheckedArgument]],
+    reply_max: u64,
+    emission_limits: EventLimits,
+    width: u64,
+    size: u64,
+    plan: RoomPlan,
 ) -> Registry[G, H] {
-    let TaskRows(plan, rows) = view seed.slots else {
-        fail("runner: task registration")
-    }
-    let mut owner = task_projection(seed, plan)
-    let mut next = 0u64
-    for row in rows {
-        let ordinal = next
-        let member: Option[Slot[G, H]] = match row {
-            Some(Compute(_)) => Some(Compute(
-                fn(raw: Bytes) -> Outcome {
-                    installed_compute(handle, ordinal, raw)
-                },
-            )),
-            _ => None,
-        }
-        push_task_slot(mut owner, take member)
-        next = next + 1u64
-    }
-    take owner
+    let mut projected: Registry[G, H] = registry()
+    projected.t = arc.share(t)
+    projected.slots = TaskRows(plan, list.new())
+    projected.arguments = clone(arguments)
+    projected.reply_max = reply_max
+    projected.emission_limits = emission_limits
+    projected.event_width = width
+    projected.event_bytes = size
+    take projected
 }
 
 fn push_task_slot[G: send, H: shareable + inert + send](
