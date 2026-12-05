@@ -888,13 +888,14 @@ fn map_set_probe_depth_steps() -> bool {
     let set_ok = bound steps 104 {
         set.contains(s, query)
     }
+    // set.remove, map.remove and option.is_some take a call step each, plus 101 depth steps.
     let s_rem_short = one_chain_set()
-    let srem_short = bound steps 102 {
+    let srem_short = bound steps 103 {
         let mut cur = take s_rem_short
         set.remove(mut cur, query)
     }
     let s_rem_ok = one_chain_set()
-    let srem_ok = bound steps 103 {
+    let srem_ok = bound steps 104 {
         let mut cur = take s_rem_ok
         set.remove(mut cur, query)
     }
@@ -906,7 +907,7 @@ fn map_set_probe_depth_steps() -> bool {
             Ok(Some(42)),
             Error(OutOfTime(steps: 103)),
             Ok(true),
-            Error(OutOfTime(steps: 102)),
+            Error(OutOfTime(steps: 103)),
             Ok(true),
         ) => true,
         _ => false,
