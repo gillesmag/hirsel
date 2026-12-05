@@ -261,10 +261,10 @@ fn budget_front_bytes() -> u64 {
         + option.unwrap(charge.map(bytes[u64], bytes[FrontConnWriter], 4u64))
         + option.unwrap(charge.map(bytes[u64], bytes[Inbox[Bytes]], 4u64))
         + 2u64 * (option.unwrap(charge.boxed(bytes[FrontRow])) + std.wsock.local_session_bytes())
-    // The Place-link backlog: 4 reports per connection plus twice the 64-exchange opening
-    // window is 136 entries, a 256-entry ring and the 128-entry ring it grows from.
-    let outbound = option.unwrap(charge.seq(bytes[FrontIn], 256u64))
-        + option.unwrap(charge.seq(bytes[FrontIn], 128u64))
+    // The Place-link backlog: 4 reports per connection plus twice the 2-connection opening
+    // window is a ring of 12 entries, and the window's 2 boxed announcements.
+    let outbound = option.unwrap(charge.seq(bytes[FrontOwed], 12u64))
+        + 2u64 * option.unwrap(charge.boxed(bytes[FrontIn]))
     let group = 262144u64
         + refusal
         + 6u64 * frame

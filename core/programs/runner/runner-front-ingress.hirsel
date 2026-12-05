@@ -530,9 +530,8 @@ type FrontGroup {
     // that link: the Place's answers reach it through `events`, so a group parked on a full
     // link while the Place is parked on a full `events` would stop both for good. While
     // this holds anything the group serves no socket readiness and grants no accept, so it
-    // grows only from answers to the Place and timers, and `front_outbound_max` bounds it.
-    outbound: Deque[FrontIn],
-    outbound_max: u64,
+    // grows only from answers to the Place and timers, and `front_outbound_slots` bounds it.
+    outbound: FrontBacklog,
     // Socket readiness left to serve once `outbound` empties.
     readiness_deferred: bool,
     // Asks the link writer for one `LinkRoom` event (capacity 1, so asking twice is free).
@@ -831,54 +830,6 @@ fn stop_front_client_notify(
         Some(s) => Some((s, take report)),
         None => None,
     }
-}
-
-// Never waits (see `FrontGroup.outbound`). False when the link is gone or the backlog is
-// past its funded bound, both of which end the group.
-fn send_front_input(mut group: FrontGroup, out: Sender[FrontIn], take item: FrontIn) -> bool {
-    if deque.len(group.outbound) == 0u64 {
-        match channel.try_send(out, take item) {
-            Ok(()) => return true,
-            Error(Closed(_)) => return false,
-            Error(Full(take back)) => {
-                // A backlog that starts here must ask for room itself: the loop may block
-                // next, and nothing else would wake it while the Place has nothing to say.
-                deque.push_back(mut group.outbound, take back)
-                return front_drain_outbound(mut group, out)
-            },
-        }
-    }
-    if deque.len(group.outbound) >= group.outbound_max {
-        return false
-    }
-    deque.push_back(mut group.outbound, take item)
-    true
-}
-
-// Moves the backlog onto the link while it has room. When it fills, asks the writer for a
-// `LinkRoom` and tries once more, so a writer that took its last message before the ask
-// cannot leave the backlog waiting.
-fn front_drain_outbound(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
-    let mut asked = false
-    while let Some(take item) = deque.pop_front(mut group.outbound) {
-        match channel.try_send(out, take item) {
-            Ok(()) => {},
-            Error(Closed(_)) => return false,
-            Error(Full(take back)) => {
-                deque.push_front(mut group.outbound, take back)
-                if asked {
-                    return true
-                }
-                if let Some(wanted) = view group.room_wanted {
-                    let _ = channel.try_send(wanted, ())
-                }
-                asked = true
-            },
-        }
-    }
-    // Return a burst's storage.
-    group.outbound = deque.new()
-    true
 }
 
 fn front_send(mut group: FrontGroup, out: Sender[FrontIn], take item: FrontIn) -> bool {
@@ -1496,7 +1447,7 @@ fn run_front_group(
         if !front_drain_outbound(mut group, out) {
             break
         }
-        if group.readiness_deferred && deque.len(group.outbound) == 0u64 {
+        if group.readiness_deferred && !front_backlogged(group) {
             group.readiness_deferred = false
             if !front_shared_ready(mut group, Some(channel.sender(out))) {
                 break
@@ -1534,7 +1485,7 @@ fn run_front_group(
         let normal_room = !front_sockets_full(group)
             && map.len(group.connections) < group.cfg.sockets_max
         let arrival_room = normal_room || (network_intake && refusal_room)
-        let backlogged = deque.len(group.outbound) > 0u64 || option.is_some(held_arrival)
+        let backlogged = front_backlogged(group) || option.is_some(held_arrival)
         if !intake_closed
             && !withdrawn
             && !unlistened

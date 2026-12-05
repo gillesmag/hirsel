@@ -1723,7 +1723,7 @@ fn front_local_dial_start(
         let _ = std.wsock.try_refuse(take dial, 503u16)
         return true
     }
-    let Some(place) = view out else {
+    let (Some(place), true) = (view out, front_announce_room(group)) else {
         let _ = std.wsock.try_refuse(take dial, 503u16)
         return true
     }

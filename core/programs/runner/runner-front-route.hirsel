@@ -856,6 +856,7 @@ fn admit_front_leg(mut group: FrontGroup, take leg: RouteLeg, out: Sender[FrontI
         return true
     }
     if map.len(group.connections) >= group.cfg.sockets_max
+        || !front_announce_room(group)
         || group.last_connection >= FRONT_H1_READ_BIT - 1u64
         || group.last_session >= FRONT_H1_READ_BIT - 1u64 {
         let _ = send_write_order(writes, RefuseLeg(Full))
@@ -913,6 +914,7 @@ fn admit_front_mux_leg(
 ) -> bool waits {
     let MuxRouteLeg(id, opening: take opening, peer: take mux_peer) = take leg
     if map.len(group.connections) >= group.cfg.sockets_max
+        || !front_announce_room(group)
         || group.last_connection >= FRONT_H1_READ_BIT - 1u64
         || group.last_session >= FRONT_H1_READ_BIT - 1u64
         || option.is_some(front_leg_connection(group, id)) {

@@ -413,6 +413,12 @@ fn h1_step_head(
         Some(p) => Some(clone(p.response)),
         None => None,
     }
+    let target = edge_front_target(policy, uri)
+    if let OwnTarget = target {
+        if !front_announce_room(group) {
+            return h1_refuse(mut group, id, take conn, 503u16, true, out)
+        }
+    }
     if !front_writer_order(mut group, id, StartHttp1(encoding, take response)) {
         map.insert(mut group.h1_readers, id, take conn)
         return h1_finish(mut group, id, out)
@@ -427,7 +433,6 @@ fn h1_step_head(
         caller: None,
         credential: list.new(),
     )
-    let target = edge_front_target(policy, opening.uri)
     let body_deadline = h1_body_deadline(policy)
     let ex = H1Exchange(
         policy: take policy,

@@ -96,6 +96,7 @@ pkg_v1.Package(
         ("ingress_policy.hirsel", "ingress_policy"),
         ("runner-front-session.hirsel", "runner"),
         ("runner-front-ingress.hirsel", "runner"),
+        ("runner-front-backlog.hirsel", "runner"),
         ("runner-front-h1.hirsel", "runner"),
         ("runner-front-write.hirsel", "runner"),
         ("runner-front-encode.hirsel", "runner"),

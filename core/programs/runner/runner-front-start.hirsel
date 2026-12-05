@@ -558,21 +558,23 @@ fn front_idle_group_bytes(connections: u64, h2_task: u64) -> u64 {
     maps + rows
 }
 
-// What a group can owe its Place for one socket while it serves no socket readiness
-// (`FrontGroup.outbound`): its close report, a write completion, a sent unit and a guard
-// probe. The opening window adds the group's own reports (accept acknowledgements, write-leg
-// answers and row batches).
+// What a group can owe its Place while it serves no socket readiness and grants no accept
+// (`FrontGroup.outbound`): per socket its close report, a write completion, a sent unit
+// and a guard probe (4), and for the group twice the opening window of its own reports
+// (accept acknowledgements, write-leg answers, row batches and session announcements), of
+// which at most one window are announcements (`front_announce_room`). The ring is made
+// once at exactly 4·connections + 2·window `FrontOwed` slots, and only an announcement or a
+// reader hold is boxed, so the backlog costs 4·bytes[FrontOwed] per seat (4 × 56 = 224 B)
+// plus a fixed 2·window slots and window boxed `FrontIn`s.
 const FRONT_OUTBOUND_PER_SOCKET: u64 = 4u64
 
-fn front_outbound_max(connections: u64) -> u64 noalloc {
-    FRONT_OUTBOUND_PER_SOCKET * connections + 2u64 * FRONT_OPENING_WINDOW_MAX
+fn front_outbound_slots(connections: u64) -> u64 noalloc {
+    FRONT_OUTBOUND_PER_SOCKET * connections + 2u64 * front_opening_window(connections)
 }
 
-// The backlog's ring at its bound, plus the half-size ring it grows from (MEM-26).
 fn front_outbound_bytes(connections: u64) -> u64 {
-    let ring = int.next_power_of_two(front_outbound_max(connections))
-    option.unwrap(charge.seq(bytes[FrontIn], ring))
-        + option.unwrap(charge.seq(bytes[FrontIn], ring / 2u64))
+    option.unwrap(charge.seq(bytes[FrontOwed], front_outbound_slots(connections)))
+        + front_opening_window(connections) * option.unwrap(charge.boxed(bytes[FrontIn]))
 }
 
 fn front_socket_funding(connections: u64, max_frame: u64, h2_task: u64) -> FrontFunding {

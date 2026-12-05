@@ -104,7 +104,7 @@ fn front_flush(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
 // While the group owes its Place a backlog it serves no socket readiness, so a burst
 // cannot outgrow the backlog's bound; the loop serves it once the backlog empties.
 fn front_readiness_deferred(mut group: FrontGroup) -> bool noalloc {
-    if deque.len(group.outbound) > 0u64 {
+    if front_backlogged(group) {
         group.readiness_deferred = true
     }
     group.readiness_deferred
@@ -1000,7 +1000,7 @@ fn new_front_group(
     take shared: Option[SharedReceive],
     take events: Sender[FrontEvent],
 ) -> Result[FrontGroup, NetError] {
-    let outbound_max = front_outbound_max(cfg.sockets_max)
+    let outbound = front_backlog(cfg.sockets_max)
     Ok(FrontGroup(
         connections: map.new(),
         h1_readers: map.new(),
@@ -1037,8 +1037,7 @@ fn new_front_group(
         watermark: 0u64,
         staged: deque.new(),
         staged_sessions: map.new(),
-        outbound: deque.new(),
-        outbound_max,
+        outbound: take outbound,
         readiness_deferred: false,
         room_wanted: None,
     ))
