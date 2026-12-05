@@ -34,6 +34,8 @@ COMPUTE_TARGETS = [
     '//:hirsel-cli-bin-hirsel',
     '//:wasm32-compute-kit',
     '//:toolchain-package-store',
+    '//:hirsel-core-rt-archives',
+    '//tools/buck2/native-toolchain:kit',
 ]
 
 
@@ -62,10 +64,15 @@ def compute_sizes(work):
         built = run(BUCK, 'build', '--num-threads', '4', '--show-full-json-output',
                     *COMPUTE_TARGETS, stdout=subprocess.PIPE)
         outputs = json.loads(built.stdout)
-        compiler, kit, store = (Path(outputs['root' + target]) for target in COMPUTE_TARGETS)
+        compiler, compute_kit, store, runtimes, link_kit = (
+            Path(outputs['root' + target]) for target in COMPUTE_TARGETS)
+        # Install the prefix as the shipped bundle does (toolchain_dist.bzl), so
+        # it carries the link kit's bin/ld.lld that Compute links with.
+        target = hcfg.host_target(product.load()['hosts'])
         prefix = work / 'prefix'
-        run(compiler, 'std-product', '--install', prefix, env=dict(os.environ, HIRSEL_JOBS='1'))
-        shutil.copytree(kit, prefix / 'compute')
+        run(compiler, 'std-product', '--install', prefix, '--link-kit', link_kit, '--target', target,
+            '--runtime', runtimes / target / 'libhirsel_core_rt.a', env=dict(os.environ, HIRSEL_JOBS='1'))
+        shutil.copytree(compute_kit, prefix / 'compute')
         shutil.copyfile(store, prefix / 'core-packages' / store.name)
         compute_smoke.check_sizes(prefix / 'hirsel', work)
 
