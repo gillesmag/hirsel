@@ -127,15 +127,17 @@ def scratch_libraries(work, case, mutant):
     }
     changed = {}
     if case == "toggle_no_rerun":
-        original = """    (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
-        at, prior, rows, old)"""
-        marker = """    let answer = (registered.run)(registered.slots, bindings, access, read_handle, h, input.caller, input.arg,
-        at, prior, rows, old)
-    if let Covered(_) = answer {
-        log.append(rows, Row(slot: 0u16, key: list.new(), value: None))
-    }
-    take answer"""
-        changed["runner_subscriptions"] = replace((PROGRAMS / paths["runner_subscriptions"]).read_text(), original, marker)
+        # Wire-only witness in the scratch server. An empty key cannot be a data-tree key.
+        # Append one marker row each time a query body returns a Cover.
+        text = replace((PROGRAMS / paths["runner_subscriptions"]).read_text(),
+                       "    match view registered.run {", "    let answer = match view registered.run {")
+        changed["runner_subscriptions"] = replace(
+            text, "            old,\n        ),\n    }\n}\n\nfn projection_error(",
+            "            old,\n        ),\n    }\n"
+            "    if let Covered(_) = answer {\n"
+            "        log.append(rows, Row(slot: 0u16, key: list.new(), value: None))\n"
+            "    }\n"
+            "    take answer\n}\n\nfn projection_error(")
     if mutant in SERVER_EDITS:
         module, before, after = SERVER_EDITS[mutant]
         changed[module] = replace(changed.get(module, (PROGRAMS / paths[module]).read_text()), before, after)
@@ -145,19 +147,23 @@ def scratch_libraries(work, case, mutant):
                         {paths[module]: text for module, text in changed.items()})
 
 
-def qualify(compiler, work, case, mutant):
+def qualify(compiler, work, case, mutant, flags=(), capture=False):
+    """The wire law's exit status against a fresh server, or (status, output) when `capture`."""
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     listen = f"127.0.0.1:{port}"
     origin = f"http://{listen}/"
-    executable = build(compiler, work, scratch_libraries(work, case, mutant))
+    executable = build(compiler, work, scratch_libraries(work, case, mutant), flags=flags)
     sdk = prepare_web(compiler, executable, work)
     law = ["wire-laws.mjs", case, origin, sdk]
     with subprocess.Popen(command(executable, listen, []), cwd=work) as server:
         try:
             wait_for_listener(server, listen)
-            return subprocess.run(["node", PROGRAM / law[0], *map(str, law[1:])], cwd=ROOT).returncode
+            ran = subprocess.run(["node", PROGRAM / law[0], *map(str, law[1:])], cwd=ROOT,
+                                 stdout=subprocess.PIPE if capture else None,
+                                 stderr=subprocess.STDOUT if capture else None, text=True)
+            return (ran.returncode, ran.stdout) if capture else ran.returncode
         finally:
             stop_process(server)
 

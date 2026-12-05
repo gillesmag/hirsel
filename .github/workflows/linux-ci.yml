@@ -318,6 +318,21 @@ jobs:
         id: autobahn-run
         if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.autobahn.outputs.run == 'true' && !inputs.release_cut) }}
         run: .buck2/bin/buck2 test -j4 //:core-wire-autobahn
+      - name: Select the checkbox wire gate
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: checkbox-wire
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Every scheduled and dispatched run; a pull request when the checkbox fixture or its harness changes.
+          if [[ "$EVENT" != pull_request ]] || git diff --name-only "$BASE" HEAD -- \
+              core/programs/checkbox core/programs/checkbox_rules tools/tests/checkbox_wire.py | grep -q .; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run the checkbox wire laws and their server mutants
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.checkbox-wire.outputs.run == 'true' && !inputs.release_cut) }}
+        run: .buck2/bin/buck2 test -j4 //:core-checkbox-wire
       - name: Select the deploy/front gate
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: deploy-front

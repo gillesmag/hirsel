@@ -220,6 +220,16 @@ def runner_gates(out):
                             bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel"},
                             files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
                             data=Raw('glob(["core/core/**", "core/std/**", ' + WORKSPACE + ']) + ["tools/tests/wire_autobahn.py", "tools/tests/wire_build.py", "tools/tests/wire_wsock.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
+    # The checkbox wire laws: bit_order_msb and unchecked_u32_arg each turn their case red,
+    # then HEAD passes every case against its expected board bytes.
+    out.append("\n" + call("hirsel_script_test", name="core-checkbox-wire", script="tools/tests/checkbox_wire.py",
+                            host=True, native_tools=True,
+                            args=["--compiler", "buck-out/tmp/cargo-bin-exe/core-checkbox-wire/hirsel",
+                                  "--node", "buck-out/tmp/cargo-bin-exe/core-checkbox-wire/node"],
+                            bin_exes={"hirsel": "//:hirsel-cli-bin-hirsel",
+                                      "node": "//tools/buck2:sdk-node[bin/node]"},
+                            files_env={"HIRSEL_CORE_RT_ARCHIVE": "//:core-driver-runtime-pic"},
+                            data=Raw('glob(["core/core/**", "core/std/**", "core/programs/runner/tests/client*.mjs", "crates/hirsel-sdk/client/*.ts", "crates/hirsel-sdk/client/*.js", "crates/hirsel-sdk/client/protocol/**", ' + WORKSPACE + ']) + ["crates/hirsel-sdk/client/package.json", "core/programs/checkbox/qualify.py", "core/programs/checkbox/wire-laws.mjs", "tools/tests/checkbox_wire.py", "tools/tests/library_root.py", "tools/tests/wire_process.py", "tools/loopback_peer.py"]')))
     # The Edge Front's HTTP/2 path under h2spec --strict (pinned in the script):
     # 147 executed, 145 pass + 2 exact upstream h2spec 2.6.0 hardcoded-4096 bugs.
     out.append("\n" + call("hirsel_script_test", name="core-h2spec", script="tools/tests/h2spec_gate.py",
