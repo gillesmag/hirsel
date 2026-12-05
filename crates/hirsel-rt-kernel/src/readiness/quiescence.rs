@@ -139,17 +139,30 @@ impl Quiet {
     }
 
     /// Decide while this scheduler has only inside waits. Check for a posted
-    /// arrival after publishing quiet, before letting the last member decide.
+    /// arrival after publishing quiet and before leaving the active count: a
+    /// member that has work never counts itself out, so no other member can
+    /// be last while it runs on.
     pub fn decide(&self, view: &RunView, conn: bool, posted: &SchedulerWake) -> Decision {
         if conn {
             view.conn.fetch_add(1, SeqCst);
         }
         self.0.store(if conn { QUIET_CONN } else { QUIET }, SeqCst);
-        let last = view.active.fetch_sub(1, SeqCst) == 1;
         fence(SeqCst);
         if posted.has_pending() {
+            // Take the quiet back. A publisher that saw it already counted
+            // this member again: drop that second count.
+            match self.0.swap(ACTIVE, SeqCst) {
+                ACTIVE => {
+                    view.active.fetch_sub(1, SeqCst);
+                }
+                QUIET_CONN => {
+                    view.conn.fetch_sub(1, SeqCst);
+                }
+                _ => {}
+            }
             return Decision::Run;
         }
+        let last = view.active.fetch_sub(1, SeqCst) == 1;
         if !last {
             return Decision::Park;
         }
@@ -164,5 +177,29 @@ impl Quiet {
         } else {
             Decision::Idle
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::readiness::Readies;
+    use crate::unit::UnitKey;
+
+    /// A member that finds a ready already posted runs on without ever
+    /// leaving the active count, so the next member to go quiet is not the
+    /// last one and never stops the run as a deadlock.
+    #[test]
+    fn a_member_with_a_posted_ready_keeps_the_run_out_of_deadlock() {
+        let view = RunView::new();
+        let members = [Member::of(view.clone()), Member::of(view.clone())];
+        let a = Readies::standalone(UnitKey::NONE, Some(view.clone()));
+        let b = Readies::standalone(UnitKey::NONE, Some(view.clone()));
+        // B posts to A while A is still active; then each goes idle in turn.
+        a.push(1);
+        assert!(matches!(a.quiet.decide(&view, false, &a), Decision::Run));
+        assert!(matches!(b.quiet.decide(&view, false, &b), Decision::Park));
+        // B stays quiet: its member's count is already given up.
+        std::mem::forget(members);
     }
 }
