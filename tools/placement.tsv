@@ -1437,7 +1437,6 @@ step_declared	store-projector.hirsel	store	store	-
 projector_slot	store-projector.hirsel	store	store	-
 main_commit_version	store-projector.hirsel	store	store	-
 projector_names	store-projector.hirsel	store	store	-
-project_step	store-projector.hirsel	store	store	-
 binding	store-projector.hirsel	store	store	-
 live	store-projector.hirsel	store	store	-
 projection_row	store-projector.hirsel	store	store	-
@@ -2755,7 +2754,6 @@ run_with_reply	store.hirsel	store	store	-
 run_on_with_reply	store.hirsel	store	store	-
 store_body_on	store.hirsel	store	store	-
 handoff	store.hirsel	store	store	-
-maybe_checkpoint	store.hirsel	store	store	-
 Ran	store.hirsel	txn	txn	L12
 Stage	store.hirsel	txn	txn	L12
 Finished	store.hirsel	txn	txn	L12

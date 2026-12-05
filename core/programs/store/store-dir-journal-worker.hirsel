@@ -276,9 +276,6 @@ pub fn log_unit_worker(take input: LogUnitStart) -> Result[(), types.Failure] wa
         returned: take returned,
         ..,
     ) = take input
-    // A dequeued RotateBg reply lives here until the rotation completes, so
-    // every exit below answers it exactly once.
-    let mut rotation_reply: Option[core.Client[WriteNotice]] = None
     let result = log_unit_run(
         d,
         clock,
@@ -299,7 +296,6 @@ pub fn log_unit_worker(take input: LogUnitStart) -> Result[(), types.Failure] wa
         cadence_spec,
         zero_extension,
         take scratch,
-        mut rotation_reply,
     )
     // Every post-ready failure reaches the written, ack and synced waiters
     // before the command inbox and the buffer return sender are released.
@@ -307,9 +303,6 @@ pub fn log_unit_worker(take input: LogUnitStart) -> Result[(), types.Failure] wa
     // journal service for them as Closed. Join keeps the typed failure.
     if let Error(failure) = result {
         let e = terminal_cause(failure)
-        if let Some(to) = take rotation_reply {
-            let _ = conn.try_send(to, WriteFailed(e))
-        }
         // The written channel keeps a slot for this notice: the head reads
         // every Written it asks for before its next command.
         let _ = conn.send(notices, WriteFailed(e))
@@ -347,7 +340,6 @@ fn log_unit_run(
     cadence_spec: JournalCadence,
     zero_extension: bool,
     take scratch: JournalBuffers,
-    mut rotation_reply: Option[core.Client[WriteNotice]],
 ) -> Result[(), types.Failure] waits {
     let mut segment_file = take segment
     let mut end_handle = take end_file
@@ -519,10 +511,6 @@ fn log_unit_run(
             Some(Rotate(new_seq, previous_end)) => {
                 rotate_target = Some((new_seq, previous_end))
             },
-            Some(RotateBg(new_seq, previous_end, take reply)) => {
-                rotation_reply = Some(take reply)
-                rotate_target = Some((new_seq, previous_end))
-            },
             Some(ZeroExtension(enabled)) => {
                 window_limit = if enabled {
                     order.max(
@@ -598,14 +586,7 @@ fn log_unit_run(
             list.clear(mut active)
             list.append(mut active, new_header)
             group_start = list.len(active)
-            match replace(mut rotation_reply, None) {
-                Some(to) => {
-                    let _ = conn.try_send(to, Written)
-                },
-                None => {
-                    let _ = conn.try_send(notices, Written)
-                },
-            }
+            let _ = conn.try_send(notices, Written)
         }
         if closing {
             manifest.disk_io(host.close(take segment_file))?

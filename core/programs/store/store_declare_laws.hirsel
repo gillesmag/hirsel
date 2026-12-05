@@ -2333,7 +2333,7 @@ fn test_declaration_rebinds_index_ranges(c: Clock) -> Result[(), Error] waits {
     let _ = seal(mut db, take second)?
     // Unbounded: steps the index build until it finishes.
     while let Some(_) = index_build_step(mut db, 16)? forever {}
-    let swept = sweep_expired(mut db, Limits(rows: 16, byte_limit: 4096))?
+    let swept = sweep_expired(mut db, Limits(rows: 16, byte_limit: 4096, postings: 4096))?
     if swept.rows != 1
         || typed_value(snapshot(db), items, 1) != 0
         || typed_value(snapshot(db), items, 2) != 2 {

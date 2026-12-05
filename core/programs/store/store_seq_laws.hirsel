@@ -540,7 +540,7 @@ fn test_seq_transactions(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
         mut model,
         [SeqInsert(13), SeqChange(3, 33), SeqInsert(14), SeqRemove(4)],
     )?
-    let swept = sweep_expired(mut db, Limits(rows: 1, byte_limit: 4096))?
+    let swept = sweep_expired(mut db, Limits(rows: 1, byte_limit: 4096, postings: 4096))?
     if swept.rows != 1 || seq_model_apply(mut model, SeqRemove(3)) != (None, true) {
         fail("sequence fixture did not expire the replaced row")
     }

@@ -801,7 +801,7 @@ fn span_page(
         ),
         None => (limits.rows, limits.byte_limit),
     }
-    let page = Limits(rows: rows, byte_limit: byte_limit)
+    let page = Limits(rows: rows, byte_limit: byte_limit, postings: 4096)
     if diffed {
         return store_refused(changes_page(
             session.reader,

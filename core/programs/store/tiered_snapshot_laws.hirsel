@@ -577,7 +577,7 @@ fn l62_snapshot_page_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), E
         rows_handle,
         Unbounded,
         Unbounded,
-        Limits(rows: 1, byte_limit: 1),
+        Limits(rows: 1, byte_limit: 1, postings: 4096),
     )?
     if list.len(first.rows) != 1 || first.rows[0u64] != (1u64, 10u32) || first.byte_count != 18 {
         fail("L62: a one-row page admits the first row even when it exceeds the byte limit")
@@ -585,7 +585,7 @@ fn l62_snapshot_page_reads(db: Db, rows_handle: Table[u64, u32]) -> Result[(), E
     let Some(first_resume) = view first.next else {
         fail("L62: first page has more visible rows")
     }
-    let limit = Limits(rows: 10, byte_limit: 18)
+    let limit = Limits(rows: 10, byte_limit: 18, postings: 4096)
     let Paged(second) = scan_next(read_handle, s, rows_handle, clone(first_resume), limit)? else {
         fail("L62: a resume belongs to the same snapshot")
     }
@@ -687,7 +687,7 @@ fn l62_initial_change_pages(db: Db, rows_handle: Table[u64, u32]) -> Result[(), 
     let lo: Bytes = list.new()
     let mut hi: Bytes = list.new()
     list.push(mut hi, 255u8)
-    let limits = Limits(rows: 2, byte_limit: 36)
+    let limits = Limits(rows: 2, byte_limit: 36, postings: 4096)
     let first = changes_page(read_handle, None, s, lo, hi, limits)?
     if list.len(first.changes) != 2 || list.len(first.trimmed) != 0 || list.len(first.bounds) != 0 {
         fail("L62: the initial page must contain the first two visible rows")
@@ -745,7 +745,7 @@ fn l62_snapshot_index_reads(db: Db, parity: Index[u32, u64, u32, ()]) -> Result[
         || next(read_handle, mut odds)? != None {
         fail("L62: a Cold index scan must read the matching primary row for each index entry")
     }
-    let limits = Limits(rows: 1, byte_limit: 18)
+    let limits = Limits(rows: 1, byte_limit: 18, postings: 4096)
     let first = find_page(read_handle, s, parity, Included(1u32), Included(1u32), limits)?
     if list.len(first.rows) != 1 || first.rows[0u64] != (1u64, 43u32) || first.byte_count != 18 {
         fail("L62: an index page must account for the replayed primary value")

@@ -841,6 +841,7 @@ pub fn reference() -> String {
         upkeep_rows(),
         upkeep_sweep_bytes(),
         upkeep_projector_bytes(),
+        upkeep_projector_postings(),
         upkeep_scrub_bytes(),
         upkeep_rest_ms(),
         upkeep_project_commits(),

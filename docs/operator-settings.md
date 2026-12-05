@@ -100,7 +100,15 @@ Limits row bytes in an expiry sweep. A first oversized row still progresses. Ref
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in bytes. The default is 1048576 and the range is 1 through 18446744073709551615.
 
-Sets the byte budget of each projector step. A first oversized unit still progresses where the Store permits it. Refuses zero and values outside the input type.
+Sets the byte budget of each tend quantum. A first oversized unit still progresses where the Store permits it. Refuses zero and values outside the input type.
+
+<a id="place-upkeep-projector-postings"></a>
+
+## `place.upkeep.projector_postings`
+
+Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in postings. The default is 4096 and the range is 1 through 18446744073709551615.
+
+Sets the postings budget of each projector fold page. A source row that writes more still advances one row per tend quantum. Refuses zero and values outside the input type.
 
 <a id="place-upkeep-scrub-bytes"></a>
 
@@ -124,7 +132,7 @@ Sets the rest after a completed scrub or index walk. A next start outside the St
 
 Runner binds this setting at Place activation. The Place owner can override the default. The value is a `u64` in main-branch commits. The default is 32 and the range is 1 through 18446744073709551615.
 
-Schedules one enabled projector turn between calls after this many commits. Refuses zero and values outside the input type.
+Schedules one tend quantum between calls after this many commits. Refuses zero and values outside the input type.
 
 <a id="place-telemetry-sample-ppm"></a>
 
@@ -178,7 +186,7 @@ Sets the longest a desk pin lives from the frame that took it, however often it 
 
 ## `place.upkeep.jobs`
 
-Runner binds this ordered list of jobs at Place activation. The default order is Build, Sweep, Retention, Project, Scrub, Verify. Only listed jobs run. An empty list disables all upkeep. Unknown or duplicate jobs refuse. Manual Store operations remain available.
+Runner binds this ordered list of jobs at Place activation. The default order is Build, Sweep, Retention, Scrub, Verify. Only listed jobs run. An empty list disables every job. Store maintenance (`tend`) is not a job and runs on every idle turn. Unknown or duplicate jobs refuse, including the retired `Project`. Manual Store operations remain available.
 
 <a id="store-tiered-pager-queue"></a>
 

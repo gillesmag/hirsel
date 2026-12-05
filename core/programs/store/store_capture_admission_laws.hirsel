@@ -11,7 +11,7 @@ fn admission_quick_write(mut _tx: Tx, _env: u64) -> Result[u64, Error] {
 // The tail is read once. A miss the body catches stages sentinel 98 and
 // replies 2; a read that completes stages 99 and replies 1.
 fn admission_catching(mut tx: Tx, env: (ProjectionDecl, Table[u64, Bytes])) -> Result[u64, Error] {
-    match read_tail(tx, env.0, env.1, None, Limits(rows: 16, byte_limit: 4096)) {
+    match read_tail(tx, env.0, env.1, None, Limits(rows: 16, byte_limit: 4096, postings: 4096)) {
         Ok(_) => {
             put(mut tx, env.1, 99, mixed_value(1, 1))?
             Ok(1)

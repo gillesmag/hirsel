@@ -607,15 +607,15 @@ fn store_body_at_with[R, A](
     force_frame: bool,
     body: scoped[view] fn(mut BodyDraft, WriteIndexes) -> Result[R, A],
 ) -> Result[Outcome[R, A], Error] waits {
-    let outcome = append_transaction_at_with(mut db, i, wall, steps, keep_reply, force_frame, body)
-    if let Ok(Refused(Journal(_))) = outcome {
-        return take outcome
+    // TEND-6: backpressure runs after a commit that handed over a frame, so
+    // every admission finds U < H_w or no cut owed, and a run that writes
+    // nothing performs no cut (L91). The commit's own attempt plans no cut
+    // (TEND-5).
+    let outcome = append_transaction_at_with(mut db, i, wall, steps, keep_reply, force_frame, body)?
+    if let Committed(Done(info: Some(_), ..)) = outcome {
+        relieve_journal(mut db)?
     }
-    if let Ok(Committed(Done(info: None, ..))) = outcome {
-        return take outcome
-    }
-    maybe_checkpoint(mut db)?
-    take outcome
+    Ok(take outcome)
 }
 
 fn append_transaction_at[R, A](

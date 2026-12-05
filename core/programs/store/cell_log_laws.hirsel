@@ -763,7 +763,7 @@ fn log_diff_write(
 fn log_diff_pages(r: Reader, a: Snapshot, b: Snapshot, id: u32) -> Result[(), Error] waits {
     let low = publish_law_key(id, 1)
     let high = publish_law_key(id, 5)
-    let limit = Limits(rows: 2, byte_limit: 24)
+    let limit = Limits(rows: 2, byte_limit: 24, postings: 4096)
     let page = changes_page(r, Some(clone(a)), b, low, high, limit)?
     cell_law_require(
         list.len(page.trimmed) == 1 && list.len(page.changes) == 0 && list.len(page.bounds) == 0,
@@ -785,7 +785,7 @@ fn log_diff_pages(r: Reader, a: Snapshot, b: Snapshot, id: u32) -> Result[(), Er
         b,
         low,
         publish_law_key(id, 2),
-        Limits(rows: 1, byte_limit: 1),
+        Limits(rows: 1, byte_limit: 1, postings: 4096),
     )?
     cell_law_require(
         list.len(inside.trimmed) == 1
@@ -799,7 +799,7 @@ fn log_diff_pages(r: Reader, a: Snapshot, b: Snapshot, id: u32) -> Result[(), Er
         b,
         failure_result_from_rep(catalog.prefix(id))?,
         high,
-        Limits(rows: 1, byte_limit: 4),
+        Limits(rows: 1, byte_limit: 4, postings: 4096),
     )?
     cell_law_require(
         list.len(bounds_page.bounds) == 1 && bounds_page.next == Some(publish_law_key(id, 0)),

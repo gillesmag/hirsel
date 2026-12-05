@@ -146,7 +146,8 @@ publication. Closing the writer leaves readers' last snapshots usable.
 **Keyset pages.**
 `scan_page(mut r, s, t, lo, hi, limits)` and `find_page(mut r, s, index, lo, hi, limits)`
 read one bounded page from the same byte cursor as `scan` and `find`.
-`Limits{rows, byte_limit}` refuses zero with `Missing("rows")` or `Missing("bytes")`.
+`Limits{rows, byte_limit, postings}` refuses zero with `Missing("rows")` or `Missing("bytes")`;
+a page ignores `postings`, which only a projector's fold pages meter (`tend` refuses zero with `Missing("postings")`).
 A row counts its data-tree key plus its stored value, and a page holds at least
 one row when one remains. `Page{rows, byte_count, next}` has `next` = None exactly
 on the last page. `Resume` is `send`, not `codec`. It binds the Snapshot's
@@ -427,16 +428,21 @@ pub type Source = Local | Follower(Follower)
 pub opaque type ProjectionDecl: shareable + inert + send
 pub type Delta[K, V] { generation: u32, at: u64, key: K, value: Option[V] }
 pub type Fold[E: inert + send, K, V, A]: send { env: E,
-        apply: StaticFn[fn(mut Tx, E, Delta[K, V]) -> Result[(), A]],
+        apply: StaticFn[fn(mut Tx, E, Delta[K, V]) -> Result[u64, A]],
         merge: StaticFn[fn(mut Tx, E, Merge, Limits) -> Result[Option[Bytes], A]],
         drop: StaticFn[fn(mut Tx, E, u32, Limits) -> Result[bool, A]] }
 pub type Stepped = Folded(u64) | Paged(u64) | Published(u64) | Merging | Merged(u32) | Dropped(u32) | Reloaded | Idle
-pub type ProjectError[A] = Store(Error) | Apply(A) | Stopped(OutOfTime)
+pub type ProjectError[A] = Store(Error) | Apply(A) | Stopped(OutOfTime) | Raised(Causes)
 pub fn projection(mut d: Declare, name: String) -> Result[ProjectionDecl, Error]
 pub fn projector[K, V, E: inert + send](mut d: Declare, decl: ProjectionDecl, source: Table[K, V], from: Source,
         fold: Fold[E, K, V, Error], c: Cadence, steps: u64) -> Result[(), Error]
 pub fn projector_names(db: Db) -> List[String]
-pub fn project_step(mut db: Db, name: String, limits: Limits) -> Result[Stepped, ProjectError[Error]] waits
+pub type CutStage = Pin | Participants | Staging | Account | Lineage | Closure | Frames | Layout | Lists
+        | Emit | Retire | Publish | Install | Remove
+pub type Tended = Cut(CutStage) | Removed(u64) | Projected(String, Stepped) | Idle
+pub type Debt { did: Tended, cut: Option[CutStage], journal: u64, tail: u64, merges: u64, retiring: u64, removals: u64 }
+pub fn tend(mut db: Db, limits: Limits) -> Result[Debt, ProjectError[Error]] waits
+pub fn idle(d: Debt) -> bool
 pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits
 pub type Tail[K, V] { rows: List[(K, Option[V])], next: Option[Bytes] }
 pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume: Option[Bytes], l: Limits) -> Result[Option[Tail[K, V]], Error]
@@ -450,9 +456,13 @@ pub fn live(row: Projection, b: Binding) -> Option[Live]
   same `Declare`: the source Table (in `db` for `Local`, read through a follower for
   `Follower`), the fold (`code.describe` of each callback), a cadence (`cadence()`) and
   the step bound of every fold commit. `seal` hands it to the Db.
-- **The head steps it.** A runner's head runs `project_step` on its idle turns, so a
-  place needs no driver of its own; without a runner, call
-  `project_step(mut db, name, limits)` yourself. A projector is not stepped anywhere else.
+- **`tend` steps it.** `tend(mut db, limits)` runs one quantum of Store maintenance: a
+  stage of a due cut, a removal, or a step of a registered projector, in rotation
+  (STORE-SPEC TEND-1, TEND-9). A runner's head calls it on its idle turns, so a place
+  needs no driver of its own; without a runner, call it yourself until `idle(debt)`. A
+  commit never plans a cut. A fold's `apply` returns the postings it wrote, and a fold
+  page stops once they reach `limits.postings`, after at least one row. A projector
+  whose fold is refused or traps is skipped until reopen or `rebuild`.
 - **The row binds its source.** The row records the source's StoreId, branch and table
   id. Registering it on another source retires every generation and rebuilds, and `live`
   returns None until then. Each commit re-reads the row and writes nothing if it changed

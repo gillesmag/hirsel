@@ -771,8 +771,8 @@ fn l63_cold_snapshot_diffs(
     }
     let target = snapshot(db)
     let read_handle = reader(db)?
-    let whole = Limits(rows: 64, byte_limit: VALUE_LIMIT + 1048576)
-    let single = Limits(rows: 1, byte_limit: 1)
+    let whole = Limits(rows: 64, byte_limit: VALUE_LIMIT + 1048576, postings: 4096)
+    let single = Limits(rows: 1, byte_limit: 1, postings: 4096)
     l63_check_diff(
         l63_paged_changes(read_handle, base, target, whole)?,
         rows_handle,
@@ -1226,8 +1226,8 @@ fn test_l63_change_pages_between_large_cold_snapshots(
     }
     let target = snapshot(db)
     let read_handle = reader(db)?
-    let whole = Limits(rows: 64, byte_limit: VALUE_LIMIT + 1048576)
-    let single = Limits(rows: 1, byte_limit: 1)
+    let whole = Limits(rows: 64, byte_limit: VALUE_LIMIT + 1048576, postings: 4096)
+    let single = Limits(rows: 1, byte_limit: 1, postings: 4096)
     let mut forward: List[(u64, Option[u32])] = list.new()
     list.push(mut forward, (0u64, None))
     list.push(mut forward, (3u64, Some(7u32)))

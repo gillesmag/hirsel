@@ -598,7 +598,7 @@ fn object_import_rows(
     table_handle: Table[u64, u64],
     expected: Map[u64, u64],
 ) -> Result[(), Error] waits {
-    let limit = Limits(rows: 2, byte_limit: 1024)
+    let limit = Limits(rows: 2, byte_limit: 1024, postings: 4096)
     let mut batch = scan_page(read_handle, visible, table_handle, Unbounded, Unbounded, limit)?
     let mut seen = 0u64
     let mut previous: Option[u64] = None

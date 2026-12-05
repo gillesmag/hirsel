@@ -93,7 +93,7 @@ fn diff_all(
             b,
             low,
             high,
-            store.Limits(rows: 4096, byte_limit: 16777216),
+            store.Limits(rows: 4096, byte_limit: 16777216, postings: 4096),
         ))
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {
             fail("changes bench: unexpected trims")

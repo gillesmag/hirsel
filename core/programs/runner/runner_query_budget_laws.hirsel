@@ -100,7 +100,14 @@ fn budget_reader_allocation(db: store.Db, h: Qh) -> bool waits {
         store.next_span_change(read_handle, mut cursor)
     }
     let page = bound bytes 0 {
-        store.changes_page(read_handle, None, s, lo, hi, store.Limits(rows: 1, byte_limit: 1))
+        store.changes_page(
+            read_handle,
+            None,
+            s,
+            lo,
+            hi,
+            store.Limits(rows: 1, byte_limit: 1, postings: 4096),
+        )
     }
     match (view opened, view selected, view page) {
         (

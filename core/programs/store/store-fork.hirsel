@@ -170,6 +170,5 @@ fn fork_live(mut db: Db, name: String, parent: u64) -> Result[(Branch, Ticket), 
     if exact {
         db.accounting.settled = db.accounting.changes
     }
-    maybe_checkpoint_sync(mut db)?
     Ok((Branch(store: store, id: id), fork_ticket))
 }

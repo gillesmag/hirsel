@@ -125,6 +125,9 @@ fn secure_direct_writes(
     if list.len(writes) == 0 {
         return Ok(())
     }
+    // TEND-6 "Writes that wait": from a pin to its publish nothing else takes
+    // a pack seq, so an introduction runs the cut in flight to its install.
+    finish_tended_cut(mut db)?
     let candidate = disk_allocation(
         scoped fn() -> Result[manifest.DirectPacks, Error] {
             let mut introduced: List[Arc[format.DirectBlob]] = list.with_capacity(list.len(writes))

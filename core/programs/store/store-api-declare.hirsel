@@ -1155,7 +1155,7 @@ pub fn seal(mut db: Db, take d: Declare) -> Result[Ticket, Error] waits {
             },
         }
         bind_retention(mut db, take retained)
-        db.projectors = take registered
+        install_projectors(mut db, take registered)
         return Ok(committed)
     }
     indexes.install_declaration(
@@ -1164,7 +1164,7 @@ pub fn seal(mut db: Db, take d: Declare) -> Result[Ticket, Error] waits {
         false,
     )
     bind_retention(mut db, take retained)
-    db.projectors = take registered
+    install_projectors(mut db, take registered)
     Ok(Ticket(
         store: db.store,
         open: open_number(db),

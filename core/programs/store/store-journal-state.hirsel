@@ -6,7 +6,6 @@ pub type DirJournalMsg: send + cross =
     | OversizedPart(Bytes)
     | OversizedEnd(Bytes, u64, u64)
     | Rotate(u64, u64)
-    | RotateBg(u64, u64, core.Client[WriteNotice])
     | ZeroExtension(bool)
     | Barrier
 
@@ -322,33 +321,6 @@ pub fn rotate(
         },
         Error(_) => Ok(true),
     }
-}
-
-pub fn rotate_bg_pair() -> Result[(core.Client[WriteNotice], Inbox[WriteNotice]), types.Failure] {
-    manifest.disk_allocation(
-        scoped fn() -> Result[(core.Client[WriteNotice], Inbox[WriteNotice]), types.Failure] {
-            let made: Result[
-                (core.Client[WriteNotice], Inbox[WriteNotice]),
-                Capacity,
-            ] = conn.new(1, bytes 0)
-            types.capacity(take made)
-        },
-    )
-}
-
-pub fn rotate_bg_send(
-    mut state: DirJournalState,
-    seq: u64,
-    previous: u64,
-    take reply: core.Client[WriteNotice],
-) -> Result[bool, types.Failure] waits {
-    submit_group(state, true)?
-    Ok(
-        match conn.send(state.journal, RotateBg(seq, previous, take reply)) {
-            Ok(()) => false,
-            Error(_) => true,
-        },
-    )
 }
 
 pub fn close_directory(

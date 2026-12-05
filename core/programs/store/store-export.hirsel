@@ -219,7 +219,7 @@ fn begin_copy(
     take attempt: Bytes,
     activation: Option[u64],
 ) -> Result[ExportCopy, DeployError] waits {
-    deploy_result(finish_bg_cut(mut db))?
+    deploy_result(settle_maintenance(mut db))?
     deploy_result(healthy(db))?
     if !is_disk(db) || list.len(attempt) != 16 {
         return Error(ExportMismatch)

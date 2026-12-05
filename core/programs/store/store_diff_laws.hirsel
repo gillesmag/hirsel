@@ -64,7 +64,7 @@ fn diff_oracle_pair(seed: u64) -> Result[(), Error] {
     loop forever {
         let mut left = read.start_diff(Some(view a), resume)
         let mut right = read.start_diff(Some(view b), resume)
-        let mut output = change_output(Some(Limits(rows: 256, byte_limit: 1048576)))
+        let mut output = change_output(Some(Limits(rows: 256, byte_limit: 1048576, postings: 4096)))
         let _ = page_change_rows(mut output, 1, mut left, mut right, Some(clone(high)))?
         for change in output.rows {
             let key = list.slice(change.tree_key, 4, list.len(change.tree_key))
@@ -107,7 +107,13 @@ fn budget_tail_rows(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) -> Result[u6
     loop forever {
         let Some(
             Tail(rows: take rows, next: take after),
-        ) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 256, byte_limit: 1048576))? else {
+        ) = read_tail(
+            tx,
+            env.0,
+            env.1,
+            take resume,
+            Limits(rows: 256, byte_limit: 1048576, postings: 4096),
+        )? else {
             fail("step budget fixture has no published projection")
         }
         total += list.len(rows)
@@ -139,7 +145,7 @@ fn read_tail_step_budget(c: Clock) -> Result[(), Error] waits {
             fail("step budget fixture fill did not commit")
         }
     }
-    project_until_idle(mut db, Limits(rows: 1024, byte_limit: 1048576))?
+    project_until_idle(mut db, Limits(rows: 1024, byte_limit: 1048576, postings: 4096))?
     let changed = run(
         mut db,
         None,

@@ -1091,7 +1091,7 @@ fn read_failed(problem: store.Error) -> bool {
 }
 
 fn publication_page_limits() -> store.Limits {
-    store.Limits(rows: 64u64, byte_limit: store.VALUE_LIMIT + 1048576u64)
+    store.Limits(rows: 64u64, byte_limit: store.VALUE_LIMIT + 1048576u64, postings: 4096)
 }
 
 // The exclusive upper end of the clock keys up to `to`.

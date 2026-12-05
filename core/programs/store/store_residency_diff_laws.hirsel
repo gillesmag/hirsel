@@ -136,7 +136,7 @@ fn residency_snapshot_diffs(
     residency_rows_are(ab, t, forward, "L109: changes from a Tiered Snapshot to a Memory one")?
     let Changes(rows: take ba, ..) = changes(r, b, a)?
     residency_rows_are(ba, t, backward, "L109: changes from a Memory Snapshot to a Tiered one")?
-    let single = Limits(rows: 1, byte_limit: VALUE_LIMIT + 1048576)
+    let single = Limits(rows: 1, byte_limit: VALUE_LIMIT + 1048576, postings: 4096)
     residency_rows_are(
         residency_pages(r, a, b, t, single)?,
         t,

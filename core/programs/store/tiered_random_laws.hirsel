@@ -570,7 +570,7 @@ fn random_paged(
             b,
             low,
             hi,
-            Limits(rows: per_page, byte_limit: VALUE_LIMIT + 1048576),
+            Limits(rows: per_page, byte_limit: VALUE_LIMIT + 1048576, postings: 4096),
         )?
         if list.len(page.trimmed) != 0 || list.len(page.bounds) != 0 {
             fail("L69 random: a diff of tables has no trims or bounds")

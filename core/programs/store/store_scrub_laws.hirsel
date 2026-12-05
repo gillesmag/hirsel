@@ -348,8 +348,8 @@ fn disk_test_scrub_damage_budget(
 // cut unlinks exactly the packs no longer listed.
 @test
 fn disk_test_scrub_lease(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
-    for idle in [false, true] {
-        leased_scrub_across_cut(d, c, r, tasks, idle)?
+    for quiet in [false, true] {
+        leased_scrub_across_cut(d, c, r, tasks, quiet)?
     }
     Ok(())
 }
@@ -359,7 +359,7 @@ fn leased_scrub_across_cut(
     c: Clock,
     r: Random,
     tasks: Tasks,
-    idle: bool,
+    quiet: bool,
 ) -> Result[(), Error] waits {
     let path = disk_test_directory(d)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
@@ -373,7 +373,7 @@ fn leased_scrub_across_cut(
         Error(Missing(key)) if key == "store.scrub.target_ms" => (),
         _ => fail("a paced tour needs an owner-supplied rate and slice"),
     }
-    let mut tour = if idle {
+    let mut tour = if quiet {
         begin_maintenance_scrub_with_mode(mut db, 0, Buffered)?
     } else {
         begin_scrub(mut db)?

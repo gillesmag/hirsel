@@ -133,3 +133,373 @@ fn csim_liveness(
     }
     Ok(())
 }
+
+// ---- O4: tended cut (STORE-SPEC §11.12a TEND-2, TEND-5) ----------------------
+// Rows seeded before the measured commits, so planning a cut walks every page.
+const TEND_SEED_ROWS: u64 = 8192
+
+const TEND_SEED_BATCH: u64 = 128
+
+const TEND_COMMITS: u64 = 48
+
+fn tend_edits(first: u64, n: u64, edit: u8) -> List[(u64, Option[u8])] {
+    let mut edits: List[(u64, Option[u8])] = list.with_capacity(n)
+    for k in first .. first + n {
+        list.push(mut edits, (k, Some(edit)))
+    }
+    take edits
+}
+
+// One commit of `edits` to main with no step grant of its own, so every step
+// it takes counts against the caller's bound.
+fn tend_commit(mut db: Db, rows: Table[u64, Bytes], edits: List[(u64, Option[u8])]) -> bool waits {
+    let main = main_branch(db)
+    let job = CsimTx(table: clone(rows), edits: clone(edits))
+    let outcome = run_on(
+        mut db,
+        main,
+        None,
+        copy_env(job),
+        fn(mut tx: Tx, env: CsimTx) -> Result[(), Error] {
+            for (k, edit) in env.edits {
+                if let Some(e) = edit {
+                    put(mut tx, env.table, k, csim_value(k, e))?
+                }
+            }
+            Ok(())
+        },
+    )
+    match outcome {
+        Ok(Committed(_)) => true,
+        _ => false,
+    }
+}
+
+// A seeded store on a fresh sim disk. With `cutting` false, checkpoint_bytes
+// is out of reach, so no commit ever finds a cut due.
+fn tend_store(
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+    cutting: bool,
+    seeded: u64,
+) -> Result[(Db, Table[u64, Bytes], Dir, Task[std.sim.fs.Fs]), Error] waits {
+    let mut options = csim_publication_options()
+    if !cutting {
+        options.checkpoint_bytes = 4194304
+        options.journal_limit = 12582912
+    }
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3700), 16777216)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let rows = csim_schema(mut db)?
+    for b in 0u64 .. seeded / TEND_SEED_BATCH {
+        if !tend_commit(mut db, rows, tend_edits(b * TEND_SEED_BATCH, TEND_SEED_BATCH, 0u8)) {
+            return Error(Missing("tend: a seed commit failed"))
+        }
+    }
+    Ok((take db, rows, root, take server))
+}
+
+// A commit's step grant: twice the worst measured commit of 4 rows on this
+// store when no cut is ever due (57,784 steps at 30312). A commit that plans
+// any cut stage over the seeded rows passes it.
+const TEND_COMMIT_STEPS: u64 = 131072
+
+pub const TEND_LAW_LIMITS: Limits = Limits(rows: 128, byte_limit: 1048576, postings: 4096)
+
+// One `tend` quantum with the law limits, its projector refusals as Store errors.
+fn tend_law(mut db: Db) -> Result[Debt, Error] waits {
+    match tend(mut db, TEND_LAW_LIMITS) {
+        Ok(take debt) => Ok(take debt),
+        Error(Store(e)) => Error(e),
+        Error(Apply(e)) => Error(e),
+        Error(Stopped(_)) => Error(Missing("tend: a fold passed its steps")),
+        Error(Raised(_)) => Error(Missing("tend: a fold trapped")),
+    }
+}
+
+// Quanta until the debt is idle; a store whose debt never settles fails.
+fn tend_until_idle(mut db: Db) -> Result[u64, Error] waits {
+    // Bounded by the 4096-quantum allowance below.
+    for quanta in 1u64 .. 4097 {
+        if idle(tend_law(mut db)?) {
+            return Ok(quanta)
+        }
+    }
+    Error(Missing("tend: the debt did not return to idle within 4096 quanta"))
+}
+
+// O4 (STORE-SPEC TEND-5): with cuts falling due throughout and a tend quantum
+// after every commit, every commit fits a grant that no cut planning fits,
+// the window installs cuts, and the debt returns to idle.
+@test
+fn tend_commit_path_plans_no_cut(tasks: Tasks) -> Result[(), String] waits {
+    let (c, _) = provide.clock(0, 0)
+    let r = provide.random(3700)
+    let (take db, rows, root, take server) = match tend_store(tasks, c, r, true, TEND_SEED_ROWS) {
+        Ok(take made) => take made,
+        Error(_) => return Error("O4: the seeded store did not open"),
+    }
+    let before = db.accounting.checkpointed
+    let mut owned = take db
+    for i in 0u64 .. TEND_COMMITS {
+        let measured = bound steps TEND_COMMIT_STEPS {
+            let mut active = take owned
+            let done = tend_commit(mut active, rows, tend_edits(i * 97 % TEND_SEED_ROWS, 4, 1u8))
+            (take active, done)
+        }
+        match take measured {
+            Ok((take back, true)) => {
+                owned = take back
+            },
+            Ok((_, false)) => return Error(string.from("O4: commit \(i) failed")),
+            Error(
+                _,
+            ) => return Error(string.from(
+                "O4: commit \(i) passed its grant: the commit path planned a cut",
+            )),
+        }
+        if let Error(_) = tend_law(mut owned) {
+            return Error(string.from("O4: the quantum after commit \(i) was refused"))
+        }
+    }
+    if let Error(_) = tend_until_idle(mut owned) {
+        return Error("O4: the debt did not return to idle")
+    }
+    if owned.accounting.checkpointed == before {
+        return Error("O4: no cut was installed in the window")
+    }
+    drop(take owned)
+    let _ = sim_disk_unmount(take root, take server)
+    Ok(())
+}
+
+// ---- O5: a power cut at each TEND-5 stage boundary ---------------------------
+const O5_SEED_ROWS: u64 = 1024
+
+const O5_STAGES: u64 = 14
+
+fn o5_stage_rank(s: CutStage) -> u64 {
+    match s {
+        Pin => 0,
+        Participants => 1,
+        Staging => 2,
+        Account => 3,
+        Lineage => 4,
+        Closure => 5,
+        Frames => 6,
+        Layout => 7,
+        Lists => 8,
+        Emit => 9,
+        Retire => 10,
+        Publish => 11,
+        Install => 12,
+        Remove => 13,
+    }
+}
+
+// Every pack file in `dir` is one the store lists. Run once `tend` is idle,
+// so no removal is owed: a pack a crashed cut wrote and never published, or
+// one a published cut retired and never unlinked, shows as a leak.
+fn o5_packs_listed(db: Db, dir: Dir) -> Result[bool, Error] waits {
+    let mut listed: Map[String, ()] = map.new()
+    let mut packs = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
+    // Unbounded: walks the listing once.
+    while let Some((seq, _)) = std.omap.next(mut packs) forever {
+        map.insert(mut listed, failure_result_from_rep(manifest.paged_pack_path(seq))?, ())
+    }
+    let mut files: List[std.dir.Entry] = list.new()
+    std.dir.list(dir, mut files, None) ?=> |_| Missing("o5: the store directory did not list")
+    for entry in files {
+        if string.starts_with(entry.name, "p-") && !map.contains(listed, entry.name) {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
+// The rows every O5 cut run holds: each seeded key at edit 0, then the keys
+// of `commits` four-row commits at edit 1 (tend_edits).
+fn o5_expected(commits: u64) -> Map[u64, u8] {
+    let mut rows: Map[u64, u8] = map.new()
+    for k in 0u64 .. O5_SEED_ROWS {
+        map.insert(mut rows, k, 0u8)
+    }
+    for i in 0u64 .. commits {
+        for k in (i * 97) % O5_SEED_ROWS .. (i * 97) % O5_SEED_ROWS + 4 {
+            map.insert(mut rows, k, 1u8)
+        }
+    }
+    take rows
+}
+
+// Every row of main as its edit; a row whose value is not `csim_value` of
+// its own key and edit fails the read. csim_read stops at CSIM_KEYS.
+fn o5_read(db: Db, rows: Table[u64, Bytes], s: Snapshot) -> Result[Map[u64, u8], Error] waits {
+    let rd = reader(db)?
+    let mut found: Map[u64, u8] = map.new()
+    let mut scanned = scan(rd, s, rows, Unbounded, Unbounded)?
+    // Unbounded: ends when the scan has walked every row.
+    loop forever {
+        match next(rd, mut scanned)? {
+            Some((k, v)) => {
+                if list.len(v) == 0 || v != csim_value(k, v[0]) || map.contains(found, k) {
+                    return Error(Missing("o5: a row reads a value it was never given"))
+                }
+                map.insert(mut found, k, v[0])
+            },
+            None => break,
+        }
+    }
+    Ok(take found)
+}
+
+// One run of the stage law: seed, settle, commit until a cut is due, make
+// every commit durable, run quanta until stage `target` has run, then cut
+// power. After recovery every row reads its edit, `tend` reaches idle, and
+// no pack file leaks. None when the cut finished without running `target`.
+fn o5_cut_point(tasks: Tasks, target: u64) -> Result[Option[()], String] waits {
+    let (c, _) = provide.clock(0, 0)
+    let r = provide.random(3800 + target)
+    let options = csim_publication_options()
+    let (take db, rows, root, take server) = match tend_store(tasks, c, r, true, O5_SEED_ROWS) {
+        Ok(take made) => take made,
+        Error(_) => return Error(string.from("O5: the store for stage \(target) did not open")),
+    }
+    let mut owned = take db
+    if let Error(_) = tend_until_idle(mut owned) {
+        return Error(string.from("O5: the seeded store for stage \(target) did not settle"))
+    }
+    let main = main_branch(owned)
+    let mut commits = 0u64
+    let mut newest: Option[Ticket] = None
+    while !cut_due(owned) && commits < 512 limit 512 {
+        match csim_commit(
+            mut owned,
+            main,
+            rows,
+            tend_edits((commits * 97) % O5_SEED_ROWS, 4, 1u8),
+        ) {
+            Ok(Some(t)) => {
+                newest = Some(t)
+            },
+            _ => return Error(string.from("O5: commit \(commits) for stage \(target) failed")),
+        }
+        commits += 1
+    }
+    let Some(t) = newest else {
+        return Error(string.from("O5: no commit for stage \(target)"))
+    }
+    if !cut_due(owned) {
+        return Error(string.from("O5: no cut fell due for stage \(target)"))
+    }
+    if let Error(_) = durable(mut owned, t) {
+        return Error(string.from("O5: the commits for stage \(target) did not become durable"))
+    }
+    let mut reached = false
+    for _ in 0u64 .. 4096 {
+        let debt = match tend_law(mut owned) {
+            Ok(take debt) => take debt,
+            Error(
+                _,
+            ) => return Error(string.from("O5: a quantum before stage \(target) was refused")),
+        }
+        // TEND-7: the Remove stage reports as Removed(n), the names it unlinked.
+        let ran = match debt.did {
+            Cut(done) => o5_stage_rank(done) == target,
+            Removed(n) => n > 0 && target == o5_stage_rank(Remove),
+            _ => false,
+        }
+        if ran {
+            reached = true
+            break
+        }
+        if option.is_none(debt.cut) && debt.removals == 0 {
+            break
+        }
+    }
+    drop(take owned)
+    let mut image = sim_disk_unmount(take root, take server)
+    if !reached {
+        return Ok(None)
+    }
+    let mut plan = std.sim.world.plan(3900 + target)
+    std.sim.fs.crash(mut image, mut plan)
+    let (
+        again,
+        restarted,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(3950 + target), 16777216)
+    let dir = host.open_dir(again, "store")
+        ?=> |_| string.from("O5: the store directory is gone after stage \(target)")
+    let mut reopened_options = clone(options)
+    reopened_options.create = false
+    let mut recovered = match open_funded(tasks, dir, c, r, reopened_options) {
+        Ok(take opened) => take opened,
+        Error(
+            _,
+        ) => return Error(string.from(
+            "O5: the store did not reopen after a power cut at stage \(target)",
+        )),
+    }
+    let rows_again = csim_schema(mut recovered)
+        ?=> |_| string.from("O5: the schema did not bind after stage \(target)")
+    let s = snapshot_of(recovered, main_branch(recovered))
+        ?=> |_| string.from("O5: main is gone after stage \(target)")
+    let found = match o5_read(recovered, rows_again, s) {
+        Ok(take got) => take got,
+        Error(
+            _,
+        ) => return Error(string.from(
+            "O5: main is unreadable after a power cut at stage \(target)",
+        )),
+    }
+    let wanted = o5_expected(commits)
+    if map.len(found) != map.len(wanted) {
+        return Error(string.from("O5: a power cut at stage \(target) changed the durable rows"))
+    }
+    for (k, edit) in wanted {
+        if option.copied(map.get(found, k)) != Some(edit) {
+            return Error(string.from("O5: key \(k) lost its durable edit at stage \(target)"))
+        }
+    }
+    if let Error(_) = tend_until_idle(mut recovered) {
+        return Error(string.from(
+            "O5: the resumed debt after stage \(target) did not return to idle",
+        ))
+    }
+    match o5_packs_listed(recovered, dir) {
+        Ok(true) => (),
+        _ => return Error(string.from(
+            "O5: a pack file leaked after a power cut at stage \(target)",
+        )),
+    }
+    close(take recovered)
+        ?=> |_| string.from("O5: the recovered store did not close after stage \(target)")
+    let _ = sim_disk_unmount(take again, take restarted)
+    Ok(Some(()))
+}
+
+// O5 (STORE-SPEC TEND-5, TEND-8): a power cut after each stage of a tended
+// cut. Oracle: the rows the law wrote and made durable, and the directory
+// listing. Every stage a Directory cut runs is reached at least once.
+@test
+fn tend_cut_survives_power_cut_at_each_stage(tasks: Tasks) -> Result[(), String] waits {
+    let mut missed = string.new()
+    for target in 0u64 .. O5_STAGES {
+        if let None = o5_cut_point(tasks, target)? {
+            string.push(mut missed, " \(target)")
+        }
+    }
+    if string.byte_len(missed) != 0 {
+        return Error(string.from("O5: no cut ran stages\(missed)"))
+    }
+    Ok(())
+}

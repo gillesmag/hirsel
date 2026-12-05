@@ -1,0 +1,1240 @@
+// STORE-SPEC §11.12a TEND-1–TEND-9: Store's maintenance. `tend` runs one
+// quantum of the debt class TEND-9 selects. A cut runs as stages over the
+// image its pin shared, so no commit plans a cut (TEND-5).
+
+pub type CutStage =
+    Pin
+    | Participants
+    | Staging
+    | Account
+    | Lineage
+    | Closure
+    | Frames
+    | Layout
+    | Lists
+    | Emit
+    | Retire
+    | Publish
+    | Install
+    | Remove
+
+// What one `tend` call did.
+pub type Tended = Cut(CutStage) | Removed(u64) | Projected(String, Stepped) | Idle
+
+pub type Debt {
+    did: Tended,
+    cut: Option[CutStage],
+    journal: u64,
+    tail: u64,
+    merges: u64,
+    retiring: u64,
+    removals: u64
+}
+
+// No class owes a quantum. `journal` is reported, not owed: U stays above 0
+// between cuts, and a due cut shows as `cut`.
+pub fn idle(d: Debt) -> bool {
+    match d.cut {
+        Some(_) => false,
+        None => d.tail == 0 && d.merges == 0 && d.retiring == 0 && d.removals == 0,
+    }
+}
+
+// One name a published cut's removal plan owes (AP16 step 6).
+type RemovalName = RemovePack(seq: u64) | RemoveSegment(seq: u64) | RemoveReceipt(generation: u64)
+
+// The volatile maintenance state of an open Db (TEND-8). The cut in flight,
+// the published names not yet unlinked, and TEND-9's rotation.
+type TendState {
+    flight: Option[CutFlight],
+    removals: List[RemovalName],
+    removed: u64,
+    // 0 the cut, 1 removal, 2 projector work: the class the last call served.
+    served: u8,
+    next_projector: u64,
+    // A projector's last Idle step, at `accounting.changes`: it owes nothing
+    // until the Db changes again.
+    quiet: Map[String, u64],
+    // Projectors whose step was refused; skipped until reopen or `rebuild`.
+    refused: Map[String, ()]
+}
+
+fn tend_state() -> TendState {
+    TendState(
+        flight: None,
+        removals: list.new(),
+        removed: 0,
+        served: 2,
+        next_projector: 0,
+        quiet: map.new(),
+        refused: map.new(),
+    )
+}
+
+// The stage inputs a plan quantum hands to the next one.
+type CutBasis {
+    staged: pager.TieredCutStage,
+    holders: List[manifest.HeldPage],
+    heads: u64,
+    base: manifest.PageRetryBase,
+    lineage_rows: manifest.Lineage,
+    manifest_bytes: u64,
+    prev_first: u64,
+    damaged: Map[u64, ()],
+    next_stamp: u64
+}
+
+// One attempt at the page plan (`manifest.prepare_page_cut`'s two attempts).
+// The first selects relocations and observes list relocations. A first
+// attempt refused Full(Allocation) with either nonempty retries with neither.
+type CutAttempt {
+    marks: Map[u64, ()],
+    observer: Option[core.Log[bool]],
+    relocated: bool,
+    first: bool
+}
+
+type CutWork =
+    WorkParticipants
+    | WorkStaging(
+        held: List[manifest.HeldPage],
+        roots: List[pages.Roots],
+        branches: List[u32],
+        heads: u64,
+        promote: Option[u64],
+    )
+    | WorkAccount(
+        staged: pager.TieredCutStage,
+        holders: List[manifest.HeldPage],
+        branches: List[u32],
+        heads: u64,
+    )
+    | WorkLineage(
+        staged: pager.TieredCutStage,
+        holders: List[manifest.HeldPage],
+        branches: List[u32],
+        heads: u64,
+        base: manifest.PageRetryBase,
+    )
+    | WorkClosure(plan: CutBasis)
+    | WorkFrames(plan: CutBasis, attempt: CutAttempt)
+    | WorkLayout(plan: CutBasis, attempt: CutAttempt, emission: manifest.CutFrames)
+    | WorkLists(
+        plan: CutBasis,
+        attempt: CutAttempt,
+        candidate: manifest.PageLocations,
+        blobs: manifest.PackRun,
+        data_pages: manifest.PackRun,
+    )
+    | WorkEmit(
+        plan: CutBasis,
+        attempt: CutAttempt,
+        cut_plan: manifest.PagedCutLayout,
+        buffers: manifest.PackBuffers,
+    )
+    | WorkRetire(
+        plan: CutBasis,
+        attempt: CutAttempt,
+        layout: manifest.PagedCutLayout,
+        record: Bytes,
+    )
+    | WorkPublish(plan: CutBasis, prepared: PreparedDiskCut)
+    | WorkInstall(
+        plan: CutBasis,
+        prepared: PreparedDiskCut,
+        settled_tiered: u64,
+        banks: CutBanks,
+        tail_bases: pages.TailBases,
+        resident_pages: u64,
+    )
+
+// A pinned cut (TEND-5 Pin): the holder records and counters it shares, the
+// covered journal prefix and the work its next quantum does.
+type CutFlight {
+    work: CutWork,
+    delta: HolderDelta,
+    target: Option[manifest.TargetLimits],
+    pack_bytes: u64,
+    limit: u64,
+    generation: u64,
+    seq: u64,
+    pinned: pages.HolderTable,
+    slots: Option[pages.HeadSlots],
+    // U at the pin: the prefix the install covers (AP15).
+    covered: u64,
+    // `accounting.changes` at the pin: N1's test that the head still names
+    // the generation.
+    changes: u64,
+    drain_groups: u64,
+    started: u64
+}
+
+fn work_stage(work: CutWork) -> CutStage {
+    match work {
+        WorkParticipants => Participants,
+        WorkStaging(..) => Staging,
+        WorkAccount(..) => Account,
+        WorkLineage(..) => Lineage,
+        WorkClosure(..) => Closure,
+        WorkFrames(..) => Frames,
+        WorkLayout(..) => Layout,
+        WorkLists(..) => Lists,
+        WorkEmit(..) => Emit,
+        WorkRetire(..) => Retire,
+        WorkPublish(..) => Publish,
+        WorkInstall(..) => Install,
+    }
+}
+
+// C-5 and §13.7: a cut is due while none is in flight and `since` passed
+// `checkpoint_bytes`, or open left a replay overlay. Due is a level.
+fn cut_due(db: Db) -> bool {
+    if !is_disk(db) {
+        return false
+    }
+    if let Some(_) = db.tend.flight {
+        return false
+    }
+    queue_accounting(disk_state(db)).since_cut > disk_state(db).options.checkpoint_bytes
+        || object_cut_due(db)
+}
+
+fn cut_owed(db: Db) -> bool {
+    match db.tend.flight {
+        Some(_) => true,
+        None => cut_due(db),
+    }
+}
+
+// TEND-5 Pin. It drains the journal through the last frame sent, resets
+// `since`, rotates to the successor segment and shares the holder records.
+fn pin_cut(
+    mut db: Db,
+    take requested: HolderDelta,
+    target: Option[manifest.TargetLimits],
+    pack_bytes: u64,
+    limit: u64,
+) -> Result[CutFlight, Error] waits {
+    let mut delta = take requested
+    if let NoHolderChange = delta {
+        delta = orphan_owner3_delta(db)
+    }
+    healthy(db)?
+    reconcile_directory_archive(mut db)?
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            edit_accounting(
+                mut state,
+                scoped fn(mut queue: journal.QueueAccounting) {
+                    queue.since_cut = 0
+                },
+            )
+        },
+    )
+    let started = host.mono_ns(db.clock)
+    let final_item = Ticket(
+        store: db.store,
+        open: open_number(db),
+        mark: Journal(db.frame_seq, 0, 0),
+    )
+    let drain_groups = durable_groups(mut db, final_item)?
+    let Some(generation) = int.checked_add(db.accounting.checkpointed, 1) else {
+        return Error(Limit(Ids))
+    }
+    let Some(seq) = int.checked_add(file_seq(db), 1) else {
+        return Error(Limit(Ids))
+    }
+    let slots = prepare_holder_slot(mut db, delta)?
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            manifest.prune_pack_scrubs(mut state.packs)
+            pager.prune_leases(mut state.tiered)
+        },
+    )
+    let id = db.store
+    let previous = file_end(db)
+    disk_rotate(mut db, id, seq, previous)?
+    edit_disk(
+        mut db.disk,
+        scoped fn(mut state: DiskState) {
+            if let DirBackend(mut directory) = state.backend {
+                journal.set_segment(mut directory, seq)
+            }
+        },
+    )
+    Ok(CutFlight(
+        work: WorkParticipants,
+        delta: take delta,
+        target,
+        pack_bytes,
+        limit,
+        generation,
+        seq,
+        pinned: clone(db.holders),
+        slots: take slots,
+        covered: queue_accounting(disk_state(db)).uncovered,
+        changes: db.accounting.changes,
+        drain_groups,
+        started,
+    ))
+}
+
+// A plan quantum reads the pinned holder records, never the head's
+// (invariant PlanPinned). Both tables keep the higher stamp counter, so a
+// stamp drawn on either side is never drawn again.
+fn pinned_quantum(
+    mut db: Db,
+    mut flight: CutFlight,
+    take work: CutWork,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+) -> Result[CutWork, Error] waits {
+    let live_next = pages.holder_next_node(db.holders)
+    if pages.holder_next_node(flight.pinned) < live_next {
+        pages.set_next_node(mut flight.pinned, live_next)
+    }
+    let live_holders = replace(mut db.holders, replace(mut flight.pinned, pages.empty_holders()))
+    let done = plan_quantum(mut db, mut flight, take work, write_seal)
+    flight.pinned = replace(mut db.holders, take live_holders)
+    let pinned_next = pages.holder_next_node(flight.pinned)
+    if pages.holder_next_node(db.holders) < pinned_next {
+        pages.set_next_node(mut db.holders, pinned_next)
+    }
+    take done
+}
+
+fn plan_quantum(
+    mut db: Db,
+    mut flight: CutFlight,
+    take work: CutWork,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+) -> Result[CutWork, Error] waits {
+    match take work {
+        WorkParticipants => {
+            let participants = disk_allocation(
+                scoped fn() -> Result[manifest.CutParticipants, Error] {
+                    cut_participants(db, flight.delta)
+                },
+            )?
+            let manifest.CutParticipants(
+                holders: take held,
+                roots: take roots,
+                branches: take branches,
+                heads: heads,
+                promote: promote,
+            ) = take participants
+            Ok(WorkStaging(
+                held: take held,
+                roots: take roots,
+                branches: take branches,
+                heads,
+                promote,
+            ))
+        },
+        WorkStaging(
+            held: take held,
+            roots: take roots,
+            branches: take branches,
+            heads,
+            promote,
+        ) => {
+            let staged = stage_tiered_cut(
+                db,
+                flight.delta,
+                take roots,
+                branches,
+                heads,
+                promote,
+                flight.pack_bytes,
+                manifest.pack_allocation_next(disk_state(db).packs),
+            )?
+            pages.set_next_node(mut db.holders, staged.stamp_end - 1)
+            raise_materialized_pin(mut flight.delta, staged)
+            let holders = failure_result_from_rep(pager.sealed_cut_holders(take held, staged))?
+            Ok(WorkAccount(
+                staged: take staged,
+                holders: take holders,
+                branches: take branches,
+                heads,
+            ))
+        },
+        WorkAccount(staged: take staged, holders: take holders, branches: take branches, heads) => {
+            let base = cut_page_base(db, holders, staged)?
+            Ok(WorkLineage(
+                staged: take staged,
+                holders: take holders,
+                branches: take branches,
+                heads,
+                base: take base,
+            ))
+        },
+        WorkLineage(
+            staged: take staged,
+            holders: take holders,
+            branches: take branches,
+            heads,
+            base: take base,
+        ) => {
+            let mut settled = take staged
+            let mut based = take base
+            let lineage_rows = settle_cut_lineage(
+                db,
+                flight.delta,
+                branches,
+                mut settled,
+                mut based.locations,
+            )?
+            check_cut_resident(db, flight.delta, based.account)?
+            let manifest_bytes = cut_manifest_size(db, flight.delta)
+            let prev_first = match manifest.pack_deferred(disk_state(db).packs) {
+                Some(low) => low,
+                None => journal.first_live(disk_state(db).retention),
+            }
+            // The closure edits the disk state, so it takes its own copy of
+            // the damaged packs this round's account selects (§11.17), which
+            // is empty unless a tour found damage. Out of memory, the cut
+            // selects no damage and the set stays (U13).
+            let copied = disk_allocation(
+                scoped fn() -> Result[Map[u64, ()], Error] {
+                    let installed = disk_state(db).packs
+                    Ok(manifest.repair_selection(
+                        based.locations,
+                        manifest.pack_damaged(installed),
+                        manifest.pack_repair_account(installed).bytes_left,
+                    ))
+                },
+            )
+            let damaged: Map[u64, ()] = match take copied {
+                Ok(take set) => take set,
+                Error(Full(Allocation(_))) => map.new(),
+                Error(take problem) => return Error(take problem),
+            }
+            Ok(WorkClosure(
+                plan: CutBasis(
+                    staged: take settled,
+                    holders: take holders,
+                    heads,
+                    base: take based,
+                    lineage_rows: take lineage_rows,
+                    manifest_bytes,
+                    prev_first,
+                    damaged: take damaged,
+                    next_stamp: 0,
+                ),
+            ))
+        },
+        WorkClosure(plan: take plan) => {
+            let selected = disk_allocation(
+                scoped fn() -> Result[Map[u64, ()], Error] {
+                    Ok(manifest.relocation_ancestors(
+                        plan.base.locations,
+                        manifest.moved_frames(plan.base.locations, false, plan.damaged),
+                    ))
+                },
+            )
+            let marks = match take selected {
+                Ok(take ready) => take ready,
+                Error(Full(Allocation(_))) => map.new(),
+                Error(take problem) => return Error(take problem),
+            }
+            let observer = disk_allocation(
+                fn() -> Result[core.Log[bool], Error] {
+                    Ok(log.new())
+                },
+            )
+            let attempt = match take observer {
+                Ok(
+                    take observed,
+                ) => CutAttempt(
+                    marks: take marks,
+                    observer: Some(take observed),
+                    relocated: false,
+                    first: true,
+                ),
+                Error(
+                    _,
+                ) => CutAttempt(marks: map.new(), observer: None, relocated: false, first: false),
+            }
+            Ok(WorkFrames(plan: take plan, attempt: take attempt))
+        },
+        WorkFrames(plan: take plan, attempt: take attempt) => {
+            match plan_cut_frames(plan.base, plan.holders, attempt.marks) {
+                Ok(
+                    take emission,
+                ) => Ok(WorkLayout(
+                    plan: take plan,
+                    attempt: take attempt,
+                    emission: take emission,
+                )),
+                Error(
+                    take problem,
+                ) => attempt_refused(mut db, take plan, take attempt, take problem),
+            }
+        },
+        WorkLayout(plan: take plan, attempt: take attempt, emission: take emission) => {
+            match plan_cut_layout(plan.base, emission, plan.staged.next_pack, flight.pack_bytes) {
+                Ok(
+                    (take candidate, take blobs, take data_pages),
+                ) => Ok(WorkLists(
+                    plan: take plan,
+                    attempt: take attempt,
+                    candidate: take candidate,
+                    blobs: take blobs,
+                    data_pages: take data_pages,
+                )),
+                Error(
+                    take problem,
+                ) => attempt_refused(mut db, take plan, take attempt, take problem),
+            }
+        },
+        WorkLists(
+            plan: take plan,
+            attempt: take attempt,
+            candidate: take candidate,
+            blobs: take blobs,
+            data_pages: take data_pages,
+        ) => {
+            let mut basis = take plan
+            // List planning draws its stamps from the live counter at this
+            // quantum (TEND-5 "Counters under interleaving").
+            basis
+                .next_stamp = failure_result_from_rep(catalog
+                .stamp_after(pages.holder_next_node(db.holders)))?
+            let lists_planned = {
+                let installed = disk_state(db).packs
+                let relocated = match attempt.observer {
+                    Some(observed) => Some(view observed),
+                    None => None,
+                }
+                plan_cut_lists(
+                    take candidate,
+                    take blobs,
+                    take data_pages,
+                    manifest.pack_lists(installed),
+                    basis.staged.queue,
+                    basis.lineage_rows,
+                    Some(manifest.pack_carried(installed)),
+                    flight.pack_bytes,
+                    relocated,
+                    basis.damaged,
+                    mut basis.next_stamp,
+                )
+            }
+            // A refused plan leaves its drawn stamps consumed (AP6).
+            pages.set_next_node(mut db.holders, basis.next_stamp - 1)
+            let mut tried = take attempt
+            if let Some(take observed) = replace(mut tried.observer, None) {
+                tried.relocated = list.len(log.finish(take observed)) != 0
+            }
+            let cut_plan = match take lists_planned {
+                Ok(take cut_plan) => take cut_plan,
+                Error(
+                    take problem,
+                ) => return attempt_refused(mut db, take basis, take tried, take problem),
+            }
+            let buffers = failure_result_from_rep(manifest.cut_output_buffers(
+                cut_plan,
+                order.max(basis.manifest_bytes, pager.tiered_output_width(basis.staged.packs)),
+                flight.limit,
+            ))
+            let ready = match take buffers {
+                Ok(take ready) => take ready,
+                Error(
+                    take problem,
+                ) => return attempt_refused(mut db, take basis, take tried, take problem),
+            }
+            let frontier = cut_plan.lists.run_packs.next_pack
+            edit_disk(
+                mut db.disk,
+                scoped fn(mut state: DiskState) {
+                    manifest.reserve_pack_frontier(mut state.packs, frontier)
+                },
+            )
+            Ok(WorkEmit(
+                plan: take basis,
+                attempt: take tried,
+                cut_plan: take cut_plan,
+                buffers: take ready,
+            ))
+        },
+        WorkEmit(
+            plan: take plan,
+            attempt: take attempt,
+            cut_plan: take cut_plan,
+            buffers: take buffers,
+        ) => {
+            match emit_cut(db, plan, take cut_plan, take buffers) {
+                Ok(
+                    (take layout, take record),
+                ) => Ok(WorkRetire(
+                    plan: take plan,
+                    attempt: take attempt,
+                    layout: take layout,
+                    record: take record,
+                )),
+                Error(
+                    take problem,
+                ) => attempt_refused(mut db, take plan, take attempt, take problem),
+            }
+        },
+        WorkRetire(
+            plan: take plan,
+            attempt: take attempt,
+            layout: take layout,
+            record: take record,
+        ) => {
+            match retire_cut(db, flight, plan, layout, take record, write_seal) {
+                Ok(take prepared) => Ok(WorkPublish(plan: take plan, prepared: take prepared)),
+                Error(
+                    take problem,
+                ) => attempt_refused(mut db, take plan, take attempt, take problem),
+            }
+        },
+        WorkPublish(plan: take plan, prepared: take prepared) => {
+            let mut basis = take plan
+            let settled_tiered = failure_result_from_rep(history.prepare_tiered_install(
+                mut basis.staged,
+                manifest.pack_locations(prepared.pages),
+                None,
+                flight.generation,
+                basis.next_stamp,
+            ))?
+            let banks = prepare_cut_banks(db, flight.delta, basis.staged.roots, flight.slots)?
+            let tail_bases = prepare_sealed_tail_bases(db, flight.delta, basis.staged, basis.heads)?
+            // The records name exactly the frames reachable from the
+            // participants and the two list roots, so their running charge is
+            // the AP15 report.
+            let resident_pages = manifest
+                .resident_location_charge(manifest.pack_locations(prepared.pages))
+            let d = log_directory(db)?
+            {
+                let preview = match disk_state(db).preview {
+                    Some(s) => Some(view s),
+                    None => None
+                }
+                let verify_packs = match flight.delta {
+                    RestoreFold => true,
+                    _ => transfer.leased(disk_state(db).transfer),
+                }
+                validate_cut_pages(
+                    d,
+                    db.store,
+                    prepared.manifest,
+                    flight.target,
+                    verify_packs,
+                    disk_state(db).packs,
+                    preview,
+                )?
+            }
+            if let Error(
+                take problem,
+            ) = failure_result_from_rep(manifest.publish_directory_cut_manifest(
+                d,
+                prepared.manifest,
+                prepared.archive_plan,
+            )) {
+                return Error(cut_io_error(mut db, take problem))
+            }
+            Ok(WorkInstall(
+                plan: take basis,
+                prepared: take prepared,
+                settled_tiered,
+                banks: take banks,
+                tail_bases: take tail_bases,
+                resident_pages,
+            ))
+        },
+        WorkInstall(..) => fail("store: the install runs on the head's records"),
+    }
+}
+
+// A refused page-plan attempt. The first attempt's Full(Allocation) with any
+// selection retries once without one (`manifest.prepare_page_cut`); every
+// other refusal ends the cut.
+fn attempt_refused(
+    mut db: Db,
+    take plan: CutBasis,
+    take attempt: CutAttempt,
+    take problem: Error,
+) -> Result[CutWork, Error] {
+    let mut tried = take attempt
+    if let Some(take observed) = replace(mut tried.observer, None) {
+        tried.relocated = list.len(log.finish(take observed)) != 0
+    }
+    if let Full(Allocation(_)) = problem {
+        if tried.first && (map.len(tried.marks) != 0 || tried.relocated) {
+            return Ok(WorkFrames(
+                plan: take plan,
+                attempt: CutAttempt(
+                    marks: map.new(),
+                    observer: None,
+                    relocated: false,
+                    first: false,
+                ),
+            ))
+        }
+    }
+    Error(cut_io_error(mut db, take problem))
+}
+
+// Emission (AP16 step 3): the Tiered packs, then the page packs.
+fn emit_cut(
+    db: Db,
+    plan: CutBasis,
+    take cut_plan: manifest.PagedCutLayout,
+    take buffers_in: manifest.PackBuffers,
+) -> Result[(manifest.PagedCutLayout, Bytes), Error] waits {
+    let d = log_directory(db)?
+    let id = store_key_to_rep(db.store)
+    let mut buffers = take buffers_in
+    failure_result_from_rep(pager.write_tiered_cut(d, id, plan.staged, mut buffers))?
+    let layout = failure_result_from_rep(manifest.write_page_cut(
+        d,
+        id,
+        take cut_plan,
+        mut buffers,
+    ))?
+    let manifest.PackBuffers(out: take out, ..) = take buffers
+    Ok((take layout, take out))
+}
+
+// Retirement computation and the MANIFEST it publishes.
+fn retire_cut(
+    db: Db,
+    flight: CutFlight,
+    plan: CutBasis,
+    layout: manifest.PagedCutLayout,
+    take record: Bytes,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+) -> Result[PreparedDiskCut, Error] waits {
+    let d = log_directory(db)?
+    let archive_plan = plan_dir_cut_archive(
+        d,
+        db,
+        layout,
+        plan.staged.compaction,
+        flight.seq,
+        plan.prev_first,
+    )?
+    let (
+        take pages,
+        take compaction,
+        take removals,
+    ) = retire_dir_cut_with_holds(
+        db,
+        flight.delta,
+        layout,
+        plan.holders,
+        plan.staged.compaction,
+        archive_plan,
+        plan.prev_first,
+        flight.seq,
+    )?
+    let mut page_record = take record
+    fill_cut_manifest(
+        mut page_record,
+        db,
+        flight.delta,
+        plan.staged.roots,
+        flight.generation,
+        flight.seq,
+        archive_plan.new_prev_first,
+        layout,
+        plan.next_stamp,
+        plan.base.account,
+        write_seal,
+    )?
+    Ok(PreparedDiskCut(
+        pages: take pages,
+        compaction: take compaction,
+        removals: take removals,
+        manifest: take page_record,
+        archive_plan: take archive_plan,
+    ))
+}
+
+// AP16 step 5 on the head's records. The head keeps its live roots, counters
+// and every journal charge after the pin. U drops by the covered prefix; A and
+// `exact` take the cut's account only if no change followed the pin (N1).
+fn install_cut(
+    mut db: Db,
+    take flight: CutFlight,
+    mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
+) -> Result[Ticket, Error] {
+    let CutFlight(
+        work: take work,
+        delta: take delta,
+        generation,
+        seq,
+        slots: take slots,
+        covered: pin_covered,
+        changes: pin_changes,
+        ..,
+    ) = take flight
+    let WorkInstall(
+        plan: take plan,
+        prepared: take prepared,
+        settled_tiered,
+        banks: take banks,
+        tail_bases: take tail_bases,
+        resident_pages,
+    ) = take work else {
+        fail("store: a cut installs only after its publish")
+    }
+    let CutBasis(staged: take staged, base: take base, ..) = take plan
+    let PreparedDiskCut(
+        pages: take prepared_pages,
+        compaction: take compaction,
+        removals: take removals,
+        archive_plan: take archive_plan,
+        ..,
+    ) = take prepared
+    let unlink_after = write_disk(
+        mut db.disk,
+        (take prepared_pages, take compaction, take archive_plan),
+        scoped fn(
+            mut state: DiskState,
+            take installation: (
+                manifest.PackDiskState,
+                pager.TieredCompaction,
+                manifest.DirArchiveCutPlan,
+            ),
+        ) -> List[u64] {
+            let (take installed, take candidate, take installed_archive) = take installation
+            manifest.install_pack_cut_with_live(mut state.packs, take installed, seq)
+            state.retention = journal.record_retention(seq)
+            edit_accounting(
+                mut state,
+                scoped fn(mut queue: journal.QueueAccounting) {
+                    queue.uncovered = int.saturating_sub(queue.uncovered, pin_covered)
+                },
+            )
+            // Step 5: the lists' rows are now queue rows of the published generation.
+            install_tiered_compaction(mut state, take candidate)
+            install_dir_archive_plan(mut state, take installed_archive)
+        },
+    )
+    db.accounting.checkpointed = generation
+    db.accounting.tiered_reserve = cut_pager_reserve(db, delta)
+    if db.accounting.changes == pin_changes {
+        db.accounting.resident = base.account
+        db.accounting.settled = pin_changes
+    }
+    db.accounting.tiered = settled_tiered
+    db.accounting.page_resident = resident_pages
+    let mut staged_now = take staged
+    let wants_emitted = match emitted_out {
+        Some(_) => true,
+        None => false,
+    }
+    if wants_emitted {
+        emitted_out = Some(replace(mut staged_now.emitted, map.new()))
+    }
+    let leased_step = build_leased_step(db, delta)
+    let held_delta = install_tiered_holders(mut db, take delta, take staged_now)
+    pages.install_head_slots(mut db.holders, take slots)
+    install_holder_delta(mut db, take held_delta)
+    install_cut_banks(mut db, take banks)
+    if let Some(take bases) = take tail_bases {
+        pages.set_holder_bases(mut db.holders, Some(take bases))
+    }
+    record_leased_step(mut db, take leased_step)
+    queue_removals(mut db, take removals, unlink_after)
+    Ok(Ticket(store: db.store, open: open_number(db), mark: Cut(generation)))
+}
+
+fn queue_removals(mut db: Db, take plan: journal.DiskRemovals, receipts: List[u64]) {
+    let journal.DiskRemovals(packs: take packs, before: before, after: after, ..) = take plan
+    if db.tend.removed == list.len(db.tend.removals) {
+        list.clear(mut db.tend.removals)
+        db.tend.removed = 0
+    }
+    for seq in packs {
+        list.push(mut db.tend.removals, RemovePack(seq: seq))
+    }
+    for seq in before.first .. before.end {
+        list.push(mut db.tend.removals, RemoveSegment(seq: seq))
+    }
+    for seq in after.first .. after.end {
+        list.push(mut db.tend.removals, RemoveSegment(seq: seq))
+    }
+    for generation in receipts {
+        list.push(mut db.tend.removals, RemoveReceipt(generation: generation))
+    }
+}
+
+fn removals_owed(db: Db) -> u64 {
+    list.len(db.tend.removals) - db.tend.removed
+}
+
+// TEND-7: one Remove quantum unlinks at most `rows` names of published
+// removal plans, and always at least one.
+fn remove_quantum(mut db: Db, rows: u64) -> Result[u64, Error] waits {
+    let d = log_directory(db)?
+    let mut name = string.new()
+    let mut done = 0u64
+    // Bounded by `rows` and by the names queued.
+    while db.tend.removed < list.len(db.tend.removals) && (done == 0 || done < rows) forever {
+        let removed = match db.tend.removals[db.tend.removed] {
+            RemovePack(seq) => manifest.remove_numbered(d, "p-", seq, false, mut name),
+            RemoveSegment(seq) => manifest.remove_numbered(d, "j-", seq, true, mut name),
+            RemoveReceipt(generation) => {
+                let mut one: List[u64] = list.new()
+                list.push(mut one, generation)
+                manifest.remove_archive_receipts(d, one)
+            },
+        }
+        if let Error(take problem) = failure_result_from_rep(take removed) {
+            return Error(cut_io_error(mut db, take problem))
+        }
+        db.tend.removed += 1
+        done += 1
+    }
+    if db.tend.removed == list.len(db.tend.removals) {
+        list.clear(mut db.tend.removals)
+        db.tend.removed = 0
+    }
+    Ok(done)
+}
+
+// One quantum of the cut in flight. A refusal drops the flight (TEND-8).
+fn cut_quantum(
+    mut db: Db,
+    take flight: CutFlight,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
+) -> Result[Option[Ticket], Error] waits {
+    let mut flying = take flight
+    let work = replace(mut flying.work, WorkParticipants)
+    if let WorkInstall(..) = work {
+        flying.work = take work
+        return Ok(Some(install_cut(mut db, take flying, mut emitted_out)?))
+    }
+    let next_work = pinned_quantum(mut db, mut flying, take work, write_seal)?
+    flying.work = take next_work
+    db.tend.flight = Some(take flying)
+    Ok(None)
+}
+
+// Runs the cut in flight to its install, a quantum at a time.
+fn finish_cut_flight(
+    mut db: Db,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
+) -> Result[Option[Ticket], Error] waits {
+    // Bounded by the stage count, which each quantum advances, and the one
+    // retry a page plan may take.
+    loop forever {
+        let Some(take flight) = replace(mut db.tend.flight, None) else {
+            return Ok(None)
+        }
+        if let Some(t) = cut_quantum(mut db, take flight, write_seal, mut emitted_out)? {
+            return Ok(Some(t))
+        }
+    }
+}
+
+// A cut-made operation (TEND-5): it finishes the cut in flight, then runs its
+// own cut's quanta through the install, and unlinks that cut's removal plan.
+// Its answer is its cut's outcome.
+fn drive_cut_with_limit(
+    mut db: Db,
+    take delta: HolderDelta,
+    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
+    target: Option[manifest.TargetLimits],
+    pack_bytes: u64,
+    limit: u64,
+    mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
+    mut timing: Option[CutTiming],
+) -> Result[Ticket, Error] waits {
+    finish_tended_cut(mut db)?
+    if object_writer_open(db) {
+        let mut wanted = take delta
+        if let NoHolderChange = wanted {
+            wanted = orphan_owner3_delta(db)
+        }
+        healthy(db)?
+        return object_cut_state(mut db, take wanted, write_seal, target, pack_bytes, limit)
+    }
+    let flight = pin_cut(mut db, take delta, target, pack_bytes, limit)?
+    let started = flight.started
+    let drain_groups = flight.drain_groups
+    db.tend.flight = Some(take flight)
+    let Some(ticket) = finish_cut_flight(mut db, write_seal, mut emitted_out)? else {
+        fail("store: a pinned cut ends at its install")
+    }
+    let installed = host.mono_ns(db.clock)
+    let attempts = removals_owed(db)
+    // Bounded by the names the install queued; each quantum unlinks one or more.
+    while removals_owed(db) != 0 forever {
+        let _ = remove_quantum(mut db, db.limits.frame)?
+    }
+    let wants_timing = match timing {
+        Some(_) => true,
+        None => false,
+    }
+    if wants_timing {
+        timing = Some(CutTiming(
+            pause_ns: installed - started,
+            removal_ns: host.mono_ns(db.clock) - installed,
+            removal_attempts: attempts,
+            drain_groups,
+        ))
+    }
+    Ok(ticket)
+}
+
+// TEND-9: the class after `served` that owes a quantum, or None.
+fn tend_class(db: Db) -> Option[u8] {
+    for k in 1u8 .. 4u8 {
+        let class = (db.tend.served + k) % 3u8
+        let owed = match class {
+            0 => cut_owed(db),
+            1 => removals_owed(db) != 0,
+            _ => projector_owed(db),
+        }
+        if owed {
+            return Some(class)
+        }
+    }
+    None
+}
+
+// One cut quantum: the pin of a due cut, or the next stage of the one in
+// flight. On objects@1 every commit waits from pin to publish (TEND-6), so
+// its cut is one quantum; a Tiered cut is one quantum until the install
+// re-bases a head that changed after the pin (§13.10a).
+fn tend_cut(mut db: Db) -> Result[CutStage, Error] waits {
+    let mut none: Option[Map[u64, page_layout.PagePtr]] = None
+    match replace(mut db.tend.flight, None) {
+        Some(take flight) => {
+            let ran = work_stage(flight.work)
+            let _ = cut_quantum(mut db, take flight, seal_page_manifest_file, mut none)?
+            Ok(ran)
+        },
+        None => {
+            if object_writer_open(db) || db.accounting.tiered != 0 {
+                let _ = cut_install(mut db, NoHolderChange)?
+                return Ok(Install)
+            }
+            let target = db_target(db)
+            let pack_bytes = match target {
+                Some(wanted) => wanted.pack,
+                None => disk_state(db).options.pack_bytes,
+            }
+            let limit = cut_output_bytes(pack_bytes, db.limits)
+            let flight = pin_cut(mut db, NoHolderChange, target, pack_bytes, limit)?
+            db.tend.flight = Some(take flight)
+            Ok(Pin)
+        },
+    }
+}
+
+// Runs the tended cut in flight to its install with the Directory seal. A
+// cut-made operation, `close`'s alternative and the writes that wait run it.
+fn finish_tended_cut(mut db: Db) -> Result[(), Error] waits {
+    let mut none: Option[Map[u64, page_layout.PagePtr]] = None
+    let _ = finish_cut_flight(mut db, seal_page_manifest_file, mut none)?
+    Ok(())
+}
+
+// Before an export lease or a scrub begins, the cut in flight installs and
+// every published name is unlinked, so no removal plan predates a lease.
+fn settle_maintenance(mut db: Db) -> Result[(), Error] waits {
+    if !is_disk(db) {
+        return Ok(())
+    }
+    finish_tended_cut(mut db)?
+    // Bounded by the queued names; each quantum unlinks one or more.
+    while removals_owed(db) != 0 forever {
+        let _ = remove_quantum(mut db, db.limits.frame)?
+    }
+    Ok(())
+}
+
+fn tend_debt(db: Db, take did: Tended) -> Debt {
+    let cut = match db.tend.flight {
+        Some(flight) => Some(work_stage(flight.work)),
+        None => if cut_due(db) {
+            Some(Pin)
+        } else {
+            None
+        },
+    }
+    let journal = if is_disk(db) {
+        queue_accounting(disk_state(db)).uncovered
+    } else {
+        0
+    }
+    let (tail, merges, retiring) = projector_debt(db)
+    Debt(did: take did, cut, journal, tail, merges, retiring, removals: removals_owed(db))
+}
+
+/// Runs at most one quantum of maintenance (STORE-SPEC TEND-1) and returns
+/// what it did and the debt that remains.
+pub fn tend(mut db: Db, limits: Limits) -> Result[Debt, ProjectError[Error]] waits {
+    if limits.rows == 0 {
+        return Error(Store(Missing("rows")))
+    }
+    if limits.postings == 0 {
+        return Error(Store(Missing("postings")))
+    }
+    // Hirsel gap: no task yield primitive exists, so the quantum's yield is the
+    // return to the owner's loop (TEND-1).
+    let Some(class) = tend_class(db) else {
+        return Ok(tend_debt(db, Idle))
+    }
+    db.tend.served = class
+    let did = match class {
+        0 => match tend_cut(mut db) {
+            Ok(ran) => (Cut(ran) : Tended),
+            Error(take problem) => return Error(Store(take problem)),
+        },
+        1 => match remove_quantum(mut db, limits.rows) {
+            Ok(n) => Removed(n),
+            Error(take problem) => return Error(Store(take problem)),
+        },
+        _ => tend_projector(mut db, limits)?,
+    }
+    Ok(tend_debt(db, take did))
+}
+
+// TEND-6 backpressure: H_w = min(2 × checkpoint_bytes, J − F).
+fn journal_high_water(db: Db) -> u64 {
+    let options = disk_state(db).options
+    order.min(
+        int.saturating_mul(2, options.checkpoint_bytes),
+        int.saturating_sub(options.journal_limit, db.limits.frame),
+    )
+}
+
+// A commit that hands over a frame and leaves U ≥ H_w with a cut due or in
+// flight runs that cut's quanta, until U < H_w or no cut is owed, so the next
+// admission finds that state. A refused cut is the commit's to ignore
+// (AP16): it leaves `since` reset, so the cut is not due again before another
+// `checkpoint_bytes`. Poison still returns.
+fn relieve_journal(mut db: Db) -> Result[(), Error] waits {
+    if !is_disk(db) {
+        return Ok(())
+    }
+    // Bounded: each publish lowers U by the prefix it covers, and a refusal
+    // leaves no cut owed until another `checkpoint_bytes`.
+    while queue_accounting(disk_state(db)).uncovered >= journal_high_water(db)
+        && cut_owed(db) forever {
+        match tend_cut(mut db) {
+            Ok(_) => (),
+            Error(Full(_)) => (),
+            Error(Limit(Ids)) => (),
+            Error(take problem) => return Error(take problem),
+        }
+    }
+    Ok(())
+}
+
+// A sealed declaration's projectors replace the registered ones, and each
+// owes a step until it reports Idle (TEND-9).
+fn install_projectors(mut db: Db, take registered: List[DeclaredProjector]) {
+    db.projectors = take registered
+    db.tend.quiet = map.new()
+    db.tend.refused = map.new()
+    db.tend.next_projector = 0
+}
+
+fn projector_owes(db: Db, held: DeclaredProjector) -> bool {
+    if let Some(_) = map.get(db.tend.refused, held.state.decl.name) {
+        return false
+    }
+    match map.get(db.tend.quiet, held.state.decl.name) {
+        Some(at) => at != db.accounting.changes,
+        None => true,
+    }
+}
+
+// TEND-9: no projector class while an export lease is held (§3.5a).
+fn projectors_paused(db: Db) -> bool {
+    if !is_disk(db) {
+        return false
+    }
+    match transfer.active_lease(disk_state(db).transfer) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn projector_owed(db: Db) -> bool {
+    if projectors_paused(db) {
+        return false
+    }
+    for held in db.projectors {
+        if projector_owes(db, held) {
+            return true
+        }
+    }
+    false
+}
+
+// `tail`, `merges` and `retiring` over the projectors that owe a step, from
+// the row each last observed. A projector not yet stepped owes a tail of 1.
+fn projector_debt(db: Db) -> (u64, u64, u64) {
+    let mut tail = 0u64
+    let mut merges = 0u64
+    let mut retiring = 0u64
+    if projectors_paused(db) {
+        return (0, 0, 0)
+    }
+    let head = main_commit_version(db)
+    for held in db.projectors {
+        if !projector_owes(db, held) {
+            continue
+        }
+        let Some(row) = view held.state.observed else {
+            tail += 1
+            continue
+        }
+        let at = match row.image {
+            Some(image) => image.position,
+            None => 0,
+        }
+        tail += order.max(1, int.saturating_sub(head, at))
+        if let Some(_) = row.merge {
+            merges += 1
+        }
+        retiring += list.len(row.retiring)
+    }
+    (tail, merges, retiring)
+}
+
+// One projector quantum, round-robin from the projector after the last one
+// that had work (TEND-9). A refused step returns once; later quanta skip the
+// projector until reopen or `rebuild`.
+fn tend_projector(mut db: Db, limits: Limits) -> Result[Tended, ProjectError[Error]] waits {
+    let n = list.len(db.projectors)
+    for i in 0u64 .. n {
+        let k = (db.tend.next_projector + i) % n
+        if !projector_owes(db, db.projectors[k]) {
+            continue
+        }
+        db.tend.next_projector = k + 1
+        let name = clone(db.projectors[k].state.decl.name)
+        let mut held = list.remove(mut db.projectors, k)
+        let stepped = (held.run)(mut held.state, mut db, limits)
+        list.insert(mut db.projectors, k, take held)
+        return match take stepped {
+            Ok(Idle) => {
+                map.insert(mut db.tend.quiet, clone(name), db.accounting.changes)
+                Ok(Projected(take name, Idle))
+            },
+            Ok(take done) => {
+                let _ = map.remove(mut db.tend.quiet, name)
+                Ok(Projected(take name, take done))
+            },
+            Error(Store(Poisoned(e))) => Error(Store(Poisoned(e))),
+            Error(take problem) => {
+                map.insert(mut db.tend.refused, take name, ())
+                Error(take problem)
+            },
+        }
+    }
+    Ok(Idle)
+}

@@ -1,16 +1,11 @@
-pub type UpkeepJob: key + shareable + cross + send =
-    Build
-    | Sweep
-    | Retention
-    | Project
-    | Scrub
-    | Verify
+pub type UpkeepJob: key + shareable + cross + send = Build | Sweep | Retention | Scrub | Verify
 
 pub type Upkeep {
     jobs: Option[List[UpkeepJob]],
     rows: Option[u64],
     sweep_bytes: Option[u64],
     projector_bytes: Option[u64],
+    projector_postings: Option[u64],
     scrub_bytes: Option[u64],
     rest_ms: Option[u64],
     project_commits: Option[u64],
@@ -21,6 +16,7 @@ pub type UpkeepPolicy: shareable + send {
     rows: u64,
     sweep_bytes: u64,
     projector_bytes: u64,
+    projector_postings: u64,
     scrub_bytes: u64,
     rest_ms: u64,
     project_commits: u64,
@@ -29,8 +25,8 @@ pub type UpkeepPolicy: shareable + send {
 const JOBS_KEY: String = "place.upkeep.jobs"
 
 fn default_jobs() -> List[UpkeepJob] {
-    let order: Inline[UpkeepJob, 6] = [Build, Sweep, Retention, Project, Scrub, Verify]
-    let mut jobs: List[UpkeepJob] = list.with_capacity(6)
+    let order: Inline[UpkeepJob, 5] = [Build, Sweep, Retention, Scrub, Verify]
+    let mut jobs: List[UpkeepJob] = list.with_capacity(5)
     for job in order {
         list.push(mut jobs, job)
     }
@@ -42,7 +38,6 @@ fn job_name(job: UpkeepJob) -> String {
         Build => "Build",
         Sweep => "Sweep",
         Retention => "Retention",
-        Project => "Project",
         Scrub => "Scrub",
         Verify => "Verify",
     }
@@ -64,7 +59,7 @@ fn upkeep_jobs_reference(mut output: String) {
     }
     string.push(
         mut output,
-        ". Only listed jobs run. An empty list disables all upkeep. Unknown or duplicate jobs refuse. Manual Store operations remain available.\n",
+        ". Only listed jobs run. An empty list disables every job. Store maintenance (`tend`) is not a job and runs on every idle turn. Unknown or duplicate jobs refuse, including the retired `Project`. Manual Store operations remain available.\n",
     )
 }
 
@@ -105,7 +100,21 @@ fn upkeep_projector_bytes() -> Setting {
         default_value: 1048576,
         min: 1,
         max: 18446744073709551615u64,
-        effect: "Sets the byte budget of each projector step. A first oversized unit still progresses where the Store permits it.",
+        effect: "Sets the byte budget of each tend quantum. A first oversized unit still progresses where the Store permits it.",
+        refusal: "Refuses zero and values outside the input type.",
+    )
+}
+
+fn upkeep_projector_postings() -> Setting {
+    Setting(
+        key: "place.upkeep.projector_postings",
+        anchor: "place-upkeep-projector-postings",
+        value_type: "u64",
+        unit: "postings",
+        default_value: 4096,
+        min: 1,
+        max: 18446744073709551615u64,
+        effect: "Sets the postings budget of each projector fold page. A source row that writes more still advances one row per tend quantum.",
         refusal: "Refuses zero and values outside the input type.",
     )
 }
@@ -147,7 +156,7 @@ fn upkeep_project_commits() -> Setting {
         default_value: 32,
         min: 1,
         max: 18446744073709551615u64,
-        effect: "Schedules one enabled projector turn between calls after this many commits.",
+        effect: "Schedules one tend quantum between calls after this many commits.",
         refusal: "Refuses zero and values outside the input type.",
     )
 }
@@ -158,6 +167,7 @@ pub fn upkeep_defaults() -> UpkeepPolicy {
         rows: upkeep_rows().default_value,
         sweep_bytes: upkeep_sweep_bytes().default_value,
         projector_bytes: upkeep_projector_bytes().default_value,
+        projector_postings: upkeep_projector_postings().default_value,
         scrub_bytes: upkeep_scrub_bytes().default_value,
         rest_ms: upkeep_rest_ms().default_value,
         project_commits: upkeep_project_commits().default_value,
@@ -176,6 +186,7 @@ fn upkeep_fields(input: Option[Upkeep]) -> Upkeep {
             rows: None,
             sweep_bytes: None,
             projector_bytes: None,
+            projector_postings: None,
             scrub_bytes: None,
             rest_ms: None,
             project_commits: None,
@@ -239,6 +250,13 @@ fn resolve_upkeep(
             own.projector_bytes,
             inherited.projector_bytes,
             upkeep_projector_bytes(),
+            document,
+            place,
+        )?,
+        projector_postings: quantum(
+            own.projector_postings,
+            inherited.projector_postings,
+            upkeep_projector_postings(),
             document,
             place,
         )?,

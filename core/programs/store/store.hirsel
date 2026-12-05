@@ -37,6 +37,8 @@ pub opaque type Db {
     // The projector pins' roots, rebuilt on each pin change; every Snapshot and
     // Tx shares them as `read_tail`'s bases. Then the registered projectors (§1.14).
     projectors: List[DeclaredProjector],
+    // The cut in flight, unlinks owed and TEND-9's rotation (TEND-8).
+    tend: TendState,
 }
 
 pub type Branch {
@@ -341,7 +343,8 @@ pub type Bound[K] = Unbounded | Included(K) | Excluded(K)
 
 pub type Limits: shareable + send {
     rows: u64,
-    byte_limit: u64
+    byte_limit: u64,
+    postings: u64
 }
 
 pub opaque type Resume: send {
@@ -442,6 +445,7 @@ fn empty_db(c: Clock, id: StoreId, o: OpenPlan) -> Db {
         stream_sweep_earliest: 0,
         attention_seq: 0,
         projectors: list.new(),
+        tend: tend_state(),
     )
 }
 
@@ -534,7 +538,6 @@ fn cut_install_emitted(
     mut emitted: Option[Map[u64, page_layout.PagePtr]],
 ) -> Result[Ticket, Error] waits {
     if is_disk(db) {
-        finish_bg_cut(mut db)?
         let mut timing: Option[CutTiming] = None
         let target = db_target(db)
         let pack_bytes = match target {
@@ -542,15 +545,15 @@ fn cut_install_emitted(
             None => disk_state(db).options.pack_bytes,
         }
         let limit = cut_output_bytes(pack_bytes, db.limits)
-        return disk_cut_with_limit_emitted(
+        return drive_cut_with_limit(
             mut db,
             take delta,
             seal_page_manifest_file,
             target,
             pack_bytes,
             limit,
-            mut timing,
             mut emitted,
+            mut timing,
         )
     }
     let slots = prepare_holder_slot(mut db, delta)?
@@ -839,7 +842,6 @@ fn finish_served(
                 )
             }
             serve_after(handoff(mut db, take frame))?
-            serve_after(maybe_checkpoint(mut db))?
             match take committed {
                 Committed(
                     Done(value: take output, ticket: committed_at, ..),
@@ -1062,19 +1064,6 @@ fn handoff(mut db: Db, take frame: Option[format.DraftFrame]) -> Result[(), Erro
             )
         },
     )
-    Ok(())
-}
-
-fn maybe_checkpoint(mut db: Db) -> Result[(), Error] waits {
-    threshold_refusal(poll_bg_cut(mut db))?
-    threshold_result(threshold_cut(mut db))
-}
-
-fn maybe_checkpoint_sync(mut db: Db) -> Result[(), Error] waits {
-    threshold_refusal(finish_bg_cut(mut db))?
-    if threshold_due(db) {
-        threshold_refusal(cut_install(mut db, NoHolderChange))?
-    }
     Ok(())
 }
 
@@ -2001,363 +1990,16 @@ fn disk_cut_with_limit(
     mut timing: Option[CutTiming],
 ) -> Result[Ticket, Error] waits {
     let mut emitted: Option[Map[u64, page_layout.PagePtr]] = None
-    disk_cut_with_limit_emitted(
+    drive_cut_with_limit(
         mut db,
         take requested,
         write_seal,
         target,
         pack_bytes,
         limit,
-        mut timing,
         mut emitted,
+        mut timing,
     )
-}
-
-fn disk_cut_with_limit_emitted(
-    mut db: Db,
-    take requested: HolderDelta,
-    write_seal: scoped fn(mut Bytes, format.DiskContext, u32) -> Result[(), Error] waits,
-    target: Option[manifest.TargetLimits],
-    pack_bytes: u64,
-    limit: u64,
-    mut timing: Option[CutTiming],
-    mut emitted_out: Option[Map[u64, page_layout.PagePtr]],
-) -> Result[Ticket, Error] waits {
-    let mut delta = take requested
-    if let NoHolderChange = delta {
-        delta = orphan_owner3_delta(db)
-    }
-    healthy(db)?
-    if object_writer_open(db) {
-        return object_cut_state(mut db, take delta, write_seal, target, pack_bytes, limit)
-    }
-    reconcile_directory_archive(mut db)?
-    edit_disk(
-        mut db.disk,
-        scoped fn(mut state: DiskState) {
-            edit_accounting(
-                mut state,
-                scoped fn(mut queue: journal.QueueAccounting) {
-                    queue.since_cut = 0
-                },
-            )
-        },
-    )
-    let final_item = Ticket(
-        store: db.store,
-        open: open_number(db),
-        mark: Journal(db.frame_seq, 0, 0),
-    )
-    let observe = option.is_some(timing)
-    let started = if observe {
-        host.mono_ns(db.clock)
-    } else {
-        0
-    }
-    let drain_groups = durable_groups(mut db, final_item)?
-    let Some(generation) = int.checked_add(db.accounting.checkpointed, 1) else {
-        return Error(Limit(Ids))
-    }
-    let Some(seq) = int.checked_add(file_seq(db), 1) else {
-        return Error(Limit(Ids))
-    }
-    let id = db.store
-    let slots = prepare_holder_slot(mut db, delta)?
-    edit_disk(
-        mut db.disk,
-        scoped fn(mut state: DiskState) {
-            manifest.prune_pack_scrubs(mut state.packs)
-            pager.prune_leases(mut state.tiered)
-        },
-    )
-    let participants = disk_allocation(
-        scoped fn() -> Result[manifest.CutParticipants, Error] {
-            cut_participants(db, delta)
-        },
-    )?
-    let manifest.CutParticipants(
-        holders: take participants_held,
-        roots: take roots,
-        branches: take branches,
-        heads: heads,
-        promote: promote,
-    ) = take participants
-    let mut staged = stage_tiered_cut(
-        db,
-        delta,
-        take roots,
-        branches,
-        heads,
-        promote,
-        pack_bytes,
-        manifest.pack_allocation_next(disk_state(db).packs),
-    )?
-    pages.set_next_node(mut db.holders, staged.stamp_end - 1)
-    raise_materialized_pin(mut delta, staged)
-    let holders = failure_result_from_rep(pager.sealed_cut_holders(take participants_held, staged))?
-    let mut base = cut_page_base(db, holders, staged)?
-    let lineage_rows = settle_cut_lineage(db, delta, branches, mut staged, mut base.locations)?
-    check_cut_resident(db, delta, base.account)?
-    let manifest_bytes = cut_manifest_size(db, delta)
-    let d = log_directory(db)?
-    let mut next_stamp = failure_result_from_rep(catalog
-        .stamp_after(pages.holder_next_node(db.holders)))?
-    let prev_first = match manifest.pack_deferred(disk_state(db).packs) {
-        Some(low) => low,
-        None => journal.first_live(disk_state(db).retention),
-    }
-    // The closure edits the disk state, so it takes its own copy of the
-    // damaged packs this round's account selects (§11.17), which is empty
-    // unless a tour found damage. Out of memory, the cut selects no damage and
-    // the set stays (U13).
-    let copied = disk_allocation(
-        scoped fn() -> Result[Map[u64, ()], Error] {
-            let installed = disk_state(db).packs
-            Ok(manifest.repair_selection(
-                base.locations,
-                manifest.pack_damaged(installed),
-                manifest.pack_repair_account(installed).bytes_left,
-            ))
-        },
-    )
-    let damaged: Map[u64, ()] = match take copied {
-        Ok(take set) => take set,
-        Error(Full(Allocation(_))) => map.new(),
-        Error(take problem) => return Error(take problem),
-    }
-    let attempt = prepare_page_cut(
-        base.locations,
-        damaged,
-        mut next_stamp,
-        scoped fn(
-            marks: Map[u64, ()],
-            relocated: Option[View[core.Log[bool]]],
-            mut stamp: u64,
-        ) -> Result[PreparedDiskCut, Error] waits {
-            let cut_plan = {
-                let installed = disk_state(db).packs
-                plan_page_cut(
-                    base,
-                    holders,
-                    manifest.pack_lists(installed),
-                    staged.queue,
-                    lineage_rows,
-                    Some(manifest.pack_carried(installed)),
-                    staged.next_pack,
-                    pack_bytes,
-                    marks,
-                    relocated,
-                    damaged,
-                    mut stamp,
-                )?
-            }
-            let mut buffers = failure_result_from_rep(manifest.cut_output_buffers(
-                cut_plan,
-                order.max(manifest_bytes, pager.tiered_output_width(staged.packs)),
-                limit,
-            ))?
-            let frontier = cut_plan.lists.run_packs.next_pack
-            edit_disk(
-                mut db.disk,
-                scoped fn(mut state: DiskState) {
-                    manifest.reserve_pack_frontier(mut state.packs, frontier)
-                },
-            )
-            // A retry after emission reuses the segment created by the first attempt.
-            if file_seq(db) != seq {
-                let previous = file_end(db)
-                disk_rotate(mut db, id, seq, previous)?
-                edit_disk(
-                    mut db.disk,
-                    scoped fn(mut state: DiskState) {
-                        if let DirBackend(mut directory) = state.backend {
-                            journal.set_segment(mut directory, seq)
-                        }
-                    },
-                )
-            }
-            failure_result_from_rep(pager.write_tiered_cut(
-                d,
-                store_key_to_rep(id),
-                staged,
-                mut buffers,
-            ))?
-            let layout = failure_result_from_rep(manifest.write_page_cut(
-                d,
-                store_key_to_rep(id),
-                take cut_plan,
-                mut buffers,
-            ))?
-            let manifest.PackBuffers(out: take out, ..) = take buffers
-            let mut page_record = take out
-            let archive_plan = plan_dir_cut_archive(
-                d,
-                db,
-                layout,
-                staged.compaction,
-                seq,
-                prev_first,
-            )?
-            let (
-                take pages,
-                take compaction,
-                take removals,
-            ) = retire_dir_cut_with_holds(
-                db,
-                delta,
-                layout,
-                holders,
-                staged.compaction,
-                archive_plan,
-                prev_first,
-                seq,
-            )?
-            fill_cut_manifest(
-                mut page_record,
-                db,
-                delta,
-                staged.roots,
-                generation,
-                seq,
-                archive_plan.new_prev_first,
-                layout,
-                stamp,
-                base.account,
-                write_seal,
-            )?
-            Ok(PreparedDiskCut(
-                pages: take pages,
-                compaction: take compaction,
-                removals: take removals,
-                manifest: take page_record,
-                archive_plan: take archive_plan,
-            ))
-        },
-    )
-    pages.set_next_node(mut db.holders, next_stamp - 1)
-    let prepared = match take attempt {
-        Ok(take cut) => take cut,
-        Error(take problem) => return Error(cut_io_error(mut db, take problem)),
-    }
-    let PreparedDiskCut(
-        pages: take prepared_pages,
-        compaction: take compaction,
-        removals: take removals,
-        manifest: take page_record,
-        archive_plan: take archive_plan,
-    ) = take prepared
-    let settled_tiered = failure_result_from_rep(history.prepare_tiered_install(
-        mut staged,
-        manifest.pack_locations(prepared_pages),
-        None,
-        generation,
-        next_stamp,
-    ))?
-    let banks = prepare_cut_banks(db, delta, staged.roots, slots)?
-    let tail_bases = prepare_sealed_tail_bases(db, delta, staged, heads)?
-    // The records name exactly the frames reachable from the participants
-    // and the two list roots, so their running charge is the AP15 report.
-    let resident_pages = manifest.resident_location_charge(manifest.pack_locations(prepared_pages))
-    {
-        let preview = match disk_state(db).preview {
-            Some(s) => Some(view s),
-            None => None
-        }
-        let verify_packs = match delta {
-            RestoreFold => true,
-            _ => transfer.leased(disk_state(db).transfer),
-        }
-        validate_cut_pages(d, id, page_record, target, verify_packs, disk_state(db).packs, preview)?
-    }
-    if let Error(
-        take problem,
-    ) = failure_result_from_rep(manifest.publish_directory_cut_manifest(
-        d,
-        page_record,
-        archive_plan,
-    )) {
-        return Error(cut_io_error(mut db, take problem))
-    }
-    let unlink_after = write_disk(
-        mut db.disk,
-        (take prepared_pages, take compaction, take archive_plan),
-        scoped fn(
-            mut state: DiskState,
-            take installation: (
-                manifest.PackDiskState,
-                pager.TieredCompaction,
-                manifest.DirArchiveCutPlan,
-            ),
-        ) -> List[u64] {
-            let (take installed, take candidate, take installed_archive) = take installation
-            manifest.install_pack_cut_with_live(mut state.packs, take installed, seq)
-            state.retention = journal.record_retention(seq)
-            edit_accounting(
-                mut state,
-                scoped fn(mut queue: journal.QueueAccounting) {
-                    queue.uncovered = 0
-                },
-            )
-            // Step 5: the lists' rows are now queue rows of the published generation.
-            install_tiered_compaction(mut state, take candidate)
-            install_dir_archive_plan(mut state, take installed_archive)
-        },
-    )
-    db.accounting.checkpointed = generation
-    db.accounting.tiered_reserve = cut_pager_reserve(db, delta)
-    db.accounting.resident = base.account
-    db.accounting.tiered = settled_tiered
-    db.accounting.page_resident = resident_pages
-    db.accounting.settled = db.accounting.changes
-    let wants_emitted = option.is_some(view emitted_out)
-    if wants_emitted {
-        emitted_out = Some(replace(mut staged.emitted, map.new()))
-    }
-    let leased_step = build_leased_step(db, delta)
-    let held_delta = install_tiered_holders(mut db, take delta, take staged)
-    pages.install_head_slots(mut db.holders, take slots)
-    install_holder_delta(mut db, take held_delta)
-    install_cut_banks(mut db, take banks)
-    if let Some(take bases) = take tail_bases {
-        pages.set_holder_bases(mut db.holders, Some(take bases))
-    }
-    record_leased_step(mut db, take leased_step)
-    let installed = if observe {
-        host.mono_ns(db.clock)
-    } else {
-        0
-    }
-    let removals_count = if observe {
-        list.len(removals.packs)
-            + 2
-                * (
-                    removals.before.end -
-                        removals.before.first
-                        + removals.after.end -
-                        removals.after.first
-                )
-    } else {
-        0
-    }
-    if let Error(
-        take problem,
-    ) = failure_result_from_rep(journal.remove_cut_files(d, take removals)) {
-        return Error(cut_io_error(mut db, take problem))
-    }
-    if let Error(
-        take problem,
-    ) = failure_result_from_rep(manifest.remove_archive_receipts(d, unlink_after)) {
-        return Error(cut_io_error(mut db, take problem))
-    }
-    if observe {
-        timing = Some(CutTiming(
-            pause_ns: installed - started,
-            removal_ns: host.mono_ns(db.clock) - installed,
-            removal_attempts: removals_count,
-            drain_groups: drain_groups,
-        ))
-    }
-    Ok(Ticket(store: id, open: open_number(db), mark: Cut(generation)))
 }
 
 pub fn checkpoint(mut db: Db) -> Result[Ticket, Error] waits {

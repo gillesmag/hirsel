@@ -243,14 +243,14 @@ fn test_l88_compaction_retires_a_cold_pack(
     // A Snapshot taken before the probe still reads through the retired pack,
     // and further cuts keep its file while the Snapshot lives. They also
     // retire, with no match to move, each pack the first moves left dead.
-    let mut idle = 0u64
+    let mut quiet_rounds = 0u64
     // Unbounded: checkpoints until compaction reaches the state the law waits for.
-    while idle < 3 || compact_dead_pack(db) forever {
-        if idle == 16 {
+    while quiet_rounds < 3 || compact_dead_pack(db) forever {
+        if quiet_rounds == 16 {
             fail("L88 (h): a dead Tiered pack retires")
         }
         let _ = checkpoint(mut db)?
-        idle += 1
+        quiet_rounds += 1
         if !failure_result_from_rep(journal.disk_exists(
             d,
             failure_result_from_rep(manifest.paged_pack_path(probed))?,
@@ -480,7 +480,7 @@ fn compact_check_published(d: Dir, db: Db, collection: u32) -> Result[(), Error]
             fail("L88 (h): a reachable frame lives in a listed pack on disk")
         }
     }
-    let idle = map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0
+    let probes_empty = map.len(pager.disk_compaction(disk_state(db).tiered).probes) == 0
     let mut inventory = std.omap.range(
         manifest.pack_locations(disk_state(db).packs).packs.values,
         Unbounded,
@@ -492,7 +492,7 @@ fn compact_check_published(d: Dir, db: Db, collection: u32) -> Result[(), Error]
             continue
         }
         let reached = map.get_or(walk.live, seq, 0)
-        if listed.live < reached || (idle && listed.live != reached) {
+        if listed.live < reached || (probes_empty && listed.live != reached) {
             fail("L88 (h): a Tiered pack's live bytes are its reachable frames")
         }
     }

@@ -918,7 +918,6 @@ type TerminalProbe = StartRefused | Unacked | Rotated | Terminal(IoError, types.
 
 type TerminalCase {
     grant: u64,
-    private: bool,
     end_groups: u32,
     fault_site: Option[u64]
 }
@@ -1022,14 +1021,7 @@ fn terminal_rotation_probe(
         fail("30277: an acknowledged group was refused at hand-over")
     }
     result.unwrap(conn.receive(synced))
-    let mut reply_wait: Option[Inbox[journal.WriteNotice]] = None
-    if case.private {
-        let (take reply, take wait) = failure_result_from_rep(journal.rotate_bg_pair())?
-        reply_wait = Some(take wait)
-        result.unwrap(conn.send(send, RotateBg(TERMINAL_SUCCESSOR, 114, take reply)))
-    } else {
-        result.unwrap(conn.send(send, Rotate(TERMINAL_SUCCESSOR, 114)))
-    }
+    result.unwrap(conn.send(send, Rotate(TERMINAL_SUCCESSOR, 114)))
     // Closing the command sender ends a worker that rotated, so the ack read
     // below returns whether or not the rotation failed.
     drop(take send)
@@ -1037,15 +1029,9 @@ fn terminal_rotation_probe(
         Ok(DirBroken(e)) => e,
         Ok(DirJournaled(..)) => fail("30277: a rotation produced a group ack"),
         Error(_) => {
-            let rotated = match take reply_wait {
-                Some(wait) => match conn.try_receive(wait) {
-                    Ok(Written) => true,
-                    _ => false,
-                },
-                None => match conn.try_receive(written) {
-                    Ok(Written) => true,
-                    _ => false,
-                },
+            let rotated = match conn.try_receive(written) {
+                Ok(Written) => true,
+                _ => false,
             }
             if !rotated {
                 fail("30277: the worker ended without its terminal notice")
@@ -1063,15 +1049,6 @@ fn terminal_rotation_probe(
     }
     if let Ok(_) = conn.try_receive(written) {
         fail("30277: the written channel held a second notice")
-    }
-    if let Some(wait) = take reply_wait {
-        match conn.try_receive(wait) {
-            Ok(WriteFailed(e)) if same_io(e, cause) => (),
-            _ => fail("30277: the dequeued private reply lost the terminal cause"),
-        }
-        if let Ok(_) = conn.try_receive(wait) {
-            fail("30277: the private reply was answered twice")
-        }
     }
     if let Error(_) = conn.try_receive(synced) {
         fail("30277: the terminal failure did not wake synced")
@@ -1128,11 +1105,7 @@ fn same_io(a: IoError, b: IoError) -> bool {
 }
 
 // The smallest grant that acknowledges the predecessor, and its outcome.
-fn terminal_smallest_grant(
-    tasks: Tasks,
-    c: Clock,
-    private: bool,
-) -> Result[(u64, TerminalProbe), Error] waits {
+fn terminal_smallest_grant(tasks: Tasks, c: Clock) -> Result[(u64, TerminalProbe), Error] waits {
     let mut low = 0u64
     let mut high = journal.log_unit_grant(65536)
     let mut found = Rotated
@@ -1142,7 +1115,7 @@ fn terminal_smallest_grant(
         let outcome = terminal_rotation_probe(
             tasks,
             c,
-            TerminalCase(grant: middle, private, end_groups: 1, fault_site: None),
+            TerminalCase(grant: middle, end_groups: 1, fault_site: None),
         )?
         let acked = match outcome {
             StartRefused => false,
@@ -1159,8 +1132,8 @@ fn terminal_smallest_grant(
     Ok((high, take found))
 }
 
-fn terminal_allocation_case(tasks: Tasks, c: Clock, private: bool) -> Result[(), Error] waits {
-    let (grant, take outcome) = terminal_smallest_grant(tasks, c, private)?
+fn terminal_allocation_case(tasks: Tasks, c: Clock) -> Result[(), Error] waits {
+    let (grant, take outcome) = terminal_smallest_grant(tasks, c)?
     match take outcome {
         Terminal(Closed, Full(Allocation(_))) => Ok(()),
         _ => {
@@ -1173,22 +1146,11 @@ fn terminal_allocation_case(tasks: Tasks, c: Clock, private: bool) -> Result[(),
     }
 }
 
-fn terminal_io_case(
-    tasks: Tasks,
-    c: Clock,
-    private: bool,
-    end_groups: u32,
-    site: u64,
-) -> Result[(), Error] waits {
+fn terminal_io_case(tasks: Tasks, c: Clock, end_groups: u32, site: u64) -> Result[(), Error] waits {
     let outcome = terminal_rotation_probe(
         tasks,
         c,
-        TerminalCase(
-            grant: journal.log_unit_grant(65536),
-            private,
-            end_groups,
-            fault_site: Some(site),
-        ),
+        TerminalCase(grant: journal.log_unit_grant(65536), end_groups, fault_site: Some(site)),
     )?
     match take outcome {
         Terminal(Other(5), Io(Other(5))) => Ok(()),
@@ -1199,14 +1161,12 @@ fn terminal_io_case(
 @test
 fn journal_terminal_rotation(tasks: Tasks) -> Result[(), Error] waits {
     let (c, hand) = provide.clock(0, 0)
-    terminal_allocation_case(tasks, c, false)?
-    terminal_allocation_case(tasks, c, true)?
+    terminal_allocation_case(tasks, c)?
     // Segment creation is calls 0-5, the group write 6 and its END 7, so
     // the successor's open is call 8.
-    terminal_io_case(tasks, c, false, 1, 8)?
-    terminal_io_case(tasks, c, true, 1, 8)?
+    terminal_io_case(tasks, c, 1, 8)?
     // With END unnamed at dequeue, the rotation's predecessor END is call 7.
-    terminal_io_case(tasks, c, true, 2, 7)?
+    terminal_io_case(tasks, c, 2, 7)?
     drop(take hand)
     Ok(())
 }

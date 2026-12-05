@@ -361,3 +361,133 @@ fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] w
     let _ = sim_disk_unmount(take recovered, take restarted)
     Ok(())
 }
+
+// ---- O5: a power cut inside a projector's merge and retire -------------------
+// The points: 0 after merge page 2, 1 at the merge's publish, 2 between a
+// durable publish and the first retire page, 3 after the first retire page.
+const O5_PROJECTOR_POINTS: u64 = 4
+
+fn o5_projector_hit(point: u64, stepped: Stepped, mut merge_pages: u64) -> bool {
+    match stepped {
+        Merging => {
+            merge_pages += 1
+            point == 0 && merge_pages == 2
+        },
+        Merged(_) => point == 1 || point == 2,
+        Dropped(_) => point == 3,
+        _ => false,
+    }
+}
+
+// Every commit before it is durable once this one is (§3.4).
+fn o5_barrier(mut db: Db, t: Table[u64, u64]) -> Result[(), Error] waits {
+    let ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        copy_env(t),
+        fn(mut tx, input) -> Result[(), Error] {
+            put(mut tx, input, 1000, 1000)
+        },
+    )?
+    let Committed(done) = ran else {
+        return Error(MigrationFault)
+    }
+    durable(mut db, done.ticket)
+}
+
+fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
+    let (c, _) = provide.clock(0, 0)
+    let r = provide.random(3700 + point)
+    let mut options = csim_publication_options()
+    let narrow = Limits(rows: 1, byte_limit: 4096, postings: 4096)
+    let quick = Cadence(tail: 1, ratio: 1)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3710 + point), 16777216)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let fixture = projector_fixture(mut db, Migrate, Own, quick)?
+    for key in 0u64 .. 6 {
+        bounded_put(mut db, fixture.source_table, key, key)?
+    }
+    project_until_idle(mut db, narrow)?
+    let mut merge_pages = 0u64
+    let mut hit = false
+    for round in 0u64 .. 64 {
+        churn(mut db, fixture.source_table, round)?
+        for _ in 0u64 .. 256 {
+            let stepped = project_step_law(mut db, narrow)?
+            if o5_projector_hit(point, stepped, mut merge_pages) {
+                hit = true
+                break
+            }
+            if let Idle = stepped {
+                break
+            }
+        }
+        if hit {
+            break
+        }
+    }
+    if !hit {
+        fail("O5: the projector never reached its crash point")
+    }
+    if point == 2 {
+        o5_barrier(mut db, fixture.source_table)?
+    }
+    drop(take db)
+    let mut image = sim_disk_unmount(take root, take server)
+    let mut plan = std.sim.world.plan(3720 + point)
+    std.sim.fs.crash(mut image, mut plan)
+    let (
+        again,
+        restarted,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(3730 + point), 16777216)
+    let dir_again = host.open_dir(again, "store") ?=> Io
+    options.create = false
+    let mut reopened = open_funded(tasks, dir_again, c, r, options)?
+    let loaded = projector_fixture(mut reopened, Open, Own, quick)?
+    // The cut left work open: a merge before its publish, retiring
+    // generations after it. Otherwise the point exercised no resume.
+    let torn = read_projection(reopened, loaded.decl)?
+    let open_work = if point < 2 {
+        torn.merge != None
+    } else {
+        list.len(torn.retiring) != 0
+    }
+    if !open_work {
+        fail("O5: the power cut left no projector work open to resume")
+    }
+    project_until_idle(mut reopened, narrow)?
+    if let Error(_) = tend_until_idle(mut reopened) {
+        fail("O5: the resumed debt did not return to idle")
+    }
+    let settled = read_projection(reopened, loaded.decl)?
+    if settled.merge != None || settled.pass != None || list.len(settled.retiring) != 0 {
+        fail("O5: the resumed projector left a merge, pass or retiring generation open")
+    }
+    if !projection_matches_rebuild(mut reopened, loaded, 1001)? {
+        fail(
+            "O5: after recovery the projection differs from its source or holds a dead generation's rows",
+        )
+    }
+    if !o5_packs_listed(reopened, dir_again)? {
+        fail("O5: a pack file leaked after a power cut inside the projector")
+    }
+    close(take reopened)?
+    let _ = sim_disk_unmount(take again, take restarted)
+    Ok(())
+}
+
+// O5 (STORE-SPEC TEND-4, TEND-8; L72): a power cut after merge page n, at the
+// merge's publish, between a durable publish and the first retire page, and
+// mid-retire. Oracle: the source table at the recovered head (O2) and the
+// directory listing.
+@test
+fn projector_survives_power_cut_in_merge_and_retire(tasks: Tasks) -> Result[(), Error] waits {
+    for point in 0u64 .. O5_PROJECTOR_POINTS {
+        o5_projector_point(tasks, point)?
+    }
+    Ok(())
+}

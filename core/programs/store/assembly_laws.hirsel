@@ -281,14 +281,14 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
     let byte_limits: Inline[u64, 3] = [21, 22, 66]
     for row_limit in 1u64 .. 4 {
         for byte_limit in byte_limits {
-            let limits = Limits(rows: row_limit, byte_limit: byte_limit)
+            let limits = Limits(rows: row_limit, byte_limit: byte_limit, postings: 4096)
             if !pages_match(held, sh, ix, false, limits)
                 || !pages_match(held, sh, ix, true, limits) {
                 return false
             }
         }
     }
-    let one = Limits(rows: 1, byte_limit: 22)
+    let one = Limits(rows: 1, byte_limit: 22, postings: 4096)
     if !page_empty(result
         .unwrap(scan_page(result.unwrap(reader(db)), held, sh, Excluded(5), Included(5), one)))
         || !page_empty(result
@@ -302,8 +302,8 @@ pub fn law_keyset_pages(c: Clock, tasks: Tasks) -> bool waits {
         ))) {
         return false
     }
-    let zero_rows = Limits(rows: 0, byte_limit: 22)
-    let zero_bytes = Limits(rows: 1, byte_limit: 0)
+    let zero_rows = Limits(rows: 0, byte_limit: 22, postings: 4096)
+    let zero_bytes = Limits(rows: 1, byte_limit: 0, postings: 4096)
     if !page_missing(
         scan_page(result.unwrap(reader(db)), held, sh, Unbounded, Unbounded, zero_rows),
         "rows",

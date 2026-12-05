@@ -359,7 +359,10 @@ fn expiry_law_keys(
 }
 
 fn expiry_law_sweep(mut db: store.Db, rows: u64, cap: u64) -> Result[u64, store.Error] waits {
-    let swept = store.sweep_expired(mut db, store.Limits(rows: rows, byte_limit: cap))?
+    let swept = store.sweep_expired(
+        mut db,
+        store.Limits(rows: rows, byte_limit: cap, postings: 4096),
+    )?
     if (swept.rows == 0u64) != option.is_none(swept.ticket) {
         fail("expiry law: a sweep's commit and its count disagree")
     }

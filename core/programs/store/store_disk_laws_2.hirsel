@@ -635,21 +635,40 @@ fn check_publish_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[()
         ) if problem.requested == pack_size && problem.available == pack_size - 1 => (),
         _ => return Error(Foreign),
     }
+    // The refused cut's Pin sealed the current segment's END and made the
+    // successor segment and its END (TEND-5), and the rotation stays (L28 (c)).
+    // Every other name and byte is as it was.
+    let mut sealed = string.new()
+    for entry in listed_entries {
+        if string.starts_with(entry.name, "j-") && string.ends_with(entry.name, ".end") {
+            sealed = clone(entry.name)
+        }
+    }
     let mut after: List[std.dir.Entry] = list.new()
     result.unwrap(std.dir.list(directory, mut after, None))
-    if list.len(after) != list.len(listed_entries) {
-        return Error(Foreign)
-    }
-    for i in 0u64 .. list.len(listed_entries) {
-        if after[i].name != listed_entries[i].name
-            || failure_result_from_rep(manifest.disk_read_paged_file(
-                directory,
-                after[i].name,
-                4096,
-            ))?
-                != original[i] {
-            return Error(Foreign)
+    let mut made: List[String] = list.new()
+    let mut kept = 0u64
+    for entry in after {
+        if kept < list.len(listed_entries) && entry.name == listed_entries[kept].name {
+            if entry.name != sealed
+                && failure_result_from_rep(manifest.disk_read_paged_file(
+                    directory,
+                    entry.name,
+                    4096,
+                ))?
+                    != original[kept] {
+                return Error(Foreign)
+            }
+            kept += 1
+        } else {
+            list.push(mut made, clone(entry.name))
         }
+    }
+    if kept != list.len(listed_entries)
+        || list.len(made) != 2
+        || !string.starts_with(made[0u64], "j-")
+        || made[1u64] != string.from("\(made[0u64]).end") {
+        return Error(Foreign)
     }
     let committed_at = disk_cut_with_limit(
         mut db,

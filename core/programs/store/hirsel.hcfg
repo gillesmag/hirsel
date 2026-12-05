@@ -125,6 +125,7 @@ pkg_v1.Package(
         ("store-api-scrub-pace.hirsel", "store"),
         ("store-api-scrub.hirsel", "store"),
         ("store-api-packs.hirsel", "store"),
+        ("store-tend.hirsel", "store"),
         ("store-api-locations.hirsel", "store"),
         ("store-api-page-recovery.hirsel", "history"),
         ("store-api-manifest-wire.hirsel", "store"),
@@ -487,7 +488,6 @@ pkg_v1.Package(
             ("store_replay_laws.hirsel", "store"),
             ("store_journal_laws_3.hirsel", "store"),
             ("store_journal_laws_4.hirsel", "store"),
-            ("store_threshold_laws.hirsel", "store"),
             ("store_journal_laws_5.hirsel", "store"),
             ("store_backup_laws.hirsel", "store"),
             ("store_corpus_laws.hirsel", "store"),
@@ -1053,10 +1053,6 @@ pkg_v1.Package(
             ),
             (
                 "store@1/store/test_store_name_subset_checkpoint",
-                TestRun(root_limit: Some(536870912)),
-            ),
-            (
-                "store@1/store/test_threshold_writer_publication",
                 TestRun(root_limit: Some(536870912)),
             ),
             ("store@1/store/test_store_split_slot_recovery", TestRun(root_limit: Some(536870912))),

@@ -171,8 +171,6 @@ type DiskState {
     pending_binding: Option[u64],
     reader_holds: ReaderHolds,
     archiver: Option[ArchiveLane],
-    bg_cut: Option[PendingBgCut],
-    bg_cut_ops: Option[BgCutOps],
     backend: Backend,
     tasks: Tasks,
     tiered: pager.DiskPagerState
@@ -978,8 +976,6 @@ fn open_bucket_writer(
         pending_binding: None,
         reader_holds: ReaderHolds(retained: take retained, requested: list.new()),
         archiver: None,
-        bg_cut: None,
-        bg_cut_ops: None,
         backend: ObjectBackend(take object),
         tasks,
         tiered: take tiered,

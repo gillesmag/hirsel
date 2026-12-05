@@ -1162,7 +1162,13 @@ fn tail_pages(tx: Tx, env: (ProjectionDecl, Table[u64, u64])) -> Result[Option[T
     loop forever {
         let Some(
             take page,
-        ) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 2, byte_limit: 4096))? else {
+        ) = read_tail(
+            tx,
+            env.0,
+            env.1,
+            take resume,
+            Limits(rows: 2, byte_limit: 4096, postings: 4096),
+        )? else {
             return Ok(None)
         }
         let Tail(rows: take found, next: take after) = take page
@@ -1185,7 +1191,7 @@ fn tail_image(db: Db, fixture: ProjectorFixture) -> Result[Image, Error] waits {
 
 fn law_tail(mut db: Db, fixture: ProjectorFixture, tiered: bool) -> Result[(), Error] waits {
     let t: Table[u64, u64] = clone(fixture.source_table)
-    let steps = Limits(rows: 64, byte_limit: 65536)
+    let steps = Limits(rows: 64, byte_limit: 65536, postings: 4096)
     let mut model: Map[u64, u64] = map.new()
     let call_steps = if tiered {
         Some(PROJECTOR_LAW_STEPS)
@@ -1522,7 +1528,7 @@ fn test_seed_incarnation_changes(c: Clock) -> Result[(), Error] waits {
     ev_put(mut db, grants, 0, 20)?
     let latest = snapshot(db)
     let hi = failure_result_from_rep(catalog.prefix(owners.id + 1))?
-    let limit = Limits(rows: 1, byte_limit: 64)
+    let limit = Limits(rows: 1, byte_limit: 64, postings: 4096)
     let first = changes_page(rd, Some(clone(before)), latest, list.new(), hi, limit)?
     if list.len(first.changes) != 1 || list.len(first.incarnations) != 0 {
         fail("the ordinary write must occupy the first page")
@@ -1558,7 +1564,7 @@ fn check_rewrite_observers(
             after,
             lo,
             hi,
-            Limits(rows: 1, byte_limit: 1),
+            Limits(rows: 1, byte_limit: 1, postings: 4096),
         )?
         if list.len(page.changes) != 0 || page.next != None || list.len(page.incarnations) != 1 {
             fail("a subrange of either incarnation must yield one event")

@@ -656,7 +656,7 @@ fn test_snapshot_index_page_cold_primaries_rerun_once(
             handles.ix,
             Included(3u64),
             Included(3u64),
-            Limits(rows: TX_READ_ROWS, byte_limit: 1073741824),
+            Limits(rows: TX_READ_ROWS, byte_limit: 1073741824, postings: 4096),
         )?
     }
     let Ok(points) = task.join(take counter) else {

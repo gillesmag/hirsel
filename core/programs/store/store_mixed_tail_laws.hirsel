@@ -13,12 +13,13 @@ fn mixed_apply(
     mut tx: Tx,
     image_table: Table[(u32, u64), Slot],
     delta: Delta[u64, Bytes],
-) -> Result[(), Error] {
+) -> Result[u64, Error] {
     let slot = match delta.value {
         Some(value) => Present(list.len(value)),
         None => Masked,
     }
-    put(mut tx, image_table, (delta.generation, delta.key), slot)
+    put(mut tx, image_table, (delta.generation, delta.key), slot)?
+    Ok(1)
 }
 
 fn mixed_fixture(mut db: Db, mode: Mode) -> Result[MixedFixture, Error] waits {
@@ -99,7 +100,13 @@ fn mixed_pages(
     loop forever {
         let Some(
             take page,
-        ) = read_tail(tx, env.0, env.1, take resume, Limits(rows: 1, byte_limit: 4096))? else {
+        ) = read_tail(
+            tx,
+            env.0,
+            env.1,
+            take resume,
+            Limits(rows: 1, byte_limit: 4096, postings: 4096),
+        )? else {
             fail("mixed tail: the published image is a base")
         }
         let Tail(rows: take found, next: take after) = take page
@@ -211,7 +218,7 @@ fn mixed_capture(
     if image_tiered {
         set_residency(mut db, fixture.source.id, Tiered)?
     }
-    project_until_idle(mut db, Limits(rows: 64, byte_limit: 65536))?
+    project_until_idle(mut db, Limits(rows: 64, byte_limit: 65536, postings: 4096))?
     let image = tail_image_of(db, fixture.decl)?
     if head_tiered && !image_tiered {
         set_residency(mut db, fixture.source.id, Tiered)?
@@ -333,7 +340,13 @@ fn test_l104_mixed_tail(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
 fn mixed_one_page(tx: Tx, env: (ProjectionDecl, Table[u64, Bytes])) -> Result[MixedRows, Error] {
     let Some(
         take page,
-    ) = read_tail(tx, env.0, env.1, None, Limits(rows: 16, byte_limit: 4096))? else {
+    ) = read_tail(
+        tx,
+        env.0,
+        env.1,
+        None,
+        Limits(rows: 16, byte_limit: 4096, postings: 4096),
+    )? else {
         fail("mixed tail: the published image is a base")
     }
     let Tail(rows: take rows, next: None) = take page else {
@@ -440,7 +453,7 @@ fn mixed_budget_capture(
     mixed_write(mut db, fixture.source, 20, Some(mixed_value(90, MIXED_SHARED_BYTES)))?
     mixed_write(mut db, fixture.source, 30, Some(mixed_value(88, MIXED_BUDGET_BYTES)))?
     set_residency(mut db, fixture.source.id, Tiered)?
-    project_until_idle(mut db, Limits(rows: 64, byte_limit: 65536))?
+    project_until_idle(mut db, Limits(rows: 64, byte_limit: 65536, postings: 4096))?
     let image = tail_image_of(db, fixture.decl)?
     mixed_write(mut db, fixture.source, 30, Some(mixed_value(89, MIXED_BUDGET_BYTES)))?
     // The cut writes Y's leaf, so the reopened head reads it Cold and not
@@ -616,7 +629,7 @@ fn test_l107_directory_follower_image_ends_capture(
         let (take republishing, take rebound) = mixed_reopen(d, c, r, tasks, options, image)?
         let mut republished = take republishing
         mixed_write(mut republished, rebound.source, 40u64, Some(mixed_value(69, 1)))?
-        project_until_idle(mut republished, Limits(rows: 64, byte_limit: 65536))?
+        project_until_idle(mut republished, Limits(rows: 64, byte_limit: 65536, postings: 4096))?
         if tail_image_of(republished, rebound.decl)? == image {
             fail("L107: the writer replaces the image")
         }

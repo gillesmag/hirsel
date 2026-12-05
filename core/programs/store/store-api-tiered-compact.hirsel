@@ -57,7 +57,7 @@ fn compact_cut(
         return Ok(take unchanged)
     }
     if pager.cut_tiered_idle(roots, manifest.pack_lists(installed).deferred, queued) {
-        let idle = disk_allocation(
+        let idle_held = disk_allocation(
             scoped fn() -> Result[(Map[u64, pager.TieredProbeCursor], List[u64]), Error] {
                 failure_result_from_rep(pager.compact_resident_probes(
                     manifest.pack_locations(installed),
@@ -68,7 +68,7 @@ fn compact_cut(
                 ))
             },
         )
-        return match take idle {
+        return match take idle_held {
             Ok((take probes, take retiring)) => {
                 let pager.TieredCompactStep(unrepaired: take kept, ..) = take unchanged
                 Ok(pager.TieredCompactStep(

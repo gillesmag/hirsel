@@ -46,13 +46,16 @@ fn journal_cap_restart(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
         return Error(Foreign)
     }
     durable(mut db, final_item.ticket)?
-    result.unwrap(
-        bound bytes 1048576 {
-            maybe_checkpoint(mut db)
-        },
-    )?
+    // The cut's quanta are refused for room; the refusal resets `since`.
+    let squeezed = bound bytes 1048576 {
+        tend_until_idle(mut db)
+    }
+    match take squeezed {
+        Ok(Error(Full(_))) => (),
+        _ => return Error(Foreign),
+    }
+    // The pin may have rotated before a plan quantum refused (TEND-5).
     if db.accounting.checkpointed != initial_generation
-        || file_seq(db) != initial_segment
         || queue_accounting(disk_state(db)).uncovered != 16781392
         || queue_accounting(disk_state(db)).since_cut != 0
         || queue_accounting(disk_state(db)).inflight != 0 {
@@ -242,11 +245,14 @@ fn journal_test_cap_calls(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         return Error(())
     }
     result.unwrap(durable(mut db, final_item.ticket))
-    result.unwrap(result.unwrap(
-        bound bytes 1048576 {
-            maybe_checkpoint(mut db)
-        },
-    ))
+    // The cut's quanta are refused for room; the refusal resets `since`.
+    let squeezed = bound bytes 1048576 {
+        tend_until_idle(mut db)
+    }
+    match take squeezed {
+        Ok(Error(Full(_))) => (),
+        _ => return Error(()),
+    }
     let before = version(snapshot(db))
     let frames = db.frame_seq
     if accounts(db).journal != 16781392 || queue_accounting(disk_state(db)).since_cut != 0 {
@@ -1283,7 +1289,7 @@ fn journal_test_empty_commit_at_limit_and_due_cut(
     }
     close(take db)?
     // Part (b): F3 — cut is due and previously refused Full, then a skipped run
-    // writes 0 bytes and takes no cut, and the next write performs the cut.
+    // writes 0 bytes and takes no cut, and the next quantum performs the cut.
     let sim = s3.bucket.start(tasks, c, s3.bucket.spec(9103))
     let client = bucket_endpoint_client(
         sim.endpoint,
@@ -1320,15 +1326,14 @@ fn journal_test_empty_commit_at_limit_and_due_cut(
         fail("L91 F3: bucket write 1 failed")
     }
     durable(mut bdb, bw1.ticket)?
-    // Attempt maybe_checkpoint under a 64 KiB byte bound so history_buffers(65536)
-    // returns Error(Full(Allocation(..))) inside disk_allocation and maybe_checkpoint
-    // swallows Full, leaving object_cut_due(bdb) == true.
+    // A quantum under a 64 KiB byte bound: history_buffers(65536) returns
+    // Error(Full(Allocation(..))) inside disk_allocation, leaving the cut due.
     let refused_cut = bound bytes 65536 {
-        maybe_checkpoint(mut bdb)
+        tend_law(mut bdb)
     }
     match take refused_cut {
-        Ok(Ok(())) => (),
-        _ => fail("L91 F3: maybe_checkpoint did not swallow Full cleanly"),
+        Ok(Error(Full(_))) => (),
+        _ => fail("L91 F3: the bounded quantum was not refused Full"),
     }
     if bdb.accounting.checkpointed != b_gen_0 || !object_cut_due(bdb) {
         fail("L91 F3: setup did not leave a due cut after refused Full")
@@ -1361,20 +1366,10 @@ fn journal_test_empty_commit_at_limit_and_due_cut(
     if let Some(_) = bskip.info {
         fail("L91 F3/F2: skipped run returned Some(CallInfo)")
     }
-    // The next real write retries and performs the due cut.
-    let Committed(bw2) = run(
-        mut bdb,
-        None,
-        copy_env(brows),
-        fn(mut tx, t) -> Result[(), Error] {
-            put(mut tx, t, 2u64, 22u64)
-        },
-    )? else {
-        fail("L91 F3: bucket write 2 failed")
-    }
-    durable(mut bdb, bw2.ticket)?
+    // The next quantum with room retries and performs the due cut.
+    let _ = tend_until_idle(mut bdb)?
     if bdb.accounting.checkpointed != b_gen_0 + 1 {
-        fail("L91 F3: next real write did not perform the due cut")
+        fail("L91 F3: the next quantum did not perform the due cut")
     }
     close(take bdb)?
     let _ = bucket_law_finish(take sim)
@@ -1662,12 +1657,12 @@ fn test_put_row_presized(c: Clock) -> Result[(), ()] waits {
     }
 }
 
-// S4 throughput background checkpoint cut: crossing checkpoint_bytes on a Directory
-// store starts a background cut and rotates to a new segment without blocking the
-// call path. Commits made while the cut is in flight survive install and reopen
-// with exact uncovered journal and resident accounting.
+// TEND-5: a commit only marks a cut due; the first quantum pins it and
+// rotates the journal. Commits made while the cut is in flight survive its
+// install, which lowers U by exactly the prefix the pin covered, and reopen
+// with the same uncovered journal and resident accounting.
 @test
-fn journal_test_bg_cut_preserves_newer_commits(
+fn journal_test_tended_cut_preserves_newer_commits(
     d: Dir,
     c: Clock,
     r: Random,
@@ -1682,76 +1677,45 @@ fn journal_test_bg_cut_preserves_newer_commits(
     let _ = checkpoint(mut db)?
     let gen0 = db.accounting.checkpointed
     let seg0 = file_seq(db)
-    if !typed_put(mut db, rows, 1, 10) {
-        return Error(Missing("background cut prefix"))
+    // Two 77-byte frames pass checkpoint_bytes.
+    for k in 1u64 .. 3 {
+        if !typed_put(mut db, rows, k, k * 10) {
+            return Error(Missing("tended cut prefix"))
+        }
     }
-    let second_in_prefix = file_seq(db) == seg0
-    if second_in_prefix && !typed_put(mut db, rows, 2, 20) {
-        return Error(Missing("background cut crossing"))
+    if db.accounting.checkpointed != gen0 || file_seq(db) != seg0 {
+        return Error(Missing("the commit path cut"))
     }
-    let Some(
-        BgCutRunning(
-            worker: take worker,
-            result: take actual,
-            unlink: take unlink,
-            cut_uncovered,
-            cut_resident_before,
-            cut_changes,
-        ),
-    ) = take_bg_cut(mut db) else {
-        return Error(Missing("threshold did not start a worker"))
+    let prefix = queue_accounting(disk_state(db)).uncovered
+    let first = tend_law(mut db)?
+    let Some(Participants) = first.cut else {
+        return Error(Missing("the first quantum did not pin the due cut"))
     }
-    let captured_seq = db.frame_seq
-    let start = file_end(db)
-    // Keep the worker waiting for permission to reclaim. The writer polls an
-    // empty result channel until its next commit has crossed the threshold.
-    let (
-        release,
-        gated,
-    ): (
-        Sender[Result[BgCutDone, types.Failure]],
-        Receiver[Result[BgCutDone, types.Failure]],
-    ) = channel.new(1)
-    put_bg_cut(
-        mut db,
-        BgCutRunning(
-            worker: take worker,
-            result: take gated,
-            unlink: take unlink,
-            cut_uncovered,
-            cut_resident_before,
-            cut_changes,
-        ),
-    )
+    if file_seq(db) != seg0 + 1 || db.accounting.checkpointed != gen0 {
+        return Error(Missing("the pin did not rotate, or installed"))
+    }
+    // Out of backpressure's reach, so the suffix commits leave the cut in flight.
     edit_disk(
         mut db.disk,
         scoped fn(mut state: DiskState) {
-            state.options.checkpoint_bytes = 1
+            state.options.checkpoint_bytes = 1048576
         },
     )
-    let first_later = if second_in_prefix {
-        3u64
-    } else {
-        2u64
-    }
-    for k in first_later .. 15 {
+    let start = file_end(db)
+    for k in 3u64 .. 15 {
         if !typed_put(mut db, rows, k, k * 10) {
-            return Error(Missing("background suffix did not commit"))
+            return Error(Missing("the suffix did not commit"))
         }
     }
     let suffix = journal_put_ticket(mut db, rows, 15)?
     durable(mut db, suffix)?
     let suffix_bytes = file_end(db) - start
     if suffix_bytes == 0
-        || db.frame_seq != captured_seq + (16 - first_later)
-        || file_seq(db) != seg0 + 1
         || db.accounting.checkpointed != gen0
-        || queue_accounting(disk_state(db)).uncovered != cut_uncovered + suffix_bytes {
-        return Error(Missing("a crossing with the worker in flight changed the captured prefix"))
+        || queue_accounting(disk_state(db)).uncovered != prefix + suffix_bytes {
+        return Error(Missing("a commit with the cut in flight changed the pinned prefix"))
     }
-    let built = channel.receive(actual) ?=> |_| Missing("background result closed")
-    let _ = channel.send(release, take built)
-    finish_bg_cut(mut db)?
+    let _ = tend_until_idle(mut db)?
     if db.accounting.checkpointed != gen0 + 1
         || queue_accounting(disk_state(db)).uncovered != suffix_bytes {
         return Error(Missing("install charged a different suffix"))

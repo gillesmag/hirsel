@@ -316,9 +316,9 @@ fn journal_test_fork_same_roots(
     deploy_result(close(take db))
 }
 
-// AP17. A 77-byte put and a 46-byte FORK cross 110 bytes. A successful
-// cut covers both. An allocation refusal during planning leaves both in
-// the original segment.
+// AP17 and TEND-5. A 77-byte put and a 46-byte FORK cross 110 bytes. The
+// fork runs no cut stage and leaves the cut due. A cut `tend` then runs
+// covers both; an allocation refusal during it leaves both uncovered.
 @test
 fn journal_test_fork_threshold(
     d: Dir,
@@ -339,39 +339,41 @@ fn journal_test_fork_threshold(
         let previous = file_seq(db)
         let generation = db.accounting.checkpointed
         let saved = snapshot(db)
-        let (beta, receipt) = if refuse {
-            let attempt = bound bytes 4096 {
-                fork(mut db, "beta", saved)
-            }
-            result.unwrap(take attempt)?
-        } else {
-            fork(mut db, "beta", saved)?
-        }
-        let expected_segment = if refuse {
-            previous
-        } else {
-            previous + 1
-        }
-        if !covered(db, receipt.mark)
-            || journal_mark(receipt) != 2
-            || file_seq(db) != expected_segment
-            || queue_accounting(disk_state(db)).since_cut != 0 {
+        let (beta, receipt) = fork(mut db, "beta", saved)?
+        if journal_mark(receipt) != 2
+            || file_seq(db) != previous
+            || db.accounting.checkpointed != generation
+            || queue_accounting(disk_state(db)).uncovered != 123
+            || queue_accounting(disk_state(db)).since_cut != 123 {
             return Error(Foreign)
+        }
+        if refuse {
+            let attempt = bound bytes 4096 {
+                tend_until_idle(mut db)
+            }
+            match take attempt {
+                Ok(Error(Full(_))) => (),
+                _ => return Error(Foreign),
+            }
+        } else {
+            let _ = tend_until_idle(mut db)?
+            if file_seq(db) != previous + 1 || !covered(db, receipt.mark) {
+                return Error(Foreign)
+            }
         }
         let expected_journal = if refuse {
             123u64
         } else {
             0u64
         }
+        let expected_generation = if refuse {
+            generation
+        } else {
+            generation + 1
+        }
         if queue_accounting(disk_state(db)).uncovered != expected_journal
-            || db.accounting.checkpointed
-                != (
-                    if refuse {
-                        generation
-                    } else {
-                        generation + 1
-                    }
-                ) {
+            || queue_accounting(disk_state(db)).since_cut != 0
+            || db.accounting.checkpointed != expected_generation {
             return Error(Foreign)
         }
         close(take db)?

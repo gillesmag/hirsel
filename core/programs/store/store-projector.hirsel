@@ -101,13 +101,15 @@ pub type Delta[K, V] {
 }
 
 // `apply` folds one change into a generation: a put, or a delete, which a
-// delta generation records as a mask. `merge` writes one page of a merge's
+// delta generation records as a mask. It returns the postings it wrote, and
+// a pass page stops before the next change once they reach `Limits.postings`
+// (TEND-3). `merge` writes one page of a merge's
 // output and returns where the next page resumes, None when it is done.
 // `drop` deletes one page of a retired generation and returns whether rows
 // remain.
 pub type Fold[E: inert + send, K, V, A]: send {
     env: E,
-    apply: StaticFn[fn(mut Tx, E, Delta[K, V]) -> Result[(), A]],
+    apply: StaticFn[fn(mut Tx, E, Delta[K, V]) -> Result[u64, A]],
     merge: StaticFn[fn(mut Tx, E, Merge, Limits) -> Result[Option[Bytes], A]],
     drop: StaticFn[fn(mut Tx, E, u32, Limits) -> Result[bool, A]]
 }
@@ -122,7 +124,7 @@ pub type Stepped =
     | Reloaded
     | Idle
 
-pub type ProjectError[A] = Store(Error) | Apply(A) | Stopped(OutOfTime)
+pub type ProjectError[A] = Store(Error) | Apply(A) | Stopped(OutOfTime) | Raised(Causes)
 
 fn projection_empty() -> Projection {
     Projection(
@@ -183,13 +185,12 @@ type DeclaredProjector {
         mut ProjectorState,
         mut Db,
         Limits,
-        bool,
     ) -> Result[Stepped, ProjectError[Error]] waits
 }
 
 // Registers `decl` as the projection of `source` by `fold`, at cadence `c`,
 // every commit that runs the fold bounded at `steps` (§1.14 "The bound").
-// The store's head steps it on idle turns; `project_step` runs the same step.
+// `tend` steps it (TEND-1).
 // A read-only declaration binds Local projections without a runnable fold.
 // A second registration of one name in a declaration is Conflict.
 pub fn projector[K, V, E: inert + send](
@@ -245,13 +246,11 @@ fn projector_run[K, V, E: inert + send](
     mut ProjectorState,
     mut Db,
     Limits,
-    bool,
 ) -> Result[Stepped, ProjectError[Error]] waits {
     let stepper: own[send] fn(
         mut ProjectorState,
         mut Db,
         Limits,
-        bool,
     ) -> Result[
         Stepped,
         ProjectError[Error],
@@ -259,9 +258,8 @@ fn projector_run[K, V, E: inert + send](
         mut held: ProjectorState,
         mut db: Db,
         limits: Limits,
-        maintenance: bool,
     ) -> Result[Stepped, ProjectError[Error]] waits {
-        step_declared(mut held, mut db, limits, source, fold, maintenance)
+        step_declared(mut held, mut db, limits, source, fold)
     }
     take stepper
 }
@@ -285,7 +283,6 @@ fn step_declared[K, V, E: inert + send](
     limits: Limits,
     source: Table[K, V],
     fold: Fold[E, K, V, Error],
-    maintenance: bool,
 ) -> Result[Stepped, ProjectError[Error]] waits {
     let reads = source_reader(db, held.from) ?=> Store
     let input: Table[K, V] = clone(source)
@@ -300,7 +297,7 @@ fn step_declared[K, V, E: inert + send](
         target: replace(mut held.target, None),
         observed: replace(mut held.observed, None),
     )
-    let stepped = step_projector(mut p, mut db, limits, fold, maintenance)
+    let stepped = step_projector(mut p, mut db, limits, fold)
     let Projector(
         from: take from,
         base: take base,
@@ -336,40 +333,6 @@ pub fn projector_names(db: Db) -> List[String] {
         list.push(mut out, clone(held.state.decl.name))
     }
     take out
-}
-
-// One step of the registered projector `name`: the step the head runs.
-pub fn project_step(
-    mut db: Db,
-    name: String,
-    limits: Limits,
-) -> Result[Stepped, ProjectError[Error]] waits {
-    project_step_inner(mut db, name, limits, true)
-}
-
-/// One step of folding source changes. Idle means no fold is due, even if
-/// generation merges or retirement remain for project_step.
-pub fn project_fold_step(
-    mut db: Db,
-    name: String,
-    limits: Limits,
-) -> Result[Stepped, ProjectError[Error]] waits {
-    project_step_inner(mut db, name, limits, false)
-}
-
-fn project_step_inner(
-    mut db: Db,
-    name: String,
-    limits: Limits,
-    maintenance: bool,
-) -> Result[Stepped, ProjectError[Error]] waits {
-    let Some(k) = projector_slot(db, name) else {
-        return Error(Store(Missing(clone(name))))
-    }
-    let mut held = list.remove(mut db.projectors, k)
-    let stepped = (held.run)(mut held.state, mut db, limits, maintenance)
-    list.insert(mut db.projectors, k, take held)
-    stepped
 }
 
 pub fn binding[K, V](input: Table[K, V], b: Branch) -> Binding {
@@ -622,9 +585,22 @@ fn publish_merge(mut row: Projection, merge: Merge) -> Result[(), Error] {
     Ok(())
 }
 
+// One page of a pass. `paged` is the row the commit writes instead when the
+// page stops early at `postings`: the pass stays open, resuming at the first
+// change not applied (TEND-3).
+type PassPage {
+    generation: u32,
+    at: u64,
+    delta: bool,
+    changes: List[Change],
+    postings: u64,
+    folded: u64,
+    paged: Projection
+}
+
 type ProjectionAction =
     SetProjection
-    | ApplyPage(u32, u64, List[Change])
+    | ApplyPage(PassPage)
     | MergePage(Limits)
     | DropGeneration(u32, Limits)
 
@@ -646,7 +622,7 @@ fn apply_projection_change[K, V, E: inert + send, A](
     change: Change,
     generation: u32,
     at: u64,
-) -> Result[(), ProjectError[A]] {
+) -> Result[u64, ProjectError[A]] {
     let raw_key = list.slice(change.tree_key, 4, list.len(change.tree_key))
     let key = failure_result_from_rep(catalog.decoded(std.codec.decode_key(input.key, raw_key)))
         ?=> Store
@@ -654,13 +630,13 @@ fn apply_projection_change[K, V, E: inert + send, A](
         Some(raw) => Some(row_value(input.readers, input.id, raw) ?=> Store),
         None => None,
     }
-    (code.callable(fold.apply))(
+    let wrote = (code.callable(fold.apply))(
         mut tx,
         fold.env,
         Delta(generation: generation, at: at, key: take key, value: take value),
     )
         ?=> Apply
-    Ok(())
+    Ok(wrote)
 }
 
 fn write_projection[K, V, E: inert + send, A](
@@ -674,9 +650,35 @@ fn write_projection[K, V, E: inert + send, A](
     let mut replacement: Projection = clone(work.replacement)
     match work.action {
         SetProjection => (),
-        ApplyPage(generation, at, page_rows) => for change in page_rows {
-            apply_projection_change(mut tx, work.input, work.fold, change, generation, at)
-                ?=> ProjectionFailed
+        ApplyPage(page) => {
+            let mut written = 0u64
+            for i in 0u64 .. list.len(page.changes) {
+                // TEND-4: the first change always applies, so a page never
+                // livelocks on one row.
+                if i > 0 && written >= page.postings {
+                    let mut stopped: Projection = clone(page.paged)
+                    stopped
+                        .pass = Some(Pass(
+                        generation: page.generation,
+                        delta: page.delta,
+                        target: page.at,
+                        rows: int.saturating_add(page.folded, i),
+                        resume: Some(clone(page.changes[i].tree_key)),
+                    ))
+                    replacement = take stopped
+                    break
+                }
+                let wrote = apply_projection_change(
+                    mut tx,
+                    work.input,
+                    work.fold,
+                    page.changes[i],
+                    page.generation,
+                    page.at,
+                )
+                    ?=> ProjectionFailed
+                written = int.saturating_add(written, wrote)
+            }
         },
         MergePage(limits) => {
             let opened: Option[Merge] = clone(work.replacement.merge)
@@ -749,7 +751,9 @@ fn project_commit[K, V, E: inert + send, A](
         Failed(Conflict(take name)) => Error(Store(Conflict(take name))),
         Refused(problem) => Error(Store(Full(problem))),
         Stopped(limit) => Error(Stopped(limit)),
-        _ => Error(Store(MigrationFault)),
+        // A fold that trapped reports its own causes.
+        Failed(Raised(take causes)) => Error((Raised(take causes) : ProjectError[A])),
+        Failed(Drift(take name)) => Error(Store(Drift(take name))),
     }
 }
 
@@ -811,7 +815,6 @@ fn rebind_projection[K, V, E: inert + send, A](
     source_binding: Binding,
     limits: Limits,
     fold: Fold[E, K, V, A],
-    maintenance: bool,
 ) -> Result[Stepped, ProjectError[A]] waits {
     if let Some(pass) = row.pass {
         return discard_projection_pass(mut p, mut db, row, pass, fold)
@@ -819,7 +822,7 @@ fn rebind_projection[K, V, E: inert + send, A](
     if let Some(merge) = row.merge {
         return discard_merge(mut p, mut db, row, merge, fold)
     }
-    if maintenance && list.len(row.retiring) > 0 {
+    if list.len(row.retiring) > 0 {
         return retire_projection(mut p, mut db, row, row.retiring[0], limits, fold)
     }
     let mut ready: Projection = clone(row)
@@ -847,6 +850,7 @@ fn publish_projection_page[K, V, E: inert + send, A](
     opening: bool,
     delta: bool,
     folded: u64,
+    posting_limit: u64,
 ) -> Result[Stepped, ProjectError[A]] waits {
     let ChangePage(changes: take page_rows, next: take resume, ..) = take page
     let at = version(target)
@@ -862,6 +866,8 @@ fn publish_projection_page[K, V, E: inert + send, A](
             ready.again = false
         }
     }
+    let mut paged: Projection = clone(ready)
+    paged.pass = None
     let advanced: Stepped = if let Some(take key) = take resume {
         ready
             .pass = Some(Pass(
@@ -905,22 +911,33 @@ fn publish_projection_page[K, V, E: inert + send, A](
             Published(at)
         }
     }
-    if !project_commit(
-        mut p,
-        mut db,
-        row,
-        take ready,
-        ApplyPage(generation, at, take page_rows),
-        fold,
-    )? {
+    let work = PassPage(
+        generation: generation,
+        at: at,
+        delta: delta,
+        changes: take page_rows,
+        postings: posting_limit,
+        folded: folded,
+        paged: take paged,
+    )
+    if !project_commit(mut p, mut db, row, take ready, ApplyPage(take work), fold)? {
         return Ok(forget_projector(mut p))
     }
-    if let Paged(_) = advanced {
-        p.target = Some(clone(target))
-    } else {
-        p.base = Some(clone(target))
-        p.target = None
+    // A page the postings stopped early leaves its pass open (TEND-3); a pin
+    // it took of the other image slot is replaced when the pass publishes.
+    let stopped = match p.observed {
+        Some(current) => match current.pass {
+            Some(pending) if pending.generation == generation => Some(pending.rows - folded),
+            _ => None,
+        },
+        None => None,
     }
+    if let Some(folded_now) = stopped {
+        p.target = Some(clone(target))
+        return Ok(Paged(folded_now))
+    }
+    p.base = Some(clone(target))
+    p.target = None
     Ok(advanced)
 }
 
@@ -963,6 +980,7 @@ fn continue_projection[K, V, E: inert + send, A](
         false,
         pass.delta,
         pass.rows,
+        limits.postings,
     )
 }
 
@@ -1015,11 +1033,7 @@ fn tend_projection[K, V, E: inert + send, A](
     row: Projection,
     limits: Limits,
     fold: Fold[E, K, V, A],
-    enabled: bool,
 ) -> Result[Stepped, ProjectError[A]] waits {
-    if !enabled {
-        return Ok(Idle)
-    }
     if row.merge != None {
         return merge_projection(mut p, mut db, row, 0, limits, fold)
     }
@@ -1041,9 +1055,11 @@ fn step_projector[K, V, E: inert + send, A](
     mut db: Db,
     limits: Limits,
     fold: Fold[E, K, V, A],
-    maintenance: bool,
 ) -> Result[Stepped, ProjectError[A]] waits {
     page_limits(limits) ?=> Store
+    if limits.postings == 0 {
+        return Error(Store(Missing("postings")))
+    }
     let row = read_projection(db, p.decl) ?=> Store
     let moved = match p.observed {
         Some(previous) => previous != row,
@@ -1055,7 +1071,7 @@ fn step_projector[K, V, E: inert + send, A](
     }
     let source_binding = project_binding(p, db) ?=> Store
     if row.binding != Some(source_binding) {
-        return rebind_projection(mut p, mut db, row, source_binding, limits, fold, maintenance)
+        return rebind_projection(mut p, mut db, row, source_binding, limits, fold)
     }
     if let Some(pass) = row.pass {
         return continue_projection(mut p, mut db, row, source_binding, pass, limits, fold)
@@ -1067,7 +1083,7 @@ fn step_projector[K, V, E: inert + send, A](
                 take base,
             ) = borrowed_projection_base(mut p, db, source_binding, image) ?=> Store {
                 if version(base) == version(target) {
-                    return tend_projection(mut p, mut db, row, limits, fold, maintenance)
+                    return tend_projection(mut p, mut db, row, limits, fold)
                 }
                 match projection_page(p, Some(take base), target, None, limits) {
                     Ok(take page) => {
@@ -1077,7 +1093,7 @@ fn step_projector[K, V, E: inert + send, A](
                                 && list.len(page.changes) > 0,
                         }
                         if !due {
-                            return tend_projection(mut p, mut db, row, limits, fold, maintenance)
+                            return tend_projection(mut p, mut db, row, limits, fold)
                         }
                         if row.next == 4294967295u32 {
                             return Error(Store(Limit(Ids)))
@@ -1093,6 +1109,7 @@ fn step_projector[K, V, E: inert + send, A](
                             true,
                             true,
                             0,
+                            limits.postings,
                         )
                     },
                     Error(Reclaimed(_)) => (),
@@ -1101,14 +1118,26 @@ fn step_projector[K, V, E: inert + send, A](
             }
         }
     }
-    if maintenance && list.len(row.retiring) > 0 {
+    if list.len(row.retiring) > 0 {
         return retire_projection(mut p, mut db, row, row.retiring[0], limits, fold)
     }
     if row.next == 4294967295u32 {
         return Error(Store(Limit(Ids)))
     }
     let page = projection_page(p, None, target, None, limits) ?=> Store
-    publish_projection_page(mut p, mut db, row, target, row.next, take page, fold, true, false, 0)
+    publish_projection_page(
+        mut p,
+        mut db,
+        row,
+        target,
+        row.next,
+        take page,
+        fold,
+        true,
+        false,
+        0,
+        limits.postings,
+    )
 }
 
 // Asks the registered projector `name` to fold its whole source again into
@@ -1117,6 +1146,9 @@ pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits {
     let Some(k) = projector_slot(db, name) else {
         return Error(Missing(clone(name)))
     }
+    // A rebuild is the way back for a projector `tend` turned off (TEND-9).
+    let _ = map.remove(mut db.tend.refused, name)
+    let _ = map.remove(mut db.tend.quiet, name)
     let decl: ProjectionDecl = clone(db.projectors[k].state.decl)
     let row = read_projection(db, decl)?
     if row.again {

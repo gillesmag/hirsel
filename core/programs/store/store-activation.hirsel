@@ -263,7 +263,7 @@ fn install_activation_layout(
     match publish_schema_plan_binding(mut db, take plan, activation, None, minimum_fence) {
         Ok(_) => {
             if let Some((_, take retained)) = take registration {
-                db.projectors = take registered
+                install_projectors(mut db, take registered)
                 bind_retention(mut db, take retained)
             }
             Ok(())

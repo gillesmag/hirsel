@@ -39,7 +39,7 @@ fn bounded_law_pages(
             s,
             lo,
             hi,
-            Limits(rows: rows, byte_limit: byte_limit),
+            Limits(rows: rows, byte_limit: byte_limit, postings: 4096),
         ))
         if list.len(page.changes) != expected_rows || list.len(page.trimmed) != 0 {
             return false
@@ -236,7 +236,7 @@ fn projector_bounded(c: Clock) -> Result[(), ()] waits {
     }
     let newer = snapshot(db)
     let high = bounded_law_key(7)
-    let limits = Limits(rows: 2, byte_limit: 100)
+    let limits = Limits(rows: 2, byte_limit: 100, postings: 4096)
     let first = result
         .unwrap(changes_page(
         result.unwrap(reader(db)),
