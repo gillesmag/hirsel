@@ -1,5 +1,5 @@
 // test-of: core.deque
-// test-reason: clone's private head, power-of-two capacity and refusal rollback
+// test-reason: clone's private head, capacity equal to length and refusal rollback
 // expect: run clone_empty_admits_nothing() = true
 fn clone_empty_admits_nothing() -> bool {
     let d: Deque[u64] = new()
@@ -10,7 +10,7 @@ fn clone_empty_admits_nothing() -> bool {
     result.unwrap(r)
 }
 
-// Logical [4,1,2], head3/cap4, becomes physical [4,1,2,_], head0/cap4.
+// Logical [4,1,2], head3/cap4, becomes physical [4,1,2], head0/cap3.
 // expect: run clone_wrapped_header() = 4129
 fn clone_wrapped_header() -> u64 {
     let mut d: Deque[u64] = new()
@@ -23,7 +23,7 @@ fn clone_wrapped_header() -> u64 {
     }
     let _ = pop_back(mut d)
     let mut copied: Deque[u64] = clone(d)
-    if copied.head != 0 || list.capacity(copied.ring.raw) != 4 {
+    if copied.head != 0 || list.capacity(copied.ring.raw) != 3 {
         return 99
     }
     push_back(mut copied, 9)
@@ -67,7 +67,7 @@ fn clone_full_is_independent() -> bool {
         && option.unwrap(pop_back(mut copied)) == "a"
 }
 
-// Refuse before every element copy. 96 bytes pays cap4 of String; each copy
+// Refuse before every element copy. 72 bytes pays cap3 of String; each copy
 // needs 8. The cleanup drops the copied prefix and frees the block.
 // expect: run clone_refusal_refunds_prefix() = true
 fn clone_refusal_refunds_prefix() -> bool {
@@ -81,7 +81,7 @@ fn clone_refusal_refunds_prefix() -> bool {
     }
     let _ = pop_back(mut d)
     for prefix in 0u64 .. 3 {
-        let budget = 96 + prefix * 8
+        let budget = 72 + prefix * 8
         let refused = match refusal(isolate(
             fn() -> Result[u64, Capacity] {
                 bound bytes budget {
@@ -105,7 +105,7 @@ fn clone_refusal_refunds_prefix() -> bool {
             }
         },
     )) {
-        Some(c) => c.requested == 96 && c.available == 0,
+        Some(c) => c.requested == 72 && c.available == 0,
         None => false,
     }
     if !refused || len(d) != 3 {

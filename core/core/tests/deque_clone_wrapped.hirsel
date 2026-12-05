@@ -1,5 +1,5 @@
 // Cloning a wrapped partial ring must follow logical order and retain both owners.
-// A raw List prefix clone copies the empty slot and loses the power-of-two mask.
+// A raw List prefix clone copies the empty slot and loses the ring's head.
 // expect: run clone_wrapped_partial() = 123123
 fn clone_wrapped_partial() -> u64 {
     let mut d: Deque[u64] = deque.new()

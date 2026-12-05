@@ -1,14 +1,14 @@
 // One entry of `FrontGroup.outbound`. Every report a group owes per socket, and its
 // batches, sit inline; a session announcement or a reader hold is boxed, so a slot holds at
-// most a 48-byte payload and not a whole `FrontIn`. `Vacant` fills the ring's free slots.
+// most a 48-byte payload and not a whole `FrontIn`.
 type FrontOwed =
-    Vacant
-    | OwedChunk(List[(u64, u64)], Bytes)
+    OwedChunk(List[(u64, u64)], Bytes)
     | OwedMessages(List[(u64, u64)], Bytes)
     | OwedControl(u64, u8, Bytes)
     | OwedClosed(u64, FrontCause)
     | OwedWritten(u64, u64)
     | OwedAcceptParked(u64, u64, u64)
+    | OwedSessionsCut(u64)
     | OwedSent(u64)
     | OwedHint(store.Position)
     | OwedGone(u64)
@@ -16,29 +16,20 @@ type FrontOwed =
     | OwedWriteLegOpened(u64, Option[u64])
     | OwedBoxed(Box[FrontIn])
 
-// A ring of exactly `slots` entries, made when the link first refuses and returned when
+// A deque of exactly `slots` entries, made when the link first refuses and returned when
 // it empties, so its storage never grows past what `front_outbound_bytes` charges. At
 // most `boxed_max` entries are boxed (`front_announce_room`).
-// Hirsel gap: `Deque` has no fixed capacity, so a ring at a bound that is not a power of
-// two is a `List` of `Vacant` slots with its own head.
 type FrontBacklog {
-    ring: List[FrontOwed],
-    head: u64,
-    len: u64,
+    ring: Deque[FrontOwed],
     boxed: u64,
     slots: u64,
     boxed_max: u64,
 }
 
 fn front_backlog(connections: u64) -> FrontBacklog noalloc {
-    FrontBacklog(
-        ring: list.new(),
-        head: 0u64,
-        len: 0u64,
-        boxed: 0u64,
-        slots: front_outbound_slots(connections),
-        boxed_max: front_opening_window(connections),
-    )
+    let bound = front_outbound_slots(connections)
+    let window = front_opening_window(connections)
+    FrontBacklog(ring: deque.new(), boxed: 0u64, slots: bound, boxed_max: window)
 }
 
 fn front_owe(take item: FrontIn) -> FrontOwed {
@@ -49,6 +40,7 @@ fn front_owe(take item: FrontIn) -> FrontOwed {
         Closed(session, take cause) => OwedClosed(session, take cause),
         Written(session, count) => OwedWritten(session, count),
         AcceptParked(generation, heads, sessions) => OwedAcceptParked(generation, heads, sessions),
+        SessionsCut(generation) => OwedSessionsCut(generation),
         Sent(session) => OwedSent(session),
         Hint(take at) => OwedHint(take at),
         Gone(session) => OwedGone(session),
@@ -58,41 +50,35 @@ fn front_owe(take item: FrontIn) -> FrontOwed {
     }
 }
 
-fn front_repay(take owed: FrontOwed) -> Option[FrontIn] {
+fn front_repay(take owed: FrontOwed) -> FrontIn {
     match take owed {
-        Vacant => None,
-        OwedChunk(take spans, take data) => Some(Chunk(take spans, take data)),
-        OwedMessages(take spans, take data) => Some(Messages(take spans, take data)),
-        OwedControl(session, kind, take payload) => Some(Control(session, kind, take payload)),
-        OwedClosed(session, take cause) => Some(Closed(session, take cause)),
-        OwedWritten(session, count) => Some(Written(session, count)),
-        OwedAcceptParked(
-            generation,
-            heads,
-            sessions,
-        ) => Some(AcceptParked(generation, heads, sessions)),
-        OwedSent(session) => Some(Sent(session)),
-        OwedHint(take at) => Some(Hint(take at)),
-        OwedGone(session) => Some(Gone(session)),
-        OwedGuardProbe(session) => Some(GuardProbe(session)),
-        OwedWriteLegOpened(request, session) => Some(WriteLegOpened(request, session)),
-        OwedBoxed(take item) => Some(box.unbox(take item)),
+        OwedChunk(take spans, take data) => Chunk(take spans, take data),
+        OwedMessages(take spans, take data) => Messages(take spans, take data),
+        OwedControl(session, kind, take payload) => Control(session, kind, take payload),
+        OwedClosed(session, take cause) => Closed(session, take cause),
+        OwedWritten(session, count) => Written(session, count),
+        OwedAcceptParked(generation, heads, sessions) => AcceptParked(generation, heads, sessions),
+        OwedSessionsCut(generation) => SessionsCut(generation),
+        OwedSent(session) => Sent(session),
+        OwedHint(take at) => Hint(take at),
+        OwedGone(session) => Gone(session),
+        OwedGuardProbe(session) => GuardProbe(session),
+        OwedWriteLegOpened(request, session) => WriteLegOpened(request, session),
+        OwedBoxed(take item) => box.unbox(take item),
     }
 }
 
 fn front_backlogged(group: FrontGroup) -> bool noalloc {
-    group.outbound.len > 0u64
+    deque.len(group.outbound.ring) > 0u64
 }
 
 // Whether the group may announce one more session to its Place. A backlog holds at most
 // an opening window of announcements; past that a new session is refused as one past
 // `sockets_max` is, and the group lives on.
 fn front_announce_room(group: FrontGroup) -> bool noalloc {
-    group.outbound.len == 0u64
-        || (
-            group.outbound.boxed < group.outbound.boxed_max
-                && group.outbound.len < group.outbound.slots
-        )
+    let queued = deque.len(group.outbound.ring)
+    queued == 0u64
+        || (group.outbound.boxed < group.outbound.boxed_max && queued < group.outbound.slots)
 }
 
 // False past the bound. A reader hold is a datagram the Place may drop as well, so one
@@ -103,25 +89,17 @@ fn front_backlog_push(mut b: FrontBacklog, take item: FrontIn, front: bool) -> b
         ReaderHoldFrom(..) => (true, true),
         _ => (false, false),
     }
-    if b.len >= b.slots || (boxed && b.boxed >= b.boxed_max) {
+    if deque.len(b.ring) >= b.slots || (boxed && b.boxed >= b.boxed_max) {
         return droppable
     }
-    if list.len(b.ring) == 0u64 {
-        let mut ring: List[FrontOwed] = list.with_capacity(b.slots)
-        for _ in 0u64 .. b.slots {
-            list.push(mut ring, Vacant)
-        }
-        b.ring = take ring
-        b.head = 0u64
+    if deque.capacity(b.ring) == 0u64 {
+        b.ring = deque.with_capacity(b.slots)
     }
-    let at = if front {
-        b.head = (b.head + b.slots - 1u64) % b.slots
-        b.head
+    if front {
+        deque.push_front(mut b.ring, front_owe(take item))
     } else {
-        (b.head + b.len) % b.slots
+        deque.push_back(mut b.ring, front_owe(take item))
     }
-    let _ = list.set(mut b.ring, at, front_owe(take item))
-    b.len += 1u64
     if boxed {
         b.boxed += 1u64
     }
@@ -129,16 +107,13 @@ fn front_backlog_push(mut b: FrontBacklog, take item: FrontIn, front: bool) -> b
 }
 
 fn front_backlog_pop(mut b: FrontBacklog) -> Option[FrontIn] {
-    if b.len == 0u64 {
+    let Some(take owed) = deque.pop_front(mut b.ring) else {
         return None
     }
-    let owed = list.set(mut b.ring, b.head, Vacant)
-    b.head = (b.head + 1u64) % b.slots
-    b.len -= 1u64
     if let OwedBoxed(_) = owed {
         b.boxed -= 1u64
     }
-    front_repay(take owed)
+    Some(front_repay(take owed))
 }
 
 // Never waits (see `FrontGroup.outbound`). False when the link is gone or the backlog is
@@ -165,7 +140,7 @@ fn send_front_input(mut group: FrontGroup, out: Sender[FrontIn], take item: Fron
 // `LinkRoom` and tries once more, so a writer that took its last message before the ask
 // cannot leave the backlog waiting.
 fn front_drain_outbound(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
-    if list.len(group.outbound.ring) == 0u64 {
+    if deque.len(group.outbound.ring) == 0u64 {
         return true
     }
     let mut asked = false
@@ -187,6 +162,6 @@ fn front_drain_outbound(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
         }
     }
     // Return a burst's storage.
-    group.outbound.ring = list.new()
+    group.outbound.ring = deque.new()
     true
 }

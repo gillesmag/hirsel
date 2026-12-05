@@ -594,9 +594,8 @@ as the root of a new blob, charged under [MEM-24](budgets.md#mem-24-logical-char
 which may hold a `Link`, is copied as the whole used blob, keeping the selected value's
 offset. A streamable value is complete once it can be viewed, so it may be cloned while its
 blob is still being written (MEM-4); a value that may hold a link is viewed only in a
-published blob, because `build_stream_in` writes only streamable documents. Each copied `List`, `String`, `Map` or `Heap` gets capacity
-equal to its length, and each copied `Deque` the least power of two not below its length, 0
-when it is empty. The copy is depth-first: a record's fields in declaration order, a variant's active
+published blob, because `build_stream_in` writes only streamable documents. Each copied `List`, `String`, `Map`, `Deque` or `Heap` gets capacity
+equal to its length. The copy is depth-first: a record's fields in declaration order, a variant's active
 payload, a list's elements in index order and a map's entries in insertion order (key, then
 value), and each block is admitted when the walk reaches it, before what it holds. A value
 whose type summary holds a resource, a scoped value or an opaque owner

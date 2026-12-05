@@ -532,8 +532,19 @@ Outcome: success.
   `deque.swap_remove_back` and `deque.swap_remove_front` remove and return element `i`,
   moving the back or front element into its place. Reads and the two swap removes are `noalloc`; the four fail with
   `Bounds` when `i` is not below the length, as `list.set` does, leaving `d` unchanged and `x`
-  untaken. `len` counts elements. Both
-  grow by MEM-24 and never shrink. A `Deque` is cleaned from front to back, a `Heap` in an
+  untaken. `len` counts elements. `deque.with_capacity(n)`, `deque.capacity` and
+  `deque.reserve(mut d, n)` mean what the `list` calls of the same name mean, with the same
+  admission and refusal: `with_capacity(n)` admits exactly `n` elements (0 admits nothing),
+  and `reserve` leaves capacity unchanged when it already holds `len + n`, and otherwise
+  moves the elements once into `max(len + n, 4, 2 × capacity)` slots
+  ([MEM-24](budgets.md#mem-24-logical-charges)). A push into a full `Deque` moves it once into
+  `2 × capacity` slots, 1 from empty; a `Heap` grows by MEM-24. Neither ever shrinks. A
+  `Deque` works at any capacity: slot `i` past the head `h` of a ring of `c` slots is `h + i`
+  when `i < c − h` and `i − (c − h)` otherwise, so locating an element costs one comparison
+  and one add or subtract at every capacity. Each deque call is one
+  [MEM-30](budgets.md#mem-30-step-bounds) step at every capacity, as any core call is;
+  `remove` adds the work steps of the elements it shifts (MEM-30's work table), and growth,
+  `reserve` and `clone` move each element once. A `Deque` is cleaned from front to back, a `Heap` in an
   unspecified order. A heap compares with `<` on an `ordered` type, which never fails, so
   only `sort_stable` calls a caller's comparator. Both are core Hirsel code over private
   bodiless functions, as `Map` is; no library module provides a deque or a heap.

@@ -50,23 +50,14 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             len
         } else {
             let head = self.read_sequence_word(header, 24, word, n);
-            let (mask, _) = self.list_arith(ArithOp::Sub, ArithMode::Wrapping, cap, one, n);
-            let (pos, _) = match kind {
-                SlotPush::Front => self.list_arith(ArithOp::Sub, ArithMode::Wrapping, head, one, n),
-                _ => self.list_arith(ArithOp::Add, ArithMode::Wrapping, head, len, n),
+            let past = match kind {
+                SlotPush::Front => {
+                    self.list_arith(ArithOp::Sub, ArithMode::Wrapping, cap, one, n)
+                        .0
+                }
+                _ => len,
             };
-            let index = self.value(word);
-            self.inst(
-                Inst::Binary {
-                    result: index,
-                    op: BinaryOp::BitAnd,
-                    left: pos,
-                    right: mask,
-                    fail: None,
-                },
-                n,
-            );
-            index
+            self.ring_slot(head, past, cap, n)
         };
         let helper = if kind == SlotPush::Heap {
             crate::CoreHelper::HeapPreparePush
@@ -332,7 +323,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let capacity = self.read_sequence_word(header, 16, Ty::Scalar(Scalar::U64), n);
         let zero = self.konst(Ty::Scalar(Scalar::U64), 0, n)?;
         let one = self.konst(Ty::Scalar(Scalar::U64), 1, n)?;
-        let (mask, _) = self.list_arith(ArithOp::Sub, ArithMode::Wrapping, capacity, one, n);
         let check = self.new_block(&[Ty::Scalar(Scalar::U64)]);
         let body = self.new_block(&[]);
         let done = self.new_block(&[]);
@@ -363,18 +353,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             Some(n),
         );
         self.start(body);
-        let (at, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, head, index, n);
-        let physical = self.value(Ty::Scalar(Scalar::U64));
-        self.inst(
-            Inst::Binary {
-                result: physical,
-                op: BinaryOp::BitAnd,
-                left: at,
-                right: mask,
-                fail: None,
-            },
-            n,
-        );
+        let physical = self.ring_slot(head, index, capacity, n);
         let (address, ty) = self.slots_at(item, header, physical, n)?;
         self.inst(
             Inst::Mark {
@@ -392,6 +371,27 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         Some(())
     }
 
+    /// core/core/deque.hirsel's `at`: the slot `i` places past `head` in a ring of `cap`
+    /// slots, for head < cap and i <= cap. `head + i` below `cap - head`, else
+    /// `i - (cap - head)`; no intermediate passes u64 at any capacity.
+    fn ring_slot(&mut self, head: ValueId, i: ValueId, cap: ValueId, n: NodeId) -> ValueId {
+        let word = Ty::Scalar(Scalar::U64);
+        let (room, _) = self.list_arith(ArithOp::Sub, ArithMode::Wrapping, cap, head, n);
+        let within = self.list_compare(CompareOp::Lt, i, room, n);
+        let (straight, _) = self.list_arith(ArithOp::Add, ArithMode::Wrapping, head, i, n);
+        let (wrapped, _) = self.list_arith(ArithOp::Sub, ArithMode::Wrapping, i, room, n);
+        let yes = self.new_block(&[]);
+        let no = self.new_block(&[]);
+        let join = self.new_block(&[word]);
+        self.list_branch(within, yes, no, n);
+        self.start(yes);
+        self.jump(join, &[straight], n);
+        self.start(no);
+        self.jump(join, &[wrapped], n);
+        self.start(join);
+        self.block_params(join)[0]
+    }
+
     fn slots_new(
         &mut self,
         item: TyId,
@@ -401,7 +401,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     ) -> Option<ValueId> {
         let value = self.list_with_capacity(item, count, result, n)?;
         // List uses MAX capacity for ZSTs. A ring still needs its requested
-        // power-of-two capacity, even though its slots occupy no bytes.
+        // capacity, even though its slots occupy no bytes.
         self.sequence_word(value, 16, Ty::Scalar(Scalar::U64), count, n);
         Some(value)
     }

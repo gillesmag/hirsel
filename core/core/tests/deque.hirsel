@@ -22,15 +22,14 @@ fn singleton_ends() -> u64 {
     a * 10 + option.unwrap(deque.pop_back(mut d))
 }
 
-// Every head position at logical capacities 1, 2, 4. Each cycle checks FIFO and
-// reverse order against [1..cap]. Dropping a mask or advancing the wrong end fails.
+// Every head position at exact capacities 1 to 6. Each cycle checks FIFO and
+// reverse order against [1..cap]. A power-of-two mask or advancing the wrong end fails.
 // expect: run every_head() = true
 fn every_head() -> bool {
-    let mut cap: u64 = 1
-    while cap <= 4 {
+    for cap in 1u64 .. 7 {
         let mut head: u64 = 0
         while head < cap {
-            let mut d: Deque[u64] = deque.new()
+            let mut d: Deque[u64] = deque.with_capacity(cap)
             let mut i: u64 = 0
             while i < cap {
                 deque.push_back(mut d, i + 1);
@@ -62,9 +61,11 @@ fn every_head() -> bool {
                 }
                 i += 1
             }
+            if deque.capacity(d) != cap {
+                return false
+            }
             head += 1
         }
-        cap *= 2
     }
     true
 }
@@ -243,13 +244,17 @@ fn arc_share_unwrap() -> u64 {
     n
 }
 
-// List-model differential. Pushes and pops at both ends leave a capacity-8 ring
-// empty at head h; then push_back 2..n and push_front 1 give [1..n] starting at slot
-// h - 1, wrapped whenever h - 1 + n > 8. For every h, n and i: get, front and back
-// read the model, and each indexed write or removal leaves the model's order.
-fn ring_at(h: u64, n: u64) -> Deque[u64] {
-    let mut d: Deque[u64] = deque.new()
-    for i in 0u64 .. 8 {
+// List-model differential. Pushes and pops at both ends leave a ring of exactly `cap`
+// slots empty at head h; then push_back 2..n and push_front 1 give [1..n] starting at
+// slot h - 1, wrapped whenever h - 1 + n > cap. RING_CAPS holds 5, which is no power of
+// two, and 8. For every cap, h, n and i: get, front and back read the model, and each
+// indexed write or removal leaves the model's order. An index masked by cap - 1, or
+// reduced past one subtraction, reads another slot at 5.
+const RING_CAPS: Inline[u64, 2] = [5, 8]
+
+fn ring_at(cap: u64, h: u64, n: u64) -> Deque[u64] {
+    let mut d: Deque[u64] = deque.with_capacity(cap)
+    for i in 0u64 .. cap {
         deque.push_back(mut d, 100 + i)
     }
     for _ in 0u64 .. h {
@@ -322,10 +327,12 @@ fn without(m: List[u64], i: u64) -> List[u64] {
 
 // expect: run model_get() = true
 fn model_get() -> bool {
-    for n in 1u64 .. 9 {
-        for h in 0u64 .. 8 {
-            if !agrees(ring_at(h, n), model(n)) {
-                return false
+    for cap in RING_CAPS {
+        for n in 1u64 .. cap + 1 {
+            for h in 0u64 .. cap {
+                if !agrees(ring_at(cap, h, n), model(n)) {
+                    return false
+                }
             }
         }
     }
@@ -334,14 +341,16 @@ fn model_get() -> bool {
 
 // expect: run model_set() = true
 fn model_set() -> bool {
-    for n in 1u64 .. 9 {
-        for h in 0u64 .. 8 {
-            for i in 0u64 .. n {
-                let mut d = ring_at(h, n)
-                let mut m = model(n)
-                let old = deque.set(mut d, i, 50 + i)
-                if old != list.set(mut m, i, 50 + i) || !agrees(take d, m) {
-                    return false
+    for cap in RING_CAPS {
+        for n in 1u64 .. cap + 1 {
+            for h in 0u64 .. cap {
+                for i in 0u64 .. n {
+                    let mut d = ring_at(cap, h, n)
+                    let mut m = model(n)
+                    let old = deque.set(mut d, i, 50 + i)
+                    if old != list.set(mut m, i, 50 + i) || !agrees(take d, m) {
+                        return false
+                    }
                 }
             }
         }
@@ -351,13 +360,15 @@ fn model_set() -> bool {
 
 // expect: run model_remove() = true
 fn model_remove() -> bool {
-    for n in 1u64 .. 9 {
-        for h in 0u64 .. 8 {
-            for i in 0u64 .. n {
-                let mut d = ring_at(h, n)
-                let m = model(n)
-                if deque.remove(mut d, i) != m[i] || !agrees(take d, without(m, i)) {
-                    return false
+    for cap in RING_CAPS {
+        for n in 1u64 .. cap + 1 {
+            for h in 0u64 .. cap {
+                for i in 0u64 .. n {
+                    let mut d = ring_at(cap, h, n)
+                    let m = model(n)
+                    if deque.remove(mut d, i) != m[i] || !agrees(take d, without(m, i)) {
+                        return false
+                    }
                 }
             }
         }
@@ -370,22 +381,25 @@ fn model_remove() -> bool {
 // first dropped.
 // expect: run model_swap_remove() = true
 fn model_swap_remove() -> bool {
-    for n in 1u64 .. 9 {
-        for h in 0u64 .. 8 {
-            for i in 0u64 .. n {
-                let mut b = ring_at(h, n)
-                let mut mb = model(n)
-                let last = mb[n - 1]
-                let _ = list.set(mut mb, i, last)
-                let _ = list.pop(mut mb)
-                if deque.swap_remove_back(mut b, i) != i + 1 || !agrees(take b, mb) {
-                    return false
-                }
-                let mut f = ring_at(h, n)
-                let mut mf = model(n)
-                let _ = list.set(mut mf, i, 1)
-                if deque.swap_remove_front(mut f, i) != i + 1 || !agrees(take f, without(mf, 0)) {
-                    return false
+    for cap in RING_CAPS {
+        for n in 1u64 .. cap + 1 {
+            for h in 0u64 .. cap {
+                for i in 0u64 .. n {
+                    let mut b = ring_at(cap, h, n)
+                    let mut mb = model(n)
+                    let last = mb[n - 1]
+                    let _ = list.set(mut mb, i, last)
+                    let _ = list.pop(mut mb)
+                    if deque.swap_remove_back(mut b, i) != i + 1 || !agrees(take b, mb) {
+                        return false
+                    }
+                    let mut f = ring_at(cap, h, n)
+                    let mut mf = model(n)
+                    let _ = list.set(mut mf, i, 1)
+                    if deque.swap_remove_front(mut f, i) != i + 1
+                        || !agrees(take f, without(mf, 0)) {
+                        return false
+                    }
                 }
             }
         }
@@ -432,19 +446,19 @@ fn owned_remove() -> String {
 // Writes and removals at len fail with Bounds, on a wrapped ring and an empty one.
 // expect: run set_past_end() = fail Bounds
 fn set_past_end() -> u64 {
-    let mut d = ring_at(6, 7)
+    let mut d = ring_at(8, 6, 7)
     deque.set(mut d, 7, 0)
 }
 
 // expect: run remove_past_end() = fail Bounds
 fn remove_past_end() -> u64 {
-    let mut d = ring_at(6, 7)
+    let mut d = ring_at(8, 6, 7)
     deque.remove(mut d, 7)
 }
 
 // expect: run swap_remove_back_past_end() = fail Bounds
 fn swap_remove_back_past_end() -> u64 {
-    let mut d = ring_at(6, 7)
+    let mut d = ring_at(8, 6, 7)
     deque.swap_remove_back(mut d, 7)
 }
 
@@ -452,6 +466,119 @@ fn swap_remove_back_past_end() -> u64 {
 fn swap_remove_front_empty() -> u64 {
     let mut d: Deque[u64] = deque.new()
     deque.swap_remove_front(mut d, 0)
+}
+
+// Exact capacity at 5 slots, then reserve on a ring wrapped at head 3. Hand-derived:
+// [3,4,0,1,2] stays at 5 for reserve(0); reserve(1) moves it into max(6, 4, 10) = 10
+// slots, after which a front and a back push read back 9,3,4,0,1,2,8. One element at
+// capacity 1 reserves max(2, 4, 2) = 4; one at capacity 3 reserves max(10, 4, 6) = 10.
+// A power-of-two round-up, a lost head on the move or a growth rule other than MEM-24 fails.
+// expect: run exact_capacity() = (5, 5, 5, 10, 9340128, 4, 10, 0)
+fn exact_capacity() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+    let mut d: Deque[u64] = deque.with_capacity(5)
+    let a = deque.capacity(d)
+    for i in 0u64 .. 5 {
+        deque.push_back(mut d, i)
+    }
+    for _ in 0u64 .. 3 {
+        let x = option.unwrap(deque.pop_front(mut d))
+        deque.push_back(mut d, x)
+    }
+    let b = deque.capacity(d)
+    deque.reserve(mut d, 0)
+    let c = deque.capacity(d)
+    deque.reserve(mut d, 1)
+    let e = deque.capacity(d)
+    deque.push_front(mut d, 9)
+    deque.push_back(mut d, 8)
+    let mut digits: u64 = 0
+    while deque.len(d) > 0 {
+        digits = digits * 10 + option.unwrap(deque.pop_front(mut d))
+    }
+    let mut one: Deque[u64] = deque.with_capacity(1)
+    deque.push_back(mut one, 1)
+    deque.reserve(mut one, 1)
+    let mut three: Deque[u64] = deque.with_capacity(3)
+    deque.push_back(mut three, 1)
+    deque.reserve(mut three, 9)
+    let none: Deque[u64] = deque.with_capacity(0)
+    (a, b, c, e, digits, deque.capacity(one), deque.capacity(three), deque.capacity(none))
+}
+
+// with_capacity admits n x size(T) at once, as list.with_capacity does, and 0 admits nothing.
+// expect: run with_capacity_charge() = (40, true)
+fn with_capacity_charge() -> (u64, bool) {
+    let five = refused_request(isolate(
+        fn() -> Result[u64, Capacity] {
+            bound bytes 0 {
+                let d: Deque[u64] = deque.with_capacity(5)
+                deque.capacity(d)
+            }
+        },
+    ))
+    let empty = bound bytes 0 {
+        let d: Deque[u64] = deque.with_capacity(0)
+        deque.capacity(d)
+    }
+    (five, result.unwrap(empty) == 0)
+}
+
+// A full 3-slot ring refuses reserve(1) asking for max(4, 4, 6) x 8 = 48 bytes, and
+// reserve(0) on the wrapped ring [2,3,1] admits nothing and moves nothing.
+// expect: run reserve_refused() = (48, 3, 231)
+fn reserve_refused() -> (u64, u64, u64) {
+    let mut d: Deque[u64] = deque.with_capacity(3)
+    for i in 1u64 .. 4 {
+        deque.push_back(mut d, i)
+    }
+    let x = option.unwrap(deque.pop_front(mut d))
+    deque.push_back(mut d, x)
+    let asked = refused_request(isolate(
+        fn() -> Result[(), Capacity] {
+            let mut twin: Deque[u64] = clone(d)
+            bound bytes 0 {
+                deque.reserve(mut twin, 1)
+            }
+        },
+    ))
+    let r = bound bytes 0 {
+        deque.reserve(mut d, 0)
+    }
+    let _ = result.unwrap(r)
+    let cap = deque.capacity(d)
+    let mut digits: u64 = 0
+    while deque.len(d) > 0 {
+        digits = digits * 10 + option.unwrap(deque.pop_front(mut d))
+    }
+    (asked, cap, digits)
+}
+
+// Record literals pushed at both ends of a 5-slot ring take the compiler's prepared push,
+// which places them by the same slot rule. Against a List model, every head.
+// expect: run record_push_ends() = true
+fn record_push_ends() -> bool {
+    for h in 0u64 .. 5 {
+        let mut d: Deque[Triple] = deque.with_capacity(5)
+        for _ in 0u64 .. h {
+            deque.push_back(mut d, Triple(a: 0, b: 0, c: 0))
+            let _ = deque.pop_front(mut d)
+        }
+        deque.push_back(mut d, Triple(a: 3, b: 30, c: 300))
+        deque.push_front(mut d, Triple(a: 2, b: 20, c: 200))
+        deque.push_back(mut d, Triple(a: 4, b: 40, c: 400))
+        deque.push_front(mut d, Triple(a: 1, b: 10, c: 100))
+        deque.push_back(mut d, Triple(a: 5, b: 50, c: 500))
+        if deque.capacity(d) != 5 {
+            return false
+        }
+        for k in 1u64 .. 6 {
+            let t = option.unwrap(deque.pop_front(mut d))
+            if t.a != k || t.b != k * 10 || t.c != k * 100 {
+                return false
+            }
+        }
+    }
+    true
 }
 
 // The primary cause of a caught failure, when it is a refused admission.

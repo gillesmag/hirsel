@@ -1,14 +1,13 @@
-// Plain slots need no element cleanup. All live intervals at capacities1/2/4
+// Plain slots need no element cleanup. All live intervals at exact capacities 1 to 5
 // are discarded, then the same budget is reused. The evaluator catches a
 // free of still-live or already-empty slots if the mark loop is wrong.
 // expect: run plain_drop_every_interval() = true
 fn plain_drop_every_interval() -> bool {
     let r = bound bytes 48 {
-        let mut cap: u64 = 1
-        while cap <= 4 {
+        for cap in 1u64 .. 6 {
             for head in 0u64 .. cap {
                 for count in 0u64 .. cap + 1 {
-                    let mut d: Deque[u64] = deque.new()
+                    let mut d: Deque[u64] = deque.with_capacity(cap)
                     for i in 0u64 .. cap {
                         deque.push_back(mut d, i)
                     }
@@ -21,7 +20,6 @@ fn plain_drop_every_interval() -> bool {
                     }
                 }
             }
-            cap *= 2
         }
         let xs: List[u64] = list.with_capacity(6)
         list.capacity(xs) == 6

@@ -1,4 +1,5 @@
-// A power-of-two ring of uninhabited slots, following Rust's VecDeque.
+// A ring of uninhabited slots at any capacity, following Rust's VecDeque. Logical index
+// i of a ring with head h sits at slot `ring_slot(h, i, capacity)`.
 pub opaque type Deque[T]: shareable + send {
     ring: Slots[T],
     head: u64
@@ -63,17 +64,56 @@ pub fn new[T]() -> Deque[T] noalloc {
     Deque(ring: slots_empty(), head: 0)
 }
 
+// An empty deque with room for exactly n elements, admitted at once as
+// list.with_capacity(n) is; 0 admits nothing.
+pub fn with_capacity[T](n: u64) -> Deque[T] {
+    Deque(ring: slots_new(n), head: 0)
+}
+
 pub fn len[T](d: Deque[T]) -> u64 noalloc {
     list.len(d.ring.raw)
+}
+
+pub fn capacity[T](d: Deque[T]) -> u64 noalloc {
+    list.capacity(d.ring.raw)
+}
+
+// Room for n more elements, as list.reserve: nothing when capacity already holds
+// len + n, otherwise the ring moves once into max(len + n, 4, 2 x capacity) slots.
+// A refusal raises Capacity and leaves d unchanged.
+pub fn reserve[T](mut d: Deque[T], n: u64) {
+    let cap = list.capacity(d.ring.raw)
+    let count = list.len(d.ring.raw)
+    if int.wrapping_sub(cap, count) >= n {
+        return
+    }
+    // A count past u64 is refused by List's own admission, which raises Capacity
+    // before it moves anything.
+    if n > int.wrapping_sub(18446744073709551615, count) {
+        list.reserve(mut d.ring.raw, n)
+        return
+    }
+    let needed = count + n
+    // Only a ring of zero-size elements can pass 2^63 slots; past that, doubling stops.
+    let mut next: u64 = if cap > 9223372036854775807 {
+        needed
+    } else {
+        cap * 2
+    }
+    if next < needed {
+        next = needed
+    }
+    if next < 4 {
+        next = 4
+    }
+    relocate(mut d, next)
 }
 
 pub fn push_back[T](mut d: Deque[T], take x: T) {
     if list.len(d.ring.raw) == list.capacity(d.ring.raw) {
         grow(mut d)
     }
-    // Opaque ring invariants make the masked index arithmetic non-failing.
-    let i = int.wrapping_add(d.head, list.len(d.ring.raw))
-        & int.wrapping_sub(list.capacity(d.ring.raw), 1)
+    let i = ring_slot(d.head, list.len(d.ring.raw), list.capacity(d.ring.raw))
     slots_put(mut d.ring, i, take x)
 }
 
@@ -81,7 +121,8 @@ pub fn push_front[T](mut d: Deque[T], take x: T) {
     if list.len(d.ring.raw) == list.capacity(d.ring.raw) {
         grow(mut d)
     }
-    d.head = int.wrapping_sub(d.head, 1) & int.wrapping_sub(list.capacity(d.ring.raw), 1)
+    let cap = list.capacity(d.ring.raw)
+    d.head = ring_slot(d.head, int.wrapping_sub(cap, 1), cap)
     slots_put(mut d.ring, d.head, take x)
 }
 
@@ -118,25 +159,25 @@ pub fn remove[T](mut d: Deque[T], i: u64) -> T {
     check_index(d, i)
     let count = list.len(d.ring.raw)
     let head = d.head
-    let mask = int.wrapping_sub(list.capacity(d.ring.raw), 1)
-    let x = slots_take(mut d.ring, int.wrapping_add(head, i) & mask)
+    let cap = list.capacity(d.ring.raw)
+    let x = slots_take(mut d.ring, ring_slot(head, i, cap))
     let after = int.wrapping_sub(int.wrapping_sub(count, 1), i)
     if i < after {
         work_steps(0, i)
         let mut j = i
         while j > 0 {
-            let to = int.wrapping_add(head, j) & mask
+            let to = ring_slot(head, j, cap)
             j = int.wrapping_sub(j, 1)
-            slots_shift(mut d.ring, int.wrapping_add(head, j) & mask, to)
+            slots_shift(mut d.ring, ring_slot(head, j, cap), to)
         }
-        d.head = int.wrapping_add(head, 1) & mask
+        d.head = ring_slot(head, 1, cap)
     } else {
         work_steps(0, after)
         let mut j = i
         while int.wrapping_add(j, 1) < count {
-            let to = int.wrapping_add(head, j) & mask
+            let to = ring_slot(head, j, cap)
             j = int.wrapping_add(j, 1)
-            slots_shift(mut d.ring, int.wrapping_add(head, j) & mask, to)
+            slots_shift(mut d.ring, ring_slot(head, j, cap), to)
         }
     }
     x
@@ -171,7 +212,21 @@ pub fn swap_remove_front[T](mut d: Deque[T], i: u64) -> T noalloc {
 
 // The ring slot of logical index i. Only meaningful for a non-empty ring.
 fn slot[T](d: Deque[T], i: u64) -> u64 noalloc {
-    int.wrapping_add(d.head, i) & int.wrapping_sub(list.capacity(d.ring.raw), 1)
+    ring_slot(d.head, i, list.capacity(d.ring.raw))
+}
+
+// The slot `i` places past `head` in a ring of `cap` slots, for head < cap and
+// i <= cap: one comparison and one add or subtract at any capacity, never a
+// division, and no intermediate past u64. push_front passes i = cap - 1.
+// slots.rs lowers the same formula for the compiler's prepared pushes and
+// slots_forget_ring.
+fn ring_slot(head: u64, i: u64, cap: u64) -> u64 noalloc {
+    let room = int.wrapping_sub(cap, head)
+    if i < room {
+        int.wrapping_add(head, i)
+    } else {
+        int.wrapping_sub(i, room)
+    }
 }
 
 // Bounds when i >= len, raised by indexing the slot list past its live count.
@@ -196,8 +251,9 @@ pub fn pop_front[T](mut d: Deque[T]) -> Option[T] noalloc {
     if list.len(d.ring.raw) == 0 {
         return None
     }
+    let next = ring_slot(d.head, 1, list.capacity(d.ring.raw))
     let x = slots_take(mut d.ring, d.head)
-    d.head = int.wrapping_add(d.head, 1) & int.wrapping_sub(list.capacity(d.ring.raw), 1)
+    d.head = next
     Some(take x)
 }
 
@@ -205,8 +261,7 @@ pub fn pop_back[T](mut d: Deque[T]) -> Option[T] noalloc {
     if list.len(d.ring.raw) == 0 {
         return None
     }
-    let i = int.wrapping_add(d.head, int.wrapping_sub(list.len(d.ring.raw), 1))
-        & int.wrapping_sub(list.capacity(d.ring.raw), 1)
+    let i = ring_slot(d.head, int.wrapping_sub(list.len(d.ring.raw), 1), list.capacity(d.ring.raw))
     Some(slots_take(mut d.ring, i))
 }
 
@@ -216,7 +271,7 @@ fn grow[T](mut d: Deque[T]) {
     if count < cap {
         return
     }
-    // The next power of two does not fit. List's counter-overflow admission
+    // Doubling does not fit. List's counter-overflow admission
     // raises Capacity with the current room and cannot move the full ring.
     if cap > 9223372036854775807 {
         list.reserve(mut d.ring.raw, cap)
@@ -227,6 +282,14 @@ fn grow[T](mut d: Deque[T]) {
     } else {
         cap * 2
     }
+    relocate(mut d, next)
+}
+
+// Moves the ring into `next` >= len slots with head 0. A refusal raises Capacity
+// before anything moves.
+fn relocate[T](mut d: Deque[T], next: u64) {
+    let cap = list.capacity(d.ring.raw)
+    let count = list.len(d.ring.raw)
     let mut ring: Slots[T] = slots_new(next)
     // The live interval is at most two runs. Relocate each run once, with
     // admission complete before either move and no fallible step between them.
@@ -274,17 +337,13 @@ clone[T](d: Deque[T]) {
     if count == 0 {
         return Deque(ring: slots_empty(), head: 0)
     }
-    // Least power-of-two capacity not below length, as ruled by the orchestrator.
-    let mut capacity: u64 = 1
-    while capacity < count {
-        capacity *= 2
-    }
+    // Capacity equal to length, as a cloned List, Map or Heap gets (MEM-17).
     // A refusal raises Capacity; cleanup drops the elements built so far.
-    let mut built: Deque[T] = Deque(ring: slots_new(capacity), head: 0)
-    let mask = list.capacity(d.ring.raw) - 1
+    let mut built: Deque[T] = Deque(ring: slots_new(count), head: 0)
+    let cap = list.capacity(d.ring.raw)
     let mut i: u64 = 0
     while i < count {
-        let index = int.wrapping_add(d.head, i) & mask
+        let index = ring_slot(d.head, i, cap)
         let x: T = clone(slots_view(d.ring, index))
         slots_put(mut built.ring, i, take x)
         i += 1

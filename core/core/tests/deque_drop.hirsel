@@ -24,8 +24,9 @@ resource type DropLog {
     }
 }
 
+// A ring of exactly `n` slots, so three elements wrap at a capacity that is not a power of two.
 fn drop_ring(out: Stdout, n: u64, head: u64, broken: bool) -> u64 {
-    let mut d: Deque[DropLog] = deque.new()
+    let mut d: Deque[DropLog] = deque.with_capacity(n)
     for i in 0u64 .. n {
         deque.push_back(mut d, result.unwrap(DropLog(out, id: i, broken, armed: true)))
     }
@@ -70,6 +71,42 @@ fn normal_two1(out: Stdout) -> u64 {
 // expect: run failed_two1(out) = fail Unwrap
 fn failed_two1(out: Stdout) -> u64 {
     drop_ring(out, 2, 1, true)
+}
+
+// expect: stdout "ABC"
+// expect: run normal_three0(out) = 3
+fn normal_three0(out: Stdout) -> u64 {
+    drop_ring(out, 3, 0, false)
+}
+
+// expect: stdout "ABC"
+// expect: run failed_three0(out) = fail Unwrap
+fn failed_three0(out: Stdout) -> u64 {
+    drop_ring(out, 3, 0, true)
+}
+
+// expect: stdout "BCA"
+// expect: run normal_three1(out) = 3
+fn normal_three1(out: Stdout) -> u64 {
+    drop_ring(out, 3, 1, false)
+}
+
+// expect: stdout "BCA"
+// expect: run failed_three1(out) = fail Unwrap
+fn failed_three1(out: Stdout) -> u64 {
+    drop_ring(out, 3, 1, true)
+}
+
+// expect: stdout "CAB"
+// expect: run normal_three2(out) = 3
+fn normal_three2(out: Stdout) -> u64 {
+    drop_ring(out, 3, 2, false)
+}
+
+// expect: stdout "CAB"
+// expect: run failed_three2(out) = fail Unwrap
+fn failed_three2(out: Stdout) -> u64 {
+    drop_ring(out, 3, 2, true)
 }
 
 // expect: stdout "ABCD"

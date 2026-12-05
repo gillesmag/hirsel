@@ -160,6 +160,51 @@ fn row_law_told(closed: List[(u64, FrontCause)], session: u64) -> bool {
     false
 }
 
+// The Front's Place-link backlog for one connection is a ring of exactly 4 + 2 = 6 slots
+// (`front_outbound_slots`), no power of two. Hand-derived: 1..4 in, 1 and 2 out, 5..8 in
+// wraps the ring full and 9 is refused; 3 out and pushed back at the front, then a drain
+// reads 3..8. A SessionsCut rides inline, so popping it leaves the boxed count alone.
+@test
+fn front_place_backlog_wraps_at_its_bound() -> Result[(), String] {
+    let mut b = front_backlog(1u64)
+    for k in 1u64 .. 5u64 {
+        let _ = front_backlog_push(mut b, Sent(k), false)
+    }
+    let _ = front_backlog_pop(mut b)
+    let _ = front_backlog_pop(mut b)
+    for k in 5u64 .. 9u64 {
+        if !front_backlog_push(mut b, Sent(k), false) {
+            return Error("refused \(k) within the bound")
+        }
+    }
+    if front_backlog_push(mut b, Sent(9u64), false) || deque.capacity(b.ring) != 6u64 {
+        return Error("past the bound or resized")
+    }
+    let Some(take third) = front_backlog_pop(mut b) else {
+        return Error("empty")
+    }
+    if !front_backlog_push(mut b, take third, true) {
+        return Error("the freed slot refused its item")
+    }
+    for k in 3u64 .. 9u64 {
+        match front_backlog_pop(mut b) {
+            Some(Sent(got)) => if got != k {
+                return Error("read \(got) for \(k)")
+            },
+            _ => return Error("lost \(k)"),
+        }
+    }
+    let _ = front_backlog_push(mut b, SessionsCut(7u64), false)
+    match front_backlog_pop(mut b) {
+        Some(SessionsCut(7u64)) => {},
+        _ => return Error("lost the cut"),
+    }
+    if b.boxed != 0u64 {
+        return Error("boxed \(b.boxed)")
+    }
+    Ok(())
+}
+
 // RUNNER-SPEC §3 (Network sessions): beyond transport credit the Front holds one
 // max_frame of backlog per session, item overhead included, and closes the
 // session that overflows it with 1013. A session within its backlog keeps it and
