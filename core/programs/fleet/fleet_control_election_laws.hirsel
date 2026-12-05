@@ -4,7 +4,7 @@
 // loop through the spare address. Each law reads the Bucket's own record of applied
 // requests: at most one controller writes per claim epoch, the winning Adopt replaces
 // the incumbent's last applied head and lands at least a full window after it, and no
-// PUT from the deposed incumbent applies after the Adopt.
+// head PUT or overwriting PUT from the deposed incumbent applies after the Adopt.
 const ELECT_PREFIX: String = "fleet/control/"
 
 const ELECT_HEAD: String = "fleet/control/head"
@@ -219,9 +219,9 @@ type Takeover {
     // Positions in the Bucket's application order.
     adopt: u64,
     last_beat: u64,
-    // The first PUT of any key from the deposed incumbent that the Bucket applied
-    // after the Adopt, and how many deposed PUTs followed its first refused head PUT.
-    deposed_applied: Option[String],
+    // The keys of the deposed incumbent's PUTs that the Bucket applied after the
+    // Adopt, and how many deposed PUTs followed its first refused head PUT.
+    deposed_applied: List[String],
     after_refusal: u64
 }
 
@@ -231,7 +231,7 @@ type Takeover {
 fn audit(report: s3.sim.Report) -> Takeover {
     let mut adopt: Option[u64] = None
     let mut last_beat: Option[u64] = None
-    let mut deposed_applied: Option[String] = None
+    let mut deposed_applied: List[String] = list.new()
     let mut refused = false
     let mut after_refusal = 0u64
     for i in 0u64 .. list.len(report.requests) {
@@ -256,8 +256,8 @@ fn audit(report: s3.sim.Report) -> Takeover {
             if r.key == ELECT_HEAD {
                 refused = true
             }
-            if r.applied && deposed_applied == None {
-                deposed_applied = Some(clone(r.key))
+            if r.applied {
+                list.push(mut deposed_applied, clone(r.key))
             }
         }
     }
@@ -526,10 +526,41 @@ fn adopt_and_read(
     state
 }
 
+// A refused commit's one allowed write. An advance is one entry create, then one
+// head replace (STORE-SPEC §12.3), so a deposed holder may upload its entry,
+// `e-<position>-<entry_epoch>-<digest>`, before its head CAS is refused. The
+// entry is stamped with the deposed claim's epoch, and the Bucket applied no
+// other PUT of its key: it overwrote nothing. Created after the Adopt and named
+// by no deposed head (the audit admits none after the Adopt), it is off the
+// chain every reader follows (§12.5), a fenced holder's orphan that
+// reclaim rule 2 erases (§12.6).
+fn orphan_entry(report: s3.sim.Report, adopt: u64, key: String, epoch: u64) {
+    let Some(name) = string.strip_prefix(key, "\(ELECT_PREFIX)e-") else {
+        fail("a deposed controller applied a PUT other than an entry create: \(key)")
+    }
+    let Some((_, stamped)) = string.split_once(name, "-") else {
+        fail("a deposed controller's entry key names no epoch: \(key)")
+    }
+    let mut deposed = string.with_capacity(21)
+    string.push_uint(mut deposed, epoch, 10, 20, '0')
+    string.push_char(mut deposed, '-')
+    assert(string.starts_with(stamped, deposed))
+    let mut puts = 0u64
+    for i in 0u64 .. list.len(report.requests) {
+        let r = report.requests[i]
+        if r.method == "PUT" && r.key == key {
+            assert(i > adopt)
+            puts += 1
+        }
+    }
+    assert(puts == 1)
+}
+
 /// FLT-3: a deposed controller that is still running issues receipts after its
 /// successor's Adopt. Its first commit ends Superseded or Fenced and latches:
 /// later receipts send nothing. The Store a fresh controller loads holds the
-/// successor's state, and the Bucket applies none of the deposed PUTs.
+/// successor's state. After the Adopt the Bucket applies no deposed head PUT and
+/// no overwriting PUT: at most the refused commit's one fresh, unreferenced entry.
 @test
 fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
     let bucket = s3.bucket.start(tasks, c, elect_spec(list.new()))
@@ -563,6 +594,7 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     }
     deposed_fence(mut inc)
     let expected = inc.pinned.control
+    let epoch = option.unwrap(clone(inc.pinned.writer)).epoch
     let Incumbent(db: take db, ..) = take inc
     let _ = store.close(take db)
     // The incumbent committed ELECT_BEATS beats; the successor committed incarnation 2.
@@ -571,8 +603,9 @@ fn control_election_deposed_receipts(c: Clock, tasks: Tasks) -> Result[(), ()] w
     let report = s3.bucket.finish(take bucket)
     let t = audit(report)
     assert(t.after_refusal == 0)
-    if let Some(key) = t.deposed_applied {
-        fail("the Bucket applied a deposed controller's PUT after the Adopt: \(key)")
+    assert(list.len(t.deposed_applied) <= 1)
+    for key in t.deposed_applied {
+        orphan_entry(report, t.adopt, key, epoch)
     }
     Ok(())
 }
