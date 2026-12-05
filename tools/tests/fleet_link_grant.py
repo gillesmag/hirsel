@@ -13,6 +13,7 @@ from fleet_deploy_delivery import (
     address, assignment_key, controlling_host, descendants, enroll_host, link_identity, process,
     redeem_host, until,
 )
+from scratch_xdg import scratch_xdg
 
 
 def udp_address():
@@ -45,7 +46,7 @@ def check(hirsel, work):
     state.mkdir(mode=0o700)
     control.mkdir(mode=0o700)
     (control / "identity").mkdir(mode=0o700)
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
+    env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator"), TMPDIR=str(work))
 
     link_identity(control / "identity", "controller")
     assignment_key(control / "identity")

@@ -206,6 +206,10 @@ class CheckRepoHygieneTests(GitRepoMixin, unittest.TestCase):
         self.write(root, "third-party/NOTICES.md", "notice\n")
         self.write(root, "tools/toolchain-dist/notice-sources.json",
                    '{"adapted_source_notices": ["third-party/NOTICES.md"]}\n')
+        # A private store key with a private cache, through scratch_xdg, or the caller's own state.
+        self.write(root, "paired.py", "env = dict(os.environ, XDG_CACHE_HOME=c, XDG_STATE_HOME=s)\n"
+                   "other = dict(os.environ, **scratch_xdg(c, s))\n"
+                   "env['XDG_STATE_HOME'] = os.environ['XDG_STATE_HOME']\n")
         self.git(root, "add", ".")
         self.git(root, "commit", "-qm", "init")
         self.assertTrue(check_repo_hygiene.check(root))
@@ -214,6 +218,9 @@ class CheckRepoHygieneTests(GitRepoMixin, unittest.TestCase):
         self.write(root, "leak.txt", "host=" + "bazelbox" + "-99\nurl=https://github.com/" + "SamGalanakis/" + "hirsel-lang\n")
         self.write(root, "tools/toolchain-dist/notice-sources.json",
                    '{"adapted_source_notices": ["third-party/MISSING.md"]}\n')
+        self.write(root, "state_only.py", "ok = {'XDG_CACHE_HOME': c, 'XDG_STATE_HOME': s}\n"
+                   "env = dict(os.environ, XDG_STATE_HOME=s)\n"
+                   "env['XDG_STATE_HOME'] = s\n")
         self.git(root, "add", ".")
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertFalse(check_repo_hygiene.check(root))
@@ -221,6 +228,10 @@ class CheckRepoHygieneTests(GitRepoMixin, unittest.TestCase):
         self.assertIn("blob.bin", output)
         self.assertIn("leak.txt", output)
         self.assertIn("third-party/MISSING.md", output)
+        self.assertIn("state_only.py:2:", output)
+        self.assertIn("state_only.py:3:", output)
+        self.assertNotIn("state_only.py:1:", output)
+        self.assertNotIn("paired.py", output)
 
 
 if __name__ == "__main__":

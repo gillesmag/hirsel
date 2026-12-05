@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path("core/tools").resolve()))
+from scratch_xdg import scratch_xdg
+
 
 def field(value):
     return struct.pack("<I", len(value)) + value
@@ -101,7 +104,7 @@ def main():
         (directory / "data").write_bytes(b"retired")
         fixture = work / "objects.json"
         fixture.write_text("{}")
-        env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_STATE_HOME=str(work / "operator"))
+        env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), **scratch_xdg(work / "operator-cache", work / "operator"))
         remove_wait_json(hirsel, work / "controller", env)
         eraser = hirsel.parent / "libexec/hirsel/store_erase"
         without_job = subprocess.run([eraser, erase_claim().hex()], env=env, timeout=10)

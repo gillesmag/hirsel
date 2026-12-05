@@ -13,6 +13,7 @@ import time
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from operator_fixture import listening, pin_host
+from scratch_xdg import scratch_xdg
 
 from tools.tests._support.harness import run_hirsel_json
 
@@ -81,7 +82,7 @@ def host_restore(hirsel, work, env, run, source):
 
 
 def drill(hirsel, work):
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "state"), TMPDIR=str(work))
+    env = dict(os.environ, **scratch_xdg(work / "cache", work / "state"), TMPDIR=str(work))
 
     def run(*args, code=0, stdin=None, fault=None):
         return run_hirsel_json(hirsel, *args, cwd=work, env=env, stdin=stdin, code=code, fault=fault)

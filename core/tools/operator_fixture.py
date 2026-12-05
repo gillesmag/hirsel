@@ -6,6 +6,8 @@ import socket
 import struct
 import subprocess
 
+from scratch_xdg import scratch_xdg
+
 
 def listening(operator):
     with socket.socket(socket.AF_UNIX) as peer:
@@ -74,7 +76,7 @@ def deploy_fixture(directory, name, address, store, workdir, recording=None, fro
 def submit_fixture(command, *, run=subprocess.run, **kwargs):
     """Approve only this fixture's creation and first-release admission."""
     pin = Path(command[command.index("--context") + 1])
-    kwargs.setdefault("env", dict(os.environ, XDG_STATE_HOME=str(pin.parent / "operator-state")))
+    kwargs.setdefault("env", dict(os.environ, **scratch_xdg(pin.parent / "operator-cache", pin.parent / "operator-state")))
     result = run(command, capture_output=True, text=True, **kwargs)
     output = json.loads(result.stdout)
     seen = set()
@@ -102,7 +104,7 @@ def check_deploy_plans(command):
     check_stack_plan(command[0], pin, command[command.index("--recipe") + 1],
                      command[command.index("--code-store") + 1], pin.parent)
     state = pin.parent / "operator-state"
-    env = dict(os.environ, XDG_STATE_HOME=str(state))
+    env = dict(os.environ, **scratch_xdg(pin.parent / "operator-cache", state))
     def call(args, code, **kwargs):
         result = subprocess.run(args, env=env, capture_output=True, text=True, **kwargs)
         assert result.returncode == code, (result.stdout, result.stderr)
@@ -138,7 +140,7 @@ def check_stack_plan(compiler, pin, recipe, code_store, work):
     control = member("control", ', readiness: Some([Healthy("media")])')
     media = member("media", ', serve: Some([Http(["media.example.org"]), Turn(["turn.example.org"], 14400)])')
     (stack / "hirsel.hcfg").write_text(f'pkg_v1.Stack(members: [{control}, {media}])\n')
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator-state"))
+    env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator-state"))
     command = [compiler, "deploy", str(stack), "--context", str(pin), "--code-store", str(code_store),
                "--set", "deploy.trusted=true", "--request-id", "ca" * 16, "--json", "--plan"]
     def plan():

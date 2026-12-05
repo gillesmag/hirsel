@@ -12,7 +12,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+sys.path.insert(0, str(Path("core/tools").resolve()))
+from scratch_xdg import scratch_xdg
 from store_index_recovery import check_index_repair
 from store_gap_recovery import check_archive_gap
 from store_archive_server import ArchiveServer, KEYS
@@ -24,7 +27,7 @@ PARENT = "f9ed047faede2d2d253e58049ff75a3d"
 
 
 def drill(hirsel, server, work, release, *, publish_only=False):
-    env = dict(os.environ, TMPDIR=str(work), XDG_STATE_HOME=str(work / "state"))
+    env = dict(os.environ, TMPDIR=str(work), **scratch_xdg(work / "cache", work / "state"))
     for key in list(env):
         if key.startswith(("HIRSEL_ARCHIVE_", "HIRSEL_RESTORE_BUCKET_")):
             del env[key]

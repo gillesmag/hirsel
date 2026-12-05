@@ -186,7 +186,7 @@ class CatalogTest(unittest.TestCase):
             with patch.dict(sign.__globals__, TRUST=work), \
                  patch.dict(main.__globals__, R2=lambda *args: store, public=public, TRUST=work), \
                  patch.object(main.__globals__["time"], "time", return_value=receipt["published_at"]), \
-                 patch.dict(os.environ, XDG_STATE_HOME=str(work / "state")), \
+                 patch.dict(os.environ, XDG_CACHE_HOME=str(work / "cache"), XDG_STATE_HOME=str(work / "state")), \
                  patch.dict(publish.__globals__, KEY=key, catalog_env=dict, run=run):
                 stale = dict(proof, install_run=dict(proof["install_run"], **{linux[0]: hosts[1]["sha256"]}))
                 catalog.file("qualified.json", SOURCE["encode"](stale))

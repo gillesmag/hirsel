@@ -17,6 +17,7 @@ from fleet_deploy_delivery import (
     submit_fixture, until,
 )
 from fleet_journal_law import build_cell_place, head_frames, kill_child, swap
+from scratch_xdg import scratch_xdg
 from store_archive_server import ArchiveServer, KEYS, etag
 
 
@@ -121,7 +122,7 @@ def serving_pids(host):
 
 def move(hirsel, work, receipt):
     started = time.monotonic()
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"),
+    env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator"),
                XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
 
     def run(*args):

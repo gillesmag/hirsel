@@ -15,6 +15,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from store_archive_server import ArchiveServer, KEYS
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
+from scratch_xdg import scratch_xdg
 from operator_fixture import deploy_fixture, listening, pin_host, release_artifact, submit_fixture
 from tools.tests._support.harness import free_address as address, run_hirsel_json
 
@@ -187,7 +188,7 @@ def drill(hirsel, work, recipe, code):
     state = work / "host"
     state.mkdir(mode=0o700)
     pin = work / "context.hcfg"
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), TMPDIR=str(work))
+    env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator"), TMPDIR=str(work))
     env.update(HIRSEL_RESTORE_BUCKET_ACCESS_KEY_ID="child",
                HIRSEL_RESTORE_BUCKET_SECRET_ACCESS_KEY=KEYS["child"].decode(),
                HIRSEL_RESTORE_BUCKET_SESSION_TOKEN="")

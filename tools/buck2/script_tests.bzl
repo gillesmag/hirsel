@@ -15,6 +15,9 @@ def hirsel_script_test(name, script, data, args = [], bin_exes = {}, front_obser
     """A script harness with the same hermetic inputs as native Rust tests. `files_env` names
     further input files as env vars; `host` runs on the invoking host, never the pool."""
     data = data + [path for path in _TOOLS_LIB if path not in data]
+    # Every script that gives a run a private store key pairs it with a private cache.
+    if "core/tools/scratch_xdg.py" not in data:
+        data = data + ["core/tools/scratch_xdg.py"]
     if script.startswith("tools/tests/"):
         data = data + [path for path in native.glob(["tools/tests/_support/*.py"]) if path not in data]
     if any([path in data for path in ["core/tools/store_tests.py", "core/tools/m1.py", "core/tools/law_board.py", "core/tools/sim_campaign.py"]]) or name in ("test-fmt", "test-check-boundaries", "test-check-target", "test-vopr-failure-groups"):

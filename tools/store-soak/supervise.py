@@ -21,6 +21,9 @@ from archive import KEYS, Sink
 from gates import check_positive, exact, measured
 from observe import History, Receipts, atomic_json, resources, utc_now, wait_until
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core/tools"))
+from scratch_xdg import scratch_xdg
+
 MIB = 1024**2
 HOUR = 3600
 IO_DEADLINE = 180
@@ -249,7 +252,7 @@ class ArchiveCLI:
 
     def run(self, *argv, stdin=None, expiry=False):
         env = {k: v for k, v in os.environ.items() if not k.startswith("HIRSEL_ARCHIVE_")}
-        env.update(TMPDIR=str(self.scratch), XDG_STATE_HOME=str(self.scratch / "state"),
+        env.update(TMPDIR=str(self.scratch), **scratch_xdg(self.scratch / "cache", self.scratch / "state"),
                    HIRSEL_ARCHIVE_READ_ACCESS_KEY_ID="reader",
                    HIRSEL_ARCHIVE_READ_SECRET_ACCESS_KEY=KEYS["reader"].decode())
         if expiry:

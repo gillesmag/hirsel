@@ -9,9 +9,12 @@ import tempfile
 
 from store_archive_server import ArchiveServer, KEYS
 
+sys.path.insert(0, str(Path("core/tools").resolve()))
+from scratch_xdg import scratch_xdg
+
 
 def check_preview(hirsel, probe, server, work, descriptor):
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "state"))
+    env = dict(os.environ, **scratch_xdg(work / "cache", work / "state"))
     for role, key in [("READ", "reader"), ("HOLD", "expiry")]:
         env[f"HIRSEL_ARCHIVE_{role}_ACCESS_KEY_ID"] = key
         env[f"HIRSEL_ARCHIVE_{role}_SECRET_ACCESS_KEY"] = KEYS[key].decode()

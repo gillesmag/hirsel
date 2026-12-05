@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from fleet_deploy_delivery import address, descendants, process, until
+from scratch_xdg import scratch_xdg
 from operator_fixture import deploy_fixture, pin_host, release_artifact, submit_fixture
 
 COLD_WAKE_BUDGET_MS = 1_000  # docs/spec/launch.md, Cold-wake budget
@@ -196,7 +197,7 @@ def measure(hirsel, idle_ms, work, *, wake_phases=False, json_out=None, cold_rep
     for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
         args.extend(["--grant", grant])
     product = dict(os.environ, TMPDIR=str(work))
-    env = dict(product, XDG_STATE_HOME=str(work / "operator"))
+    env = dict(product, **scratch_xdg(work / "operator-cache", work / "operator"))
     wake_log = work / "wake-phases.log" if wake_phases or cold_repeat else None
     if wake_log is not None:
         product["HIRSEL_WAKE_PHASES"] = str(wake_log)

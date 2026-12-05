@@ -3,15 +3,19 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 from store_archive_server import ArchiveServer, KEYS
+
+sys.path.insert(0, str(Path("core/tools").resolve()))
+from scratch_xdg import scratch_xdg
 
 
 def check_archive_gap(hirsel, release, root, fixture):
     parent = "b89dd58f757f1992bc88ef4431cb1e7e"
     child = root / "healed-child"
     descriptor = root / "healed.json"
-    env = dict(os.environ, XDG_STATE_HOME=str(root / "operations"), TMPDIR=str(root),
+    env = dict(os.environ, **scratch_xdg(root / "operations-cache", root / "operations"), TMPDIR=str(root),
                HIRSEL_ARCHIVE_READ_ACCESS_KEY_ID="reader",
                HIRSEL_ARCHIVE_READ_SECRET_ACCESS_KEY=KEYS["reader"].decode())
 

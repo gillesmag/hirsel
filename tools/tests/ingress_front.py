@@ -34,6 +34,7 @@ from wire_process import in_docker_loopback, start_listening, stop_process
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'core/tools'))
 from operator_fixture import deploy_fixture, listening, pin_host, release_artifact, submit_fixture
+from scratch_xdg import scratch_xdg
 from fleet_deploy_delivery import until
 
 ANCHOR = 'nginx:1.31.4-alpine'
@@ -621,7 +622,7 @@ def edge_feed_follows_catalog(hirsel, host_bin, work, h3_client, downloads, *, f
     state = work / 'feed-state'
     state.mkdir(mode=0o700)
     pin = work / 'feed-context.hcfg'
-    env = dict(os.environ, XDG_STATE_HOME=str(work / 'feed-operator'), TMPDIR=str(work))
+    env = dict(os.environ, **scratch_xdg(work / 'feed-operator-cache', work / 'feed-operator'), TMPDIR=str(work))
     log = work / 'ingress.log'
     wake_log = work / 'ingress-wake.log'
     env['HIRSEL_WAKE_PHASES'] = str(wake_log)

@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'core/tools'))
 from operator_fixture import deploy_fixture, pin_host, submit_fixture
+from scratch_xdg import scratch_xdg
 from loopback_peer import log_stray, owned_by
 
 SHIM = r"""
@@ -438,7 +439,7 @@ class StoreNoSync(unittest.TestCase):
             user_state = scratch / "state"
             (user_state / "hirsel").mkdir(mode=0o700, parents=True)
             (user_state / "hirsel/store.key").write_bytes(os.urandom(32))
-            user = {"XDG_STATE_HOME": str(user_state)}
+            user = scratch_xdg(scratch / "cache", user_state)
 
             source = scratch / "source"
             source.mkdir()

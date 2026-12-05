@@ -15,6 +15,7 @@ from urllib.request import urlopen
 
 from bare_box_up import STATE, UNITS, run
 from fleet_deploy_delivery import ArchiveServer, KEYS, SeatHandler, address, deploy_fixture, pin_host, release_artifact, submit_fixture
+from scratch_xdg import scratch_xdg
 
 
 class CutoverBucket(SeatHandler):
@@ -69,7 +70,7 @@ def exercise(hirsel, prepared):
     shutil.chown(work, user=account.pw_uid, group=account.pw_gid)
     user = dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[])
     env = dict(os.environ, HOME=str(work), XDG_CONFIG_HOME='/var/lib/hirsel-credentials',
-               XDG_STATE_HOME=str(work / 'operator'), TMPDIR=str(work))
+               **scratch_xdg(work / 'operator-cache', work / 'operator'), TMPDIR=str(work))
     def operator(*args):
         return run(hirsel, *args, env=env, cwd=work, **user)
 

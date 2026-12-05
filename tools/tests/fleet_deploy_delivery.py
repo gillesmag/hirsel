@@ -36,6 +36,7 @@ from uuid import uuid4
 from xml.etree import ElementTree as xml
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
+from scratch_xdg import scratch_xdg
 from operator_fixture import deploy_fixture, listening, pin_host, release_artifact, submit_fixture
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS, etag
 from tools.tests._support.harness import free_address as address, run_openssl as openssl
@@ -402,7 +403,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
     control.mkdir(mode=0o700)
     (control / "identity").mkdir(mode=0o700, parents=True)
     pin = work / "context.hcfg"
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"), XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
+    env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator"), XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
 
     def run(*args, code=0):
         p = subprocess.run([hirsel, *args], env=env, text=True, capture_output=True)

@@ -155,17 +155,18 @@ def ws_query(hirsel, env, artifact, url, entry, arg=None):
 
 
 def product_env(env):
-    """Compiler and launcher processes keep the user's own state directory.
+    """Compiler and launcher processes keep the user's own state and cache directories.
 
-    Its store key authenticates the shared local pack cache, so a private key would
-    turn every cached pack into a miss. Operator receipts stay in the run's private
-    XDG_STATE_HOME.
+    The state directory's store key authenticates the shared local pack cache, so a
+    private key would turn every cached pack into a miss. Operator receipts stay in
+    the run's private XDG_STATE_HOME, beside its private XDG_CACHE_HOME.
     """
     env = dict(env)
-    if "XDG_STATE_HOME" in os.environ:
-        env["XDG_STATE_HOME"] = os.environ["XDG_STATE_HOME"]
-    else:
-        env.pop("XDG_STATE_HOME", None)
+    for name in ("XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+        else:
+            env.pop(name, None)
     return env
 
 
@@ -446,6 +447,7 @@ def run_golden_path(hirsel, work):
         os.environ,
         XDG_CONFIG_HOME=str(config_home),
         XDG_STATE_HOME=str(state_home),
+        XDG_CACHE_HOME=str(work / "operator-cache"),
         TMPDIR=str(work),
     )
 

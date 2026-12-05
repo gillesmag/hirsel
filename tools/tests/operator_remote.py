@@ -7,9 +7,13 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.request import urlopen
+
+sys.path.insert(0, str(Path("core/tools").resolve()))
+from scratch_xdg import scratch_xdg
 
 
 @contextmanager
@@ -40,7 +44,7 @@ def law(driver, root):
         )
         return ["deploy", directory, "--set", "deploy.trusted=true", "--recipe", recipe,
                 "--code-store", code_store, "--plan", "--json"]
-    local = dict(os.environ, XDG_CONFIG_HOME=str(root / "local"), XDG_STATE_HOME=str(root / "ops"))
+    local = dict(os.environ, XDG_CONFIG_HOME=str(root / "local"), **scratch_xdg(root / "ops-cache", root / "ops"))
     remote = dict(local, XDG_CONFIG_HOME=str(root / "remote"))
     unaffiliated = dict(local, XDG_CONFIG_HOME=str(root / "unaffiliated"))
     def run(env, *args, exit_code=0, input=None, timeout=30):

@@ -15,6 +15,7 @@ from fleet_deploy_delivery import (
     SeatHandler, address, assignment_key, controlling_host, descendants, enroll_host, place_host, deploy_fixture, link_identity, pin_host,
     process, redeem_host, release_artifact, seal_writer, serving, submit_fixture, until,
 )
+from scratch_xdg import scratch_xdg
 from store_archive_server import ArchiveServer, KEYS
 
 
@@ -115,7 +116,7 @@ def run_case(hirsel, work, interrupt_close):
     link_identity(state / "fleet", "host")
     (identity / "bucket.key").write_bytes(KEYS["reader"])
     (identity / "bucket.key").chmod(0o600)
-    env = dict(os.environ, XDG_STATE_HOME=str(work / "operator"),
+    env = dict(os.environ, **scratch_xdg(work / "operator-cache", work / "operator"),
                XDG_CONFIG_HOME=str(work / "config"), TMPDIR=str(work))
     seal_writer(hirsel, control, env)
     host_addr, controller_addr = address(), address()
