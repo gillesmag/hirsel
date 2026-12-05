@@ -564,9 +564,11 @@ fn directory_parity(db: Db) -> Result[u64, Error] {
     if rows != head_directory.row_hashes(oracle) {
         return Error(Missing("patched directory rows differ from a rebuild of the head"))
     }
-    if head_directory.reserved(head.bank) != head_directory.reserved(oracle)
-        || head_directory.allocated(head.bank) != head_directory.allocated(oracle) {
-        return Error(Missing("patched directory size differs from a rebuild of the head"))
+    if head_directory.reserved(head.bank) != head_directory.reserved(oracle) {
+        return Error(Missing("patched directory credit differs from a rebuild of the head"))
+    }
+    if head_directory.allocated(head.bank) > head_directory.reserved(head.bank) {
+        return Error(Missing("patched directory holds more than its credit"))
     }
     Ok(list.len(rows))
 }
@@ -692,6 +694,75 @@ fn head_directory_patch_matches_rebuild(
     }
     if !emptied {
         return Error(Missing("the commit sequence never shrank a grown directory to one group"))
+    }
+    close(take db)
+}
+
+// Puts keys `from` to `to` - 1 when `present`, deletes them otherwise.
+fn directory_keys_commit(
+    mut db: Db,
+    rows: Table[u64, Bytes],
+    from: u64,
+    to: u64,
+    present: bool,
+) -> Result[(), Error] waits {
+    blob_law_done(
+        run(
+            mut db,
+            Some(BLOB_LAW_STEPS),
+            (copy_env(rows), from, to, present),
+            fn(mut tx: Tx, env: (Table[u64, Bytes], u64, u64, bool)) -> Result[(), Error] {
+                for key in env.1 .. env.2 {
+                    if env.3 {
+                        put(mut tx, env.0, key, types.key_word(key))?
+                    } else {
+                        let _ = delete(mut tx, env.0, key)?
+                    }
+                }
+                Ok(())
+            },
+        )?,
+        "directory keys commit",
+    )
+}
+
+/// bug: a head whose row count goes back and forth across a power of two, the 256-row
+/// representation line or a 256-slot group refills or resizes its bank on every commit.
+/// oracle: after the first crossing, the bank's allocation stays what that crossing made,
+/// and the patched bank's rows equal a rebuild of the head.
+@test
+fn head_directory_oscillation_keeps_bank(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut schema = declare(db, Migrate)?
+    let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_bytes())?
+    let rows = finish(mut schema, take declared)?
+    let _ = seal(mut db, take schema)?
+    directory_keys_commit(mut db, rows, 0, 1, true)?
+    let base = directory_parity(db)? - 1
+    let mut spare = 1u64
+    for line in [128u64, 256u64, 512u64] {
+        directory_keys_commit(mut db, rows, spare, line - base, true)?
+        spare = line - base
+        if directory_parity(db)? != line {
+            return Error(Missing("the head does not hold the planned rows"))
+        }
+        directory_keys_commit(mut db, rows, spare, spare + 1, true)?
+        let crossed = head_directory.allocated(pages.holder_heads(db.holders)[0u64].bank)
+        for i in 0u64 .. 8 {
+            directory_keys_commit(mut db, rows, spare, spare + 1, i % 2 == 1)?
+            let _ = directory_parity(db)?
+            if head_directory.allocated(pages.holder_heads(db.holders)[0u64].bank) != crossed {
+                return Error(Missing("a commit across a capacity resized the directory bank"))
+            }
+        }
+        directory_keys_commit(mut db, rows, spare, spare + 1, false)?
     }
     close(take db)
 }

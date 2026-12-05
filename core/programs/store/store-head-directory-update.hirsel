@@ -292,9 +292,9 @@ fn pour_blocks[I: plain + shareable + send](
 
 // A bank of another representation takes the rows the old one kept. The hash
 // each row keeps selects its bucket in any table no wider than the old one.
-fn repacked(bank: Bank, removed: List[u64], added: List[u64], count: u64) -> Option[Bank] {
+fn repacked(bank: Bank, removed: List[u64], added: List[u64], capacity: u64) -> Bank {
     let kept = remaining_rows(bank, removed)
-    let mut draft = new_draft(count)?
+    let mut draft = draft_for(capacity)
     match kept {
         FlatDraft(flat) => {
             for at in 0u64 .. flat.row_count {
@@ -307,7 +307,7 @@ fn repacked(bank: Bank, removed: List[u64], added: List[u64], count: u64) -> Opt
     for hash in added {
         draft_insert(mut draft, hash)
     }
-    Some(seal(take draft))
+    seal(take draft)
 }
 
 fn resident_tree(root: Arc[page_layout.Page], id: u32) -> Option[Arc[page_layout.Page]] {
@@ -460,7 +460,7 @@ pub fn patch(
         return Some(None)
     }
     let count = int.checked_add(row_count(bank) - list.len(removed), list.len(added))?
-    let capacity = capacity_for(count)?
+    let capacity = kept_capacity(held_capacity(bank), count)?
     match bank {
         NarrowBlocks(base) if capacity > SLOT_GROUP && narrow_capacity(capacity) => {
             return Some(Some(Patched(NarrowBlocks(patch_blocks(
@@ -497,7 +497,7 @@ pub fn patch(
         _ if !narrow_capacity(capacity) => return Some(Some(Rebuilt(build(root)?))),
         _ => {},
     }
-    Some(Some(Rebuilt(repacked(bank, removed, added, count)?)))
+    Some(Some(Rebuilt(repacked(bank, removed, added, capacity))))
 }
 
 // The hashes a bank holds, in ascending order: what two banks of one head share.

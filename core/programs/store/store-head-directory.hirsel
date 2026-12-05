@@ -43,6 +43,25 @@ fn capacity_for(rows: u64) -> Option[u64] noalloc {
     int.checked_mul(int.div_ceil(rows, SLOT_GROUP), SLOT_GROUP)
 }
 
+// The capacity a commit leaves a bank of `held` slots with `rows` rows. Rows
+// that no longer fit, or a change of index width, take the least capacity.
+// Otherwise the bank keeps its capacity, lowered to the capacity for twice
+// its rows, so a head whose rows go back and forth across a capacity keeps
+// one bank and a bank never holds more than twice the slots its credit prices.
+fn kept_capacity(held: u64, rows: u64) -> Option[u64] noalloc {
+    let least = capacity_for(rows)?
+    if rows > held || narrow_capacity(held) != narrow_capacity(least) {
+        return Some(least)
+    }
+    let Some(twice) = int.checked_mul(rows, 2) else {
+        return Some(held)
+    }
+    let Some(roof) = capacity_for(twice) else {
+        return Some(held)
+    }
+    Some(order.min(held, roof))
+}
+
 // In a partially split table, the upper bucket shares its lower bucket
 // until that upper slot exists. A full power-of-two table uses the mask alone.
 fn bucket_number(hash: u64, mask: u64, capacity: u64) -> u64 noalloc {
@@ -267,14 +286,17 @@ fn flat_holds(flat: FlatRows, hash: u32) -> bool noalloc {
 type Draft = FlatDraft(FlatRows) | NarrowDraft(BlockBank[u32]) | WideDraft(BlockBank[u64])
 
 fn new_draft(rows: u64) -> Option[Draft] {
-    let capacity = capacity_for(rows)?
+    Some(draft_for(capacity_for(rows)?))
+}
+
+fn draft_for(capacity: u64) -> Draft {
     if capacity <= SLOT_GROUP {
-        return Some(FlatDraft(flat_new(capacity)))
+        return FlatDraft(flat_new(capacity))
     }
     if narrow_capacity(capacity) {
-        Some(NarrowDraft(sized_blocks(capacity, narrow_index)))
+        NarrowDraft(sized_blocks(capacity, narrow_index))
     } else {
-        Some(WideDraft(sized_blocks(capacity, wide_index)))
+        WideDraft(sized_blocks(capacity, wide_index))
     }
 }
 
@@ -457,6 +479,15 @@ fn row_count(bank: Bank) -> u64 noalloc {
         FlatBank(flat) => flat.row_count,
         NarrowBlocks(blocks) => blocks.row_count,
         WideBlocks(blocks) => blocks.row_count,
+    }
+}
+
+fn held_capacity(bank: Bank) -> u64 noalloc {
+    match bank {
+        EmptyBank => 0,
+        FlatBank(flat) => list.len(flat.buckets),
+        NarrowBlocks(blocks) => directory_blocks.count(blocks.rows) * SLOT_GROUP,
+        WideBlocks(blocks) => directory_blocks.count(blocks.rows) * SLOT_GROUP,
     }
 }
 
