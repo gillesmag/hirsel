@@ -1719,7 +1719,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-1c 00                      format version
+1d 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1730,7 +1730,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-8e ff c4 97 7a ae 06 b7    check
+af 93 6c 7b 8f f8 34 7a    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:
