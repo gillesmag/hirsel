@@ -17,8 +17,7 @@ This reads the `full-tests` universe with one `buck2 uquery` and the workflow te
 - a selector that filters on a Buck `labels` value (an attrfilter over labels) or an `except` clause of the
   universe query is not declared, or a declaration no longer matches anything;
 - a `tools/ci/known-reds.toml` entry names a target outside the universe, a gate or job no workflow
-  has, or no ticket, or names a leaf that passed on the newest `ci/nightly` run of an ancestor of
-  HEAD while its red was already recorded (its `first_red` is an ancestor of that run's SHA).
+  has, or no ticket.
 
 A filtered run (`tools/test-filter`, or `buck2 test //:x -- <args>`) does not reach its target: it
 runs a subset. `full-tests` with no `--target` reaches the whole universe; a literal `--shard I/N`
@@ -26,12 +25,10 @@ reaches nothing (a matrix expression is taken as the full union). A run fed an e
 list (tier M's planned leaves) reaches nothing: tier M runs a capped subset, and tier N's matrix
 `--shard` is what reaches the universe.
 
-The nightly results come from the `ci-nightly-results` artifact of `linux-full.yml` through `gh`.
-When `gh` is missing, unauthenticated or offline, or no ancestor run has results, the rot check
-prints why and passes: it fails only on evidence that a known red passed.
+The census is hermetic: it reads only the checkout. A known red that keeps passing is rot that tier
+N's verdict reports (`known-reds:rot`, `tools/ci/tiers.py`), never this lint.
 """
 from fnmatch import fnmatchcase
-import io
 import json
 from pathlib import Path
 import re
@@ -39,7 +36,6 @@ import shlex
 import subprocess
 import sys
 import tomllib
-import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = '.github/workflows'
@@ -48,11 +44,6 @@ KNOWN_REDS = 'tools/ci/known-reds.toml'
 FULL_TESTS = 'tools/toolchain-dist/full-tests'
 LANDED = ('schedule', 'push')
 LABEL_FILTER = re.compile(r'attrfilter\(\s*labels\s*,\s*["\']([^"\']+)["\']')
-REPO = 'hirsel-lang/hirsel'
-NIGHTLY_WORKFLOW = 'linux-full.yml'
-NIGHTLY_ARTIFACT = 'ci-nightly-results'
-NIGHTLY_RUNS = 10
-GH_TIMEOUT = 30
 
 
 # ---- a YAML subset: block mappings and sequences, plain/quoted/block scalars, flow lists ----
@@ -586,15 +577,13 @@ def known_red_entries(data):
     return None
 
 
-def known_red_problems(data, universe, gates=(), jobs=(), nightly=None, is_ancestor=None):
+def known_red_problems(data, universe, gates=(), jobs=()):
     """Rot in the known-reds baseline. A label is a universe target, `gate:<step id>` or `job:<job>`
-    of a workflow, and names a ticket. With `nightly` ({sha, passed}), a leaf that passed there is
-    stale when its red was already recorded: `is_ancestor(first_red, sha)`. Pure."""
+    of a workflow, and names a ticket. Pure."""
     entries = known_red_entries(data)
     if entries is None:
         return [f'{KNOWN_REDS}: unrecognised shape; expected per-label tables with a ticket']
     problems = []
-    passed = set(canonical(label) for label in (nightly or {}).get('passed', ()))
     for label, entry in entries:
         kind, _, name = label.partition(':')
         if label.startswith('//') and label not in universe:
@@ -603,57 +592,7 @@ def known_red_problems(data, universe, gates=(), jobs=(), nightly=None, is_ances
             problems.append(f'{KNOWN_REDS}: `{label}` names no test target, workflow step id or job; delete its entry')
         if not entry.get('ticket'):
             problems.append(f'{KNOWN_REDS}: `{label}` names no ticket')
-        if label in passed and is_ancestor(str(entry.get('first_red') or ''), nightly['sha']):
-            problems.append(f'{KNOWN_REDS}: `{label}` passed on ci/nightly at {nightly["sha"][:12]}; delete its '
-                            f'entry (a red that comes back is new, with a new first_red)')
     return problems
-
-
-def git_is_ancestor(root):
-    """`is_ancestor(older, newer)` over the checkout's history. A `first_red` this checkout cannot
-    resolve counts as old: its red predates every commit the nightly could have tested."""
-    def is_ancestor(older, newer):
-        if not older:
-            return True
-        done = subprocess.run(['git', 'merge-base', '--is-ancestor', older, newer], cwd=root,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return done.returncode != 1
-    return is_ancestor
-
-
-def _gh(path, binary=False):
-    done = subprocess.run(['gh', 'api', f'repos/{REPO}/{path}'], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          timeout=GH_TIMEOUT, check=True)
-    return done.stdout if binary else json.loads(done.stdout)
-
-
-def nightly_results(root):
-    """(results, note): the `ci-nightly-results` of the newest completed linux-full run on main whose
-    SHA is an ancestor-or-self of HEAD, or (None, why not). Downloads are cached by artifact id."""
-    try:
-        runs = _gh(f'actions/workflows/{NIGHTLY_WORKFLOW}/runs?branch=main&status=completed&per_page={NIGHTLY_RUNS}')
-        for run in runs['workflow_runs']:
-            sha = run['head_sha']
-            if subprocess.run(['git', 'merge-base', '--is-ancestor', sha, 'HEAD'], cwd=root,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-                continue
-            artifacts = [a for a in _gh(f'actions/runs/{run["id"]}/artifacts?name={NIGHTLY_ARTIFACT}')['artifacts']
-                         if a['name'] == NIGHTLY_ARTIFACT and not a['expired']]
-            if not artifacts:
-                continue
-            artifact = max(artifacts, key=lambda a: a['id'])
-            cache = root / 'buck-out/ci-nightly' / f'{artifact["id"]}.json'
-            if not cache.is_file():
-                with zipfile.ZipFile(io.BytesIO(_gh(f'actions/artifacts/{artifact["id"]}/zip', binary=True))) as z:
-                    body = z.read('status.json')
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_bytes(body)
-            results = json.loads(cache.read_text())
-            if results.get('sha') == sha and isinstance(results.get('passed'), list):
-                return results, f'{NIGHTLY_WORKFLOW} run {run["id"]} at {sha[:12]}'
-    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
-        return None, f'cannot read the nightly results ({type(error).__name__})'
-    return None, 'no ci/nightly results on an ancestor of HEAD'
 
 
 def load_workflows(root):
@@ -674,11 +613,7 @@ def check(root=ROOT):
         jobs = {job for workflow in workflows.values() for job in (workflow.get('jobs') or {})}
         gates = {step.get('id') for workflow in workflows.values() for job in (workflow.get('jobs') or {}).values()
                  if isinstance(job, dict) for step in job.get('steps') or () if isinstance(step, dict)}
-        nightly, note = nightly_results(root)
-        if nightly is None:
-            print(f'check_ci_reach: known reds not checked against ci/nightly: {note}', flush=True)
-        problems += known_red_problems(tomllib.loads(reds.read_text()), universe, gates, jobs, nightly,
-                                       git_is_ancestor(root))
+        problems += known_red_problems(tomllib.loads(reds.read_text()), universe, gates, jobs)
     for problem in problems:
         print(f'check_ci_reach: {problem}', file=sys.stderr, flush=True)
     gaps = sum(len(e.get('labels', ())) for e in reach.get('gap', ()))

@@ -2,7 +2,8 @@ name: Linux full
 # Tier N: every full-tests universe leaf at one SHA in 16 shards, plus the workspace law board and
 # native differential, ownership shape and resolver seed campaigns on new windows each night, then
 # `ci/nightly` on that SHA: green iff every failing label is in tools/ci/known-reds.toml and the
-# shard reports cover the universe exactly once. The lint fails on a known red that passed here.
+# shard reports cover the universe exactly once, and red with known-reds:rot when a known red passed
+# here and on the previous nightly.
 # Tier R: the release call passes `strict`, which posts nothing and fails on any red.
 on:
   schedule:
@@ -307,6 +308,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       statuses: write
     defaults:
@@ -318,21 +320,37 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # known-reds:rot compares each first_red with the previous nightly's SHA.
+          fetch-depth: 0
       - name: Fetch the shard verdicts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: tier-n-verdicts-*
           path: ${{ runner.temp }}/verdicts
+      - name: Fetch the previous nightly's results
+        if: ${{ env.POST == 'true' && !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The newest earlier linux-full run on main that kept its results; none means no rot check.
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/linux-full.yml/runs?branch=main&status=completed&per_page=20" \
+              --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id"); do
+            if gh run download "$id" --repo "$GITHUB_REPOSITORY" --name ci-nightly-results --dir "$RUNNER_TEMP/previous" 2> /dev/null; then
+              echo "previous nightly: run $id"
+              break
+            fi
+          done
       - name: Check the shard union and compare the failing labels with the known reds
         if: ${{ !cancelled() }}
         env:
+          PREVIOUS: ${{ runner.temp }}/previous/status.json
           NEEDS: ${{ toJSON(needs) }}
           SHARDS: '16'
           STRICT: ${{ inputs.strict && 'true' || 'false' }}
           HEAD_SHA: ${{ github.sha }}
           WINDOW: ${{ format('nightly at {0}', github.sha) }}
         run: python3 tools/ci/tiers.py status ci/nightly "$RUNNER_TEMP/verdicts" "$RUNNER_TEMP/status.json" >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep the passing leaves for the known-reds lint
+      - name: Keep the passing leaves for the next nightly's rot check
         if: ${{ env.POST == 'true' && !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

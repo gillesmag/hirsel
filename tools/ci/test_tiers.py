@@ -116,5 +116,25 @@ class TierNUnion(unittest.TestCase):
                 self.assertTrue(any(expected in problem for problem in problems), problems)
 
 
+class TierNRot(unittest.TestCase):
+    def test_a_known_red_that_passed_on_two_consecutive_nightlies_is_rot(self):
+        # History old -> previous -> now. s1 passed on both nightlies: rot. s2 passed only now
+        # (it failed on the previous nightly): one pass of an intermittent red keeps its entry.
+        order = ["old", "previous", "now"]
+        baseline = {label: {"ticket": "T", "owner": "S&R", "first_red": "old"}
+                    for label in ("//:core-store-s1", "//:core-store-s2")}
+        previous = {"sha": "previous", "passed": ["root//:core-store-s1"]}
+        rot = tiers.rotted(baseline, {"//:core-store-s1", "//:core-store-s2"}, previous,
+                           lambda a, b: order.index(a) <= order.index(b))
+        self.assertEqual(rot, ["//:core-store-s1"])
+        text = '[reds."//:core-store-s1"]\nticket = "T"\nowner = "S&R"\nfirst_red = "old"\n\n[reds."//:x"]\n'
+        self.assertEqual(tiers.entry_lines(text, "//:core-store-s1"),
+                         ['[reds."//:core-store-s1"]', 'ticket = "T"', 'owner = "S&R"', 'first_red = "old"'])
+        # The real owner map sends the rot label to Verification.
+        _, areas = tiers.load_baseline()
+        state, description, _ = tiers.evaluate({"known-reds:rot"}, [], {}, areas, WINDOW, "ci/nightly")
+        self.assertEqual((state, description), ("failure", f"1 new red: known-reds:rot (Verification) in {WINDOW}"))
+
+
 if __name__ == "__main__":
     unittest.main()

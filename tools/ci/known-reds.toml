@@ -1,8 +1,8 @@
 # Linux CI baseline: the failing labels `ci/main` (tier M) and `ci/nightly` (tier N) report as known
 # instead of new. Every entry still runs and is listed in the job summary. A status is green iff its
 # failing labels are a subset of [reds]; [areas] names the owner area of a new red by label prefix.
-# The lint fails on a test-target entry that passed on the newest ci/nightly of an ancestor of HEAD
-# when its first_red is an ancestor of that run's SHA; delete the entry then.
+# ci/nightly goes red with known-reds:rot when a test-target entry passed on two consecutive nightlies
+# after its first_red; its summary lists the entry's lines to delete.
 # Seeded 2026-12-05 from SENTINEL-REDS.md (v0.4.5-pre), the sentinel state.json at 8e6080790a63 and
 # hosted run 47473359485 (B0, lane 5333). Only a fix-forward ticket adds an entry; the fix
 # that turns a red green deletes its entry in the same commit. gate:edge-prep runs
@@ -80,6 +80,7 @@
 "job:plan" = "Verification"
 "job:law-board" = "Verification"
 "shard:" = "Verification"
+"known-reds:" = "Verification"
 
 [reds."//:cli-native-openat2-1"]
 ticket = "SENTINEL-REDS Compiler owner row"

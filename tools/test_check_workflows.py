@@ -197,19 +197,6 @@ class CiReachCensusTests(unittest.TestCase):
         self.assertTrue(any('`//:law-c`' in p and 'names no ticket' in p for p in problems), problems)
         self.assertIn('unrecognised shape', check_ci_reach.known_red_problems({'red': 'x'}, REACH_UNIVERSE)[0])
 
-    def test_a_known_red_that_passed_on_ci_nightly_fails_until_deleted(self):
-        # History: old -> nightly -> new. law-a went red at `old` and passed at `nightly`: stale.
-        # law-b went red again at `new`, after the nightly: a re-added red is not judged by it.
-        # law-c failed on the nightly; law-d was not selected (absent from `passed`).
-        order = ['old', 'nightly', 'new']
-        nightly = {'sha': 'nightly', 'passed': ['root//:law-a', '//:law-b']}
-        data = {'reds': {label: {'ticket': 'T', 'first_red': first} for label, first in
-                         (('//:law-a', 'old'), ('//:law-b', 'new'), ('//:law-c', 'old'), ('//:law-d', 'old'))}}
-        problems = check_ci_reach.known_red_problems(data, REACH_UNIVERSE, nightly=nightly,
-                                                     is_ancestor=lambda a, b: order.index(a) <= order.index(b))
-        self.assertEqual(len(problems), 1, problems)
-        self.assertIn('`//:law-a` passed on ci/nightly at nightly', problems[0])
-
 
 if __name__ == '__main__':
     unittest.main()

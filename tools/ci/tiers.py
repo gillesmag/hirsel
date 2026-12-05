@@ -12,7 +12,10 @@ PAST_CAP leaves) and leaves the rest to tier N, which runs every universe leaf n
 
 A status is green iff every failing label is in `tools/ci/known-reds.toml`. Known reds still run
 and are listed; a label outside the baseline turns it red, naming the label, the window and the
-owner area. `ci/nightly` is also red when its shard reports do not cover the universe exactly once.
+owner area. `ci/nightly` is also red when its shard reports do not cover the universe exactly once,
+and with `known-reds:rot` when a test-target known red passed here and on the previous nightly
+(PREVIOUS, that run's results) after its first_red: two consecutive passes, so one lucky pass of an
+intermittent red does not drop it. The summary names each rotted entry's owner and TOML lines.
 With STRICT (a release call) the baseline is empty: every red fails.
 """
 
@@ -231,6 +234,44 @@ def passed_leaves(found):
                    for label, verdict in report["verdicts"].items() if verdict == "pass"})
 
 
+def rotted(baseline, passed, previous, is_ancestor):
+    """Test-target known reds that passed in this nightly and the previous one ({sha, passed}),
+    recorded red before the previous one ran: `is_ancestor(first_red, previous sha)`. Pure."""
+    if not previous:
+        return []
+    before = {canonical(label) for label in previous.get("passed") or ()}
+    return sorted(label for label, entry in baseline.items()
+                  if label.startswith("//") and label in passed and label in before
+                  and is_ancestor(entry["first_red"], previous["sha"]))
+
+
+def entry_lines(text, label):
+    """The exact lines of `[reds."LABEL"]` in known-reds.toml, through its last key."""
+    lines = text.split("\n")
+    start = lines.index(f'[reds."{label}"]')
+    end = start + 1
+    while end < len(lines) and lines[end].strip() and not lines[end].startswith("["):
+        end += 1
+    return lines[start:end]
+
+
+def git_is_ancestor(older, newer):
+    """A first_red this checkout cannot resolve counts as old."""
+    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], cwd=ROOT,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 1
+
+
+def previous_results(path):
+    """The previous nightly's {sha, passed}, or None when there is none to compare with."""
+    try:
+        results = json.loads(Path(path).read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+    if isinstance(results, dict) and isinstance(results.get("sha"), str) and isinstance(results.get("passed"), list):
+        return results
+    return None
+
+
 def status(context, reports, out):
     needs = json.loads(os.environ["NEEDS"])
     total = int(os.environ["SHARDS"])
@@ -242,10 +283,25 @@ def status(context, reports, out):
     union = union_problems(found, total, os.environ["HEAD_SHA"]) if context == "ci/nightly" else []
     if union:
         failing.add("shard:union")
+    passing = passed_leaves(found)
+    rot = []
+    if context == "ci/nightly" and baseline:
+        previous = previous_results(os.environ.get("PREVIOUS", ""))
+        rot = rotted(baseline, set(passing), previous, git_is_ancestor)
+        if rot:
+            failing.add("known-reds:rot")
     window = re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28}\b", r"\1", os.environ["WINDOW"])
     state, description, lines = evaluate(failing, missing, baseline, areas, window, context)
     if union:
         lines += ["", "### Shard union", ""] + [f"- {problem}" for problem in union]
+    if rot:
+        text = BASELINE.read_text()
+        lines += ["", f"### known-reds:rot ({len(rot)})", "",
+                  f"Passed here and on the previous nightly at {previous['sha'][:12]}. Delete these entries "
+                  "from tools/ci/known-reds.toml:", ""]
+        for label in rot:
+            lines += [f"- `{label}` (owner {baseline[label]['owner']}):", "", "  ```toml"]
+            lines += [f"  {line}" for line in entry_lines(text, label)] + ["  ```", ""]
     source = needs.get("plan", {}).get("outputs", {}).get("source", "")
     passed = sorted(set(baseline) - failing)
     lines += [""] + ([f"Target set: {source}."] if source else []) + [
@@ -253,8 +309,8 @@ def status(context, reports, out):
         + ", ".join(f"`{label}`" for label in passed)]
     result = {"state": state, "description": description}
     if context == "ci/nightly":
-        # The lint reads this to find known reds that passed (tools/check_ci_reach.py).
-        result |= {"sha": os.environ["HEAD_SHA"], "passed": passed_leaves(found)}
+        # The next nightly reads this as PREVIOUS to find known reds that passed twice.
+        result |= {"sha": os.environ["HEAD_SHA"], "passed": passing}
     Path(out).write_text(json.dumps(result) + "\n")
     print("\n".join(lines))
 
