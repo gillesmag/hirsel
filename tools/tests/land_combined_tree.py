@@ -81,10 +81,9 @@ def exact(compiler, libraries, backend, *flags):
     """Run the named Runner tests; each must execute and pass.
 
     `--exact NAME` names one law; `--laws-of FILE` names every @test in the Runner file,
-    less each `--skip NAME`, so a law added to the file joins without an edit.
-    `--test-timeout SECONDS` raises the per-law bound for a law measured over the default 300.
+    so a law added to the file joins without an edit.
     """
-    names, skip, timeout = [], set(), "300"
+    names = []
     pairs = iter(flags)
     for flag in pairs:
         value = next(pairs)
@@ -96,18 +95,11 @@ def exact(compiler, libraries, backend, *flags):
             if not found:
                 raise ValueError(f"{value} declares no @test")
             names += found
-        elif flag == "--skip":
-            skip.add(f"runner@1/runner/{value}")
-        elif flag == "--test-timeout":
-            timeout = value
         else:
             raise ValueError(f"unknown exact flag {flag!r}")
-    if not skip <= set(names):
-        raise ValueError(f"skipped laws not in the selection: {sorted(skip - set(names))}")
-    names = [name for name in names if name not in skip]
     selectors = [argument for name in names for argument in ("--exact", name)]
     result = run(compiler, libraries, "test", "runner", "--backend", backend, *selectors,
-                 "--rerun", "--test-timeout", timeout, "--json")
+                 "--rerun", "--test-timeout", "300", "--json")
     if result.stdout:
         print(result.stdout, end="", flush=True)
     try:

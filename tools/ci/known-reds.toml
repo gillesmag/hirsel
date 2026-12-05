@@ -474,8 +474,3 @@ first_red = "b5ea3bf8"
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
-
-[reds."//:core-runner-generation-released-trigger"]
-ticket = "sr-handoff-5340/REPORT.md"
-owner = "S&R"
-first_red = "69e8ec40a2ff"

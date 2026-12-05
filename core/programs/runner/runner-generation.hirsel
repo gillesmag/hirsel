@@ -163,7 +163,8 @@ fn restamp_triggers[G: send, H: shareable + inert + send](
     }
     let mut drive = take selected
     let active = replace(mut drive.active, map.new())
-    for take (_, take watcher) in take active {
+    for take (_, take running) in take active {
+        let Watcher(attempt: _, task_handle: take watcher) = take running
         let _ = task.cancel_join(take watcher)
     }
     drive.deferred = map.new()

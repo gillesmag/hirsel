@@ -123,6 +123,14 @@ type ArmedTimer {
     task_handle: Task[()]
 }
 
+// A running granted attempt's watcher. A restamp cancels a watcher whose
+// TriggerDone may already be queued, so the number tells that message from the
+// row's relaunched attempt.
+type Watcher {
+    attempt: u64,
+    task_handle: Task[Outcome]
+}
+
 type TriggerDrive[G: send] {
     tables: triggers.Tables,
     revision: Bytes,
@@ -132,7 +140,7 @@ type TriggerDrive[G: send] {
     entries: triggers.Entries,
     author: Caller,
     grants: Option[Sender[MintRequest[TriggerContext, G]]],
-    active: Map[triggers.Id, Task[Outcome]],
+    active: Map[triggers.Id, Watcher],
     // The `trigger.fire` span of each running granted attempt.
     fires: Map[triggers.Id, Fire],
     deferred: Map[triggers.Id, ()],
@@ -231,7 +239,8 @@ fn stop_triggers[G: send](take drive: Box[TriggerDrive[G]]) -> triggers.Tables w
     if let Some(ArmedTimer(at: _, task_handle: take armed)) = take timer {
         let _ = task.cancel_join(take armed)
     }
-    for take (_, take watcher) in take active {
+    for take (_, take running) in take active {
+        let Watcher(attempt: _, task_handle: take watcher) = take running
         let _ = task.cancel_join(take watcher)
     }
     let _ = take grants
@@ -912,7 +921,8 @@ fn launch_trigger[G: send, H: shareable + inert + send](
     let caller = take copied
     match go(drive.tasks, take source, take caller, take raw, Some(Triggered(take notice))) {
         Ok(take watcher) => {
-            map.insert(mut drive.active, triggers.run_id(a), take watcher)
+            let running = Watcher(attempt: triggers.number(a), task_handle: take watcher)
+            map.insert(mut drive.active, triggers.run_id(a), take running)
             Ok(())
         },
         Error(cap) => Error(Budget(capacity_room(cap))),
@@ -1108,9 +1118,18 @@ fn trigger_done[G: send, H: shareable + inert + send](
         return Ok(())
     }
     let mut drive = take selected
+    // A cancelled attempt's message leaves the relaunched attempt's watcher and span.
+    let stale = match map.get(drive.active, triggers.run_id(a)) {
+        Some(running) => running.attempt != triggers.number(a),
+        None => false,
+    }
+    if stale {
+        hd.trigger_drive = Some(take drive)
+        return Ok(())
+    }
     let watched = map.remove(mut drive.active, triggers.run_id(a))
     let fire = map.remove(mut drive.fires, triggers.run_id(a))
-    let completed = if let Some(take watcher) = take watched {
+    let completed = if let Some(Watcher(attempt: _, task_handle: take watcher)) = take watched {
         let _ = task.join(take watcher)
         if let Some(take result) = take outcome {
             if let Some(take open) = take fire {

@@ -352,19 +352,11 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("suite", name="land-combined-tree",
                             tests=[f":land-combined-tree-{suffix}" for suffix in land_leaves]))
     # The generation-switch laws the HTTP re-projection slices extend (runner_generation_laws.hirsel).
-    # Their Dir grants need the host. The released-trigger law runs alone: it alone exceeds the host cap.
-    generation = "runner_generation_laws.hirsel"
-    released = "runner@1/runner/resident_head_runs_released_trigger"
-    evidence = "sr-handoff-5340/REPORT.md"
+    # Their Dir grants need the host.
     out.append("\n" + call("hirsel_script_test", name="core-runner-generation-laws", script=land_driver, host=True,
-                            args=["exact", "cranelift", "--laws-of", generation, "--skip", released.rsplit("/", 1)[1]],
+                            args=["exact", "cranelift", "--laws-of", "runner_generation_laws.hirsel"],
                             data=[], files_env={"HIRSEL_LAND_TREE": ":land-combined-tree-inputs"}, needs_llvm=False,
-                            expected_wall_time=(187, evidence)))
-    out.append("\n" + call("hirsel_script_test", name="core-runner-generation-released-trigger", script=land_driver,
-                            host=True, args=["exact", "cranelift", "--exact", released, "--test-timeout", "600"],
-                            data=[], files_env={"HIRSEL_LAND_TREE": ":land-combined-tree-inputs"}, needs_llvm=False,
-                            expected_wall_time=(840, evidence),
-                            host_partition=(("--exact", released), "one law, timed out at 840 s on cranelift")))
+                            expected_wall_time=(187, "sr-handoff-5340/REPORT.md")))
     out.append("\n" + call("hirsel_script_test", name="operator-ingress", script="tools/tests/operator_ingress.py",
                             host=True, data=[], files_env={"HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]"}))
     out.append("\n" + call("hirsel_script_test", name="operator-remote", script="tools/tests/operator_remote.py",
