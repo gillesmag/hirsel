@@ -2,14 +2,19 @@
 
 Every receipt, plan, kit and ledger is built by hand here. Expected outcomes follow from the rules, never from
 a run of the code under test."""
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +28,11 @@ import awfy_measure  # noqa: E402
 from perf_board import nightly  # noqa: E402
 from perf_language import PINS, cases_for  # noqa: E402
 import perf_pair  # noqa: E402
+from perf_board import wire  # noqa: E402
+
+loader = SourceFileLoader("perf_i9_lease", str(ROOT / "tools/perf-i9-lease"))
+lease_tool = module_from_spec(spec_from_loader(loader.name, loader))
+loader.exec_module(lease_tool)
 
 BASE, HEAD = "b" * 40, "c" * 40
 NIGHT = "2026-12-08"
@@ -171,6 +181,18 @@ def sample(contract, metrics=None, outcome="ok"):
 RATIO = {"wall": 1.0, "cycles": 1000, "peak_rss": 4096}
 
 
+def receipt(index, base_samples, head_samples, environment=E1):
+    """A sealed A/B receipt of window `index` of NIGHT, 10 minutes after the previous window."""
+    start = datetime(2026, 12, 8, 20, tzinfo=timezone.utc) + timedelta(minutes=10 * index)
+    stamp = lambda moment: moment.isoformat().replace("+00:00", "Z")  # noqa: E731
+    return {"schema": nightly.PAIR_SCHEMA, "lease": str(uuid4()), "base": BASE, "head": HEAD, "mode": "ab",
+            "host": HOST, "boot": BOOT, "environment": environment, "started_at": stamp(start),
+            "restored_at": stamp(start + timedelta(minutes=4)),
+            "order": ["base", "head"] if index % 2 == 0 else ["head", "base"], "released": True,
+            "arms": {"base": {"kit_sha256": "7" * 64, "release_platform": PLATFORM, "samples": base_samples},
+                     "head": {"kit_sha256": "8" * 64, "release_platform": PLATFORM, "samples": head_samples}}}
+
+
 class Night:
     """A nightly STATE with an anchor at BASE and an admission ledger."""
 
@@ -189,16 +211,8 @@ class Night:
         self.files = []
 
     def window(self, index, base_samples, head_samples, environment=E1):
-        start = datetime(2026, 12, 8, 20, tzinfo=timezone.utc) + timedelta(minutes=10 * index)
-        stamp = lambda moment: moment.isoformat().replace("+00:00", "Z")  # noqa: E731
-        receipt = {"schema": nightly.PAIR_SCHEMA, "lease": str(uuid4()), "base": BASE, "head": HEAD, "mode": "ab",
-                   "host": HOST, "boot": BOOT, "environment": environment, "started_at": stamp(start),
-                   "restored_at": stamp(start + timedelta(minutes=4)),
-                   "order": ["base", "head"] if index % 2 == 0 else ["head", "base"], "released": True,
-                   "arms": {"base": {"kit_sha256": "7" * 64, "release_platform": PLATFORM, "samples": base_samples},
-                            "head": {"kit_sha256": "8" * 64, "release_platform": PLATFORM, "samples": head_samples}}}
         path = self.state / f"pair-{index}.json"
-        path.write_text(json.dumps(receipt))
+        path.write_text(json.dumps(receipt(index, base_samples, head_samples, environment)))
         self.files.append(path)
 
     def record(self, outcome="complete"):
@@ -259,6 +273,110 @@ class LedgerRulesTest(unittest.TestCase):
         self.assertEqual((record["retired"], record["failures"], record["admitted"], record["measured"]),
                          ([ROW], {}, 1, 1))
         self.assertEqual(list(night.admitted()), [OTHER])
+
+
+IDLE = {"worker_id": "kiln-i9-box-x", "pid": 7, "draining": False, "running_actions": 0, "load1": 0.2}
+
+
+class Box:
+    """The windows loop with an injected probe, lease and status line, and a clock that moves only on sleep."""
+
+    def __init__(self, test, plans=nightly.PAIR_COUNT, environment=E1):
+        temporary = tempfile.TemporaryDirectory()
+        test.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.evidence = self.root / "evidence"
+        self.plans = []
+        for index in range(1, plans + 1):
+            plan = self.root / f"plan-{index}.json"
+            plan.write_bytes(wire.canonical({"lease": str(uuid4())}))
+            self.plans.append(plan)
+        self.environment = environment
+        self.leased = []
+        self.lines = []
+        self.clock = 0.0
+        self.probe = lambda: IDLE
+
+    def sealing_lease(self, plan, destination, plan_hash):
+        """A lease that measures and restores: the acquisition and restoration receipts of one window."""
+        self.leased.append(plan)
+        destination.mkdir()
+        sealed = receipt(len(self.leased), {ROW: sample(C1, RATIO)}, {ROW: sample(C1, RATIO)}, self.environment)
+        (destination / "acquisition").mkdir()
+        (destination / "acquisition/acquisition.json").write_bytes(wire.canonical(
+            {key: value for key, value in sealed.items() if key not in ("restored_at", "released")}))
+        (destination / "restoration.json").write_bytes(wire.canonical(
+            {"lease": sealed["lease"], "host": HOST, "restored_at": sealed["restored_at"], "released": True,
+             "worker_id": IDLE["worker_id"]}))
+
+    def say(self, line):
+        self.lines.append(line)
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def run(self, lease=None, last_start=10_000.0, environments=frozenset({E1})):
+        result = lease_tool.windows(self.evidence, self.plans, last_start, environments,
+                                    lease=lease or self.sealing_lease, probe=lambda: self.probe(), say=self.say,
+                                    now=lambda: self.clock, sleep=self.sleep)
+        written = json.loads((self.evidence / "acquired.json").read_text())
+        return result, written
+
+
+class BoxLoopTest(unittest.TestCase):
+    def test_r4_a_new_environment_stops_the_night_after_one_lease(self):
+        # Bug: a kernel or microcode update drains the executor for five windows nobody can compare.
+        box = Box(self, environment=E2)
+        result, written = box.run()
+        self.assertEqual((result["outcome"], result["sealed"], len(box.leased)), ("stale-admission", [1], 1))
+        self.assertEqual(written, result)
+
+    def test_r6_a_busy_box_is_never_leased_and_the_night_defers(self):
+        # Bug: an unattended run drains an executor that is running an action, or measures under load.
+        box = Box(self)
+        box.probe = lambda: IDLE | {"running_actions": 3}
+        result, written = box.run(last_start=600.0)
+        self.assertEqual((written["outcome"], written["sealed"], box.leased), ("deferred-capacity", [], []))
+
+    def test_r7_a_box_busy_after_the_lease_check_is_leased_again_with_the_same_plan(self):
+        # Bug (5319 window 3): one busy moment ends the night, or the retry dies on mkdir of the first
+        # attempt's directory. The first attempt is the real lease, deferred at its second idle check.
+        box = Box(self)
+        loads = iter([0.2, 2.0])
+        attempts = []
+
+        def lease(plan, destination, plan_hash):
+            attempts.append(plan)
+            if len(attempts) > 1:
+                return box.sealing_lease(plan, destination, plan_hash)
+            owner = {"pid": IDLE["pid"], "id": IDLE["worker_id"]}
+            with mock.patch.multiple(lease_tool, mainpid=lambda: (owner["pid"], owner["id"]),
+                                     verify=lambda *_, **__: IDLE, load1=lambda: next(loads),
+                                     call=lambda *_, **__: "{}"), \
+                    mock.patch.dict(os.environ, {"HIRSEL_I9_LOCK": str(box.root / "box.lock")}), \
+                    redirect_stdout(io.StringIO()):
+                (box.root / "box.lock").touch()
+                return lease_tool.lease_pair(plan, destination, plan_hash)
+
+        result, written = box.run(lease=lease)
+        self.assertEqual((written["outcome"], written["sealed"]), ("complete", [1, 2, 3, 4, 5]))
+        self.assertEqual(attempts[:2], [box.plans[0], box.plans[0]])
+        self.assertEqual(written["waits"][0]["attempts"], 2)
+
+    def test_r12_a_lost_controller_session_starts_no_further_lease(self):
+        # Bug: after the controller or the network drops, the box keeps draining the executor for windows nobody
+        # will record.
+        box = Box(self)
+
+        def say(line):
+            if line.startswith("window 2"):
+                raise BrokenPipeError("controller pipe closed")
+            box.lines.append(line)
+
+        box.say = say
+        result, written = box.run()
+        self.assertEqual((written["outcome"], written["reason"], written["sealed"], len(box.leased)),
+                         ("infrastructure", "controller session lost", [1], 1))
 
 
 if __name__ == "__main__":

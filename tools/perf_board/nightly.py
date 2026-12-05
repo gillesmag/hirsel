@@ -7,8 +7,9 @@ import os
 from pathlib import Path
 import re
 from statistics import median
+from tempfile import NamedTemporaryFile
 
-from lib.atomic import atomic_write_bytes, atomic_write_json
+from lib.atomic import atomic_write_bytes, atomic_write_json, sync_dir
 from perf_board import output, wire
 
 
@@ -92,6 +93,28 @@ def pair_document(raw):
         wire.require(len({arm["kit_sha256"] for arm in receipt["arms"].values()}) == 1,
                      "control arms must use the same exact kit")
     return receipt | {"receipt_sha256": sha256(raw).hexdigest()}
+
+
+def seal_pair(acquisition_path, restoration_path, destination):
+    """Seals one window's receipt from its acquisition and restoration receipts, never over an existing one."""
+    acquisition = wire.decode(acquisition_path.read_bytes())
+    restoration = wire.decode(restoration_path.read_bytes())
+    wire.object_fields(restoration, {"lease", "restored_at", "host", "released", "worker_id"})
+    wire.require(restoration["lease"] == acquisition["lease"] and restoration["host"] == acquisition["host"],
+                 "restoration belongs to a different lease")
+    wire.text(restoration["worker_id"], "restored worker registration")
+    wire.require(restoration["released"] is True, "executor restoration is incomplete")
+    if destination.exists():
+        raise ValueError("pair receipt already exists")
+    raw = wire.canonical(acquisition | {key: restoration[key] for key in ("restored_at", "released")})
+    pair_document(raw)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=destination.parent) as staged:
+        staged.write(raw)
+        staged.flush()
+        os.fsync(staged.fileno())
+        os.link(staged.name, destination)
+        sync_dir(destination.parent)
 
 
 def windows(files, count, mode):

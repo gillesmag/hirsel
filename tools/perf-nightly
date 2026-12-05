@@ -6,37 +6,11 @@ from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
 from pathlib import Path
-import os
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile
 
-from lib.atomic import sync_dir
 from perf_board import wire
-from perf_board.nightly import OUTCOMES, PAIR_COUNT, admit, eligibility, pair_document, read_json, summarize
-
-
-def seal_pair(acquisition_path, restoration_path, destination):
-    acquisition = wire.decode(acquisition_path.read_bytes())
-    restoration = wire.decode(restoration_path.read_bytes())
-    wire.object_fields(restoration, {"lease", "restored_at", "host", "released", "worker_id"})
-    wire.require(restoration["lease"] == acquisition["lease"] and restoration["host"] == acquisition["host"],
-                 "restoration belongs to a different lease")
-    wire.text(restoration["worker_id"], "restored worker registration")
-    wire.require(restoration["released"] is True, "executor restoration is incomplete")
-    if destination.exists():
-        raise ValueError("pair receipt already exists")
-    result = acquisition | {key: restoration[key] for key in ("restored_at", "released")}
-    # Seal an immutable result and keep the raw and restoration receipts independently.
-    raw = wire.canonical(result)
-    pair_document(raw)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=destination.parent) as staged:
-        staged.write(raw)
-        staged.flush()
-        os.fsync(staged.fileno())
-        os.link(staged.name, destination)
-        sync_dir(destination.parent)
+from perf_board.nightly import OUTCOMES, PAIR_COUNT, admit, eligibility, read_json, seal_pair, summarize
 
 
 def live_night(state, night, base, head, evidence, plans):
@@ -107,10 +81,6 @@ def run_night(state, night, base, head, evidence, plans):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    seal = sub.add_parser("seal")
-    seal.add_argument("acquisition", type=Path)
-    seal.add_argument("restoration", type=Path)
-    seal.add_argument("receipt", type=Path)
     control = sub.add_parser("admit")
     control.add_argument("state", type=Path)
     control.add_argument("row")
@@ -132,9 +102,6 @@ def main():
     run.add_argument("evidence", type=Path)
     run.add_argument("plans", type=Path, nargs=PAIR_COUNT)
     args = parser.parse_args()
-    if args.command == "seal":
-        seal_pair(args.acquisition, args.restoration, args.receipt)
-        return
     args.state.mkdir(parents=True, exist_ok=True)
     if args.command == "admit":
         result = admit(args.state, args.row, args.max_error, args.pairs)

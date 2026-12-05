@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Acquire one nightly performance pair under reserved i9 host operator custody."""
+"""Acquire nightly performance pairs under reserved i9 host operator custody."""
 
 import argparse
 import fcntl
 from hashlib import sha256
+from datetime import datetime
 from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -17,7 +19,7 @@ import time
 
 from lib.atomic import atomic_write_json, utc_now
 from perf_board import wire
-from perf_board.nightly import LEASE_SECONDS, i9_host
+from perf_board.nightly import LEASE_SECONDS, i9_host, pair_receipt, seal_pair
 
 ROOT = Path(__file__).resolve().parents[1]
 ACQUIRE = ROOT / "bench/awfy/perf_pair.py"
@@ -25,6 +27,8 @@ UNIT = "kiln-executor.service"
 TLS = Path("/etc/kiln-executor/tls")
 ACQUISITION_SECONDS = 1030
 WATCHDOG_SECONDS = 1100
+POLL_SECONDS = 30
+PROBE_ERRORS = 10
 
 
 def call(*args, timeout=7):
@@ -118,6 +122,8 @@ def restore(marker):
         })
         marker.unlink()
         print(f"Executor active and connected, undrained registration {worker['id']}", flush=True)
+        # A loaded watchdog timer would make the next lease's systemd-run of the same unit name fail.
+        call("sudo", "-n", "systemctl", "stop", f"{unit}-restore.timer", timeout=22)
 
 def load1():
     return float(Path("/proc/loadavg").read_text().split()[0])
@@ -153,82 +159,262 @@ def lease_pair(plan, destination, expected_plan=None):
         owner = {"pid": pid, "id": worker_id}
         idle(verify(owner, drained=False))
         destination.mkdir()
-        acquisition = destination / "acquisition"
-        marker = destination / "lease-owned.json"
-        print(call(sys.executable, ACQUIRE, "pair", plan, acquisition, "--preflight",
-                   "--plan-sha256", plan_hash).strip(), flush=True)
-        idle(verify(owner, drained=False))
-        started = time.monotonic()
-        started_at = utc_now()
-        # The watchdog retries restoration if the caller or its SSH session disappears.
-        # It runs only if the exclusive lease created an ownership record.
-        call("sudo", "-n", "systemd-run", "--quiet", f"--unit={unit}-restore", f"--on-active={WATCHDOG_SECONDS}s",
-             "--timer-property=AccuracySec=1s", "--property=RuntimeMaxSec=85s", f"--uid={os.getuid()}",
-             f"--setenv=HIRSEL_I9_SCHEDULER_ADDRESS={scheduler_address()}", host_env,
-             "--working-directory=" + str(ROOT), sys.executable, str(Path(__file__)), "--restore-owned", marker)
-        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, interrupted)
         try:
-            atomic_write_json(marker, {"owner": owner, "id": lease, "deadline": started + LEASE_SECONDS})
-            set_drain(worker_id, drained=True)
-            idle(verify(owner, drained=True))
-            remaining = ACQUISITION_SECONDS - int(time.monotonic() - started)
-            if remaining <= 0:
-                raise TimeoutError("lease expired before measurement")
-            command = (
-                "sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
-                f"--unit={unit}", "--slice=hirsel_perf.slice",
-                "--property=AllowedCPUs=4-7,12-15", "--property=CPUAffinity=4-7,12-15",
-                "--property=MemoryMax=8G", "--property=MemorySwapMax=0", "--property=Delegate=yes",
-                "--property=DelegateSubgroup=guest", "--property=AmbientCapabilities=CAP_PERFMON",
-                "--property=NoNewPrivileges=yes", "--property=TimeoutStopSec=15s",
-                f"--property=RuntimeMaxSec={remaining}s", "--setenv=PYTHONDONTWRITEBYTECODE=1", host_env,
-                f"--uid={os.getuid()}", f"--working-directory={ROOT}", sys.executable, ACQUIRE, "pair",
-                plan, acquisition, "--lease-start", started_at, "--plan-sha256", plan_hash,
-            )
-            try:
-                subprocess.run(command, timeout=remaining + 25, check=True)
-            except subprocess.CalledProcessError:
-                if time.monotonic() - started >= ACQUISITION_SECONDS - 1:
-                    raise TimeoutError("measurement exceeded its acquisition budget") from None
-                raise
-            verify(owner, drained=True)
-        finally:
-            # Do not let a second signal prevent bounded restoration. The timer
-            # remains armed until the ownership record is removed after readback.
+            acquisition = destination / "acquisition"
+            marker = destination / "lease-owned.json"
+            print(call(sys.executable, ACQUIRE, "pair", plan, acquisition, "--preflight",
+                       "--plan-sha256", plan_hash).strip(), flush=True)
+            idle(verify(owner, drained=False))
+            started = time.monotonic()
+            started_at = utc_now()
+            # The watchdog retries restoration if the caller or its SSH session disappears.
+            # It runs only if the exclusive lease created an ownership record.
+            call("sudo", "-n", "systemd-run", "--quiet", f"--unit={unit}-restore",
+                 f"--on-active={WATCHDOG_SECONDS}s", "--timer-property=AccuracySec=1s",
+                 "--property=RuntimeMaxSec=85s", f"--uid={os.getuid()}",
+                 f"--setenv=HIRSEL_I9_SCHEDULER_ADDRESS={scheduler_address()}", host_env,
+                 "--working-directory=" + str(ROOT), sys.executable, str(Path(__file__)), "--restore-owned", marker)
             for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
-                signal.signal(sig, signal.SIG_IGN)
-            restore(marker)
-            elapsed = time.monotonic() - started
-            print(f"Lease including restoration took {elapsed:.3f}s", flush=True)
-            if elapsed > LEASE_SECONDS:
-                raise TimeoutError("lease exceeded 20 minutes")
+                signal.signal(sig, interrupted)
+            try:
+                atomic_write_json(marker, {"owner": owner, "id": lease, "deadline": started + LEASE_SECONDS})
+                set_drain(worker_id, drained=True)
+                idle(verify(owner, drained=True))
+                remaining = ACQUISITION_SECONDS - int(time.monotonic() - started)
+                if remaining <= 0:
+                    raise TimeoutError("lease expired before measurement")
+                command = (
+                    "sudo", "-n", "systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+                    f"--unit={unit}", "--slice=hirsel_perf.slice",
+                    "--property=AllowedCPUs=4-7,12-15", "--property=CPUAffinity=4-7,12-15",
+                    "--property=MemoryMax=8G", "--property=MemorySwapMax=0", "--property=Delegate=yes",
+                    "--property=DelegateSubgroup=guest", "--property=AmbientCapabilities=CAP_PERFMON",
+                    "--property=NoNewPrivileges=yes", "--property=TimeoutStopSec=15s",
+                    f"--property=RuntimeMaxSec={remaining}s", "--setenv=PYTHONDONTWRITEBYTECODE=1", host_env,
+                    f"--uid={os.getuid()}", f"--working-directory={ROOT}", sys.executable, ACQUIRE, "pair",
+                    plan, acquisition, "--lease-start", started_at, "--plan-sha256", plan_hash,
+                )
+                try:
+                    subprocess.run(command, timeout=remaining + 25, check=True)
+                except subprocess.CalledProcessError:
+                    if time.monotonic() - started >= ACQUISITION_SECONDS - 1:
+                        raise TimeoutError("measurement exceeded its acquisition budget") from None
+                    raise
+                verify(owner, drained=True)
+            finally:
+                # Do not let a second signal prevent bounded restoration. The timer
+                # remains armed until the ownership record is removed after readback.
+                for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                    signal.signal(sig, signal.SIG_IGN)
+                restore(marker)
+                elapsed = time.monotonic() - started
+                print(f"Lease including restoration took {elapsed:.3f}s", flush=True)
+                if elapsed > LEASE_SECONDS:
+                    raise TimeoutError("lease exceeded 20 minutes")
+        except CapacityDeferred:
+            # Restored, or never drained: the same plan is leased again into a fresh directory.
+            shutil.rmtree(destination)
+            raise
 
 
-if __name__ == "__main__":
+def probe():
+    """The executor's admission state, read-only: the registration and process checks of a lease."""
+    worker = find_worker()
+    pid, worker_id = mainpid()
+    wire.require(worker_id == worker["id"] and not worker["is_paused"],
+                 "executor registration, connection or admission state changed")
+    return {"worker_id": worker_id, "pid": pid, "draining": worker["is_draining"],
+            "running_actions": worker["running_actions"], "load1": load1()}
+
+
+class Stop(Exception):
+    """Ends the windows loop with a night outcome."""
+
+    def __init__(self, outcome, reason):
+        super().__init__(reason)
+        self.outcome = outcome
+
+
+class Interrupted(Exception):
+    pass
+
+
+def stopped(signum, _frame):
+    raise Interrupted(f"interrupted by signal {signum}")
+
+
+def _say(say, line):
+    # Without a tty a lost ssh session shows only here, as a failed write; no lease starts after one.
+    try:
+        say(line)
+    except OSError:
+        raise Stop("infrastructure", "controller session lost") from None
+
+
+def _idle_box(n, *, probe, say, now, sleep, last_start):
+    errors = 0
+    while True:
+        if now() > last_start:
+            raise Stop("deferred-capacity", f"window {n}: no idle box before the last lease start")
+        try:
+            state = probe()
+        except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+            errors += 1
+            _say(say, f"window {n}: probe failed ({errors} in a row): {' '.join(str(error).split())}")
+            if errors == PROBE_ERRORS:
+                raise Stop("infrastructure", f"{PROBE_ERRORS} probe errors in a row: {error}") from None
+        else:
+            errors = 0
+            _say(say, f"window {n}: running_actions={state['running_actions']} load1={state['load1']} "
+                      f"draining={state['draining']}")
+            if type(state["running_actions"]) is int and state["running_actions"] == 0 and state["load1"] < 1 \
+                    and state["draining"] is False:
+                return state
+        sleep(POLL_SECONDS)
+
+
+def _window(n, plan, plan_hash, destination, *, lease, say, now, sleep, last_start, probe):
+    begun = now()
+    attempts = 0
+    while True:
+        state = _idle_box(n, probe=probe, say=say, now=now, sleep=sleep, last_start=last_start)
+        attempts += 1
+        _say(say, f"window {n}: lease attempt {attempts}")
+        leased_at = now()
+        try:
+            lease(plan, destination, plan_hash)
+        except (CapacityDeferred, BlockingIOError):
+            # The box got busy after the probe, or another holder has the lock: wait again, same plan.
+            sleep(POLL_SECONDS)
+            continue
+        except (TimeoutError, subprocess.TimeoutExpired) as error:
+            raise Stop("timeout", f"window {n}: {error}") from None
+        except Exception as error:
+            raise Stop("infrastructure", f"window {n}: {error}") from None
+        return {"window": n, "attempts": attempts, "waited_s": int(leased_at - begun),
+                "load1": state["load1"], "running_actions": state["running_actions"]}
+
+
+def windows(evidence, plans, last_start, environments, *, lease, probe, say, now, sleep):
+    """Leases each plan in turn on an idle box and seals its pair into EVIDENCE/<n>/pair.json.
+
+    Writes EVIDENCE/acquired.json on every exit path and returns its document. Holds no ledger."""
+    evidence.mkdir()
+    acquired = {"outcome": "infrastructure", "reason": None, "sealed": [], "waits": []}
+    try:
+        hashes = [sha256(plan.read_bytes()).hexdigest() for plan in plans]
+        epoch = None
+        for n, (plan, plan_hash) in enumerate(zip(plans, hashes), 1):
+            window = evidence / str(n)
+            acquired["waits"].append(_window(n, plan, plan_hash, window, lease=lease, say=say, now=now,
+                                             sleep=sleep, last_start=last_start, probe=probe))
+            try:
+                seal_pair(window / "acquisition/acquisition.json", window / "restoration.json",
+                          window / "pair.json")
+                pair = pair_receipt(window / "pair.json")
+            except (KeyError, OSError, ValueError) as error:
+                raise Stop("infrastructure", f"window {n} did not seal: {error}") from None
+            acquired["sealed"].append(n)
+            if epoch is None:
+                epoch = (pair["environment"], pair["boot"])
+                if environments and pair["environment"] not in environments:
+                    raise Stop("stale-admission", f"environment {pair['environment']} has no admitted row")
+            elif (pair["environment"], pair["boot"]) != epoch:
+                raise Stop("infrastructure", "host epoch changed")
+        acquired["outcome"] = "complete"
+    except Stop as stop:
+        acquired |= {"outcome": stop.outcome, "reason": str(stop)}
+    except Exception as error:
+        acquired["reason"] = " ".join(str(error).split()) or type(error).__name__
+    finally:
+        # A signal must not cut the write short; the record is the planner's only outcome.
+        previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT)}
+        atomic_write_json(evidence / "acquired.json", acquired)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    return acquired
+
+
+def logged_lease(evidence):
+    """lease_pair with its own and its children's output in EVIDENCE/lease-<n>.log, never on stdout."""
+    def lease(plan, destination, plan_hash):
+        with (evidence / f"lease-{destination.name}.log").open("ab") as log:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            saved = os.dup(1), os.dup(2)
+            os.dup2(log.fileno(), 1)
+            os.dup2(log.fileno(), 2)
+            try:
+                lease_pair(plan, destination, plan_hash)
+            except BaseException as error:
+                print(f"perf-i9-lease: {error}", file=sys.stderr, flush=True)
+                raise
+            finally:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                for fd, copy in zip((1, 2), saved):
+                    os.dup2(copy, fd)
+                    os.close(copy)
+                # lease_pair leaves the signals ignored after restoration.
+                for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                    signal.signal(sig, stopped)
+    return lease
+
+
+def say(line):
+    try:
+        print(line, flush=True)
+    except BrokenPipeError:
+        # Keep the interpreter's exit flush off the closed pipe.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        raise
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--plan-sha256")
     parser.add_argument("--restore-owned", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("plan", type=Path, nargs="?")
     parser.add_argument("evidence", type=Path, nargs="?")
-    args = parser.parse_args()
-    try:
+    if sys.argv[1:2] == ["windows"]:
+        parser = argparse.ArgumentParser(prog="perf-i9-lease windows",
+                                         description="Lease each plan on an idle box and seal its pair.")
+        parser.add_argument("evidence", type=Path)
+        parser.add_argument("--last-start", required=True, help="UTC time after which no lease starts")
+        parser.add_argument("--environment", action="append", default=[],
+                            help="a measurement environment of the admission ledger; repeat for each")
+        parser.add_argument("plans", type=Path, nargs="+")
+        args = parser.parse_args(sys.argv[2:])
         host = i9_host()
         wire.require(socket.gethostname() == host, f"lease is reserved for {host}")
-        if args.preflight:
-            pid, worker_id = mainpid()
-            worker = verify({"id": worker_id, "pid": pid}, drained=False)
-            print(json.dumps({"worker_id": worker_id, "pid": pid, "draining": worker["is_draining"],
-                              "running_actions": worker["running_actions"], "load1": load1()}, sort_keys=True))
-        elif args.restore_owned:
-            # The normal path may still own box.lock. The watchdog serializes
-            # restoration on this lease's own marker lock.
-            restore(args.restore_owned)
-        elif args.plan and args.evidence:
-            lease_pair(args.plan.resolve(), args.evidence.resolve(), args.plan_sha256)
-        else:
-            parser.error("supply the staged plan and a new evidence directory")
+        for environment in args.environment:
+            wire.digest(environment, "measurement environment")
+        last_start = datetime.fromisoformat(wire.utc(args.last_start).replace("Z", "+00:00")).timestamp()
+        evidence = args.evidence.resolve()
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, stopped)
+        windows(evidence, [plan.resolve() for plan in args.plans], last_start, set(args.environment),
+                lease=logged_lease(evidence), probe=probe, say=say, now=time.time, sleep=time.sleep)
+        return
+    args = parser.parse_args()
+    host = i9_host()
+    wire.require(socket.gethostname() == host, f"lease is reserved for {host}")
+    if args.preflight:
+        print(json.dumps(probe(), sort_keys=True))
+    elif args.restore_owned:
+        # The normal path may still own box.lock. The watchdog serializes
+        # restoration on this lease's own marker lock.
+        restore(args.restore_owned)
+    elif args.plan and args.evidence:
+        lease_pair(args.plan.resolve(), args.evidence.resolve(), args.plan_sha256)
+    else:
+        parser.error("supply the staged plan and a new evidence directory")
+
+
+if __name__ == "__main__":
+    try:
+        main()
     except (CapacityDeferred, BlockingIOError) as error:
         print(f"perf-i9-lease: {error}", file=sys.stderr)
         sys.exit(os.EX_TEMPFAIL)

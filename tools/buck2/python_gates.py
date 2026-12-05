@@ -231,7 +231,7 @@ def python_gates(out, reads, root):
          + ["bench/structures/structures_bench.py", "tools/perf_board/nightly.py", "tools/perf_board/output.py",
             "tools/perf_board/wire.py",
             "tools/loopback_peer.py", "tools/perf_producer.py", "tools/perf_board_guest.py",
-            "tools/perf_core_lease.py"]),
+            "tools/perf_core_lease.py", "tools/perf-i9-lease"]),
         ("test-decoder-core-projections", "tools/tests/decoder_core_projections.py",
          ["//tools/decoder-fuzz:fixtures.py", "core/std/tests/json.hirsel", "core/std/tests/jwt.hirsel",
           "core/programs/store/store_format14_laws.hirsel",
