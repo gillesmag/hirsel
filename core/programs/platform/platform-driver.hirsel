@@ -236,10 +236,10 @@ fn expire_admissions(mut h: Host, now_ms: u64, mut out: List[launcher.Request]) 
         if !is_receiving(adm.stage) {
             list.push(mut out, Release(adm.attempt))
         }
-        let why = match (view adm.template, view adm.template_fetch) {
-            (Some(class), Some(fetch)) => {
-                let hex = hex_of(fetch.hash)
-                "template of Places `\(class.param)` (recipe \(hex)) passed the admission deadline"
+        let why = match view adm.recipe_fetch {
+            Some(fetch) if option.is_some(adm.template) || fetch.streamed => {
+                let what = fetched_recipe(adm.template, fetch.hash)
+                "\(what) passed the admission deadline"
             },
             _ if is_receiving(adm.stage) => "source upload passed the admission deadline",
             _ => "the admission deadline passed",

@@ -145,8 +145,11 @@ pub type Recovery: codec + send {
     bucket: Option[BucketCoordinates],
 }
 
+// An attested input names its recipe by digest only. The host admits it from its launcher's
+// code store, and when that lacks the recipe it asks the operator for the bytes with
+// `Need [RecipeKey]`, streamed in bounded Data frames (launch.md "The operator socket").
 pub type Input: codec + send =
-    AttestedInput(Bytes, Bytes)
+    AttestedInput(Bytes)
     | PublicationInput(Bytes)
     | SourceInput(Bytes)
     | RecoveredInput(Recovery)
@@ -154,14 +157,14 @@ pub type Input: codec + send =
 // What a Begin deploys: a Register's inputs, with a source carrying whether it asks for the
 // law gate (launch.md "The law gate"). Only a source can be gated, and a Register never is.
 pub type BeginInput: codec + send =
-    AttestedBegin(Bytes, Bytes)
+    AttestedBegin(Bytes)
     | PublicationBegin(Bytes)
     | SourceBegin(Bytes, bool)
 
 // A Begin input as the request deploys it, and whether its source asks for the law gate.
 pub fn begin_parts(input: BeginInput) -> (Input, bool) {
     match input {
-        AttestedBegin(r, recipe) => (AttestedInput(clone(r), clone(recipe)), false),
+        AttestedBegin(r) => (AttestedInput(clone(r)), false),
         PublicationBegin(r) => (PublicationInput(clone(r)), false),
         SourceBegin(m, gate) => (SourceInput(clone(m)), gate),
     }

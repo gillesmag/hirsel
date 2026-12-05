@@ -632,14 +632,15 @@ fn slice2_missing_fate(c: Clock, rnd: Random) -> Result[(), ()] waits {
 fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let mut r = admission_case(c, rnd, None, Trusted)
     let d = request_id(80u64)
-    let _ = begin_input(mut r, d, AttestedBegin(image_two(), b"recipe"), true)
+    let _ = begin_input(mut r, d, AttestedBegin(image_two()), true)
     let mut reopened = restart(take r, 4u64)
-    let _ = begin_input(mut reopened, d, AttestedBegin(image_two(), b"recipe"), true)
+    let _ = begin_input(mut reopened, d, AttestedBegin(image_two()), true)
     let a = reopened.a
     let initial_conn = reopened.conn
+    recipe_missed(mut reopened, initial_conn, b"recipe")
     send(mut reopened, initial_conn, DataAsk(clone(d), a, image()))
     let mut resumed = restart(take reopened, 4u64)
-    let _ = begin_input(mut resumed, d, AttestedBegin(image_two(), b"recipe"), true)
+    let _ = begin_input(mut resumed, d, AttestedBegin(image_two()), true)
     expect(!same_attempt(a, resumed.a), "restart reused an interrupted resumed attempt")
     let mut displayed: List[launcher.Event] = list.new()
     list.push(
@@ -654,7 +655,7 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
     feed(mut resumed, take displayed)
     let _ = decide_on(mut resumed, d, launcher.no_grants(), Approve(runner.fate.none()))
     let mut after = restart(take resumed, 4u64)
-    let _ = begin_input(mut after, d, AttestedBegin(image_two(), b"recipe"), true)
+    let _ = begin_input(mut after, d, AttestedBegin(image_two()), true)
     let mut changed: List[launcher.Event] = list.new()
     list.push(
         mut changed,
@@ -764,7 +765,7 @@ fn propose(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits 
         RegisterAsk(
             clone(d),
             take spec,
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             take target,
@@ -809,7 +810,7 @@ fn redeploy(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 waits
         BeginAsk(
             clone(d),
             take target,
-            ungated(AttestedInput(image_two(), b"recipe")),
+            ungated(AttestedInput(image_two())),
             list.new(),
             list.new(),
             take candidate,
@@ -1149,7 +1150,7 @@ fn class_template_admitted(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L2: a template reaching no secret did not record a packed image",
     )
     let hub_admit = match last_admit(r) {
-        Some((a, Attested(_, _))) => !same_attempt(a, packed_a),
+        Some((a, Publication(_))) => !same_attempt(a, packed_a),
         _ => false,
     }
     expect(
@@ -1560,9 +1561,8 @@ fn open_class_never_widens(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // admits a template for an open class).
     let _ = decide_with(mut r, open_d, take shown, Approve(runner.fate.none()))
     let hub_admit = match last_admit(r) {
-        Some((_, Publication(_))) => false,
-        Some(_) => true,
-        None => false,
+        Some((_, Publication(root))) => root == image_two(),
+        _ => false,
     }
     let rows = class_rows(r, "hub")
     expect(

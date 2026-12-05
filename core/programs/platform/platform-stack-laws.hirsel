@@ -9,7 +9,7 @@ fn stack_law_root(
         .ask_bytes(BeginAsk(
         request_id(id),
         take target,
-        AttestedBegin(image_two(), b"recipe"),
+        AttestedBegin(image_two()),
         list.new(),
         list.new(),
         fixture_policy(r, name),
@@ -50,7 +50,7 @@ fn stack_validation_precedes_dispatch(c: Clock, rnd: Random) -> Result[(), ()] w
         .ask_bytes(BeginAsk(
         request_id(509u64),
         take target,
-        AttestedBegin(image_two(), b"recipe"),
+        AttestedBegin(image_two()),
         list.new(),
         list.new(),
         take changed,
@@ -149,7 +149,7 @@ fn stack_law_create(
         .ask_bytes(RegisterAsk(
         request_id(id),
         take spec,
-        AttestedInput(image_two(), b"recipe"),
+        AttestedInput(image_two()),
         list.new(),
         list.new(),
         take target,
@@ -561,7 +561,7 @@ fn stack_law_root_with(
         .ask_bytes(BeginAsk(
         request_id(id),
         take target,
-        AttestedBegin(clone(recipe), b"recipe"),
+        AttestedBegin(clone(recipe)),
         list.new(),
         list.new(),
         take spec,
@@ -1001,7 +1001,7 @@ fn stack_rollback_resolves_current_and_historical_revisions(
         .ask_bytes(RegisterAsk(
         request_id(712u64),
         take extra_spec,
-        AttestedInput(image_three(), b"recipe"),
+        AttestedInput(image_three()),
         list.new(),
         list.new(),
         take extra_target,

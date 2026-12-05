@@ -245,10 +245,10 @@ impl Exchange<'_> {
                         }
                     } else if keys.first().is_some_and(|k| matches!(k, Needed::Recipe(_))) {
                         let [Needed::Recipe(hash)] = keys.as_slice() else {
-                            return Err(Failure::damaged("expected a single template recipe key"));
+                            return Err(Failure::damaged("expected a single recipe key"));
                         };
                         if !last {
-                            return Err(Failure::damaged("expected final template recipe need"));
+                            return Err(Failure::damaged("expected final recipe need"));
                         }
                         if let Some((_, active)) = pump.take() {
                             let _ = active.stop();
@@ -268,7 +268,7 @@ impl Exchange<'_> {
                                         return Err(Failure::input(
                                             "recipe",
                                             format!(
-                                                "template recipe {} exceeds the host recipe limit",
+                                                "recipe {} exceeds the host recipe limit",
                                                 hex::encode(&hash)
                                             ),
                                         ));
@@ -281,7 +281,7 @@ impl Exchange<'_> {
                                     .map_err(|e| {
                                         Failure::input(
                                             "recipe",
-                                            format!("template recipe {}: {e}", hex::encode(&hash)),
+                                            format!("recipe {}: {e}", hex::encode(&hash)),
                                         )
                                     })?;
                                     template_upload = Some((
@@ -299,7 +299,7 @@ impl Exchange<'_> {
                                 Err(err) => {
                                     return Err(Failure::input(
                                         "recipe",
-                                        format!("template recipe {}: {err}", hex::encode(&hash)),
+                                        format!("recipe {}: {err}", hex::encode(&hash)),
                                     ));
                                 }
                             },

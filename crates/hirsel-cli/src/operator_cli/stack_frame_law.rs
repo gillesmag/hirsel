@@ -71,16 +71,16 @@ impl MockHost {
         }
     }
 
-    /// Store a recipe for the host's target whose encoding carries `pad` bytes of export
-    /// name, and return its digest.
-    fn recipe(&self, name: &str, pad: usize) -> hirsel_core_ids::ContentHash {
+    /// Store a recipe for the host's target that lists `inputs` prepared library digests,
+    /// 32 bytes each, and return its digest.
+    fn recipe(&self, name: &str, inputs: u64) -> hirsel_core_ids::ContentHash {
         use hirsel_core_driver::{code_admission::ObjectKind, code_store::CodeStore};
         use hirsel_core_ids::{ContentHash, DefPath};
         use hirsel_core_ir::{
             Identity,
             release_recipe::{Backend, Export, Launch, Recipe, Serve},
         };
-        let path = format!("{name}@1/main/{}", "m".repeat(pad.max(1)));
+        let path = format!("{name}@1/main/main");
         let recipe = Recipe {
             exports: vec![Export::serve(
                 Identity::plain(DefPath::from_full(&path).unwrap()),
@@ -96,7 +96,13 @@ impl MockHost {
             foreign_modules: vec![],
             foreign_archives: vec![],
             toolchain: vec![],
-            prepared: vec![],
+            prepared: (0..inputs)
+                .map(|i| {
+                    let mut digest = [0; 32];
+                    digest[24..].copy_from_slice(&i.to_be_bytes());
+                    ContentHash(digest)
+                })
+                .collect(),
             launch: Launch {
                 backend: Backend::Cranelift,
                 target: self.target.clone(),
@@ -192,6 +198,24 @@ impl MockHost {
         result
     }
 
+    /// Answer the precondition read of a group at incarnation 5 with a predecessor.
+    fn existing(&self, name: &str) {
+        use crate::operator::{Answer, Ask, Precondition};
+        let (mut socket, ask, _) = self.accept();
+        assert_eq!(ask, Ask::ObserveGroup(name.into()));
+        Self::write_ans(
+            &mut socket,
+            Answer::Precondition(Precondition {
+                name: name.into(),
+                generation: 5,
+                predecessor: Some(1),
+                assembly: vec![0x11; 32],
+                store_id: None,
+                policy_digest: vec![0x22; 32],
+            }),
+        );
+    }
+
     fn deploy(
         &self,
         manifest: &std::path::Path,
@@ -227,7 +251,7 @@ impl MockHost {
 #[test]
 fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
     let host = MockHost::new();
-    let recipe = host.recipe("app", 1).to_string();
+    let recipe = host.recipe("app", 0).to_string();
     // 48 roots stay within the Stack's operation limit; each Registration carries 400 KB of
     // program arguments, so the StackSave crosses MAX_FRAME though every recipe is tiny.
     let names = (0..48).map(|i| format!("root{i:02}")).collect::<Vec<_>>();
@@ -318,5 +342,176 @@ fn dogfood_stack_save_over_frame_is_a_permanent_refusal() {
             env,
             result.expect_err("the live deploy refuses the StackSave frame"),
         );
+    });
+}
+
+/// Bug: StackSave inlined every root's whole recipe in one operator frame, so a Stack whose
+/// recipes together pass `MAX_FRAME` could never deploy. Law: the Stack deploys, each recipe
+/// is streamed only when the host asks for it and arrives byte-identical to the code store,
+/// and a redeploy whose recipes the host already holds sends fewer bytes than one recipe.
+#[test]
+fn dogfood_stack_over_frame_uploads_recipes_on_demand() {
+    use crate::{
+        launcher::session::{Attempt, Group, Wire},
+        operator::*,
+    };
+    use hirsel_core_driver::{code_admission::ObjectKind, code_store::CodeStore};
+    use std::io::Read;
+
+    let host = MockHost::new();
+    // Two 9 MiB recipes: either fits the frame, together they do not.
+    let roots = ["alpha", "beta"].map(|name| (name.to_owned(), host.recipe(name, 9 << 15)));
+    let stored = roots.each_ref().map(|(_, root)| {
+        let mut bytes = Vec::new();
+        CodeStore::new(&host.code)
+            .open(ObjectKind::Recipe, *root)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        bytes
+    });
+    assert!(stored.iter().map(Vec::len).sum::<usize>() > crate::operator::MAX_FRAME);
+    let manifest = host.stack(
+        &roots
+            .each_ref()
+            .map(|(name, root)| (name.clone(), root.to_string())),
+    );
+
+    // Serves one deploy and returns the recipe bytes the host received and every byte the
+    // client sent. A host holding the recipes asks for none.
+    let serve = |holds: bool| -> (usize, usize) {
+        let (mut received, mut sent) = (0, 0);
+        for (name, _) in &roots {
+            host.existing(name);
+        }
+        let (mut socket, ask, size) = host.accept();
+        sent += size;
+        let Ask::StackSave(plan) = ask else {
+            panic!("expected StackSave, got {ask:?}");
+        };
+        let receipts = plan
+            .roots
+            .iter()
+            .map(|root| {
+                let Ask::Begin(request, subject, ..) = Ask::decode(&root.begin).unwrap() else {
+                    panic!("expected a Begin root");
+                };
+                StackReceipt {
+                    name: subject.name,
+                    request,
+                    intent_digest: root.intent_digest.clone(),
+                    held_digest: None,
+                    approved_digest: None,
+                    phase: None,
+                    predecessor: None,
+                    candidate: None,
+                    selected: None,
+                    readiness: StackReadiness::StackReady,
+                    blocked: vec![],
+                    job: None,
+                    dispatch_failure: None,
+                }
+            })
+            .collect();
+        let revision = vec![0x55; 32];
+        MockHost::write_ans(&mut socket, Answer::StackSaved(revision.clone()));
+        let (mut socket, ask, size) = host.accept();
+        sent += size;
+        assert_eq!(ask, Ask::StackStatus(revision.clone()));
+        MockHost::write_ans(&mut socket, Answer::StackStatus(revision, true, receipts));
+        for _ in &roots {
+            let (mut socket, ask, size) = host.accept();
+            sent += size;
+            let Ask::Begin(id, subject, BeginInput::Attested(digest), ..) = ask else {
+                panic!("expected an attested Begin, got {ask:?}");
+            };
+            let i = roots
+                .iter()
+                .position(|(name, _)| *name == subject.name)
+                .unwrap();
+            assert_eq!(digest, roots[i].1.0);
+            let attempt = Attempt { hi: 0, lo: 1 };
+            if !holds {
+                MockHost::write_ans(
+                    &mut socket,
+                    Answer::Need(
+                        id.clone(),
+                        attempt,
+                        vec![Needed::Recipe(roots[i].1.0)],
+                        true,
+                    ),
+                );
+                let mut recipe = Vec::new();
+                loop {
+                    let (ask, size) = MockHost::read_ask(&mut socket);
+                    sent += size;
+                    match ask {
+                        Ask::Data(d, a, chunk) if d == id && a == attempt => {
+                            recipe.extend_from_slice(&chunk)
+                        }
+                        Ask::End(d, a) if d == id && a == attempt => break,
+                        other => panic!("expected recipe Data or End, got {other:?}"),
+                    }
+                }
+                assert!(recipe == stored[i], "recipe {i} arrived changed");
+                received += recipe.len();
+            }
+            MockHost::write_ans(
+                &mut socket,
+                Answer::State(
+                    id,
+                    Principal::Uid(operator_uid()),
+                    Group {
+                        name: subject.name,
+                        incarnation: 5,
+                    },
+                    Input::Attested(digest),
+                    Phase::Installed(
+                        2,
+                        vec![0x99; 32],
+                        Report {
+                            archive: None,
+                            pause: Pause::NotStarted,
+                            fetch_ns: None,
+                            assemble_ns: None,
+                            preview: Preview::default(),
+                        },
+                    ),
+                ),
+            );
+        }
+        (received, sent)
+    };
+    std::thread::scope(|scope| {
+        for holds in [false, true] {
+            let client = scope.spawn(|| host.deploy_and_wake(&manifest, &["--wait"]));
+            let served = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve(holds)));
+            let (received, sent) = match served {
+                Ok(counts) => counts,
+                Err(panic) => {
+                    // Refuse the client's remaining connections until it wakes the host.
+                    while host.try_accept().is_some() {}
+                    eprintln!("client: {:?}", client.join().unwrap().1);
+                    std::panic::resume_unwind(panic);
+                }
+            };
+            let (env, result) = client.join().unwrap();
+            result.unwrap();
+            assert!(
+                host.try_accept().is_none(),
+                "the client sent more after its deploy"
+            );
+            assert_eq!(env.exit, 0);
+            assert_eq!(env.outcome["kind"], "StackSaved");
+            if holds {
+                assert_eq!(received, 0);
+                assert!(sent < stored[0].len(), "the redeploy sent {sent} bytes");
+            } else {
+                assert_eq!(received, stored.iter().map(Vec::len).sum::<usize>());
+            }
+            eprintln!(
+                "deploy (host holds recipes: {holds}): {received} recipe bytes, {sent} bytes sent"
+            );
+        }
     });
 }

@@ -525,54 +525,47 @@ fn deploy_already_at_single_and_mixed_stack() {
             panic!("expected StackSave, got {req:?}");
         };
         let rev_hash = vec![0x55; 32];
-        let receipts: Vec<StackReceipt> =
-            plan.roots
-                .iter()
-                .map(|r| {
-                    let Ask::Begin(
-                        id,
-                        subject,
-                        BeginInput::Attested(recipe, _),
-                        _,
-                        _,
-                        registration,
-                        _,
-                    ) = Ask::decode(&r.begin).unwrap()
-                    else {
-                        panic!("expected an attested root");
+        let receipts: Vec<StackReceipt> = plan
+            .roots
+            .iter()
+            .map(|r| {
+                let Ask::Begin(id, subject, BeginInput::Attested(recipe), _, _, registration, _) =
+                    Ask::decode(&r.begin).unwrap()
+                else {
+                    panic!("expected an attested root");
+                };
+                if subject.name == "cenote-hub" {
+                    assert_eq!(recipe, hub_hash_bytes);
+                    let [class] = registration.classes.as_slice() else {
+                        panic!("expected one class on the Hub");
                     };
-                    if subject.name == "cenote-hub" {
-                        assert_eq!(recipe, hub_hash_bytes);
-                        let [class] = registration.classes.as_slice() else {
-                            panic!("expected one class on the Hub");
-                        };
-                        assert_eq!(class.param, "apps");
-                        assert_eq!(
-                            class.template,
-                            ClassTemplate::Open(OpenLine {
-                                package_roots: vec![[0xbe; 32]],
-                                templates: 8,
-                                kinds: vec![OpenKind::Clock, OpenKind::Random, OpenKind::Tasks],
-                            })
-                        );
-                    }
-                    StackReceipt {
-                        name: subject.name,
-                        request: id,
-                        intent_digest: r.intent_digest.clone(),
-                        held_digest: None,
-                        approved_digest: None,
-                        phase: None,
-                        predecessor: None,
-                        candidate: None,
-                        selected: None,
-                        readiness: StackReadiness::StackReady,
-                        blocked: vec![],
-                        job: None,
-                        dispatch_failure: None,
-                    }
-                })
-                .collect();
+                    assert_eq!(class.param, "apps");
+                    assert_eq!(
+                        class.template,
+                        ClassTemplate::Open(OpenLine {
+                            package_roots: vec![[0xbe; 32]],
+                            templates: 8,
+                            kinds: vec![OpenKind::Clock, OpenKind::Random, OpenKind::Tasks],
+                        })
+                    );
+                }
+                StackReceipt {
+                    name: subject.name,
+                    request: id,
+                    intent_digest: r.intent_digest.clone(),
+                    held_digest: None,
+                    approved_digest: None,
+                    phase: None,
+                    predecessor: None,
+                    candidate: None,
+                    selected: None,
+                    readiness: StackReadiness::StackReady,
+                    blocked: vec![],
+                    job: None,
+                    dispatch_failure: None,
+                }
+            })
+            .collect();
         write_ans(&mut s, Answer::StackSaved(rev_hash.clone()));
         drop(s);
 
@@ -608,7 +601,7 @@ fn deploy_already_at_single_and_mixed_stack() {
                         name: "cenote-integrations".into(),
                         incarnation: 5,
                     },
-                    Input::Attested(int_hash_bytes.clone(), vec![]),
+                    Input::Attested(int_hash_bytes.clone()),
                     Phase::Assembling(Attempt { hi: 0, lo }),
                 ),
             );
@@ -623,7 +616,7 @@ fn deploy_already_at_single_and_mixed_stack() {
                     name: "cenote-integrations".into(),
                     incarnation: 5,
                 },
-                Input::Attested(int_hash_bytes.clone(), vec![]),
+                Input::Attested(int_hash_bytes.clone()),
                 Phase::Installed(
                     2,
                     vec![0x99; 32],
@@ -661,7 +654,7 @@ fn deploy_already_at_single_and_mixed_stack() {
             panic!("expected StackSave")
         };
         for (root, expected) in plan.roots.iter().zip([&hub_hash_bytes, &int_hash_bytes]) {
-            let Ask::Begin(_, _, BeginInput::Attested(recipe, _), ..) =
+            let Ask::Begin(_, _, BeginInput::Attested(recipe), ..) =
                 Ask::decode(&root.begin).unwrap()
             else {
                 panic!("expected an attested member");
@@ -698,7 +691,7 @@ fn deploy_already_at_single_and_mixed_stack() {
                     name: "cenote-hub".into(),
                     incarnation: 4,
                 },
-                Input::Attested(hub_hash_bytes, vec![]),
+                Input::Attested(hub_hash_bytes),
                 Phase::Assembling(Attempt { hi: 0, lo: 1 }),
             ),
         );

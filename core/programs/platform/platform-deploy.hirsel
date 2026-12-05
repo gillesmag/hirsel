@@ -889,14 +889,20 @@ pub fn detach(mut h: Host, conn: u64) -> List[launcher.Request] waits {
             continue
         }
         // A source still receiving its blobs has no launcher attempt to release; the blobs
-        // that arrived stay rooted by the unfinished request.
-        let missing = match adm.stage {
-            Uploading(_, _) => !adm.ended,
-            StagingAssets => !adm.ended,
-            Confirming(_) => true,
-            Receiving => true,
-            _ => false,
+        // that arrived stay rooted by the unfinished request. An attested root not yet
+        // streamed ends with its owner, who may still be asked for the recipe.
+        let unstreamed = match adm.recipe_fetch {
+            Some(tf) => !tf.streamed && option.is_none(adm.template),
+            None => false,
         }
+        let missing = unstreamed
+            || match adm.stage {
+                Uploading(_, _) => !adm.ended,
+                StagingAssets => !adm.ended,
+                Confirming(_) => true,
+                Receiving => true,
+                _ => false,
+            }
         if missing {
             if !is_receiving(adm.stage) {
                 list.push(mut out, Release(adm.attempt))

@@ -58,10 +58,12 @@ fn manifest_in(input: operator.Input) -> Option[launcher.Manifest] {
     }
 }
 
-// The launcher input an attested or publication input relays.
+// The launcher input an attested or publication input relays. An attested recipe is first
+// admitted from the launcher's code store; the host asks its operator for it only when the
+// store lacks it.
 fn relayed_input(input: operator.Input) -> Option[launcher.Input] {
     match input {
-        AttestedInput(r, recipe) => Some(Attested(clone(r), clone(recipe))),
+        AttestedInput(r) => Some(Publication(clone(r))),
         PublicationInput(r) => Some(Publication(clone(r))),
         RecoveredInput(child) => Some(Recovered(plan_bytes(child))),
         SourceInput(_) => None,
@@ -167,6 +169,9 @@ fn open_input(
     }
     if let Some(input) = relayed_input(requested) {
         admit_request(mut h, name, g, d, a, input, foreign, exec, added, deadline_ms, now, mut out)
+        if let AttestedInput(r) = requested {
+            fetch_on_miss(mut h, name, g, d, r, foreign, exec)
+        }
         return
     }
     let Some(m) = manifest_in(requested) else {
@@ -224,7 +229,7 @@ fn open_input(
         genesis: registering(h, name),
         receive: Some(take receive),
         template: None,
-        template_fetch: None,
+        recipe_fetch: None,
     ))
     vol_put(mut h, name, take v)
 }
@@ -719,7 +724,7 @@ fn release_desired_digest(
 
 fn installed_recipe_of(r: RequestRow) -> Bytes {
     match r.input {
-        AttestedInput(root, _) => clone(root),
+        AttestedInput(root) => clone(root),
         PublicationInput(root) => clone(root),
         SourceInput(manifest) => match r.admission_plan {
             Some(facts) => match facts.root {
@@ -787,7 +792,7 @@ fn group_already_at(
         }
     }
     let recipe_matches = match input {
-        AttestedBegin(r, _) => r == row.recipe,
+        AttestedBegin(r) => r == row.recipe,
         PublicationBegin(r) => r == row.recipe,
         SourceBegin(manifest, false) => row.source == Some(clone(manifest)),
         SourceBegin(_, true) => false,

@@ -16,6 +16,7 @@ _OPERATOR_ROOT_ROUTED_CASES = [
     "operator_cli::decision::laws::approve_held_leaves_store_migration_awaiting_decision",
     "operator_cli::decision::laws::remote_recording_paths_are_only_prepared_on_the_host",
     "operator_cli::deploy_ergonomics_law::dogfood::deploy_already_at_single_and_mixed_stack",
+    "operator_cli::deploy_ergonomics_law::dogfood::stack_frame::dogfood_stack_over_frame_uploads_recipes_on_demand",
     "operator_cli::deploy_ergonomics_law::dogfood::stack_frame::dogfood_stack_save_over_frame_is_a_permanent_refusal",
     "operator_cli::deploy_ergonomics_law::saved_plan_approve_and_auto_approve_populate_held_paths",
     "operator_cli::laws::slice1_builtin_certs_group_parity_across_ps_status_and_logs",

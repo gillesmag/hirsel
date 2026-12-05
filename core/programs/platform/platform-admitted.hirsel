@@ -240,7 +240,7 @@ fn assembled(
                 genesis: false,
                 receive: None,
                 template: None,
-                template_fetch: None,
+                recipe_fetch: None,
             ))
             vol_put(mut h, name, take w)
             list.push(mut out, Release(a))
@@ -346,6 +346,26 @@ fn template_recipe_limit(h: Host) -> u64 {
     }
 }
 
+// The recipe a fetch asks for, as an error names it.
+fn fetched_recipe(template: Option[ClassId], hash: Bytes) -> String {
+    let hex = hex_of(hash)
+    match template {
+        Some(class) => "template of Places `\(class.param)` (recipe \(hex))",
+        None => "recipe \(hex)",
+    }
+}
+
+// The refusal of a fetch whose recipe is in none of the code stores `stores` names.
+fn missing_recipe(template: Option[ClassId], hash: Bytes, stores: String) -> String {
+    let hex = hex_of(hash)
+    match template {
+        Some(
+            class,
+        ) => "missing fixed-class template for Places `\(class.param)`: recipe \(hex) is not in the \(stores) code store",
+        None => "recipe \(hex) is not in the \(stores) code store",
+    }
+}
+
 fn unadmitted(mut h: Host, a: launcher.Attempt, why: launcher.Failure, now: Now) waits {
     let Some(name) = admitting_group(h, a) else {
         return
@@ -361,50 +381,43 @@ fn unadmitted(mut h: Host, a: launcher.Attempt, why: launcher.Failure, now: Now)
         return
     }
     let template: Option[ClassId] = clone(d.template)
-    let fetch: Option[TemplateFetch] = clone(d.template_fetch)
-    if let Some(class) = template {
-        if let Some(tf) = fetch {
-            let hex = hex_of(tf.hash)
-            let missing = match why {
-                Invalid(text) => !std.string.starts_with(text, "busy:"),
-                _ => false,
-            }
-            if !tf.streamed && missing && now.wall_ms < d.deadline_ms {
-                if let Some(conn) = owner_of(h, d.request) {
-                    let mut v = vol_read(h, name)
-                    if let Some(take adm) = replace(mut v.admit, None) {
-                        let mut x = take adm
-                        x.stage = Receiving
-                        x.ended = false
-                        x
-                            .template_fetch = Some(TemplateFetch(
-                            hash: clone(tf.hash),
-                            recipe: list.new(),
-                            streamed: true,
-                        ))
-                        v.admit = Some(take x)
-                    }
-                    vol_put(mut h, name, take v)
-                    let mut wanted: List[launcher.Wanted] = list.with_capacity(1u64)
-                    list.push(mut wanted, RecipeKey(clone(tf.hash)))
-                    say(mut h, conn, NeedAnswer(clone(d.request), a, take wanted, true), false)
-                    return
+    if let Some(tf) = clone(d.recipe_fetch) {
+        let missing = match why {
+            Invalid(text) => !std.string.starts_with(text, "busy:"),
+            _ => false,
+        }
+        if !tf.streamed && missing && now.wall_ms < d.deadline_ms {
+            if let Some(conn) = owner_of(h, d.request) {
+                let mut v = vol_read(h, name)
+                if let Some(take adm) = replace(mut v.admit, None) {
+                    let mut x = take adm
+                    x.stage = Receiving
+                    x.ended = false
+                    x
+                        .recipe_fetch = Some(RecipeFetch(
+                        hash: clone(tf.hash),
+                        recipe: list.new(),
+                        streamed: true,
+                        approvals: clone(tf.approvals),
+                    ))
+                    v.admit = Some(take x)
                 }
-                set_stage(mut h, name, Unadmitted(clone(why)))
-                fail_request(
-                    mut h,
-                    d.request,
-                    InvalidClass, "missing fixed-class template for Places `\(class.param)`: recipe \(hex) is not in the host code store",
-                )
+                vol_put(mut h, name, take v)
+                let mut wanted: List[launcher.Wanted] = list.with_capacity(1u64)
+                list.push(mut wanted, RecipeKey(clone(tf.hash)))
+                say(mut h, conn, NeedAnswer(clone(d.request), a, take wanted, true), false)
                 return
             }
+            set_stage(mut h, name, Unadmitted(clone(why)))
+            fail_request(mut h, d.request, InvalidClass, missing_recipe(template, tf.hash, "host"))
+            return
+        }
+        if option.is_some(template) {
             set_stage(mut h, name, Unadmitted(clone(why)))
             fail_request(
                 mut h,
                 d.request,
-                failure_class(
-                    why,
-                ), "template of Places `\(class.param)` (recipe \(hex)): \(failure_text(why))",
+                failure_class(why), "\(fetched_recipe(template, tf.hash)): \(failure_text(why))",
             )
             return
         }
@@ -420,10 +433,10 @@ fn is_receiving(stage: AdmitStage) -> bool {
     }
 }
 
-fn receiving_template(h: Host, name: String) -> bool {
+fn receiving_recipe(h: Host, name: String) -> bool {
     match vol_read(h, name).admit {
         Some(adm) => match adm.stage {
-            Receiving => option.is_some(adm.template_fetch),
+            Receiving => option.is_some(adm.recipe_fetch),
             _ => false,
         },
         None => false,
@@ -608,7 +621,7 @@ fn asset_staging(
         genesis: registering(h, name),
         receive: None,
         template: None,
-        template_fetch: None,
+        recipe_fetch: None,
     ))
     vol_put(mut h, name, take v)
     true
@@ -733,14 +746,14 @@ fn assets_failed(mut h: Host, a: launcher.Attempt, why: String) waits {
     fail_request(mut h, d.request, InvalidClass, "asset staging failed: \(why)")
 }
 
-fn received_template(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
+fn received_recipe(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
     let mut v = vol_read(h, name)
     let Some(take adm) = replace(mut v.admit, None) else {
         vol_put(mut h, name, take v)
         return
     }
     let mut x = take adm
-    let Some(take tf) = replace(mut x.template_fetch, None) else {
+    let Some(take tf) = replace(mut x.recipe_fetch, None) else {
         v.admit = Some(take x)
         vol_put(mut h, name, take v)
         return
@@ -748,26 +761,18 @@ fn received_template(mut h: Host, name: String, d: Bytes, chunk: Bytes) waits {
     let mut next = take tf
     let limit = template_recipe_limit(h)
     if list.len(chunk) > limit || list.len(next.recipe) > limit - list.len(chunk) {
-        let param = match x.template {
-            Some(c) => string.from(c.param),
-            None => string.new(),
-        }
-        let hex = hex_of(next.hash)
+        let what = fetched_recipe(x.template, next.hash)
         vol_put(mut h, name, take v)
-        fail_request(
-            mut h,
-            d,
-            InvalidClass, "template of Places `\(param)` (recipe \(hex)) exceeds the host recipe limit",
-        )
+        fail_request(mut h, d, InvalidClass, "\(what) exceeds the host recipe limit")
         return
     }
     list.append(mut next.recipe, chunk)
-    x.template_fetch = Some(take next)
+    x.recipe_fetch = Some(take next)
     v.admit = Some(take x)
     vol_put(mut h, name, take v)
 }
 
-fn end_received_template(
+fn end_received_recipe(
     mut h: Host,
     name: String,
     d: Bytes,
@@ -780,32 +785,21 @@ fn end_received_template(
         return
     }
     let mut x = take adm
-    let Some(take tf) = replace(mut x.template_fetch, None) else {
+    let Some(take tf) = replace(mut x.recipe_fetch, None) else {
         v.admit = Some(take x)
         vol_put(mut h, name, take v)
         return
     }
-    let param = match x.template {
-        Some(c) => string.from(c.param),
-        None => string.new(),
-    }
-    let hex = hex_of(tf.hash)
+    let what = fetched_recipe(x.template, tf.hash)
     if list.len(tf.recipe) == 0u64 {
+        let why = missing_recipe(x.template, tf.hash, "host or operator")
         vol_put(mut h, name, take v)
-        fail_request(
-            mut h,
-            d,
-            InvalidClass, "missing fixed-class template for Places `\(param)`: recipe \(hex) is not in the host or operator code store",
-        )
+        fail_request(mut h, d, InvalidClass, why)
         return
     }
     if now.wall_ms >= x.deadline_ms {
         vol_put(mut h, name, take v)
-        fail_request(
-            mut h,
-            d,
-            InvalidClass, "template of Places `\(param)` (recipe \(hex)) passed the admission deadline",
-        )
+        fail_request(mut h, d, InvalidClass, "\(what) passed the admission deadline")
         return
     }
     let Ok(Some(g)) = group_row(h, name) else {
@@ -813,15 +807,18 @@ fn end_received_template(
         fail_request(mut h, d, UnknownGroupClass, "the group was removed")
         return
     }
-    let approvals = launcher.Approvals(
-        recording: false,
-        foreign: list.new(),
-        exec: list.new(),
-        workdir: string.from(g.workdir),
-        old: None,
-        packages: clone(g.packages),
-        publish: None,
-    )
+    let approvals = match clone(tf.approvals) {
+        Some(root) => root,
+        None => launcher.Approvals(
+            recording: false,
+            foreign: list.new(),
+            exec: list.new(),
+            workdir: string.from(g.workdir),
+            old: None,
+            packages: clone(g.packages),
+            publish: None,
+        ),
+    }
     let request: launcher.Request = Admit(
         group_of(name, g.incarnation),
         x.attempt,
@@ -834,18 +831,75 @@ fn end_received_template(
         Ok(n) if n <= launcher.MAX_FRAME => list.push(mut out, take request),
         _ => {
             vol_put(mut h, name, take v)
-            fail_request(
-                mut h,
-                d,
-                InvalidClass, "template of Places `\(param)` (recipe \(hex)) exceeds the launcher frame",
-            )
+            fail_request(mut h, d, InvalidClass, "\(what) exceeds the launcher frame")
             return
         },
     }
     x.stage = Uploading(0u64, false)
     x.ended = false
-    x.template_fetch = Some(TemplateFetch(hash: clone(tf.hash), recipe: list.new(), streamed: true))
+    x
+        .recipe_fetch = Some(RecipeFetch(
+        hash: clone(tf.hash),
+        recipe: list.new(),
+        streamed: true,
+        approvals: clone(tf.approvals),
+    ))
     v.admit = Some(take x)
+    vol_put(mut h, name, take v)
+}
+
+// The approvals a root admission of group `g` runs under: the group's working directory,
+// OLD's assembly and the operator's Foreign and Exec lines.
+fn admission_approvals(
+    g: GroupRow,
+    foreign: List[String],
+    exec: List[String],
+    genesis: bool,
+) -> launcher.Approvals {
+    let old: Option[Bytes] = if genesis {
+        None
+    } else {
+        Some(clone(g.assembly))
+    }
+    // A recording group's every image carries the recording runtime, so each serving start
+    // can record (launch.md "Recording a group").
+    launcher.Approvals(
+        recording: option.is_some(g.record),
+        foreign: clone(foreign),
+        exec: clone(exec),
+        workdir: string.from(g.workdir),
+        old: take old,
+        packages: clone(g.packages),
+        publish: None,
+    )
+}
+
+// An attested root names its recipe by digest and admits as a publication from the host
+// code store. Marks the admission that request d opened to ask the operator for recipe `r`
+// if the store lacks it, under the approvals of the root admission.
+fn fetch_on_miss(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    d: Bytes,
+    r: Bytes,
+    foreign: List[String],
+    exec: List[String],
+) {
+    let mut v = vol_read(h, name)
+    if let Some(take adm) = replace(mut v.admit, None) {
+        let mut x = take adm
+        if x.request == d && option.is_none(x.template) {
+            x
+                .recipe_fetch = Some(RecipeFetch(
+                hash: clone(r),
+                recipe: list.new(),
+                streamed: false,
+                approvals: Some(admission_approvals(g, foreign, exec, x.genesis)),
+            ))
+        }
+        v.admit = Some(take x)
+    }
     vol_put(mut h, name, take v)
 }
 
@@ -870,23 +924,7 @@ fn start_admission(
         Attested(_, _) => false,
         _ => true,
     }
-    let old: Option[Bytes] = if genesis {
-        None
-    } else {
-        Some(clone(g.assembly))
-    }
-    // A recording group's every image carries the recording runtime, so each serving start
-    // can record (launch.md "Recording a group").
-    let recording = option.is_some(g.record)
-    let approvals = launcher.Approvals(
-        recording: recording,
-        foreign: clone(foreign),
-        exec: clone(exec),
-        workdir: string.from(g.workdir),
-        old: take old,
-        packages: clone(g.packages),
-        publish: None,
-    )
+    let approvals = admission_approvals(g, foreign, exec, genesis)
     let request: launcher.Request = Admit(
         group_of(name, g.incarnation),
         a,
@@ -921,7 +959,7 @@ fn start_admission(
         genesis: genesis,
         receive: None,
         template: None,
-        template_fetch: None,
+        recipe_fetch: None,
     ))
     vol_put(mut h, name, take w)
 }
@@ -986,10 +1024,11 @@ fn template_admission(
         genesis: registering(h, name),
         receive: None,
         template: Some(take class),
-        template_fetch: Some(TemplateFetch(
+        recipe_fetch: Some(RecipeFetch(
             hash: take template,
             recipe: list.new(),
             streamed: false,
+            approvals: None,
         )),
     ))
     vol_put(mut h, name, take v)
@@ -1349,10 +1388,14 @@ pub type AdmitStage: codec + send =
     | Receiving
     | StagingAssets
 
-type TemplateFetch {
+// A recipe the launcher's code store lacked, asked of the operator and received in Data
+// frames: a fixed class's template, or an attested root named by digest alone.
+type RecipeFetch {
     hash: Bytes,
     recipe: Bytes,
     streamed: bool,
+    // The root admission's approvals; a template admits under the template approvals.
+    approvals: Option[launcher.Approvals],
 }
 
 type Admitting {
@@ -1375,6 +1418,6 @@ type Admitting {
     receive: Option[Receive],
     // The Place class whose template this admission assembles, ahead of the request's own.
     template: Option[ClassId],
-    // Streamed recipe fallback when a fixed-class template is absent from the host code store.
-    template_fetch: Option[TemplateFetch],
+    // The recipe asked of the operator when the host code store lacks it.
+    recipe_fetch: Option[RecipeFetch],
 }

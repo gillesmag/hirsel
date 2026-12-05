@@ -249,7 +249,7 @@ fn begin_input(mut r: Rig, d: Bytes, input: operator.BeginInput, planned: bool) 
 // A new request deploying NEW, attested.
 fn begin_new(mut r: Rig) -> u64 waits {
     let d = request_id(r.conns + 1u64)
-    begin_with(mut r, d, AttestedInput(image_two(), b"recipe"))
+    begin_with(mut r, d, AttestedInput(image_two()))
 }
 
 // Status(d) on a new connection.
@@ -2159,9 +2159,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     // The admission fails: the group and its listener go, and the name registers again.
     let bad = register_as(mut r, request_id(3u64), registration("h", "s3"))
-    let mut no: List[launcher.Event] = list.new()
-    list.push(mut no, AdmissionFailed(r.a, Invalid("bad recipe")))
-    feed(mut r, take no)
+    recipe_refused(mut r, bad, request_id(3u64), "bad recipe")
     expect(
         is_failed(phase_on(r, bad), InvalidClass)
             && closed(r, "h")
@@ -2169,7 +2167,8 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "L51: a failed registration kept its group or listener",
     )
     let _ = register_as(mut r, request_id(4u64), registration("h", "s3"))
-    expect(admits(r) == 3u64, "L51: the name of a failed registration did not register again")
+    // The failed registration admitted its root twice: from the host store, then as fetched.
+    expect(admits(r) == 4u64, "L51: the name of a failed registration did not register again")
     // An upload cut off before its end releases its attempt; the same Register takes it
     // again under a fresh attempt, still with no OLD, and nothing starts.
     let cut = register_as(mut r, request_id(6u64), registration("p", "s6"))
@@ -2200,7 +2199,7 @@ fn operator_register(c: Clock, rnd: Random) -> Result[(), ()] waits {
         RegisterAsk(
             clone(failed_id),
             registration("m", "s5"),
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             take target,

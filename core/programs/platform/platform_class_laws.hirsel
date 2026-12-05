@@ -1298,12 +1298,40 @@ fn fixed_class_template_streams_from_operator_or_refuses_clearly(
         class_image_is(r, "hub", template_key, ""),
         "streamed fixed-class template did not record its assembled class image",
     )
-    let Some((hub_a, Attested(hub_root, hub_recipe))) = last_admit(r) else {
-        fail("Hub admission did not open after the streamed template assembled")
+    let Some((hub_a, Publication(hub_root))) = last_admit(r) else {
+        fail("Hub admission did not open from the host code store after the template assembled")
     }
     expect(
-        !same_attempt(hub_a, a1) && hub_root == image_two() && hub_recipe == b"recipe",
+        !same_attempt(hub_a, a1) && hub_root == image_two(),
         "Hub admission opened with the wrong attempt or recipe",
+    )
+    // The Hub's attested recipe is named by digest alone. The host code store lacks it, so the
+    // host asks the operator for exactly that recipe and admits the streamed bytes unchanged.
+    let mut root_miss: List[launcher.Event] = list.new()
+    list.push(mut root_miss, AdmissionFailed(hub_a, Invalid("missing recipe in host code store")))
+    feed(mut r, take root_miss)
+    let Some((root_req, root_a, root_keys, true)) = last_need_on(r, conn1) else {
+        fail("host did not ask the operator for the attested root recipe it lacks")
+    }
+    let asked_root = match root_keys[0u64] {
+        RecipeKey(h) => h == image_two(),
+        _ => false,
+    }
+    expect(
+        root_req == d1 && same_attempt(root_a, hub_a) && list.len(root_keys) == 1u64 && asked_root,
+        "root RecipeKey need did not name the Hub's recipe under its admission attempt",
+    )
+    send(mut r, conn1, DataAsk(clone(d1), hub_a, b"root-"))
+    send(mut r, conn1, DataAsk(clone(d1), hub_a, b"recipe"))
+    send(mut r, conn1, EndAsk(clone(d1), hub_a))
+    let Some((root_stream, Attested(got_root, got_root_bytes))) = last_admit(r) else {
+        fail("host did not admit the streamed root recipe as Attested")
+    }
+    expect(
+        same_attempt(root_stream, hub_a)
+            && got_root == image_two()
+            && got_root_bytes == b"root-recipe",
+        "Attested root admission did not carry the streamed recipe bytes",
     )
     // Case 2: operator does not have the template recipe either (sends empty EndAsk).
     let d2 = request_id(92u64)
@@ -1427,7 +1455,7 @@ fn class_template_admission_deadline_resets_per_phase(
     let after_t2 = T0 + 800000u64
     r.now = Now(wall_ms: after_t2, mono_ns: r.now.mono_ns)
     template_built(mut r, a2, bytes_of(32u64, 42u8))
-    let Some((a_root, Attested(_, _), d_root)) = last_admit_deadline(r) else {
+    let Some((a_root, Publication(_), d_root)) = last_admit_deadline(r) else {
         fail("deadline: Hub root admission did not open after second template assembled")
     }
     expect(
@@ -1501,7 +1529,7 @@ fn admission_alarm_expires_stalled_stages(
         let mut describe_child: Option[launcher.Child] = None
         match stage {
             "upload" => {
-                let _ = begin_with(mut r, d, AttestedInput(image_two(), b"recipe"))
+                let _ = begin_with(mut r, d, AttestedInput(image_two()))
                 let attempt = r.a
                 feed(mut r, [Need(attempt, [GroupKey(image())], true)])
             },
@@ -1574,7 +1602,7 @@ fn admission_alarm_expires_stalled_stages(
                     BeginAsk(
                         clone(d),
                         take target,
-                        AttestedBegin(image_two(), b"recipe"),
+                        AttestedBegin(image_two()),
                         list.new(),
                         list.new(),
                         take spec,
@@ -1680,7 +1708,7 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
         BeginAsk(
             clone(d),
             take target,
-            AttestedBegin(image_two(), b"recipe"),
+            AttestedBegin(image_two()),
             list.new(),
             list.new(),
             take spec,
@@ -1745,7 +1773,7 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
     r.now = Now(wall_ms: after_assets, mono_ns: r.now.mono_ns)
     let staged_ev: List[launcher.Event] = [AssetsStaged(a1)]
     feed(mut r, take staged_ev)
-    let Some((a2, Attested(root, _), deadline2)) = last_admit_deadline(r) else {
+    let Some((a2, Publication(root), deadline2)) = last_admit_deadline(r) else {
         fail("B10: release Admit did not open after AssetsStaged")
     }
     expect(
@@ -1791,7 +1819,7 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
         BeginAsk(
             request_id(902u64),
             take bad_target,
-            AttestedBegin(image_two(), b"recipe"),
+            AttestedBegin(image_two()),
             list.new(),
             list.new(),
             take bad_spec,

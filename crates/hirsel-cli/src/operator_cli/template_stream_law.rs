@@ -263,7 +263,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
                                     name: "hub".into(),
                                     incarnation: 1,
                                 },
-                                Input::Attested(hub_recipe_hash.0.to_vec(), vec![]),
+                                Input::Attested(hub_recipe_hash.0.to_vec()),
                                 Phase::Installed(1, vec![0x11; 32], empty_report),
                             ),
                         );
@@ -296,7 +296,7 @@ fn exchange_streams_fixed_class_template_and_reports_missing_template() {
                                     name: "hub".into(),
                                     incarnation: 1,
                                 },
-                                Input::Attested(hub_recipe_hash.0.to_vec(), vec![]),
+                                Input::Attested(hub_recipe_hash.0.to_vec()),
                                 Phase::Failed(
                                     Class::Invalid,
                                     "missing fixed-class template for Places `repos`".into(),

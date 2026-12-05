@@ -354,9 +354,9 @@ fn stack_new_member(
         },
     }
     let candidate_recipe: Bytes = match operator.decode_ask(root.begin) {
-        Some(BeginAsk(_, _, AttestedBegin(r, _), _, _, _, _)) => clone(r),
+        Some(BeginAsk(_, _, AttestedBegin(r), _, _, _, _)) => clone(r),
         Some(BeginAsk(_, _, PublicationBegin(r), _, _, _, _)) => clone(r),
-        Some(RegisterAsk(_, _, AttestedInput(r, _), _, _, _, _)) => clone(r),
+        Some(RegisterAsk(_, _, AttestedInput(r), _, _, _, _)) => clone(r),
         Some(RegisterAsk(_, _, PublicationInput(r), _, _, _, _)) => clone(r),
         _ => list.new(),
     }

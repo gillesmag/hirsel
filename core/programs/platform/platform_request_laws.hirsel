@@ -16,28 +16,28 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let first: Bytes = clone(r.req)
     expect(is_installed(phase_on(r, r.conn)), "L49: the owner was not sent Installed")
     let mut b = restart(take r, 4u64)
-    let retry = begin_with(mut b, first, AttestedInput(image_two(), b"recipe"))
+    let retry = begin_with(mut b, first, AttestedInput(image_two()))
     expect(
         is_installed(phase_on(b, retry)) && admits(b) == 0u64,
         "L49: a Begin retried after host loss admitted again or lost its outcome",
     )
-    let other = begin_with(mut b, first, AttestedInput(image(), b"recipe"))
+    let other = begin_with(mut b, first, AttestedInput(image()))
     expect(
         errored(b, other, ConflictClass) && admits(b) == 0u64,
         "L49: the same request ID with other content was not a Conflict",
     )
-    let planned = begin_input(mut b, first, AttestedBegin(image_two(), b"recipe"), true)
+    let planned = begin_input(mut b, first, AttestedBegin(image_two()), true)
     expect(
         errored(b, planned, ConflictClass) && admits(b) == 0u64,
         "a different completion policy changed the recorded intent",
     )
     let second = request_id(b.conns + 1u64)
-    let cut = begin_with(mut b, second, AttestedInput(image_three(), b"recipe"))
+    let cut = begin_with(mut b, second, AttestedInput(image_three()))
     let a1 = b.a
     expect(admits(b) == 1u64, "L49: a new request ID did not admit")
     hang_up(mut b, cut)
     expect(released(b, a1), "L49: an upload cut off before its end kept its attempt")
-    let _ = begin_with(mut b, second, AttestedInput(image_three(), b"recipe"))
+    let _ = begin_with(mut b, second, AttestedInput(image_three()))
     expect(
         admits(b) == 2u64 && !same_attempt(a1, b.a),
         "L49: the repeated Begin did not admit again under a fresh attempt",
@@ -60,7 +60,7 @@ fn operator_request_identity(c: Clock, rnd: Random) -> Result[(), ()] waits {
 fn ungated(input: operator.Input) -> operator.BeginInput {
     match input {
         RecoveredInput(_) => fail("a restored child requires a fresh registration"),
-        AttestedInput(b, recipe) => AttestedBegin(clone(b), clone(recipe)),
+        AttestedInput(b) => AttestedBegin(clone(b)),
         PublicationInput(b) => PublicationBegin(clone(b)),
         SourceInput(b) => SourceBegin(clone(b), false),
     }
@@ -90,7 +90,7 @@ fn operator_capture_owns_one_serving_generation(c: Clock, rnd: Random) -> Result
     expect(errored(r, 101u64, BusyClass), "a second operator acquired the same start")
     expect(errored(r, 102u64, ConflictClass), "capture accepted a different catalog")
     expect(errored(r, 103u64, UnknownGroupClass), "capture crossed incarnations")
-    let deploy = begin_with(mut r, request_id(200u64), AttestedInput(image_two(), b"recipe"))
+    let deploy = begin_with(mut r, request_id(200u64), AttestedInput(image_two()))
     expect(errored(r, deploy, BusyClass), "a deploy overtook capture admission")
     let (a, input) = option.unwrap(last_admit(r))
     let RecordingOf(ordinary) = input else {
@@ -271,7 +271,7 @@ fn replaced_catalog(d: Dir, c: Clock, rnd: Random, tasks: Tasks) -> Result[(), (
     let candidate: operator.Ask = BeginAsk(
         clone(id),
         take target,
-        AttestedBegin(image_two(), b"recipe"),
+        AttestedBegin(image_two()),
         list.new(),
         list.new(),
         registration("g", "g"),
@@ -316,7 +316,7 @@ fn register_as(mut r: Rig, d: Bytes, take spec: operator.Registration) -> u64 wa
         RegisterAsk(
             clone(d),
             take spec,
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             take target,
@@ -494,8 +494,7 @@ fn catalog_refusal_ends_attachment(
     }
     let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim, b"done"))
     let again = register_as(mut r, hold_id, registration("hold", "hold"))
-    let retried = r.a
-    feed(mut r, [AdmissionFailed(retried, Invalid("bad recipe"))])
+    recipe_refused(mut r, again, clone(hold_id), "bad recipe")
     expect(
         phase_failed(phase_on(r, again), InvalidClass, "bad recipe")
             && phase_failed(status_of(mut r, hold_id), InvalidClass, "bad recipe")
@@ -674,7 +673,7 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // The same Begin again repeats the admission under a fresh attempt.
     let before = r3.a
     let again: Bytes = clone(r3.req)
-    let _ = begin_with(mut r3, again, AttestedInput(image_two(), b"recipe"))
+    let _ = begin_with(mut r3, again, AttestedInput(image_two()))
     expect(
         !same_attempt(before, r3.a) && admits(r3) == 3u64,
         "confirm: the repeated Begin did not admit again under a fresh attempt",
@@ -694,6 +693,7 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     // attempt is released, and the same Begin is shown the display under a fresh attempt.
     let mut r6 = admission_case(c, rnd, None, Trusted)
     let gone = begin_new(mut r6)
+    recipe_missed(mut r6, gone, b"recipe")
     let d6: Bytes = clone(r6.req)
     let a6 = r6.a
     send(mut r6, gone, EndAsk(clone(d6), a6))
@@ -737,6 +737,7 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     op_wake(mut r5, "k")
     let other = last(r5, "k")
     let up = begin_new(mut r5)
+    recipe_missed(mut r5, up, b"recipe")
     let mut parts: List[launcher.Event] = list.new()
     let mut first_part: List[launcher.Wanted] = list.new()
     list.push(mut first_part, BodyKey(bytes_of(32u64, 1u8)))
@@ -766,7 +767,8 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
         }
     }
     expect(
-        needs == 2u64 && option.is_none(error_on(r5, up)),
+        // The root's recipe Need, then the two relayed parts.
+        needs == 3u64 && option.is_none(error_on(r5, up)),
         "slow upload: the operator was not relayed both Need parts",
     )
     let waiting = match deploy_admission(r5.h, "g") {
@@ -816,7 +818,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let proposal: operator.Ask = RegisterAsk(
         clone(id),
         registration(name, "s"),
-        AttestedInput(image_two(), b"recipe"),
+        AttestedInput(image_two()),
         list.new(),
         list.new(),
         clone(first),
@@ -831,10 +833,8 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         "planning reserved a live group",
     )
     let other_id = request_id(92u64)
-    let _ = register_as(mut r, other_id, registration(name, "s"))
-    let mut failed: List[launcher.Event] = list.new()
-    list.push(mut failed, AdmissionFailed(r.a, Invalid("unusable")))
-    feed(mut r, take failed)
+    let reused = register_as(mut r, other_id, registration(name, "s"))
+    recipe_refused(mut r, reused, clone(other_id), "unusable")
     let again = must(subject_of(r.h, name), "new absence")
     expect(
         option.is_none(again.predecessor) && again.generation != first.generation,
@@ -842,7 +842,8 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
     )
     let _ = decide_with(mut r, id, take facts, Approve(runner.fate.none()))
     expect(
-        is_failed(status_of(mut r, id), ConflictClass) && admits(r) == 1u64,
+        // The reuse admitted its root twice: from the host store, then as fetched.
+        is_failed(status_of(mut r, id), ConflictClass) && admits(r) == 2u64,
         "an approval crossed name reuse",
     )
     send(
@@ -851,7 +852,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         RegisterAsk(
             clone(id),
             registration(name, "new-store"),
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             take again,
@@ -859,7 +860,7 @@ fn slice2_observed_absence(c: Clock, rnd: Random) -> Result[(), ()] waits {
         ),
     )
     expect(
-        errored(r, 37u64, ConflictClass) && admits(r) == 1u64,
+        errored(r, 37u64, ConflictClass) && admits(r) == 2u64,
         "a reused name rebound D to a different intent",
     )
     unplug(mut r)
@@ -957,7 +958,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         RegisterAsk(
             request_id(104u64),
             registration("direct", "s-direct"),
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             take stale_absence,
@@ -1033,7 +1034,7 @@ fn slice2_abandoned_creation(c: Clock, rnd: Random) -> Result[(), ()] waits {
         BeginAsk(
             request_id(107u64),
             take legacy_subject,
-            AttestedBegin(image_two(), b"recipe"),
+            AttestedBegin(image_two()),
             list.new(),
             list.new(),
             take candidate,
@@ -1418,7 +1419,7 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     let expected_digest = release_desired_digest("g", expected_spec, list.new(), list.new())
     // 1. New request ID with identical (recipe, desired_digest) -> AlreadyAt, 0 admits, no RequestRow.
     let dup_id = request_id(901u64)
-    let dup_conn = begin_with(mut b, dup_id, AttestedInput(image_two(), b"recipe"))
+    let dup_conn = begin_with(mut b, dup_id, AttestedInput(image_two()))
     let Some((got_recipe, got_digest)) = already_at_on(b, dup_conn) else {
         fail("B8: identical redeploy did not return AlreadyAt")
     }
@@ -1429,7 +1430,7 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     send(mut b, 902u64, StatusAsk(clone(dup_id)))
     expect(errored(b, 902u64, UnknownRequestClass), "B8: AlreadyAt created a redundant RequestRow")
     // 2. Original request ID still replays InstalledPhase (--request-id dedup preserved).
-    let replay = begin_with(mut b, first, AttestedInput(image_two(), b"recipe"))
+    let replay = begin_with(mut b, first, AttestedInput(image_two()))
     expect(
         is_installed(phase_on(b, replay)) && admits(b) == 0u64,
         "B8: original request ID did not replay Installed",
@@ -1446,7 +1447,7 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
         BeginAsk(
             request_id(903u64),
             take target_desired,
-            AttestedBegin(image_two(), b"recipe"),
+            AttestedBegin(image_two()),
             list.new(),
             list.new(),
             take changed_spec,
@@ -1472,7 +1473,7 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
         BeginAsk(
             request_id(904u64),
             take target_foreign,
-            AttestedBegin(image_two(), b"recipe"),
+            AttestedBegin(image_two()),
             take foreign_lines,
             list.new(),
             take foreign_spec,
@@ -1486,11 +1487,7 @@ fn deploy_already_at_idempotence_receipt(c: Clock, rnd: Random) -> Result[(), ()
     hang_up(mut b, foreign_conn)
     b.now = Now(wall_ms: b.now.wall_ms + DEFAULT_ADMISSION_MS + 1u64, mono_ns: b.now.mono_ns)
     // 5. Changing recipe triggers a normal admission (not AlreadyAt).
-    let changed_recipe_conn = begin_with(
-        mut b,
-        request_id(905u64),
-        AttestedInput(image_three(), b"recipe"),
-    )
+    let changed_recipe_conn = begin_with(mut b, request_id(905u64), AttestedInput(image_three()))
     expect(
         option.is_none(already_at_on(b, changed_recipe_conn)) && admits(b) == 3u64,
         "B8: changed recipe falsely returned AlreadyAt",
@@ -1571,7 +1568,7 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
         RegisterAsk(
             clone(id),
             take conflicting,
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             clone(first),
@@ -1586,7 +1583,7 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
         RegisterAsk(
             clone(id),
             take omitted,
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             clone(first),
@@ -1602,7 +1599,7 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
         RegisterAsk(
             clone(id),
             take zero,
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             clone(first),
@@ -1617,7 +1614,7 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
         RegisterAsk(
             clone(id),
             clone(spec),
-            AttestedInput(image_two(), b"recipe"),
+            AttestedInput(image_two()),
             list.new(),
             list.new(),
             take first,
@@ -1640,7 +1637,7 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
     let edit: operator.Ask = BeginAsk(
         clone(id),
         take target,
-        AttestedBegin(image_two(), b"recipe"),
+        AttestedBegin(image_two()),
         list.new(),
         list.new(),
         take existing,
@@ -1678,4 +1675,28 @@ fn pitr_catalog_refuses_review_without_effective_bucket(
     )
     unplug(mut r)
     Ok(())
+}
+
+// The host code store lacks the recipe the current attested admission names, so the host
+// asks the operator on `conn` for it. The operator streams `recipe`, and the admission
+// reopens as Attested under the same attempt with its objects still to upload.
+fn recipe_missed(mut r: Rig, conn: u64, recipe: Bytes) waits {
+    let a = r.a
+    let d = clone(r.req)
+    let mut miss: List[launcher.Event] = list.new()
+    list.push(mut miss, AdmissionFailed(a, Invalid("missing recipe in host code store")))
+    feed(mut r, take miss)
+    send(mut r, conn, DataAsk(clone(d), a, clone(recipe)))
+    send(mut r, conn, EndAsk(d, a))
+}
+
+// The launcher refuses request `d`'s attested root with `why`: the host fetches the recipe
+// from `conn` and admits it again, and the launcher refuses that the same way.
+fn recipe_refused(mut r: Rig, conn: u64, d: Bytes, why: String) waits {
+    let a = r.a
+    feed(mut r, [AdmissionFailed(a, Invalid(clone(why)))])
+    send(mut r, conn, DataAsk(clone(d), a, b"recipe"))
+    send(mut r, conn, EndAsk(clone(d), a))
+    let again = r.a
+    feed(mut r, [AdmissionFailed(again, Invalid(clone(why)))])
 }

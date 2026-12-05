@@ -157,7 +157,7 @@ fn prepare_seat_deploy(
         BeginAsk(
             clone(id),
             take observed,
-            AttestedBegin(seat_hash(8u8), b"v2 admitted recipe"),
+            AttestedBegin(seat_hash(8u8)),
             list.new(),
             list.new(),
             take registration,

@@ -151,7 +151,7 @@ pub(super) fn submit(
             let mut results = Vec::with_capacity(children.len());
             for (name, _, loc, ask, _, _) in children {
                 let member_recipe = match &ask {
-                    Ask::Begin(_, _, crate::operator::BeginInput::Attested(r, _), ..)
+                    Ask::Begin(_, _, crate::operator::BeginInput::Attested(r), ..)
                     | Ask::Begin(_, _, crate::operator::BeginInput::Publication(r), ..) => {
                         hex::encode(r)
                     }
@@ -346,7 +346,7 @@ pub(super) fn rollback(
                         bounds,
                     )
                     .map_err(|e| Failure::input("input", e))?;
-                    let input = Input::Attested(upload.root.0.to_vec(), upload.recipe.encode());
+                    let input = Input::Attested(upload.root.0.to_vec());
                     (input, Some(upload))
                 };
                 let inputs = Inputs {
