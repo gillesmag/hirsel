@@ -16,36 +16,62 @@ pub type Edge: send {
     addresses: List[Ip]
 }
 
+// Where one configured address of a draining host stands. Started: a withdrawal call
+// may have reached the provider and no reply was recorded. Awaiting: the provider
+// accepted the change and has not reported it applied at every name server. Gone: the
+// address is withdrawn at every name server.
+pub type AddressStep: codec + send = Unsent | Started | Awaiting(certs.DnsChange) | Gone
+
+// The durable withdrawal of one node, kept in `fleet.dns_withdrawal` until its drain
+// commits. Underway holds one step per configured address, in the host's configured
+// order. Synced is reached only once every removing change is applied (INSYNC).
+// Hirsel gap: core `Ip` is key but not codec, so a stored step names its address by
+// position instead of carrying the `Ip`.
+pub type Withdrawal: codec + send = Underway(List[AddressStep]) | Synced
+
+// Route 53's documented propagation bound. A drain that finds an address already gone
+// without a change it can await (an earlier reply was lost, or a pump withdrawal's change
+// did not survive a restart) cannot tell when that change was submitted: it waits this
+// long before the address counts as withdrawn. A synchronous provider (Cloudflare) has
+// applied every change it accepted and waits 0.
+pub const ROUTE53_PROPAGATION_MS: u64 = 60000u64
+
 pub type State {
     name: String,
     provider: certs.AddressDnsProvider,
     edges: List[Edge],
-    intents: store.Table[u64, bool],
-    pending: Map[u64, bool],
+    intents: store.Table[u64, Withdrawal],
+    pending: Map[u64, Withdrawal],
+    loose: Map[Ip, AddressStep],
+    settling: Map[Ip, u64],
+    // How long an address found gone with no change to await is held before it counts
+    // as withdrawn: ROUTE53_PROPAGATION_MS on Route 53, 0 on a synchronous provider.
+    propagation_ms: u64,
     status: Map[u64, Status],
     next: u64,
     cursor: u64
 }
 
-pub fn declare(mut d: store.Declare) -> Result[store.Table[u64, bool], store.Error] {
-    let co: std.codec.Codec[bool] = std.codec.of()
+pub fn declare(mut d: store.Declare) -> Result[store.Table[u64, Withdrawal], store.Error] {
+    let co: std.codec.Codec[Withdrawal] = std.codec.of()
     let decl = store.declare_table(mut d, "fleet.dns_withdrawal", std.codec.key_u64(), take co)?
     store.finish(mut d, take decl)
 }
 
 pub fn attach(
     db: store.Db,
-    take intents: store.Table[u64, bool],
+    take intents: store.Table[u64, Withdrawal],
     take name: String,
     take provider: certs.AddressDnsProvider,
     take edges: List[Edge],
+    propagation_ms: u64,
 ) -> Result[State, store.Error] waits {
     let reader = store.reader(db)?
     let snap = store.snapshot(db)
     let mut scan = store.scan(reader, snap, intents, Unbounded, Unbounded)?
-    let mut pending: Map[u64, bool] = map.new()
-    while let Some((node, mark)) = store.next(reader, mut scan)? {
-        map.insert(mut pending, node, mark)
+    let mut pending: Map[u64, Withdrawal] = map.new()
+    while let Some((node, take record)) = store.next(reader, mut scan)? {
+        map.insert(mut pending, node, take record)
     }
     Ok(State(
         name: take name,
@@ -53,6 +79,9 @@ pub fn attach(
         edges: take edges,
         intents: take intents,
         pending: take pending,
+        loose: map.new(),
+        settling: map.new(),
+        propagation_ms,
         status: map.new(),
         next: 0u64,
         cursor: 0u64,
@@ -74,28 +103,38 @@ pub fn status(s: State, node: u64) -> Status {
     }
     match map.get(s.status, node) {
         Some(found) => clone(found),
-        None => if map.contains(s.pending, node) {
-            Withdrawing
-        } else {
-            Pending
+        None => match map.get(s.pending, node) {
+            Some(Synced) => Withdrawn,
+            Some(_) => Withdrawing,
+            None => Pending,
         },
     }
 }
 
-fn remember(mut s: State, mut db: store.Db, node: u64, pending: bool) -> bool waits {
-    let table: store.Table[u64, bool] = clone(s.intents)
+// Writes the node's withdrawal record, or deletes it, and makes the write durable.
+fn remember(
+    mut s: State,
+    mut db: store.Db,
+    node: u64,
+    take record: Option[Withdrawal],
+) -> bool waits {
+    let table: store.Table[u64, Withdrawal] = clone(s.intents)
     let Ok(
         take ran,
     ) = store.run(
         mut db,
         None,
-        store.copy_env((take table, node, pending)),
-        fn(mut tx, e) -> Result[(), store.Error] {
-            if e.2 {
-                store.put(mut tx, e.0, e.1, true)
-            } else {
-                let _ = store.delete(mut tx, e.0, e.1)?
-                Ok(())
+        store.copy_env((take table, node, clone(record))),
+        fn(
+            mut tx: store.Tx,
+            e: (store.Table[u64, Withdrawal], u64, Option[Withdrawal]),
+        ) -> Result[(), store.Error] {
+            match view e.2 {
+                Some(row) => store.put(mut tx, e.0, e.1, clone(row)),
+                None => {
+                    let _ = store.delete(mut tx, e.0, e.1)?
+                    Ok(())
+                },
             }
         },
     ) else {
@@ -107,27 +146,40 @@ fn remember(mut s: State, mut db: store.Db, node: u64, pending: bool) -> bool wa
     if let Error(_) = store.durable(mut db, done.ticket) {
         return false
     }
-    if pending {
-        map.insert(mut s.pending, node, true)
-    } else {
-        let _ = map.remove(mut s.pending, node)
+    match take record {
+        Some(take row) => map.insert(mut s.pending, node, take row),
+        None => {
+            let _ = map.remove(mut s.pending, node)
+        },
     }
     true
 }
 
+// Publishes or withdraws a host outside a drain. Nothing is persisted: a drain owns
+// its withdrawal through `before_drain`, which starts from the changes kept in `loose`.
 fn steer(mut s: State, i: u64, publish: bool) -> bool waits {
     let node = s.edges[i].node
     let clock = certs.address_clock(s.provider)
     let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 3500u64))
     for ip in s.edges[i].addresses {
-        if let Error(take error) = certs.set_address(s.provider, s.name, ip, publish, until) {
-            let state: Status = if publish {
-                PublishFailed(take error)
-            } else {
-                WithdrawFailed(take error)
-            }
-            map.insert(mut s.status, node, take state)
-            return false
+        match certs.set_address(s.provider, s.name, ip, publish, until) {
+            Ok(_) if publish => {
+                let _ = map.remove(mut s.loose, ip)
+            },
+            Ok(Some(take change)) => map.insert(mut s.loose, ip, Awaiting(take change)),
+            Ok(None) => (),
+            Error(take error) => {
+                if !publish && reply_lost(error) && !map.contains(s.loose, ip) {
+                    map.insert(mut s.loose, ip, Started)
+                }
+                let state: Status = if publish {
+                    PublishFailed(take error)
+                } else {
+                    WithdrawFailed(take error)
+                }
+                map.insert(mut s.status, node, take state)
+                return false
+            },
         }
     }
     map.insert(
@@ -142,25 +194,192 @@ fn steer(mut s: State, i: u64, publish: bool) -> bool waits {
     true
 }
 
-/// Returns false while the provider or Store refuses withdrawal. The node stays in
-/// Serving until the caller can commit its drain.
+// Whether the provider may have applied a call that ended with this error.
+fn reply_lost(error: certs.DnsError) -> bool {
+    match error {
+        Unanswered => true,
+        Overdue => true,
+        Garbled => true,
+        _ => false,
+    }
+}
+
+// A drain's first steps: an address the pump already withdrew keeps that change.
+fn fresh(s: State, addresses: List[Ip]) -> List[AddressStep] {
+    let mut steps: List[AddressStep] = list.with_capacity(list.len(addresses))
+    for ip in addresses {
+        match map.get(s.loose, ip) {
+            Some(step) => list.push(mut steps, clone(step)),
+            None => list.push(mut steps, Unsent),
+        }
+    }
+    steps
+}
+
+// The provider answered that `ip` is already absent and no change of it can be awaited:
+// an earlier change may still propagate. Holds the address for the provider's
+// propagation bound from the first such answer.
+fn settled(mut s: State, ip: Ip, now: u64) -> bool {
+    let known: Option[u64] = match map.get(s.settling, ip) {
+        Some(due) => Some(clone(due)),
+        None => None,
+    }
+    let due = match known {
+        Some(due) => due,
+        None => {
+            let due = std.clock.deadline_after_ms(now, s.propagation_ms)
+            map.insert(mut s.settling, ip, due)
+            due
+        },
+    }
+    if now < due {
+        return false
+    }
+    let _ = map.remove(mut s.settling, ip)
+    true
+}
+
+// Advances each address one step: sends the withdrawals not yet answered, then waits
+// for the accepted changes. Returns the new steps and the first provider error.
+fn advance(
+    mut s: State,
+    addresses: List[Ip],
+    take prior: List[AddressStep],
+) -> (List[AddressStep], Option[certs.DnsError]) waits {
+    let clock = certs.address_clock(s.provider)
+    let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 3500u64))
+    let mut steps: List[AddressStep] = list.with_capacity(list.len(prior))
+    let mut failed: Option[certs.DnsError] = None
+    let mut erred = false
+    for k in 0u64 .. list.len(prior) {
+        let ip = addresses[k]
+        let resumed = match view prior[k] {
+            Unsent => false,
+            Started => true,
+            _ => {
+                list.push(mut steps, clone(prior[k]))
+                continue
+            },
+        }
+        if erred {
+            list.push(mut steps, clone(prior[k]))
+            continue
+        }
+        match certs.set_address(s.provider, s.name, ip, false, until) {
+            Ok(Some(take change)) => {
+                let _ = map.remove(mut s.settling, ip)
+                list.push(mut steps, Awaiting(take change))
+            },
+            Ok(None) => {
+                // The address is already absent and this call wrote nothing to await. Only
+                // a change this controller saw go INSYNC proves it withdrawn everywhere.
+                if settled(mut s, ip, host.mono_ns(clock)) {
+                    list.push(mut steps, Gone)
+                } else {
+                    list.push(mut steps, Started)
+                }
+            },
+            Error(take error) => {
+                list.push(
+                    mut steps,
+                    if resumed || reply_lost(error) {
+                        Started
+                    } else {
+                        Unsent
+                    },
+                )
+                failed = Some(take error)
+                erred = true
+            },
+        }
+    }
+    if erred {
+        return (take steps, take failed)
+    }
+    for i in 0u64 .. list.len(steps) {
+        let change = match view steps[i] {
+            Awaiting(change) => clone(change),
+            _ => continue,
+        }
+        match certs.await_change(s.provider, take change, until) {
+            Ok(InSync) => {
+                steps[i] = Gone
+            },
+            Ok(Pending) => (),
+            Error(take error) => if !erred {
+                failed = Some(take error)
+                erred = true
+            },
+        }
+    }
+    (take steps, take failed)
+}
+
+/// Returns false while the provider or Store refuses withdrawal, or while a removing
+/// change is not yet applied at every name server. The node stays in Serving until the
+/// caller can commit its drain.
 pub fn before_drain(mut s: State, mut db: store.Db, node: u64) -> bool waits {
     let Some(i) = edge_index(s, node) else {
         return true
     }
-    if !map.contains(s.pending, node) && !remember(mut s, mut db, node, true) {
+    let addresses: List[Ip] = clone(s.edges[i].addresses)
+    let prior = match map.get(s.pending, node) {
+        Some(Synced) => {
+            map.insert(mut s.status, node, Withdrawn)
+            return true
+        },
+        Some(Underway(steps)) if list.len(steps) == list.len(addresses) => clone(steps),
+        _ => fresh(s, addresses),
+    }
+    // Every address about to be sent is recorded Started before its call.
+    let mut sending = false
+    let mut started: List[AddressStep] = list.with_capacity(list.len(prior))
+    for step in prior {
+        match view step {
+            Unsent => {
+                sending = true
+                list.push(mut started, Started)
+            },
+            _ => list.push(mut started, clone(step)),
+        }
+    }
+    if (sending || !map.contains(s.pending, node))
+        && !remember(mut s, mut db, node, Some(Underway(take started))) {
         map.insert(mut s.status, node, IntentFailed)
         return false
     }
-    if let Some(Withdrawn) = map.get(s.status, node) {
-        return true
+    let (take steps, take failed) = advance(mut s, addresses, take prior)
+    let mut done = true
+    for step in steps {
+        if let Gone = step {
+            continue
+        }
+        done = false
     }
-    steer(mut s, i, false)
+    let record = if done {
+        Synced
+    } else {
+        Underway(take steps)
+    }
+    if !remember(mut s, mut db, node, Some(take record)) {
+        map.insert(mut s.status, node, IntentFailed)
+        return false
+    }
+    let (state, ok): (Status, bool) = match take failed {
+        Some(take error) => (WithdrawFailed(take error), false),
+        None => if done {
+            (Withdrawn, true)
+        } else {
+            (Withdrawing, false)
+        },
+    }
+    map.insert(mut s.status, node, take state)
+    ok
 }
 
 pub fn after_drain(mut s: State, mut db: store.Db, node: u64) waits {
     if map.contains(s.pending, node) {
-        let _ = remember(mut s, mut db, node, false)
+        let _ = remember(mut s, mut db, node, None)
     }
 }
 
@@ -187,6 +406,10 @@ pub fn pump(mut s: State, hub: host_links.HostLinks, clock: Clock) waits {
             }
             let _ = steer(mut s, i, true)
         } else if member.status == Draining || member.status == Revoked || health == Suspect {
+            // A drain's own withdrawal advances only through `before_drain`.
+            if map.contains(s.pending, node) {
+                continue
+            }
             if let Withdrawn = current {
                 continue
             }

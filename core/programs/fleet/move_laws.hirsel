@@ -31,7 +31,7 @@ type MoveCluster {
     c: TestHost,
     db: store.Db,
     cell: store.Cell[fleet_kernel.roster.Roster],
-    dns_intents: store.Table[u64, bool],
+    dns_intents: store.Table[u64, steering.Withdrawal],
     control: live.Control,
     deliveries: live.Deliveries,
     // Every order host 1 received, and the answer it gives to each, if any.

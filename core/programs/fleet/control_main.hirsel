@@ -179,6 +179,7 @@ type DnsSteering {
     provider: certs.AddressDnsProvider,
     inbox: Receiver[certs.DnsExchange],
     edges: List[steering.Edge],
+    propagation_ms: u64,
 }
 
 fn edge_addresses(rows: List[runner.FleetDnsEdge]) -> Option[List[steering.Edge]] {
@@ -222,6 +223,11 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
     }
     let edges = edge_addresses(rows)?
     let held = runner.dns_right(runner.secret_rights(), label)?
+    // A synchronous provider has applied every change it accepted.
+    let propagation_ms = match view provider {
+        Cloudflare(..) => 0u64,
+        Route53(..) => steering.ROUTE53_PROPAGATION_MS,
+    }
     let api: certs.DnsApi = match take provider {
         Cloudflare(
             take zone_id,
@@ -249,6 +255,7 @@ fn dns_steering(encoded: String, clock: Clock) -> Option[DnsSteering] {
         provider: take scoped_provider,
         inbox: take inbox,
         edges: take edges,
+        propagation_ms,
     ))
 }
 
@@ -260,7 +267,7 @@ fn controller_schema(
         store.Cell[fleet_kernel.roster.Roster],
         live.ControlTables,
         live.DeliveryTables,
-        store.Table[u64, bool],
+        store.Table[u64, steering.Withdrawal],
         store.Cell[u64],
         store.Cell[u64],
     ),
@@ -493,10 +500,18 @@ fn run_controller(
             provider: take provider,
             inbox: take inbox,
             edges: take edges,
+            propagation_ms,
         ) = take dns_start
         let Ok(
             take configured,
-        ) = steering.attach(db, take intents, take name, take provider, take edges) else {
+        ) = steering.attach(
+            db,
+            take intents,
+            take name,
+            take provider,
+            take edges,
+            propagation_ms,
+        ) else {
             return Error(refuse(err, "control", "cannot read Fleet DNS withdrawal intents", 74u8))
         }
         control.dns = Some(take configured)

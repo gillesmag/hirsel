@@ -160,7 +160,7 @@ fn fleet_drain_withdraws_dns_first(
 ) -> Result[(), ()] waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let _ = seed_place(mut cl, clock, random, 1, 1)
-    let intents: store.Table[u64, bool] = clone(cl.dns_intents)
+    let intents: store.Table[u64, steering.Withdrawal] = clone(cl.dns_intents)
     let (to, from): (Sender[certs.DnsExchange], Receiver[certs.DnsExchange]) = channel.new(1u64)
     let (events, seen): (Sender[String], Receiver[String]) = channel.new(4u64)
     let worker = task.spawn(
@@ -194,6 +194,7 @@ fn fleet_drain_withdraws_dns_first(
         "edge.example.org",
         take provider,
         take hosts,
+        0u64,
     )))
     let ready = host.mono_ns(clock)
     loop {

@@ -27,9 +27,9 @@ pkg_v1.Lock(
         )),
         ("hirsel.ai/certs@1", LockRow(
             kind: Published(
-                version: "1.0.3",
-                root: "sha256:2b8083752326581930c5384d7263bee6b9f89aa924845685c100b135e28c2d13",
-                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "aa534c09109dfded6c591ba4edf5a77a7173b55d", dir: Some("certs")),
+                version: "1.1.0",
+                root: "sha256:3520a7fc4c558bd50a01aa47a81193a076c66e788ebe28102d93693442e540ce",
+                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "ba420b2b65b0d3cf623deb85870ca26097365587", dir: Some("certs")),
             ),
             edges: ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"],
         )),
@@ -43,9 +43,9 @@ pkg_v1.Lock(
         )),
         ("hirsel.ai/dns_route53@1", LockRow(
             kind: Published(
-                version: "1.0.0",
-                root: "sha256:aeab5cd6cce18c6a9b13bf605135696e6bb6da39c0227ca71ba9ddbc7bfdc644",
-                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "fc4862c8bad90e1c58f9d35d4166980f678e707d", dir: Some("dns_route53")),
+                version: "1.1.0",
+                root: "sha256:6f947cd7c4f4e49a0b9f95b6d1e28661504b811aeba488e0856b6ef7dd24a241",
+                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "ba420b2b65b0d3cf623deb85870ca26097365587", dir: Some("dns_route53")),
             ),
             edges: ["hirsel.ai/aws_sigv4@1", "std@1"],
         )),
