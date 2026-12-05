@@ -38,6 +38,7 @@
 "//:hirsel-core-diag-" = "Compiler"
 "//:hirsel-core-ir-" = "Compiler"
 "//:hirsel-core-syntax-" = "Compiler"
+"//:hirsel-test-runner-" = "Compiler"
 "//:core-m1-" = "Compiler"
 "job:differential-campaign" = "Compiler"
 "job:own-shapes-campaign" = "Compiler"
@@ -314,3 +315,8 @@ first_red = "585c2a94"
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
+
+[reds."//:hirsel-test-runner-unittest-shard-1"]
+ticket = "local/app@1/main/get_hello exit 103: grant Stderr for parameter errors not in run config (PRIMER §12 hcfg grants Clock/Tasks/Net only); sentinel-5361 verdicts-1of8-5183b41f.json"
+owner = "Compiler"
+first_red = "5183b41f"
