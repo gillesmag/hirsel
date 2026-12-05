@@ -496,18 +496,19 @@ fn add_local_git_commit_and_test_it() {
     PackageLaw::pass(law.with_store(&["fetch", "app", "--locked"], "cold-store"));
     assert!(law.path(&package_entry("cold-store", PACKAGE_W)).exists());
 
-    law.app("bare", "");
-    PackageLaw::pass(invoke(
-        &law,
-        "bare",
-        &[&format!("git+file://{main}?dir=wrap#{C1}")],
-    ));
     let binding = wrap_binding(&format!("file://{main}"), C1, PACKAGE_W, None);
-    assert!(
-        holds(&manifest_text(&law, "bare"), &binding),
-        "{}",
-        manifest_text(&law, "bare")
-    );
+    for (app, text) in [
+        ("bare", format!("git+file://{main}?dir=wrap#{C1}")),
+        ("at", format!("git+file://{main}@{C1}?dir=wrap")),
+    ] {
+        law.app(app, "");
+        PackageLaw::pass(invoke(&law, app, &[&text]));
+        assert!(
+            holds(&manifest_text(&law, app), &binding),
+            "{text}: {}",
+            manifest_text(&law, app)
+        );
+    }
 }
 
 /// bug: a release whose dependency is bound to a source on this machine goes to the registry,

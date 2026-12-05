@@ -466,13 +466,14 @@ that aliases a manifest, captured file, lock or store entry by file identity.
 Install entries and output in the order in §8. Print one line per archive entry,
 head first, as `<name@major> <version> sha256:<root>`.
 
-**Publishing to a registry.** A release must be refillable by every consumer, so
-`hirsel publish` refuses, before it routes, signs or uploads anything, a member whose closure
-binds a published package to a source on this machine: the package store (`locator: Store`,
-as an archive from outside the workspace binds), an `archive` path, or a `file://` git
-source. The refusal names the manifest, the dependency's identity and root, and its source
-(`publish, local source`, section 9). Bind a registry release, an `https://` URL or a remote
-git commit instead. `hirsel pack` writes the archive whatever its bindings' sources are. Publishing preserves every
+**Publishing to a registry.** `hirsel publish` refuses, before it routes, signs or uploads
+anything, a member whose closure binds a published package, or whose root manifest selects
+one, from a `file://` git source: a commit on this machine, which no consumer and no
+publishing CI can fetch. The refusal names the manifest, the dependency's identity and root,
+and its source (`publish, local source`, section 9). Bind a registry release or a remote git
+commit instead. A binding to the package store or an `archive` path is published when its
+root is a logged release, as any dependency is. `hirsel pack` writes the archive whatever its
+bindings' sources are. Publishing preserves every
 manifest and path binding. Section 5 governs coalescing a member with a published
 edge, §8 its pin in the lock, and §10 its root in the check environment.
 
@@ -1116,7 +1117,7 @@ Roots are always written in full.
 | member cycle | `hirsel: the members' path bindings form a cycle: local/a@1 -> local/b@1 -> local/a@1`, starting at the smallest identity on the cycle |
 | inherit missing | `hirsel: <manifest>: dependencies.<alias>: the workspace declares no <alias>` |
 | no source | `hirsel: <id> sha256:<P> is not in the package store and its binding names no source` |
-| publish, local source | `hirsel: <manifest>: dependency <id> sha256:<P> is bound to <source>, a source on this machine; bind a registry release before publishing`, where `<source>` is the binding's source spelling or `the package store` (section 6) |
+| publish, local source | `hirsel: <manifest>: dependency <id> sha256:<P> is bound to <source>, a source on this machine; bind a registry release before publishing`, where `<source>` is the binding's `git:file://…` source spelling (section 6) |
 | archive outside | `hirsel: <manifest>: dependencies.<alias>: archive "<path>" is not inside the workspace root. To share an archive across packages, add a parent hirsel.hcfg with a pkg_v1.Workspace and members listing the package directories, then use a relative path within that workspace` |
 | archive incomplete | `hirsel: <id>: <source> is not a package archive: closure lacks sha256:<P>, which <binder> binds as <name>@<major>`, the first missing edge in the walk |
 | archive extra | `hirsel: <id>: <source> is not a package archive: closure holds sha256:<Q>, which nothing in it binds`, the least such root |
@@ -1631,7 +1632,14 @@ There is no `git:` form; `git:<git>#<rev>` is only the source spelling diagnosti
    one `dir=DIR`, with `DIR` under GIT-1's `dir` rule. `REF` is everything after the first
    `#`, taken as written and resolved by GIT-10. There is no `git+http://` or `git+ssh://`
    form; each is refused as `add, bad git source`.
-3. `github:OWNER/REPO[/DIR][@REF]` is exactly `git+https://github.com/OWNER/REPO?dir=DIR#REF`.
+3. `git+file:///PATH[?dir=DIR]#COMMIT` names a commit of the local repository whose git
+   directory is found at or above `PATH` (GIT-1), and `PATH` with a trailing `@COMMIT` and no
+   `#` means the same. `PATH@COMMIT`, with `PATH` starting `/`, `./` or `../` and relative to
+   the working directory, is that form with `PATH` resolved: a `PATH` inside the work tree
+   names the package directory `DIR` below the repository's top. `COMMIT` is a full commit id;
+   a branch, tag or short id is refused, because a local repository has no reference to update.
+   The recorded `git` is `file://` and the repository's canonical path.
+4. `github:OWNER/REPO[/DIR][@REF]` is exactly `git+https://github.com/OWNER/REPO?dir=DIR#REF`.
    `OWNER` is `[A-Za-z0-9-]+` and `REPO` is `[A-Za-z0-9._-]+`, and neither is `.` or `..`;
    `DIR` is every component after them up to the first `@`, and `REF` is everything after it.
    Without `@REF` the default branch's tip is taken, and `add` prints the branch and commit
@@ -1862,7 +1870,7 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L62 | §5 | [An untrusted member cannot satisfy a published library's toolchain edge][laws_pins] |
 | L63 | GIT-1, GIT-2, §12 | [A commit in a local repository is added, tested and refilled on a cold store][laws_git_add] |
 | L64 | §7, §12 | [An archive outside the workspace is put in the store and bound to it][laws_workspace] |
-| L65 | §6 | [Publish refuses a closure bound to a source on this machine][laws_git_add] |
+| L65 | §6 | [Publish refuses a closure bound to a `file://` repository][laws_git_add] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_pins]: ../../crates/hirsel-cli/src/package_add/laws_pins.rs

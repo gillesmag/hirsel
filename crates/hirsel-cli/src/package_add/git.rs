@@ -61,6 +61,11 @@ impl Request {
             if !url["file://".len()..].starts_with('/') {
                 return Err(refuse(text, "the PATH is not absolute"));
             }
+            // The commit may follow the path as `@COMMIT`, as in the plain `PATH@COMMIT` form.
+            let (url, reference) = match (reference, url.rsplit_once('@')) {
+                (None, Some((url, commit))) => (url, Some(commit)),
+                (reference, _) => (url, reference),
+            };
             return Self::local(text, url.to_string(), dir, reference);
         }
         git_url_rule(url).map_err(|error| refuse(text, format!("the URL {error}")))?;

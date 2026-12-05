@@ -9,22 +9,19 @@ use hirsel_pkg::registry_fetch::Client;
 use hirsel_pkg::registry_verify::{Error as TrustError, Release};
 use std::collections::{BTreeMap, btree_map};
 
-/// The source a published binding names when it exists only on this machine: the package
-/// store, an archive file, or a `file://` repository.
+/// The source a published binding names when it is a repository on this machine. A store or
+/// archive binding is left to the logged-root check, which a registry release passes.
 fn local_source(source: Option<&SourceLocation>) -> Option<String> {
     match source {
-        None => Some("the package store".into()),
-        Some(source @ SourceLocation::Archive(_)) => Some(source.to_string()),
         Some(SourceLocation::Git(git)) if git.local().is_some() => {
             Some(SourceLocation::Git(git.clone()).to_string())
         }
-        Some(_) => None,
+        _ => None,
     }
 }
 
-/// Refuses a publication whose closure binds a dependency to a source on this machine. The
-/// release is checked against what others can fetch, so its dependencies come from sources
-/// that exist off this machine.
+/// Refuses a publication whose closure binds a dependency to a `file://` repository: a commit
+/// on this machine, which no consumer or publishing CI can fetch.
 pub(super) fn local_sources(workspace: &Workspace, order: &[Id]) -> Result<(), Failure> {
     for member in order {
         let member = &workspace.members[member];
