@@ -4,6 +4,10 @@
 When `--shard I/N` (1-based, 1 <= I <= N) is supplied, run only the deterministic
 sorted target partition `targets[I - 1 :: N]` and skip the unsharded workspace law
 board. The union of shards 1/N .. N/N equals the exact unsharded Buck test target set.
+
+Every selected body runs: no `_rust_test` leaf opts into Buck's test-result cache, and
+qualification refuses a cached pass. Builds read and write the configured remote action cache,
+so the inputs of a run stay warm while its test verdicts are always fresh.
 """
 
 import argparse
@@ -126,8 +130,6 @@ def parse_args(argv=None):
                         help="override Buck2 -j concurrency")
     parser.add_argument("--keep-going", action="store_true",
                         help="pass --keep-going to buck2 test")
-    parser.add_argument("--fresh", action="store_true",
-                        help="bypass the remote cache and require fresh Buck test verdicts")
     parser.add_argument("--verdict-report", type=Path, default=None, metavar="PATH",
                         help="write per-target JSON verdicts using --build-report and --event-log")
     parser.add_argument("--list", action="store_true",
@@ -188,8 +190,6 @@ def main(argv=None):
         print(f"full-tests: running {len(targets)} Buck test targets", flush=True)
 
     command = [BUCK, "test", "-j", threads, "--ignore-tests-attribute"]
-    if args.fresh:
-        command.append("--no-remote-cache")
     if args.keep_going:
         command.append("--keep-going")
 

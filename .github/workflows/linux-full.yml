@@ -78,7 +78,7 @@ jobs:
       - name: Run the shard's universe leaves
         run: |
           mkdir -p "$RUNNER_TEMP/verdicts"
-          tools/ci/user_tree.sh run tools/toolchain-dist/full-tests --fresh -j 4 --keep-going --shard ${{ matrix.shard }}/16 \
+          tools/ci/user_tree.sh run tools/toolchain-dist/full-tests -j 4 --keep-going --shard ${{ matrix.shard }}/16 \
             --verdict-report "$RUNNER_TEMP/verdicts/verdicts.json"
       - name: Keep the shard's verdicts
         if: ${{ !cancelled() }}

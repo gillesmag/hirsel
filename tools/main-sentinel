@@ -11,13 +11,20 @@ Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
 
 The tests worker accepts one candidate, the newest origin/main when it starts, counts the
 first-parent revisions it skipped since the previous candidate, and runs the whole Buck test
-universe of tools/toolchain-dist/full-tests at that one SHA with --fresh, as TEST_CHUNKS
-sequential `--shard I/N` commands in one checkout (each Buck command stays far under the
-daemon's 3-hour idle timeout). It is green only when the chunk receipts partition one universe at
-that SHA exactly once and every leaf passes; red when any leaf fails there; otherwise unknown.
-The workspace law board is not part of this verdict (full-tests runs it only unsharded).
-A green or red verdict posts the `ci/sentinel` commit status on that SHA; unknown posts nothing.
-state.json["tests"] holds the run, its timestamps, queue lag, wall time and superseded count.
+universe of tools/toolchain-dist/full-tests at that one SHA, as TEST_CHUNKS sequential
+`--shard I/N` commands in one checkout (each Buck command stays far under the daemon's 3-hour
+idle timeout). Test bodies always run (no universe leaf opts into the test-result cache) while
+their builds use the remote action cache. The raw verdict is green when the chunk receipts
+partition one universe at that SHA exactly once and every leaf passes, red when any leaf fails
+there, otherwise unknown. The workspace law board is not part of it (full-tests runs it only
+unsharded).
+
+`ci/sentinel` follows ci/main's and ci/nightly's known-reds rule (tools/ci/tiers.py), with the
+baseline read from tools/ci/known-reds.toml at that SHA: failure when a failing leaf is outside
+the baseline, even if the run is incomplete; success when the run is complete and every failing
+leaf is a known red; nothing otherwise, nor when the baseline does not load. state.json["tests"]
+holds the raw verdict, every red with its first red SHA, the new reds, the posted status, the
+timestamps, queue lag, wall time and superseded count.
 
 All workers use separate checkouts and update their own fields in state.json. A failed
 build action or newly failing test writes a fix-forward alert. Preparation and pool
@@ -46,10 +53,13 @@ MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
-# Tier N's split: at -j 4 each chunk is a fraction of the 3-hour daemon idle timeout, which
-# Buck2 only restarts when a command starts.
-TEST_CHUNKS = 16
+# The daemon's 3-hour idle timeout restarts only when a command starts, so it bounds each chunk.
+# At -j 4 an eighth of the universe took 25 minutes to 2 hours with cold builds (2026-12-04/05)
+# unless a leaf hangs: //:core-store-no-sync never returns and holds its chunk to the timeout.
+# Fewer, larger chunks pay less build lead-in and fewer straggler tails.
+TEST_CHUNKS = 8
 TEST_JOBS = 4
+KNOWN_REDS = "tools/ci/known-reds.toml"
 REPOSITORY_SLUG = "hirsel-lang/hirsel"
 STATUS_CONTEXT = "ci/sentinel"
 SCRATCH = Path("/dev/shm/hirsel-main-sentinel")
@@ -68,7 +78,7 @@ PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-tool
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
 
 sys.path.insert(0, str(HERE / "ci"))
-from tiers import union_problems  # noqa: E402
+from tiers import evaluate, load_baseline, union_problems  # noqa: E402
 
 
 def now():
@@ -117,10 +127,10 @@ def stamp_seconds(stamp):
 
 
 def should_run_tests(state, sha):
-    """Whether main's head lacks a complete tests verdict; a run left `running` by a killed worker
+    """Whether main's head lacks a posted ci/sentinel decision; a run left `running` by a killed worker
     does not count."""
     tests = state.get("tests")
-    return not (isinstance(tests, dict) and tests.get("sha") == sha and tests.get("verdict") in ("green", "red"))
+    return not (isinstance(tests, dict) and tests.get("sha") == sha and tests.get("gate") in ("success", "failure"))
 
 
 def base_state(before):
@@ -154,11 +164,11 @@ def chunk_receipt_problems(report, sha, index, total):
 
 
 def tests_verdict(sha, reports, total):
-    """(verdict, failing labels, errors, valid receipts) for chunk receipts {index: report} at one candidate.
+    """(complete, failing labels, errors, valid receipts) for chunk receipts {index: report} at one candidate.
 
-    Red needs one definite fail in a valid receipt at sha. Green needs all `total` receipts at sha,
-    partitioning one universe exactly once, every leaf passing and no reported error. Anything
-    else is unknown."""
+    failing holds every definite fail in a valid receipt at sha. Complete needs all `total` receipts
+    at sha, partitioning one universe exactly once, every leaf passing or failing, and every chunk
+    with no failing leaf exiting 0 with no reported error; errors says why a run is not complete."""
     errors = []
     valid = {}
     for index in range(1, total + 1):
@@ -177,16 +187,26 @@ def tests_verdict(sha, reports, total):
     errors += union_problems(valid, total, sha) if len(valid) == total else []
     failing = sorted({label for report in valid.values() for label, outcome in report["verdicts"].items()
                       if outcome == "fail"})
-    if failing:
-        return "red", failing, errors, valid
-    if errors:
-        return "unknown", [], errors, valid
     for index, report in sorted(valid.items()):
-        if any(outcome != "pass" for outcome in report["verdicts"].values()):
+        outcomes = set(report["verdicts"].values())
+        if outcomes - {"pass", "fail"}:
             errors.append(f"chunk {index}/{total} has leaves with no fresh verdict")
-        if report.get("buck_exit_code") != 0 or report.get("errors"):
+        elif "fail" not in outcomes and (report.get("buck_exit_code") != 0 or report.get("errors")):
             errors += [f"chunk {index}/{total}: {error}" for error in report.get("errors") or ["buck2 test failed"]]
-    return ("unknown" if errors else "green"), [], errors, valid
+    return not errors, failing, errors, valid
+
+
+def sentinel_gate(sha, failing, complete, root):
+    """(ci/sentinel state or None, description, known reds or None, error) under the known-reds rule,
+    with the baseline in root, the checkout at sha."""
+    try:
+        known, areas = load_baseline(Path(root) / KNOWN_REDS)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return None, None, None, f"{KNOWN_REDS} at {sha[:12]} does not load: {error}"
+    if not complete and all(label in known for label in failing):
+        return None, None, known, None
+    state, description, _ = evaluate(set(failing), [], known, areas, sha[:12], STATUS_CONTEXT)
+    return state, description, known, None
 
 
 class Checkout:
@@ -297,12 +317,12 @@ class Checkout:
         return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
 
     def run_chunk(self, index, total):
-        """Run one fresh full-tests chunk; return its receipt ({} when it wrote none) and output."""
+        """Run one full-tests chunk; return its receipt ({} when it wrote none) and output."""
         env = self.build_env()
         report_path = self.scratch / f"verdicts-{index}.json"
         report_path.unlink(missing_ok=True)
         command = [sys.executable, "-B", str(self.root / "tools/toolchain-dist/full-tests"),
-                   "--shard", f"{index}/{total}", "--fresh", "--keep-going", "--jobs", str(TEST_JOBS),
+                   "--shard", f"{index}/{total}", "--keep-going", "--jobs", str(TEST_JOBS),
                    "--verdict-report", str(report_path)]
         done = subprocess.run(command, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True)
@@ -356,9 +376,8 @@ def superseded(checkout, previous, sha):
     return max(int(checkout.git("rev-list", "--first-parent", "--count", f"{previous}..{sha}")) - 1, 0)
 
 
-def post_status(sha, verdict, description):
-    """Post ci/sentinel on sha for a complete verdict; return what GitHub recorded or the error."""
-    state = {"green": "success", "red": "failure"}[verdict]
+def post_status(sha, state, description):
+    """Post ci/sentinel `state` (success or failure) on sha; return what GitHub recorded or the error."""
     done = subprocess.run(["gh", "api", f"repos/{REPOSITORY_SLUG}/statuses/{sha}", "-f", f"state={state}",
                            "-f", f"context={STATUS_CONTEXT}", "-f", f"description={description[:140]}"],
                           capture_output=True, text=True)
@@ -421,23 +440,21 @@ def judge_tests(checkout, share):
     finally:
         checkout.kill_buck()
         shutil.rmtree(checkout.scratch, ignore_errors=True)
-    verdict, failing, problems, valid = tests_verdict(sha, reports, TEST_CHUNKS)
+    complete, failing, problems, valid = tests_verdict(sha, reports, TEST_CHUNKS)
     if prepare_errors:
-        verdict, failing, problems, valid = "unknown", [], prepare_errors, {}
-    errors = list(dict.fromkeys(problems + errors))[:20]
+        complete, failing, problems, valid = False, [], prepare_errors, {}
+    gate, description, known, baseline_error = sentinel_gate(sha, failing, complete, checkout.root)
+    verdict = "red" if failing else ("green" if complete else "unknown")
+    errors = list(dict.fromkeys(problems + errors + ([baseline_error] if baseline_error else [])))[:20]
     # Counts come only from receipts at the accepted SHA.
     universe = next((len(report["universe"]) for report in valid.values()), 0)
     leaves = [outcome for report in valid.values() for outcome in report["verdicts"].values()]
     counts = {key: leaves.count(key) for key in ("pass", "fail")}
     counts["unknown"] = universe - counts["pass"] - counts["fail"] if universe else None
-    if verdict == "green":
-        description = f"full green: {counts['pass']} of {universe} Buck test leaves pass fresh at this SHA"
-    elif verdict == "red":
-        description = f"{len(failing)} red of {universe} Buck test leaves at this SHA: {failing[0]}" + (
-            f" +{len(failing) - 1} more" if len(failing) > 1 else "")
-    status = post_status(sha, verdict, description) if verdict in ("green", "red") else None
+    status = post_status(sha, gate, description) if gate else None
     finished = now()
-    newly_red = []
+    new_reds = None if known is None else [label for label in failing if label not in known]
+    alerted = []
 
     def finish(before, state):
         record = state.get("tests")
@@ -445,20 +462,20 @@ def judge_tests(checkout, share):
             return
         previous_reds = record["reds"]
         reds = {label: previous_reds.get(label, sha) for label in failing}
-        newly_red.extend(label for label in failing if label not in previous_reds)
-        record.update(verdict=verdict, prepared_at=prepared, finished_at=finished,
+        alerted.extend(label for label in new_reds or [] if label not in previous_reds)
+        record.update(verdict=verdict, gate=gate, new_reds=new_reds, prepared_at=prepared, finished_at=finished,
                       wall_s=int(stamp_seconds(finished) - stamp_seconds(accepted)), universe=universe,
-                      reds=reds if verdict == "red" else ({} if verdict == "green" else previous_reds),
+                      reds=reds if failing else ({} if complete else previous_reds),
                       errors=errors, status=status, **counts)
-        if verdict == "green":
+        if gate == "success":
             state["tests_green_sha"] = sha
     state = update_tests(share, finish)
     log(f"tests at {sha[:12]} is {verdict} ({counts['pass']} pass, {counts['fail']} fail of {universe})"
-        + (f": {errors[0]}" if verdict == "unknown" and errors else "")
-        + (f"; {STATUS_CONTEXT} {status}" if status else ""))
-    if newly_red:
-        message = f"tests: {', '.join(newly_red)} failed at {sha[:12]}. Fix forward."
-        alert = dict(at=finished, kind="tests-red", sha=sha, targets=newly_red, message=message)
+        + (f": {errors[0]}" if errors and not failing else "")
+        + (f"; {STATUS_CONTEXT} {status}" if status else f"; {STATUS_CONTEXT} not posted"))
+    if alerted:
+        message = f"tests: {', '.join(alerted)} failed at {sha[:12]} outside {KNOWN_REDS}. Fix forward."
+        alert = dict(at=finished, kind="tests-red", sha=sha, targets=alerted, message=message)
         with (share / "alerts.log").open("a") as alerts:
             alerts.write(json.dumps(alert, sort_keys=True) + "\n")
         log(f"ALERT {message}")

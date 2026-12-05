@@ -163,7 +163,7 @@ class FilterOwners(unittest.TestCase):
             self.assertEqual(self.tool['main'](['--list', 'scenario-gate', '--']), 0)
             self.assertEqual(json.loads(output.getvalue())['cases'], {'scenario-gate': names})
 
-    def test_scenario_replay_requires_matching_evidence_and_respects_freshness(self):
+    def test_scenario_replay_requires_matching_fresh_evidence_with_warm_builds(self):
         case, target = 'pkg@1/leaf/seeded_case', 'scenario-gate'
         label = 'root//:' + target
         graph = {label: dict(labels=['gate'])}
@@ -173,10 +173,10 @@ class FilterOwners(unittest.TestCase):
         def recorded(_):
             yield self.root / 'events.pb.zst'
 
-        for result_case, execution, status, fresh, code in (
-            (case, 'fresh', events.PASS, False, 0), (case, 'cached', events.PASS, False, 2),
-            (case, 'cached', events.PASS, True, 2), ('other_case', 'fresh', events.PASS, False, 2),
-            (case, 'fresh', events.SKIP, False, 2), (None, 'fresh', events.PASS, False, 2),
+        for result_case, execution, status, code in (
+            (case, 'fresh', events.PASS, 0), (case, 'cached', events.PASS, 2),
+            ('other_case', 'fresh', events.PASS, 2), (case, 'fresh', events.SKIP, 2),
+            (None, 'fresh', events.PASS, 2),
         ):
             marker = dict(case=result_case, verdict='pass', checkpoint='assertions complete', seed=41)
             row = dict(status=status, details='HIRSEL_SCENARIO ' + json.dumps(marker),
@@ -193,17 +193,16 @@ class FilterOwners(unittest.TestCase):
             ), patch.object(events, 'recorded', recorded), patch.object(events, 'test_results', reports), \
                     patch.object(self.globals['subprocess'], 'run', return_value=SimpleNamespace(returncode=0)) as run, \
                     patch('sys.stdout', new_callable=StringIO) as output:
-                options = ['--fresh'] if fresh else []
-                self.assertEqual(self.tool['main']([*options, '--seed', '41', target, '--', case, '--exact']), code)
+                self.assertEqual(self.tool['main'](['--seed', '41', target, '--', case, '--exact']), code)
                 command = run.call_args.args[0]
                 self.assertIn('--test-arg=' + case, command)
                 self.assertIn('--test-arg=41', command)
                 receipt = json.loads(output.getvalue().splitlines()[-1])
                 self.assertEqual(receipt['sha'], 'a' * 40)
-                self.assertEqual('--no-remote-cache' in command, fresh)
+                self.assertNotIn('--no-remote-cache', command)
                 self.assertEqual(receipt['execution'], execution if result_case else 'unknown')
                 self.assertEqual(receipt['replay'], ' '.join(
-                    ['tools/test-filter', *options, f'--seed 41 //:{target} -- {case} --exact']))
+                    ['tools/test-filter', f'--seed 41 //:{target} -- {case} --exact']))
                 self.assertEqual(receipt['verdict'], 'pass' if code == 0 else 'incomplete')
 
 

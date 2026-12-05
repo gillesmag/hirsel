@@ -15,7 +15,8 @@ PAST_CAP leaves) and leaves the rest to tier N, which runs every universe leaf n
 `ci/watchdog` is red when the newest `ci/nightly` on main is older than NIGHTLY_HOURS (or there is
 none), or when a first-parent main commit older than CADENCE_HOURS has no tested descendant-or-self,
 that is, it is newer than the newest commit carrying a completed `ci/main` or a successful
-`ci/sentinel` (the host sentinel's fresh run of the whole universe at that one SHA). A commit's age
+`ci/sentinel` (the host sentinel's complete run of the whole universe at that one SHA, under this
+file's known-reds rule with that SHA's baseline). A commit's age
 is its committer date, which `land-main.sh`'s rebase sets at landing.
 
 A status is green iff every failing label is in `tools/ci/known-reds.toml`. Known reds still run
@@ -43,7 +44,7 @@ CONTEXT = "ci/main"
 REPORTS = {"ci/main": "tier-m-verdicts", "ci/nightly": "tier-n-verdicts"}
 COMPLETED = {"success", "failure", "error"}
 # The statuses that make a commit tested, with the states that count: tier M's base needs ci/main;
-# the watchdog also counts a full green ci/sentinel.
+# the watchdog also counts a successful ci/sentinel.
 TIER_M = {CONTEXT: COMPLETED}
 COVERED = {CONTEXT: COMPLETED, "ci/sentinel": {"success"}}
 # Commits per GraphQL status lookup.
@@ -121,7 +122,7 @@ def cadence_problems(repo, head, now):
         problems.append(f"newest ci/nightly ({nightly[0][:12]}) is {hours:.0f} h old, over {NIGHTLY_HOURS} h")
     base = tested(repo, head, COVERED)
     if base is None:
-        problems.append(f"no first-parent ancestor of {head[:12]} carries a completed {CONTEXT} or green ci/sentinel")
+        problems.append(f"no first-parent ancestor of {head[:12]} carries a completed {CONTEXT} or successful ci/sentinel")
         return problems
     untested = run("git", "rev-list", "--first-parent", "--reverse", f"{base}..{head}").split()
     if untested:

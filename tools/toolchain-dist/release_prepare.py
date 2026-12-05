@@ -65,7 +65,7 @@ def gates(directory, request, checkout, lock):
     if request["kind"] == "pre":
         verdict = directory / "selected-tests.json"
         verdict.unlink(missing_ok=True)
-        run(DIST / "full-tests", "--fresh", "--verdict-report", verdict)
+        run(DIST / "full-tests", "--verdict-report", verdict)
         data = verdict.read_bytes()
         verify_selected_tests(data, request["commit"])
         write_bytes(verdict, data)

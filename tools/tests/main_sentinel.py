@@ -51,6 +51,15 @@ class Cycle(unittest.TestCase):
         '//tools/toolchain-dist/link-probe:probe[check]',
     }
     TEST_TARGETS = [f'root//:qual-test-{i:02d}' for i in range(16)]
+    KNOWN_REDS = dedent("""\
+        [areas]
+        "//:qual-" = "Verification"
+
+        [reds."//:qual-test-03"]
+        ticket = "FIG-1"
+        owner = "Verification"
+        first_red = "0000000000000000000000000000000000000000"
+        """)
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(dir='/tmp')
@@ -72,7 +81,7 @@ class Cycle(unittest.TestCase):
         (self.author / 'tools/toolchain-dist/full-tests').chmod(0o755)
         shutil.copyfile(ROOT / 'tools/buck2/event_logs.py', self.author / 'tools/buck2/event_logs.py')
         shutil.copyfile(ROOT / 'tools/buck2/test_qualification.py', self.author / 'tools/buck2/test_qualification.py')
-        self.base = self.commit('base', notes='base')
+        self.base = self.commit('base', notes='base', **{entry.KNOWN_REDS: self.KNOWN_REDS})
         for name in ('checkout', 'aggregate-checkout', 'tests-checkout'):
             self.git('worktree', 'add', '-q', '--detach', self.share / name, self.base)
             self.fake_buck(self.share / name)
@@ -83,8 +92,8 @@ class Cycle(unittest.TestCase):
         self.enterContext(patch.object(entry, 'TEST_CHUNKS', 4))
         self.enterContext(patch.object(entry, 'TESTS_SCRATCH', self.top / 'scratch-tests'))
         self.posted = []
-        self.enterContext(patch.object(entry, 'post_status', side_effect=lambda sha, verdict, _: (
-            self.posted.append((sha, verdict)) or {'state': {'green': 'success', 'red': 'failure'}[verdict]})))
+        self.enterContext(patch.object(entry, 'post_status', side_effect=lambda sha, state, _: (
+            self.posted.append((sha, state)) or {'state': state})))
         self.enterContext(patch.object(entry.Checkout, 'stale', return_value=False))
         self.enterContext(patch.object(entry.Checkout, 'prepare', return_value=None))
 
@@ -350,7 +359,7 @@ class Cycle(unittest.TestCase):
         self.assertEqual({sha for _, sha, _ in runs}, {accepted})
         tested = [target for _, _, targets in runs for target in targets]
         self.assertEqual(sorted(tested), sorted(self.TEST_TARGETS))
-        self.assertEqual(self.posted, [(self.base, 'green'), (accepted, 'green')])
+        self.assertEqual(self.posted, [(self.base, 'success'), (accepted, 'success')])
         self.assertEqual((state['tests_green_sha'], tests['status']['state']), (accepted, 'success'))
         self.assertGreaterEqual(tests['queue_lag_s'], 0)
         self.assertLessEqual(tests['accepted_at'], tests['prepared_at'])
@@ -396,7 +405,37 @@ class Cycle(unittest.TestCase):
                 self.assertTrue(state['tests']['errors'])
                 self.assertTrue(entry.should_run_tests(state, sha))
                 self.git('reset', '-q', '--hard', sha)
-        self.assertEqual(self.posted, [(self.base, 'green')])
+        self.assertEqual(self.posted, [(self.base, 'success')])
+
+    def test_only_known_reds_post_success_on_a_complete_run_and_nothing_on_a_partial_one(self):
+        known = {'test-outcomes.json': json.dumps({'root//:qual-test-03': 'fail'})}
+        sha = self.commit('a known red', **known)
+        self.tick()
+        tests = self.run_tests()['tests']
+        self.assertEqual((tests['verdict'], tests['gate'], tests['reds'], tests['new_reds'], tests['status']),
+                         ('red', 'success', {'//:qual-test-03': sha}, [], {'state': 'success'}))
+        self.assertEqual(self.alerts(), [])
+
+        # Chunk 2/4 (qual-test-01) never reports: the known red alone cannot vouch for the run.
+        partial = self.commit('a known red, one chunk lost', notes='partial')
+        self.tick()
+        run_chunk = entry.Checkout.run_chunk
+        with patch.object(entry.Checkout, 'run_chunk',
+                          lambda checkout, index, total: ({}, 'killed') if index == 2 else run_chunk(checkout, index, total)):
+            state = self.run_tests()
+        self.assertEqual((state['tests']['verdict'], state['tests']['gate'], state['tests']['status']),
+                         ('red', None, None))
+        self.assertTrue(entry.should_run_tests(state, partial))
+
+        # A baseline that does not load decides nothing, even on a complete run with a red.
+        broken = self.commit('drop the baseline owner', **{
+            entry.KNOWN_REDS: self.KNOWN_REDS.replace('owner = "Verification"\n', ''),
+            'test-outcomes.json': json.dumps({'root//:qual-test-03': 'fail', 'root//:qual-test-04': 'fail'})})
+        self.tick()
+        tests = self.run_tests()['tests']
+        self.assertEqual((tests['verdict'], tests['gate'], tests['status']), ('red', None, None))
+        self.assertIn(f'{entry.KNOWN_REDS} at {broken[:12]} does not load', ' '.join(tests['errors']))
+        self.assertEqual((self.posted, self.alerts()), ([(sha, 'success')], []))
 
     def test_any_red_posts_failure_and_keeps_each_first_red(self):
         red1 = self.commit('break qual-test-00', **{'test-outcomes.json': json.dumps({
@@ -404,19 +443,20 @@ class Cycle(unittest.TestCase):
         self.tick()
         state = self.run_tests()
         tests = state['tests']
-        self.assertEqual((tests['sha'], tests['verdict'], tests['reds'], tests['status']['state']),
-                         (red1, 'red', {'//:qual-test-00': red1}, 'failure'))
+        self.assertEqual((tests['sha'], tests['verdict'], tests['reds'], tests['new_reds'], tests['status']['state']),
+                         (red1, 'red', {'//:qual-test-00': red1}, ['//:qual-test-00'], 'failure'))
         self.assertNotIn('tests_green_sha', state)
         self.assertEqual((state['state'], state['last_green_sha']), ('green', red1))
 
         red2 = self.commit('break another', **{'test-outcomes.json': json.dumps({
-            'root//:qual-test-00': 'fail', 'root//:qual-test-09': 'fail'})})
+            'root//:qual-test-00': 'fail', 'root//:qual-test-09': 'fail', 'root//:qual-test-03': 'fail'})})
         self.tick()
         state = self.run_tests()
-        self.assertEqual(state['tests']['reds'], {'//:qual-test-00': red1, '//:qual-test-09': red2})
+        self.assertEqual(state['tests']['reds'], {'//:qual-test-00': red1, '//:qual-test-03': red2,
+                                                  '//:qual-test-09': red2})
         self.assertEqual([(alert['kind'], alert['sha'], alert['targets']) for alert in self.alerts()],
                          [('tests-red', red1, ['//:qual-test-00']), ('tests-red', red2, ['//:qual-test-09'])])
-        self.assertEqual(self.posted, [(red1, 'red'), (red2, 'red')])
+        self.assertEqual(self.posted, [(red1, 'failure'), (red2, 'failure')])
         self.assertIn('tests-checkout', self.kills.read_text().splitlines())
         self.assertFalse(entry.should_run_tests(state, red2))
 

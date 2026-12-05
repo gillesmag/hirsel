@@ -181,7 +181,7 @@ def run_gate(label, config, args):
     if args.list:
         print(json.dumps(dict(targets=[label], cases={args.binaries[0]: [family(label)]})))
         return 0
-    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *fresh_options(args), label]
+    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, label]
     if args.env:
         command += ['--', *[a for value in args.env for a in ('--env', value)]]
     with event_logs.recorded('test-filter') as log:
@@ -193,10 +193,6 @@ def run_gate(label, config, args):
     verify_passes(records, [label])
     print(f'test-filter: {label} passed (fresh)', flush=True)
     return 0
-
-
-def fresh_options(args):
-    return ['--no-remote-cache'] if args.fresh else []
 
 
 def verify_passes(records, labels):
@@ -232,12 +228,10 @@ def run_scenario(label, case, features, config, args):
                     if 'host' in features else 'prepared checkout with the configured Buck2 execution route')
     target = label.removeprefix('root')
     replay = ['tools/test-filter', *config]
-    if args.fresh:
-        replay.append('--fresh')
     if seed is not None:
         replay += ['--seed', str(seed)]
     replay += [target, '--', case, '--exact']
-    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *fresh_options(args), label, '--',
+    command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, label, '--',
                '--test-arg=--case', f'--test-arg={case}']
     if seed is not None:
         command += ['--test-arg=--seed', f'--test-arg={seed}']
@@ -282,7 +276,6 @@ def main(argv=None):
     parser.add_argument('--target-platforms')
     parser.add_argument('--env', action='append', default=[])
     parser.add_argument('--seed', type=int, help='seed for a seeded scenario')
-    parser.add_argument('--fresh', action='store_true', help='bypass the remote cache and require fresh execution')
     parser.add_argument('--list', action='store_true', help='show owners and cases without running bodies')
     parser.add_argument('binaries', nargs='+')
     args = parser.parse_args(argv[:split])
@@ -327,7 +320,7 @@ def main(argv=None):
     for offset in range(0, len(labels), 2):
         chunk = labels[offset:offset + 2]
         cases = '\n'.join(f'{target} {name}' for target in chunk for name in targets[target])
-        command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *fresh_options(args), *chunk, '--',
+        command = [str(ROOT / '.buck2/bin/buck2'), 'test', *config, *chunk, '--',
                    *[a for value in args.env for a in ('--env', value)],
                    '--env', 'HIRSEL_TEST_FILTER_CASES=' + cases,
                    *['--test-arg=' + a for a in arguments]]

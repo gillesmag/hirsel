@@ -34,7 +34,7 @@ def build(tag, commit, work):
     release.mkdir(parents=True)
     run(TOOLS / 'release-gates', '--tag', tag, '--work', work)
     verdict = work / 'selected-tests.json'
-    run(TOOLS / 'full-tests', '--fresh', '--verdict-report', verdict)
+    run(TOOLS / 'full-tests', '--verdict-report', verdict)
     verify_selected_tests(verdict.read_bytes(), commit)
     for target in linux_cut.TARGETS:
         linux_cut.build_host(ROOT, target, tag, work / target, release, invoke=run)

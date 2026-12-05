@@ -150,7 +150,7 @@ jobs:
           fi
           args=()
           for leaf in "${leaves[@]}"; do args+=(--target "$leaf"); done
-          tools/ci/user_tree.sh run tools/toolchain-dist/full-tests --fresh -j 4 --keep-going \
+          tools/ci/user_tree.sh run tools/toolchain-dist/full-tests -j 4 --keep-going \
             --verdict-report "$RUNNER_TEMP/verdicts/$SHARD/verdicts.json" "${args[@]}"
       - name: Keep the shard's verdicts
         if: ${{ !cancelled() }}
@@ -448,7 +448,7 @@ jobs:
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
       - name: Run the stock deploy golden path
-        run: tools/toolchain-dist/full-tests --fresh -j4 --target //:core-deploy-e2e-golden-path
+        run: tools/toolchain-dist/full-tests -j4 --target //:core-deploy-e2e-golden-path
 
   cargo:
     name: Cargo release build and laws
