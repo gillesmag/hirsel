@@ -82,12 +82,16 @@
 "gate:sdk-ceiling" = "Compiler"
 "gate:fmt-full-tree" = "Compiler"
 "gate:proofs-lean" = "Compiler"
+"gate:lean-build" = "Compiler"
+"gate:proofs-lean-extract" = "Compiler"
 "gate:proofs-tlc" = "Verification"
 "gate:store-trace" = "S&R"
 "gate:runner-trace" = "S&R"
 "job:release-records" = "Verification"
 "job:cargo" = "Compiler"
 "job:proofs" = "Verification"
+"job:build" = "Verification"
+"job:proofs-lean-extract" = "Verification"
 "job:core" = "Verification"
 "job:qns-quinn" = "S&R"
 "job:plan" = "Verification"
@@ -339,6 +343,13 @@ first_red = "585c2a94"
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
 first_red = "41e2cba6"
+
+# Triggers refuses `withdraw`, `Lease` and `Slot` (d523bd6d); OMap refuses every `noalloc`
+# function (d6e63df2, 2026-12-02). Register extracts. check.py stops at the first refusal.
+[reds."gate:proofs-lean-extract"]
+ticket = "Linux CI proofs-lean-extract, lane 5370 (B7), routed to Compiler"
+owner = "Compiler"
+first_red = "d523bd6d"
 
 [reds."//:hirsel-test-runner-unittest-shard-1"]
 ticket = "local/app@1/main/get_hello exit 103: grant Stderr for parameter errors not in run config (PRIMER §12 hcfg grants Clock/Tasks/Net only); sentinel-5361 verdicts-1of8-5183b41f.json"

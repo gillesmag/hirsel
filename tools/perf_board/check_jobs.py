@@ -49,7 +49,6 @@ JOBS = {
     "store-proofs": Job(7200),
     "fleet-proofs": Job(1800),
     "runner-proofs": Job(900),
-    "lean-proofs": Job(2700, (TOOLCHAIN, EVALUATOR)),
     "s4-counts": Job(3600, (TOOLCHAIN, "//:bench-store-transfer", RUNTIME, "//tools/buck2:sdk-node",
                           "//tools/buck2:sdk-typescript", "//tools/buck2:sdk-node-types",
                           "//tools/buck2:sdk-undici-types")),
@@ -425,11 +424,7 @@ def trace(w):
 def proofs(w):
     """Run a formal-model runner unchanged; its exit status is the verdict."""
     seconds = JOBS[w.job].seconds - 60
-    if w.job == "lean-proofs":
-        command = python("tools/lean/check.py", "--hirsel", w.toolchain(), "--evaluator", w.artifact(EVALUATOR),
-                         "--scratch", w.out / "lean")
-    else:
-        command = python(f"proofs/{w.job.removesuffix('-proofs')}/check_proofs.py")
+    command = python(f"proofs/{w.job.removesuffix('-proofs')}/check_proofs.py")
     status = verdict(w.command(command, timeout=seconds))
     if status.outcome == "failed":
         # Each runner ends a red run with its summary line.
@@ -547,7 +542,7 @@ def decoders(w):
 CHECKS = {
     "fresh-bootstrap": fresh_bootstrap, "launcher-cgroup": launcher_cgroup, "laws": laws,
     "store-retention-trace": trace, "fleet-sm1-trace": trace, "runner-gate-trace": trace, "s4-counts": s4_counts,
-    "store-proofs": proofs, "fleet-proofs": proofs, "runner-proofs": proofs, "lean-proofs": proofs,
+    "store-proofs": proofs, "fleet-proofs": proofs, "runner-proofs": proofs,
     "containment": containment, "ownership": ownership, "media-vectors": media_vectors,
     "w2-damage": w2_damage, "n1-browser-room": n1, "sanitizers-miri": sanitizers, "decoder-discovery": decoders,
 }

@@ -12,7 +12,7 @@ Additional scheduled workflows on `main` (each also supports `workflow_dispatch`
 - `tree-sitter.yml`: daily at 04:05Z (and on grammar, spec, or README SVG pull requests).
 - `darwin-antirot.yml`: daily at 04:15Z.
 - `release-validate.yml`: daily at 05:17Z (and via `release.yml`).
-- `formal-proofs.yml`: daily at 02:50Z, every Store and Runner TLA+ check (`proofs/*/check_proofs.py`). Linux CI's proofs job replays only their traces, when a model, its spec or a trace law changes since TESTED.
+- `formal-proofs.yml`: daily at 02:50Z, every Store and Runner TLA+ check (`proofs/*/check_proofs.py`). Linux CI's proofs job replays only their traces, when a model, its spec or a trace law changes since TESTED. Linux CI's `proofs-lean-extract` job runs `tools/lean/check.py` (extraction, Lean proofs, evaluator differentials) on the compiler and evaluator its `build` job compiles, when `tools/lean`, an extracted source (`core/programs/{runner,store}`, `core/std/omap.hirsel`), the extractor or the evaluator changes since TESTED; `build` skips the compile otherwise.
 - `rust-advisories.yml`: weekly on Mondays at 05:17Z.
 - `qns-http3.yml`: weekly on Mondays at 03:37Z. Dispatch on the target ref with
   `peer=both`, `peer=quiche`, or `peer=quinn` for changes to QUIC or HTTP/3.
