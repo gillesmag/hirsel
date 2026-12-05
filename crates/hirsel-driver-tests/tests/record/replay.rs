@@ -17,8 +17,14 @@ fn tape_run_build(
     replay: Option<ReplayPlan>,
 ) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source = include_str!("../../../../core/front/fixtures/recording/run.hirsel")
-        .replace(edit.0, edit.1);
+    let fixture = include_str!("../../../../core/front/fixtures/recording/run.hirsel");
+    let source = fixture.replace(edit.0, edit.1);
+    // An edit that no longer matches the fixture would rebuild the recorded program.
+    assert!(
+        edit.0.is_empty() || source != fixture,
+        "edit {:?} missed the fixture",
+        edit.0
+    );
     let mut request = source_request(&source, dir);
     request.inputs.packages[1] =
         PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
@@ -135,7 +141,10 @@ fn tape_run_replays(backend: Backend, other: Backend) {
         backend,
         dir.path(),
         "outcome",
-        ("else { Ok(()) }", "else { Error(Exit(status: 6)) }"),
+        (
+            "} else {\n            Ok(())\n        }",
+            "} else {\n            Error(Exit(status: 6))\n        }",
+        ),
         diagnose,
     );
     let (code, out, err) = tape_run(&changed_outcome, &[], None);
