@@ -1389,8 +1389,8 @@ fn l70_bucket_funding(sim: s3.bucket.Bucket, tasks: Tasks, r: Random, mode: u64)
     opts.writer_pin_bytes = 34471936
     opts.dirty_bytes = dirty
     opts.pager_task_bytes = 8617984
-    // The running writer also owns the MEM-24 request channel.
-    let installed = b + option.unwrap(pager.queue_charge(opts.pager_queue))
+    // The opener funds the MEM-24 request channel beside r, outside B.
+    let installed = b
     // The plan's floor B + 64 MiB, or the rows and keyed credit beside the
     // installed reserve, whichever is larger (§1.1 "First live promotion").
     let required = order.max(b + 64 * 1048576u64, m + installed + reserved + padding)

@@ -102,9 +102,8 @@ fn writer_pager_funding(o: OpenPlan) -> pager.TieredPagerFunding {
 
 fn writer_pager_reserve(plan: Option[pager.TieredPagerFunding], dirty: u64) -> u64 {
     match plan {
-        Some(funding) => int.saturating_add(int.saturating_add(history.size_or(
-            pager.pager_task_grant(funding), 18446744073709551615u64), dirty), history.size_or(
-            pager.queue_charge(funding.queue_slots), 18446744073709551615u64)),
+        Some(funding) => int.saturating_add(history.size_or(pager.pager_task_grant(funding),
+            18446744073709551615u64), dirty),
         None => 0u64,
     }
 }
