@@ -523,6 +523,11 @@ The listener retains its source policy, pre-head limits and socket counts across
 A new route limit counts outstanding claims for the same registered method and pattern
 across plan generations.
 
+`http.serve_ingress` with `StateRoutes(start, select)` takes each connection's router from
+its owned state. The connection binds `select(state)` once, when it starts, and every head
+on it dispatches through that router, so a handler never runs with a router and a state
+from different plans. An `Exchanges` ingress publishes `start`'s patterns.
+
 An unknown path gives 404. A known path with an unrouted method gives 405 with `Allow`
 listing the routed methods. HEAD prefers an explicit HEAD route and otherwise runs GET with
 its body suppressed. `OPTIONS *` gives 204 with `Allow`. A CONNECT route registers the

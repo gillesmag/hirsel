@@ -637,7 +637,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](take front:
         make_state: make_connection, make_stream: make, drive: drive_promotion,
         retired: Some(retire), make_session: None)
     Ok(std.http.serve_ingress(http_front.ingress(take front), clock, tasks, err, take cfg,
-        take routes, promotion, take stop) ?=> Transport)
+        FixedRoutes(take routes), promotion, take stop) ?=> Transport)
 }
 
 fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {

@@ -497,6 +497,110 @@ fn head_policy_refines_fixed_and_chunked_admission(n: Net, c: Clock, tasks: Task
     true
 }
 
+// An owned-state server whose state names its router dispatches every head on a
+// connection through that state's router, even after a later plan is published.
+
+type RoutedState: send {
+    routes: Arc[router.Router[RoutedState]]
+}
+
+type RoutedPlan: shareable + send {
+    routes: Arc[router.Router[RoutedState]]
+}
+
+fn state_routes(state: RoutedState) -> Arc[router.Router[RoutedState]] noalloc {
+    arc.share(state.routes)
+}
+
+fn plan_a_reply(_request: http.Request, _scratch: Region, mut _body: http.Responder,
+    _state: RoutedState) -> Result[http.Outcome, http.HandlerError] {
+    http.empty_reply(201, false)
+}
+
+fn plan_b_reply(_request: http.Request, _scratch: Region, mut _body: http.Responder,
+    _state: RoutedState) -> Result[http.Outcome, http.HandlerError] {
+    http.empty_reply(202, false)
+}
+
+// The same path under a different tag in each plan; each handler answers its own plan's name.
+fn routed_plan(first: bool) -> Arc[RoutedPlan] {
+    let mut builder: router.Builder[RoutedState] = router.builder()
+    if first {
+        result.unwrap(router.add_tagged(mut builder, "GET", "/which", 1, router.raw(plan_a_reply)))
+    } else {
+        result.unwrap(router.add_tagged(mut builder, "GET", "/which", 2, router.raw(plan_b_reply)))
+    }
+    arc.new(RoutedPlan(routes: arc.new(result.unwrap(router.build(take builder)))))
+}
+
+fn unused_stream(take _job: stream.Work, take _context: ()) {
+    fail("no stream route")
+}
+
+type RoutedServer: send {
+    listener: Listener,
+    c: Clock,
+    tasks: Tasks,
+    plans: Latest[RoutedPlan],
+    made: Sender[()],
+    stop: Receiver[u64]
+}
+
+fn run_routed(take job: RoutedServer) waits {
+    let RoutedServer(listener: take listener, c, tasks, plans: take plans, made: take made,
+        stop: take stop) = take job
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let first = latest.read(plans)
+    let initial = arc.share(first.routes)
+    let promotion: http.PromotionConfig[RoutedState, (), (), ()] = http.PromotionConfig(
+        lifecycle: http.promotion_defaults(bytes[RoutedState] + 64), make_state: fn() ->
+        http.ConnectionPlan[RoutedState, ()] {
+        let plan = latest.read(plans)
+        result.unwrap(channel.try_send(made, ()))
+        http.ConnectionPlan(state: RoutedState(routes: arc.share(plan.routes)), retire: None)
+    }, make_stream: fn(_retirement: Option[()]) -> Option[()] {
+        None
+    }, drive: unused_stream, retired: None, make_session: None)
+    let mut cfg = admission_config()
+    cfg.ip_sockets_max = 2
+    let (err, _) = provide.stderr(bytes 0, None)
+    result.unwrap(http.serve_ingress(Listeners(take listeners, None), c, tasks, err, take cfg,
+        StateRoutes(take initial, state_routes), promotion, Some(take stop)))
+}
+
+// expect: run a_head_dispatches_through_its_state_router(network) = true
+fn a_head_dispatches_through_its_state_router(n: Net, c: Clock, tasks: Tasks) -> bool waits {
+    let root = latest.new(routed_plan(true))
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let (made, observed): (Sender[()], Receiver[()]) = channel.new(1)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(tasks, bytes 1048576u64, RoutedServer(listener: take listener, c,
+        tasks, plans: latest.handle(root), made: take made, stop: take stop), run_routed)
+    let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))
+    let query = b"GET /which HTTP/1.1\r\nHost: a\r\n\r\n"
+    let (take from_a, take to_a) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut made_a = take from_a
+    let mut request_a = take to_a
+    // The state is made from plan A before B is published; its head arrives after.
+    result.unwrap(channel.receive_until(observed, until))
+    latest.publish(root, routed_plan(false))
+    send_request(mut request_a, query, until)
+    assert(status(mut made_a, until) == 201)
+    send_request(mut request_a, query, until)
+    assert(status(mut made_a, until) == 201)
+    // A state made after the publication carries plan B.
+    let (take from_b, take to_b) = net.split(result.unwrap(host.connect(n, addr, until)))
+    let mut made_b = take from_b
+    let mut request_b = take to_b
+    result.unwrap(channel.receive_until(observed, until))
+    send_request(mut request_b, query, until)
+    assert(status(mut made_b, until) == 202)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    true
+}
+
 // G-57 §4: one Front admission credit rides an ordinary response or a stream
 // spec until its last wire owner settles. The Front owns the bounded return
 // channel; its capacity covers every outstanding credit.
