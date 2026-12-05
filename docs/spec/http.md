@@ -288,6 +288,10 @@ close. Their numbers also identify the checks used by handlers and bindings.
     become 500 before commit. Only the writer sends 100 or 101. It omits body and framing
     fields on 1xx, 204 and 304, including where a 304 could carry length metadata. HEAD
     sends GET's framing fields and no body. Known-length responses use `Content-Length`.
+    An unmeasured response is chunked on HTTP/1.1 and keeps the connection. On HTTP/1.0 it
+    has neither framing field, and the connection closes after its body (RFC 9112 §6.3,
+    §7.1); a HEAD reply has no body to delimit and keeps the connection. An empty flush is
+    not a chunk. A body its writer abandons gets no last chunk, and the connection closes.
     `response_typed` uses the prepared format and B-5 to measure and write
     `application/json`. Streams use chunked framing on HTTP/1.1 or close delimiting on
     HTTP/1.0, with `Connection: close`.

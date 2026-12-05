@@ -65,7 +65,7 @@ fn media_range(
 ) -> bool waits {
     let r = dir_asset(files, asset_path, fields)
     if r.status != status
-        || response_length(r) != list.len(payload)
+        || response_length(r) != Some(list.len(payload))
         || status != 416 && !asset_has(r, b"Content-Type", b"audio/mpeg")
         || !asset_has(r, b"Accept-Ranges", b"bytes") {
         return false
@@ -167,7 +167,9 @@ fn served(files: assets.Manifest, asset_path: Bytes, expected: Bytes) -> Option[
     let FileBody(span) = view r.body else {
         return None
     }
-    if r.status != 200 || response_length(r) != list.len(expected) || disk_bytes(span) != expected {
+    if r.status != 200
+        || response_length(r) != Some(list.len(expected))
+        || disk_bytes(span) != expected {
         return None
     }
     for f in r.fields {

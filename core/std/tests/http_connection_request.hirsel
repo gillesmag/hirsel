@@ -1227,6 +1227,75 @@ fn http_truncated_chunk(tasks: Tasks) -> bool waits {
     )
 }
 
+fn unmeasured_route(
+    req: http.Request,
+    _scratch: Region,
+    mut _body: http.Responder,
+    _state: (),
+) -> Result[http.Outcome, http.HandlerError] {
+    let broken = http.path(req) == b"/broken"
+    let write: http.BodyWriter = fn(
+        mut _buf: Bytes,
+        flush: scoped fn(Bytes) -> bool waits,
+    ) -> bool waits {
+        flush(b"hel") && !broken && flush(b"") && flush(b"lo")
+    }
+    Ok(Reply(http.response_unmeasured(200, take write)?))
+}
+
+// RFC 9112 §6.3, §7.1: an unmeasured body is chunked to HTTP/1.1, keeping the connection, and
+// ends with the connection for HTTP/1.0. An empty flush is not the last chunk, and a writer
+// that gives up leaves the body without one. HEAD carries the GET framing and keeps the
+// connection either way.
+// expect: run http_unmeasured_reply_framing(tasks) = true
+fn http_unmeasured_reply_framing(tasks: Tasks) -> bool waits {
+    coalesced_wire(
+        tasks,
+        fn(n: Net, c: Clock, group: Tasks) -> bool waits {
+            let mut routes: router.Builder[()] = router.builder()
+            for path in ["/u", "/broken"] {
+                result.unwrap(router.add(mut routes, "GET", path, router.raw(unmeasured_route)))
+            }
+            let cfg = request_config()
+            let (
+                _server,
+                addr,
+            ) = listen_requests(n, c, group, discard_diagnostics(), take cfg, take routes, ())
+            let date = "Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\r\n"
+            let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\(date)"
+            let body = "3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n"
+            let closing = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\(date)"
+            let eleven = exchange(
+                n,
+                c,
+                addr,
+                b"GET /u HTTP/1.1\r\nHost: a\r\n\r\nHEAD /u HTTP/1.1\r\nHost: a\r\n\r\n",
+                b"GET /u HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            )
+            let ten = exchange(
+                n,
+                c,
+                addr,
+                b"HEAD /u HTTP/1.0\r\nConnection: keep-alive\r\n\r\nGET /u HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+                b"GET /u HTTP/1.0\r\n\r\n",
+            )
+            let broken = exchange(
+                n,
+                c,
+                addr,
+                b"GET /broken HTTP/1.1\r\nHost: a\r\n\r\n",
+                b"GET /u HTTP/1.1\r\nHost: a\r\n\r\n",
+            )
+            eleven == string.as_bytes("\(chunked)\(body)\(chunked)\(closing)\(body)")
+                && ten
+                    == string.as_bytes(
+                        "HTTP/1.0 200 OK\r\nConnection: keep-alive\r\n\(date)HTTP/1.0 200 OK\r\nConnection: close\r\n\(date)hello",
+                    )
+                && broken == string.as_bytes("\(chunked)3\r\nhel\r\n")
+        },
+    )
+}
+
 // expect: run http_serving_grant(tasks) = true
 fn http_serving_grant(tasks: Tasks) -> bool waits {
     coalesced_wire(

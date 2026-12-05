@@ -15,9 +15,9 @@ type ResponseBody: send =
     OwnedBody(FrozenBytes)
     | SharedBody(http_writer.SharedPayload)
     | JsonBody(Bytes, Arc[json.JsonPlan], u64, u64, u64)
-    | MeasuredBody(u64, BodyWriter)
+    | MeasuredBody(Option[u64], BodyWriter)
     | FileBody(http_writer.FileSpan)
-    | WorkerBody(u64)
+    | WorkerBody(Option[u64])
 
 pub opaque type Response: send {
     status: u16,
@@ -131,7 +131,17 @@ pub fn response_measured(
     length: u64,
     take write: BodyWriter,
 ) -> Result[Response, ResponseError] noalloc {
-    response_with(status, MeasuredBody(length, take write), false)
+    response_with(status, MeasuredBody(Some(length), take write), false)
+}
+
+/// Creates a response of unknown length whose body uses the connection buffer. HTTP/1.1
+/// frames it chunked and keeps the connection; HTTP/1.0 ends it by closing the connection
+/// (RFC 9112 §6.3, §7.1).
+pub fn response_unmeasured(
+    status: u16,
+    take write: BodyWriter,
+) -> Result[Response, ResponseError] noalloc {
+    response_with(status, MeasuredBody(None, take write), false)
 }
 
 /// Returns the HTTP status code of a built response.
@@ -162,15 +172,20 @@ fn response_with(
     ))
 }
 
-fn response_length(r: Response) -> u64 noalloc {
+fn response_length(r: Response) -> Option[u64] noalloc {
     match r.body {
-        OwnedBody(data) => list.len(bytebuf.as_bytes(data)),
-        SharedBody(data) => list.len(http_writer.shared_bytes(data)),
-        JsonBody(_, _, _, _, length) => length,
+        OwnedBody(data) => Some(list.len(bytebuf.as_bytes(data))),
+        SharedBody(data) => Some(list.len(http_writer.shared_bytes(data))),
+        JsonBody(_, _, _, _, length) => Some(length),
         MeasuredBody(length, _) => length,
         WorkerBody(length) => length,
-        FileBody(span) => span.length,
+        FileBody(span) => Some(span.length),
     }
+}
+
+// An unmeasured body sent to HTTP/1.0 has no chunked coding, so only the close ends it.
+fn close_delimited(r: Response, version: u8, suppress: bool) -> bool noalloc {
+    version == 0 && !suppress && http_writer.has_body(r.status) && response_length(r) == None
 }
 
 pub fn check_response_field(name: Bytes, value: Bytes) -> Result[(), HandlerError] noalloc {
@@ -242,7 +257,12 @@ fn response_head(
         }
     }
     if http_writer.has_body(r.status) {
-        http_writer.content_length(mut out, response_length(r))?
+        match response_length(r) {
+            Some(n) => http_writer.content_length(mut out, n)?,
+            None => if version == 1 {
+                http_writer.head_text(mut out, "Transfer-Encoding: chunked\r\n")?
+            },
+        }
     }
     if close {
         http_writer.head_text(mut out, "Connection: close\r\n")?

@@ -344,6 +344,7 @@ fn send_response(
             )))
         }
     }
+    let chunked = version == 1 && response_length(r) == None
     let sent = if suppress || !http_writer.has_body(r.status) {
         write_succeeded(http_writer.write_guarded_progress(
             mut b.writer,
@@ -412,7 +413,7 @@ fn send_response(
                 mut b.committed,
             )),
             WorkerBody(_) => if let Some(active) = pipe {
-                write_worker_body(active, mut b, mut out, write_end, r.auth_guard)
+                write_worker_body(active, mut b, mut out, chunked, write_end, r.auth_guard)
             } else {
                 false
             },
@@ -423,6 +424,7 @@ fn send_response(
                 mut b.writer,
                 mut out,
                 write,
+                chunked,
                 b.clock,
                 write_end,
                 b.stop,
@@ -705,6 +707,7 @@ fn write_worker_body(
     pipe: WriterPipe,
     mut b: WireBody,
     mut out: Bytes,
+    chunked: bool,
     deadline: u64,
     check: Option[stream_watch.Guard],
 ) -> bool waits {
@@ -726,15 +729,21 @@ fn write_worker_body(
     if let Error(_) = channel.send(pipe.answers, RenderBuffer(replace(mut out, list.new()))) {
         return false
     }
+    let mut prefix: Bytes = if chunked {
+        list.with_capacity(http_writer.CHUNK_PREFIX_BYTES)
+    } else {
+        list.new()
+    }
     let mut ok = true
     while let Ok(take command) = channel.receive(pipe.commands) {
         match take command {
             Chunk(take block) => {
                 if ok {
-                    ok = write_succeeded(http_writer.write_guarded(
+                    ok = write_succeeded(http_writer.write_block(
                         mut b.writer,
-                        b"",
+                        mut prefix,
                         block,
+                        chunked,
                         b.clock,
                         deadline,
                         b.stop,
@@ -747,7 +756,16 @@ fn write_worker_body(
             },
             Written(take buffer, completed) => {
                 out = take buffer;
-                return ok && completed
+                return ok
+                    && completed
+                    && http_writer.end_blocks(
+                        mut b.writer,
+                        chunked,
+                        b.clock,
+                        deadline,
+                        b.stop,
+                        check,
+                    )
             },
             _ => return false,
         }
@@ -1224,6 +1242,7 @@ fn handle_reply[S: send, E: send](
         || reply.close
         || b.fault != None
         || abandon_expect
+        || close_delimited(reply, version, suppress)
     let sent = send_response(mut b, mut out, reply, version, suppress, close, cfg, mut cache, pipe)
     reply.release = None
     if let Some(take permit) = replace(mut reply.read_permit, None) {

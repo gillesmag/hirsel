@@ -254,6 +254,16 @@ body, `Content-Length` is the number of selected bytes. A `HEAD` response
 keeps that length and omits the body. An empty slice has length zero.
 [Stream slices](stream.md).
 
+`response_measured(status, length, take write)` sends `length` bytes that the
+`BodyWriter` produces through the connection's output buffer.
+`response_unmeasured(status, take write)` does the same for a body whose length is
+not known before it is written: HTTP/1.1 gets `Transfer-Encoding: chunked`, one
+chunk per non-empty flush, and keeps the connection. HTTP/1.0 cannot carry
+chunked, so the reply has no framing field and the connection closes after the
+body (RFC 9112 §6.3, §7.1). A writer that returns false leaves the body without
+its last chunk, and the connection closes. A `HEAD` reply sends the same framing
+fields and no body.
+
 `response_typed(status, format, value)` sends
 `application/json` using a prepared [JSON format](json.md). It encodes the
 value once and measures the exact length before the connection streams the

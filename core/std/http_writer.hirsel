@@ -249,13 +249,16 @@ pub fn write_measured(
     signal: Option[http.DrainSignal],
 ) -> bool waits {
     let mut started = false
-    guarded_measured(mut writer, mut out, write, c, deadline, signal, None, mut started)
+    guarded_measured(mut writer, mut out, write, false, c, deadline, signal, None, mut started)
 }
 
+/// With `chunked`, frames each flushed block as one chunk and ends a complete body with
+/// the last chunk; a body the writer abandons gets no last chunk.
 pub fn guarded_measured(
     mut writer: WriteHalf,
     mut out: Bytes,
     write: http.BodyWriter,
+    chunked: bool,
     c: Clock,
     deadline: u64,
     signal: Option[http.DrainSignal],
@@ -277,13 +280,55 @@ pub fn guarded_measured(
         return false
     }
     list.clear(mut out)
+    let mut prefix: Bytes = if chunked {
+        list.with_capacity(CHUNK_PREFIX_BYTES)
+    } else {
+        list.new()
+    }
     let flush = scoped fn(chunk: Bytes) -> bool waits {
-        match write_guarded(mut writer, b"", chunk, c, deadline, signal, check) {
+        match write_block(mut writer, mut prefix, chunk, chunked, c, deadline, signal, check) {
             Ok(()) => true,
             Error(_) => false,
         }
     }
-    write(mut out, flush)
+    write(mut out, flush) && end_blocks(mut writer, chunked, c, deadline, signal, check)
+}
+
+/// Sixteen hex digits and CRLF frame the largest chunk.
+pkg const CHUNK_PREFIX_BYTES: u64 = 18
+
+// An empty block is skipped: framed, it would be the last chunk.
+pkg fn write_block(
+    mut writer: WriteHalf,
+    mut prefix: Bytes,
+    block: Bytes,
+    chunked: bool,
+    c: Clock,
+    deadline: u64,
+    signal: Option[http.DrainSignal],
+    check: Option[stream_watch.Guard],
+) -> Result[(), NetError] waits {
+    if list.len(block) == 0 {
+        return Ok(())
+    }
+    write_piece(mut writer, mut prefix, block, chunked, c, deadline, signal, check, None)
+}
+
+pkg fn end_blocks(
+    mut writer: WriteHalf,
+    chunked: bool,
+    c: Clock,
+    deadline: u64,
+    signal: Option[http.DrainSignal],
+    check: Option[stream_watch.Guard],
+) -> bool waits {
+    if !chunked {
+        return true
+    }
+    match write_guarded(mut writer, b"0\r\n\r\n", b"", c, deadline, signal, check) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
 }
 
 /// A fixed-length span of one version of a file, named by its size and modification time.
