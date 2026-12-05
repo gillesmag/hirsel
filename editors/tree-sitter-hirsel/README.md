@@ -19,7 +19,10 @@ npm ci
 ```
 
 The corpus check parses every `.hirsel` file under `core/`, every Hirsel fence
-in the spec, and the primer when present. Existing syntax refusal markers
+in the spec, and the primer when present. It also reads the compiler's keyword
+table in `crates/hirsel-core-syntax/src/symbols.rs`: the grammar must reserve
+exactly the compiler's keywords, and every other fixed word must parse as an
+identifier in each binding and identifier position. Existing syntax refusal markers
 require an error on the marked line. Semantic refusals must parse cleanly.
 The editor parser accepts function signatures because core and foreign
 modules use them and Tree-sitter does not read package manifests.

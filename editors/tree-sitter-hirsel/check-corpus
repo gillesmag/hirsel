@@ -3,6 +3,7 @@
 
 import argparse
 import ctypes
+import json
 import os
 import re
 import subprocess
@@ -38,6 +39,48 @@ DOC_SYNTAX_REFUSALS = {
     # MEM-2 refuses a postfix `in`, which the expression grammar does not have.
     ("docs/spec/syntax.md", b"MEM-2", b"fn placed(r: Region) { let _ = Own(n: 1) in r }"),
 }
+
+
+SYMBOLS = ROOT / "crates/hirsel-core-syntax/src/symbols.rs"
+# Each position takes an identifier in the compiler. A word the compiler does not
+# reserve must parse there, even where the grammar also uses it contextually.
+IDENTIFIER_POSITIONS = [
+    "fn {w}() {{}}", "fn f({w}: u64) -> u64 {{ {w} }}", "type T {{ {w}: u64 }}",
+    "fn f() {{ let {w} = 1 }}", "fn f() {{ let mut {w}: u64 = 1 }}", "fn f() {{ let take {w} = x }}",
+    "fn f() {{ let ({w}, a) = x }}", "fn f() {{ let P({w}, a) = x }}", "fn f() {{ let P(a: {w}) = x }}",
+    "fn f() {{ let P({w}: a) = x }}", "fn f() {{ match x {{ {w} => {w} }} }}",
+    "fn f() {{ match x {{ Some({w}) => {w}, None => 0 }} }}",
+    "fn f() {{ match x {{ A({w}) | B({w}) => {w} }} }}", "fn f() {{ if let Some({w}) = x {{}} }}",
+    "fn f() {{ for {w} in xs {{}} }}", "fn f() {{ fn({w}: u64) {{ {w} }} }}",
+    "fn f() {{ x ?=> |{w}| {w} }}", "fn f() {{ g({w}).{w} }}", "fn f() {{ T({w}: 1) }}",
+]
+
+
+def compiler_words():
+    """Read the compiler's reserved words and its other fixed identifier words."""
+    source = SYMBOLS.read_text()
+    fixed = {name: text for text, name in re.findall(r'"([^"]+)" => sym::(\w+),', source)}
+    body = re.search(r"pub fn keyword_symbol\(.*?matches!\(\s*s,(.*?)\)", source, re.S)
+    names = re.findall(r"sym::(\w+)", body[1]) if body else []
+    if not fixed or not names or any(name not in fixed for name in names):
+        raise ValueError(f"{SYMBOLS.relative_to(ROOT)}: cannot read fixed_symbol and keyword_symbol")
+    reserved = {fixed[name] for name in names}
+    words = {text for text in fixed.values() if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", text)}
+    return reserved, words - reserved - {"_"}
+
+
+def check_words(parser):
+    reserved, contextual = compiler_words()
+    grammar = json.loads((GRAMMAR / "src/grammar.json").read_text())
+    ours = {word["value"] for word in grammar["reserved"]["global"]}
+    issues = [f"grammar reserves {word!r}, which the compiler does not" for word in sorted(ours - reserved)]
+    issues += [f"compiler reserves {word!r}, which the grammar does not" for word in sorted(reserved - ours)]
+    for word in sorted(contextual):
+        for position in IDENTIFIER_POSITIONS:
+            source = position.format(w=word)
+            if parser.parse(source.encode()).root_node.has_error:
+                issues.append(f"contextual word {word!r} is refused as an identifier: {source}")
+    return len(contextual), issues
 
 
 def load_parser(library, language_name="hirsel"):
@@ -149,6 +192,8 @@ def run(library):
         parser, comments, "contextual removed field",
         b"type Deletion: codec { removed: bool, removed note: String }",
     )
+    word_count, word_issues = check_words(parser)
+    issues.extend(word_issues)
     for path in sorted((ROOT / "core").rglob("*.hirsel")):
         negative, errors = check(parser, comments, path.relative_to(ROOT).as_posix(), path.read_bytes())
         issues.extend(errors)
@@ -174,6 +219,7 @@ def run(library):
     print(
         f"{source_count} core files ({source_negative} syntax-negative), "
         f"{fence_count} Hirsel fences ({fence_negative} syntax-negative), "
+        f"{word_count} contextual words, "
         f"{len(issues)} unexpected parse results"
     )
     return bool(issues)

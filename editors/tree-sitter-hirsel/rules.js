@@ -315,7 +315,9 @@ module.exports = (name, entry, data = false) => grammar({
       $.binding_pattern, $.mut_pattern, $.wildcard_pattern, $.literal_pattern, $.range_pattern,
       $.tuple_pattern, $.constructor_pattern,
     ),
-    binding_pattern: $ => prec(1, seq(optional(seq('take', optional('mut'))), field('name', $.identifier))),
+    binding_pattern: $ => prec(1, seq(
+      optional(seq('take', optional('mut'))), field('name', choice($.identifier, alias('bound', $.identifier))),
+    )),
     mut_pattern: $ => seq('mut', field('name', $.identifier)),
     wildcard_pattern: _ => '_',
     literal_pattern: $ => $._scalar,
