@@ -127,12 +127,9 @@ def signed_launcher_law(root, target, launcher, fault, worker, versions):
         if version == C:
             host["assets"] = [{**a,"sha256":sha256(update_image).hexdigest()} if a["role"] == "launcher"
                               else a for a in helpers]
-        record = dict(schema=2, tag=tag, commit="0"*40, published_at=1700000000,
+        record = dict(schema=3, tag=tag, commit="0"*40, published_at=1700000000,
                       sums_sha256=sha256(sums).hexdigest(), hosts=[host],
                       **{"class": "pre" if "-" in version else "stable"})
-        if record["class"] == "pre":
-            record.update(schema=3, evidence=dict(release_gates="passed", selected_tests="passed",
-                                                   workspace_laws="passed"))
         records[version] = record
         digest, envelope = signed(b"record",record,delegate)
         (catalog / "tags" / f"{tag}.json").write_text(envelope)
