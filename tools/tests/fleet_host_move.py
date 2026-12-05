@@ -161,8 +161,8 @@ def move(hirsel, work, receipt):
             link_identity(state / "fleet", f"host-{node}")
             endpoint = address()
             host_settings = ("--set", "host.max_places=4", "--set", "host.idle_ms=300000")
-            receipt = redeem_host(hirsel, state, control, endpoint, env, bucket=True,
-                                  settings=host_settings)
+            redeemed = redeem_host(hirsel, state, control, endpoint, env, bucket=True,
+                                   settings=host_settings)
             command = [hirsel, "dev", "launcher", "--control", state / "launcher.sock",
                        "--state", state, "--operator-listen", state / "operator.sock",
                        *host_settings, "--set", "host.fleet.listen=" + endpoint,
@@ -176,7 +176,7 @@ def move(hirsel, work, receipt):
             except (OSError, ValueError) as error:
                 error.add_note(log.read_text())
                 raise
-            enroll_host(state, receipt)
+            enroll_host(state, redeemed)
             cache = state / "web/live"
             cache.mkdir(parents=True)
             spec = state / "web"
