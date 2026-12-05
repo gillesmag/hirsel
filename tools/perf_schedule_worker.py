@@ -108,9 +108,10 @@ def build(request, repository, work, deadline):
                                                                     if kind == "runtime" else "compiler_sha256"]}
             compiler["provenance"] = receipt["shipping"]
         if any(Path(asset["path"]).is_file() and os.access(asset["path"], os.X_OK) for asset in complete.values()):
-            llvm = checkout / "tools/buck2/toolchains/llvm-files"
-            for directory in ("engine", "lib"):
-                snapshot_output(llvm / directory, checkout, snapshot, deadline)
+            llvm = checkout / LLVM_FILES
+            for entry in ("engine", "lib", *LLVM_TOOLS):
+                snapshot_output(llvm / entry, checkout, snapshot, deadline)
+            snapshot_output(checkout / PROJECTIONS, checkout, snapshot, deadline)
         receipt["identity_s"] = time.monotonic() - started
         receipt["artifacts"] = complete
         if execution["returncode"]:
@@ -167,8 +168,17 @@ def copy_input(source, destination):
         shutil.copy2(source, destination)
 
 
-LAW_SOURCE = ("core/core", "core/std", "core/programs", "core/tools",
-              "tools/lib", "tools/perf_board", "tools/perf-check-worker", "tools/toolchain-dist/hcfg.py")
+CHECK_SOURCE = ("core/core", "core/std", "core/programs", "core/tools", "core/vendor", "tools/capped",
+                "tools/lib", "tools/loopback_peer.py", "tools/perf_board", "tools/perf-check-worker",
+                "tools/toolchain-dist/hcfg.py")
+TOOLCHAIN = "//:hirsel-toolchain"
+COMPILER = "//:hirsel-cli-bin-hirsel"
+# A built compiler's RPATH names the LLVM engine six directories above it, the check scripts link
+# with hirsel-clang from the same tree, and they read package configs through the projections
+# prepare.py computed for the pinned sources.
+LLVM_FILES = "tools/buck2/toolchains/llvm-files"
+LLVM_TOOLS = ("bin/hirsel-clang", "bin/clang", "bin/ld.lld")
+PROJECTIONS = ".buck2/config-projections.json"
 SDK_CLIENT_TREES = ("crates/hirsel-sdk/client", "sdk/client")
 
 
@@ -185,11 +195,11 @@ def source_trees(paths, repository, sha, deadline):
     return [tracked[0] if path == sdk else path for path in paths]
 
 
-def stage_law_source(request, repository, work, kit, deadline):
-    archive = work / "law-source.tar"
-    source = kit / "law-source"
+def stage_check_source(request, repository, work, kit, deadline):
+    archive = work / "check-source.tar"
+    source = kit / "check-source"
     try:
-        command(["git", "archive", "--output", archive, request["sha"], *LAW_SOURCE],
+        command(["git", "archive", "--output", archive, request["sha"], *CHECK_SOURCE],
                 deadline, cwd=repository)
         with tarfile.open(archive) as tracked:
             tracked.extractall(source, filter="data")
@@ -197,14 +207,42 @@ def stage_law_source(request, repository, work, kit, deadline):
         archive.unlink(missing_ok=True)
 
 
+def check_destination(target, output):
+    """The toolchain goes on the Boat guest's PATH. Any other output keeps its depth under the
+    check source, which its RPATH counts up to the LLVM files. Boat refuses a buck-out directory
+    in a bundle, so the outputs root is renamed."""
+    if target == TOOLCHAIN:
+        return "toolchain"
+    root, *path = Path(output["source"]).relative_to(output["checkout"]).parts
+    if root != "buck-out":
+        raise ValueError(f"{target} is not a Buck output")
+    return str(PurePosixPath("check-source", "outputs", *path))
+
+
+def stage_compiler_support(output, kit):
+    """Ship the compiler's LLVM files and config projections from the build snapshot it was pinned with."""
+    snapshot = Path(output["path"])
+    for _ in Path(output["source"]).relative_to(output["checkout"]).parts:
+        snapshot = snapshot.parent
+    source = snapshot / LLVM_FILES
+    for entry in ("engine", "lib/clang", *LLVM_TOOLS, *(
+            str(path.relative_to(source)) for path in sorted((source / "lib").glob("*.so.*")))):
+        copy_input(source / entry, kit / "check-source" / LLVM_FILES / entry)
+    copy_input(snapshot / PROJECTIONS, kit / "check-source" / PROJECTIONS)
+
+
 def prepare_kit(request, repository, work, deadline=None):
     kit = work / "kit"
     kit.mkdir()
     staged = {}
     entries = request["kit"]
-    if request.get("pool") == "boat-law":
-        stage_law_source(request, repository, work, kit, deadline)
-        entries = [{"target": "//:hirsel-toolchain", "destination": "toolchain"}]
+    boat = request.get("pool") == BOAT_LAW_POOL
+    if boat:
+        stage_check_source(request, repository, work, kit, deadline)
+        entries = [{"target": target, "destination": check_destination(target, request["artifacts"][target])}
+                   for target in request["targets"]]
+        if COMPILER in request["targets"]:
+            stage_compiler_support(request["artifacts"][COMPILER], kit)
     for entry in entries:
         destination = relative(entry["destination"])
         if "target" in entry:
@@ -242,10 +280,10 @@ def prepare_kit(request, repository, work, deadline=None):
         artifacts[target] = {"sha256": output["sha256"], "paths": paths, "files": files, "checkout": output["checkout"]}
     guest = request | {"artifacts": artifacts, "evidence_output": evidence,
                        "evidence_dir": f"dispatch/{request['id']}/returned/{evidence}"}
-    if request.get("pool") == "boat-law":
-        guest.update(command=["law-source/tools/perf-check-worker"])
+    if boat:
+        guest.update(command=["check-source/tools/perf-check-worker"])
     write_json(kit / "perf-request.json", guest)
-    if request.get("pool") == "boat-law" and request.get("law_subjects"):
+    if boat and request.get("law_subjects"):
         members_map = request.get("law_subject_members", {})
         for index, subject in enumerate(request["law_subjects"], 1):
             slug = _law_slug(subject)
@@ -315,7 +353,7 @@ def measure_boat(request, repository, work, deadline, receiver):
                 "--ttl", str(request["seconds"] + BOAT_TRANSFER_SECONDS + 2 * RETURN_GRACE),
                 "--log-dir", str(logs), "--bundle-cache", str(archives),
                 "--fetch", f"{EVENTS}:{returned}", "--fetch", f"{evidence}:{returned}",
-                "--controller", TOOLS / "perf_board_transport.py", f"law-{request['id']}", kit, remote]
+                "--controller", TOOLS / "perf_board_transport.py", f"{request['suite']}-{request['id']}", kit, remote]
     env = os.environ | {"HIRSEL_PERF_SUBMIT": json.dumps(receiver), "HIRSEL_PERF_ATTEMPT": request["id"]}
     try:
         status = run_logged(argv, work, deadline, env=env)
@@ -412,10 +450,10 @@ def work_attempt(request, repository, work, deadline, receiver):
     if phase != "measure":
         raise ValueError(f"unsupported dispatch phase: {phase}")
     if request["pool"] == "boat":
-        raise ValueError("the board dispatches only nightly Laws to Boat")
+        raise ValueError("the board dispatches only nightly check shards to Boat")
     if request["pool"] == BOAT_LAW_POOL:
-        if request["suite"] != "laws" or "subjects" not in request["ticket"]:
-            raise ValueError("the law Boat pool requires a nightly law check shard")
+        if "subjects" not in request["ticket"]:
+            raise ValueError("the Boat check pool requires a nightly check shard")
         return measure_boat(request, repository, work, deadline, receiver)
     if "slice" in request["reservation"]:
         return measure_kiln(request, repository, work, deadline, receiver)

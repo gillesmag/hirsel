@@ -52,7 +52,7 @@ def registrations(path, catalog):
         if job.owner != catalog.suites[job.suite]["owner"]:
             raise ValueError(f"{job.suite}/{job.shard} owner differs from its catalog booking")
         if job.pool == BOAT_LAW_POOL and booked["kind"] != "check":
-            raise ValueError("the law Boat pool requires a nightly law check shard")
+            raise ValueError("the Boat check pool requires a nightly check shard")
         if job.host not in booked["hosts"]:
             raise ValueError(f"{job.suite}/{job.shard} host class differs from its catalog booking")
         kiln = kiln_route(job.pool, job.reservation)

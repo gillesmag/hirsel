@@ -4,9 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -22,7 +24,8 @@ class PerfScheduleLaw(unittest.TestCase):
         import time
         from perf_board.deployment import LANGUAGE_SOURCE
         from perf_build import Deadline
-        from perf_schedule_worker import LAW_SOURCE, SDK_CLIENT_TREES, prepare_kit
+        from perf_schedule_worker import (CHECK_SOURCE, COMPILER, LLVM_FILES, LLVM_TOOLS, PROJECTIONS,
+                                          SDK_CLIENT_TREES, TOOLCHAIN, prepare_kit)
 
         if git := os.environ.get("HIRSEL_PERF_TEST_GIT"):
             path = os.pathsep.join((str(Path(git).resolve() / "bin"), os.environ.get("PATH", os.defpath)))
@@ -33,7 +36,7 @@ class PerfScheduleLaw(unittest.TestCase):
             repository.mkdir()
             # Keep the archive fixture small. Its Python imports are the real kit sources.
             modules = ("perf_board/wire.py", "lib/__init__.py", "lib/atomic.py", "lib/hcfg.py")
-            for entry in dict.fromkeys((*LANGUAGE_SOURCE, *LAW_SOURCE)):
+            for entry in dict.fromkeys((*LANGUAGE_SOURCE, *CHECK_SOURCE)):
                 path = repository / entry
                 file = path if path.suffix or path.name in ("capped", "perf-check-worker") else path / "fixture"
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -53,9 +56,20 @@ class PerfScheduleLaw(unittest.TestCase):
             toolchain = root / "toolchain"
             toolchain.mkdir()
             (toolchain / "hirsel").touch()
-            artifacts = {"//:hirsel-toolchain": {"path": str(toolchain), "sha256": "fixture", "checkout": ""}}
+            artifacts = {TOOLCHAIN: {"path": str(toolchain), "sha256": "fixture", "checkout": ""}}
+            # A compiler pinned in a build snapshot, as build() leaves it with its LLVM files.
+            snapshot = root / "build/artifacts"
+            binary = "buck-out/v2/art/root/0/__hirsel-cli-bin-hirsel__/hirsel"
+            for entry in (binary, f"{LLVM_FILES}/engine/libLLVM.so.23.1", f"{LLVM_FILES}/lib/clang/fixture",
+                          f"{LLVM_FILES}/lib/libLLVM.so.23.1", *(f"{LLVM_FILES}/{tool}" for tool in LLVM_TOOLS),
+                          PROJECTIONS):
+                (snapshot / entry).parent.mkdir(parents=True, exist_ok=True)
+                (snapshot / entry).touch()
+            artifacts[COMPILER] = {"path": str(snapshot / binary), "sha256": "fixture", "checkout": "/checkout",
+                                   "source": f"/checkout/{binary}"}
+            screen = runpy.run_path(str(TOOLS / "boat-dispatch"), run_name="boat")["check_input"]
             for pool, source, pin, paths, sdk_path in (
-                ("boat-law", "law-source", tree, LANGUAGE_SOURCE, None),
+                ("boat-law", "check-source", tree, LANGUAGE_SOURCE, None),
                 ("kiln-new.example", "source", tree, LANGUAGE_SOURCE, sdk),
                 ("kiln-old.example", "source", old_tree, LANGUAGE_SOURCE, old_sdk),
                 ("kiln-fixture.example", "source", tree,
@@ -65,8 +79,14 @@ class PerfScheduleLaw(unittest.TestCase):
                     work = root / f"{pool}-{pin}"
                     work.mkdir()
                     request = {"pool": pool, "sha": pin, "id": pool, "artifacts": artifacts,
-                               "kit": [{"tree": paths, "destination": "source"}]}
+                               "targets": [TOOLCHAIN, COMPILER], "kit": [{"tree": paths, "destination": "source"}]}
                     kit = prepare_kit(request, repository, work, Deadline(time.monotonic, time.monotonic() + 10))
+                    if pool == "boat-law":
+                        for path in kit.rglob("*"):
+                            screen(path.relative_to(kit))
+                        compiler, = kit.rglob("__hirsel-cli-bin-hirsel__/hirsel")
+                        # The compiler's RPATH is $ORIGIN/../../../../../../ the LLVM files.
+                        self.assertTrue((compiler.parents[6] / LLVM_FILES / "engine/libLLVM.so.23.1").is_file())
                     if sdk_path:
                         self.assertTrue((kit / source / sdk_path / "fixture").is_file())
                     subprocess.run(
@@ -116,15 +136,97 @@ class PerfScheduleLaw(unittest.TestCase):
         from perf_schedule import Job
         from perf_schedule_worker import work_attempt
 
+        with self.assertRaisesRegex(ValueError, "only nightly check shards"):
+            Job("awfy", "main", "zen5", 86400, 0, 60, resource="boat")
         for pool in ("boat", "boat-law"):
             with self.subTest(pool=pool):
-                with self.assertRaisesRegex(ValueError, "only nightly Laws"):
-                    Job("awfy", "main", "zen5", 86400, 0, 60, resource=pool)
                 request = {"phase": "measure", "pool": pool, "suite": "awfy", "ticket": {}}
                 with (patch("perf_schedule_worker.prepare_kit") as prepare,
-                      self.assertRaisesRegex(ValueError, "nightly [Ll]aw")):
+                      self.assertRaisesRegex(ValueError, "nightly check shard")):
                     work_attempt(request, None, None, None, None)
                 prepare.assert_not_called()
+
+    def test_a_boat_check_failure_reaches_the_board_as_the_same_red_as_a_local_one(self):
+        sys.path.insert(0, str(TOOLS))
+        from perf_board import check_jobs
+        from perf_schedule import Job, Schedule
+
+        runtime = runpy.run_path(str(TOOLS / "perf-schedule"))
+        Controller, Receiver = runtime["Controller"], runtime["Receiver"]
+        suite, sha = "store-disk-bench", "5" * 40
+
+        class Killed(BaseException):
+            pass
+
+        def contents_mismatch(w):
+            return check_jobs.verdict(1)
+
+        def killed_after_start(w):
+            raise Killed
+
+        def guest(argv, env):
+            """The check worker as the Boat guest or the controller lane runs it, or 124 when killed."""
+            if check is None:
+                return 1
+            with (patch.dict(os.environ, env), patch.object(sys, "argv", argv),
+                  patch.dict(check_jobs.CHECKS, {suite: check})):
+                try:
+                    return check_jobs.main()
+                except Killed:
+                    return 124
+
+        def boat_dispatch(argv, work, deadline, *, cwd=None, env=None, stdin=None):
+            kit = Path(argv[-2])
+            os.chdir(kit)
+            try:
+                status = guest(["perf-check-worker", "perf-request.json"],
+                               {"HIRSEL_PERF_EMIT": str(kit / "perf-board-emit"), "HIRSEL_PERF_SUBMIT": ""})
+            finally:
+                os.chdir(TOOLS)
+            if (kit / "perf-events").is_dir():
+                shutil.copytree(kit / "perf-events", work / "returned/perf-events")
+            return status
+
+        def controller_lane(argv, work, deadline, *, cwd=None, env=None, stdin=None):
+            return guest(["perf-check-worker", str(argv[-1])],
+                         {"HIRSEL_PERF_EMIT": "", "HIRSEL_PERF_SUBMIT": env["HIRSEL_PERF_SUBMIT"]})
+
+        def unit_gone(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, "LoadState=not-found\n", "")
+
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        self.enterContext(patch.dict(os.environ, {"PATH": os.environ.get("PATH", os.defpath)}))
+        for check, expected in ((contents_mismatch, "failed"), (killed_after_start, "timed-out"),
+                                (None, "startup-failed")):
+            outcomes = {}
+            for pool, lane in (("boat-law", boat_dispatch), ("controller", controller_lane)):
+                with self.subTest(expected=expected, pool=pool), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    now = int(time.time())
+                    job = Job(suite, "main", pool, 86400, now % 86400, 600, owner="verification",
+                              command=("tools/perf-check-worker",))
+                    schedule = Schedule(root)
+                    self.addCleanup(schedule.close)
+                    schedule.select(sha, [job], now, {sha: 0}, canonical=())
+                    request, = schedule.claim(now)
+                    catalog = root / "catalog.json"
+                    catalog.write_text(json.dumps({"hosts": {pool: {}}, "suites": {suite: {
+                        "owner": "verification", "shards": {"main": {
+                            "kind": "check", "hosts": [pool], "subjects": ["main"]}}}}}))
+                    receiver = Receiver(root, catalog)
+                    controller = Controller(schedule, root, receiver)
+                    with (patch.dict(Controller.launch.__globals__, {"control": unit_gone}),
+                          patch("perf_schedule_worker.stage_check_source"),
+                          patch("perf_schedule_worker.select_checkout"),
+                          patch("perf_schedule_worker.run_logged", side_effect=lane)):
+                        controller.launch(request, [])
+                        runtime["worker"](SimpleNamespace(attempt=request["id"], repository=root), schedule,
+                                          receiver)
+                        controller.reconcile(now + 1)
+                    status, = receiver.store.check_status(job=suite)
+                    outcomes[pool] = status["outcome"]
+            self.assertEqual(outcomes, {"boat-law": expected, "controller": expected})
 
     def test_controller_refuses_toolchain_recipes(self):
         sys.path.insert(0, str(TOOLS))

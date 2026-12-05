@@ -83,8 +83,8 @@ def check_plan(settings, manifest, law_seconds=None):
                 configured = configured | {"enabled": False}
         cadence = meta["cadence"]
         pool = route.get("resource", route["host"])
-        if pool == "boat" or (pool == BOAT_LAW_POOL and suite != "laws"):
-            raise ValueError("the board dispatches only nightly Laws to Boat")
+        if pool == "boat":
+            raise ValueError("the board dispatches only nightly check shards to Boat")
         if suite == "laws" and pool == BOAT_LAW_POOL and len(spec["shards"]) > 1:
             interval, offset, _, _ = PROFILE["laws"]
             capacity = law_capacity(meta["seconds"])

@@ -52,6 +52,8 @@ JOBS = {
     "containment": Job(7200, (COMPILER, RUNTIME, SCRIPTED, EVALUATOR)),
     "ownership": Job(3600, (COMPILER, RUNTIME, EVALUATOR)),
     "media-vectors": Job(900, (TOOLCHAIN,)),
+    # Its fsync ladders may not run on the controller.
+    "store-disk-bench": Job(1800, (COMPILER, SHIPPING_RUNTIME), "boat-law"),
     "w2-damage": Job(3600, (COMPILER, SCRIPTED, CRASH)),
     "n1-browser-room": Job(3600, (TOOLCHAIN,)),
     "sanitizers-miri": Job(7200),
@@ -183,7 +185,8 @@ class Worker:
             self.completed.add(subject)
 
     def command(self, command, *, name="run", timeout=None, affinity=CPUS, env=None, output=None):
-        if affinity:
+        # The controller's check CPUs do not exist on a Boat guest, which owns the whole VM.
+        if affinity and not self.emit:
             command = ["taskset", "-c", affinity, *command]
         if timeout:
             command = ["timeout", "--kill-after=30s", str(timeout), *command]
@@ -375,7 +378,7 @@ def law_package(w, subject, output, seconds):
     # unit budget stops the worker. No law action gets a larger deadline.
     name = str((output / "run").relative_to(w.out))
     code = w.command(python("core/tools/law_board.py", *args), timeout=seconds, name=name,
-                     env=env, affinity=None if w.emit else CPUS)
+                     env=env)
     details = _law_failure_lines(logs, w.out)
     if details:
         with (output / "run.log").open("a") as log:
@@ -470,6 +473,37 @@ def ownership(w):
         "--alert", w.out / "ownership/alert.txt")))
 
 
+def store_disk_bench(w):
+    """Keeps core/tools/store_disk_bench.py executed on a Boat guest's disk: release images, one RB
+    durable-contents check and the R6 phase with its manifest oracle, unshielded (the i9 board owns
+    shielded and fsync timing)."""
+    sys.path.insert(0, str(ROOT / "core/tools"))
+    from measurement_artifacts import PLATFORM, identity
+
+    compiler = w.artifact(COMPILER)
+    runtime = w.artifact(SHIPPING_RUNTIME) / PLATFORM / "libhirsel_core_rt.a"
+    # A dispatched artifact is not a pinned measurement identity, so the record is diagnostic.
+    record = identity(compiler, runtime, "release", diagnostic=True) | {
+        "compiler": str(compiler), "runtime": str(runtime)}
+    artifacts = w.out / "artifacts.json"
+    artifacts.write_text(json.dumps(record, indent=2) + "\n")
+    work = w.scratch("store-disk")
+    work.mkdir(parents=True, exist_ok=True)
+    if w.request.get("pool") == "boat-law":
+        # The Boat image's default perf policy refuses the unshielded phase counters.
+        w.command(["sudo", "-n", "sysctl", "-q", "-w", "kernel.perf_event_paranoid=-1"], name="prepare")
+    # Record which filesystem the journal frames were made durable on.
+    w.command(["df", "-PT", work], name="prepare")
+    common = ["--artifacts", artifacts, "--out", work, "--profile", "release"]
+    for name, flags in (("prepare", ["--prepare"]), ("check-burst", ["--check-burst", "normal"]),
+                        ("measure", ["--measure", "--unshielded", "--workload", "R6"])):
+        code = w.command(python("core/tools/store_disk_bench.py", *common, *flags), name=name)
+        if code:
+            return verdict(code)
+    shutil.copy2(work / "samples.json", w.out / "samples.json")
+    return verdict(0)
+
+
 def media_vectors(w):
     for tool in ("ffmpeg", "ffprobe"):
         if shutil.which(tool) is None:
@@ -528,6 +562,7 @@ CHECKS = {
     "fresh-bootstrap": fresh_bootstrap, "launcher-cgroup": launcher_cgroup, "laws": laws,
     "store-retention-trace": trace, "fleet-sm1-trace": trace, "runner-gate-trace": trace, "s4-counts": s4_counts,
     "containment": containment, "ownership": ownership, "media-vectors": media_vectors,
+    "store-disk-bench": store_disk_bench,
     "w2-damage": w2_damage, "n1-browser-room": n1, "sanitizers-miri": sanitizers, "decoder-discovery": decoders,
 }
 

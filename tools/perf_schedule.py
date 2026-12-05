@@ -16,6 +16,7 @@ BUILD_SECONDS = 45 * 60
 CLAIM_SECONDS = 120
 BACKOFF_SECONDS = 60
 BOAT_TRANSFER_SECONDS = 10 * 60
+# The Boat pool for nightly check shards: Laws batches and checks that may not run on the controller.
 BOAT_LAW_POOL = "boat-law"
 ACTIVE = ("leased", "running")
 OUTCOMES = {"ok", "failed-oracle", "regression", "build-error", "timeout",
@@ -60,8 +61,8 @@ class Job:
             raise ValueError("invalid cadence or budget")
         if self.configuration != "release":
             raise ValueError("perf builds require the release configuration")
-        if self.pool == "boat" or (self.pool == BOAT_LAW_POOL and self.suite != "laws"):
-            raise ValueError("the board dispatches only nightly Laws to Boat")
+        if self.pool == "boat":
+            raise ValueError("the board dispatches only nightly check shards to Boat")
         if set(self.targets) & set(self.prepare):
             raise ValueError("a target must belong to one build phase")
         for target in (*self.targets, *self.prepare):
