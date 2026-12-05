@@ -70,7 +70,7 @@ def tick(_args):
         if busy := [run for run in runs if run["status"] in IN_FLIGHT]:
             log(f"run {busy[0]['url']} at {busy[0]['headSha'][:12]} is {busy[0]['status']}; next tick")
             return 0
-        if tiers.completed(REPO, [head]):
+        if tiers.completed(REPO, [head], tiers.TIER_M):
             log(f"{head[:12]} already carries ci/main")
             return 0
         done = subprocess.run([sys.executable, str(path / "tools/ci-dispatch"), WORKFLOW, "main"], cwd=path)
