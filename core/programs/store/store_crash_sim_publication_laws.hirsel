@@ -363,8 +363,9 @@ fn publication_charges_return_to_fresh_twin(tasks: Tasks) -> Result[(), Error] w
 }
 
 // ---- O5: a power cut inside a projector's merge and retire -------------------
-// The points: 0 after merge page 2, 1 at the merge's publish, 2 between a
-// durable publish and the first retire page, 3 after the first retire page.
+// The points: 0 after merge page 2, 1 at the merge's (unawaited) publish, 2
+// between a durable publish and the first retire page, 3 after the first
+// retire page.
 const O5_PROJECTOR_POINTS: u64 = 4
 
 fn o5_projector_hit(point: u64, stepped: Stepped, mut merge_pages: u64) -> bool {
@@ -395,6 +396,31 @@ fn o5_barrier(mut db: Db, t: Table[u64, u64]) -> Result[(), Error] waits {
     durable(mut db, done.ticket)
 }
 
+// A cut at the merge's publish recovers to one side of that commit: the merge
+// still open into its generation, which no reader sees yet; or the publish
+// whole, with the merged generation live and its inputs retiring.
+fn o5_publish_cut_held(torn: Projection, published: Projection, merged: Option[u32]) -> bool {
+    let Some(into) = merged else {
+        return false
+    }
+    match torn.merge {
+        Some(merge) => {
+            merge.into == into
+                && !list.any(
+                    torn.generations,
+                    fn(g: Generation) -> bool {
+                        g.id == into
+                    },
+                )
+        },
+        None => {
+            list.len(torn.retiring) != 0
+                && torn.generations == published.generations
+                && torn.retiring == published.retiring
+        },
+    }
+}
+
 fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
     let (c, _) = provide.clock(0, 0)
     let r = provide.random(3700 + point)
@@ -414,11 +440,15 @@ fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
     project_until_idle(mut db, narrow)?
     let mut merge_pages = 0u64
     let mut hit = false
+    let mut merged_into: Option[u32] = None
     for round in 0u64 .. 64 {
         churn(mut db, fixture.source_table, round)?
         for _ in 0u64 .. 256 {
             let stepped = project_step_law(mut db, narrow)?
             if o5_projector_hit(point, stepped, mut merge_pages) {
+                if let Merged(into) = stepped {
+                    merged_into = Some(into)
+                }
                 hit = true
                 break
             }
@@ -433,6 +463,9 @@ fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
     if !hit {
         fail("O5: the projector never reached its crash point")
     }
+    // The state the merge's publish commits; point 1 cuts before it is
+    // awaited, so recovery may hold it or the open merge before it.
+    let published = read_projection(db, fixture.decl)?
     if point == 2 {
         o5_barrier(mut db, fixture.source_table)?
     }
@@ -451,13 +484,13 @@ fn o5_projector_point(tasks: Tasks, point: u64) -> Result[(), Error] waits {
     // The cut left work open: a merge before its publish, retiring
     // generations after it. Otherwise the point exercised no resume.
     let torn = read_projection(reopened, loaded.decl)?
-    let open_work = if point < 2 {
-        torn.merge != None
-    } else {
-        list.len(torn.retiring) != 0
+    let open_work = match point {
+        0 => torn.merge != None,
+        1 => o5_publish_cut_held(torn, published, merged_into),
+        _ => list.len(torn.retiring) != 0,
     }
     if !open_work {
-        fail("O5: the power cut left no projector work open to resume")
+        fail("O5: the power cut left no projector work open to resume, or tore the merge's publish")
     }
     project_until_idle(mut reopened, narrow)?
     if let Error(_) = tend_until_idle(mut reopened) {
