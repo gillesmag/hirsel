@@ -308,16 +308,6 @@ pub(crate) fn next_made() -> Option<(u32, u64)> {
     })
 }
 
-/// If `conn` is a replay stand-in connection, the `(stream, ordinal)` it stands for.
-#[unsafe(export_name = "hirsel_rt_recording_stand_in_of")]
-pub(crate) fn stand_in_of(conn: usize) -> Option<(u32, u64)> {
-    conns(|c| {
-        c.get(&conn)
-            .filter(|e| e.stand_in)
-            .map(|e| (e.stream, e.ordinal))
-    })
-}
-
 pub(super) fn point(pump: bool) -> TakePoint {
     if pump {
         TakePoint::Pump

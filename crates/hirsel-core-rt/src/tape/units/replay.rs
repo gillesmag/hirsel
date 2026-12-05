@@ -686,41 +686,6 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
     .unwrap_or(false)
 }
 
-/// Whether the next fold, just after a stand-in client's `CLOSE`, takes
-/// the last release of that connection. A client sent back to its home
-/// stream also arrives as a stand-in. Its real release has already been
-/// published by the departing client and waits for this operation's fold.
-#[unsafe(export_name = "hirsel_rt_replay_is_last_release_due")]
-pub(crate) fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u64) -> bool {
-    replaying(group, |live| {
-        let name = format::SurvivorName {
-            kind: format::SurvivorKind::Connection,
-            stream,
-            ordinal,
-        };
-        if stream != super::stream(live) && !live.takes.survivors.contains_key(&name) {
-            return false;
-        }
-        live.fresh_takes();
-        let (events, last, reached) =
-            (live.schedule.events, live.schedule.last, live.takes.count);
-        let rep = live.replayer.as_mut().unwrap();
-        let Ok(&Frame::Take {
-            gap,
-            point: format::TakePoint::Operation,
-            count,
-            ref body,
-        }) = rep.peek()
-        else {
-            return false;
-        };
-        last.checked_add(gap) == Some(events)
-            && reached.checked_add(1) == Some(count)
-            && matches!(body.arrival(), Arrival::LastRelease(s, o, ..) if (s, o) == (stream, ordinal))
-    })
-    .unwrap_or(false)
-}
-
 /// The next refund `TAKE` due at this mailbox drain, if any: `(limit, amount, frame)`.
 pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
     if !group.due_before_turn() {

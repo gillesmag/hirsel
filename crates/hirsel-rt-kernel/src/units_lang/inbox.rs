@@ -81,23 +81,22 @@ pub unsafe extern "C" fn hirsel_core_inbox_drop(context: *mut Context, inbox: *m
 }
 
 impl LangUnit {
-    /// Drop a client. The owner's own release of a cleaned connection takes
-    /// through its notice; each take wakes what waits on it, as in `pump`.
+    /// Drop a client. Each drop is a take point, the last or not: which drop
+    /// is the last follows the drops of every unit (recording.md, "Charges
+    /// released by a run-wide count"). The owner's own release of a cleaned
+    /// connection takes through its notice; each take wakes what waits on
+    /// it, as in `pump`. A replay takes there what the recording took there.
     pub(super) fn drop_client(&mut self, client: Client) {
-        #[cfg(feature = "record")]
-        let stand_in = self
-            .ctx
-            .parking
-            .then(|| crate::recording::units::stand_in_of(Arc::as_ptr(&client.0) as usize))
-            .flatten();
         let took = self.ctx.drop_client(client);
         #[cfg(feature = "record")]
-        let stand_in_release = stand_in.is_some_and(|(s, o)| {
-            crate::recording::units::replay::is_last_release_due(self.tape(), s, o)
-        });
-        #[cfg(not(feature = "record"))]
-        let stand_in_release = false;
-        if !took.is_empty() || self.released_own() || stand_in_release {
+        if self.ctx.parking {
+            let _ = self.released_own();
+            self.on_released(took);
+            return;
+        }
+        if took.is_empty() {
+            self.reach();
+        } else {
             self.on_released(took);
         }
     }

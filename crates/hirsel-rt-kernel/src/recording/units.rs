@@ -15,10 +15,6 @@ unsafe extern "Rust" {
     #[link_name = "hirsel_rt_recording_shared_new"]
     pub safe fn shared_new(group: Option<Group>, node: usize, payload: &Cross);
 
-    /// If `conn` is a replay stand-in connection, the `(stream, ordinal)` it stands for.
-    #[link_name = "hirsel_rt_recording_stand_in_of"]
-    pub safe fn stand_in_of(conn: usize) -> Option<(u32, u64)>;
-
     /// `conn.new`: the connection's ordinal, then its first client's. `room`
     /// is its capacity, its room in bytes and its item's logical size.
     #[link_name = "hirsel_rt_recording_conn_new"]
@@ -243,12 +239,6 @@ pub mod replay {
         #[link_name = "hirsel_rt_replay_withdraw_wins"]
         pub safe fn withdraw_wins(group: Option<Group>, id: u32) -> bool;
 
-        /// Whether the next fold, just after a stand-in client's `CLOSE`, takes
-        /// the last release of that connection. A client sent back to its home
-        /// stream also arrives as a stand-in. Its real release has already been
-        /// published by the departing client and waits for this operation's fold.
-        #[link_name = "hirsel_rt_replay_is_last_release_due"]
-        pub safe fn is_last_release_due(group: Option<Group>, stream: u32, ordinal: u64) -> bool;
     }
 }
 
