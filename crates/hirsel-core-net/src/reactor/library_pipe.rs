@@ -42,6 +42,8 @@ impl Record {
 }
 
 impl Sockets {
+    /// iOS has no compiler workers, so its runtime never makes the pair.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn library_pipe(&mut self) -> io::Result<(u64, u64)> {
         self.reserve(2)?;
         let (producer, receiver) = UnixStream::pair()?;

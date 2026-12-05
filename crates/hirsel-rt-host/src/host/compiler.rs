@@ -356,8 +356,14 @@ pub(crate) unsafe fn step(row: &mut Request, token: u64, first: bool) -> Step {
         let outcome = if row.handle == 0 {
             Err(std::io::Error::from_raw_os_error(libc::EACCES))
         } else {
-            // SAFETY: the pipe adapter pins the issuing Unit's socket table.
-            unsafe { &mut *row.path.cast_mut().cast::<hirsel_core_net::Sockets>() }.library_pipe()
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                // SAFETY: the pipe adapter pins the issuing Unit's socket table.
+                unsafe { &mut *row.path.cast_mut().cast::<hirsel_core_net::Sockets>() }
+                    .library_pipe()
+            }
+            #[cfg(target_os = "ios")]
+            Err::<(u64, u64), _>(std::io::Error::from_raw_os_error(libc::ENOTSUP))
         };
         return Step {
             outcome: match outcome {

@@ -450,11 +450,6 @@ ticket = "SENTINEL-REDS Compiler owner row"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
-[reds."//:hirsel-cli-test-sdk_manifest"]
-ticket = "SENTINEL-REDS Compiler owner row"
-owner = "Compiler"
-first_red = "7792d8f1fc35"
-
 [reds."//:hirsel-cli-unittest-openat2-11"]
 ticket = "linux-ci run 47473359485 (B0)"
 owner = "Compiler"
