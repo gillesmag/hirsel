@@ -352,6 +352,6 @@ owner = "Compiler"
 first_red = "d523bd6d"
 
 [reds."//:hirsel-test-runner-unittest-shard-1"]
-ticket = "local/app@1/main/get_hello exit 103: grant Stderr for parameter errors not in run config (PRIMER §12 hcfg grants Clock/Tasks/Net only); sentinel-5361 verdicts-1of8-5183b41f.json"
+ticket = "test_run::tests::test_cli_explain_since_reports_the_changed_leaf (crates/hirsel-test-runner/src/tests/pass_native.rs:781): --explain --since reports [body], expects [body, annex]; Compiler leaf-edit lane (annex cut)"
 owner = "Compiler"
 first_red = "5183b41f"
