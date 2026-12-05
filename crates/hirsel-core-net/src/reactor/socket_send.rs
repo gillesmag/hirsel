@@ -394,6 +394,10 @@ mod tests {
         assert_eq!(take(&poller, &mut next), 1);
         assert_eq!(peer.read(&mut bytes).unwrap(), 1);
         assert_eq!(bytes[0], b'z');
+        // Shut the peer down before dropping it: a concurrent fork elsewhere
+        // in the process can hold a copy of its descriptor, and the copy keeps
+        // the socket open past this drop.
+        peer.shutdown(std::net::Shutdown::Both).unwrap();
         drop(peer);
         let mut failed = registry.start_send(key, b"closed", &[]).unwrap();
         assert_eq!(take(&poller, &mut failed), -libc::EPIPE);

@@ -518,6 +518,12 @@ mod tests {
 
     #[test]
     fn file_ring_close_and_idle_drive_never_orphan_fput() {
+        // A sibling test's fork copies this test's descriptors, and each copy
+        // keeps its open file's flock until the child execs or exits. A
+        // process of its own has no siblings to fork.
+        if hirsel_test_platform::process::run_isolated(thread::current().name().unwrap()) {
+            return;
+        }
         struct Unlink(std::path::PathBuf);
         impl Drop for Unlink {
             fn drop(&mut self) {
