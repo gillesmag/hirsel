@@ -7,8 +7,8 @@
     tiers.py status CONTEXT REPORTS OUT  # read NEEDS/WINDOW/SHARDS (STRICT, HEAD_SHA) from the environment
 
 Tier M never runs the whole universe: without a tested base, when `tools/affected` fails, or when
-more than CAP leaves beyond the fixed set are affected, it runs the fixed set only and leaves the
-rest to tier N, which runs every universe leaf nightly in 16 `full-tests --shard` jobs at one SHA.
+more than CAP leaves beyond the fixed set are affected, it runs the fixed set (plus the affected
+PAST_CAP leaves) and leaves the rest to tier N, which runs every universe leaf nightly in 16 `full-tests --shard` jobs at one SHA.
 
 A status is green iff every failing label is in `tools/ci/known-reds.toml`. Known reds still run
 and are listed; a label outside the baseline turns it red, naming the label, the window and the
@@ -45,6 +45,9 @@ DESCRIPTION = 140
 # about 178 leaves per shard at over 2h15m); tier N runs them that night.
 CAP = 120
 DEFERRED = "the rest is ci/nightly's"
+# Affected leaves tier M still runs past CAP: a change to the evaluator, IR, layout or either backend
+# affects far more than CAP leaves, and the differential is the cheap check that all three agree.
+PAST_CAP = ("//:hirsel-core-program-tests-test-native_differential",)
 
 
 def run(*command):
@@ -97,7 +100,9 @@ def select(fixed, extra, base):
             f"; {DEFERRED}"
     added = extra - fixed
     if len(added) > CAP:
-        return sorted(fixed), f"fixed set only: {len(added)} affected leaves exceed {CAP}; {DEFERRED}"
+        kept = added & set(PAST_CAP)
+        return sorted(fixed | kept), f"fixed set{' and ' + ', '.join(sorted(kept)) if kept else ''} only: " \
+            f"{len(added)} affected leaves exceed {CAP}; {DEFERRED}"
     return sorted(fixed | added), f"affected since {base[:12]}"
 
 

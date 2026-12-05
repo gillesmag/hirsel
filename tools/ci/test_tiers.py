@@ -72,6 +72,12 @@ class TierMPlan(unittest.TestCase):
         self.assertEqual(selected, ["//:f1", "//:f2"])
         self.assertIn(f"{tiers.CAP + 1} affected leaves exceed {tiers.CAP}", source)
 
+    def test_an_oversized_affected_set_keeps_its_past_cap_leaves(self):
+        differential = "//:hirsel-core-program-tests-test-native_differential"
+        affected = {f"//:a{i}" for i in range(tiers.CAP + 1)} | {differential}
+        selected, _ = tiers.select(self.FIXED, affected, "c0ffee" * 7)
+        self.assertEqual(selected, ["//:f1", "//:f2", differential])
+
     def test_a_small_affected_set_runs_with_the_fixed_set(self):
         affected = {f"//:a{i}" for i in range(tiers.CAP)} | {"//:f1"}
         selected, _ = tiers.select(self.FIXED, affected, "c0ffee" * 7)
