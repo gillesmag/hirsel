@@ -718,9 +718,40 @@ fn run_controller(
         if let Error(_) = live.move_pump(mut deliveries, control, mut hub, c) {
             return Error(refuse(err, "control", "the Fleet key did not sign a move", 74u8))
         }
+        // Operator Placements commit into one turn and are answered after its one durable
+        // wait. Any other ask, or a second command for a Place of the turn, ends the turn.
+        let mut turn = live.place_turn()
+        let mut held: List[(Bytes, WriteHalf)] = list.new()
         while let Ok(take req) = channel.try_receive(from) {
             let Request(ask: take asked, output: take output) = take req
             let mut w = take output
+            let ends_turn = match asked {
+                PlaceCommand(command) => live.turn_names(turn, command.place),
+                _ => true,
+            }
+            if ends_turn && list.len(held) > 0 {
+                if !answer_placements(
+                    mut control,
+                    mut deliveries,
+                    mut db,
+                    take turn,
+                    take held,
+                    c,
+                ) {
+                    return Error(refuse(err, "control", "the placement transaction failed", 74u8))
+                }
+                turn = live.place_turn()
+                held = list.new()
+            }
+            if let PlaceCommand(command) = asked {
+                if let Error(
+                    _,
+                ) = live.place_stage(mut control, deliveries, mut db, hub, mut turn, command) {
+                    return Error(refuse(err, "control", "the placement transaction failed", 74u8))
+                }
+                list.push(mut held, (clone(command.request), take w))
+                continue
+            }
             let answer: live.OperatorAnswer = match asked {
                 SelectArchiveLaunch(request) if host_links.can_configure(hub) => {
                     let claim_answer = current_archive_owner(mut observer, pinned)
@@ -743,15 +774,7 @@ fn run_controller(
             if let DeployRefused(Storage) = answer {
                 return Error(refuse(err, "control", "the placement transaction failed", 74u8))
             }
-            if let PlaceCommand(command) = asked {
-                let wire: platform.operator.Answer = PlacementAnswer(
-                    clone(command.request),
-                    placement_verdict(answer),
-                )
-                if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
-                    let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
-                }
-            } else if let SignArchiveDecision(_) | SelectArchiveLaunch(_) = asked {
+            if let SignArchiveDecision(_) | SelectArchiveLaunch(_) = asked {
                 let wire: platform.operator.Answer = match answer {
                     ArchiveLaunchSelected => ArchiveSelectionDelivered,
                     ArchiveDecisionSigned(_) => ArchivePolicyForwarded,
@@ -764,7 +787,44 @@ fn run_controller(
                 reply(mut w, answer, c)
             }
         }
+        if list.len(held) > 0
+            && !answer_placements(mut control, mut deliveries, mut db, take turn, take held, c) {
+            return Error(refuse(err, "control", "the placement transaction failed", 74u8))
+        }
     }
+}
+
+// Publish a turn's operator Placements once their one durable wait is over, then answer
+// each in commit order. False when the Store failed.
+fn answer_placements(
+    mut control: live.Control,
+    mut deliveries: live.Deliveries,
+    mut db: store.Db,
+    take turn: live.PlaceTurn,
+    take held: List[(Bytes, WriteHalf)],
+    c: Clock,
+) -> bool waits {
+    let Ok(verdicts) = live.place_finish(mut control, mut deliveries, mut db, take turn) else {
+        return false
+    }
+    let mut i = 0u64
+    for take pending in take held {
+        let (take request, take output) = take pending
+        let mut w = take output
+        let answer: live.OperatorAnswer = match verdicts[i] {
+            Ok((node, incarnation)) => Deployed(node, incarnation),
+            Error(e) => DeployRefused(clone(e)),
+        }
+        let wire: platform.operator.Answer = PlacementAnswer(
+            take request,
+            placement_verdict(answer),
+        )
+        if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
+            let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
+        }
+        i += 1
+    }
+    true
 }
 
 fn placement_verdict(answer: live.OperatorAnswer) -> platform.operator.PlacementResult {

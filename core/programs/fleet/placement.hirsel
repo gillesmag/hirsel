@@ -145,24 +145,63 @@ fn plan_placement(
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
 
-pub fn place_command(
+// One Placement committed in a turn: its ticket, when it wrote anything, and the rows
+// the maps take when it is published.
+type Placed {
+    ticket: Option[store.Ticket],
+    place: u64,
+    edit: Option[PlacementEdit],
+    verdict: Result[(u64, u64), MoveError]
+}
+
+/// The operator Placements of one controller turn, committed in order and neither
+/// durable nor published. `place_finish` waits once for all of them and publishes them.
+pub type PlaceTurn {
+    placed: List[Placed]
+}
+
+pub fn place_turn() -> PlaceTurn {
+    PlaceTurn(placed: list.new())
+}
+
+/// Whether a Placement of the turn names `place`. A later command for the same Place
+/// reads the earlier one's row from the maps, so it waits for the next turn.
+pub fn turn_names(turn: PlaceTurn, place: u64) -> bool noalloc {
+    for p in turn.placed {
+        if p.place == place {
+            return true
+        }
+    }
+    false
+}
+
+// Commit one Placement and its receipt, without waiting for durability. Only a storage
+// failure is an error; a refusal is the verdict the receipt records.
+fn placement_commit(
     mut c: Control,
-    mut d: Deliveries,
+    d: Deliveries,
     mut db: store.Db,
     hub: host_links.HostLinks,
     command: platform.operator.Placement,
-) -> Result[(u64, u64), MoveError] waits {
+) -> Result[Placed, MoveError] waits {
     if list.len(command.request) != 16 {
-        return Error(InvalidRequest)
+        return Ok(Placed(
+            ticket: None,
+            place: command.place,
+            edit: None,
+            verdict: Error(InvalidRequest),
+        ))
     }
     let reader = store.reader(db) ?=> |_| Storage
     let found = store.get(reader, store.snapshot(db), d.tables.placements, command.request)
         ?=> |_| Storage
     if let Some(take earlier) = take found {
-        if earlier.command != command {
-            return Error(PlacementConflict)
+        let verdict: Result[(u64, u64), MoveError] = if earlier.command != command {
+            Error(PlacementConflict)
+        } else {
+            clone(earlier.verdict)
         }
-        return clone(earlier.verdict)
+        return Ok(Placed(ticket: None, place: command.place, edit: None, verdict: take verdict))
     }
     if c.bucket != None
         && store.get(reader, store.snapshot(db), d.tables.catalog_keys, c.me) ?=> |_| Storage
@@ -210,16 +249,83 @@ pub fn place_command(
             store.put(mut tx, e.0.placements, e.2.command.request, clone(e.2))
         },
     )?
-    let _ = store.durable(mut db, ticket) ?=> |_| Storage
+    Ok(Placed(ticket: Some(ticket), place: command.place, edit: take edit, verdict: take verdict))
+}
+
+// The one place a new Place enters the maps, once its commit is durable.
+fn placement_publish(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    take placed: Placed,
+) -> Result[(u64, u64), MoveError] waits {
+    let Placed(place: place, edit: take edit, verdict: take verdict, ..) = take placed
     if let Some(take plan) = take edit {
         let PlacementEdit(row: take row, delivery: take pending, ..) = take plan
-        map.insert(mut c.rows, command.place, take row)
-        map.insert(mut c.sent_at, command.place, 0)
+        map.insert(mut c.rows, place, take row)
+        map.insert(mut c.sent_at, place, 0)
         if let Some(take order) = take pending {
-            map.insert(mut d.rows, command.place, take order)
-            map.insert(mut d.sent_at, command.place, 0)
-            observe(mut c, mut db, command.place)?
+            map.insert(mut d.rows, place, take order)
+            map.insert(mut d.sent_at, place, 0)
+            observe(mut c, mut db, place)?
         }
     }
     take verdict
+}
+
+/// Commit an operator Placement into the turn. Nothing names it outside the controller
+/// until `place_finish`. Only a storage failure is an error.
+pub fn place_stage(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    mut turn: PlaceTurn,
+    command: platform.operator.Placement,
+) -> Result[(), MoveError] waits {
+    let placed = placement_commit(mut c, d, mut db, hub, command)?
+    list.push(mut turn.placed, take placed)
+    Ok(())
+}
+
+/// Wait once for the turn's last commit to be durable, then publish its Placements in
+/// commit order and return their verdicts in that order.
+pub fn place_finish(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    take turn: PlaceTurn,
+) -> Result[List[Result[(u64, u64), MoveError]], MoveError] waits {
+    let PlaceTurn(placed: take placed) = take turn
+    let mut last: Option[store.Ticket] = None
+    for p in placed {
+        if let Some(ticket) = p.ticket {
+            last = Some(ticket)
+        }
+    }
+    if let Some(ticket) = last {
+        store.durable(mut db, ticket) ?=> |_| Storage
+    }
+    let mut verdicts: List[Result[(u64, u64), MoveError]] = list.new()
+    for take p in take placed {
+        let verdict = placement_publish(mut c, mut d, mut db, take p)
+        if let Error(Storage) = verdict {
+            return Error(Storage)
+        }
+        list.push(mut verdicts, take verdict)
+    }
+    Ok(take verdicts)
+}
+
+pub fn place_command(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    command: platform.operator.Placement,
+) -> Result[(u64, u64), MoveError] waits {
+    let mut turn = place_turn()
+    place_stage(mut c, d, mut db, hub, mut turn, command)?
+    let mut verdicts = place_finish(mut c, mut d, mut db, take turn)?
+    list.remove(mut verdicts, 0)
 }

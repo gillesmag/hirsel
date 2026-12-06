@@ -616,7 +616,10 @@ can request local founder placement, which also verifies its Catalog attestation
   forwards it to `placement.sock` below its private state directory.
   The controller commits a verdict for the 16-byte request ID. Repeating the same
   command returns that verdict, including a refusal. Reusing the ID with different
-  fields returns a conflict. For an assignment the same transaction stores the
+  fields returns a conflict. The Placements the controller reads in one turn commit in
+  order and share one durable wait: none is answered, sent to its host or listed in a
+  status before that wait, and a second command for a Place of the turn waits for the
+  next turn. For an assignment the same transaction stores the
   Place and signed order. For a move it stores the permit with the verdict before
   the move pump sends a signed order. Admission and delivery have distinct results.
   An eligible node must be serving, reachable, recently heard and have a free slot.

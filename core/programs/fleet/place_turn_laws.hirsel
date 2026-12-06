@@ -1,0 +1,77 @@
+// Laws of the controller's Placement turn: every Placement of a turn is committed, the
+// turn waits once for durability, and only then is any of it published (9424 SPEC §2.5).
+
+fn stage(mut cl: MoveCluster, mut turn: live.PlaceTurn, id: u8, place: u64, node: u64) waits {
+    let mut group = string.from("g")
+    string.push_u64(mut group, place)
+    result
+        .unwrap(live.place_stage(
+        mut cl.control,
+        cl.deliveries,
+        mut cl.db,
+        cl.root.hub,
+        mut turn,
+        placement(id, place, Some(node), group, false),
+    ))
+}
+
+// Whether the controller's status lists `place` on any node.
+fn status_lists(mut cl: MoveCluster, place: u64) -> bool waits {
+    let FleetRecord(_, nodes) = operator_ask(mut cl, FleetStatus) else {
+        fail("the controller did not answer its status")
+    }
+    for s in nodes {
+        for p in s.places {
+            if p.place == place {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// bug: A Placement of a batched turn names its Place outside the controller before the turn's one durable wait, so a controller that crashes in the wait loses a Place a host was sent or a status listed; or a later Placement of the turn reads capacity from the published rows and is admitted to a node an earlier one of the turn filled.
+/// oracle: 9424 SPEC §7 law 20 (operator form) and §2.5 "Commit and publish". Node 2 offers 1 slot. One turn stages Place 1 for node 1, then Places 2 and 3 for node 2. Before `place_finish`, `DeployRecord` of Places 1 and 2 answers `NoDeploy`, so the delivery pump, which sends only recorded deliveries, has no Order to send, and the status lists neither. `place_finish` answers in commit order `Ok((1, 6))`, `Ok((2, 7))` and `Error(TargetFull)`, node 2's one slot having gone to Place 2. The status then lists Places 1 and 2 and not 3, and host 1 receives Order (g1, Place 1, node 1, incarnation 6, generation 1).
+@test
+fn fleet_answers_no_placement_before_its_batch_is_durable(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster_offering(network, clock, random, tasks, 1)
+    let mut turn = live.place_turn()
+    stage(mut cl, mut turn, 1, 1, 1)
+    stage(mut cl, mut turn, 2, 2, 2)
+    stage(mut cl, mut turn, 3, 3, 2)
+    for place in 1u64 .. 3 {
+        let NoDeploy(_) = operator_ask(mut cl, DeployRecord(place)) else {
+            fail("a Placement read as deployed before its turn was durable")
+        }
+        if status_lists(mut cl, place) {
+            fail("the status listed a Place before its turn was durable")
+        }
+    }
+    let verdicts = result
+        .unwrap(live.place_finish(mut cl.control, mut cl.deliveries, mut cl.db, take turn))
+    let mut wanted: List[Result[(u64, u64), live.MoveError]] = list.new()
+    list.push(mut wanted, Ok((1u64, 6u64)))
+    list.push(mut wanted, Ok((2u64, 7u64)))
+    list.push(mut wanted, Error(TargetFull))
+    if verdicts != wanted {
+        fail("the turn's verdicts are not node 1, node 2 and TargetFull in commit order")
+    }
+    if !status_lists(mut cl, 1) || !status_lists(mut cl, 2) || status_lists(mut cl, 3) {
+        fail("the status does not list exactly the published Places")
+    }
+    let start = host.mono_ns(clock)
+    while list.len(cl.orders1) == 0 {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the published Order did not reach its host")
+    }
+    let order = live.Order(group: "g1", place: 1, node: 1, incarnation: 6, generation: 1)
+    if cl.orders1[0].place != 1 || cl.orders1[0].order != order {
+        fail("host 1 received another Order")
+    }
+    move_done(take cl)
+}
