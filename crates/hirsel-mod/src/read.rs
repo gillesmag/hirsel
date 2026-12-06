@@ -46,16 +46,11 @@ fn hash_at(bytes: &[u8], at: usize) -> ContentHash {
     ContentHash(bytes[at..at + 32].try_into().unwrap())
 }
 
-impl<'a> Module<'a> {
-    /// First import reserved to the launcher's serving installer.
-    pub fn private_runner_import(&self) -> Option<u32> {
-        self.imports().find_map(|import| match import {
-            crate::Import::Row(row) if crate::private_runner_row(row) => Some(row),
-            _ => None,
-        })
-    }
-
-    pub fn parse(bytes: &'a [u8]) -> Result<Self, Malformed> {
+impl Header {
+    /// The checked header at the front of `bytes`, which need hold only its
+    /// [`HEADER`] bytes. Nothing past the header is checked, so a reader that
+    /// trusts the body still goes through [`Module::parse`] and the digest.
+    pub fn read(bytes: &[u8]) -> Result<Self, Malformed> {
         if bytes.len() < HEADER {
             return Err(Malformed::Header);
         }
@@ -79,7 +74,7 @@ impl<'a> Module<'a> {
         if !aligned(data_align) {
             return Err(Malformed::Header);
         }
-        let header = Header {
+        Ok(Self {
             target,
             backend,
             policy,
@@ -88,8 +83,21 @@ impl<'a> Module<'a> {
             coreir: hash_at(bytes, 88),
             text_align,
             data_align,
-        };
+        })
+    }
+}
 
+impl<'a> Module<'a> {
+    /// First import reserved to the launcher's serving installer.
+    pub fn private_runner_import(&self) -> Option<u32> {
+        self.imports().find_map(|import| match import {
+            crate::Import::Row(row) if crate::private_runner_row(row) => Some(row),
+            _ => None,
+        })
+    }
+
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, Malformed> {
+        let header = Header::read(bytes)?;
         let mut sections = [&bytes[..0]; SECTIONS];
         let mut next = HEADER;
         for (i, section) in sections.iter_mut().enumerate() {

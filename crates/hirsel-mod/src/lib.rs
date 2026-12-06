@@ -178,6 +178,14 @@ pub fn digest(bytes: &[u8]) -> ContentHash {
     ContentHash::of_parts("hirsel.mod.v1", [bytes])
 }
 
+/// [`digest`] of the `length` bytes `reader` yields, without holding them.
+pub fn digest_reader(reader: impl std::io::Read, length: u64) -> std::io::Result<ContentHash> {
+    let mut reader = std::io::BufReader::with_capacity(1 << 20, reader);
+    ContentHash::of_stream("hirsel.mod.v1", length, |out| {
+        std::io::copy(&mut reader, out).map(drop)
+    })
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Import {
     Row(u32),

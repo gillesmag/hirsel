@@ -78,11 +78,20 @@ impl super::Image {
         module: PathBuf,
         frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
     ) -> Result<(Self, Vec<u8>, String), String> {
-        let bytes = std::fs::read(&module).map_err(|e| format!("module: {e}"))?;
-        let root = hirsel_mod::Module::parse(&bytes)
-            .map_err(|e| format!("module: {e:?}"))?
-            .header
-            .coreir;
+        // The launcher names the module by its header and digest. Only the pack
+        // host's open, which checks the bytes it reads against that digest,
+        // trusts the body.
+        let named = || -> io::Result<_> {
+            let mut file = File::open(&module)?;
+            let mut header = [0; hirsel_mod::HEADER];
+            io::Read::read_exact(&mut file, &mut header)?;
+            let header = hirsel_mod::Header::read(&header)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
+            io::Seek::rewind(&mut file)?;
+            let length = file.metadata()?.len();
+            Ok((header.coreir, hirsel_mod::digest_reader(file, length)?.0))
+        };
+        let (root, digest) = named().map_err(|e| format!("module: {e}"))?;
         let (release, plan) =
             admit_packed(identity, &code, root, frames).map_err(|error| error.to_string())?;
         let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
@@ -93,7 +102,6 @@ impl super::Image {
             .serving_recipe()
             .map_err(|error| error.to_string())?
             .ok_or("the release is no Place")?;
-        let digest = hirsel_mod::digest(&bytes).0;
         let image = Self {
             digest,
             n_place: release.recipe().launch.n_place,

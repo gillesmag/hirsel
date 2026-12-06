@@ -173,6 +173,8 @@ fn run(sources: bool) {
     let mut diagnostics = BufReader::new(std::fs::File::open(&log).unwrap());
     let mut previous = BTreeMap::new();
     let mut leaves = Vec::new();
+    let mut calls_b = Vec::new();
+    let mut live = Vec::new();
     let mut hashes = Vec::new();
     for edit in 0..8 {
         let (text, expected_path, clean_reads, recipe) = &references[edit % 7];
@@ -200,8 +202,11 @@ fn run(sources: bool) {
             "dev reply {reply} (worker exit {exit:?}): {}",
             diagnostic()
         );
-        let actual = std::fs::read(output).unwrap();
-        let digest = hirsel_mod::digest(&actual);
+        // Call B as dev's host takes it: the launcher names the module by its
+        // digest, then the pack host reads it and opens it against that digest.
+        let replied = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+        let digest = launcher_digest(&output);
+        let actual = std::fs::read(&output).unwrap();
         let image = PackedImage::open(place_installer(), recipe, &actual, digest).unwrap();
         let admitted = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         let trace = diagnostic();
@@ -251,6 +256,9 @@ fn run(sources: bool) {
             place.retire(runtime).unwrap();
         })
         .unwrap();
+        // An edit pool retains one copy of each image it serves, so every later
+        // open runs with the earlier images live.
+        live.push(image);
         if (1..=5).contains(&edit) {
             let phases = records(&trace, "hirsel-request-phases ").pop().unwrap();
             let accepted = phases["start_ns"].as_u64().unwrap();
@@ -300,6 +308,7 @@ fn run(sources: bool) {
                 eprintln!("read difference: extra {extra:?}, missing {missing:?}");
             }
             leaves.push((elapsed, changed == actual_reads, emitted));
+            calls_b.push(admitted - replied);
         }
         previous = clean_reads.clone();
     }
@@ -314,6 +323,15 @@ fn run(sources: bool) {
         7
     );
     assert_eq!(leaves.len(), 5);
+    drop(live);
+    calls_b.sort_unstable();
+    let quantile = |q: usize| calls_b[(calls_b.len() * q).div_ceil(100) - 1];
+    eprintln!(
+        "Place call B sources={sources} live={} p50_ns={} p95_ns={}",
+        hashes.len(),
+        quantile(50),
+        quantile(95)
+    );
     leaves.sort_unstable();
     let p95 = leaves[(leaves.len() * 95).div_ceil(100) - 1].0;
     eprintln!("Place leaves sources={sources} p95_ns={p95}");
@@ -327,6 +345,13 @@ fn run(sources: bool) {
         p95 <= 50_000_000,
         "checked candidate to host admission {p95} ns"
     );
+}
+
+/// The digest dev's launcher names a Place module by before its host opens it.
+fn launcher_digest(module: &Path) -> hirsel_core_ids::ContentHash {
+    let file = std::fs::File::open(module).unwrap();
+    let length = file.metadata().unwrap().len();
+    hirsel_mod::digest_reader(file, length).unwrap()
 }
 
 #[test]
