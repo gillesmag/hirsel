@@ -89,6 +89,9 @@ pub fn keys(place_id: u64, ev: Event) -> List[Key] {
         LocalRestartObserved(node, _, _) => {
             list.push(mut out, NodeKey(node))
         },
+        OrderResigned(node, _, _, _) => {
+            list.push(mut out, NodeKey(node))
+        },
         WrongIncarnation(node, _, _) => {
             list.push(mut out, NodeKey(node))
         },
@@ -507,6 +510,22 @@ pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action
                 apply_head_read(policy, mut s, head, mut actions)
                 list.push(mut actions, Observe(ObsLocalRestart(node, head.pair)))
                 list.push(mut actions, PersistState)
+            }
+        },
+        OrderResigned(node, from_incarnation, to_incarnation, generation) => {
+            // The shell signed the Order seating `node` at `from_incarnation` again for the
+            // host's later incarnation: the kernel seats that incarnation and desires the
+            // Order's generation, so the seat the new Order names is the one it holds.
+            if node == s.incumbent_node
+                && from_incarnation == s.incumbent_incarnation
+                && to_incarnation > from_incarnation {
+                s.incumbent_incarnation = to_incarnation
+                if generation > s.desired_generation {
+                    s.desired_node = node
+                    s.desired_generation = generation
+                }
+                list.push(mut actions, PersistState)
+                list.push(mut actions, Observe(ObsOrderResigned(node, to_incarnation, generation)))
             }
         },
         Tick(_) => {},

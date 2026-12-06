@@ -183,6 +183,7 @@ pub type Obs: codec + key + send =
     | ObsCrashRecovered(u64)
     | ObsBoundExhausted
     | ObsLocalRestart(u64, HeadPair)
+    | ObsOrderResigned(u64, u64, u64)
 
 /// Actions emitted by `step`; the shell owns all I/O and step budgets (K1, K3, K11).
 pub type Action: codec + key + send =
@@ -202,6 +203,7 @@ pub type Event: codec + key + send =
     | HeadRead(HeadView)
     | ClaimOutcome(Id16, SinkOutcome)
     | LocalRestartObserved(u64, u64, HeadView)
+    | OrderResigned(u64, u64, u64, u64)
     | Tick(u64)
     | Timeout(TimerId)
     | Duplicate(u64)

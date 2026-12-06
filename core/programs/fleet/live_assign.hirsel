@@ -319,8 +319,8 @@ fn assignment_rows(
 /// joined under a later incarnation, no order signed for the earlier one can be
 /// accepted, so the order is signed again for the roster's incarnation at the next
 /// generation and committed before it is sent. A Place row whose kernel still seats the
-/// earlier order moves to the new incarnation and generation in the same transaction,
-/// so the seat the new order names is the one the kernel holds.
+/// earlier order steps `OrderResigned` to the new incarnation and generation, committed
+/// in the same transaction, so the seat the new order names is the one the kernel holds.
 pub fn delivery_pump(
     mut d: Deliveries,
     mut c: Control,
@@ -384,23 +384,27 @@ pub fn delivery_pump(
                 return Error(Storage)
             }
             let seat: Option[PlaceRow] = match map.get(c.rows, place) {
-                Some(
-                    held,
-                ) if held.kernel.incumbent_node == row.order.node
-                    && held.kernel.incumbent_incarnation == row.order.incarnation => {
-                    let mut kernel = clone(held.kernel)
-                    kernel.incumbent_incarnation = incarnation
+                Some(held) => {
                     let (
                         take edited,
                         _,
                     ) = fleet_kernel.move_kernel.step_with(
                         c.policy,
-                        kernel,
-                        DesiredEdit(m.node, order.generation),
+                        held.kernel,
+                        OrderResigned(
+                            row.order.node,
+                            row.order.incarnation,
+                            incarnation,
+                            order.generation,
+                        ),
                     )
-                    Some(PlaceRow(kernel: take edited, head_store: held.head_store))
+                    if edited.incumbent_incarnation != held.kernel.incumbent_incarnation {
+                        Some(PlaceRow(kernel: take edited, head_store: held.head_store))
+                    } else {
+                        None
+                    }
                 },
-                _ => None,
+                None => None,
             }
             row = Delivery(
                 order: take order,

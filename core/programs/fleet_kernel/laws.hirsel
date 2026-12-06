@@ -505,7 +505,7 @@ fn register_model_bfs_and_kernel_conforms() -> Result[(), ()] {
     Ok(())
 }
 
-/// bug: Let mid-move desired-state edits, rollbacks, stale edits, freezes or crashes violate Rule F1 or diverge from the independent register oracle.
+/// bug: Let mid-move desired-state edits, rollbacks, stale edits, re-signed Orders, freezes or crashes violate Rule F1 or diverge from the independent register oracle.
 /// oracle: Acto desired-state edit laws plus std.model.conforms_check against register_model.
 @test
 fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
@@ -630,9 +630,27 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
             ),
         ),
     )
-    // Rollback edit (desired_node = 1, gen 3) converges back to node 1 cleanly.
-    let (s12, _) = move_kernel.step(take st, DesiredEdit(1, 3))
-    let (s13, acts13) = move_kernel.step(take s12, RequestMove(1, 1, 3, 1))
+    // Node 3's host restarts under incarnation 2 and its Order is signed again at gen 3:
+    // the kernel seats incarnation 2 at gen 3 and leaves the head and permits alone, so
+    // the register trace below still conforms. An Order for another node, or one signed
+    // for an incarnation the kernel no longer seats, moves nothing.
+    let (s11b, _) = move_kernel.step(take st, OrderResigned(3, 1, 2, 3))
+    if s11b.incumbent_node != 3
+        || s11b.incumbent_incarnation != 2
+        || s11b.desired_node != 3
+        || s11b.desired_generation != 3
+        || s11b.known_head != h3 {
+        fail("a re-signed Order did not move the seat to its incarnation and generation")
+    }
+    let (other, _) = move_kernel.step(clone(s11b), OrderResigned(1, 1, 3, 4))
+    let (stale, _) = move_kernel.step(clone(s11b), OrderResigned(3, 1, 3, 4))
+    if other != s11b || stale != s11b {
+        fail("an Order for a seat the kernel does not hold moved the kernel")
+    }
+    st = take s11b
+    // Rollback edit (desired_node = 1, gen 4) converges back to node 1 cleanly.
+    let (s12, _) = move_kernel.step(take st, DesiredEdit(1, 4))
+    let (s13, acts13) = move_kernel.step(take s12, RequestMove(1, 1, 4, 1))
     st = take s13
     let Some(auth3) = find_issued_claim(acts13) else {
         fail("Acto rollback edit failed to authorize")
