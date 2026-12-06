@@ -101,7 +101,11 @@ fn restored_keyless_packet_entries_answer_range_and_spend_nothing() {
         let origin = Origin::arrived((0, 1, 0), ordinal);
         restore(tag, origin, &mut Cursor::new(body)).unwrap()
     };
-    let sealer = arrive(10, 1, &[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let sealer = arrive(
+        10,
+        1,
+        &[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
     let opener = arrive(11, 2, &[0, 0, 2]);
     let empty = Buffer {
         data: std::ptr::null_mut(),
