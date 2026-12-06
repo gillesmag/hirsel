@@ -28,8 +28,23 @@ pub(super) fn static_vectors(body: &Body) -> Box<[(ValueId, StaticId)]> {
         .collect()
 }
 
-impl FunctionEmitter<'_> {
-    pub(super) fn simd(
+/// SEM-11 integer packets and the dispatch of every `Simd` instruction, over
+/// [`FloatPackets`]. A target supplies the packet load and the swizzle.
+pub(super) trait Packets: FloatPackets {
+    /// The packet of `bytes` bytes at pointer value `first` (From, Lanes).
+    fn packet_load(&mut self, first: ValueId, packet: &Type, bytes: u64) -> Value;
+    /// `table`'s bytes selected by each byte of `indices`; an index past the
+    /// table selects zero.
+    fn swizzle(
+        &mut self,
+        table: Vector,
+        output: Vector,
+        bytes: &Value,
+        indices: &Value,
+        index_value: ValueId,
+    ) -> Value;
+
+    fn simd(
         &mut self,
         result: ValueId,
         op: SimdOp,
@@ -53,11 +68,7 @@ impl FunctionEmitter<'_> {
         let lane_ty = ty(Ty::Scalar(shape.lane()));
         let count = shape.lanes();
         let value = match op {
-            From | Lanes => {
-                let a = self.numeric(first);
-                let memory = self.lane_load_memory(first, shape.size());
-                self.load_with(&packet, &a, &memory)
-            }
+            From | Lanes => self.packet_load(first, &packet, shape.size()),
             Splat => {
                 let a = self.numeric(first);
                 self.splat(&packet, &lane_ty, count, &a)
@@ -227,43 +238,13 @@ impl FunctionEmitter<'_> {
         self.put(result, &value);
         Ok(())
     }
+}
 
-    fn lane_load_memory(&self, first: ValueId, bytes: u64) -> Memory {
-        use storage::PointerOrigin;
-
-        let origin = self.pointer_origins.get(first.index()).copied().flatten();
-        let address = match origin {
-            Some(PointerOrigin::Address(address)) => Some(address),
-            _ => None,
-        };
-        // Scopes describe whole scalar buffers. For an Inline source, its
-        // physical scalar array must cover the load. A static byte array is
-        // immutable and covers the load when it holds at least this width.
-        let data = address.is_some_and(|a| self.scalar_buffer(a))
-            || self
-                .inline_scalar_extent(AddressBase::Value(first))
-                .is_some_and(|n| bytes <= n)
-            || matches!(origin, Some(PointerOrigin::Static(id))
-                if matches!(&self.module.statics[id.index()], Static::Bytes { bytes: data, .. }
-                    if bytes <= data.len() as u64));
-        Memory {
-            align: 1,
-            tbaa: data.then_some(alias::DATA_ACCESS),
-            scopes: address
-                .filter(|_| data)
-                .and_then(|a| self.access_facts(&[a])),
-            ..Memory::default()
-        }
-    }
-
-    pub(super) fn splat(&mut self, ty: &Type, lane: &Type, count: u64, value: &Value) -> Value {
-        let one = self.emit(Operation::InsertElement(ty, &Value::Poison, lane, value, 0));
-        self.emit(Operation::Shuffle(
-            ty,
-            &one,
-            &Value::Poison,
-            &[0; 32][..count as usize],
-        ))
+impl Packets for FunctionEmitter<'_> {
+    fn packet_load(&mut self, first: ValueId, packet: &Type, bytes: u64) -> Value {
+        let a = self.numeric(first);
+        let memory = self.lane_load_memory(first, bytes);
+        self.load_with(packet, &a, &memory)
     }
 
     fn swizzle(
@@ -332,6 +313,36 @@ impl FunctionEmitter<'_> {
         let hi = self.swizzle_half(&half, &low, high.as_ref(), &ih);
         let concatenate = std::array::from_fn::<_, 32, _>(|i| i as i32);
         self.emit(Operation::Shuffle(&half, &lo, &hi, &concatenate))
+    }
+}
+
+impl FunctionEmitter<'_> {
+    fn lane_load_memory(&self, first: ValueId, bytes: u64) -> Memory {
+        use storage::PointerOrigin;
+
+        let origin = self.pointer_origins.get(first.index()).copied().flatten();
+        let address = match origin {
+            Some(PointerOrigin::Address(address)) => Some(address),
+            _ => None,
+        };
+        // Scopes describe whole scalar buffers. For an Inline source, its
+        // physical scalar array must cover the load. A static byte array is
+        // immutable and covers the load when it holds at least this width.
+        let data = address.is_some_and(|a| self.scalar_buffer(a))
+            || self
+                .inline_scalar_extent(AddressBase::Value(first))
+                .is_some_and(|n| bytes <= n)
+            || matches!(origin, Some(PointerOrigin::Static(id))
+                if matches!(&self.module.statics[id.index()], Static::Bytes { bytes: data, .. }
+                    if bytes <= data.len() as u64));
+        Memory {
+            align: 1,
+            tbaa: data.then_some(alias::DATA_ACCESS),
+            scopes: address
+                .filter(|_| data)
+                .and_then(|a| self.access_facts(&[a])),
+            ..Memory::default()
+        }
     }
 
     fn swizzle_half(

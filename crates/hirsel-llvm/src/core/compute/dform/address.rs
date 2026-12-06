@@ -47,7 +47,7 @@ impl Dfn<'_, '_> {
 
     pub(super) fn place(&self, t: PlaceTy) -> Lower<(u64, u64)> {
         Ok(match t {
-            PlaceTy::Value(Ty::Vector(_)) => return refuse(Owner::L3c, "a vector place"),
+            PlaceTy::Value(Ty::Vector(v)) => (v.size(), v.lane().size()),
             PlaceTy::Value(t) => (wsize(t), wsize(t)),
             PlaceTy::Declared(t) => match self.module().types[t.index()].repr {
                 Repr::Region | Repr::Resource => (4, 4),

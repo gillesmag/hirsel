@@ -86,13 +86,12 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
-use build::Build;
-use scalar::Scalars;
 use sink::{
     Binary, CONTEXT, CallAttrs, Cast, Extension, FnAttrs, FnSig, Global, Inline, Label, Linkage,
     Local, MdItem, Memory, Metadata, Operation, Ordering, Parameter, Predicate, Scoped, Sink, Type,
     Value,
 };
+use {build::Build, float_simd::FloatPackets, scalar::Scalars, simd::Packets};
 
 use hirsel_core_ir::{failure, *};
 use hirsel_core_layout::{

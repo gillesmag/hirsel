@@ -164,7 +164,7 @@ fn live(input: &Input<'_>) -> BTreeSet<FuncId> {
 }
 
 /// The other lanes' refusals, found before any code is emitted: the highest
-/// owner wins (L3f, then L3c).
+/// owner wins (L3f).
 fn prescan(input: &Input<'_>, live: &BTreeSet<FuncId>) -> Lower<()> {
     let module = input.module;
     let classes = classify::classify(module, g0_options());
@@ -185,15 +185,6 @@ fn prescan(input: &Input<'_>, live: &BTreeSet<FuncId>) -> Lower<()> {
                 format!("{} is F ({})", name(), why.unwrap_or_default()),
             );
         }
-        if body.values.iter().any(|t| matches!(t, Ty::Vector(_)))
-            || body
-                .slots
-                .iter()
-                .chain(body.addresses.iter().map(|a| &a.ty))
-                .any(|t| matches!(t, PlaceTy::Value(Ty::Vector(_))))
-        {
-            note(Owner::L3c, format!("{} holds a vector", name()));
-        }
         for inst in &body.insts {
             match *inst {
                 Inst::FunctionRef { .. } | Inst::DescriptorRef { .. } => {
@@ -203,20 +194,9 @@ fn prescan(input: &Input<'_>, live: &BTreeSet<FuncId>) -> Lower<()> {
                     mode: ReadMode::DescriptorCode | ReadMode::ClosureCode,
                     ..
                 } => note(Owner::L3f, format!("{} reads a code pointer", name())),
-                Inst::Simd { .. }
-                | Inst::SimdTernary { .. }
-                | Inst::SimdShuffle { .. }
-                | Inst::SimdExtract { .. }
-                | Inst::PutLanes { .. } => note(Owner::L3c, format!("{} uses SIMD", name())),
                 Inst::Call { call } => match body.calls[call.index()].callee {
                     Callee::Indirect(_) | Callee::PackExport(_) => {
                         note(Owner::L3f, format!("{} calls indirectly", name()))
-                    }
-                    Callee::Runtime(RtOp::Host(_)) => {
-                        note(Owner::L3c, format!("{} uses packets", name()))
-                    }
-                    Callee::Runtime(op) if is_map(op) => {
-                        note(Owner::L3c, format!("{} hashes a map key", name()))
                     }
                     _ => {}
                 },

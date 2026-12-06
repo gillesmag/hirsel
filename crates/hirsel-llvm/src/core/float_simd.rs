@@ -2,8 +2,20 @@ use super::sink::Cast as LlvmCast;
 use super::{simd::vector_type, *};
 use hirsel_core_layout::Arch;
 
-impl FunctionEmitter<'_> {
-    pub(super) fn float_simd(
+/// SEM-11 float packets, NaN canonicalisation and the packet operations both
+/// targets share, over [`Scalars`]. A target overrides [`Self::packet_fma`].
+pub(super) trait FloatPackets: Scalars {
+    fn splat(&mut self, ty: &Type, lane: &Type, count: u64, value: &Value) -> Value {
+        let one = self.emit(Operation::InsertElement(ty, &Value::Poison, lane, value, 0));
+        self.emit(Operation::Shuffle(
+            ty,
+            &one,
+            &Value::Poison,
+            &[0; 32][..count as usize],
+        ))
+    }
+
+    fn float_simd(
         &mut self,
         op: SimdOp,
         shape: Vector,
@@ -249,7 +261,7 @@ impl FunctionEmitter<'_> {
         }
     }
 
-    pub(super) fn simd_ternary(
+    fn simd_ternary(
         &mut self,
         result: ValueId,
         op: SimdTernaryOp,
@@ -276,6 +288,44 @@ impl FunctionEmitter<'_> {
         self.put(result, &value);
     }
 
+    fn simd_shuffle(&mut self, result: ValueId, a: ValueId, b: ValueId, lanes: LaneMap) {
+        let packet = ty(self.vty(result));
+        let a = self.numeric(a);
+        let b = self.numeric(b);
+        let indices: Vec<_> = lanes.indices().iter().copied().map(i32::from).collect();
+        let shuffled = self.emit(Operation::Shuffle(&packet, &a, &b, &indices));
+        self.put(result, &shuffled);
+    }
+
+    fn simd_extract(&mut self, result: ValueId, operand: ValueId, index: u8) {
+        let vector = ty(self.vty(operand));
+        let value = self.numeric(operand);
+        let lane = self.emit(Operation::ExtractElement(&vector, &value, u32::from(index)));
+        let lane = self.canonical(self.vty(result), &lane);
+        self.put(result, &lane);
+    }
+
+    /// A packet's fused multiply-add, lane by lane through [`Scalars::fma`].
+    fn packet_fma(&mut self, shape: Vector, packet: &Type, operands: [&Value; 3]) -> Value {
+        let lane = ty(Ty::Scalar(shape.lane()));
+        let name = if shape.lane().size() == 4 {
+            "llvm.fma.f32"
+        } else {
+            "llvm.fma.f64"
+        };
+        let mut value = Value::Poison;
+        for index in 0..shape.lanes() as u32 {
+            let args = operands.map(|v| self.emit(Operation::ExtractElement(packet, v, index)));
+            let fused = self.fma(name, lane.clone(), args);
+            value = self.emit(Operation::InsertElement(
+                packet, &value, &lane, &fused, index,
+            ));
+        }
+        value
+    }
+}
+
+impl FloatPackets for FunctionEmitter<'_> {
     fn packet_fma(&mut self, shape: Vector, packet: &Type, operands: [&Value; 3]) -> Value {
         let count = shape.lanes();
         let width = shape.lane().size() * 8;
@@ -303,22 +353,5 @@ impl FunctionEmitter<'_> {
                 self.intrinsic(&format!("llvm.fma.v{count}f{width}"), packet.clone(), &args)
             }
         }
-    }
-
-    pub(super) fn simd_shuffle(&mut self, result: ValueId, a: ValueId, b: ValueId, lanes: LaneMap) {
-        let packet = ty(self.vty(result));
-        let a = self.numeric(a);
-        let b = self.numeric(b);
-        let indices: Vec<_> = lanes.indices().iter().copied().map(i32::from).collect();
-        let shuffled = self.emit(Operation::Shuffle(&packet, &a, &b, &indices));
-        self.put(result, &shuffled);
-    }
-
-    pub(super) fn simd_extract(&mut self, result: ValueId, operand: ValueId, index: u8) {
-        let vector = ty(self.vty(operand));
-        let value = self.numeric(operand);
-        let lane = self.emit(Operation::ExtractElement(&vector, &value, u32::from(index)));
-        let lane = self.canonical(self.vty(result), &lane);
-        self.put(result, &lane);
     }
 }

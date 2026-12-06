@@ -10,6 +10,8 @@
 mod address;
 mod control;
 mod runtime;
+mod simd;
+use simd::{HIGH_HALF, out_slots, wide};
 
 use super::close::Unit;
 use super::*;
@@ -42,8 +44,8 @@ pub(super) fn inherits(module: &Module, f: FuncId) -> bool {
 }
 
 /// The LLVM signature of D function `f`: its entry block's parameters (`dest`
-/// first), a pointer per result past the first, then the site word when it
-/// inherits its caller's site (W3.1, W3.2, W3.5).
+/// first), a pointer per out slot, then the site word when it inherits its
+/// caller's site (W3.1, W3.2, W3.5).
 pub(super) fn signature(module: &Module, f: FuncId) -> FnSig {
     let function = &module.functions[f.index()];
     let body = function.body.as_ref().unwrap();
@@ -55,14 +57,14 @@ pub(super) fn signature(module: &Module, f: FuncId) -> FnSig {
         .iter()
         .map(|p| ty(body.values[p.index()]))
         .collect();
-    params.extend(std::iter::repeat_n(
-        Type::Ptr,
-        sig.results.len().saturating_sub(1),
-    ));
+    params.extend(std::iter::repeat_n(Type::Ptr, out_slots(&sig.results)));
     if inherits(module, f) {
         params.push(Type::I64);
     }
-    let result = sig.results.first().map_or(Type::Void, |&t| ty(t));
+    let result = sig
+        .results
+        .first()
+        .map_or(Type::Void, |&t| wide(t).unwrap_or(ty(t)));
     FnSig::plain(result, params)
 }
 
@@ -409,7 +411,7 @@ pub(super) fn function(
     let llvm = signature(module, f);
     let inherits = inherits(module, f);
     let params = body.blocks[0].params.get(&body.pools.values).unwrap().len();
-    let mut locals: Vec<Local> = (0..params + sig.results.len().saturating_sub(1))
+    let mut locals: Vec<Local> = (0..params + out_slots(&sig.results))
         .map(Local::Param)
         .collect();
     if inherits {
@@ -494,7 +496,8 @@ impl Dfn<'_, '_> {
         // Entry: one home per value, address, slot and frame charge, and one
         // result slot per out result of a call made here.
         for (i, &t) in body.values.iter().enumerate() {
-            self.code.sink.alloca(Local::Value(i), &ty(t), 8);
+            let align = if matches!(t, Ty::Vector(_)) { 16 } else { 8 };
+            self.code.sink.alloca(Local::Value(i), &ty(t), align);
         }
         for i in 0..body.addresses.len() {
             self.code.sink.alloca(Local::Address(i), &Type::I64, 8);
@@ -524,7 +527,17 @@ impl Dfn<'_, '_> {
             .saturating_sub(1)
             .min(OUTS.len());
         for name in &OUTS[..outs] {
-            self.code.sink.alloca(Local::Named(name), &Type::I64, 8);
+            self.code
+                .sink
+                .alloca(Local::Named(name), &Type::bytes(32), 16);
+        }
+        if body.calls.iter().any(|c| {
+            let results = c.results.get(&body.pools.values).unwrap();
+            results
+                .first()
+                .is_some_and(|&v| wide(body.values[v.index()]).is_some())
+        }) {
+            self.code.sink.alloca(HIGH_HALF, &Type::bytes(16), 16);
         }
         for a in &charges {
             let slot: Value = Local::FrameCharge(a.index()).into();
@@ -966,7 +979,7 @@ impl Dfn<'_, '_> {
             | Inst::SimdTernary { .. }
             | Inst::SimdShuffle { .. }
             | Inst::SimdExtract { .. }
-            | Inst::PutLanes { .. } => return refuse(Owner::L3c, "SIMD"),
+            | Inst::PutLanes { .. } => self.packet(inst)?,
             _ => return refuse(Owner::L3a, format!("{inst:?}")),
         }
         Ok(())

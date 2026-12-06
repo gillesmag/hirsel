@@ -105,6 +105,15 @@ fn exported(input: &Input<'_>, f: FuncId) -> Lower<(usize, usize)> {
     if sig.results.len() > OUTS.len() + 1 {
         return refuse(Owner::L3a, format!("entry {} has too many results", what()));
     }
+    // The word boundary carries scalars; a packet crosses it only as a codec tuple.
+    if sig
+        .params
+        .iter()
+        .any(|p| matches!(p, Param::Value(Ty::Vector(_))))
+        || sig.results.iter().any(|t| matches!(t, Ty::Vector(_)))
+    {
+        return refuse(Owner::L3c, format!("entry {} passes a packet", what()));
+    }
     Ok((sig.params.len(), sig.results.len()))
 }
 
@@ -160,7 +169,7 @@ pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> 
         (Type::Ptr, Value::global("entry_roles")),
         (Type::Ptr, Value::global("activations")),
         (Type::I32, int(ACTIVATIONS_BYTES)),
-        (Type::I32, int(0)),
+        (Type::I32, int(u64::from(hashes_map_keys(input.module)))),
         (Type::I32, int(0)),
         (Type::I32, int(0)),
     ];
@@ -183,6 +192,20 @@ pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> 
     entry_run(input, sink, unit, &shapes, max_results)?;
 
     super::drop::dispatch(input, sink, unit)
+}
+
+/// Whether the module hashes map keys, so the runtime keys `hirsel_invocation`
+/// from the run's map key (`profile.map_key`).
+fn hashes_map_keys(module: &Module) -> bool {
+    module
+        .functions
+        .iter()
+        .filter_map(|f| f.body.as_ref())
+        .any(|body| {
+            body.calls
+                .iter()
+                .any(|c| matches!(c.callee, Callee::Runtime(op) if is_map(op)))
+        })
 }
 
 /// `hirsel_entry_run(entry, frame)`: the entry's argument words from the

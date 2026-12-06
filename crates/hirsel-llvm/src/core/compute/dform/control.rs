@@ -77,6 +77,11 @@ impl Dfn<'_, '_> {
                 match values.first() {
                     Some(&v) => {
                         let (x, t) = self.typed(v);
+                        let x = match wide(self.vty(v)) {
+                            Some(half) => self.split_return(&t, &x, &half, values.len()),
+                            None => x,
+                        };
+                        let t = self.result.clone();
                         self.effect(Operation::Return(Some((&t, &x))));
                     }
                     None => self.effect(Operation::Return(None)),
@@ -140,5 +145,19 @@ impl Dfn<'_, '_> {
             Terminator::Unreachable => self.effect(Operation::Unreachable),
         }
         Ok(())
+    }
+
+    /// W3.2: a 256-bit first result's high half goes through the out slot past
+    /// the results' own; its low half is returned.
+    fn split_return(&mut self, t: &Type, x: &Value, half: &Type, results: usize) -> Value {
+        let Type::Vector(lanes, _) = *half else {
+            unreachable!()
+        };
+        let low: Vec<i32> = (0..lanes as i32).collect();
+        let high: Vec<i32> = (lanes as i32..2 * lanes as i32).collect();
+        let upper = self.emit(Operation::Shuffle(t, x, &Value::Poison, &high));
+        let out: Value = Local::Param(self.params + results - 1).into();
+        self.store(half, &upper, &out, 16);
+        self.emit(Operation::Shuffle(t, x, &Value::Poison, &low))
     }
 }

@@ -1,6 +1,10 @@
 //! Steps (W8), allocation, and calls: of D functions (W3) and of runtime entries (R4).
 
 use super::*;
+use hirsel_core_ir::HostOp;
+
+/// The tag of a packet service's fault (`packet_rt.c`).
+const PACKET_FAULT: u64 = 255;
 
 impl Dfn<'_, '_> {
     pub(super) fn flag(&mut self, v: Option<ValueId>) -> (Value, Type) {
@@ -186,6 +190,10 @@ impl Dfn<'_, '_> {
         for name in OUTS.iter().take(results.len().saturating_sub(1)) {
             values.push(Local::Named(name).into());
         }
+        let high = results.first().and_then(|&v| wide(self.vty(v)));
+        if high.is_some() {
+            values.push(HIGH_HALF.into());
+        }
         if site {
             values.push(self.site.clone());
         }
@@ -199,7 +207,12 @@ impl Dfn<'_, '_> {
         }
         for (k, &v) in results.iter().enumerate() {
             if k == 0 {
-                let x = r.clone().unwrap();
+                let mut x = r.clone().unwrap();
+                if let Some(half @ Type::Vector(lanes, _)) = &high {
+                    let upper = self.load(half, &HIGH_HALF.into(), 16);
+                    let both: Vec<i32> = (0..2 * *lanes as i32).collect();
+                    x = self.emit(Operation::Shuffle(half, &x, &upper, &both));
+                }
                 self.put(v, &x);
             } else {
                 let t = ty(self.vty(v));
@@ -239,6 +252,17 @@ impl Dfn<'_, '_> {
                 RtOp::P384VerifyDer => "hirsel_rt_p384_verify_der",
                 RtOp::RsaVerifyPkcs1Sha256 => "hirsel_rt_rsa_verify_pkcs1_sha256",
                 RtOp::RsaVerifyPssSha256 => "hirsel_rt_rsa_verify_pss_sha256",
+                RtOp::MapHashWord => "hirsel_rt_map_hash_word",
+                RtOp::MapStrongWord => "hirsel_rt_map_strong_word",
+                RtOp::MapHashBytes => "hirsel_rt_map_hash_bytes",
+                RtOp::MapStrongBytes => "hirsel_rt_map_strong_bytes",
+                RtOp::MapPlaceWord => "hirsel_rt_map_place_word",
+                RtOp::MapPlaceBytes => "hirsel_rt_map_place_bytes",
+                RtOp::MapHashStart => "hirsel_rt_map_hash_start",
+                RtOp::MapStrongStart => "hirsel_rt_map_strong_start",
+                RtOp::MapHashAddWord => "hirsel_rt_map_add_word",
+                RtOp::MapHashAddBytes => "hirsel_rt_map_add_bytes",
+                RtOp::MapHashFinish => "hirsel_rt_map_finish",
                 _ => return None,
             })
         };
@@ -368,8 +392,7 @@ impl Dfn<'_, '_> {
                 result(self, 0, x, t);
             }
             RtOp::ResourceOrigin { .. } | RtOp::DropStaticStrings | RtOp::ReleaseStaticBytes => {}
-            RtOp::Host(_) => return refuse(Owner::L3c, "a packet operation"),
-            op if is_map(op) => return refuse(Owner::L3c, "a map hash"),
+            RtOp::Host(host) => self.packet_call(host, &a, results, fail)?,
             op => {
                 let Some(name) = entry(op) else {
                     return refuse(Owner::L3a, format!("runtime operation {op:?}"));
@@ -384,6 +407,44 @@ impl Dfn<'_, '_> {
                     self.stop_test();
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// A packet service (R4): its value comes back, then its tag, code and
+    /// room in `result[0..3]`; a fault tag is cause 1 at the caller's site.
+    fn packet_call(
+        &mut self,
+        host: HostOp,
+        a: &[(Value, Type)],
+        results: &[ValueId],
+        fail: Option<BlockId>,
+    ) -> Lower<()> {
+        let name = match host {
+            HostOp::ScheduleImportTraffic => "hirsel_rt_packet_import",
+            HostOp::ScheduleSealer => "hirsel_rt_packet_sealer",
+            HostOp::ScheduleOpener => "hirsel_rt_packet_opener",
+            HostOp::ScheduleRetire => "hirsel_rt_packet_retire",
+            HostOp::PacketSealInto => "hirsel_rt_packet_seal_into",
+            HostOp::PacketOpenInto => "hirsel_rt_packet_open_into",
+            _ => {
+                return Err(Lowering::Error(format!(
+                    "no compute packet service {host:?}"
+                )));
+            }
+        };
+        let value = self.rt(name, a).unwrap();
+        self.stop_test();
+        let tag = self.code.result_word(0);
+        let fault = self.cmp(Predicate::Eq, &Type::I64, &tag, &int(PACKET_FAULT));
+        self.branch_failure(&fault, fail, Some(1));
+        for (k, &v) in results.iter().enumerate() {
+            let x = if k == 0 {
+                value.clone()
+            } else {
+                self.code.result_word(k as u64 - 1)
+            };
+            self.put_as(v, &x, &Type::I64);
         }
         Ok(())
     }

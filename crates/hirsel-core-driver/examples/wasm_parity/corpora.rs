@@ -81,7 +81,7 @@ pub struct CorpusReport {
 
 impl CorpusReport {
     /// One executed item's failures; under `--dform` a refusal counts for its owner.
-    fn record(&mut self, fails: Vec<String>) {
+    pub(super) fn record(&mut self, fails: Vec<String>) {
         if fails.is_empty() {
             self.passed += 1;
         } else if let [one] = fails.as_slice()
@@ -385,7 +385,7 @@ fn parse_expect_outcome(want: &str) -> Option<Outcome> {
     Some(Outcome::Returned(vec![word]))
 }
 
-fn parse_scalar_arg_str(s: &str) -> Option<u64> {
+pub(super) fn parse_scalar_arg_str(s: &str) -> Option<u64> {
     let s = s.trim();
     match s {
         "true" => Some(1),
@@ -402,7 +402,7 @@ fn parse_scalar_arg_str(s: &str) -> Option<u64> {
     }
 }
 
-fn make_fn_pub(source: &str, name: &str) -> String {
+pub(super) fn make_fn_pub(source: &str, name: &str) -> String {
     let mut out = String::with_capacity(source.len() + 64);
     let needle = format!("fn {name}(");
     for line in source.lines() {
@@ -555,53 +555,8 @@ pub fn run_front_cases(
             source = make_fn_pub(&source, name);
         }
 
-        let temp = tempfile::tempdir()?;
-        let core_dir = env.checkout.join("core/core");
-        let std_dir = env.checkout.join("core/std");
         let uses_std = orig_source.lines().any(|l| l == "// library: std");
-        let app_file = temp.path().join("main.hirsel");
-        fs::write(&app_file, &source)?;
-        let mut deps = vec![hirsel_core_driver::package("core")];
-        let mut packages = vec![PackageManifest::directory(
-            &core_dir,
-            hirsel_core_driver::package("core"),
-            true,
-        )?];
-        packages.push(PackageManifest::mapped(
-            &std_dir,
-            hirsel_core_driver::package("std"),
-            hirsel_config_schema::std_sources(&std_dir)?,
-            false,
-            vec![hirsel_core_driver::package("core")],
-        ));
-        if uses_std {
-            deps.push(hirsel_core_driver::package("std"));
-        }
-        let app_pkg_id = hirsel_core_driver::package("app");
-        packages.push(PackageManifest {
-            namespace: None,
-            package: app_pkg_id.clone(),
-            dependencies: deps,
-            sources: vec![ModuleSource {
-                package_path: None,
-                file: app_file,
-                modules: vec!["main".into()],
-                signatures: false,
-                foreign: None,
-                captured: None,
-            }],
-            toolchain: false,
-        });
-        let request = CheckRequest {
-            inputs: CorpusManifest {
-                core: hirsel_core_driver::package("core"),
-                packages,
-            },
-            store: temp.path().join("store"),
-            library: hirsel_core_driver::LibraryInput::Sources,
-            entry: None,
-            manifest: None,
-        };
+        let (_temp, request, app_pkg_id) = app_request(env, &source, uses_std)?;
         let calls: Vec<SourceCall> = parsed_calls
             .into_iter()
             .map(|(call_str, fn_name, args)| SourceCall {
@@ -658,6 +613,61 @@ pub fn run_front_cases(
 // ---------------------------------------------------------------------------
 // Corpus 3: Pure std@1 laws (core/std/tests/*.hirsel)
 // ---------------------------------------------------------------------------
+/// One `main` module of package `app` holding `source`, over core (and std when it uses it).
+pub(super) fn app_request(
+    env: &ParityEnv,
+    source: &str,
+    uses_std: bool,
+) -> Result<(tempfile::TempDir, CheckRequest, PackageId), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let core_dir = env.checkout.join("core/core");
+    let std_dir = env.checkout.join("core/std");
+    let app_file = temp.path().join("main.hirsel");
+    fs::write(&app_file, source)?;
+    let mut deps = vec![hirsel_core_driver::package("core")];
+    let mut packages = vec![PackageManifest::directory(
+        &core_dir,
+        hirsel_core_driver::package("core"),
+        true,
+    )?];
+    packages.push(PackageManifest::mapped(
+        &std_dir,
+        hirsel_core_driver::package("std"),
+        hirsel_config_schema::std_sources(&std_dir)?,
+        false,
+        vec![hirsel_core_driver::package("core")],
+    ));
+    if uses_std {
+        deps.push(hirsel_core_driver::package("std"));
+    }
+    let app_pkg_id = hirsel_core_driver::package("app");
+    packages.push(PackageManifest {
+        namespace: None,
+        package: app_pkg_id.clone(),
+        dependencies: deps,
+        sources: vec![ModuleSource {
+            package_path: None,
+            file: app_file,
+            modules: vec!["main".into()],
+            signatures: false,
+            foreign: None,
+            captured: None,
+        }],
+        toolchain: false,
+    });
+    let request = CheckRequest {
+        inputs: CorpusManifest {
+            core: hirsel_core_driver::package("core"),
+            packages,
+        },
+        store: temp.path().join("store"),
+        library: hirsel_core_driver::LibraryInput::Sources,
+        entry: None,
+        manifest: None,
+    };
+    Ok((temp, request, app_pkg_id))
+}
+
 fn is_waits_fn(source: &str, name: &str) -> bool {
     let needle = format!("fn {name}(");
     for line in source.lines() {
@@ -899,7 +909,7 @@ pub fn run_std_laws(
 
 /// Each failing comparison of a batch of laws. A batch that does not build is split into
 /// its exports, so one export wasm32 refuses does not hide the other laws' comparisons.
-fn run_isolating(
+pub(super) fn run_isolating(
     env: &ParityEnv,
     request: &CheckRequest,
     package: &PackageId,

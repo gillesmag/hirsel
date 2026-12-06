@@ -7,6 +7,8 @@ mod corpora;
 mod dform;
 #[path = "wasm_parity/exec.rs"]
 mod exec;
+#[path = "wasm_parity/packets.rs"]
+mod packets;
 #[path = "wasm_parity/programs.rs"]
 mod programs;
 
@@ -60,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             "--keep-going" => keep_going = true,
-            // The V2 D path (W3, P5) against Eval: core_ir and front_cases.
+            // The V2 D path (W3, P5) against Eval: core_ir, front_cases and packets.
             "--dform" => dform = true,
             "--emit" => emit = Some(PathBuf::from(args.next().ok_or("--emit value")?)),
             "--classify" => classify = Some(PathBuf::from(args.next().ok_or("--classify value")?)),
@@ -119,7 +121,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let selected: Vec<&str> = if corpus == "all" && dform {
-        vec!["core_ir", "front_cases"]
+        vec!["core_ir", "front_cases", "packets"]
     } else if corpus == "all" {
         vec![
             "core_ir",
@@ -148,6 +150,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let rep = match name {
             "core_ir" => corpora::run_core_ir(&env, &exclusions, &filter)?,
             "front_cases" => corpora::run_front_cases(&env, &exclusions, &filter)?,
+            "packets" => packets::run_packets(&env, &filter)?,
             "std_laws" => corpora::run_std_laws(&env, &exclusions, &filter)?,
             "packages" => programs::run_packages(&env, &exclusions, &filter)?,
             "awfy" => programs::run_awfy(&env, &exclusions, &filter)?,
