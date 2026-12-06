@@ -1088,21 +1088,31 @@ cover each: the compiler store with its package images (`store`, or
 (`packages`), and guest archives assembled from package sources
 (`guest-archives`). Nothing else under the cache is Hirsel's.
 
-`hirsel cache stats [--json]` reports, under `store`, the packs' allocated
-bytes, counts, and stored bytes and entries by kind and origin per
-generation, and the count and bytes of the package images; under
-`packages` and `guest-archives`, each directory's files and bytes.
+`hirsel cache stats [--json]` reports, under `store`, the capacity and the
+allocated bytes of the whole store; the packs' allocated bytes, counts, and
+stored bytes and entries by kind and origin per generation; and the count
+and allocated bytes of the package images (`images`), library products
+(`products`) and slab hosts (`slab`). Under `packages` and
+`guest-archives` it reports each directory's files and bytes.
 `hirsel cache gc [--max-bytes N]` rotates the pack generations
-synchronously, then evicts package images and guest archives, least
-recently used first, until each fits its capacity, and prints bytes freed.
-It never evicts an image a running Hirsel process has open; an evicted
-image is checked and an evicted archive assembled again when next used.
-It collects no fetched package, which a lockfile may pin.
-`store_capacity_bytes` in the user configuration sets the packs' capacity
-and `image_capacity_bytes` that of the images and of the archives (10 GiB
-unless set). A command-line override applies to all of them for this
-invocation. `gc` collects only a directory `clean` would accept as a
-compiler store, and refuses any other.
+synchronously, evicts package images until they fit their own capacity,
+then evicts package images, library products and slab hosts together until
+the whole store fits its capacity, and evicts guest archives until they fit
+theirs, each least recently used first, and prints bytes freed. Every use
+of an image, product or slab host marks it used, at most once a minute,
+since a read alone sets no time a `relatime` or `noatime` filesystem keeps.
+It never evicts an entry a running Hirsel process has open; an evicted
+image or product is checked, and an evicted slab host or archive linked or
+assembled, again when next used. It collects no fetched package, which a
+lockfile may pin.
+`store_capacity_bytes` in the user configuration bounds the whole store,
+packs, link slots and running processes' scratch included, which `gc` does
+not evict; the packs' generations also rotate within it.
+`image_capacity_bytes` is a tighter bound on the images alone, applied
+first, and separately bounds the guest archives (10 GiB unless set).
+`--max-bytes` overrides all of them for this invocation. `gc` collects only
+a directory `clean` would accept as a compiler store, and refuses any
+other.
 `hirsel cache clean` checks every directory before it removes anything,
 and refuses, naming the first offending path and changing nothing, unless
 each is Hirsel's. It renames the compiler store aside and removes it. It

@@ -10,9 +10,11 @@
 //!
 //! The host is the runtime archive and a generated entry that tables every name
 //! the runtime defines. It is linked once per compiler, toolchain, recipe and
-//! target, and kept in the store's `slab/` directory under that key, outside the
-//! collected directories: a stored script names its host by that path, so the
-//! path enters the script's key.
+//! target, and kept in the store's `slab/` directory under that key: a stored
+//! script names its host by that path, so the path enters the script's key.
+//! `cache gc` evicts a host no process holds (`store::collect`); every build
+//! that delivers a script, a link slot's included, names its host here first,
+//! which links it again and holds it for as long as the process runs.
 //!
 //! Only a runtime archive that defines the host's start
 //! (`native_entry::slab_host::MAIN`) hosts slabs. The shipped runtime does; a
@@ -122,17 +124,54 @@ pub(super) fn host(
     let path = store.root().join("slab").join(key.to_string());
     let prefix = hirsel_mod::slab::script_prefix(path.as_os_str().as_encoded_bytes());
     // One link per host and process; another process's link of the same host
-    // writes the same bytes by the same rename. The set holds the keys whose
-    // runtime defines no host start, read once per process.
-    static LINKING: std::sync::Mutex<std::collections::BTreeSet<ContentHash>> =
-        std::sync::Mutex::new(std::collections::BTreeSet::new());
-    let mut startless = LINKING.lock().unwrap_or_else(|e| e.into_inner());
-    if path.is_file() {
+    // writes the same bytes by the same rename. The process holds each host
+    // it named (`collect::pin_file`) until it exits, so `gc` never evicts a
+    // host a script it delivered still names; the pins are by path, since
+    // one process may build into more than one store. The set holds the keys
+    // whose runtime defines no host start, read once per process.
+    type Hosts = (
+        std::collections::BTreeSet<ContentHash>,
+        BTreeMap<std::path::PathBuf, std::fs::File>,
+    );
+    static HOSTS: std::sync::Mutex<Hosts> =
+        std::sync::Mutex::new((std::collections::BTreeSet::new(), BTreeMap::new()));
+    let mut hosts = HOSTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (startless, held) = &mut *hosts;
+    if held.contains_key(&path) {
         return Ok(Some(prefix));
     }
     if startless.contains(&key) {
         return Ok(None);
     }
+    let mut linked = None;
+    loop {
+        if let Some(pin) = crate::store::collect::pin_file(&path)? {
+            held.insert(path, pin);
+            return Ok(Some(prefix));
+        }
+        // Absent, or evicted between its write and its pin: write it again.
+        let bytes = match &linked {
+            Some(bytes) => bytes,
+            None => match link_host(store, options, recipe)? {
+                Some(bytes) => linked.insert(bytes),
+                None => {
+                    startless.insert(key);
+                    return Ok(None);
+                }
+            },
+        };
+        std::fs::create_dir_all(path.parent().expect("a host has a directory"))?;
+        crate::executable::write(&path, bytes, 0o755)?;
+    }
+}
+
+/// The slab host's bytes, linked from the runtime archive and an entry that
+/// tables its names; none when the archive defines no host start.
+fn link_host(
+    store: &Store,
+    options: &NativeOptions,
+    recipe: &LinkRecipe,
+) -> Result<Option<Vec<u8>>, NativeStop> {
     let _phase = crate::meter::trace::span("slab host link");
     let target = Target::from_triple(&options.target)
         .ok_or_else(|| NativeStop::Link(format!("no link target {}", options.target)))?;
@@ -142,7 +181,6 @@ pub(super) fn host(
         .iter()
         .any(|name| name == crate::native_entry::slab_host::MAIN)
     {
-        startless.insert(key);
         return Ok(None);
     }
     let entry = crate::native_entry::slab_host::emit(target, &names)
@@ -160,10 +198,7 @@ pub(super) fn host(
         false,
         false,
     )?;
-    let bytes = std::fs::read(&output)?;
-    std::fs::create_dir_all(path.parent().expect("a host has a directory"))?;
-    crate::executable::write(&path, &bytes, 0o755)?;
-    Ok(Some(prefix))
+    Ok(Some(std::fs::read(&output)?))
 }
 
 /// Every global the runtime archive `archive` defines under the runtime's

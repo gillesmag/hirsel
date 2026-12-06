@@ -4,9 +4,14 @@ pub type Config {
     routes: List[Route],
     /// Settings for the remote artifact cache.
     cache: Option[Remote],
-    /// Target disk capacity of the compiler store, in bytes.
+    /// Disk capacity of the whole compiler store, in bytes: `cache gc`
+    /// evicts package images, library products and slab hosts, least
+    /// recently used first, until everything under the store fits, packs
+    /// included. The packs' two generations also rotate within it.
     store_capacity_bytes: Option[u64],
-    /// Target disk capacity of the compiler store's package images, in bytes.
+    /// Disk capacity of the compiler store's package images, in bytes, and,
+    /// apart from them, of the guest archives: a tighter bound `cache gc`
+    /// applies before `store_capacity_bytes`, which still bounds the images.
     image_capacity_bytes: Option[u64],
     foreign: Option[ForeignSettings],
 }

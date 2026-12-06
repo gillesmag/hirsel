@@ -53,14 +53,6 @@ fn resting(images: &Path, builders: &[ContentHash]) -> PathBuf {
     );
     images.join(RECEIVED).join(id.to_string())
 }
-/// Mark the image at `path` used now: `gc` evicts the least recently used
-/// images first (`store::collect`). An image the user cannot touch is still
-/// read, and only ages.
-fn used(path: &Path) {
-    let _ = std::fs::File::open(path)
-        .and_then(|directory| directory.set_modified(std::time::SystemTime::now()));
-}
-
 /// Where received images, their records and their pages are kept, apart
 /// from the images this host checked.
 const RECEIVED: &str = "received";
@@ -186,9 +178,6 @@ impl Images<'_> {
         }
         if image.is_none() {
             image = PackageImage::open(self.compiler, &path, key, rests.clone()).unwrap_or(None);
-            if image.is_some() {
-                used(&path);
-            }
         }
         if image.is_none() {
             image = self.received(key)?;
@@ -231,9 +220,7 @@ impl Images<'_> {
         let path = resting(self.stores.produced, &offer.builders).join(key.to_string());
         let open = || PackageImage::open(self.compiler, &path, key, offer.builders.clone());
         let mut image = open()?;
-        if image.is_some() {
-            used(&path);
-        } else if remote.receive_image(&store, &offer, &path)? {
+        if image.is_none() && remote.receive_image(&store, &offer, &path)? {
             image = open()?;
         }
         Ok(image.filter(|image| image.identity == offer.root))

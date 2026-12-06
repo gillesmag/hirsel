@@ -150,7 +150,9 @@ pub(crate) fn run(
         .options
         .iter()
         .find_map(|o| match o {
-            CacheOption::MaxBytes(value) => Some(value.parse::<u64>()),
+            CacheOption::MaxBytes(value) | CacheOption::GcMaxBytes(value) => {
+                Some(value.parse::<u64>())
+            }
             _ => None,
         })
         .transpose()?;

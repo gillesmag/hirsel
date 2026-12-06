@@ -436,55 +436,135 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
     }
 }
 
-/// Law (V-06): `gc` keeps a store's package images within their budget,
-/// least recently used first, and never evicts one an open image store
-/// holds; a held image stays and still counts. A gc killed while deleting
-/// leaves the image in `tmp`, which the next open of the store sweeps. Bug:
-/// `cache gc` and `stats` never looked at `images/`, which grew without
-/// bound (43 GiB on one host). Buck target: hirsel-core-driver unittest.
+/// An entry of `bytes` bytes at `path` (`collect::Kind`): a directory
+/// holding them for an image or product, the file itself for a slab host;
+/// last used `at` seconds after the epoch.
+fn gc_entry(path: &std::path::Path, bytes: usize, at: u64) {
+    use std::fs;
+    let file = if path.parent().unwrap().ends_with("slab") {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        path.to_owned()
+    } else {
+        fs::create_dir_all(path).unwrap();
+        path.join("pages")
+    };
+    fs::write(file, vec![0u8; bytes]).unwrap();
+    gc_age(path, at);
+}
+
+fn gc_age(path: &std::path::Path, at: u64) {
+    use std::{time::Duration, time::SystemTime};
+    std::fs::File::open(path)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(at))
+        .unwrap();
+}
+
+/// 64 hex digits from `n`, a store entry's key.
+fn gc_key(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+/// Law (V-06, 5387): `gc` brings the whole store under its capacity,
+/// evicting package images, library products and slab hosts together,
+/// least recently used first, and never one a process holds open (`pin`,
+/// `pin_file`); a held entry stays and still counts. Entries are 40 KiB
+/// and the capacity is 60 KiB under the store, so exactly the two oldest
+/// entries no process holds go. A gc killed while deleting leaves the
+/// entry in `tmp`, which the next open of the store sweeps. Bug: `cache gc`
+/// evicted images only, and `products/` and `slab/` grew without bound
+/// (38 GiB on one host, the store 3x its capacity). Buck target:
+/// hirsel-core-driver unittest.
 #[test]
-fn gc_evicts_least_recently_used_images_and_never_an_open_one() {
+fn gc_bounds_the_whole_store_least_recently_used_first_never_an_open_entry() {
     use super::collect::{self, KILL_AFTER};
-    use std::{fs, path::Path, time::Duration, time::SystemTime};
+    use std::fs;
+    const ENTRY: usize = 40 << 10;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("store");
     drop(Store::cas(&root).unwrap());
-    let key = |n: u8| format!("{n:02x}").repeat(32);
-    // An image of `bytes` bytes, last used `at` seconds after the epoch.
-    let image = |path: &Path, bytes: usize, at: u64| {
-        fs::create_dir_all(path).unwrap();
-        fs::write(path.join("pages"), vec![0u8; bytes]).unwrap();
-        fs::File::open(path)
-            .unwrap()
-            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(at))
-            .unwrap();
-    };
-    let held = root.join("images").join(key(1));
-    let older = root.join("images").join(key(2));
-    let newer = root.join("images/received").join(key(9)).join(key(3));
-    image(&held, 4000, 100);
-    image(&older, 3000, 200);
-    image(&newer, 2000, 300);
-    let reader = Store::image(&held).unwrap();
+    let held_product = root.join("products").join(gc_key(1));
+    let held_slab = root.join("slab").join(gc_key(2));
+    let old_image = root.join("images").join(gc_key(3));
+    let old_slab = root.join("slab").join(gc_key(4));
+    let new_product = root.join("products").join(gc_key(5));
+    let new_image = root.join("images/received").join(gc_key(9)).join(gc_key(6));
+    let all = [
+        &held_product,
+        &held_slab,
+        &old_image,
+        &old_slab,
+        &new_product,
+        &new_image,
+    ];
+    for (n, path) in all.into_iter().enumerate() {
+        gc_entry(path, ENTRY, 100 * (n as u64 + 1));
+    }
+    let kinds = |s: collect::Stats| [s.images.entries, s.products.entries, s.slab.entries];
+    let reader = Store::image(&held_product).unwrap();
+    let host = collect::pin_file(&held_slab).unwrap().unwrap();
+    // Held, and still the two least recently used.
+    gc_age(&held_product, 100);
+    gc_age(&held_slab, 200);
 
-    // 9000 bytes against 6000: the oldest is held, so the next oldest goes,
-    // and the newest, within the budget once that one has, stays.
-    assert_eq!(collect::gc(&root, 1 << 30, 6000).unwrap(), 3000);
-    assert!(held.is_dir() && !older.exists() && newer.is_dir());
-    let images = collect::stats(&root).unwrap().images;
-    assert_eq!((images.entries, images.bytes), (2, 6000));
+    let capacity = collect::stats(&root).unwrap().allocated_bytes - (60 << 10);
+    collect::gc(&root, capacity, u64::MAX).unwrap();
+    assert_eq!(
+        all.map(|path| path.exists()),
+        [true, true, false, false, true, true]
+    );
+    let stats = collect::stats(&root).unwrap();
+    assert!(stats.allocated_bytes <= capacity);
+    assert_eq!(kinds(stats), [1, 2, 1]);
 
-    // Closed, the held image goes like any other.
-    drop(reader);
-    assert_eq!(collect::gc(&root, 1 << 30, 0).unwrap(), 6000);
-    assert!(!held.exists() && !newer.exists());
+    // Released, the held entries go like any other.
+    drop((reader, host));
+    collect::gc(&root, 0, 0).unwrap();
+    assert_eq!(kinds(collect::stats(&root).unwrap()), [0, 0, 0]);
 
-    // Killed between moving an image aside and deleting it.
-    image(&older, 3000, 200);
+    // Killed between moving a slab host aside and deleting it.
+    gc_entry(&old_slab, ENTRY, 200);
     KILL_AFTER.set(Some(0));
-    let killed = collect::gc(&root, 1 << 30, 0);
+    let killed = collect::gc(&root, 0, 0);
     KILL_AFTER.set(None);
-    assert!(killed.is_err() && !older.exists());
+    assert!(killed.is_err() && !old_slab.exists());
     drop(Store::cas(&root).unwrap());
     assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+}
+
+/// Law (5387): a use marks an entry used, so `gc` orders by last use and not
+/// by creation: an old product and slab host just opened through the pins
+/// every reader takes (`Store::image`, `collect::pin_file`) survive, and a
+/// newer pair nobody used goes. Bug: products and slab hosts were never
+/// touched on use, and a read sets no time on a `relatime` or `noatime`
+/// filesystem, so least recently used was least recently created. Buck
+/// target: hirsel-core-driver unittest.
+#[test]
+fn gc_keeps_a_recently_used_old_entry_over_a_newer_unused_one() {
+    use super::collect;
+    const ENTRY: usize = 40 << 10;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    drop(Store::cas(&root).unwrap());
+    let used_product = root.join("products").join(gc_key(1));
+    let used_slab = root.join("slab").join(gc_key(2));
+    let idle_product = root.join("products").join(gc_key(3));
+    let idle_slab = root.join("slab").join(gc_key(4));
+    gc_entry(&used_product, ENTRY, 100);
+    gc_entry(&used_slab, ENTRY, 100);
+    gc_entry(&idle_product, ENTRY, 200);
+    gc_entry(&idle_slab, ENTRY, 200);
+    // A first open lays out a product's packs, which alone dates its
+    // directory; age both again after it, so only the use can.
+    for (path, at) in [(&used_product, 100), (&idle_product, 200)] {
+        drop(Store::image(path).unwrap());
+        gc_age(path, at);
+    }
+    drop(Store::image(&used_product).unwrap());
+    drop(collect::pin_file(&used_slab).unwrap().unwrap());
+
+    let capacity = collect::stats(&root).unwrap().allocated_bytes - (60 << 10);
+    collect::gc(&root, capacity, u64::MAX).unwrap();
+    assert!(used_product.exists() && used_slab.exists());
+    assert!(!idle_product.exists() && !idle_slab.exists());
 }

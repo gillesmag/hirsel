@@ -152,6 +152,7 @@ pub enum AuditOption {
 #[derive(Clone, Debug)]
 pub enum CacheOption {
     MaxBytes(String),
+    GcMaxBytes(String),
     OlderThan(String),
     WorkingDirectory(String),
     Target(String),

@@ -260,8 +260,8 @@ commands! {
         Cache(CacheOption), None: HELP, Json as Once, WorkingDirectory as Once, Target as Repeatable, Release as Once, Backend as Once, Setting as Repeatable;
     "cache stats", "cache stats [--json]", "Show pack counts and bytes by generation, kind and origin.";
         Cache(CacheOption), None: HELP, Json as Once;
-    "cache gc", "cache gc [--max-bytes N]", "Rotate generations and report bytes freed.";
-        Cache(CacheOption), None: HELP, MaxBytes as Once;
+    "cache gc", "cache gc [--max-bytes N]", "Rotate pack generations, evict least recently used images, products, slab hosts and guest archives, and report bytes freed.";
+        Cache(CacheOption), None: HELP, GcMaxBytes as Once;
     "cache clean", "cache clean", "Remove the compiler store.";
         Cache(CacheOption), None: HELP;
     "cache export", "cache export DIR [--max-bytes N] [--older-than D]", "Export recently used signed packs to a file depot.";

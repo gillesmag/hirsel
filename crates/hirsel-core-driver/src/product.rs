@@ -109,6 +109,8 @@ impl PackageProduct {
             ),
         };
         let directory = cache_path(compiler, root, digest)?;
+        // Held from the lookup until the product is written (`collect::pin`).
+        let _held = crate::store::collect::pin(&directory)?;
         if let Some(image) = CoreImage::open(compiler, &directory)?
             && image.source_stamp == digest
         {
@@ -179,6 +181,7 @@ impl PackageProduct {
         let mut input = ImageInput::prepare(request, false)?;
         let digest = input.digest()?;
         let directory = cache_path(compiler, root, digest)?;
+        let _held = crate::store::collect::pin(&directory)?;
         if let Some(image) = CoreImage::open(compiler, &directory)?
             && image.source_stamp == digest
         {

@@ -65,6 +65,7 @@ flags! {
     WorkingDirectory ["-C"] "DIR" => "Resolve the cache workspace from this directory.";
     OlderThan ["--older-than"] "D" => "Omit packs last used more than D ago (s, m, h or d).";
     MaxBytes ["--max-bytes"] "N" => "Bound the complete transfer in bytes.";
+    GcMaxBytes ["--max-bytes"] "N" => "Bound the whole store, its images, and the guest archives at N bytes for this run.";
     ClosureMaxPackages ["--max-packages"] "N" => "Bound the number of libraries, including the head.";
     Locked ["--locked"] => "Require a current workspace lock and write none.";
     Offline ["--offline"] => "Make no network connection: use only the package store, and only file:// remote caches.";
