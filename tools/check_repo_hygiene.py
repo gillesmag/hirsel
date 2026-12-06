@@ -32,6 +32,7 @@ LARGE_FILE_ALLOWLIST = {
     'core/corpus/m1/bfs/inputs/normal.txt',  # M1 BFS benchmark corpus input.
     'core/corpus/m1/pipeline/inputs/normal.txt',  # M1 pipeline benchmark corpus input.
     'core/front/fixtures/float-simd/words.jsonl',  # SEM-11 float SIMD word-level oracle fixture.
+    'core/programs/runner/RUNNER-SPEC.md',  # Runner architecture and wire specification.
     'core/programs/runner/runner_wire.hirsel',  # Generated Runner wire frame vectors.
     'core/programs/store/STORE-SPEC.md',  # Store architecture and format specification.
     'core/std/tests/string_normalization.hirsel',  # Unicode normalization conformance test suite.
