@@ -379,7 +379,7 @@ def record(db, campaign, ranges, output, results, executable, laws=None):
         if "script" in row:
             # The shrunk Script, not the seed's first one, is the reproduction.
             command = ["env", f"HIRSEL_TEST_SIM_SEED={seed}",
-                       f"HIRSEL_TEST_SIM_REPLAY={row['script']['replay_token']}", str(executable)]
+                       f"LAW_SIM_REPLAY={row['script']['replay_token']}", str(executable)]
             print(f"{row.get('law', executable)} seed {seed}: shrunk to {row['script']['script']}", file=sys.stderr)
         else:
             command = [str(Path(__file__).resolve()), "run", str(executable), str(seed), str(seed + 1)]

@@ -3997,7 +3997,10 @@ sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` t
 never passes its own bases or `HOME` (an installed host's `XDG_CONFIG_HOME` is its
 credentials directory). Describe and preview bind no grant and inherit only the runtime
 names. So an operator credential in the launcher's environment reaches no child unless a
-list names it.
+list names it or the child's `Env` grant covers it: an `Env` grant reads the launcher's own
+environment, every name in it but the reserved ones below, so `Env=*` hands an application
+whatever else the launcher inherited. An image that sees only the names its operator set
+for it needs a carrier for those values, which launches do not have yet.
 
 No `Env` grant covers a name starting `HIRSEL_`, `LISTEN_`, `LD_` or `DYLD_`, whatever its
 patterns, under the launcher, `hirsel run` and `hirsel test` alike: `HIRSEL_` names are
