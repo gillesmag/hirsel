@@ -4,19 +4,50 @@
 use super::*;
 use crate::tool_inputs::system::source_link;
 use hirsel_core_ir::extent::ViewImports;
-use hirsel_core_ir::source::SourceMap;
+use hirsel_core_ir::source::{ItemSource, SourceMap};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 
-/// The instance bodies and source files a request's staged object builds
-/// share. A package's tests reach mostly the same instances, so each body and
-/// file is kept once however many tests are staged, and a staged build holds
-/// only its rows into them (release-memory.md, "Many-test requests").
+#[path = "staged_cranelift.rs"]
+mod cranelift;
+
+/// One pre-emitted Cranelift object row shared across every test in a
+/// `--link-only` batch that links that object.
+pub(super) struct PreemittedRow {
+    pub(super) instance: Identity,
+    pub(super) key: ContentHash,
+    pub(super) library: bool,
+    pub(super) bare: Bare,
+    pub(super) debug: Option<Bare>,
+    pub(super) definitions: glue::Definitions,
+    pub(super) compiled: bool,
+}
+
+/// One staged row's emitted development object metadata, shared across every
+/// test in the batch that reaches that row under the same emission environment.
+#[derive(Clone)]
+struct EmittedRow {
+    key: ContentHash,
+    bare: Bare,
+    debug: Option<Bare>,
+    definitions: glue::Definitions,
+    compiled: bool,
+}
+
+type EmittedOutcome = Result<EmittedRow, (DefPath, String)>;
+
+/// The instance bodies, source tables, revisions and emitted objects a
+/// request's staged object builds share. A package's tests reach mostly the
+/// same instances, so each body, source entry, revision and emitted object is
+/// kept once however many tests are staged, and a staged build holds only its
+/// row indices into them (release-memory.md, "Many-test requests").
 #[derive(Clone, Default)]
 pub struct StagedObjects(Arc<std::sync::RwLock<SharedRows>>);
 
 #[derive(Default)]
 struct SharedRows {
-    /// Every staged body, materialised once by identity.
+    /// Every staged body, materialised once by identity, dropped once
+    /// `pre_emit_and_release` has emitted every unique row in the batch.
     materialized: crate::instances::InstanceSet,
     /// By row of `materialized`: its identity, whether the package image
     /// owns its definition, and its published definition's key.
@@ -26,22 +57,38 @@ struct SharedRows {
     /// Source files by path and digest.
     files: Vec<hirsel_core_ir::source::SourceFile>,
     file_rows: BTreeMap<(String, ContentHash), u32>,
+    /// Source map items, storing `SharedRows::files` index as `ItemSource::file`.
+    source_items: Vec<(DefPath, ItemSource)>,
+    source_item_rows: FxHashMap<(DefPath, u32, u32), u32>,
+    /// Source point tables, deduplicated by path and content digest.
+    source_points: Vec<(String, Vec<(u32, u32)>)>,
+    source_point_rows: FxHashMap<(String, ContentHash), u32>,
+    /// Revision pairs, deduplicated across tests.
+    revisions: Vec<(Identity, ContentHash)>,
+    revision_rows: FxHashMap<(Identity, ContentHash), u32>,
+    /// Emitted objects by emission-environment key and row index.
+    emitted: FxHashMap<ContentHash, Vec<Option<EmittedOutcome>>>,
+    /// Pre-emitted Cranelift objects shared across staged builds.
+    pub(super) preemitted: Vec<PreemittedRow>,
+    pub(super) preemitted_rows: FxHashMap<(Identity, ContentHash, ContentHash, u64), u32>,
 }
 
-/// A staged build's source map, its files by row of [`SharedRows::files`].
-struct StagedSources {
-    files: Vec<u32>,
-    items: BTreeMap<DefPath, hirsel_core_ir::source::ItemSource>,
-    points: BTreeMap<String, Vec<(u32, u32)>>,
+/// A staged build's source map, by row indices into [`SharedRows`].
+pub(super) struct StagedSources {
+    pub(super) files: Vec<u32>,
+    pub(super) items: Vec<u32>,
+    pub(super) points: Vec<u32>,
 }
 
 /// A development object build staged from its compact reach so the caller can
-/// drop `CheckProduct` before lowering and linking with LLVM.
+/// drop `CheckProduct` before lowering and linking with LLVM or Cranelift.
 pub struct StagedObjectBuild {
     shared: StagedObjects,
     /// The instances to emit, by row of the shared bodies.
     rows: Vec<u32>,
-    revisions: BTreeMap<Identity, ContentHash>,
+    /// Pre-emitted Cranelift object rows and optional cleanup symbol.
+    preemitted: Option<(Vec<u32>, Option<String>)>,
+    revisions: Vec<u32>,
     sources: StagedSources,
     entry: DefPath,
     options: NativeOptions,
@@ -55,6 +102,224 @@ pub struct StagedObjectBuild {
     entry_abi: EntryAbi,
     entry_cleanup: Option<Module>,
     counters: crate::reach::ReachCounters,
+}
+
+fn emit_cache_key(
+    env: &[u8],
+    options: &NativeOptions,
+    inputs: &NativeInputs,
+    reach: Option<&Arc<hirsel_core_ir::law::Tripwires>>,
+) -> io::Result<ContentHash> {
+    let library = inputs
+        .library
+        .as_ref()
+        .map(|store| store.root().to_path_buf());
+    let reach_ptr = reach.map(|r| Arc::as_ptr(r) as usize);
+    key(
+        "hirsel.staged-emit-env.v1",
+        &(env, &options.cas, library, reach_ptr),
+    )
+}
+
+fn emit_missing_rows(
+    shared: &SharedRows,
+    missing: &[u32],
+    inputs: &NativeInputs,
+    store: &Store,
+    env: &[u8],
+    options: &NativeOptions,
+    reach: Option<&Arc<hirsel_core_ir::law::Tripwires>>,
+) -> Result<Vec<(u32, EmittedOutcome)>, NativeStop> {
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let materialized = &shared.materialized;
+    let names = materialized.symbol_names();
+    let library_store = inputs.library.as_ref();
+    let empty = ViewImports::new();
+    let workers = hirsel_guard::jobs().max(1);
+    let chunks: Vec<&[u32]> = if workers <= 1 || missing.len() <= 1 {
+        vec![missing]
+    } else {
+        let chunk = missing.len().div_ceil(workers * 4).clamp(1, 32);
+        missing.chunks(chunk).collect()
+    };
+    let batches = hirsel_guard::in_order(chunks, |chunk| -> Result<Vec<_>, NativeStop> {
+        let mut scratch = Vec::new();
+        let mut out = Vec::with_capacity(chunk.len());
+        let mut compiled_since_release = 0usize;
+        for &row in chunk {
+            let row_idx = row as usize;
+            let instance = &shared.identities[row_idx];
+            let target_store = if shared.library[row_idx] {
+                library_store.unwrap_or(store)
+            } else {
+                store
+            };
+            let instance_body = materialized.get(instance);
+            let (module, hash) = instance_body.hashed_ir(&mut scratch)?;
+            let imports = materialized.view_imports.get(instance).unwrap_or(&empty);
+            let body_key = shared.keys[row_idx].as_ref();
+            let object_key = environment_key(
+                "hirsel.core-object.v4",
+                env,
+                &(instance, body_key, hash, imports),
+            )?;
+            let outcome = if let Some((bare, debug, definitions)) =
+                crate::native_object::read_stored(target_store, object_key)?
+            {
+                Ok(EmittedRow {
+                    key: object_key,
+                    bare,
+                    debug,
+                    definitions,
+                    compiled: false,
+                })
+            } else {
+                let mut glue = glue::Stored::new(
+                    target_store,
+                    ContentHash::of_bytes(env),
+                    options::optimized(options, instance),
+                );
+                let symbols = materialized.link_symbols(instance, &module, &names);
+                match emit_bound(
+                    module,
+                    (symbols, imports),
+                    options,
+                    object_key,
+                    instance,
+                    &mut glue,
+                    reach,
+                ) {
+                    Ok(object) => {
+                        let (bare, debug) = crate::native_object::publish_parts(
+                            target_store,
+                            object_key,
+                            &object,
+                            glue.definitions.clone(),
+                        )?;
+                        let large = object.bytes.len() >= 1 << 18;
+                        drop(object);
+                        compiled_since_release += 1;
+                        if large || compiled_since_release.is_multiple_of(256) {
+                            crate::working_sets::release_unused_pages();
+                        }
+                        Ok(EmittedRow {
+                            key: object_key,
+                            bare,
+                            debug,
+                            definitions: glue.definitions,
+                            compiled: true,
+                        })
+                    }
+                    Err(message) => Err((instance.definition.clone(), message)),
+                }
+            };
+            out.push((row, outcome));
+        }
+        Ok(out)
+    })?;
+    let mut emitted = Vec::with_capacity(missing.len());
+    for batch in batches {
+        emitted.extend(batch);
+    }
+    Ok(emitted)
+}
+
+impl StagedObjects {
+    /// Emit every unique staged row needed by `builds` once in parallel, then
+    /// release the shared compact IR bodies before per-test linking begins.
+    pub fn pre_emit_and_release(&self, builds: &[&StagedObjectBuild]) -> Result<(), NativeStop> {
+        if builds.is_empty() {
+            return Ok(());
+        }
+        {
+            // Staging-only dedup tables are never read after staging; drop them
+            // before LLVM emission begins to keep the emission peak low.
+            let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
+            pool.file_rows = Default::default();
+            pool.source_item_rows = Default::default();
+            pool.source_point_rows = Default::default();
+            pool.revision_rows = Default::default();
+            pool.preemitted_rows = Default::default();
+        }
+        struct Group<'a> {
+            build: &'a StagedObjectBuild,
+            env: Vec<u8>,
+            rows: FxHashSet<u32>,
+        }
+        let mut groups: FxHashMap<ContentHash, Group<'_>> = FxHashMap::default();
+        let mut order = Vec::new();
+        for &build in builds {
+            if build.preemitted.is_some()
+                || !build.options.backend.supports_target(&build.options.target)
+                || build.options.llvm_release()
+            {
+                continue;
+            }
+            let env = environment(&build.options, build.inputs.toolchain.runtime)?;
+            let cache_key =
+                emit_cache_key(&env, &build.options, &build.inputs, build.reach.as_ref())?;
+            let group = groups.entry(cache_key).or_insert_with(|| {
+                order.push(cache_key);
+                Group {
+                    build,
+                    env,
+                    rows: FxHashSet::default(),
+                }
+            });
+            group.rows.extend(build.rows.iter().copied());
+        }
+        for cache_key in order {
+            let group = &groups[&cache_key];
+            let store = Store::cas(&group.build.options.cas)?;
+            let emitted = {
+                let shared = self.0.read().unwrap_or_else(|poison| poison.into_inner());
+                let cached = shared.emitted.get(&cache_key);
+                let mut missing: Vec<u32> = group
+                    .rows
+                    .iter()
+                    .copied()
+                    .filter(|&row| {
+                        cached
+                            .and_then(|rows| rows.get(row as usize))
+                            .and_then(Option::as_ref)
+                            .is_none()
+                    })
+                    .collect();
+                missing.sort_unstable();
+                emit_missing_rows(
+                    &shared,
+                    &missing,
+                    &group.build.inputs,
+                    &store,
+                    &group.env,
+                    &group.build.options,
+                    group.build.reach.as_ref(),
+                )?
+            };
+            if !emitted.is_empty() {
+                let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
+                let total = pool.identities.len();
+                let slot = pool.emitted.entry(cache_key).or_default();
+                if slot.len() < total {
+                    slot.resize(total, None);
+                }
+                for (row, outcome) in emitted {
+                    slot[row as usize] = Some(outcome);
+                }
+            }
+        }
+        let _ = crate::store::commit_all();
+        crate::working_sets::link_batch::clear_instances();
+        {
+            let mut pool = self.0.write().unwrap_or_else(|poison| poison.into_inner());
+            pool.materialized = Default::default();
+            pool.keys = Default::default();
+        }
+        crate::working_sets::release_unused_pages();
+        Ok(())
+    }
 }
 
 impl StagedObjectBuild {
@@ -75,67 +340,153 @@ impl StagedObjectBuild {
             ));
         }
         let store = Store::cas(&self.options.cas)?;
-        let env = environment(&self.options, self.inputs.toolchain.runtime)?;
-        let shared = self
-            .shared
-            .0
-            .read()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let instances: Vec<Identity> = self
-            .rows
-            .iter()
-            .map(|&row| shared.identities[row as usize].clone())
-            .collect();
-        let body_keys: Vec<Option<DefinitionKey>> = self
-            .rows
-            .iter()
-            .map(|&row| shared.keys[row as usize].clone())
-            .collect();
-        let materialized = &shared.materialized;
-        let names = materialized.symbol_names();
-        let empty = ViewImports::new();
-        let mut objects = emit_v4_instances(
-            &instances,
-            materialized,
-            &self.inputs,
-            &store,
-            &env,
-            &names,
-            &self.options,
-            self.reach.as_ref(),
-            |idx, _| shared.library[self.rows[idx] as usize],
-            Some(&body_keys),
-            |instance, _, _| {
-                Ok(Cow::Borrowed(
-                    materialized.view_imports.get(instance).unwrap_or(&empty),
-                ))
-            },
-        )?;
-        let sources = Arc::new(SourceMap {
-            files: self
-                .sources
-                .files
-                .iter()
-                .map(|&row| shared.files[row as usize].clone())
-                .collect(),
-            items: std::mem::take(&mut self.sources.items),
-            points: std::mem::take(&mut self.sources.points),
-        });
-        drop(shared);
-        let cleanup = match self.entry_cleanup.take() {
-            Some(module) => {
-                let object = emit_v4_cleanup(&self.entry, &module, &store, &env, &self.options)?;
-                let symbol = object.instance.symbol();
-                objects.push(object);
-                Some(symbol)
-            }
-            None => None,
-        };
-        drop(names);
-        drop(body_keys);
-        let revisions = std::mem::take(&mut self.revisions);
-        let _ = crate::store::commit_all();
-        crate::working_sets::release_unused_pages();
+        let mut compiled_any = false;
+        let (objects, instances, sources, revisions, cleanup) =
+            if let Some((pre_rows, cleanup_sym)) = self.preemitted.take() {
+                let shared = self
+                    .shared
+                    .0
+                    .read()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                let (objects, instances) = cranelift::materialize_preemitted(
+                    &shared,
+                    &pre_rows,
+                    cleanup_sym.is_some(),
+                    &store,
+                    self.inputs.library.as_ref(),
+                );
+                let (sources, revisions) =
+                    reconstruct_sources_and_revisions(&shared, &self.sources, &self.revisions);
+                (objects, instances, sources, revisions, cleanup_sym)
+            } else {
+                let env = environment(&self.options, self.inputs.toolchain.runtime)?;
+                let cache_key =
+                    emit_cache_key(&env, &self.options, &self.inputs, self.reach.as_ref())?;
+                // Emit any rows not yet cached in `SharedRows` (e.g. single-test or
+                // TestSession callers that did not pre-emit the batch up front).
+                let newly_emitted = {
+                    let shared = self
+                        .shared
+                        .0
+                        .read()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    let cached = shared.emitted.get(&cache_key);
+                    let mut seen = FxHashSet::default();
+                    let missing: Vec<u32> = self
+                        .rows
+                        .iter()
+                        .copied()
+                        .filter(|&row| {
+                            cached
+                                .and_then(|rows| rows.get(row as usize))
+                                .and_then(Option::as_ref)
+                                .is_none()
+                                && seen.insert(row)
+                        })
+                        .collect();
+                    emit_missing_rows(
+                        &shared,
+                        &missing,
+                        &self.inputs,
+                        &store,
+                        &env,
+                        &self.options,
+                        self.reach.as_ref(),
+                    )?
+                };
+                if !newly_emitted.is_empty() {
+                    compiled_any = newly_emitted
+                        .iter()
+                        .any(|(_, outcome)| outcome.as_ref().is_ok_and(|row| row.compiled));
+                    let mut pool = self
+                        .shared
+                        .0
+                        .write()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    let total = pool.identities.len();
+                    let slot = pool.emitted.entry(cache_key).or_default();
+                    if slot.len() < total {
+                        slot.resize(total, None);
+                    }
+                    for (row, outcome) in newly_emitted {
+                        slot[row as usize] = Some(outcome);
+                    }
+                }
+                let (mut objects, instances, sources, revisions) = {
+                    let shared = self
+                        .shared
+                        .0
+                        .read()
+                        .unwrap_or_else(|poison| poison.into_inner());
+                    let slot = shared
+                        .emitted
+                        .get(&cache_key)
+                        .expect("every staged row was emitted or cached");
+                    let library_store = self.inputs.library.as_ref();
+                    let mut objects = Vec::with_capacity(self.rows.len());
+                    let mut instances = Vec::with_capacity(self.rows.len());
+                    for &row in &self.rows {
+                        let row_idx = row as usize;
+                        let instance = shared.identities[row_idx].clone();
+                        let outcome = slot[row_idx]
+                            .as_ref()
+                            .expect("staged row present in emitted cache");
+                        let emitted = match outcome {
+                            Ok(emitted) => emitted,
+                            Err((definition, message)) => {
+                                return Err(NativeStop::Emit {
+                                    definition: definition.clone(),
+                                    message: message.clone(),
+                                });
+                            }
+                        };
+                        let target_store = if shared.library[row_idx] {
+                            library_store.unwrap_or(&store)
+                        } else {
+                            &store
+                        };
+                        let product = if emitted.compiled {
+                            ObjectProduct::stored_compiled(
+                                instance.clone(),
+                                emitted.key,
+                                target_store,
+                                emitted.bare,
+                                emitted.debug,
+                            )
+                        } else {
+                            ObjectProduct::stored(
+                                instance.clone(),
+                                emitted.key,
+                                target_store,
+                                emitted.bare,
+                                emitted.debug,
+                            )
+                        }
+                        .with_definitions(emitted.definitions.clone());
+                        objects.push(product);
+                        instances.push(instance);
+                    }
+                    let (sources, revisions) =
+                        reconstruct_sources_and_revisions(&shared, &self.sources, &self.revisions);
+                    (objects, instances, sources, revisions)
+                };
+                let cleanup = match self.entry_cleanup.take() {
+                    Some(module) => {
+                        let object =
+                            emit_v4_cleanup(&self.entry, &module, &store, &env, &self.options)?;
+                        compiled_any |= object.compiled;
+                        let symbol = object.instance.symbol();
+                        objects.push(object);
+                        Some(symbol)
+                    }
+                    None => None,
+                };
+                (objects, instances, sources, revisions, cleanup)
+            };
+        if compiled_any {
+            let _ = crate::store::commit_all();
+            crate::working_sets::release_unused_pages();
+        }
 
         let launch = crate::native_entry::launch_plan(
             &self.entry.to_string(),
@@ -186,8 +537,8 @@ impl StagedObjectBuild {
 impl CheckProduct {
     /// Stage a non-record development object build (LLVM development) from its
     /// compact reach so the caller can drop `CheckProduct` before lowering and
-    /// linking. Its bodies and source files join `shared`, which the request's
-    /// other staged builds may share.
+    /// linking. Its bodies, source entries and revisions join `shared`, which
+    /// the request's other staged builds may share.
     pub fn stage_objects(
         &self,
         entry: &DefPath,
@@ -223,7 +574,7 @@ impl CheckProduct {
         let place = self.place(&instances, &reached, &options)?;
         let reach = self.reach(&options)?.cloned();
 
-        let mut seen_items = rustc_hash::FxHashSet::default();
+        let mut seen_items = FxHashSet::default();
         let mut item_paths = Vec::new();
         for instance in &instances {
             for path in reached.materialized.items(instance)? {
@@ -307,30 +658,14 @@ impl CheckProduct {
                 u32::try_from(row).expect("fewer than 2^32 staged instances")
             })
             .collect();
-        let files = sources
-            .files
-            .into_iter()
-            .map(|file| {
-                let next = u32::try_from(pool.files.len()).expect("fewer than 2^32 source files");
-                *pool
-                    .file_rows
-                    .entry((file.path.clone(), file.digest))
-                    .or_insert_with(|| {
-                        pool.files.push(file);
-                        next
-                    })
-            })
-            .collect();
+        let (sources, revisions) = intern_sources_and_revisions(pool, sources, revisions);
 
         Ok(StagedObjectBuild {
             shared: shared.clone(),
             rows,
+            preemitted: None,
             revisions,
-            sources: StagedSources {
-                files,
-                items: sources.items,
-                points: sources.points,
-            },
+            sources,
             entry: entry.clone(),
             options,
             inputs,
@@ -347,9 +682,131 @@ impl CheckProduct {
     }
 }
 
+pub(super) fn intern_sources_and_revisions(
+    pool: &mut SharedRows,
+    sources: SourceMap,
+    revisions: BTreeMap<Identity, ContentHash>,
+) -> (StagedSources, Vec<u32>) {
+    let files: Vec<u32> = sources
+        .files
+        .into_iter()
+        .map(|file| {
+            let next = u32::try_from(pool.files.len()).expect("fewer than 2^32 source files");
+            *pool
+                .file_rows
+                .entry((file.path.clone(), file.digest))
+                .or_insert_with(|| {
+                    pool.files.push(file);
+                    next
+                })
+        })
+        .collect();
+    let items = sources
+        .items
+        .into_iter()
+        .map(|(path, item)| {
+            let shared_file = files[item.file as usize];
+            let next = u32::try_from(pool.source_items.len())
+                .expect("fewer than 2^32 staged source items");
+            *pool
+                .source_item_rows
+                .entry((path.clone(), shared_file, item.file_offset))
+                .or_insert_with(|| {
+                    pool.source_items.push((
+                        path,
+                        ItemSource {
+                            file: shared_file,
+                            file_offset: item.file_offset,
+                        },
+                    ));
+                    next
+                })
+        })
+        .collect();
+    let points = sources
+        .points
+        .into_iter()
+        .map(|(path, pts)| {
+            let digest = ContentHash::of_bytes(&encode(&pts).unwrap_or_default());
+            let next = u32::try_from(pool.source_points.len())
+                .expect("fewer than 2^32 staged point tables");
+            *pool
+                .source_point_rows
+                .entry((path.clone(), digest))
+                .or_insert_with(|| {
+                    pool.source_points.push((path, pts));
+                    next
+                })
+        })
+        .collect();
+    let revisions = revisions
+        .into_iter()
+        .map(|pair| {
+            let next =
+                u32::try_from(pool.revisions.len()).expect("fewer than 2^32 staged revisions");
+            *pool.revision_rows.entry(pair.clone()).or_insert_with(|| {
+                pool.revisions.push(pair);
+                next
+            })
+        })
+        .collect();
+    (
+        StagedSources {
+            files,
+            items,
+            points,
+        },
+        revisions,
+    )
+}
+
+fn reconstruct_sources_and_revisions(
+    shared: &SharedRows,
+    staged: &StagedSources,
+    revision_rows: &[u32],
+) -> (Arc<SourceMap>, BTreeMap<Identity, ContentHash>) {
+    let local_file: FxHashMap<u32, u32> = staged
+        .files
+        .iter()
+        .enumerate()
+        .map(|(local, &shared_file)| (shared_file, local as u32))
+        .collect();
+    let sources = Arc::new(SourceMap {
+        files: staged
+            .files
+            .iter()
+            .map(|&row| shared.files[row as usize].clone())
+            .collect(),
+        items: staged
+            .items
+            .iter()
+            .map(|&row| {
+                let (path, item) = &shared.source_items[row as usize];
+                (
+                    path.clone(),
+                    ItemSource {
+                        file: local_file[&item.file],
+                        file_offset: item.file_offset,
+                    },
+                )
+            })
+            .collect(),
+        points: staged
+            .points
+            .iter()
+            .map(|&row| shared.source_points[row as usize].clone())
+            .collect(),
+    });
+    let revisions: BTreeMap<Identity, ContentHash> = revision_rows
+        .iter()
+        .map(|&row| shared.revisions[row as usize].clone())
+        .collect();
+    (sources, revisions)
+}
+
 /// Emit v4-keyed development instances (LLVM development), streaming decoded
-/// bodies transiently and releasing object/debug buffers to the store as each
-/// instance completes.
+/// bodies transiently across the worker pool and releasing object/debug buffers
+/// to the store as each instance completes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_v4_instances<'v>(
     instances: &[Identity],
@@ -360,78 +817,107 @@ pub(super) fn emit_v4_instances<'v>(
     names: &[std::sync::OnceLock<String>],
     options: &NativeOptions,
     reach: Option<&Arc<hirsel_core_ir::law::Tripwires>>,
-    in_library: impl Fn(usize, &Identity) -> bool,
+    in_library: impl Fn(usize, &Identity) -> bool + Sync,
     body_keys: Option<&[Option<DefinitionKey>]>,
-    mut resolve_views: impl FnMut(
+    resolve_views: impl Fn(
         &Identity,
         &crate::instances::InstanceBody,
         &Module,
-    ) -> Result<Cow<'v, ViewImports>, NativeStop>,
+    ) -> Result<Cow<'v, ViewImports>, NativeStop>
+    + Sync,
 ) -> Result<Vec<ObjectProduct>, NativeStop> {
     let library_store = inputs.library.as_ref();
-    let mut objects = Vec::with_capacity(instances.len());
-    let mut scratch = Vec::new();
-    for (idx, instance) in instances.iter().enumerate() {
-        let store = if in_library(idx, instance) {
-            library_store.unwrap_or(store)
+    let workers = hirsel_guard::jobs().max(1);
+    let indices: Vec<usize> = (0..instances.len()).collect();
+    let chunks: Vec<&[usize]> = if workers <= 1 || indices.len() <= 1 {
+        if indices.is_empty() {
+            Vec::new()
         } else {
-            store
-        };
-        let instance_body = materialized.get(instance);
-        let (module, hash) = instance_body.hashed_ir(&mut scratch)?;
-        let imports = resolve_views(instance, instance_body, &module)?;
-        let body_key = match body_keys {
-            Some(keys) => keys[idx].as_ref(),
-            None => instance_body.product.as_ref().map(|product| &product.key),
-        };
-        let object_key = environment_key(
-            "hirsel.core-object.v4",
-            env,
-            &(instance, body_key, hash, imports.as_ref()),
-        )?;
-        if let Some((bare, debug, definitions)) =
-            crate::native_object::read_stored(store, object_key)?
-        {
-            objects.push(
-                ObjectProduct::stored(instance.clone(), object_key, store, bare, debug)
-                    .with_definitions(definitions),
-            );
-        } else {
-            let mut glue = glue::Stored::new(
-                store,
-                ContentHash::of_bytes(env),
-                options::optimized(options, instance),
-            );
-            let symbols = materialized.link_symbols(instance, &module, names);
-            let object = emit_bound(
-                module,
-                (symbols, imports.as_ref()),
-                options,
-                object_key,
-                instance,
-                &mut glue,
-                reach,
-            )
-            .map_err(|message| NativeStop::Emit {
-                definition: instance.definition.clone(),
-                message,
-            })?;
-            let (bare, debug) = crate::native_object::publish_parts(
-                store,
-                object_key,
-                &object,
-                glue.definitions.clone(),
+            vec![&indices]
+        }
+    } else {
+        let chunk = indices.len().div_ceil(workers * 4).clamp(1, 32);
+        indices.chunks(chunk).collect()
+    };
+    let batches = hirsel_guard::in_order(chunks, |chunk| -> Result<Vec<_>, NativeStop> {
+        let mut scratch = Vec::new();
+        let mut out = Vec::with_capacity(chunk.len());
+        let mut compiled = 0usize;
+        for &idx in chunk {
+            let instance = &instances[idx];
+            let target_store = if in_library(idx, instance) {
+                library_store.unwrap_or(store)
+            } else {
+                store
+            };
+            let instance_body = materialized.get(instance);
+            let (module, hash) = instance_body.hashed_ir(&mut scratch)?;
+            let imports = resolve_views(instance, instance_body, &module)?;
+            let body_key = match body_keys {
+                Some(keys) => keys[idx].as_ref(),
+                None => instance_body.product.as_ref().map(|product| &product.key),
+            };
+            let object_key = environment_key(
+                "hirsel.core-object.v4",
+                env,
+                &(instance, body_key, hash, imports.as_ref()),
             )?;
-            let large = object.bytes.len() >= 1 << 18;
-            drop(object);
-            objects.push(
-                ObjectProduct::stored_compiled(instance.clone(), object_key, store, bare, debug)
+            if let Some((bare, debug, definitions)) =
+                crate::native_object::read_stored(target_store, object_key)?
+            {
+                out.push(
+                    ObjectProduct::stored(instance.clone(), object_key, target_store, bare, debug)
+                        .with_definitions(definitions),
+                );
+            } else {
+                let mut glue = glue::Stored::new(
+                    target_store,
+                    ContentHash::of_bytes(env),
+                    options::optimized(options, instance),
+                );
+                let symbols = materialized.link_symbols(instance, &module, names);
+                let object = emit_bound(
+                    module,
+                    (symbols, imports.as_ref()),
+                    options,
+                    object_key,
+                    instance,
+                    &mut glue,
+                    reach,
+                )
+                .map_err(|message| NativeStop::Emit {
+                    definition: instance.definition.clone(),
+                    message,
+                })?;
+                let (bare, debug) = crate::native_object::publish_parts(
+                    target_store,
+                    object_key,
+                    &object,
+                    glue.definitions.clone(),
+                )?;
+                let large = object.bytes.len() >= 1 << 18;
+                drop(object);
+                out.push(
+                    ObjectProduct::stored_compiled(
+                        instance.clone(),
+                        object_key,
+                        target_store,
+                        bare,
+                        debug,
+                    )
                     .with_definitions(glue.definitions),
-            );
-            if large || objects.len().is_multiple_of(256) {
-                crate::working_sets::release_unused_pages();
+                );
+                compiled += 1;
+                if large || compiled.is_multiple_of(256) {
+                    crate::working_sets::release_unused_pages();
+                }
             }
         }
+        Ok(out)
+    })?;
+    let mut objects = Vec::with_capacity(instances.len());
+    for batch in batches {
+        objects.extend(batch);
     }
     Ok(objects)
 }

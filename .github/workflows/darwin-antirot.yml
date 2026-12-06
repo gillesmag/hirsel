@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   native:
-    name: Darwin laws and native proof
+    name: Darwin runtime laws
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     steps:
@@ -29,24 +29,56 @@ jobs:
           rustup toolchain install "$rust" --profile minimal --no-self-update
           cargo fetch --locked
           python3 tools/buck2/prepare.py --local
-      - name: Darwin laws
+      - name: Darwin runtime archive laws
         run: |
           buck=.buck2/bin/buck2
-          targets=$("$buck" uquery 'kind("^_darwin_", root//:)')
-          if [[ -z "$targets" ]]; then
-            echo 'Buck found no Darwin laws' >&2
+          mapfile -t targets < <("$buck" uquery 'kind("^_darwin_", root//:) except filter("^root//:hirsel-store-retain-archives-darwin-", root//:)')
+          if ((${#targets[@]} == 0)); then
+            echo 'Buck found no Darwin runtime laws' >&2
             exit 1
           fi
-          failures=()
-          while IFS= read -r target; do
-            if ! "$buck" test -j4 "$target"; then
-              failures+=("${target#root//:}")
-            fi
-          done <<< "$targets"
-          ((${#failures[@]} == 0))
+          "$buck" test -j4 --keep-going "${targets[@]}"
+
+  native-proof:
+    name: Native toolchain proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare the pinned native toolchain
+        run: |
+          rust=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$rust" --profile minimal --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
       - name: Native toolchain proof
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: .buck2/bin/buck2 test -j4 //tools/buck2/native-toolchain:proof
+
+  store-retain-laws:
+    name: Darwin store-retain laws
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare the pinned native toolchain
+        run: |
+          rust=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$rust" --profile minimal --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - name: Darwin store-retain laws
+        run: |
+          buck=.buck2/bin/buck2
+          mapfile -t targets < <("$buck" uquery 'kind("^_darwin_", root//:) intersect filter("^root//:hirsel-store-retain-archives-darwin-", root//:)')
+          if ((${#targets[@]} == 0)); then
+            echo 'Buck found no Darwin store-retain laws' >&2
+            exit 1
+          fi
+          "$buck" test -j4 --keep-going "${targets[@]}"
 
   metadata:
     name: Apple metadata check
@@ -67,7 +99,7 @@ jobs:
   corpus-toolchain:
     name: Build the Darwin corpus toolchain
     runs-on: ubuntu-24.04
-    timeout-minutes: 28
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -107,12 +139,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {backend: cranelift, packages: all}
-          - {backend: llvm, packages: platform}
-          - {backend: llvm, packages: runner}
-          - {backend: llvm, packages: store}
-          - {backend: llvm, packages: remaining}
+        backend: [cranelift, llvm]
+        packages: [platform, runner, store, remaining]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -133,7 +161,6 @@ jobs:
           runtime=$("$prefix/hirsel" env --target aarch64-apple-darwin --json | jq -er '.runtime')
           only=()
           case "$HARVEST_GROUP" in
-            all) ;;
             remaining)
               packages=$(PYTHONPATH=core/tools python3 -c '
           from m1 import DARWIN_HARVEST

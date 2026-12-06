@@ -177,7 +177,7 @@ pub(crate) struct InstanceSet {
     pub keys: std::collections::BTreeMap<Identity, (ContentHash, Location)>,
     /// The record of each instance whose record hit. Its object is read
     /// only by a link, through its descriptor.
-    pub hits: std::collections::BTreeMap<Identity, crate::native_object::Instance>,
+    pub hits: std::collections::BTreeMap<Identity, Arc<crate::native_object::Instance>>,
     /// Each instance expanded from the reach record's table, by its index there.
     pub table: std::collections::BTreeMap<Identity, u32>,
     /// The record fields of each materialised instance, for its record.

@@ -25,7 +25,7 @@ use std::{
 /// Each cache store's packs as a resident compiler has read them, by its
 /// directory.
 pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<packs::Packs>>> =
-    crate::working_sets::Memo::for_dev();
+    crate::working_sets::Memo::for_dev_and_link_batch();
 
 /// A launcher publish writes its recipe here until the compiling process exits.
 pub const PUBLISH_RECIPE_STAGE: &str = "HIRSEL_PUBLISH_RECIPE_STAGE";

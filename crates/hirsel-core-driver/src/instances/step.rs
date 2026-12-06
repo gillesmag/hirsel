@@ -23,7 +23,7 @@ pub(crate) enum Stepped {
     /// record on a hit, and its body unless the hit is all the set keeps.
     Record {
         key: (ContentHash, Location),
-        hit: Option<crate::native_object::Instance>,
+        hit: Option<Arc<crate::native_object::Instance>>,
         made: Option<Box<Made>>,
     },
     Made(Box<Made>),
@@ -66,10 +66,8 @@ impl InstanceSet {
             Stepped::Record { key: at, hit, made } => {
                 self.keys.insert(key.clone(), at);
                 let mut pending = Vec::new();
-                if let Some(mut record) = hit {
-                    for closure in &mut record.closures {
-                        *closure = Arc::clone(resolver.intern(closure));
-                    }
+                if let Some(record) = hit {
+                    resolver.add_closures(&record.closures);
                     pending = record.children.clone();
                     self.hits.insert(key.clone(), record);
                 }
@@ -293,8 +291,12 @@ impl CheckProduct {
             // Concurrent walks over instance records share compact recipes until
             // the first writer records them; single-worker runs record each test
             // before the next walks, so holding a second copy only doubles peak RAM.
+            // Multi-test `--link-only` batches also share compact recipes on the
+            // checked product, which drops them all at hand-off before emission.
             let share = memo_key.as_ref().filter(|_| {
-                instances.compact_recipe && records.is_some() && hirsel_guard::jobs() > 1
+                instances.compact_recipe
+                    && (crate::working_sets::in_link_batch()
+                        || records.is_some() && hirsel_guard::jobs() > 1)
             });
             let make = || -> Result<Materialised, InstanceStop> {
                 let arguments = resolver.arguments(key).map_err(|hash| {

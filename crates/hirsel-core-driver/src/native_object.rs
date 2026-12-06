@@ -386,7 +386,10 @@ pub(crate) fn publish_instance(
     record.object = bare;
     record.debug = debug;
     store.put_keyed(key, &encode(&record)?)?;
-    Ok((record.object, record.debug))
+    if crate::working_sets::in_link_batch() {
+        crate::working_sets::link_batch::insert_instance(key, std::sync::Arc::new(record));
+    }
+    Ok((bare, debug))
 }
 
 /// The record stored under `key`, when it decodes and every closure's hash
@@ -433,6 +436,21 @@ pub(crate) fn load_debug(store: &Store, rows: Bare) -> io::Result<Option<NativeD
         .and_then(|bytes| decode::<(u32, NativeDebug)>(&bytes))
         .filter(|(schema, _)| *schema == DEBUG_SCHEMA)
         .map(|(_, debug)| debug))
+}
+
+pub(crate) fn load_debug_shared(
+    store: &Store,
+    rows: Bare,
+) -> io::Result<Option<std::sync::Arc<NativeDebug>>> {
+    if let Some(debug) = crate::working_sets::get_link_debug(rows) {
+        return Ok(Some(debug));
+    }
+    let Some(debug) = load_debug(store, rows)? else {
+        return Ok(None);
+    };
+    let debug = std::sync::Arc::new(debug);
+    crate::working_sets::insert_link_debug(rows, std::sync::Arc::clone(&debug));
+    Ok(Some(debug))
 }
 
 #[cfg(test)]

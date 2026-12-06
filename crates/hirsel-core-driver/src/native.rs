@@ -1165,8 +1165,8 @@ fn link_objects(
                 match (&object.debug, &object.debug_record) {
                     (Some(debug), _) => rows.push(std::sync::Arc::clone(debug)),
                     (None, Some((store, address))) => {
-                        match crate::native_object::load_debug(store, *address)? {
-                            Some(debug) => rows.push(std::sync::Arc::new(debug)),
+                        match crate::native_object::load_debug_shared(store, *address)? {
+                            Some(debug) => rows.push(debug),
                             None => refused.push(object.instance.clone()),
                         }
                     }

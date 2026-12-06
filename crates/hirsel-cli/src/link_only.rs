@@ -2,7 +2,7 @@ use hirsel_cli_args::{CompilerOption as Opt, Request};
 use hirsel_core_driver::{CheckProduct, NativeOptions};
 use hirsel_core_ids::DefPath;
 use hirsel_pkg::package_dir::TestRuns;
-use hirsel_test_runner::test_run::link_only::stage;
+use hirsel_test_runner::test_run::link_only::link_all;
 use std::{io, sync::Arc};
 pub(crate) fn requested(invocation: &Request<Opt>) -> io::Result<bool> {
     if !invocation.options.iter().any(|id| *id == Opt::LinkOnly) {
@@ -60,16 +60,11 @@ pub(crate) fn link_only(
     tests: &[DefPath],
     json: bool,
 ) -> i32 {
-    let staged = stage(&product, options, runs, tests);
-    drop(product);
-    hirsel_core_driver::working_sets::release_unused_pages();
+    let linked = link_all(product, options, runs, tests);
     let mut rows = Vec::new();
     let mut failed = tests.is_empty();
-    for (test, staged) in tests.iter().zip(staged) {
-        let stopped = staged
-            .and_then(|staged| staged.link())
-            .err()
-            .map(|error| error.to_string());
+    for (test, outcome) in tests.iter().zip(linked) {
+        let stopped = outcome.err().map(|error| error.to_string());
         failed |= stopped.is_some();
         if json {
             rows.push(serde_json::json!({

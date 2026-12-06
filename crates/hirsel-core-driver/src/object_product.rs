@@ -184,7 +184,17 @@ impl ObjectProduct {
         let Some(store) = &self.store else {
             return Ok(None);
         };
-        Ok(store.get_blob(self.bare())?.map(LinkBytes::Entry))
+        let bare = self.bare();
+        if let Some(bytes) = crate::working_sets::get_link_blob(bare) {
+            return Ok(Some(LinkBytes::Shared(bytes)));
+        }
+        let Some(entry) = store.get_blob(bare)? else {
+            return Ok(None);
+        };
+        if let Some(shared) = crate::working_sets::insert_link_blob(bare, entry.as_ref()) {
+            return Ok(Some(LinkBytes::Shared(shared)));
+        }
+        Ok(Some(LinkBytes::Entry(entry)))
     }
 
     pub(super) fn staged_debug(

@@ -291,7 +291,11 @@ fn keep_used_files(sources: &mut SourceMap) {
 /// own site symbol. The site scan shares the driver's worker budget.
 fn named_items(sources: &SourceMap, names: &HashSet<&[u8]>) -> Vec<bool> {
     let items: Vec<&hirsel_core_ids::DefPath> = sources.items.keys().collect();
-    let threads = hirsel_guard::jobs();
+    let threads = if crate::working_sets::in_link_batch() {
+        1
+    } else {
+        hirsel_guard::jobs()
+    };
     let chunk = items.len().div_ceil(threads).max(1024);
     let named = |items: &[&hirsel_core_ids::DefPath]| -> Vec<bool> {
         items

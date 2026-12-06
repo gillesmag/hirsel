@@ -21,6 +21,7 @@ enum Mode {
     Resident,
     Dev,
     Workspace,
+    LinkBatch,
 }
 
 static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(Mode::OneShot as u8);
@@ -38,6 +39,14 @@ pub fn serve<T>(run: impl FnOnce() -> T) -> T {
     with_mode(Mode::Resident, run)
 }
 
+#[path = "working_sets/link_batch.rs"]
+pub(crate) mod link_batch;
+
+pub(crate) use link_batch::{
+    get_blob as get_link_blob, get_debug as get_link_debug, insert_blob as insert_link_blob,
+    insert_debug as insert_link_debug,
+};
+
 /// Run `run`, the requests of a workspace's members, sharing exact
 /// derivations between them: a [`Memo`] remembers each until `run` returns,
 /// and threads that ask for one being made wait for it. A [`WorkingMemo`]
@@ -46,8 +55,37 @@ pub fn share_workspace<T>(run: impl FnOnce() -> T) -> T {
     with_mode(Mode::Workspace, run)
 }
 
+/// Share exact link derivations (`REFERENCED`, `OBJECT_RECORDS`, `PACKS`) and
+/// bounded checked object/debug blobs across a many-test `--link-only` batch,
+/// clearing them when the batch returns without retaining frontend or
+/// materialisation memos.
+pub fn share_batch_links<T>(run: impl FnOnce() -> T) -> T {
+    let previous = MODE.load(Ordering::Relaxed);
+    let _blobs = link_batch::Guard::enter();
+    if previous == Mode::OneShot as u8 {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                release_link_batch(&|_, _| true);
+            }
+        }
+        let _clear = Clear;
+        with_mode(Mode::LinkBatch, run)
+    } else {
+        run()
+    }
+}
+
 fn workspace() -> bool {
     MODE.load(Ordering::Relaxed) == Mode::Workspace as u8
+}
+
+fn link_batch() -> bool {
+    MODE.load(Ordering::Relaxed) == Mode::LinkBatch as u8
+}
+
+pub(crate) fn in_link_batch() -> bool {
+    link_batch::active()
 }
 
 pub fn retain_for_dev<T>(run: impl FnOnce() -> T) -> T {
@@ -339,6 +377,7 @@ impl<V> Value<V> {
 /// workspace session it remembers nothing.
 pub(crate) struct Memo<K, V> {
     keep_in_dev: bool,
+    keep_in_link_batch: bool,
     entries: LazyLock<Mutex<HashMap<K, Value<V>>>>,
     /// The keys whose values a thread is making, which [`Memo::get_or`]
     /// waits for rather than making them again.
@@ -349,6 +388,7 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
     pub(crate) const fn new() -> Self {
         Self {
             keep_in_dev: false,
+            keep_in_link_batch: false,
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
@@ -357,13 +397,35 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
     pub(crate) const fn for_dev() -> Self {
         Self {
             keep_in_dev: true,
+            keep_in_link_batch: false,
+            entries: LazyLock::new(Default::default),
+            making: LazyLock::new(Default::default),
+        }
+    }
+
+    pub(crate) const fn for_link_batch() -> Self {
+        Self {
+            keep_in_dev: false,
+            keep_in_link_batch: true,
+            entries: LazyLock::new(Default::default),
+            making: LazyLock::new(Default::default),
+        }
+    }
+
+    pub(crate) const fn for_dev_and_link_batch() -> Self {
+        Self {
+            keep_in_dev: true,
+            keep_in_link_batch: true,
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
         }
     }
 
     fn retaining(&self) -> bool {
-        serving() || workspace() || self.keep_in_dev && retaining()
+        serving()
+            || workspace()
+            || (self.keep_in_dev && retaining())
+            || (self.keep_in_link_batch && link_batch())
     }
 
     fn remembered(&self, key: &K, owner: (SetId, u64)) -> Option<V> {
@@ -574,7 +636,7 @@ pub(crate) static RECIPE_GROUPS: WorkingMemo<
 pub(crate) static REFERENCED: Memo<
     (hirsel_core_ids::ContentHash, u64),
     crate::native_entry::Referenced,
-> = Memo::new();
+> = Memo::for_link_batch();
 
 /// The source map and optional runtime entry points a link's inputs reference,
 /// by the map's key and the digest of what each input
@@ -608,7 +670,8 @@ pub(crate) static DEBUG_POSITIONS: Memo<
 /// nothing but the code the address names, so targets whose code agrees share it.
 pub(crate) static CONSTANTS: Memo<ContentHash, Result<Arc<crate::comptime::Value>, Arc<str>>> =
     Memo::new();
-pub(crate) static OBJECT_RECORDS: Memo<ContentHash, crate::native_object::Shared> = Memo::new();
+pub(crate) static OBJECT_RECORDS: Memo<ContentHash, crate::native_object::Shared> =
+    Memo::for_link_batch();
 
 #[derive(Clone)]
 struct SourceHash {
@@ -673,6 +736,12 @@ pub(crate) static RESOLVED: Memo<
     (ContentHash, ContentHash, ContentHash, ModuleId, SourceId),
     Vec<Arc<Resolution>>,
 > = Memo::for_dev();
+
+fn release_link_batch(drop: &dyn Fn(SetId, u64) -> bool) {
+    REFERENCED.release(drop);
+    OBJECT_RECORDS.release(drop);
+    crate::code_store::PACKS.release(drop);
+}
 
 /// Drop, from every memo, the ownerships `drop` names.
 fn release(drop: &dyn Fn(SetId, u64) -> bool) {

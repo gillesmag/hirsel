@@ -362,6 +362,9 @@ fn macho_link(
     if optimize {
         process.arg("-dead_strip");
     }
+    if crate::working_sets::in_link_batch() {
+        process.arg("--threads=1");
+    }
     process.arg("-S");
     process.arg("-o").arg("program");
     command(&mut process)?;

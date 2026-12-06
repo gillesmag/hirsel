@@ -657,9 +657,14 @@ impl Records {
         &self,
         location: Location,
         key: ContentHash,
-    ) -> io::Result<Option<Instance>> {
+    ) -> io::Result<Option<std::sync::Arc<Instance>>> {
+        if let Some(record) = crate::working_sets::link_batch::get_instance(key) {
+            return Ok(Some(record));
+        }
         let store = self.store(location);
         if let Some(record) = native_object::load_instance(store, key)? {
+            let record = std::sync::Arc::new(record);
+            crate::working_sets::link_batch::insert_instance(key, std::sync::Arc::clone(&record));
             return Ok(Some(record));
         }
         let Some(remote) = &self.remote else {
@@ -667,7 +672,15 @@ impl Records {
         };
         Ok(remote
             .record(store, Kind::Instance, key)?
-            .and_then(|(_, payload)| native_object::instance(&payload)))
+            .and_then(|(_, payload)| native_object::instance(&payload))
+            .map(|record| {
+                let record = std::sync::Arc::new(record);
+                crate::working_sets::link_batch::insert_instance(
+                    key,
+                    std::sync::Arc::clone(&record),
+                );
+                record
+            }))
     }
     /// Publish an emitted instance ([`native_object::publish_instance`]) and
     /// offer it to the remote.

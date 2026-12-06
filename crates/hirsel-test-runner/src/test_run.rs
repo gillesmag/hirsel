@@ -856,6 +856,39 @@ impl<'product> TestProduct<'product> {
         self.stage_llvm(test, checked.reached, &checked.options, recipe, batch)
     }
 
+    /// Parallel-safe staging of one LLVM development object build into `objects`.
+    fn stage_link_only_llvm_objects(
+        &self,
+        test: &DefPath,
+        options: &NativeOptions,
+        objects: &hirsel_core_driver::native::StagedObjects,
+    ) -> Result<StagedBuild, NativeStop> {
+        let mut checked = self.checked_test_launch(test, options, None, false)?;
+        let recipe = checked.recipe();
+        drop(InheritedSlots::take(&mut checked.options));
+        if recipe {
+            self.publish_reached(test, checked.reached, &checked.options, None)
+                .map(StagedBuild::Release)
+        } else {
+            self.0
+                .stage_objects(test, checked.reached, &checked.options, objects)
+                .map(StagedBuild::Objects)
+        }
+    }
+
+    fn stage_link_only_cranelift_objects(
+        &self,
+        test: &DefPath,
+        options: &NativeOptions,
+        objects: &hirsel_core_driver::native::StagedObjects,
+    ) -> Result<StagedBuild, NativeStop> {
+        let mut checked = self.checked_test_launch(test, options, None, false)?;
+        drop(InheritedSlots::take(&mut checked.options));
+        self.0
+            .stage_cranelift_objects(test, checked.reached, &checked.options, objects)
+            .map(StagedBuild::Objects)
+    }
+
     /// `reached` staged for assembly after the checked product is dropped: its
     /// published release recipe, or its LLVM development object build. In a
     /// `batch` the recipe is kept by its stored root and the object build

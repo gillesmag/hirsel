@@ -535,6 +535,16 @@ def main():
                        args.sysroot.resolve() if args.sysroot else None, args.debug_lines)
     rendered = darwin_table(rows) if darwin else report(rows)
     print(rendered)
+    if darwin:
+        import resource
+
+        maxrss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        peak_mib = maxrss / (1024 * 1024) if sys.platform == 'darwin' else maxrss / 1024
+        print(
+            f'darwin corpus peak_rss={peak_mib:.1f} MiB ({peak_mib * 1.048576:.1f} MB)',
+            file=sys.stderr,
+            flush=True,
+        )
     if args.report:
         args.report.write_text(json.dumps(rows, indent=2) + '\n')
         args.report.with_suffix('.md').write_text(rendered + '\n')
