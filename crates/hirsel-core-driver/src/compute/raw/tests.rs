@@ -3,9 +3,7 @@
 //! of a 65536-page memory, so without the proof an overflow writes over the heap
 //! instead of trapping. The modules are hand-encoded because Hirsel source no
 //! longer produces such frames; each expected byte count is the hand sum.
-use hirsel_core_contained::compile::{
-    C_STACK_BYTES, ENGINE_STACK_BUDGET, StackRefusal, check_compute,
-};
+use hirsel_core_contained::compile::{C_STACK_BYTES, StackRefusal, check_compute};
 
 const PAGES: u32 = 65536;
 
@@ -183,7 +181,6 @@ fn c_stack_paths_past_the_placed_stack_are_refused() {
             .engine(|_| None)
             .map(|engine| engine.bytes)
     };
-    assert_eq!(ENGINE_STACK_BUDGET, 93_184);
     assert_eq!(chain(129).unwrap(), 129 * 720);
     match chain(130) {
         Err(StackRefusal::Engine { bytes, path }) => {
@@ -218,6 +215,42 @@ fn c_stack_paths_past_the_placed_stack_are_refused() {
         vec![1, 1, 0x7f, 0x23, 0, 0x20, 0, 0x6b, 0x24, 0, 0x0b]
     });
     assert!(check_compute(&dynamic, PAGES).is_err());
+    // The pointer goes back only to the base the prologue kept plus the frame it
+    // took. Each body below is the admitted 16-byte `framed` body with one change,
+    // and each would leave the pointer somewhere no frame sum accounts for.
+    let prologue = [0x23, 0, 0x41, 16, 0x6b, 0x22, 0, 0x24, 0];
+    let restore = |local: u8, bytes: u8| [0x20, local, 0x41, bytes, 0x6a, 0x24, 0];
+    let body = |locals: u8, parts: &[&[u8]]| {
+        let mut code = vec![1, locals, 0x7f];
+        code.extend(parts.concat());
+        code.push(0x0b);
+        code
+    };
+    let twin = body(2, &[&prologue, &restore(0, 16)]);
+    let check = |code: &Vec<u8>| {
+        let code = code.clone();
+        check_compute(&module(&leaf, 0, move |_| code.clone()), PAGES).map(|_| ())
+    };
+    check(&twin).expect("the prologue and its own restore are admitted");
+    for (case, code) in [
+        ("another local", body(2, &[&prologue, &restore(1, 16)])),
+        ("another constant", body(2, &[&prologue, &restore(0, 32)])),
+        ("no prologue", body(2, &[&restore(0, 16)])),
+        (
+            "an overwritten base",
+            body(2, &[&prologue, &[0x41, 0, 0x21, 0], &restore(0, 16)]),
+        ),
+        (
+            "a prologue in a loop",
+            body(2, &[&[0x03, 0x40], &prologue, &[0x0b], &restore(0, 16)]),
+        ),
+    ] {
+        let refusal = check(&code).expect_err(case);
+        assert!(
+            refusal.starts_with("compute function 0: "),
+            "{case}: {refusal}"
+        );
+    }
 }
 
 /// Law: the compute link exports only the ABI it names. `--export-dynamic` or

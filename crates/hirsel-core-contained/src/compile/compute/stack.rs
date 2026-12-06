@@ -2,8 +2,10 @@
 //!
 //! wasm-ld places the stack first: `__stack_pointer` starts at [`C_STACK_BYTES`]
 //! and static data starts at or above it. Every function that takes stack does so
-//! with `global.get SP; i32.const N; i32.sub` and writes back either that value or
-//! the frame base plus N. A call graph over direct calls and `call_indirect` (to
+//! with `global.get SP; i32.const N; i32.sub`. A function writes that value back
+//! once, outside every block, keeping it as its frame base in a local it never
+//! writes again, and restores the stack pointer only to that base plus the same N.
+//! A call graph over direct calls and `call_indirect` (to
 //! every table entry of the called type) then bounds the stack on every path from
 //! an export. Anything else that touches the stack pointer is refused.
 //!
@@ -76,8 +78,16 @@ struct Walk {
 
 /// A function's frame and its direct callees and called table signatures. A
 /// frame is `global.get SP; i32.const N; i32.sub`, kept in a local or written
-/// back; the stack pointer is written only with that value or with a frame base
-/// plus a constant. Any other use could move the stack by an amount no sum sees.
+/// back. Any other use could move the stack by an amount no sum sees.
+///
+/// The stack pointer is written in two shapes only. The prologue
+/// `global.get SP; i32.const N; i32.sub; local.tee B; global.set SP` comes once,
+/// outside every block, so it runs at most once and every later operator runs
+/// after it; a loop around it would lower the pointer by N on each pass, and a
+/// branch past it would reach the restore without it. The restore
+/// `local.get B; i32.const N; i32.add; global.set SP` follows it with the same
+/// `B` and `N`, and `B` is never written after the prologue, so the restore
+/// gives back exactly the pointer the function was entered with.
 ///
 /// A leaf whose frame fits LLVM's red zone never writes the pointer back and may
 /// keep it in a local: `global.get SP; local.set L`, then `local.get L;
@@ -91,11 +101,24 @@ pub(super) fn function(
     let pointer = |index: &u32| Some(*index) == stack_pointer;
     let (mut frame, mut calls, mut types) = (0u64, Vec::new(), Vec::new());
     let mut kept: Option<u32> = None;
+    // The prologue's frame base local and frame size, once it has run.
+    let mut base: Option<(u32, i32)> = None;
+    let mut depth = 0usize;
     let sized = |rest: &[Operator]| match rest {
         [Operator::I32Const { value }, Operator::I32Sub, ..] if *value >= 0 => Some(*value as u64),
         _ => None,
     };
     for (at, op) in ops.iter().enumerate() {
+        match op {
+            Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => depth += 1,
+            Operator::End => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if let Operator::LocalSet { local_index } | Operator::LocalTee { local_index } = op
+            && base.is_some_and(|(b, _)| b == *local_index)
+        {
+            return Err("writes its C stack frame base after the prologue");
+        }
         match op {
             Operator::MemoryGrow { .. } => return Err("grows memory"),
             Operator::GlobalGet { global_index } if pointer(global_index) => {
@@ -131,17 +154,22 @@ pub(super) fn function(
                 [
                     ..,
                     Operator::GlobalGet { global_index },
-                    Operator::I32Const { .. },
+                    Operator::I32Const { value },
                     Operator::I32Sub,
-                    Operator::LocalTee { .. },
-                ] if pointer(global_index) => {}
+                    Operator::LocalTee { local_index },
+                ] if pointer(global_index) => {
+                    if base.is_some() || depth != 0 {
+                        return Err("lowers the C stack pointer other than once on entry");
+                    }
+                    base = Some((*local_index, *value));
+                }
                 [
                     ..,
-                    Operator::LocalGet { .. },
-                    Operator::I32Const { .. },
+                    Operator::LocalGet { local_index },
+                    Operator::I32Const { value },
                     Operator::I32Add,
-                ] => {}
-                _ => return Err("moves the C stack pointer by a run-time amount"),
+                ] if base == Some((*local_index, *value)) => {}
+                _ => return Err("sets the C stack pointer other than to its frame or its base"),
             },
             Operator::Call { function_index } => calls.push(*function_index),
             Operator::CallIndirect { type_index, .. } => types.push(*type_index),
