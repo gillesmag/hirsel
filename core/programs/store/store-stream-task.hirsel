@@ -178,11 +178,11 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
             mut gc,
             mut prefixes,
             mut client,
-            lane,
+            mut lane,
             old_inc,
             term,
             now,
-            s3.deadline_after_ms(client, op_ms),
+            op_ms,
         ) {
             let _ = channel.send(ready, Error(clone(problem)))
             let (take returned, _) = s3.split(take client)

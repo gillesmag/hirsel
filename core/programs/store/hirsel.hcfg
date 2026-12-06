@@ -659,6 +659,7 @@ pkg_v1.Package(
             ("store@1/store/bucket_stream_zombie_election", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_404_cases", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_retire_crash", TestRun(root_limit: Some(402653184))),
+            ("store@1/store/bucket_stream_rebuild_steps", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_pin_limit", TestRun(root_limit: Some(402653184))),
             (
                 "store@1/store/bucket_stream_orphan_hold_no_head_task",

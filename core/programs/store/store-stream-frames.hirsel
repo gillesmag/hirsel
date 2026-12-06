@@ -11,6 +11,11 @@ pub const REG_LIMIT: u64 = 1048576
 
 pub const STREAM_XINDEX_LIMIT: u64 = 16777216
 
+// The most batches between index checkpoints (§12.11.8): XINDEX's fixed 40
+// bytes, one Place's entry over that many batches (28 + 16 each) and its pin
+// (36 + a prefix of at most 1,024 bytes) fit STREAM_XINDEX_LIMIT.
+pub const STREAM_INDEX_EVERY_MAX: u64 = (STREAM_XINDEX_LIMIT - 40 - 28 - 36 - 1024) / 16
+
 pub const STREAM_FOOTER_BYTES: u64 = 32
 
 pub const REG_FIXED_BYTES: u64 = 110

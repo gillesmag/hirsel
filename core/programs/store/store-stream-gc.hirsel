@@ -322,81 +322,172 @@ fn stream_gc_record_head(
     stream_gc_refresh_pins(mut gc, prefixes, low_inc, low_seq, now)
 }
 
+// The pin rebuild's progress over `[low, (old_inc, term))` (§12.11.8 rebuild
+// steps): whether `x-<k>` is loaded, the next batch to read, whether that
+// incarnation's checkpoint skip is still to apply, and the fence probe of an
+// incarnation that died before its TERM. It lives in memory only.
+type GcRebuild {
+    old_inc: u64,
+    term: u64,
+    loaded: bool,
+    scan_inc: u64,
+    scan_seq: u64,
+    starting_inc: bool,
+    fence: Option[FenceProbe]
+}
+
+fn stream_gc_rebuild_new(reg: format.StreamRegister, old_inc: u64, term: u64) -> GcRebuild {
+    GcRebuild(
+        old_inc,
+        term,
+        loaded: false,
+        scan_inc: order.max(reg.low_inc, 1),
+        scan_seq: order.max(reg.low_seq, 1),
+        starting_inc: true,
+        fence: None,
+    )
+}
+
+// What a step has resolved: the XINDEX load, the batch cursor and the fence
+// probe's bracket (an unseen absent seq as `u64::MAX`).
+fn stream_gc_rebuild_mark(r: GcRebuild) -> (u64, u64, u64, u64, u64) {
+    let loaded = if r.loaded {
+        1u64
+    } else {
+        0u64
+    }
+    match r.fence {
+        Some(p) => match p.absent {
+            Some(gone) => (loaded, r.scan_inc, r.scan_seq, p.present, gone),
+            None => (loaded, r.scan_inc, r.scan_seq, p.present, 18446744073709551615u64),
+        },
+        None => (loaded, r.scan_inc, r.scan_seq, 0, 0),
+    }
+}
+
 // Rebuilds pins and batch entries over `[low, (old_inc, term))` after election
-// (§12.11.7 step 5, §12.11.8): loads `x-<k>` when valid, then scans INDEX of
-// later batches up to the terminal fence.
+// (§12.11.7 step 5, §12.11.8 rebuild steps) in steps of one `op_ms`. A step
+// that ends `Retriable` after it moved the cursor is followed by another once
+// a register GET shows this incarnation still current; a moved register ends
+// it `Latched(Superseded)`. Any other failure, or a step that resolved
+// nothing, is returned.
 fn stream_gc_rebuild(
     mut gc: StreamGcState,
     mut prefixes: Map[types.StoreKey, String],
     mut client: s3.Client,
-    lane: StreamLane,
+    mut lane: StreamLane,
     old_inc: u64,
     term: u64,
     now: u64,
+    op_ms: u64,
+) -> Result[(), types.Failure] waits {
+    let mut rebuild = stream_gc_rebuild_new(lane.reg, old_inc, term)
+    // Unbounded: every step that is followed by another resolved one more object or probe seq.
+    loop forever {
+        let (l0, i0, s0, p0, a0) = stream_gc_rebuild_mark(rebuild)
+        let outcome = stream_gc_rebuild_step(
+            mut gc,
+            mut prefixes,
+            mut client,
+            lane,
+            mut rebuild,
+            now,
+            s3.deadline_after_ms(client, op_ms),
+        )
+        let (l1, i1, s1, p1, a1) = stream_gc_rebuild_mark(rebuild)
+        let moved = l1 != l0 || i1 != i0 || s1 != s0 || p1 != p0 || a1 != a0
+        match take outcome {
+            Ok(()) => return Ok(()),
+            Error(Remote(Retriable(_))) if moved => (),
+            Error(take problem) => return Error(take problem),
+        }
+        stream_reg_read(mut lane, mut client, s3.deadline_after_ms(client, op_ms))?
+        if lane.reg.inc != lane.inc || lane.reg.holder != lane.holder {
+            return Error(stream_latch(mut lane, Superseded))
+        }
+    }
+}
+
+// One rebuild step under `deadline`: loads `x-<k>` once, then reads the INDEX
+// of each later batch up to the terminal fence. `rebuild` passes a batch only
+// after its rows are recorded, and re-recording a row changes nothing.
+fn stream_gc_rebuild_step(
+    mut gc: StreamGcState,
+    mut prefixes: Map[types.StoreKey, String],
+    mut client: s3.Client,
+    lane: StreamLane,
+    mut rebuild: GcRebuild,
+    now: u64,
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
-    let mut scan_inc = order.max(lane.reg.low_inc, 1)
-    let mut scan_seq = order.max(lane.reg.low_seq, 1)
-    if let Some(meta) = lane.reg.index {
-        let Some(
-            take loaded,
-        ) = stream_xindex_fetch(mut client, lane.dir, lane.sid, meta, deadline)? else {
-            return Error(format.disk_fault(stream_key(lane.dir, "reg"), 0, Checksum))
-        }
-        let format.XIndex(entries: take loaded_entries, pins: take loaded_pins, ..) = take loaded
-        for take e in take loaded_entries {
-            types.capacity(list.try_reserve(mut gc.entries, 1))?
-            list.push(mut gc.entries, take e)
-        }
-        for take p in take loaded_pins {
-            let format.StreamPin(
-                store: p_store,
-                pin_inc,
-                pin_seq,
-                prefix: take p_prefix,
-                ..,
-            ) = take p
-            if string.byte_len(p_prefix) != 0 {
-                let _ = map.try_reserve(mut prefixes, 1)
-                map.insert(mut prefixes, p_store, string.from(p_prefix))
+    if !rebuild.loaded {
+        if let Some(meta) = lane.reg.index {
+            let Some(
+                take loaded,
+            ) = stream_xindex_fetch(mut client, lane.dir, lane.sid, meta, deadline)? else {
+                return Error(format.disk_fault(stream_key(lane.dir, "reg"), 0, Checksum))
             }
-            types.capacity(list.try_reserve(mut gc.pins, 1))?
-            list.push(
-                mut gc.pins,
-                format.StreamPin(
+            let format.XIndex(
+                entries: take loaded_entries,
+                pins: take loaded_pins,
+                ..,
+            ) = take loaded
+            for take e in take loaded_entries {
+                types.capacity(list.try_reserve(mut gc.entries, 1))?
+                list.push(mut gc.entries, take e)
+            }
+            for take p in take loaded_pins {
+                let format.StreamPin(
                     store: p_store,
                     pin_inc,
                     pin_seq,
                     prefix: take p_prefix,
-                    first_pinned_ns: now,
-                ),
-            )
+                    ..,
+                ) = take p
+                if string.byte_len(p_prefix) != 0 {
+                    let _ = map.try_reserve(mut prefixes, 1)
+                    map.insert(mut prefixes, p_store, string.from(p_prefix))
+                }
+                types.capacity(list.try_reserve(mut gc.pins, 1))?
+                list.push(
+                    mut gc.pins,
+                    format.StreamPin(
+                        store: p_store,
+                        pin_inc,
+                        pin_seq,
+                        prefix: take p_prefix,
+                        first_pinned_ns: now,
+                    ),
+                )
+            }
         }
+        rebuild.loaded = true
     }
     let mut buffers = stream_tail_buffers()?
     let mut name = string.with_capacity(48)
-    // Unbounded: walks batch keys from the scan cursor up to the old term.
-    let mut starting_inc = true
-    while scan_inc <= old_inc forever {
+    // Unbounded: walks batch keys from the cursor up to the old term.
+    while rebuild.scan_inc <= rebuild.old_inc forever {
         // A checkpoint covers frame locations, including those for released Places.
         // Skip their INDEX rows but still locate every retained incarnation's TERM.
-        if starting_inc {
+        if rebuild.starting_inc {
             if let Some(meta) = lane.reg.index {
-                if scan_inc == meta.covers_inc {
-                    scan_seq = order.max(scan_seq, meta.covers_seq + 1)
-                } else if scan_inc < meta.covers_inc {
+                if rebuild.scan_inc == meta.covers_inc {
+                    rebuild.scan_seq = order.max(rebuild.scan_seq, meta.covers_seq + 1)
+                } else if rebuild.scan_inc < meta.covers_inc {
                     for entry in gc.entries {
                         for (bi, bs) in entry.batches {
-                            if bi == scan_inc {
-                                scan_seq = order.max(scan_seq, bs + 1)
+                            if bi == rebuild.scan_inc {
+                                rebuild.scan_seq = order.max(rebuild.scan_seq, bs + 1)
                             }
                         }
                     }
                 }
             }
-            starting_inc = false
+            rebuild.starting_inc = false
         }
-        if scan_inc == old_inc && scan_seq >= term {
+        let scan_inc = rebuild.scan_inc
+        let scan_seq = rebuild.scan_seq
+        if scan_inc == rebuild.old_inc && scan_seq >= rebuild.term {
             break
         }
         format.stream_batch_key(mut name, scan_inc, scan_seq)
@@ -411,23 +502,27 @@ fn stream_gc_rebuild(
             mut buffers.index,
             deadline,
         )? else {
-            if scan_inc == old_inc {
+            if scan_inc == rebuild.old_inc {
                 return Error(format.disk_fault(key, 0, Absent))
             }
             // An earlier election can lose its holder after the register CAS and
             // before TERM. Fence here, then read any batch that won the create.
+            // A probe an earlier step left for this incarnation resumes.
             types
                 .capacity(list.try_reserve(
                 mut buffers.slice,
                 72 + 16 + format.STREAM_TERM_BYTES + format.BINDING_BYTES,
             ))?
-            let mut probe = FenceProbe(
-                old_inc: scan_inc,
-                start: scan_seq,
-                present: scan_seq - 1,
-                absent: None,
-            )
-            let fenced = stream_fence_incarnation(
+            let mut probe = match replace(mut rebuild.fence, None) {
+                Some(left) if left.old_inc == scan_inc => left,
+                _ => FenceProbe(
+                    old_inc: scan_inc,
+                    start: scan_seq,
+                    present: scan_seq - 1,
+                    absent: None,
+                ),
+            }
+            let fenced = match stream_fence_incarnation(
                 mut client,
                 lane.dir,
                 lane.sid,
@@ -436,13 +531,19 @@ fn stream_gc_rebuild(
                 mut buffers.slice,
                 mut buffers.index,
                 deadline,
-            )?
+            ) {
+                Ok(at) => at,
+                Error(take problem) => {
+                    rebuild.fence = Some(probe)
+                    return Error(take problem)
+                },
+            }
             if fenced == scan_seq {
                 types.capacity(list.try_reserve(mut gc.fences, 1))?
                 list.push(mut gc.fences, (scan_inc, fenced))
-                scan_inc += 1
-                starting_inc = true
-                scan_seq = 1
+                rebuild.scan_inc += 1
+                rebuild.starting_inc = true
+                rebuild.scan_seq = 1
             }
             continue
         }
@@ -451,9 +552,9 @@ fn stream_gc_rebuild(
             Term(_, _) => {
                 types.capacity(list.try_reserve(mut gc.fences, 1))?
                 list.push(mut gc.fences, (scan_inc, scan_seq))
-                scan_inc += 1
-                starting_inc = true
-                scan_seq = 1
+                rebuild.scan_inc += 1
+                rebuild.starting_inc = true
+                rebuild.scan_seq = 1
             },
             Rows(take first_index) => {
                 let mut batch_index = take first_index
@@ -487,12 +588,12 @@ fn stream_gc_rebuild(
                     stream_gc_add_entry(mut gc, row.store, row.epoch, scan_inc, scan_seq)?
                     stream_gc_ensure_pin(mut gc, prefixes, row.store, scan_inc, scan_seq, now)?
                 }
-                scan_seq += 1
+                rebuild.scan_seq += 1
             },
         }
     }
     types.capacity(list.try_reserve(mut gc.fences, 1))?
-    list.push(mut gc.fences, (old_inc, term))
+    list.push(mut gc.fences, (rebuild.old_inc, rebuild.term))
     Ok(())
 }
 

@@ -80,7 +80,7 @@ pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[u64, types.Fai
     if limits.idle_poll_ms == 0 || limits.idle_poll_ms > limits.hold_ms {
         return Error(Stream(Bound(IdlePollMs)))
     }
-    if limits.index_every == 0 {
+    if limits.index_every == 0 || limits.index_every > format.STREAM_INDEX_EVERY_MAX {
         return Error(Stream(Bound(IndexEvery)))
     }
     if limits.slot_bytes < STREAM_MIN_SLOT_BYTES {

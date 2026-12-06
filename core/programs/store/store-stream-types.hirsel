@@ -44,7 +44,7 @@ pub fn stream_refusal_text(reason: StreamRefusal) -> String {
                 HoldMs =>
                     "host.stream.hold_ms must cover four authority operations and fit four holds in u64 nanoseconds",
                 IdlePollMs => "host.stream.idle_poll_ms is outside 1 to hold_ms",
-                IndexEvery => "host.stream.index_every is 0",
+                IndexEvery => "host.stream.index_every is 0 or over 1,048,505",
                 SlotBytes =>
                     "host.stream.slot_bytes must fund 4,096 bytes or more and fit the complete reservation in u64",
             },

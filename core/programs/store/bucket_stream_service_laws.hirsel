@@ -356,6 +356,10 @@ fn bucket_stream_plan_refusals(c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     let mut no_index: StreamPlan = clone(good)
     no_index.stream.index_every = Some(0)
     list.push(mut cases, (take no_index, fits, Stream(Bound(IndexEvery))))
+    // One Place's XINDEX entry over 1,048,506 batches no longer fits (§12.11.8).
+    let mut sparse_index: StreamPlan = clone(good)
+    sparse_index.stream.index_every = Some(1048506)
+    list.push(mut cases, (take sparse_index, fits, Stream(Bound(IndexEvery))))
     let mut slot_room: StreamPlan = clone(good)
     slot_room.stream.slot_bytes = Some(4095)
     list.push(mut cases, (take slot_room, fits, Stream(Bound(SlotBytes))))

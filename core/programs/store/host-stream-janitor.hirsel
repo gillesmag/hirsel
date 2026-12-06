@@ -184,17 +184,11 @@ fn stream_collecting_election(
     }
     let mut gc = stream_gc_new()
     let mut prefixes: Map[types.StoreKey, String] = map.new()
+    // One rebuild step under the caller's deadline (§12.11.8 rebuild steps):
+    // a retirement order runs inside its Serving holder's wake.
     if let Some(term) = fenced_term {
-        stream_gc_rebuild(
-            mut gc,
-            mut prefixes,
-            mut client,
-            lane,
-            lane.inc - 1,
-            term,
-            now,
-            deadline,
-        )?
+        let mut rebuild = stream_gc_rebuild_new(lane.reg, lane.inc - 1, term)
+        stream_gc_rebuild_step(mut gc, mut prefixes, mut client, lane, mut rebuild, now, deadline)?
     }
     Ok(Some((take gc, take prefixes)))
 }
