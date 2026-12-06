@@ -141,42 +141,79 @@ pub fn begin_sum_walk(mut walk: IndexWalk, head: u64) {
     }
 }
 
+// Folds one slice's rows into the walk's sums. The slice's groups are
+// rebuilt in one allocation-isolated pass, so each group node shared with
+// the walk's prior sums is copied once per slice, not once per row.
 pub fn fold_sum_rows(
     mut walk: IndexWalk,
     extractor: indexes.RegisteredIndex,
     rows: List[(Bytes, Bytes)],
     done: bool,
 ) -> Result[(), types.Failure] {
+    let mut values: List[indexes.IndexValue] = list.with_capacity(list.len(rows))
+    let mut last: Option[Bytes] = None
     for (logical, raw) in rows {
         let primary = list.slice(logical, 4, list.len(logical))
-        let values = indexes.extract_row(extractor, raw, primary)?
-        let next_key = types.copied(primary)?
+        list.push(mut values, indexes.extract_row(extractor, raw, primary)?)
+        last = Some(types.copied(primary)?)
+    }
+    if let Some(take next_key) = take last {
         match walk.sums {
-            Some(mut fold) => fold_sum_row(mut fold, values)?,
+            Some(mut fold) => fold_sum_values(mut fold, values)?,
             None => fail("aggregate walk has no fold"),
         }
         walk.cursor = Some(take next_key)
-        walk.checked = int.saturating_add(walk.checked, 1)
+        walk.checked = int.saturating_add(walk.checked, list.len(rows))
     }
     finish_rows(mut walk, done, 0)
     Ok(())
 }
 
-fn fold_sum_row(mut fold: WalkSums, values: indexes.IndexValue) -> Result[(), types.Failure] {
+fn fold_sum_values(
+    mut fold: WalkSums,
+    rows: List[indexes.IndexValue],
+) -> Result[(), types.Failure] {
     let (
         take updated,
         issued,
     ) = manifest.disk_allocation(
         scoped fn() -> Result[(std.omap.OMap[Bytes, (u64, u64)], u64), types.Failure] {
+            // The slice is summed per key first, so each group is looked up and
+            // rewritten once per slice rather than once per row. Sums only
+            // grow, so a slice total overflows only where a running total would.
+            let mut at: Map[Bytes, u64] = map.new()
+            let mut keys: List[Bytes] = list.new()
+            let mut adds: List[(u64, u64)] = list.new()
+            for values in rows {
+                for slot in 0u64 .. list.len(values.keys) {
+                    let key = view values.keys[slot]
+                    match option.copied(map.get(at, key)) {
+                        Some(i) => {
+                            let (members, sum) = adds[i]
+                            let Some(total) = int.checked_add(sum, values.sums[slot]) else {
+                                return Error(Limit(Value))
+                            }
+                            adds[i] = (members + 1, total)
+                        },
+                        None => {
+                            map.insert(mut at, types.copied(key)?, list.len(keys))
+                            list.push(mut keys, types.copied(key)?)
+                            list.push(mut adds, (1u64, values.sums[slot]))
+                        },
+                    }
+                }
+            }
             let mut ids = fold.ids
             let mut groups: std.omap.OMap[Bytes, (u64, u64)] = clone(fold.groups)
-            for slot in 0u64 .. list.len(values.keys) {
-                let key = view values.keys[slot]
-                let (members, sum) = match std.omap.get(groups, key) {
+            let mut i = 0u64
+            for take key in take keys {
+                let (members, sum) = adds[i]
+                i = i + 1
+                let (prior_members, prior_sum) = match std.omap.get(groups, key) {
                     Some(prior) => (prior.0, prior.1),
                     None => (0u64, 0u64),
                 }
-                let Some(total) = int.checked_add(sum, values.sums[slot]) else {
+                let Some(total) = int.checked_add(prior_sum, sum) else {
                     return Error(Limit(Value))
                 }
                 let prior = replace(mut groups, std.omap.new())
@@ -186,8 +223,8 @@ fn fold_sum_row(mut fold: WalkSums, values: indexes.IndexValue) -> Result[(), ty
                 ) = std.omap.insert_owned(
                     mut ids,
                     take prior,
-                    types.copied(key)?,
-                    (members + 1, total),
+                    take key,
+                    (prior_members + members, total),
                 )
                 groups = take merged
             }

@@ -8,13 +8,66 @@ fn by_group(a: GroupPart, b: GroupPart) -> Order {
     list.compare_bytes(a.key, b.key)
 }
 
+// The first `width` bytes of `key` big-endian, zero past its end, above the
+// low `shift` bits. Two keys whose words differ order as their words do; equal
+// words leave the order to the whole keys.
+fn key_word(key: Bytes, width: u64, shift: u64) -> u64 {
+    let mut word = 0u64
+    for i in 0u64 .. width {
+        let byte: u64 = if i < list.len(key) {
+            int.widen(key[i])
+        } else {
+            0u64
+        }
+        word = (word << 8) | byte
+    }
+    word << shift
+}
+
 // Sorts parts by group and merges each group's parts: the distinct keys,
-// how many parts each had, and the sum of their values, by position.
+// how many parts each had, and the sum of their values, by position. Each
+// part sorts as one word, its key's leading bytes over its position, by the
+// integer sort; only parts whose leading bytes tie are compared whole. A
+// position fits 32 bits: a list of 2^32 parts would hold 96 GiB of them.
 pub fn merged_groups(
     take parts: List[GroupPart],
 ) -> Result[(List[Bytes], List[u64], List[u64]), types.Failure] {
-    let mut sorted = take parts
-    list.sort_stable(mut sorted, by_group)
+    let n = list.len(parts)
+    let shift: u64 = if n <= 65536 {
+        16
+    } else {
+        32
+    }
+    let width = (64 - shift) / 8
+    let low = (1u64 << shift) - 1
+    let mut words: List[u64] = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut words, key_word(parts[i].key, width, shift) | i)
+    }
+    list.sort_ordered(mut words)
+    let mut sorted: List[GroupPart] = list.with_capacity(n)
+    let mut start = 0u64
+    while start < n limit n {
+        let mut end = start + 1
+        while end < n && words[end] >> shift == words[start] >> shift limit n {
+            end += 1
+        }
+        if end - start == 1 {
+            let i = words[start] & low
+            list.push(mut sorted, list.set(mut parts, i, GroupPart(key: list.new(), value: 0)))
+        } else {
+            let mut run: List[GroupPart] = list.with_capacity(end - start)
+            for at in start .. end {
+                let i = words[at] & low
+                list.push(mut run, list.set(mut parts, i, GroupPart(key: list.new(), value: 0)))
+            }
+            list.sort_stable(mut run, by_group)
+            for take part in take run {
+                list.push(mut sorted, take part)
+            }
+        }
+        start = end
+    }
     let mut keys: List[Bytes] = list.new()
     let mut counts: List[u64] = list.new()
     let mut sums: List[u64] = list.new()
