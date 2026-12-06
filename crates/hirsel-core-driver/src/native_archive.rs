@@ -185,54 +185,95 @@ fn symbols<'a>(
     Ok((definitions, imports))
 }
 
-/// Use the same rename map for a definition and all its references. Pass
-/// objcopy only the rows this member uses. Native emitters can declare names
-/// without referring to them. Remove those unused undefined symbol entries.
-fn rewrite(
-    member: &Member<'_>,
+/// Rename every definition and all its references with one map, and remove
+/// the undefined entries a member declares without referring to them (native
+/// emitters can declare names they never use). One objcopy run rewrites the
+/// whole member archive, so the number of tool runs is independent of the
+/// member count. `exports` joins first and unrewritten: it defines the public
+/// names the rename map would otherwise take.
+fn pack_members(
+    members: &[Member<'_>],
     definitions: &SymbolSet,
     names: &Names<'_>,
-    tool: &Path,
+    exports: &[u8],
+    dir: &Path,
     work: &Path,
-    output: &str,
-) -> Result<(), NativeStop> {
-    let (object, referenced) = object_symbols(member)?;
-    let mut rename = Vec::new();
-    let mut used = BTreeSet::new();
+) -> Result<Vec<u8>, NativeStop> {
+    let mut renamed = BTreeSet::new();
     let mut unused = BTreeSet::new();
-    for symbol in object.symbols().filter(ObjectSymbol::is_global) {
-        let name = symbol.name_bytes().map_err(build_error)?;
-        if name.is_empty() {
-            continue;
+    let mut used_anywhere = BTreeSet::new();
+    let mut list = String::new();
+    for (i, member) in members.iter().enumerate() {
+        use std::fmt::Write;
+        let (object, referenced) = object_symbols(member)?;
+        let mut used = BTreeSet::new();
+        let mut declared = BTreeSet::new();
+        for symbol in object.symbols().filter(ObjectSymbol::is_global) {
+            let name = symbol.name_bytes().map_err(build_error)?;
+            if name.is_empty() {
+                continue;
+            }
+            if symbol.is_undefined() && !referenced.contains(&symbol.index()) {
+                declared.insert(name);
+            } else {
+                used.insert(name);
+            }
         }
-        if symbol.is_undefined() && !referenced.contains(&symbol.index()) {
-            unused.insert(name);
-        } else {
-            used.insert(name);
-        }
+        renamed.extend(used.iter().filter(|name| definitions.contains(**name)));
+        unused.extend(declared.difference(&used));
+        used_anywhere.extend(used);
+        let file = format!("{i}.o");
+        fs::write(work.join(&file), member.bytes)?;
+        writeln!(list, "{file}").expect("writing to String");
     }
-    for &name in &used {
-        if definitions.contains(name) {
-            rename.extend_from_slice(name);
-            rename.push(b' ');
-            rename.extend_from_slice(&names.renamed(name));
-            rename.push(b'\n');
-        }
+    let mut rename = Vec::new();
+    for &name in &renamed {
+        rename.extend_from_slice(name);
+        rename.push(b' ');
+        rename.extend_from_slice(&names.renamed(name));
+        rename.push(b'\n');
     }
+    // ELF: `--strip-unneeded-symbols` removes a listed symbol only where no
+    // relocation refers to it and it is local or undefined, so one list keeps
+    // each member's own verdict. It matches after the rename, so a name some
+    // member defines is listed renamed. Mach-O objcopy has no such option and
+    // its `--strip-symbols` would remove a renamed definition, so its list
+    // holds only names no member defines or refers to.
+    let (format, strip_option) = match names.target.object_format() {
+        ObjectFormat::Elf => ("--format=gnu", "--strip-unneeded-symbols=unused"),
+        ObjectFormat::MachO => ("--format=darwin", "--strip-symbols=unused"),
+    };
     let mut strip = Vec::new();
-    for &name in unused.difference(&used) {
-        strip.extend_from_slice(name);
+    for &name in &unused {
+        match names.target.object_format() {
+            ObjectFormat::Elf if definitions.contains(name) => {
+                strip.extend_from_slice(&names.renamed(name));
+            }
+            ObjectFormat::Elf => strip.extend_from_slice(name),
+            ObjectFormat::MachO if used_anywhere.contains(name) => continue,
+            ObjectFormat::MachO => strip.extend_from_slice(name),
+        }
         strip.push(b'\n');
     }
     fs::write(work.join("symbols"), rename)?;
     fs::write(work.join("unused"), strip)?;
-    fs::write(work.join(output), member.bytes)?;
+    fs::write(work.join("members.rsp"), list)?;
+    fs::write(work.join("exports.o"), exports)?;
+    let ar = |args: &[&str]| {
+        command(
+            crate::tool_inputs::tool_command(dir.join("llvm-ar"))
+                .current_dir(work)
+                .args(args),
+        )
+    };
+    ar(&["rcD", format, "product.a", "@members.rsp"])?;
     command(
-        crate::tool_inputs::tool_command(tool)
+        crate::tool_inputs::tool_command(dir.join("llvm-objcopy"))
             .current_dir(work)
-            .args(["--redefine-syms=symbols", "--strip-symbols=unused", output]),
+            .args(["--redefine-syms=symbols", strip_option, "product.a"]),
     )?;
-    Ok(())
+    ar(&["rbsD", format, "0.o", "product.a", "exports.o"])?;
+    Ok(fs::read(work.join("product.a"))?)
 }
 
 fn audit(
@@ -467,33 +508,14 @@ pub(super) fn archive(
     }
     audit(&defined, imports, recipe, &options.link)?;
 
-    fs::write(work.join("exports.o"), export_member(&names)?)?;
-    let dir = tool_dir(&options.link)?;
-    let mut list = String::from("exports.o\n");
-    for (i, member) in inputs.iter().enumerate() {
-        use std::fmt::Write;
-        let name = format!("{i}.o");
-        rewrite(
-            member,
-            &defined,
-            &names,
-            &dir.join("llvm-objcopy"),
-            work,
-            &name,
-        )?;
-        writeln!(list, "{name}").expect("writing to String");
-    }
-    fs::write(work.join("members.rsp"), list)?;
-    let format = match target.object_format() {
-        ObjectFormat::Elf => "--format=gnu",
-        ObjectFormat::MachO => "--format=darwin",
-    };
-    command(
-        crate::tool_inputs::tool_command(dir.join("llvm-ar"))
-            .current_dir(work)
-            .args(["rcsD", format, "product.a", "@members.rsp"]),
-    )?;
-    Ok(fs::read(work.join("product.a"))?)
+    pack_members(
+        &inputs,
+        &defined,
+        &names,
+        &export_member(&names)?,
+        &tool_dir(&options.link)?,
+        work,
+    )
 }
 
 pub(super) fn deliver(path: &Path, build: &str, archive: &[u8]) -> io::Result<()> {
@@ -618,6 +640,175 @@ pub(super) fn pack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One objcopy run rewrites the whole archive, however many members it
+    /// holds, and it keeps each member's own rename and strip verdicts.
+    #[test]
+    fn archive_rewrite_runs_objcopy_once_for_any_member_count() {
+        use object::write::{Mangling, Object, Relocation, StandardSection, Symbol, SymbolSection};
+        use object::{
+            Architecture, BinaryFormat, Endianness, RelocationFlags, SymbolFlags, SymbolKind,
+            SymbolScope,
+        };
+        use std::os::unix::fs::PermissionsExt;
+        let real = std::path::PathBuf::from(std::env::var_os("LLVM_SYS_231_PREFIX").unwrap())
+            .join("bin")
+            .canonicalize()
+            .unwrap();
+        // `defines` are text symbols, `refers` are relocated undefined symbols,
+        // `declares` are undefined symbols no relocation names.
+        let member = |target: Target, defines: &[&str], refers: &[&str], declares: &[&str]| {
+            let (format, architecture, flags) = match target.object_format() {
+                ObjectFormat::MachO => (
+                    BinaryFormat::MachO,
+                    Architecture::Aarch64,
+                    RelocationFlags::MachO {
+                        r_type: object::macho::ARM64_RELOC_UNSIGNED,
+                        r_pcrel: false,
+                        r_length: 3,
+                    },
+                ),
+                ObjectFormat::Elf => (
+                    BinaryFormat::Elf,
+                    Architecture::X86_64,
+                    RelocationFlags::Elf {
+                        r_type: object::elf::R_X86_64_64,
+                    },
+                ),
+            };
+            let names = Names { target, build: "b" };
+            let mut object = Object::new(format, architecture, Endianness::Little);
+            object.set_mangling(Mangling::None);
+            let text = object.section_id(StandardSection::Text);
+            for name in defines {
+                let value = object.append_section_data(text, &[0xc3; 4], 4);
+                object.add_symbol(Symbol {
+                    name: names.source(name).into_bytes(),
+                    value,
+                    size: 4,
+                    kind: SymbolKind::Text,
+                    scope: SymbolScope::Linkage,
+                    weak: false,
+                    section: SymbolSection::Section(text),
+                    flags: SymbolFlags::None,
+                });
+            }
+            let data = object.section_id(StandardSection::Data);
+            for (name, relocated) in refers
+                .iter()
+                .map(|n| (n, true))
+                .chain(declares.iter().map(|n| (n, false)))
+            {
+                let symbol = object.add_symbol(Symbol {
+                    name: names.source(name).into_bytes(),
+                    value: 0,
+                    size: 0,
+                    kind: SymbolKind::Text,
+                    scope: SymbolScope::Unknown,
+                    weak: false,
+                    section: SymbolSection::Undefined,
+                    flags: SymbolFlags::None,
+                });
+                if relocated {
+                    let offset = object.append_section_data(data, &[0; 8], 8);
+                    let relocation = Relocation {
+                        offset,
+                        symbol,
+                        addend: 0,
+                        flags,
+                    };
+                    object.add_relocation(data, relocation).unwrap();
+                }
+            }
+            object.write().unwrap()
+        };
+        let start = EXPORTS_V2[0];
+        for target in [Target::X86_64Linux, Target::Aarch64Darwin] {
+            let names = Names { target, build: "b" };
+            let mut runs = Vec::new();
+            for fillers in [0, 40] {
+                let root = tempfile::tempdir().unwrap();
+                let (tools, work) = (root.path().join("bin"), root.path().join("work"));
+                fs::create_dir_all(&tools).unwrap();
+                fs::create_dir_all(&work).unwrap();
+                let log = root.path().join("runs");
+                for tool in ["llvm-ar", "llvm-objcopy"] {
+                    let wrapper = tools.join(tool);
+                    let script = format!(
+                        "#!/bin/sh\necho {tool} >> '{}'\nexec '{}' \"$@\"\n",
+                        log.display(),
+                        real.join(tool).display()
+                    );
+                    fs::write(&wrapper, script).unwrap();
+                    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+                // A defines `a` and refers to B's `b`; it declares B's `b2`, C's
+                // import `imp` and the nowhere-defined `gone` without using them.
+                let a = member(target, &["a"], &["b"], &["b2", "imp", "gone"]);
+                let b = member(target, &["b", "b2", start], &[], &[]);
+                let c = member(target, &[], &["imp"], &[]);
+                let filler: Vec<_> = (0..fillers)
+                    .map(|i| member(target, &[&format!("f{i}")], &["a"], &[]))
+                    .collect();
+                let mut inputs = Vec::new();
+                for (name, bytes) in [("a", &a), ("b", &b), ("c", &c)]
+                    .into_iter()
+                    .chain(filler.iter().map(|f| ("filler", f)))
+                {
+                    inputs.push(Member {
+                        name: name.into(),
+                        bytes,
+                        runtime: false,
+                    });
+                }
+                let (definitions, _) = symbols(&inputs, target).unwrap();
+                let exports = export_member(&names).unwrap();
+                let archive =
+                    pack_members(&inputs, &definitions, &names, &exports, &tools, &work).unwrap();
+                let log = fs::read_to_string(&log).unwrap();
+                runs.push(log.lines().filter(|l| *l == "llvm-objcopy").count());
+
+                let parsed = ArchiveFile::parse(archive.as_slice()).unwrap();
+                let mut table = Vec::new();
+                for member in parsed.members() {
+                    let member = member.unwrap();
+                    let object =
+                        object::File::parse(member.data(archive.as_slice()).unwrap()).unwrap();
+                    let mut rows = BTreeSet::new();
+                    for symbol in object.symbols().filter(ObjectSymbol::is_global) {
+                        let name = String::from_utf8(symbol.name_bytes().unwrap().to_vec());
+                        rows.insert((name.unwrap(), symbol.is_undefined()));
+                    }
+                    table.push((String::from_utf8_lossy(member.name()).into_owned(), rows));
+                }
+                let row = |name: &str, undefined| {
+                    let renamed = names.renamed(names.source(name).as_bytes());
+                    (String::from_utf8(renamed).unwrap(), undefined)
+                };
+                let plain = |name: &str, undefined| (names.source(name), undefined);
+                assert_eq!(table.len(), inputs.len() + 1, "{target:?}");
+                // The public exports stay first and keep their unrenamed names.
+                assert_eq!(table[0].0, "exports.o");
+                assert!(table[0].1.contains(&plain(start, false)), "{target:?}");
+                assert!(table[2].1.contains(&row(start, false)), "{target:?}");
+                assert!(table[2].1.contains(&row("b2", false)), "{target:?}");
+                assert!(table[3].1.contains(&plain("imp", true)), "{target:?}");
+                let a = &table[1].1;
+                assert!(a.contains(&row("a", false)) && a.contains(&row("b", true)));
+                match target.object_format() {
+                    // Each unused declaration leaves A, in every spelling.
+                    ObjectFormat::Elf => {
+                        let expected = BTreeSet::from([row("a", false), row("b", true)]);
+                        assert_eq!(a, &expected);
+                    }
+                    // Mach-O objcopy keeps undefined entries whatever it is
+                    // told; the strip list must only leave B's definitions.
+                    ObjectFormat::MachO => (),
+                }
+            }
+            assert_eq!(runs, [1, 1], "{target:?}");
+        }
+    }
 
     #[test]
     #[ignore = "run with the archive laws"]

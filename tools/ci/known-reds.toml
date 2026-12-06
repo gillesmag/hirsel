@@ -321,11 +321,6 @@ ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:core-driver-installed-exec-laws"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
-owner = "Compiler"
-first_red = "681e0fd9"
-
 [reds."//:core-driver-archive-laws-embed"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
 owner = "Compiler"
