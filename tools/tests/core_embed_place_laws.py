@@ -24,6 +24,7 @@ import tempfile
 import time
 import unittest
 
+from tools.lib import hcfg
 from tools.tests._support.harness import extract_header_v2, free_port as alloc_free_port
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -223,22 +224,23 @@ class EmbedRealPlaceLaws(unittest.TestCase):
         cls.dir = Path(cls.scratch.name)
         (cls.dir / "hirsel_embed.h").write_text(extract_header_v2())
 
-        # Stage a workspace whose `--libraries` root points `programs/{runner,store}` at the
-        # workspace's `runner` and `store` members (same layout as `dev_fixture.sh`) so
-        # `is_toolchain_runner` is true, binding `launch_word`/`launch_emit` and the place bit!
+        # Stage a workspace of `embed_place` and every package its path dependencies reach, and a
+        # `--libraries` root whose `programs/<name>` points at each of those workspace members
+        # (same layout as `dev_fixture.sh`) so `is_toolchain_runner` is true, binding
+        # `launch_word`/`launch_emit` and the place bit!
         ws = cls.dir / "ws"
         ws.mkdir()
-        (ws / "hirsel.hcfg").write_text('pkg_v1.Workspace(members: ["store", "runner", "embed_place"])\n')
-        shutil.copytree(ROOT / "core/programs/store", ws / "store", dirs_exist_ok=True)
-        shutil.copytree(ROOT / "core/programs/runner", ws / "runner", dirs_exist_ok=True)
-        shutil.copytree(PLACE_DIR, ws / "embed_place", dirs_exist_ok=True)
-        cls.place_dir = ws / "embed_place"
+        members = hcfg.path_closure({"embed_place": PLACE_DIR}, ROOT / "core/programs", cls.compiler)
+        hcfg.workspace(ws, sorted(members))
         cls.libraries = ws / "libraries"
         (cls.libraries / "programs").mkdir(parents=True)
         os.symlink(ROOT / "core/core", cls.libraries / "core")
         os.symlink(ROOT / "core/std", cls.libraries / "std")
-        os.symlink(ws / "runner", cls.libraries / "programs/runner")
-        os.symlink(ws / "store", cls.libraries / "programs/store")
+        for name, source in members.items():
+            shutil.copytree(source, ws / name, ignore=shutil.ignore_patterns(".hirsel-*"))
+            if name != "embed_place":
+                os.symlink(ws / name, cls.libraries / "programs" / name)
+        cls.place_dir = ws / "embed_place"
 
         cls.secret_file = cls.dir / "api.secret"
         cls.secret_file.write_text("top-secret-token")
