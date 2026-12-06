@@ -576,6 +576,7 @@ fn pin_projection_target[K, V](
         None => true,
     }
     if free {
+        cancel_pin_release(mut db, name)
         db.tend.pin_request = Some((take name, clone(target)))
     }
     Ok(None)
@@ -934,6 +935,7 @@ fn publish_projection_page[K, V, E: inert + send, A](
     }
     let mut paged: Projection = clone(ready)
     paged.pass = None
+    let mut published_slot: Option[u8] = None
     let advanced: Stepped = if let Some(take key) = take resume {
         ready
             .pass = Some(Pass(
@@ -951,6 +953,7 @@ fn publish_projection_page[K, V, E: inert + send, A](
             p.target = Some(clone(target))
             return Ok(Paged(0))
         }
+        published_slot = Some(slot)
         ready.pass = None
         if delta {
             let Some(image) = row.image else {
@@ -1006,6 +1009,13 @@ fn publish_projection_page[K, V, E: inert + send, A](
     if let Some(folded_now) = stopped {
         p.target = Some(clone(target))
         return Ok(Paged(folded_now))
+    }
+    // Condition (2): only after the image-publishing commit succeeds, queue
+    // the stale slot's pin for release in a cut whose Pin drains the journal.
+    if let Local = p.from {
+        if let Some(slot) = published_slot {
+            request_pin_release(mut db, pages.projector_pin_name(p.decl.name, 1u8 - slot))
+        }
     }
     p.base = Some(clone(target))
     p.target = None
@@ -1132,6 +1142,7 @@ fn step_projector[K, V, E: inert + send, A](
         return Error(Store(Missing("postings")))
     }
     let row = read_projection(db, p.decl) ?=> Store
+    let first_step = option.is_none(p.observed)
     let moved = match p.observed {
         Some(previous) => previous != row,
         None => false
@@ -1143,6 +1154,20 @@ fn step_projector[K, V, E: inert + send, A](
     let source_binding = project_binding(p, db) ?=> Store
     if row.binding != Some(source_binding) {
         return rebind_projection(mut p, mut db, row, source_binding, limits, fold)
+    }
+    // After reopen or re-declaration, release any stale pin left in the
+    // inactive slot by a crash before the release cut published.
+    if first_step {
+        if let Local = p.from {
+            if let Some(image) = row.image {
+                if image.slot <= 1 {
+                    request_pin_release(
+                        mut db,
+                        pages.projector_pin_name(p.decl.name, 1u8 - image.slot),
+                    )
+                }
+            }
+        }
     }
     if let Some(pass) = row.pass {
         return continue_projection(mut p, mut db, row, source_binding, pass, limits, fold)

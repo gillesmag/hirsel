@@ -1108,3 +1108,521 @@ fn test_projector_source_incarnation(c: Clock) -> Result[(), Error] waits {
     }
     Ok(())
 }
+
+fn declare_tables_without_projectors(mut db: Db) -> Result[(), Error] waits {
+    let mut d = declare(db, Open)?
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let _ = projection(mut d, "fixture")?
+    let source_decl = declare_table(mut d, "source", key, value)?
+    let _ = finish(mut d, take source_decl)?
+    let second_decl = declare_table(mut d, "second", key, value)?
+    let _ = finish(mut d, take second_decl)?
+    let generation_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
+    let slots: std.codec.Codec[Slot] = std.codec.of()
+    let image_decl = declare_table(mut d, "image", generation_key, slots)?
+    let _ = finish(mut d, take image_decl)?
+    let whole_decl = declare_table(mut d, "whole_image", generation_key, slots)?
+    let _ = finish(mut d, take whole_decl)?
+    let _ = seal(mut db, take d)?
+    Ok(())
+}
+
+fn projector_pin_count(db: Db) -> u64 {
+    let mut total = 0u64
+    for held in pages.holder_pins(db.holders) {
+        if held.owner == ProjectorPin {
+            total += 1
+        }
+    }
+    total
+}
+
+fn step_until_pin_request(mut db: Db, limits: Limits) -> Result[String, Error] waits {
+    for _ in 0u64 .. 256 {
+        let _ = tend(mut db, limits) ?=> projector_refusal
+        if let Some((asked, _)) = db.tend.pin_request {
+            return Ok(clone(asked))
+        }
+    }
+    fail("projector: never reached an outstanding pin_request")
+}
+
+// Re-declaring projectors while a Local publishing pin_request is outstanding
+// (or already in an unpublished cut flight) must invalidate the old request
+// so a later cut installs no orphan projector pin (STORE-SPEC §1.14, TEND-5).
+@test
+fn test_projector_redeclare_invalidates_pin_request(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let limits = Limits(rows: 8, byte_limit: 4096, postings: 4096)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    // Case 1: pin_request queued, then re-declared without the projector.
+    {
+        let dir = disk_test_directory(d)
+        let mut db = open_funded(tasks, dir, c, r, options)?
+        let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+        bounded_put(mut db, fixture.source_table, 1, 10)?
+        let _ = step_until_pin_request(mut db, limits)?
+        declare_tables_without_projectors(mut db)?
+        let stale_left = option.is_some(db.tend.pin_request)
+        let _ = tend_until_idle(mut db)?
+        let _ = checkpoint(mut db)?
+        if projector_pin_count(db) != 0 {
+            fail("cut after re-declaration installed an orphan projector pin")
+        }
+        if stale_left {
+            fail("re-declaration left a stale pin_request queued")
+        }
+        close(take db)?
+        let mut reopened = open_funded(tasks, dir, c, r, options)?
+        if projector_pin_count(reopened) != 0 {
+            fail("reopen kept an orphan projector pin after re-declaration")
+        }
+        close(take reopened)?
+    }
+    // Case 2: publishing pin cut already in flight (before Publish), then
+    // re-declared without the projector.
+    {
+        let dir = disk_test_directory(d)
+        let mut db = open_funded(tasks, dir, c, r, options)?
+        let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+        bounded_put(mut db, fixture.source_table, 2, 20)?
+        let _ = step_until_pin_request(mut db, limits)?
+        let mut cut_pinned = false
+        for _ in 0u64 .. 8 {
+            let debt = tend(mut db, limits) ?=> projector_refusal
+            if let Cut(Pin) = debt.did {
+                cut_pinned = true
+                break
+            }
+        }
+        if !cut_pinned || !option.is_some(db.tend.flight) {
+            fail("never entered an in-flight publishing pin cut")
+        }
+        declare_tables_without_projectors(mut db)?
+        let _ = tend_until_idle(mut db)?
+        let _ = checkpoint(mut db)?
+        if projector_pin_count(db) != 0 {
+            fail("in-flight cut after re-declaration installed an orphan projector pin")
+        }
+        close(take db)?
+    }
+    // Case 3: pin_request queued, then re-declared with the same projector
+    // name: the old declaration's request is still invalidated.
+    {
+        let dir = disk_test_directory(d)
+        let mut db = open_funded(tasks, dir, c, r, options)?
+        let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+        bounded_put(mut db, fixture.source_table, 3, 30)?
+        let _ = step_until_pin_request(mut db, limits)?
+        let _ = projector_fixture(mut db, Open, Own, Cadence(tail: 100, ratio: 1))?
+        if option.is_some(db.tend.pin_request) {
+            fail("same-name re-declaration left the old declaration's pin_request queued")
+        }
+        close(take db)?
+    }
+    Ok(())
+}
+
+type SingleProjector {
+    decl: ProjectionDecl,
+    source_table: Table[u64, u64],
+    image_table: Table[(u32, u64), Slot]
+}
+
+fn single_projector_fixture(
+    mut db: Db,
+    mode: Mode,
+    c: Cadence,
+) -> Result[SingleProjector, Error] waits {
+    let mut d = declare(db, mode)?
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let cursor = projection(mut d, "fixture")?
+    let source_decl = declare_table(mut d, "source", key, value)?
+    let source_table = finish(mut d, take source_decl)?
+    let generation_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
+    let slots: std.codec.Codec[Slot] = std.codec.of()
+    let image_decl = declare_table(mut d, "image", generation_key, slots)?
+    let image_table = finish(mut d, take image_decl)?
+    let folds: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        u64,
+        Error,
+    ] = Fold(
+        env: clone(image_table),
+        apply: code.describe(projector_apply_law),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
+    projector(mut d, cursor, source_table, Local, folds, c, PROJECTOR_LAW_STEPS)?
+    let _ = seal(mut db, take d)?
+    Ok(SingleProjector(
+        decl: take cursor,
+        source_table: take source_table,
+        image_table: take image_table,
+    ))
+}
+
+fn read_single_tail(
+    r: Reader,
+    s: Snapshot,
+    decl: ProjectionDecl,
+    source: Table[u64, u64],
+    steps: Option[u64],
+) -> Result[Option[List[(u64, Option[u64])]], Error] waits {
+    let input: (ProjectionDecl, Table[u64, u64]) = (clone(decl), clone(source))
+    let Seen(
+        Seen(value: take found, ..),
+    ) = look(
+        r,
+        s,
+        steps,
+        input,
+        fn(tx, env) -> Result[Option[List[(u64, Option[u64])]], Error] {
+            let mut rows: List[(u64, Option[u64])] = list.new()
+            let mut resume: Option[Bytes] = None
+            let page_limit = Limits(rows: 2, byte_limit: 4096, postings: 4096)
+            // Bounded by the fixture's small table.
+            loop forever {
+                let Some(
+                    Tail(rows: take found_rows, next: take after),
+                ) = read_tail(tx, env.0, env.1, take resume, page_limit)? else {
+                    return Ok(None)
+                }
+                for item in found_rows {
+                    list.push(mut rows, item)
+                }
+                let Some(take at) = take after else {
+                    return Ok(Some(take rows))
+                }
+                resume = Some(take at)
+            }
+        },
+    )? else {
+        return Error(MigrationFault)
+    }
+    take found
+}
+
+fn law_stale_pin_release_keeps_snapshot(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    tiered: bool,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let options = if tiered {
+        let mut base = l70_open_options(300000000u64)?
+        base.compact_permille = 1001
+        base.probe_budget = 65536
+        l70_source_plan(base, 4096)
+    } else {
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    }
+    let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
+    let mut db = open_funded(tasks, dir, c, r, clone(options))?
+    let single = single_projector_fixture(mut db, Migrate, cadence())?
+    for key in 0u64 .. 6 {
+        bounded_put(mut db, single.source_table, key, key * 10)?
+    }
+    if tiered {
+        set_residency(mut db, single.source_table.id, Tiered)?
+    }
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let Some(first) = read_projection(db, single.decl)?.image else {
+        fail("stale pin law: first image did not publish")
+    }
+    if first.slot != 0 || projector_pin_count(db) != 1 {
+        fail("stale pin law: expected only slot 0 pin after first publish")
+    }
+    // Modify source so the Snapshot taken before release has a non-empty tail
+    // against slot 0.
+    bounded_put(mut db, single.source_table, 2, 222)?
+    bounded_put(mut db, single.source_table, 10, 100)?
+    let del_ran = run(
+        mut db,
+        Some(PROJECTOR_LAW_STEPS),
+        copy_env(single.source_table),
+        fn(mut tx, input) -> Result[(), Error] {
+            let _ = delete(mut tx, input, 1)?
+            Ok(())
+        },
+    )?
+    let Committed(_) = take del_ran else {
+        fail("stale pin law: delete commit did not commit")
+    }
+    let held = snapshot(db)
+    let mut expected_tail: List[(u64, Option[u64])] = list.new()
+    list.push(mut expected_tail, (1u64, None))
+    list.push(mut expected_tail, (2u64, Some(222u64)))
+    list.push(mut expected_tail, (10u64, Some(100u64)))
+    // Second publish switches to slot 1 and releases stale slot 0 in a cut.
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let Some(second) = read_projection(db, single.decl)?.image else {
+        fail("stale pin law: second image did not publish")
+    }
+    if second.slot != 1 {
+        fail("stale pin law: second publish did not advance to slot 1")
+    }
+    if option.is_some(owned_pin(db, ProjectorPin, pages.projector_pin_name("fixture", 0))) {
+        fail("stale pin law: stale slot 0 pin was not released after second publish")
+    }
+    if !option.is_some(owned_pin(db, ProjectorPin, pages.projector_pin_name("fixture", 1)))
+        || projector_pin_count(db) != 1 {
+        fail("stale pin law: live slot 1 pin must be the sole projector pin")
+    }
+    // Mutate again and force another cut so any compaction/retirement runs
+    // while `held` is still live.
+    bounded_put(mut db, single.source_table, 2, 999)?
+    let _ = checkpoint(mut db)?
+    let rd = reader(db)?
+    if get(rd, held, single.source_table, 1)? != None
+        || get(rd, held, single.source_table, 2)? != Some(222u64)
+        || get(rd, held, single.source_table, 10)? != Some(100u64) {
+        fail("stale pin law: Snapshot taken before release lost its rows")
+    }
+    let got_tail = read_single_tail(
+        rd,
+        held,
+        single.decl,
+        single.source_table,
+        Some(PROJECTOR_LAW_STEPS),
+    )?
+    if got_tail != Some(clone(expected_tail)) {
+        fail("stale pin law: Snapshot taken before release lost its tail base")
+    }
+    // Also publish a third image (slot 0, releasing slot 1): `held` still
+    // keeps reading its own slot 0 tail base across both releases.
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let got_tail_after_third = read_single_tail(
+        rd,
+        held,
+        single.decl,
+        single.source_table,
+        Some(PROJECTOR_LAW_STEPS),
+    )?
+    if got_tail_after_third != Some(take expected_tail) {
+        fail("stale pin law: Snapshot lost its tail base after a third publish")
+    }
+    close(take db)?
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
+    if !option.is_some(owned_pin(reopened, ProjectorPin, pages.projector_pin_name("fixture", 0)))
+        || option.is_some(owned_pin(reopened, ProjectorPin, pages.projector_pin_name("fixture", 1)))
+        || projector_pin_count(reopened) != 1 {
+        fail("stale pin law: reopen did not preserve single live slot 0 pin")
+    }
+    close(take reopened)
+}
+
+// Stale-slot pin release drops the old slot after an image-publishing commit
+// while a Snapshot taken before the release keeps reading its rows and tail,
+// on both Directory and Tiered Directory stores (STORE-SPEC §1.14, TEND-5).
+@test
+fn test_projector_stale_pin_release_keeps_snapshot(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    law_stale_pin_release_keeps_snapshot(d, c, r, tasks, false)?
+    law_stale_pin_release_keeps_snapshot(d, c, r, tasks, true)
+}
+
+fn bytes_projector_apply_law(
+    mut tx: Tx,
+    image_table: Table[(u32, u64), Slot],
+    mut page: FoldPage[u64, Bytes],
+) -> Result[(), Error] {
+    let mut written = 0u64
+    // Unbounded: takes the page's changes until next_change ends it.
+    while let Some(delta) = next_change(mut page, written)? forever {
+        let slot = match delta.value {
+            Some(raw) => Present(list.len(raw)),
+            None => Masked,
+        }
+        put(mut tx, image_table, (delta.generation, delta.key), slot)?
+        written += 1
+    }
+    Ok(())
+}
+
+fn fill_bytes_rows(
+    mut db: Db,
+    t: Table[u64, Bytes],
+    start: u64,
+    end: u64,
+    fill: u8,
+) -> Result[(), Error] waits {
+    let mut at = start
+    while at < end limit end - start {
+        let stop = order.min(at + 16, end)
+        let ran = run(
+            mut db,
+            Some(PROJECTOR_LAW_STEPS),
+            (copy_env(t), at, stop, fill),
+            fn(mut tx, env) -> Result[(), Error] {
+                for key in env.1 .. env.2 {
+                    let mut payload: Bytes = list.with_capacity(3000)
+                    list.fill(mut payload, 3000, env.3)
+                    put(mut tx, env.0, key, take payload)?
+                }
+                Ok(())
+            },
+        )?
+        let Committed(_) = take ran else {
+            return Error(MigrationFault)
+        }
+        at = stop
+    }
+    Ok(())
+}
+
+fn delete_bytes_rows(
+    mut db: Db,
+    t: Table[u64, Bytes],
+    start: u64,
+    end: u64,
+) -> Result[(), Error] waits {
+    let mut at = start
+    while at < end limit end - start {
+        let stop = order.min(at + 64, end)
+        let ran = run(
+            mut db,
+            Some(PROJECTOR_LAW_STEPS),
+            (copy_env(t), at, stop),
+            fn(mut tx, env) -> Result[(), Error] {
+                for key in env.1 .. env.2 {
+                    let _ = delete(mut tx, env.0, key)?
+                }
+                Ok(())
+            },
+        )?
+        let Committed(_) = take ran else {
+            return Error(MigrationFault)
+        }
+        at = stop
+    }
+    Ok(())
+}
+
+// C-5 / TEND-9: a refused cut carrying a requested Local projector pin returns
+// that refusal to the projector once, so later `tend` calls do not re-request
+// the pin, re-pin cuts or rotate segments until `rebuild` or reopen.
+@test
+fn test_projector_refused_pin_cut_returns_refusal(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let mut sizing = default_settings()
+    sizing.limits = Some(small_place_limits())
+    sizing.resident_limit = Some(1048576u64)
+    sizing.checkpoint_bytes = Some(4194304u64)
+    sizing.journal_limit = Some(8388608u64)
+    sizing.pack_bytes = Some(65536u64)
+    sizing.group_bytes = Some(65536u64)
+    let options = result.unwrap(bind_settings(Directory, 67108864u64, sizing))
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let mut schema = declare(db, Migrate)?
+    let cursor = projection(mut schema, "fixture")?
+    let source_decl = declare_table(
+        mut schema,
+        "source",
+        std.codec.key_u64(),
+        std.codec.of_bytes(),
+    )?
+    let source_table = finish(mut schema, take source_decl)?
+    let generation_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
+    let slots: std.codec.Codec[Slot] = std.codec.of()
+    let image_decl = declare_table(mut schema, "image", generation_key, slots)?
+    let image_table = finish(mut schema, take image_decl)?
+    let folds: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        Bytes,
+        Error,
+    ] = Fold(
+        env: clone(image_table),
+        apply: code.describe(bytes_projector_apply_law),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
+    projector(mut schema, cursor, source_table, Local, folds, cadence(), PROJECTOR_LAW_STEPS)?
+    let _ = seal(mut db, take schema)?
+    let limits = Limits(rows: 4096, byte_limit: 2097152, postings: 4096)
+    // Fill ~65% of resident_limit (~680 KiB of 1 MiB).
+    fill_bytes_rows(mut db, source_table, 0, 220, 1u8)?
+    let asked = step_until_pin_request(mut db, limits)?
+    if !pages.same_name(asked, pages.projector_pin_name("fixture", 0)) {
+        fail("C-5 law: unexpected requested pin name")
+    }
+    // Overwrite all 220 rows while no pin is installed: main stays under
+    // resident_limit, but main union the requested pin target exceeds it.
+    fill_bytes_rows(mut db, source_table, 0, 220, 2u8)?
+    let mut cut_refused = false
+    for _ in 0u64 .. 64 {
+        match tend(mut db, limits) {
+            Ok(_) => (),
+            Error(Store(Full(Resident(_)))) => {
+                cut_refused = true
+                break
+            },
+            Error(_) => fail("C-5 law: unexpected error while driving pinned cut"),
+        }
+    }
+    if !cut_refused {
+        fail("C-5 law: pinned cut over resident_limit was not refused")
+    }
+    if option.is_some(db.tend.pin_request) || !option.is_some(db.tend.pin_refusal) {
+        fail("C-5 law: refused pinned cut did not record pin_refusal for its projector")
+    }
+    // The next tend step runs the projector, which receives the refusal once
+    // and is marked refused without re-requesting the pin.
+    match tend(mut db, limits) {
+        Error(Store(Full(Resident(_)))) => (),
+        _ => fail("C-5 law: projector step did not receive the refused cut's refusal"),
+    }
+    if option.is_some(db.tend.pin_request) || option.is_some(db.tend.pin_refusal) {
+        fail("C-5 law: projector step left pin_request or pin_refusal populated")
+    }
+    let seq_after = file_seq(db)
+    let cuts_after = db.accounting.checkpointed
+    // Subsequent tend calls must stay Idle with zero segment rotation and zero
+    // re-pinned cuts.
+    for _ in 0u64 .. 8 {
+        let debt = tend(mut db, limits) ?=> projector_refusal
+        if let Idle = debt.did {} else {
+            fail("C-5 law: refused projector triggered another quantum instead of Idle")
+        }
+        if option.is_some(debt.cut) || option.is_some(db.tend.pin_request) {
+            fail("C-5 law: refused projector re-requested a cut")
+        }
+    }
+    if file_seq(db) != seq_after || db.accounting.checkpointed != cuts_after {
+        fail("C-5 law: refused projector rotated a segment or ran another cut")
+    }
+    if projector_pin_count(db) != 0 {
+        fail("C-5 law: refused pinned cut installed a pin")
+    }
+    // Free space and re-enable via `rebuild`: the projector converges cleanly.
+    delete_bytes_rows(mut db, source_table, 20, 220)?
+    let _ = rebuild(mut db, "fixture")?
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    if projector_pin_count(db) != 1 {
+        fail("C-5 law: projector did not publish after rebuild")
+    }
+    close(take db)
+}

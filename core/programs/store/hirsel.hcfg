@@ -1073,6 +1073,10 @@ pkg_v1.Package(
                 ),
             ),
             ("store@1/store/test_local_projector_laws", TestRun(root_limit: Some(536870912))),
+            (
+                "store@1/store/test_projector_stale_pin_release_keeps_snapshot",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/test_tail_tiered", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l104_mixed_tail", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l105_mixed_tail_staged", TestRun(root_limit: Some(268435456))),

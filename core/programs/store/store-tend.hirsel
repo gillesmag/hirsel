@@ -65,7 +65,11 @@ type TendState {
     pin_request: Option[(String, Snapshot)],
     // A requested pin the cut class could not prepare, returned once to the
     // projector that asked for it.
-    pin_refusal: Option[(String, Error)]
+    pin_refusal: Option[(String, Error)],
+    // Stale-slot projector pins queued for release after an image-publishing
+    // commit (or observed on reopen); the cut class drops them after Pin makes
+    // the image commit durable (§1.14 "Publishing", TEND-5).
+    pin_releases: List[String]
 }
 
 fn tend_state() -> TendState {
@@ -80,6 +84,7 @@ fn tend_state() -> TendState {
         refused: map.new(),
         pin_request: None,
         pin_refusal: None,
+        pin_releases: list.new(),
     )
 }
 
@@ -224,12 +229,15 @@ fn work_stage(work: CutWork) -> CutStage {
 
 // C-5 and §13.7: a cut is due while none is in flight and `since` passed
 // `checkpoint_bytes`, or open left a replay overlay, or a projector requested
-// its publishing pin. Due is a level.
+// its publishing pin or a stale-slot pin release. Due is a level.
 fn cut_due(db: Db) -> bool {
     if let Some(_) = db.tend.flight {
         return false
     }
     if let Some(_) = db.tend.pin_request {
+        return true
+    }
+    if has_pending_pin_release(db) {
         return true
     }
     if !is_disk(db) {
@@ -1275,7 +1283,10 @@ fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
             Ok(ran)
         },
         None => {
-            let requested = requested_pin(mut db)
+            let mut requested = requested_pin(mut db)
+            if let NoHolderChange = requested {
+                requested = requested_pin_releases(mut db)
+            }
             let pinning = match requested {
                 NoHolderChange => false,
                 _ => true,
@@ -1362,6 +1373,105 @@ fn requested_pin(mut db: Db) -> HolderDelta {
             NoHolderChange
         },
     }
+}
+
+fn contains_name(names: List[String], target: String) -> bool {
+    for held in names {
+        if pages.same_name(held, target) {
+            return true
+        }
+    }
+    false
+}
+
+fn pin_requested(db: Db, name: String) -> bool {
+    match db.tend.pin_request {
+        Some((asked, _)) => pages.same_name(asked, name),
+        None => false,
+    }
+}
+
+fn pin_release_in_flight(db: Db, name: String) -> bool {
+    let Some(flight) = db.tend.flight else {
+        return false
+    }
+    let RemovePins(slots) = flight.delta else {
+        return false
+    }
+    let pins = pages.holder_pins(db.holders)
+    for slot in slots {
+        if slot < list.len(pins) {
+            let held = pins[slot]
+            if held.owner == ProjectorPin && pages.same_name(held.name, name) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn has_pending_pin_release(db: Db) -> bool {
+    let total = list.len(pages.holder_pins(db.holders))
+    for queued in db.tend.pin_releases {
+        if pin_index(db, ProjectorPin, queued) != total {
+            return true
+        }
+    }
+    false
+}
+
+fn request_pin_release(mut db: Db, name: String) {
+    if pin_index(db, ProjectorPin, name) == list.len(pages.holder_pins(db.holders)) {
+        return ()
+    }
+    if pin_requested(db, name)
+        || pin_in_flight(db, name)
+        || pin_release_in_flight(db, name)
+        || contains_name(db.tend.pin_releases, name) {
+        return ()
+    }
+    list.push(mut db.tend.pin_releases, clone(name))
+}
+
+fn cancel_pin_release(mut db: Db, name: String) {
+    if list.len(db.tend.pin_releases) == 0 {
+        return ()
+    }
+    let previous = replace(mut db.tend.pin_releases, list.new())
+    let mut kept: List[String] = list.new()
+    for queued in previous {
+        if !pages.same_name(queued, name) {
+            list.push(mut kept, clone(queued))
+        }
+    }
+    db.tend.pin_releases = take kept
+}
+
+// The holder change for queued stale-slot projector pin releases (merged with
+// any orphan owner-3 pins in ascending slot order), or NoHolderChange.
+fn requested_pin_releases(mut db: Db) -> HolderDelta {
+    let names = replace(mut db.tend.pin_releases, list.new())
+    if list.len(names) == 0 {
+        return NoHolderChange
+    }
+    let mut slots: List[u64] = list.new()
+    let disk = is_disk(db)
+    let kept_import = disk && transfer.has_import(disk_state(db).transfer)
+    let pins = pages.holder_pins(db.holders)
+    for slot in 0u64 .. list.len(pins) {
+        let held = pins[slot]
+        let drop_projector = held.owner == ProjectorPin && contains_name(names, held.name)
+        let drop_orphan = disk
+            && held.owner == ImportPin
+            && !(kept_import && held.name == IMPORT_PIN)
+        if drop_projector || drop_orphan {
+            list.push(mut slots, slot)
+        }
+    }
+    if list.len(slots) == 0 {
+        return NoHolderChange
+    }
+    RemovePins(take slots)
 }
 
 // Runs the tended cut in flight to its install with the Directory seal. A
@@ -1464,12 +1574,26 @@ fn relieve_journal(mut db: Db) -> Result[(), Error] waits {
 }
 
 // A sealed declaration's projectors replace the registered ones, and each
-// owes a step until it reports Idle (TEND-9).
+// owes a step until it reports Idle (TEND-9). Any outstanding publishing pin
+// request or refusal of the previous declaration (and any unpublished cut in
+// flight carrying a projector pin) is invalidated so no orphan pin installs.
 fn install_projectors(mut db: Db, take registered: List[DeclaredProjector]) {
     db.projectors = take registered
     db.tend.quiet = map.new()
     db.tend.refused = map.new()
     db.tend.next_projector = 0
+    db.tend.pin_request = None
+    db.tend.pin_refusal = None
+    let drop_flight = match view db.tend.flight {
+        Some(flight) => match flight.work {
+            WorkInstall(..) => false,
+            _ => option.is_some(projector_pin_of(flight.delta)),
+        },
+        None => false,
+    }
+    if drop_flight {
+        db.tend.flight = None
+    }
 }
 
 fn projector_owes(db: Db, held: DeclaredProjector) -> bool {

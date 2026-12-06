@@ -582,3 +582,190 @@ fn projector_survives_power_cut_in_merge_and_retire(tasks: Tasks) -> Result[(), 
     }
     Ok(())
 }
+
+// Every pin in the recovered idle store is a live ProjectorPin owned by one
+// of the fixture's two published projectors at its current `image.slot`.
+fn o5_only_owned_projector_pins(db: Db, fixture: ProjectorFixture) -> Result[bool, Error] waits {
+    let Some(f_img) = read_projection(db, fixture.decl)?.image else {
+        return Ok(false)
+    }
+    let Some(w_img) = read_projection(db, fixture.whole)?.image else {
+        return Ok(false)
+    }
+    let f_pin = pages.projector_pin_name("fixture", f_img.slot)
+    let w_pin = pages.projector_pin_name("whole", w_img.slot)
+    let pins = pages.holder_pins(db.holders)
+    if list.len(pins) != 2 {
+        return Ok(false)
+    }
+    let mut saw_f = false
+    let mut saw_w = false
+    for held in pins {
+        if held.owner != ProjectorPin {
+            return Ok(false)
+        }
+        if pages.same_name(held.name, f_pin) {
+            saw_f = true
+        } else if pages.same_name(held.name, w_pin) {
+            saw_w = true
+        } else {
+            return Ok(false)
+        }
+    }
+    Ok(saw_f && saw_w)
+}
+
+// `point == 0` cuts power right after the image-publishing commit, before the
+// release cut's Pin runs; `point == 1 .. O5_STAGES + 1` cuts power after stage
+// `point - 1` of the stale-slot release cut.
+fn o5_release_cut_point(tasks: Tasks, point: u64) -> Result[bool, Error] waits {
+    let (c, _) = provide.clock(0, 0)
+    let r = provide.random(3900 + point)
+    let mut options = csim_publication_options()
+    let narrow = Limits(rows: 1, byte_limit: 4096, postings: 4096)
+    let quick = Cadence(tail: 1, ratio: 1)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3910 + point), 16777216)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let fixture = projector_fixture(mut db, Migrate, Own, quick)?
+    for key in 0u64 .. 6 {
+        bounded_put(mut db, fixture.source_table, key, key)?
+    }
+    project_until_idle(mut db, narrow)?
+    if let Error(_) = tend_until_idle(mut db) {
+        fail("O5 release: initial publish did not settle")
+    }
+    let Some(first) = read_projection(db, fixture.decl)?.image else {
+        fail("O5 release: first image did not publish")
+    }
+    if first.slot != 0 {
+        fail("O5 release: first image did not use slot 0")
+    }
+    // Mutate and drive until the second image-publishing commit succeeds,
+    // without awaiting durability (Condition 1: Pin makes it durable).
+    churn(mut db, fixture.source_table, 7)?
+    let mut published_second = false
+    for _ in 0u64 .. 4096 {
+        let debt = tend(mut db, narrow) ?=> projector_refusal
+        match debt.did {
+            Projected(name, Folded(_)) if name == "fixture" => {
+                published_second = true
+                break
+            },
+            Projected(name, Published(_)) if name == "fixture" => {
+                published_second = true
+                break
+            },
+            Idle => break,
+            _ => (),
+        }
+    }
+    if !published_second || list.len(db.tend.pin_releases) == 0 {
+        fail("O5 release: second publish did not queue stale-slot release")
+    }
+    let mut reached = point == 0
+    if point > 0 {
+        let target = point - 1
+        // Wait for any earlier in-flight cut to finish so we track the stages
+        // of the stale-slot release cut itself.
+        let mut release_started = false
+        let mut release_installed = false
+        for _ in 0u64 .. 4096 {
+            let debt = tend(mut db, narrow) ?=> projector_refusal
+            if !release_started {
+                if list.len(db.tend.pin_releases) == 0
+                    && pin_release_in_flight(db, pages.projector_pin_name("fixture", 0)) {
+                    release_started = true
+                    if target == o5_stage_rank(Pin) {
+                        reached = true
+                        break
+                    }
+                }
+                if idle(debt) {
+                    break
+                }
+                continue
+            }
+            if let Cut(Install) = debt.did {
+                release_installed = true
+            }
+            let ran = match debt.did {
+                Cut(done) => o5_stage_rank(done) == target,
+                Removed(n) => release_installed && n > 0 && target == o5_stage_rank(Remove),
+                _ => false,
+            }
+            if ran {
+                reached = true
+                break
+            }
+            if idle(debt) {
+                break
+            }
+        }
+    }
+    if !reached {
+        close(take db)?
+        let _ = sim_disk_unmount(take root, take server)
+        return Ok(false)
+    }
+    drop(take db)
+    let mut image = sim_disk_unmount(take root, take server)
+    let mut plan = std.sim.world.plan(3920 + point)
+    std.sim.fs.crash(mut image, mut plan)
+    let (
+        again,
+        restarted,
+    ) = sim_disk_mount(tasks, c, take image, std.sim.world.plan(3930 + point), 16777216)
+    let dir_again = host.open_dir(again, "store") ?=> Io
+    options.create = false
+    let mut reopened = open_funded(tasks, dir_again, c, r, options)?
+    let loaded = projector_fixture(mut reopened, Open, Own, quick)?
+    // Immediately after recovery, the recovered image must already be readable.
+    if !projection_matches_rebuild(mut reopened, loaded, 32)? {
+        fail("O5 release: recovered image is unreadable after power cut at point \(point)")
+    }
+    if point >= o5_stage_rank(Publish) + 1 {
+        if option
+            .is_some(owned_pin(reopened, ProjectorPin, pages.projector_pin_name("fixture", 0))) {
+            fail("O5 release: stale slot 0 survived a published release cut at point \(point)")
+        }
+    }
+    project_until_idle(mut reopened, narrow)?
+    if let Error(_) = tend_until_idle(mut reopened) {
+        fail("O5 release: resumed store did not return to idle at point \(point)")
+    }
+    if !projection_matches_rebuild(mut reopened, loaded, 32)? {
+        fail("O5 release: settled projection differs from source at point \(point)")
+    }
+    if !o5_only_owned_projector_pins(reopened, loaded)? {
+        fail("O5 release: unowned or stale projector pin remained at point \(point)")
+    }
+    if !o5_packs_listed(reopened, dir_again)? {
+        fail("O5 release: pack file leaked after power cut at point \(point)")
+    }
+    close(take reopened)?
+    let _ = sim_disk_unmount(take again, take restarted)
+    Ok(true)
+}
+
+// O5 (STORE-SPEC §1.14, TEND-5): power cut before Pin and after each of the
+// 14 stages of a stale-slot projector pin release cut. After recovery, the
+// image is readable and, once idle, no pin remains that no projector owns.
+@test
+fn projector_stale_pin_release_survives_power_cut_at_each_stage(
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut missed = string.new()
+    for point in 0u64 .. O5_STAGES + 1 {
+        if !o5_release_cut_point(tasks, point)? {
+            missed = string.from("\(missed) \(point)")
+        }
+    }
+    if string.byte_len(missed) != 0 {
+        fail("O5 release: stale-slot release cut never reached points\(missed)")
+    }
+    Ok(())
+}
