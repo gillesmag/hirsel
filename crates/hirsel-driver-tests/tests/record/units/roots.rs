@@ -136,7 +136,7 @@ fn rl7_helpers_record_their_own_streams() {
             let r = [r.as_slice(), &[0]].concat();
             assert_eq!(
                 (ending.kind(), &ending.body()[..r.len()]),
-                (0, r.as_slice()),
+                (hirsel_tape_format::EndKind::Returned, r.as_slice()),
                 "{backend:?}"
             );
         }

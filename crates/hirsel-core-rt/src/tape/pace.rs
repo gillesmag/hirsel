@@ -10,9 +10,9 @@ impl Live {
     /// commits there when `commit` would only count it; a take point counts
     /// there when the tape records or replays.
     fn pace(&self, generation: u32) -> Pace {
-        let events = self.fault.is_none() && self.schedule.chooser() != format::CHOOSER_COMMIT;
+        let events = self.fault.is_none() && self.schedule.chooser() != format::Chooser::Commit;
         let reaches = self.recording() || self.replaying();
-        let fifo = self.schedule.chooser() == format::CHOOSER_FIFO;
+        let fifo = self.schedule.chooser() == format::Chooser::Fifo;
         let replay = self.mode == Mode::Replay;
         Pace(
             u64::from(generation) << Pace::GENERATION
@@ -75,7 +75,7 @@ impl Live {
                 | Frame::Observe { gap, .. }
                 | Frame::Take { gap, .. },
             ) => gap,
-            Some(Frame::Choose { .. }) if self.schedule.chooser() != format::CHOOSER_COMMIT => {
+            Some(Frame::Choose { .. }) if self.schedule.chooser() != format::Chooser::Commit => {
                 return 0;
             }
             Some(_) => return u64::MAX,

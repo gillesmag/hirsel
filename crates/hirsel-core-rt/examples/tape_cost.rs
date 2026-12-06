@@ -105,19 +105,15 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         let run = &*input.cast::<Run>();
         let tape = if run.record {
             let header = Header {
-                kind: KIND_RUN,
+                kind: TapeKind::Run(Grants::default()),
                 tape_id: [1; 16],
                 identity: b"cost".to_vec(),
                 revision: [2; 32],
                 charge_policy: 0,
                 limit: 1 << 20,
                 bound: 0,
-                chooser: 0,
+                chooser: Chooser::Fifo,
                 arg: vec![],
-                net_rules: vec![],
-                secret_grants: vec![],
-                cred_grants: vec![],
-                env: None,
             };
             Some(
                 tape::Tape::open(

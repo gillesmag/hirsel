@@ -28,10 +28,10 @@ unsafe extern "C" fn sleep(context: *mut Context, _: *mut u8, input: *mut u8) ->
 
 #[test]
 fn idle_clock_and_empty_ports_replay_the_same_readiness_batch() {
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
+    for chooser in [format::Chooser::Fifo, format::Chooser::Commit] {
         let mut store = Store::default();
         let mut capture = header(REVISION);
-        capture.kind = KIND_RUN;
+        capture.kind = TapeKind::Run(Grants::default());
         capture.chooser = chooser;
         for mode in [Mode::Record, Mode::Replay] {
             tests::in_task(mode == Mode::Record, &mut |context| {
@@ -101,10 +101,10 @@ fn idle_clock_and_empty_ports_replay_the_same_readiness_batch() {
 
 #[test]
 fn idle_clock_replays_last_port_entry() {
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
+    for chooser in [format::Chooser::Fifo, format::Chooser::Commit] {
         let mut store = Store::default();
         let mut capture = header(REVISION);
-        capture.kind = KIND_RUN;
+        capture.kind = TapeKind::Run(Grants::default());
         capture.chooser = chooser;
         for mode in [Mode::Record, Mode::Replay] {
             tests::in_task(mode == Mode::Record, &mut |context| {
@@ -152,7 +152,7 @@ fn idle_clock_replays_last_port_entry() {
                     assert_eq!((join.status, join.kind), (0, 0));
                     let idle = hirsel_core_clock_idle(context, clock.written, 0);
                     if idle.status != 0 {
-                        eprintln!("chooser {chooser} {mode:?} {:?}", tape.group().check());
+                        eprintln!("chooser {chooser:?} {mode:?} {:?}", tape.group().check());
                         eprintln!("recorded {:?}", frames(store.file()).1);
                     }
                     assert_eq!((idle.status, idle.written, idle.value), (0, 0, 0));

@@ -45,8 +45,8 @@ fn sframe_send_import_replays_without_its_key() {
     let grants = ["first", "again"]
         .map(|name| SecretGrant::new(name, &format!("file:{}", path.display()), policy).unwrap());
     let mut header = header(REVISION);
-    header.kind = KIND_RUN;
-    header.secret_grants.extend(grants.clone());
+    header.kind = TapeKind::Run(Grants::default());
+    run_grants(&mut header).secret_grants.extend(grants.clone());
     let mut store = Store::default();
     let mut outcomes = Vec::new();
 
@@ -79,6 +79,7 @@ fn sframe_send_import_replays_without_its_key() {
                         secret
                     } else {
                         let saved = startup
+                            .grants
                             .secret_grants
                             .iter()
                             .find(|saved| saved.parameter == grant.parameter)
@@ -171,7 +172,7 @@ fn import_alias(
 ) -> IoError {
     let mut result = None;
     let mut capture = header(REVISION);
-    capture.kind = KIND_RUN;
+    capture.kind = TapeKind::Run(Grants::default());
     in_task(mode == Mode::Record, &mut |context| {
         // SAFETY: the fixture owns its tape and this unit's only designation
         // of the shared import alias until the import resolves custody.

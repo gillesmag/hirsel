@@ -161,7 +161,7 @@ fn inspect(path: &Path, mut emit: impl FnMut(Record<'_>) -> io::Result<()>) -> i
 fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
     match record {
         Record::Header(h) => {
-            writeln!(writer, "format {}  kind {}", format::FORMAT, h.kind)?;
+            writeln!(writer, "format {}  kind {}", format::FORMAT, h.kind.tag())?;
             writeln!(writer, "identity {}", String::from_utf8_lossy(&h.identity))?;
             writeln!(
                 writer,
@@ -179,11 +179,12 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                 h.limit,
                 h.charge_policy,
                 h.bound,
-                h.chooser,
+                h.chooser.tag(),
                 h.arg.len()
             )?;
-            writeln!(writer, "arg {:?}  grants {:?}", h.arg, h.net_rules)?;
-            for grant in &h.secret_grants {
+            let grants = h.kind.grants().cloned().unwrap_or_default();
+            writeln!(writer, "arg {:?}  grants {:?}", h.arg, grants.net_rules)?;
+            for grant in &grants.secret_grants {
                 writeln!(
                     writer,
                     "grant `{}` [secret] for {}",
@@ -274,14 +275,16 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                 Frame::HelperEnd { gap, ending } => writeln!(
                     writer,
                     "END gap={gap} kind={} outcome={:?} residual={}",
-                    ending.kind(),
+                    ending.kind().tag(),
                     ending.outcome(),
                     ending.residual()
                 )?,
                 Frame::End { gap, ending } => writeln!(
                     writer,
                     "END gap={gap} kind={} outcome={:?} charge={}",
-                    ending.kind, ending.outcome, ending.charge
+                    ending.kind().tag(),
+                    ending.outcome(),
+                    ending.charge()
                 )?,
             }
         }
@@ -337,19 +340,15 @@ mod tests {
         let tape_id = [0x11u8; 16];
         let revision = [0x22u8; 32];
         let header = Header {
-            kind: format::KIND_CALL,
+            kind: format::TapeKind::Call,
             tape_id,
             identity: b"app@1/main/entry".to_vec(),
             revision,
             charge_policy: 1,
             limit: 4096,
             bound: 1024,
-            chooser: format::CHOOSER_FIFO,
+            chooser: format::Chooser::Fifo,
             arg: Vec::new(),
-            net_rules: Vec::new(),
-            secret_grants: Vec::new(),
-            cred_grants: Vec::new(),
-            env: None,
         };
         let encoded = header.encode(revision).unwrap();
         let mut bytes = format::block(&tape_id, 0, 0, &encoded);

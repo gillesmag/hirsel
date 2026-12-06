@@ -4,7 +4,7 @@ use super::{AdmissionError, AdmissionLimits, Limit, LimitContext, NativeSemantic
 use crate::{AssemblyRecord, ContentHash};
 use hirsel_core_ids::CompilerIdentity;
 use hirsel_pkg::publication_closure::Key;
-use hirsel_tape_format::{Index, KIND_RUN, ReadError, Stop};
+use hirsel_tape_format::{Index, ReadError, Stop, TapeKind};
 
 const INCIDENT: u8 = 7;
 const ASSEMBLY: u8 = 8;
@@ -83,7 +83,7 @@ fn recording(
         }
         ReadError::Format(_) => AdmissionError::Malformed("incident tape"),
     })?;
-    if header.kind != KIND_RUN || !index.is_complete() {
+    if !matches!(header.kind, TapeKind::Run(_)) || !index.is_complete() {
         return Err(AdmissionError::Malformed(
             "incident requires a complete Run tape",
         ));

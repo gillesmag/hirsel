@@ -1,6 +1,8 @@
+use hirsel_tape_format::BLOCK_HEAD;
 use hirsel_tape_format::{
-    Arrival, Cause, CauseDetail, Corrupt, Credit, Decoder, Encoder, Frame, HelperOutcome, Index,
-    ReadError, Sent, Settlement, Stop, TakePoint, Taken, Value, block, xxh3,
+    Arrival, Cause, CauseDetail, Chooser, Corrupt, Credit, Decoder, Encoder, Ending, Finish, Frame,
+    Grants, Header, HelperOutcome, Index, ReadError, Sent, Settlement, Stop, TakePoint, Taken,
+    TapeKind, Value, block, xxh3,
 };
 use std::convert::Infallible;
 
@@ -645,6 +647,114 @@ fn entry_and_end() {
     assert!(saw_entry && saw_end);
 }
 
+/// Root END per docs/recording.md: kind 10, gap, status 0, the outcome kind
+/// (`Returned` 0, `Failed` 1, `Cancelled` 2, `Deadlock` 3), the outcome in
+/// argument encoding, then the charge varint, which is 0 for `Deadlock`.
+/// Wrong implementation caught: a misordered kind, outcome or charge, a
+/// Deadlock count written other than as one canonical varint, or a decoder
+/// that admits what the typed encoder cannot write.
+fn root_end_kinds() {
+    let at_end = |ending: Ending| Frame::End { gap: 0, ending };
+    // 352 is the varint e0 02; 300 is ac 02. Cancelled carries the causes
+    // count 1 and cause kind 4 with no text.
+    let cases = [
+        (
+            at_end(Ending::Finished {
+                how: Finish::Returned,
+                outcome: hirsel_tape_format::Args::of(&0u32.to_le_bytes()),
+                charge: 352,
+            }),
+            &b"\x0a\0\0\0\x04\0\0\0\0\xe0\x02"[..],
+        ),
+        (
+            at_end(Ending::cancelled([(4, None)])),
+            b"\x0a\0\0\x02\x02\x01\x04\0",
+        ),
+        (at_end(Ending::deadlock(300)), b"\x0a\0\0\x03\x02\xac\x02\0"),
+    ];
+    for (frame, bytes) in cases {
+        assert_eq!(Encoder::default().frame(&frame).0, bytes, "{frame:?}");
+        assert_eq!(
+            Decoder::default().block(bytes, true),
+            Ok(vec![frame.clone()]),
+            "{frame:?}"
+        );
+    }
+    for refused in [
+        // Deadlock with charge 16.
+        &b"\x0a\0\0\x03\x01\x02\x10"[..],
+        // Deadlock count as a non-canonical varint, with a byte after it,
+        // or as a digest.
+        b"\x0a\0\0\x03\x02\x82\0\0",
+        b"\x0a\0\0\x03\x02\x02\0\0",
+        b"\x0a\0\0\x03\x11\x02\0\0\0\0\0\0\0\0",
+        // No outcome kind 4, and no status but complete.
+        b"\x0a\0\0\x04\0\0",
+        b"\x0a\0\x01\0\0\0",
+    ] {
+        assert_eq!(
+            Decoder::default().block(refused, true),
+            Err(Corrupt),
+            "{refused:02x?}"
+        );
+    }
+}
+
+/// Block 0's kind byte at payload offset 2 (`Run` 1, `Call` 2) and chooser
+/// byte at offset 72 (`FIFO` 0, `commit` 2), per docs/recording.md. A Call
+/// records no grants. Wrong implementation caught: a header field written
+/// at the wrong offset or with the wrong tag, or a decoder that admits a kind
+/// or chooser the typed header cannot hold.
+fn header_kinds_and_choosers(published: &[u8]) {
+    let example = Header::decode(published).unwrap();
+    assert_eq!(
+        (&example.kind, example.chooser),
+        (&TapeKind::Run(Grants::default()), Chooser::Fifo)
+    );
+    let mut commit = published.to_vec();
+    commit[72] = 2;
+    let mut call = published.to_vec();
+    call[2] = 2;
+    for (header, bytes) in [
+        (
+            Header {
+                chooser: Chooser::Commit,
+                ..example.clone()
+            },
+            commit,
+        ),
+        (
+            Header {
+                kind: TapeKind::Call,
+                ..example.clone()
+            },
+            call,
+        ),
+    ] {
+        assert_eq!(header.encode([0; 32]).unwrap(), bytes, "{header:?}");
+        assert_eq!(Header::decode(&bytes), Ok(header));
+    }
+    for (at, byte) in [(2, 0), (2, 3), (72, 1), (72, 3)] {
+        let mut bytes = published.to_vec();
+        bytes[at] = byte;
+        assert_eq!(Header::decode(&bytes), Err(Corrupt), "{at}: {byte}");
+    }
+    // A Run with a Secret grant, relabelled a Call, carries grants: Corrupt.
+    let granted = Header {
+        kind: TapeKind::Run(Grants {
+            secret_grants: vec![
+                hirsel_core_net::SecretGrant::new("key", "file:/key", "mac").unwrap(),
+            ],
+            ..Grants::default()
+        }),
+        ..example
+    };
+    let mut bytes = granted.encode([0; 32]).unwrap();
+    assert_eq!(Header::decode(&bytes), Ok(granted));
+    bytes[2] = 2;
+    assert_eq!(Header::decode(&bytes), Err(Corrupt));
+}
+
 #[test]
 fn format_33_bytes_rl6() {
     let root = root_header();
@@ -671,7 +781,7 @@ fn format_33_bytes_rl6() {
     else {
         panic!("{frames:?}")
     };
-    assert_eq!(ending.charge, 0);
+    assert_eq!(*ending, Ending::returned(&0u32.to_le_bytes()));
     assert_eq!(
         body.arrival(),
         Arrival::Refund(Credit {
@@ -687,22 +797,8 @@ fn format_33_bytes_rl6() {
         .collect();
     assert_eq!(block(&ID, 2, 1, &reencoded), EXAMPLE_END);
 
-    // Root END carries a varint charge; nonzero charge on Deadlock is Corrupt.
-    let charged = Frame::End {
-        gap: 0,
-        ending: hirsel_tape_format::Ending::returned(&0u32.to_le_bytes()).with_charge(352),
-    };
-    let encoded_charged = Encoder::default().frame(&charged).0;
-    assert_eq!(
-        Decoder::default().block(&encoded_charged, true).unwrap(),
-        vec![charged]
-    );
-    let bad_deadlock = Frame::End {
-        gap: 0,
-        ending: hirsel_tape_format::Ending::deadlock(2).with_charge(16),
-    };
-    let encoded_bad = Encoder::default().frame(&bad_deadlock).0;
-    assert_eq!(Decoder::default().block(&encoded_bad, true), Err(Corrupt));
+    root_end_kinds();
+    header_kinds_and_choosers(&root[BLOCK_HEAD..root.len() - 8]);
 
     for version in [20, 21, 24, 25, 26, 27, 28, 29, 30, 31] {
         let mut old = root[..root.len() - 8].to_vec();

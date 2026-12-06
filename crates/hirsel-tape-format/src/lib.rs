@@ -35,8 +35,8 @@ mod port_tests;
 mod units;
 pub use arguments::Args;
 pub use blocks::{
-    Blocks, Header, HeaderTooLarge, ReadError, Stop, TAPE_ID_AT, block, cred_snapshot,
-    env_snapshot, net_snapshot, read_net_snapshot, run_route, seal, stream_block,
+    Blocks, Chooser, Grants, Header, HeaderTooLarge, ReadError, Stop, TAPE_ID_AT, TapeKind, block,
+    cred_snapshot, env_snapshot, net_snapshot, read_net_snapshot, run_route, seal, stream_block,
 };
 pub use exec::exec_snapshot_rules;
 pub use frames::{Decoder, Encoder};
@@ -75,11 +75,6 @@ pub const PAYLOAD_CHUNK: usize = 64 * 1024;
 /// Arguments longer than this are stored as their xxh3-64 digest.
 pub const ARGS_LITERAL: usize = 16;
 
-pub const KIND_RUN: u8 = 1;
-pub const KIND_CALL: u8 = 2;
-pub const CHOOSER_FIFO: u8 = 0;
-pub const CHOOSER_COMMIT: u8 = 2;
-
 pub const F_ISSUE: u8 = 1;
 pub const F_DONE: u8 = 2;
 pub const F_OP: u8 = 3;
@@ -112,64 +107,100 @@ pub const TIMED_OUT: u8 = 3;
 /// END's status: the recording reached the end of the run.
 pub const END_COMPLETE: u8 = 0;
 
-/// END's outcome kinds (v2.3 R9).
-pub const END_RETURNED: u8 = 0;
-pub const END_FAILED: u8 = 1;
-pub const END_CANCELLED: u8 = 2;
-pub const END_DEADLOCK: u8 = 3;
+/// END's outcome kind (v2.3 R9), shared by root and helper streams.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EndKind {
+    Returned,
+    Failed,
+    Cancelled,
+    Deadlock,
+}
+impl EndKind {
+    /// The kind's wire byte.
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Returned => 0,
+            Self::Failed => 1,
+            Self::Cancelled => 2,
+            Self::Deadlock => 3,
+        }
+    }
+    pub(crate) fn read(tag: u8) -> Result<Self, Corrupt> {
+        Ok(match tag {
+            0 => Self::Returned,
+            1 => Self::Failed,
+            2 => Self::Cancelled,
+            3 => Self::Deadlock,
+            _ => return Err(Corrupt),
+        })
+    }
+}
 
-/// What a complete END frame records: the domain's outcome kind, its
-/// bytes in the argument encoding (v2.3 R9), and the bytes its limit holds
-/// when it ends (0 for `Deadlock`). Replay compares it.
+/// How a domain that ran to its end finished.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Finish {
+    Returned,
+    Failed,
+    Cancelled,
+}
+impl From<Finish> for EndKind {
+    fn from(how: Finish) -> Self {
+        match how {
+            Finish::Returned => Self::Returned,
+            Finish::Failed => Self::Failed,
+            Finish::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+/// What a complete root END frame records (v2.3 R9). Replay compares it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Ending {
-    pub kind: u8,
-    pub outcome: Args,
-    pub charge: u64,
+pub enum Ending {
+    /// The domain ran to its end: how, its outcome bytes in the argument
+    /// encoding, and the bytes its limit holds when it ends.
+    Finished {
+        how: Finish,
+        outcome: Args,
+        charge: u64,
+    },
+    /// A deadlocked domain records its total number of committed events.
+    /// Its limit charge is 0 on the wire.
+    Deadlock { events: u64 },
 }
 impl Ending {
     /// `Returned`: a Call's returned bytes, or a Run's exit status as u32 LE.
     pub fn returned(bytes: &[u8]) -> Self {
-        Self {
-            kind: END_RETURNED,
+        Self::Finished {
+            how: Finish::Returned,
             outcome: Args::of(bytes),
             charge: 0,
         }
     }
     /// A deadlocked domain records its total number of committed events.
     pub fn deadlock(events: u64) -> Self {
-        let mut bytes = Vec::new();
-        put_varint(&mut bytes, events);
-        Self {
-            kind: END_DEADLOCK,
-            outcome: Args::Literal(bytes),
+        Self::Deadlock { events }
+    }
+    /// `Failed` with its causes (see [`Ending::causes`]).
+    pub fn failed<'a>(causes: impl IntoIterator<Item = (u8, Option<&'a [u8]>)>) -> Self {
+        Self::Finished {
+            how: Finish::Failed,
+            outcome: Self::causes(causes),
+            charge: 0,
+        }
+    }
+    /// `Cancelled` with its causes (see [`Ending::causes`]).
+    pub fn cancelled<'a>(causes: impl IntoIterator<Item = (u8, Option<&'a [u8]>)>) -> Self {
+        Self::Finished {
+            how: Finish::Cancelled,
+            outcome: Self::causes(causes),
             charge: 0,
         }
     }
 
-    /// Attach the bytes the unit's limit holds at its end.
-    pub fn with_charge(mut self, charge: u64) -> Self {
-        self.charge = charge;
-        self
-    }
-
-    /// The event count of a canonical Deadlock outcome.
-    pub fn deadlock_events(&self) -> Option<u64> {
-        if self.kind != END_DEADLOCK {
-            return None;
-        }
-        let Args::Literal(bytes) = &self.outcome else {
-            return None;
-        };
-        let mut cursor = Cursor::new(bytes);
-        let count = cursor.varint().ok()?;
-        cursor.done().then_some(count)
-    }
-
-    /// `Failed` or `Cancelled`: `varint count`, then per cause, primary
-    /// first, its kind (core.hirsel order) and, for `Fail`, its text. Sites
-    /// are not included.
-    pub fn causes<'a>(kind: u8, causes: impl IntoIterator<Item = (u8, Option<&'a [u8]>)>) -> Self {
+    /// A `Failed` or `Cancelled` outcome: `varint count`, then per cause,
+    /// primary first, its kind (core.hirsel order) and, for `Fail`, its
+    /// text. Sites are not included.
+    pub fn causes<'a>(causes: impl IntoIterator<Item = (u8, Option<&'a [u8]>)>) -> Args {
         let causes: Vec<_> = causes.into_iter().collect();
         let mut out = Vec::new();
         put_varint(&mut out, causes.len() as u64);
@@ -179,11 +210,70 @@ impl Ending {
                 put_bytes(&mut out, t);
             }
         }
-        Self {
-            kind,
-            outcome: Args::of(&out),
-            charge: 0,
+        Args::of(&out)
+    }
+
+    pub fn kind(&self) -> EndKind {
+        match self {
+            Self::Finished { how, .. } => (*how).into(),
+            Self::Deadlock { .. } => EndKind::Deadlock,
         }
+    }
+
+    /// The bytes the domain's limit holds when it ends (0 for `Deadlock`).
+    pub fn charge(&self) -> u64 {
+        match self {
+            Self::Finished { charge, .. } => *charge,
+            Self::Deadlock { .. } => 0,
+        }
+    }
+
+    /// The outcome in the argument encoding; a Deadlock's is its event
+    /// count as one varint.
+    pub fn outcome(&self) -> Args {
+        match self {
+            Self::Finished { outcome, .. } => outcome.clone(),
+            Self::Deadlock { events } => {
+                let mut count = Vec::new();
+                put_varint(&mut count, *events);
+                Args::Literal(count)
+            }
+        }
+    }
+
+    /// Kind, outcome and charge, as the END frame carries them.
+    pub(crate) fn put(&self, out: &mut Vec<u8>) {
+        out.push(self.kind().tag());
+        self.outcome().encode(out);
+        put_varint(out, self.charge());
+    }
+
+    /// The root END's outcome and charge after its `kind`. A Deadlock's
+    /// outcome is one canonical varint and its charge is 0.
+    pub(crate) fn read(kind: EndKind, c: &mut Cursor<'_>) -> Result<Self, Corrupt> {
+        let outcome = Args::decode(c)?;
+        let charge = c.varint()?;
+        let how = match kind {
+            EndKind::Returned => Finish::Returned,
+            EndKind::Failed => Finish::Failed,
+            EndKind::Cancelled => Finish::Cancelled,
+            EndKind::Deadlock => {
+                let Args::Literal(bytes) = outcome else {
+                    return Err(Corrupt);
+                };
+                let mut count = Cursor::new(&bytes);
+                let events = count.varint()?;
+                if !count.done() || charge != 0 {
+                    return Err(Corrupt);
+                }
+                return Ok(Self::Deadlock { events });
+            }
+        };
+        Ok(Self::Finished {
+            how,
+            outcome,
+            charge,
+        })
     }
 }
 

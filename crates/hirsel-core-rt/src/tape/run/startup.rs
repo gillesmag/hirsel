@@ -161,7 +161,12 @@ unsafe fn record_header(
             None
         };
         Ok(Header {
-            kind: KIND_RUN,
+            kind: TapeKind::Run(Grants {
+                net_rules,
+                secret_grants,
+                cred_grants,
+                env,
+            }),
             tape_id,
             identity: run.identity.clone(),
             revision: run.revision,
@@ -170,10 +175,6 @@ unsafe fn record_header(
             bound: 0,
             chooser: hirsel_rt_kernel::recording::chooser(),
             arg,
-            net_rules,
-            secret_grants,
-            cred_grants,
-            env,
         })
     }
 }
@@ -312,10 +313,14 @@ unsafe fn finish_root(config: *const Config, entry: Entry, failed: u8, charge: u
     }
     // SAFETY: this entry's Config contains a pinned Run.
     let run = unsafe { &mut *(*config).state.cast::<Run>() };
-    let Some((tape, mut ending)) = run.ending.take() else {
+    let Some((tape, how, outcome)) = run.ending.take() else {
         return failed;
     };
-    ending.charge = charge;
+    let ending = Ending::Finished {
+        how,
+        outcome,
+        charge,
+    };
     match tape.end_with_truncation(&ending) {
         Ok(None) if run.mode != 0 => {
             run.stop = Some(0);

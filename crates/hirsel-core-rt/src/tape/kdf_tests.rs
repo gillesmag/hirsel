@@ -61,8 +61,8 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
         .unwrap(),
     ];
     let mut header = header(REVISION);
-    header.kind = KIND_RUN;
-    header.secret_grants.extend(grants.clone());
+    header.kind = TapeKind::Run(Grants::default());
+    run_grants(&mut header).secret_grants.extend(grants.clone());
     let mut store = Store::default();
 
     for mode in [Mode::Record, Mode::Replay] {
@@ -93,6 +93,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                         secret
                     } else {
                         let policy = &startup
+                            .grants
                             .secret_grants
                             .iter()
                             .find(|saved| saved.parameter == grant.parameter)
@@ -306,8 +307,8 @@ fn no_key_in_recording() {
     std::fs::write(&path, MASTER).unwrap();
     let grant = SecretGrant::new("master", &format!("file:{}", path.display()), "kdf").unwrap();
     let mut header = header(REVISION);
-    header.kind = KIND_RUN;
-    header.secret_grants.push(grant.clone());
+    header.kind = TapeKind::Run(Grants::default());
+    run_grants(&mut header).secret_grants.push(grant.clone());
     let mut store = Store::default();
 
     for mode in [Mode::Record, Mode::Replay] {
@@ -335,7 +336,8 @@ fn no_key_in_recording() {
                     master.origin = origin;
                     master
                 } else {
-                    let policy = SecretPolicy::parse(&startup.secret_grants[0].policy).unwrap();
+                    let policy =
+                        SecretPolicy::parse(&startup.grants.secret_grants[0].policy).unwrap();
                     Secret::new(origin, policy, None, None)
                 };
                 let master = (*host_file::files(context))

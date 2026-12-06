@@ -1,7 +1,7 @@
 //! Checked blocks and the tape header in block zero.
 use super::{
-    BLOCK_CHECK, BLOCK_HEAD, CHOOSER_COMMIT, CHOOSER_FIFO, Corrupt, Cursor, END, FORMAT, GrantKind,
-    KIND_CALL, KIND_RUN, MAGIC, MAX_LEN, TRUNCATED, put_bytes, put_varint, xxh3,
+    BLOCK_CHECK, BLOCK_HEAD, Corrupt, Cursor, END, FORMAT, GrantKind, MAGIC, MAX_LEN, TRUNCATED,
+    put_bytes, put_varint, xxh3,
 };
 use hirsel_core_net::{
     EnvPatterns, EnvSnapshot, GrantRule, ResolveRule, Rule, RuleRow, TlsRule, TlsTrust,
@@ -14,7 +14,7 @@ mod tests;
 /// Block 0's payload (section 5.3).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Header {
-    pub kind: u8,
+    pub kind: TapeKind,
     pub tape_id: [u8; 16],
     pub identity: Vec<u8>,
     /// The code's revision: the entry's code revision for a Run tape, the
@@ -24,14 +24,69 @@ pub struct Header {
     pub charge_policy: u32,
     pub limit: u64,
     pub bound: u64,
-    pub chooser: u8,
+    pub chooser: Chooser,
     pub arg: Vec<u8>,
-    /// Inert snapshot of the Run's configured Net rules. Empty for a Call.
+}
+
+/// What a tape records: a Run with its root grants, or a Call, which has
+/// none.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TapeKind {
+    Run(Grants),
+    Call,
+}
+impl TapeKind {
+    /// The kind's wire byte.
+    pub const fn tag(&self) -> u8 {
+        match self {
+            Self::Run(_) => RUN,
+            Self::Call => CALL,
+        }
+    }
+    /// The Run's grants; a Call has none.
+    pub fn grants(&self) -> Option<&Grants> {
+        match self {
+            Self::Run(grants) => Some(grants),
+            Self::Call => None,
+        }
+    }
+}
+const RUN: u8 = 1;
+const CALL: u8 = 2;
+
+/// Inert snapshot of a Run's root grants.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Grants {
+    /// The Run's configured Net rules.
     pub net_rules: Vec<GrantRule>,
     pub secret_grants: Vec<hirsel_core_net::SecretGrant>,
     /// TLS-7 `Cred` grants, after the Secret grants.
     pub cred_grants: Vec<hirsel_core_net::CredGrant>,
     pub env: Option<EnvSnapshot>,
+}
+
+/// The scheduler chooser a tape's dispatch order follows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Chooser {
+    Fifo,
+    /// Commit order, under an installed ScheduleScript.
+    Commit,
+}
+impl Chooser {
+    /// The chooser's wire byte.
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Fifo => 0,
+            Self::Commit => 2,
+        }
+    }
+    fn read(tag: u8) -> Result<Self, Corrupt> {
+        match tag {
+            0 => Ok(Self::Fifo),
+            2 => Ok(Self::Commit),
+            _ => Err(Corrupt),
+        }
+    }
 }
 /// The complete encoded header does not fit in block zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -341,6 +396,73 @@ impl Header {
     }
 
     pub fn encode(&self, revision: [u8; 32]) -> Result<Vec<u8>, HeaderTooLarge> {
+        let grants = match &self.kind {
+            TapeKind::Run(grants) => grants.encode()?,
+            TapeKind::Call => Vec::new(),
+        };
+        let len = Self::encoded_len(self.identity.len(), self.arg.len(), grants.len())?;
+        let mut out = Vec::with_capacity(len);
+        out.extend_from_slice(&FORMAT.to_le_bytes());
+        out.push(self.kind.tag());
+        out.extend_from_slice(&self.tape_id);
+        put_bytes(&mut out, &self.identity);
+        out.extend_from_slice(&revision);
+        out.extend_from_slice(&self.charge_policy.to_le_bytes());
+        out.extend_from_slice(&self.limit.to_le_bytes());
+        out.extend_from_slice(&self.bound.to_le_bytes());
+        out.push(self.chooser.tag());
+        put_bytes(&mut out, &self.arg);
+        put_bytes(&mut out, &grants);
+        Ok(out)
+    }
+    pub fn decode(payload: &[u8]) -> Result<Self, Corrupt> {
+        if payload.len() > MAX_LEN {
+            return Err(Corrupt);
+        }
+        let mut c = Cursor::new(payload);
+        if u16::from_le_bytes(c.fixed()?) != FORMAT {
+            return Err(Corrupt);
+        }
+        let run = match c.u8()? {
+            RUN => true,
+            CALL => false,
+            _ => return Err(Corrupt),
+        };
+        let tape_id = c.fixed()?;
+        let identity = c.bytes()?;
+        let revision = c.fixed()?;
+        let charge_policy = u32::from_le_bytes(c.fixed()?);
+        let limit = u64::from_le_bytes(c.fixed()?);
+        let bound = u64::from_le_bytes(c.fixed()?);
+        let chooser = Chooser::read(c.u8()?)?;
+        let arg = c.bytes()?;
+        let grants = c.bytes()?;
+        if !c.done() {
+            return Err(Corrupt);
+        }
+        let kind = if run {
+            TapeKind::Run(Grants::decode(grants)?)
+        } else if grants.is_empty() {
+            TapeKind::Call
+        } else {
+            return Err(Corrupt);
+        };
+        Ok(Self {
+            kind,
+            tape_id,
+            identity: identity.to_vec(),
+            revision,
+            charge_policy,
+            limit,
+            bound,
+            chooser,
+            arg: arg.to_vec(),
+        })
+    }
+}
+
+impl Grants {
+    fn encode(&self) -> Result<Vec<u8>, HeaderTooLarge> {
         let mut grants = write_net_rules(&self.net_rules)?;
         if let Some(env) = &self.env {
             grants.push(ENV_KIND);
@@ -359,48 +481,10 @@ impl Header {
             grants.push(CRED_KIND);
             grants.extend(cred_snapshot(grant)?);
         }
-        let len = Self::encoded_len(self.identity.len(), self.arg.len(), grants.len())?;
-        let mut out = Vec::with_capacity(len);
-        out.extend_from_slice(&FORMAT.to_le_bytes());
-        out.push(self.kind);
-        out.extend_from_slice(&self.tape_id);
-        put_bytes(&mut out, &self.identity);
-        out.extend_from_slice(&revision);
-        out.extend_from_slice(&self.charge_policy.to_le_bytes());
-        out.extend_from_slice(&self.limit.to_le_bytes());
-        out.extend_from_slice(&self.bound.to_le_bytes());
-        out.push(self.chooser);
-        put_bytes(&mut out, &self.arg);
-        put_bytes(&mut out, &grants);
-        Ok(out)
+        Ok(grants)
     }
-    pub fn decode(payload: &[u8]) -> Result<Self, Corrupt> {
-        if payload.len() > MAX_LEN {
-            return Err(Corrupt);
-        }
-        let mut c = Cursor::new(payload);
-        if u16::from_le_bytes(c.fixed()?) != FORMAT {
-            return Err(Corrupt);
-        }
-        let kind = c.u8()?;
-        if !matches!(kind, KIND_RUN | KIND_CALL) {
-            return Err(Corrupt);
-        }
-        let tape_id = c.fixed()?;
-        let identity = c.bytes()?;
-        let revision = c.fixed()?;
-        let charge_policy = u32::from_le_bytes(c.fixed()?);
-        let limit = u64::from_le_bytes(c.fixed()?);
-        let bound = u64::from_le_bytes(c.fixed()?);
-        let chooser = c.u8()?;
-        if !matches!(chooser, CHOOSER_FIFO | CHOOSER_COMMIT) {
-            return Err(Corrupt);
-        }
-        let arg = c.bytes()?;
-        let grants = c.bytes()?;
-        if (kind == KIND_CALL && !grants.is_empty()) || !c.done() {
-            return Err(Corrupt);
-        }
+
+    fn decode(grants: &[u8]) -> Result<Self, Corrupt> {
         let mut grants = Cursor::new(grants);
         let net_rules = if grants.bytes.first() == Some(&NET_KIND) {
             grants.u8()?;
@@ -433,15 +517,6 @@ impl Header {
             return Err(Corrupt);
         }
         Ok(Self {
-            kind,
-            tape_id,
-            identity: identity.to_vec(),
-            revision,
-            charge_policy,
-            limit,
-            bound,
-            chooser,
-            arg: arg.to_vec(),
             net_rules,
             secret_grants,
             cred_grants,
@@ -646,7 +721,7 @@ pub fn run_route<E>(
     fn route(payload: &[u8]) -> Result<([u8; 16], Vec<u8>), Corrupt> {
         let mut c = Cursor::new(payload);
         c.take(2)?; // Runtime-owned format version.
-        if c.u8()? != KIND_RUN {
+        if c.u8()? != RUN {
             return Err(Corrupt);
         }
         let tape_id = c.fixed()?;

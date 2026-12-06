@@ -72,7 +72,7 @@ fn cli_replays_public_reach() {
             hirsel_tape_format::Blocks::open(|buf| std::io::Read::read(&mut bytes, buf)).unwrap();
         let parsed = hirsel_core_net::GrantRule::parse(rule).unwrap();
         assert_eq!(
-            header.net_rules,
+            header.kind.grants().unwrap().net_rules,
             [parsed],
             "public_reach_survives_grant_snapshot"
         );

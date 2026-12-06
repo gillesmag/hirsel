@@ -193,16 +193,14 @@ impl Encoder {
                 out.push(F_END);
                 put_varint(out, *gap);
                 out.push(END_COMPLETE);
-                out.push(ending.kind());
+                out.push(ending.kind().tag());
                 put_carrier(out, ending.body(), rest);
             }
             Frame::End { gap, ending: e } => {
                 out.push(F_END);
                 put_varint(out, *gap);
                 out.push(END_COMPLETE);
-                out.push(e.kind);
-                e.outcome.encode(out);
-                put_varint(out, e.charge);
+                e.put(out);
             }
         }
     }
@@ -237,7 +235,7 @@ enum CarrierKind {
     },
     End {
         gap: u64,
-        kind: u8,
+        kind: EndKind,
     },
 }
 
@@ -607,11 +605,10 @@ impl Decoder {
                 }
                 F_END => {
                     let gap = c.varint()?;
-                    let status = c.u8()?;
-                    let kind = c.u8()?;
-                    if status != END_COMPLETE || kind > END_DEADLOCK {
+                    if c.u8()? != END_COMPLETE {
                         return Err(Corrupt);
                     }
+                    let kind = EndKind::read(c.u8()?)?;
                     if self.helper {
                         let pending = OpenCarrier::start(CarrierKind::End { gap, kind }, &mut c)?;
                         let Some(frame) = self.complete_carrier(pending)? else {
@@ -627,17 +624,8 @@ impl Decoder {
                     if !end {
                         return Err(Corrupt);
                     }
-                    let outcome = Args::decode(&mut c)?;
-                    let charge = c.varint()?;
-                    let ending = Ending {
-                        kind,
-                        outcome,
-                        charge,
-                    };
-                    if !c.done()
-                        || (kind == END_DEADLOCK
-                            && (ending.deadlock_events().is_none() || charge != 0))
-                    {
+                    let ending = Ending::read(kind, &mut c)?;
+                    if !c.done() {
                         return Err(Corrupt);
                     }
                     Frame::End { gap, ending }

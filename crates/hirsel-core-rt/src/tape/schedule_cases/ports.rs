@@ -118,7 +118,7 @@ unsafe extern "C" fn call(context: *mut Context, _: *mut u8, input: *mut u8) -> 
 fn served_deadline(exec: bool, timing: Timing) {
     let mut store = Store::default();
     let mut capture = header(REVISION);
-    capture.kind = KIND_RUN;
+    capture.kind = TapeKind::Run(Grants::default());
     for mode in [Mode::Record, Mode::Replay] {
         in_task(mode == Mode::Record, &mut |context| {
             // SAFETY: the fixture pins the clock state, caller and tape. The

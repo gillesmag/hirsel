@@ -62,12 +62,6 @@ impl Tape {
         let mut differs = false;
         let (live, startup) = match input {
             TapeInput::Record { dir, name, header } => {
-                if !matches!(
-                    header.chooser,
-                    format::CHOOSER_FIFO | format::CHOOSER_COMMIT
-                ) {
-                    return Err(OpenError::Unreadable(Fault::Corrupt));
-                }
                 let buffer = header
                     .encode(revision)
                     .map_err(|_| OpenError::Refused(Refusal::HeaderTooLarge))?;
@@ -130,10 +124,7 @@ impl Tape {
                     live,
                     Startup {
                         arg: header.arg.clone(),
-                        net_rules: vec![],
-                        secret_grants: vec![],
-                        cred_grants: vec![],
-                        env: None,
+                        grants: format::Grants::default(),
                     },
                 )
             }
@@ -188,10 +179,10 @@ impl Tape {
                     live,
                     Startup {
                         arg: stored.arg,
-                        net_rules: stored.net_rules,
-                        secret_grants: stored.secret_grants,
-                        cred_grants: stored.cred_grants,
-                        env: stored.env,
+                        grants: match stored.kind {
+                            format::TapeKind::Run(grants) => grants,
+                            format::TapeKind::Call => format::Grants::default(),
+                        },
                     },
                 )
             }
@@ -344,7 +335,8 @@ pub(super) fn finish(
                     frame,
                     format_args!(
                         "END outcome_kind={} charge={} (payload redacted)",
-                        ending.kind, ending.charge
+                        ending.kind().tag(),
+                        ending.charge()
                     ),
                 ))
             }
@@ -379,7 +371,7 @@ pub(super) fn finish(
                 Err(rep.compared(
                     kind,
                     &frame,
-                    format_args!("END outcome_kind={}", ending.kind),
+                    format_args!("END outcome_kind={}", ending.kind().tag()),
                 ))
             }
             Err(f) => Err(f),

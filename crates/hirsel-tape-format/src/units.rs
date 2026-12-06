@@ -1,5 +1,5 @@
 //! The format-14 bodies carried by helper headers, TAKE and helper END.
-use super::{Corrupt, Cursor, PAYLOAD_CHUNK, put_payload, put_varint};
+use super::{Corrupt, Cursor, EndKind, PAYLOAD_CHUNK, put_payload, put_varint};
 
 /// Capability snapshot carrying a home stream and object ordinal.
 pub const HOMED_CAPABILITY: u8 = 13;
@@ -273,12 +273,12 @@ pub enum HelperOutcome<'a, ResultValue = Value<'a>> {
 }
 
 impl<'a, V> HelperOutcome<'a, V> {
-    pub fn kind(&self) -> u8 {
+    pub fn kind(&self) -> EndKind {
         match self {
-            Self::Returned(_) => 0,
-            Self::Failed(_) => 1,
-            Self::Cancelled(_) => 2,
-            Self::Deadlock(_) => 3,
+            Self::Returned(_) => EndKind::Returned,
+            Self::Failed(_) => EndKind::Failed,
+            Self::Cancelled(_) => EndKind::Cancelled,
+            Self::Deadlock(_) => EndKind::Deadlock,
         }
     }
 
@@ -636,15 +636,14 @@ fn causes<'a>(c: &mut Cursor<'a>) -> Result<Vec<Cause<'a>>, Corrupt> {
 
 fn outcome<'a, V>(
     c: &mut Cursor<'a>,
-    kind: u8,
+    kind: EndKind,
     value: impl FnOnce(&mut Cursor<'a>) -> Result<V, Corrupt>,
 ) -> Result<HelperOutcome<'a, V>, Corrupt> {
     Ok(match kind {
-        0 => HelperOutcome::Returned(value(c)?),
-        1 => HelperOutcome::Failed(causes(c)?),
-        2 => HelperOutcome::Cancelled(causes(c)?),
-        3 => HelperOutcome::Deadlock(c.varint()?),
-        _ => return Err(Corrupt),
+        EndKind::Returned => HelperOutcome::Returned(value(c)?),
+        EndKind::Failed => HelperOutcome::Failed(causes(c)?),
+        EndKind::Cancelled => HelperOutcome::Cancelled(causes(c)?),
+        EndKind::Deadlock => HelperOutcome::Deadlock(c.varint()?),
     })
 }
 
@@ -664,7 +663,7 @@ fn read_arrival<'a>(c: &mut Cursor<'a>) -> Result<Arrival<'a>, Corrupt> {
         ),
         4 => {
             let ordinal = c.varint()?;
-            let kind = tag(c, 2)?;
+            let kind = EndKind::read(c.u8()?)?;
             let outcome = outcome(c, kind, read_value)?;
             let residual = c.varint()?;
             let run_grants = c.varint()?;
@@ -754,7 +753,7 @@ impl TakeBody {
             Arrival::HelperEnd(ordinal, outcome, residual, run_grants, survivors) => {
                 out.push(4);
                 put_varint(&mut out, *ordinal);
-                out.push(outcome.kind());
+                out.push(outcome.kind().tag());
                 outcome.put(&mut out, |v| v.bytes());
                 put_varint(&mut out, *residual);
                 put_varint(&mut out, *run_grants);
@@ -849,7 +848,7 @@ impl TakeBody {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HelperEnding {
-    kind: u8,
+    kind: EndKind,
     /// The outcome, then the unused step grant and the unit's charge, each
     /// as a varint.
     body: Vec<u8>,
@@ -874,7 +873,7 @@ impl HelperEnding {
         }
     }
 
-    pub fn decode(kind: u8, body: Vec<u8>) -> Result<Self, Corrupt> {
+    pub fn decode(kind: EndKind, body: Vec<u8>) -> Result<Self, Corrupt> {
         decode(&body, |c| {
             let outcome = outcome(c, kind, read_canonical_value)?;
             c.varint()?;
@@ -904,7 +903,7 @@ impl HelperEnding {
         .expect("a checked helper END")
     }
 
-    pub fn kind(&self) -> u8 {
+    pub fn kind(&self) -> EndKind {
         self.kind
     }
 

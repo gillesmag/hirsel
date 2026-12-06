@@ -57,7 +57,7 @@ unsafe extern "C" fn read_clock(state: *mut u8, request: *mut Request, _: u64) -
 struct Case {
     store: Store,
     mode: Mode,
-    chooser: u8,
+    chooser: format::Chooser,
     clock: Clock,
     result: Option<Result<(), Fault>>,
 }
@@ -175,7 +175,7 @@ unsafe extern "C" fn run(context: *mut Context, _: *mut u8, input: *mut u8) -> u
     unsafe {
         let case = &mut **input.cast::<*mut Case>();
         let mut h = header(REVISION);
-        h.kind = KIND_RUN;
+        h.kind = TapeKind::Run(Grants::default());
         h.chooser = case.chooser;
         let (tape, _) =
             Tape::open(REVISION, case.store.dir(), b"t", case.mode, &h, &expect()).unwrap();
@@ -235,7 +235,7 @@ unsafe extern "C" fn run(context: *mut Context, _: *mut u8, input: *mut u8) -> u
 }
 
 pub(crate) fn check() {
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
+    for chooser in [format::Chooser::Fifo, format::Chooser::Commit] {
         let mut case = Case {
             store: Store::default(),
             mode: Mode::Record,

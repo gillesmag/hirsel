@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn closed_sites(grant: bool) {
-    let chooser = format::CHOOSER_COMMIT;
+    let chooser = format::Chooser::Commit;
     let mut tapes = Vec::new();
     for site in [11, 22] {
         let scenario = Scenario::Closed { site, grant };
@@ -26,7 +26,7 @@ pub(super) fn closed_sites(grant: bool) {
 }
 
 pub(super) fn positioned_wait() {
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
+    for chooser in [format::Chooser::Fifo, format::Chooser::Commit] {
         let mut tapes = Vec::new();
         for between in [true, false] {
             let scenario = Scenario::Wait { between };
@@ -54,7 +54,7 @@ pub(super) fn positioned_wait() {
             assert_eq!(
                 replay.result,
                 Some(Ok(())),
-                "chooser {chooser}, between {between}"
+                "chooser {chooser:?}, between {between}"
             );
             assert_eq!(replay.script.calls, 0);
             for dropped in [wait, wake] {
@@ -95,7 +95,7 @@ pub(super) unsafe extern "C" fn clean_arc(
 }
 
 pub(super) fn latest_pair() {
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
+    for chooser in [format::Chooser::Fifo, format::Chooser::Commit] {
         let record = timeline(Scenario::Latest, chooser, None);
         let bytes = record.store.file();
         let replay = timeline(Scenario::Latest, chooser, Some(bytes));
@@ -127,7 +127,7 @@ pub(super) fn latest_pair() {
 }
 
 pub(super) fn live_index_ignores_parks() {
-    let chooser = format::CHOOSER_COMMIT;
+    let chooser = format::Chooser::Commit;
     let record = timeline(Scenario::Index, chooser, None);
     let bytes = record.store.file();
     assert_eq!(
@@ -152,7 +152,7 @@ pub(super) fn live_index_ignores_parks() {
 }
 
 pub(super) fn arc_switch() {
-    let chooser = format::CHOOSER_COMMIT;
+    let chooser = format::Chooser::Commit;
     let record = timeline(Scenario::Arc, chooser, None);
     let replay = timeline(Scenario::Arc, chooser, Some(record.store.file()));
     for run in [record, replay] {

@@ -191,8 +191,8 @@ fn run_senders(
         Mode::Record
     };
     let mut header = header(REVISION);
-    header.kind = KIND_RUN;
-    header.chooser = format::CHOOSER_FIFO;
+    header.kind = TapeKind::Run(Grants::default());
+    header.chooser = format::Chooser::Fifo;
     // SAFETY: the directory provider pins the store for the capture.
     let (tape, _) =
         unsafe { Tape::open(REVISION, store.dir(), b"t", mode, &header, &expect()) }.unwrap();
@@ -289,7 +289,7 @@ fn fifo_completion_keeps_its_side_of_the_silent_checkpoint() {
             *task = 1;
             replay_schedule_fault(
                 &encode(&header, &frames),
-                format::CHOOSER_FIFO,
+                format::Chooser::Fifo,
                 "fifo-checkpoint",
                 Some(done as u64 + 2),
             );
@@ -482,8 +482,8 @@ fn run_shared(
         Mode::Record
     };
     let mut header = header(REVISION);
-    header.kind = KIND_RUN;
-    header.chooser = format::CHOOSER_FIFO;
+    header.kind = TapeKind::Run(Grants::default());
+    header.chooser = format::Chooser::Fifo;
     // SAFETY: the directory provider pins the store for the capture.
     let (tape, _) =
         unsafe { Tape::open(REVISION, store.dir(), b"t", mode, &header, &expect()) }.unwrap();
@@ -803,8 +803,8 @@ fn returnable_receives_rearm_on_the_recorded_turn() {
 
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
-    h.chooser = format::CHOOSER_FIFO;
+    h.kind = TapeKind::Run(Grants::default());
+    h.chooser = format::Chooser::Fifo;
     for mode in [Mode::Record, Mode::Replay] {
         let mut run = Run {
             receiver: ptr::null_mut(),

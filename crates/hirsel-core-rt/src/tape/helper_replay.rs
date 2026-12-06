@@ -28,7 +28,7 @@ pub(super) struct Stream {
 /// streams the index holds and whether one unit replays alone.
 pub(super) struct Run {
     tape_id: [u8; 16],
-    chooser: u8,
+    chooser: format::Chooser,
     origin: (Inner, Vec<u8>),
     streams: BTreeMap<u32, String>,
     alone: bool,
@@ -89,7 +89,7 @@ fn refuse(abort: ReplayAbort, why: &str) {
 }
 
 /// A unit's tape state before its first frame: the run's chooser, no objects.
-pub(super) fn fresh(tape_id: [u8; 16], chooser: u8, mode: Mode) -> Live {
+pub(super) fn fresh(tape_id: [u8; 16], chooser: format::Chooser, mode: Mode) -> Live {
     Live {
         tape_id,
         waiting: BTreeMap::new(),
@@ -228,13 +228,15 @@ pub(super) fn ended(rep: &mut Replayer, expected: &Frame) -> Result<(), Fault> {
     let frame = rep.next()?;
     let mismatch = match &frame {
         Frame::HelperEnd { gap, .. } if gap != at => Some(Mismatch::Schedule),
-        Frame::HelperEnd { ending, .. } if ending != outcome => {
-            Some(if outcome.kind() == 3 || ending.kind() == 3 {
+        Frame::HelperEnd { ending, .. } if ending != outcome => Some(
+            if outcome.kind() == format::EndKind::Deadlock
+                || ending.kind() == format::EndKind::Deadlock
+            {
                 Mismatch::Schedule
             } else {
                 Mismatch::Outcome
-            })
-        }
+            },
+        ),
         Frame::HelperEnd { .. } => None,
         Frame::Wake { .. }
         | Frame::Turn { .. }
@@ -248,7 +250,7 @@ pub(super) fn ended(rep: &mut Replayer, expected: &Frame) -> Result<(), Fault> {
     if let Some(kind) = mismatch {
         let observed = format!(
             "END gap={at} outcome_kind={} residual={} charge={}",
-            outcome.kind(),
+            outcome.kind().tag(),
             outcome.residual(),
             outcome.charge()
         );

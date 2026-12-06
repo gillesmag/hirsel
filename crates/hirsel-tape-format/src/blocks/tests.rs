@@ -47,19 +47,18 @@ fn net_snapshot_distinguishes_public_udp_and_tls_client_rules() {
     // grant snapshot holds no rule count 0 (docs/recording.md), though a
     // capability snapshot may.
     let header = |net_rules: Vec<hirsel_core_net::GrantRule>| super::Header {
-        kind: crate::KIND_RUN,
+        kind: super::TapeKind::Run(super::Grants {
+            net_rules,
+            ..super::Grants::default()
+        }),
         tape_id: [0; 16],
         identity: Vec::new(),
         revision: [0; 32],
         charge_policy: 0,
         limit: 65_536,
         bound: 0,
-        chooser: crate::CHOOSER_FIFO,
+        chooser: super::Chooser::Fifo,
         arg: Vec::new(),
-        net_rules,
-        secret_grants: Vec::new(),
-        cred_grants: Vec::new(),
-        env: None,
     };
     let granted = header(rules);
     let payload = granted.encode([0; 32]).unwrap();

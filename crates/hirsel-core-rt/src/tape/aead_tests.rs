@@ -42,8 +42,8 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
     )
     .unwrap();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
-    h.secret_grants.push(grant.clone());
+    h.kind = TapeKind::Run(Grants::default());
+    run_grants(&mut h).secret_grants.push(grant.clone());
     let mut store = Store::default();
 
     for mode in [Mode::Record, Mode::Replay] {
@@ -77,7 +77,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                     assert!(!key_path.exists());
                     Secret::new(
                         Origin::root(Made::Granted(0)),
-                        SecretPolicy::parse(&startup.secret_grants[0].policy).unwrap(),
+                        SecretPolicy::parse(&startup.grants.secret_grants[0].policy).unwrap(),
                         None,
                         None,
                     )

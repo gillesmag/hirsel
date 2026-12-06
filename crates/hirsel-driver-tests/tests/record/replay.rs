@@ -264,7 +264,7 @@ pub fn main(i: Stdin, e: Env, out: Stdout) -> Result[(), Exit] waits {
 #[test]
 #[ignore = "explicit native integration target"]
 fn recording_schedule_replays_across_engines() {
-    use hirsel_tape_format::{Blocks, CHOOSER_COMMIT, Decoder, END, Frame};
+    use hirsel_tape_format::{Blocks, Chooser, Decoder, END, Frame};
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = tempfile::tempdir().unwrap();
@@ -319,7 +319,8 @@ fn recording_schedule_replays_across_engines() {
         let (mut blocks, header) =
             Blocks::open(|buffer| std::io::Read::read(&mut bytes, buffer)).unwrap();
         assert_eq!(
-            header.chooser, CHOOSER_COMMIT,
+            header.chooser,
+            Chooser::Commit,
             "scripted chooser was installed"
         );
         let mut decoder = Decoder::default();

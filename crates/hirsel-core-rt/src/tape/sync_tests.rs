@@ -123,7 +123,7 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
     let mut os = Box::new(OsProvider::new(stdout.into(), stderr.into()));
     let (wd, sd) = (os.grant(&world_dir).unwrap(), os.grant(&store_dir).unwrap());
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     let (store, real) = (os.provider(), os.provider());
 
     let ops = |context: *mut hirsel_rt_kernel::Context, tape: &Tape, h: Provider, wd: u64| {

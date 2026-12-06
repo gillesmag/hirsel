@@ -66,7 +66,7 @@ enum Act {
 fn record(conns: usize, script: &[Act]) -> (Vec<Option<u64>>, Vec<Frame>) {
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     let mut got = Vec::new();
     in_task(true, &mut |context| {
         // SAFETY: the root task pins the store and every handle it makes; each
@@ -361,7 +361,7 @@ unsafe impl Send for Foreign {}
 fn rl8_refund_from_another_unit() {
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     in_task(true, &mut |context| {
         // SAFETY: the root task pins the store, its context and its limits.
         unsafe {
@@ -382,7 +382,7 @@ fn rl8_refund_from_another_unit() {
             std::thread::spawn(move || {
                 let mut other = Store::default();
                 let mut h = header(REVISION);
-                h.kind = KIND_RUN;
+                h.kind = TapeKind::Run(Grants::default());
                 let mut foreign = Some(foreign);
                 in_task(true, &mut |_| {
                     let (tape, _) =
@@ -426,7 +426,7 @@ fn rl8_take_over_drop_posts_counted_refund_after_end_take() {
     use hirsel_tape_format::{Arrival, Credit, SurvivorKind, SurvivorName};
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     in_task(true, &mut |context| {
         // SAFETY: the root task pins the store, its context and its limits.
         unsafe {
@@ -498,7 +498,7 @@ fn rl8_take_over_drop_posts_counted_refund_after_end_take() {
 fn rl8_refund_take_replays_and_holds_foreign_posts() {
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     in_task(true, &mut |context| {
         // SAFETY: the root task pins the store, its context and its limits.
         unsafe {
@@ -519,7 +519,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             std::thread::spawn(move || {
                 let mut other = Store::default();
                 let mut h = header(REVISION);
-                h.kind = KIND_RUN;
+                h.kind = TapeKind::Run(Grants::default());
                 let mut foreign = Some(foreign);
                 in_task(true, &mut |_| {
                     let (tape, _) =
@@ -558,7 +558,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
             std::thread::spawn(move || {
                 let mut other = Store::default();
                 let mut h = header(REVISION);
-                h.kind = KIND_RUN;
+                h.kind = TapeKind::Run(Grants::default());
                 let mut foreign = Some(foreign);
                 in_task(true, &mut |_| {
                     let (tape, _) =
@@ -634,7 +634,7 @@ fn rl8_credit_at_either_fold_preserves_capacity() {
     for early in [true, false] {
         let mut store = Store::default();
         let mut capture = header(REVISION);
-        capture.kind = KIND_RUN;
+        capture.kind = TapeKind::Run(Grants::default());
 
         for mode in [Mode::Record, Mode::Replay] {
             let mut admitted = None;
@@ -660,7 +660,7 @@ fn rl8_credit_at_either_fold_preserves_capacity() {
                             std::thread::spawn(move || {
                                 let mut other = Store::default();
                                 let mut header = header(REVISION);
-                                header.kind = KIND_RUN;
+                                header.kind = TapeKind::Run(Grants::default());
                                 in_task(true, &mut |_| {
                                     let (tape, _) = Tape::open(
                                         REVISION,

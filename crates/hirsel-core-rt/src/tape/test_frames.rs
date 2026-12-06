@@ -2,6 +2,21 @@ use super::*;
 use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 
+/// The Run grants of `h`, which becomes a Run tape if it is not one.
+pub(crate) fn run_grants(h: &mut Header) -> &mut Grants {
+    if let TapeKind::Call = h.kind {
+        h.kind = TapeKind::Run(Grants::default());
+    }
+    match &mut h.kind {
+        TapeKind::Run(grants) => grants,
+        TapeKind::Call => unreachable!("made a Run above"),
+    }
+}
+/// The Secret grants `h` records.
+pub(crate) fn secrets(h: &Header) -> &[hirsel_core_net::SecretGrant] {
+    h.kind.grants().map_or(&[], |grants| &grants.secret_grants)
+}
+
 /// The code revision the tests open tapes as.
 pub(crate) const REVISION: [u8; 32] = {
     let mut b = [0; 32];

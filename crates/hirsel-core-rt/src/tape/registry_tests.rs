@@ -68,7 +68,7 @@ unsafe extern "C" fn construct(
 fn root_virtual_agreement_verdicts_are_recorded_and_replayed() {
     let mut store = Store::default();
     let mut header = header(REVISION);
-    header.kind = KIND_RUN;
+    header.kind = TapeKind::Run(Grants::default());
 
     let prepare = |registry: &Arc<AgreementRegistry<Paid>>, ordinal, scalar, peer: [u8; 32]| {
         let share = KeyShare::from_draws(

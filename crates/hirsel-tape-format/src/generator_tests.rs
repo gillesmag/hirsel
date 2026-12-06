@@ -601,7 +601,7 @@ fn helper_header(parent: u32, spawn: u64) -> Vec<u8> {
 fn helper_end_frame() -> Frame {
     Frame::HelperEnd {
         gap: 0,
-        ending: HelperEnding::decode(END_RETURNED, vec![0, 0, 0, 0]).unwrap(),
+        ending: HelperEnding::decode(EndKind::Returned, vec![0, 0, 0, 0]).unwrap(),
     }
 }
 
@@ -625,19 +625,15 @@ fn refund_take() -> Frame {
 
 fn three_stream_tape() -> Vec<u8> {
     let header = Header {
-        kind: KIND_RUN,
+        kind: TapeKind::Run(Grants::default()),
         tape_id: ID,
         identity: Vec::new(),
         revision: [0; 32],
         charge_policy: 0,
         limit: 65_536,
         bound: 0,
-        chooser: CHOOSER_FIFO,
+        chooser: Chooser::Fifo,
         arg: Vec::new(),
-        net_rules: Vec::new(),
-        secret_grants: Vec::new(),
-        cred_grants: Vec::new(),
-        env: None,
     }
     .encode([0; 32])
     .unwrap();

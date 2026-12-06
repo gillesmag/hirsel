@@ -40,7 +40,7 @@ fn dark_key_sign_replays() {
     const ED25519_SIG: &str = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     let mut host_point = [0; 65];
     let mut host_sig = [0; 64];
     for mode in [Mode::Record, Mode::Replay] {
@@ -198,7 +198,7 @@ fn tls_server_verify_replays_and_confines_key() {
     use hirsel_rt_host::secret::hirsel_core_secret_narrow;
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     let hash32 = [0x5au8; 32];
     let mut expected_msg = vec![0x20u8; 64];
     expected_msg.extend_from_slice(b"TLS 1.3, server CertificateVerify\0");

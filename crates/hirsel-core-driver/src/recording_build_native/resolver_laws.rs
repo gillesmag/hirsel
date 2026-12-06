@@ -110,7 +110,7 @@ pub fn main(n: Net) -> Result[(), Exit] waits {
     let mut bytes = recorded.as_slice();
     let (mut blocks, header) = Blocks::open(|buf| std::io::Read::read(&mut bytes, buf)).unwrap();
     assert_eq!(
-        header.net_rules,
+        header.kind.grants().unwrap().net_rules,
         [hirsel_core_net::GrantRule::parse(rule).unwrap()],
         "resolve_rule_survives_grant_snapshot"
     );

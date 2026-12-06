@@ -31,7 +31,7 @@ impl Raw {
                 .map_err(|_| io::Error::other("invalid capture launch"))?;
         if !managed
             || !index.is_complete()
-            || header.kind != hirsel_tape_format::KIND_RUN
+            || !matches!(header.kind, hirsel_tape_format::TapeKind::Run(_))
             || self.id != header.tape_id
             || launch.digest() != self.image.0
         {

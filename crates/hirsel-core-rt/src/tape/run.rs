@@ -64,7 +64,9 @@ struct Run {
     creds: Vec<Box<hirsel_rt_host::cred::Granted>>,
     replay: Option<ReplayInput>,
     prepared: Option<Prepared>,
-    ending: Option<(Tape, Ending)>,
+    /// How the root finished and its outcome, until `finish_root` adds the
+    /// root limit's charge and ends the tape.
+    ending: Option<(Tape, Finish, Args)>,
     sink: Box<hirsel_rt_host::os::OsProvider>,
     launch: Box<Metadata>,
     describe_output: Option<(DescribeOutput, *mut u8)>,
@@ -259,7 +261,7 @@ pub(super) const NO_HOST: Provider = Provider {
     deliver: refuse_deliver,
 };
 /// Build a portable Run outcome, excluding diagnostic sites (R9).
-unsafe fn ending(context: *const Context, failed: u8, result: &MainResult) -> Ending {
+unsafe fn ending(context: *const Context, failed: u8, result: &MainResult) -> (Finish, Args) {
     // SAFETY: the run owns its cause chain until process reporting completes.
     unsafe {
         if failed == 0 {
@@ -268,7 +270,7 @@ unsafe fn ending(context: *const Context, failed: u8, result: &MainResult) -> En
                 2 if (1..=100).contains(&result.exit) => u32::from(result.exit),
                 _ => 1,
             };
-            return Ending::returned(&exit.to_le_bytes());
+            return (Finish::Returned, Args::of(&exit.to_le_bytes()));
         }
         let items = (*context)
             .causes
@@ -284,12 +286,12 @@ unsafe fn ending(context: *const Context, failed: u8, result: &MainResult) -> En
                 (cause.kind(), text)
             })
             .collect::<Vec<_>>();
-        let kind = if items.first().is_some_and(|c| c.0 == cause::CANCELLED) {
-            END_CANCELLED
+        let how = if items.first().is_some_and(|c| c.0 == cause::CANCELLED) {
+            Finish::Cancelled
         } else {
-            END_FAILED
+            Finish::Failed
         };
-        Ending::causes(kind, items)
+        (how, Ending::causes(items))
     }
 }
 fn tape_directory<'a>(
@@ -401,13 +403,14 @@ unsafe extern "C" fn invoke(
             let label = b"replay: revision differs\n";
             hirsel_rt_host::os::diagnostic(run.stderr, label.as_ptr(), label.len());
         }
-        let replay_net_rules = (!startup.net_rules.is_empty())
-            .then(|| hirsel_rt_host::net::RulesStorage::new(startup.net_rules));
-        let replay_env = startup.env.map(hirsel_rt_host::env::Env::new);
+        let grants = startup.grants;
+        let replay_net_rules = (!grants.net_rules.is_empty())
+            .then(|| hirsel_rt_host::net::RulesStorage::new(grants.net_rules));
+        let replay_env = grants.env.map(hirsel_rt_host::env::Env::new);
         let files = host_file::files(context);
         (*files).secret_mac_tape = Some(tape.secret_mac());
-        let mut secret_grants = startup.secret_grants.into_iter();
-        let mut cred_grants = startup.cred_grants.into_iter();
+        let mut secret_grants = grants.secret_grants.into_iter();
+        let mut cred_grants = grants.cred_grants.into_iter();
         if !run.units && (*config).capabilities_len != 0 {
             run.capabilities
                 .extend_from_slice(std::slice::from_raw_parts(
@@ -647,7 +650,8 @@ unsafe extern "C" fn invoke(
         };
         (*files).managed_front = None;
         let tape = std::sync::Arc::into_inner(tape).expect("guest returned its tape");
-        run.ending = Some((tape, ending(context, failed, &*result)));
+        let (how, outcome) = ending(context, failed, &*result);
+        run.ending = Some((tape, how, outcome));
         failed
     }
 }
@@ -970,7 +974,7 @@ unsafe fn run_taped(
             if let Err(error) = replay.chosen() {
                 return refused(&mut run, error);
             }
-            if replay.stored.kind != KIND_RUN {
+            if !matches!(replay.stored.kind, TapeKind::Run(_)) {
                 return refused(&mut run, OpenError::Unreadable(Fault::Corrupt));
             }
             // A helper-only replay can instantiate Wasm before the root entry runs.

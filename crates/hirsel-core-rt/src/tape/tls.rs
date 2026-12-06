@@ -282,7 +282,8 @@ mod tests {
         let mut peer = [7; 32];
         let mut live_binding = delivered;
         let mut live = connect(&raw mut live_binding, &raw mut protocol, &raw mut peer);
-        let mut record = super::super::helper_replay::fresh([0; 16], 0, Mode::Record);
+        let mut record =
+            super::super::helper_replay::fresh([0; 16], format::Chooser::Fifo, Mode::Record);
         let inner = Inner {
             provider: super::super::run::NO_HOST,
             handle: 5,
@@ -312,7 +313,8 @@ mod tests {
         let mut replayed = Binding::default();
         let mut peer_out = [0; 32];
         let mut replay = connect(&raw mut replayed, &raw mut protocol, &raw mut peer_out);
-        let mut fresh = super::super::helper_replay::fresh([0; 16], 0, Mode::Replay);
+        let mut fresh =
+            super::super::helper_replay::fresh([0; 16], format::Chooser::Fifo, Mode::Replay);
         // SAFETY: as above.
         unsafe {
             super::super::replay_delivery::replay_out(

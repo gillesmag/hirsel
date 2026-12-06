@@ -60,11 +60,12 @@ impl std::fmt::Display for FrameEvidence<'_> {
             Frame::End { gap, ending } => write!(
                 f,
                 "outcome_kind={} gap={gap} charge={}",
-                ending.kind, ending.charge
+                ending.kind().tag(),
+                ending.charge()
             ),
             Frame::Take { gap, count, .. } => write!(f, "gap={gap} count={count}"),
             Frame::HelperEnd { gap, ending } => {
-                write!(f, "outcome_kind={} gap={gap}", ending.kind())
+                write!(f, "outcome_kind={} gap={gap}", ending.kind().tag())
             }
         }
     }

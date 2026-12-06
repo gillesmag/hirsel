@@ -146,7 +146,7 @@ struct Run {
     store: Store,
     script: Script,
     mode: Mode,
-    chooser: u8,
+    chooser: Chooser,
     fault_case: bool,
     result: Option<Result<(), Fault>>,
     observed: Vec<(u64, u64, u8, IoError)>,
@@ -157,7 +157,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
     unsafe {
         let run = &mut **input.cast::<*mut Run>();
         let mut h = header(REVISION);
-        h.kind = KIND_RUN;
+        h.kind = TapeKind::Run(Grants::default());
         h.chooser = if run.fault_case {
             hirsel_rt_kernel::recording::chooser()
         } else {
@@ -214,7 +214,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
     }
     0
 }
-fn run_case(bytes: Option<&[u8]>, chooser: u8, pending: bool, fault_case: bool) -> Run {
+fn run_case(bytes: Option<&[u8]>, chooser: Chooser, pending: bool, fault_case: bool) -> Run {
     let mut run = Run {
         store: Store::default(),
         script: Script {
@@ -281,7 +281,7 @@ pub(super) fn run() {
     aliased_pipe();
     closed_sites(false);
     closed_sites(true);
-    for chooser in [format::CHOOSER_FIFO, format::CHOOSER_COMMIT] {
+    for chooser in [Chooser::Fifo, Chooser::Commit] {
         for pending in [false, true] {
             let recorded = run_case(None, chooser, pending, false);
             assert_eq!(recorded.result, Some(Ok(())));
@@ -292,7 +292,7 @@ pub(super) fn run() {
                 replayed.script.calls, 0,
                 "replay reached the inner provider"
             );
-            assert_eq!(replayed.result, Some(Ok(())), "replay {chooser}/{pending}");
+            assert_eq!(replayed.result, Some(Ok(())), "{chooser:?}/{pending}");
             assert_eq!(replayed.received, recorded.received);
             assert_eq!(replayed.observed, recorded.observed);
             let (header, all) = frames(bytes);
@@ -326,7 +326,7 @@ pub(super) fn run() {
             if pending {
                 assert_eq!(dones, BTreeSet::from([1, 2]));
             }
-            if chooser == 0 {
+            if chooser == Chooser::Fifo {
                 assert!(!all.iter().any(|f| matches!(f, Frame::Choose { .. })));
             }
             for drop_wait in [false, true] {
@@ -355,10 +355,10 @@ pub(super) fn run() {
 
 #[test]
 fn scripted_fault_replays_from_a_complete_tape_without_the_script() {
-    let recorded = run_case(None, format::CHOOSER_COMMIT, false, true);
+    let recorded = run_case(None, Chooser::Commit, false, true);
     let bytes = recorded.store.file();
     let (header, frames) = frames(bytes);
-    assert_eq!(header.chooser, format::CHOOSER_COMMIT);
+    assert_eq!(header.chooser, Chooser::Commit);
     assert!(
         frames
             .iter()
@@ -369,7 +369,7 @@ fn scripted_fault_replays_from_a_complete_tape_without_the_script() {
         Some(Frame::End { ending, .. }) if *ending == Ending::returned(&0u32.to_le_bytes())
     ));
 
-    let replayed = run_case(Some(bytes), format::CHOOSER_COMMIT, false, true);
+    let replayed = run_case(Some(bytes), Chooser::Commit, false, true);
     assert_eq!(replayed.script.calls, 0);
     for run in [recorded, replayed] {
         assert_eq!(
@@ -506,7 +506,7 @@ struct Timeline {
     script: Script,
     scenario: Scenario,
     mode: Mode,
-    chooser: u8,
+    chooser: Chooser,
     tape: *const Tape,
     result: Option<Result<(), Fault>>,
     events: Vec<Event>,
@@ -813,7 +813,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
     }
 }
 
-fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
+fn timeline(scenario: Scenario, chooser: Chooser, bytes: Option<&[u8]>) -> Timeline {
     let mut t = Timeline {
         store: Store::default(),
         script: Script {
@@ -917,7 +917,7 @@ fn timeline(scenario: Scenario, chooser: u8, bytes: Option<&[u8]>) -> Timeline {
 
 #[test]
 fn cancelling_a_provider_wait_does_not_wake_it_or_credit_its_reservation() {
-    let (scenario, chooser) = (Scenario::CancelWait, format::CHOOSER_FIFO);
+    let (scenario, chooser) = (Scenario::CancelWait, Chooser::Fifo);
     let recorded = timeline(scenario, chooser, None);
     let bytes = recorded.store.file();
     let (_, frames) = frames(bytes);
@@ -969,7 +969,7 @@ fn pipe_provider(fd: *mut libc::c_int) -> Provider {
 }
 
 fn aliased_pipe() {
-    let chooser = format::CHOOSER_COMMIT;
+    let chooser = Chooser::Commit;
     let mut tapes = Vec::new();
     for (reverse, expected) in [(false, *b"AB"), (true, *b"BA")] {
         let scenario = Scenario::Pipe { reverse };
@@ -1002,8 +1002,8 @@ struct Quiescence {
 
 fn quiescence_header(id: u8) -> Header {
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
-    h.chooser = format::CHOOSER_COMMIT;
+    h.kind = TapeKind::Run(Grants::default());
+    h.chooser = Chooser::Commit;
     h.tape_id = [id; 16];
     h
 }
@@ -1148,9 +1148,9 @@ fn deadlock_seals_after_the_last_runnable_task() {
 fn schedule_fault_child() {
     let input = std::env::var_os("TAPE_FAULT_BYTES").unwrap();
     let bytes = std::fs::read(input).unwrap();
-    let chooser = std::env::var("TAPE_FAULT_CHOOSER")
-        .unwrap()
-        .parse()
+    let chooser = [Chooser::Fifo, Chooser::Commit]
+        .into_iter()
+        .find(|c| format!("{c:?}") == std::env::var("TAPE_FAULT_CHOOSER").unwrap())
         .unwrap();
     let case = std::env::var("TAPE_FAULT_CASE").unwrap();
     let result = match case.as_str() {
@@ -1181,7 +1181,7 @@ fn schedule_fault_child() {
     eprintln!("Diverged(Schedule) at {at}");
 }
 
-fn replay_schedule_fault(bytes: &[u8], chooser: u8, case: &str, at: Option<u64>) {
+fn replay_schedule_fault(bytes: &[u8], chooser: Chooser, case: &str, at: Option<u64>) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tape");
     std::fs::write(&path, bytes).unwrap();
@@ -1194,7 +1194,7 @@ fn replay_schedule_fault(bytes: &[u8], chooser: u8, case: &str, at: Option<u64>)
             "--nocapture",
         ])
         .env("TAPE_FAULT_BYTES", path)
-        .env("TAPE_FAULT_CHOOSER", chooser.to_string())
+        .env("TAPE_FAULT_CHOOSER", format!("{chooser:?}"))
         .env("TAPE_FAULT_CASE", case)
         .output()
         .unwrap();

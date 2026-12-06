@@ -101,7 +101,7 @@ unsafe extern "C" fn open_first(context: *mut Context, _: *mut u8, input: *mut u
 fn promoted_waits(modes: &[Mode], rename: bool) -> Vec<Frame> {
     let mut store = Store::default();
     let mut capture = header(REVISION);
-    capture.kind = format::KIND_RUN;
+    capture.kind = format::TapeKind::Run(format::Grants::default());
     for &mode in modes {
         in_task(mode == Mode::Record, &mut |context| {
             // SAFETY: the root owns all handles and pins both server inputs

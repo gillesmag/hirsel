@@ -431,19 +431,15 @@ fn handle_like(like: u64, ordinal: u64) -> u64 {
 
 pub(super) fn header(build: [u8; 32]) -> Header {
     Header {
-        kind: KIND_CALL,
+        kind: TapeKind::Call,
         tape_id: std::array::from_fn(|i| 0x10 + i as u8),
         identity: b"app@1/main/run".to_vec(),
         revision: build,
         charge_policy: 0,
         limit: 1000,
         bound: 0,
-        chooser: CHOOSER_FIFO,
+        chooser: Chooser::Fifo,
         arg: b"arg".to_vec(),
-        net_rules: vec![],
-        secret_grants: vec![],
-        cred_grants: vec![],
-        env: None,
     }
 }
 pub(super) fn expect() -> Expect<'static> {
@@ -459,7 +455,7 @@ pub(super) fn expect() -> Expect<'static> {
 /// The scripted run's outcome, as vectors.py writes it: Failed with
 /// Fail("no data") then Overflow.
 pub(super) fn ending() -> Ending {
-    Ending::causes(END_FAILED, [(4, Some(&b"no data"[..])), (0, None)])
+    Ending::failed([(4, Some(&b"no data"[..])), (0, None)])
 }
 
 /// Record the scripted run into a fresh store; the store, observations and
@@ -567,19 +563,15 @@ fn xxh3_is_libxxhash_whole_and_in_two_parts() {
 #[test]
 fn the_encoder_writes_the_format_12_model_tape_byte_for_byte() {
     let h = Header {
-        kind: KIND_CALL,
+        kind: TapeKind::Call,
         tape_id: std::array::from_fn(|i| i as u8),
         identity: b"pkg/charge#0001".to_vec(),
         revision: std::array::from_fn(|i| i as u8),
         charge_policy: 1,
         limit: 1024,
         bound: 0,
-        chooser: CHOOSER_FIFO,
+        chooser: Chooser::Fifo,
         arg: b"arg-7".to_vec(),
-        net_rules: vec![],
-        secret_grants: vec![],
-        cred_grants: vec![],
-        env: None,
     };
     let mono = |v: u64| Frame::Op {
         task: 0,
@@ -655,7 +647,7 @@ fn network_outcomes_decode_with_exact_payloads() {
     let listen = hirsel_core_net::Rule::parse("Listen 127.0.0.1/32 0-65535").unwrap();
     let connect = hirsel_core_net::Rule::parse("Connect ::1/128 1-65535").unwrap();
     assert_eq!(
-        header.net_rules,
+        header.kind.grants().unwrap().net_rules,
         [listen, connect, listen].map(hirsel_core_net::GrantRule::Address)
     );
 
@@ -1261,9 +1253,14 @@ fn identical_operations_with_a_changed_result_diverge_at_end() {
         kind: Mismatch::Outcome,
     }));
     let returned = Ending::returned(&0u32.to_le_bytes());
-    let reordered = Ending::causes(END_FAILED, [(0, None), (4, Some(&b"no data"[..]))]);
-    let cancelled = Ending::causes(END_CANCELLED, [(4, Some(&b"no data"[..])), (0, None)]);
-    for changed in [returned, reordered, cancelled, ending().with_charge(64)] {
+    let reordered = Ending::failed([(0, None), (4, Some(&b"no data"[..]))]);
+    let cancelled = Ending::cancelled([(4, Some(&b"no data"[..])), (0, None)]);
+    let charged = Ending::Finished {
+        how: Finish::Failed,
+        outcome: Ending::causes([(4, Some(&b"no data"[..])), (0, None)]),
+        charge: 64,
+    };
+    for changed in [returned, reordered, cancelled, charged] {
         let (obs, fault, verdict) = replay(HAND, 70_000, Variant::Same, &changed).unwrap();
         assert_eq!((obs.len(), fault), (15, None), "the operations replay");
         assert_eq!(verdict, at_end, "{changed:?}");
@@ -1275,7 +1272,7 @@ fn identical_operations_with_a_changed_result_diverge_at_end() {
 /// the Fail texts (or compares only the outcome's kind).
 #[test]
 fn a_changed_failure_text_diverges_at_end() {
-    let changed = Ending::causes(END_FAILED, [(4, Some(&b"no date"[..])), (0, None)]);
+    let changed = Ending::failed([(4, Some(&b"no date"[..])), (0, None)]);
     let (_, fault, verdict) = replay(HAND, 70_000, Variant::Same, &changed).unwrap();
     assert_eq!(fault, None);
     assert_eq!(
@@ -1568,7 +1565,7 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
         in_task(mode == Mode::Record, &mut |context| {
             TASK.set(context);
             let mut h = header(REVISION);
-            h.kind = KIND_RUN;
+            h.kind = TapeKind::Run(Grants::default());
             // SAFETY: the provider and tape store grant are pinned outside this task.
             let (tape, _) =
                 unsafe { Tape::open(REVISION, (store, sd), b"t", mode, &h, &expect()) }.unwrap();
@@ -1874,7 +1871,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
 #[path = "test_frames.rs"]
 mod test_frames;
 use test_frames::{HAND, MODEL, XXH3};
-pub(super) use test_frames::{REVISION, in_task, tape_frames};
+pub(super) use test_frames::{REVISION, in_task, run_grants, secrets, tape_frames};
 
 #[path = "key_share_tests.rs"]
 mod key_share_tests;

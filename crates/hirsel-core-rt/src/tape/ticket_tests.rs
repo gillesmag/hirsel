@@ -26,7 +26,7 @@ fn fleet_ticket_keys_and_psks_stay_off_tape() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     let materials = [[0x45; 32], [0xb7; 32], [0x9a; 32], [0x82; 32]];
     for (i, policy) in ["wrap", "tls_ticket", "tls_psk(sha256)", "wrap mac"]
         .into_iter()
@@ -34,7 +34,7 @@ fn fleet_ticket_keys_and_psks_stay_off_tape() {
     {
         let path = dir.path().join(i.to_string());
         std::fs::write(&path, materials[i]).unwrap();
-        h.secret_grants.push(
+        run_grants(&mut h).secret_grants.push(
             SecretGrant::new(
                 &format!("key{i}"),
                 &format!("file:{}", path.display()),
@@ -61,7 +61,7 @@ fn fleet_ticket_keys_and_psks_stay_off_tape() {
             let files = &mut *host_file::files(ctx);
             files.secret_mac_tape = Some(tape.secret_mac());
             let mut keys = Vec::new();
-            for (i, grant) in h.secret_grants.iter().enumerate() {
+            for (i, grant) in secrets(&h).iter().enumerate() {
                 let key = if mode == Mode::Record {
                     Granted::read(grant.clone(), i as u64).unwrap().secret
                 } else {
@@ -169,11 +169,12 @@ fn unwrap_provenance_replays_without_laundering() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     let host_bytes = [0x53u8; 32];
     let path = dir.path().join("kek");
     std::fs::write(&path, host_bytes).unwrap();
-    h.secret_grants
+    run_grants(&mut h)
+        .secret_grants
         .push(SecretGrant::new("kek", &format!("file:{}", path.display()), "wrap").unwrap());
     let known_bytes = [0x11u8; 32];
     let crafted_opaque = hirsel_core_net::key_wrap::wrap_with_salt(
@@ -203,7 +204,7 @@ fn unwrap_provenance_replays_without_laundering() {
             let files = &mut *host_file::files(ctx);
             files.secret_mac_tape = Some(tape.secret_mac());
             let host_secret = if mode == Mode::Record {
-                Granted::read(h.secret_grants[0].clone(), 0).unwrap().secret
+                Granted::read(secrets(&h)[0].clone(), 0).unwrap().secret
             } else {
                 Secret::new(
                     Origin::root(Made::Granted(0)),

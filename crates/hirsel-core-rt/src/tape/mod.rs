@@ -372,10 +372,8 @@ impl ReplayInput {
 
 struct Startup {
     arg: Vec<u8>,
-    net_rules: Vec<hirsel_core_net::GrantRule>,
-    secret_grants: Vec<hirsel_core_net::SecretGrant>,
-    cred_grants: Vec<hirsel_core_net::CredGrant>,
-    env: Option<hirsel_core_net::EnvSnapshot>,
+    /// A replayed Run's recorded grants; none when recording or for a Call.
+    grants: format::Grants,
 }
 
 fn handle(generation: u32, ordinal: usize) -> u64 {

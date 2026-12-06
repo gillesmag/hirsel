@@ -25,7 +25,7 @@ pub const C_WRITE_FAILED: usize = 8;
 
 /// The chooser a recording's header names: commit order under an installed
 /// ScheduleScript, else FIFO.
-pub fn chooser() -> u8 {
+pub fn chooser() -> hirsel_tape_format::Chooser {
     #[cfg(any(feature = "unit-check", feature = "testing"))]
     {
         let task = crate::tasks::current_task();
@@ -38,10 +38,10 @@ pub fn chooser() -> u8 {
             unsafe { (*(*task).run).script.is_some() }
         };
         if scripted {
-            return hirsel_tape_format::CHOOSER_COMMIT;
+            return hirsel_tape_format::Chooser::Commit;
         }
     }
-    hirsel_tape_format::CHOOSER_FIFO
+    hirsel_tape_format::Chooser::Fifo
 }
 
 unsafe extern "Rust" {

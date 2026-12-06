@@ -7,7 +7,7 @@ use hirsel_rt_host::{
 fn host_key_share_public_points_replay() {
     let mut store = Store::default();
     let mut h = header(REVISION);
-    h.kind = KIND_RUN;
+    h.kind = TapeKind::Run(Grants::default());
     let mut points = [Vec::new(), Vec::new()];
     for mode in [Mode::Record, Mode::Replay] {
         in_task(mode == Mode::Record, &mut |context| {

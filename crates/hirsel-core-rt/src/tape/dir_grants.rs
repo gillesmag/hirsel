@@ -99,7 +99,7 @@ mod tests {
     fn served_dir_mounts_keep_aliases_and_reject_reused_generations() {
         let mut store = Store::default();
         let mut capture = header(REVISION);
-        capture.kind = hirsel_tape_format::KIND_RUN;
+        capture.kind = hirsel_tape_format::TapeKind::Run(hirsel_tape_format::Grants::default());
         for mode in [Mode::Record, Mode::Replay] {
             in_task(mode == Mode::Record, &mut |context| {
                 // SAFETY: the task owns its context and balances its limits.

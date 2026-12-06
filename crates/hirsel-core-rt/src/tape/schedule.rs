@@ -424,7 +424,7 @@ pub(super) struct Schedule {
     pub last: u64,
     dispatched_at: u64,
     next_task: u64,
-    chooser: u8,
+    chooser: format::Chooser,
     previous: Option<u64>,
     /// The running task ended a slice since the last dispatch. A recording
     /// writes it on the next `TURN`; a replay must arrive at that `TURN` the
@@ -432,10 +432,10 @@ pub(super) struct Schedule {
     sliced: bool,
 }
 impl Schedule {
-    pub(super) fn chooser(&self) -> u8 {
+    pub(super) fn chooser(&self) -> format::Chooser {
         self.chooser
     }
-    pub fn new(chooser: u8) -> Self {
+    pub fn new(chooser: format::Chooser) -> Self {
         Self {
             events: 0,
             last: 0,
@@ -503,7 +503,7 @@ impl Live {
         let Some(rep) = self.replayer.as_mut().filter(|_| self.fault.is_none()) else {
             return Turn::Fifo;
         };
-        let event = if self.schedule.chooser == format::CHOOSER_COMMIT {
+        let event = if self.schedule.chooser == format::Chooser::Commit {
             Turn::Event(self.schedule.previous)
         } else {
             Turn::Fifo
@@ -520,7 +520,7 @@ impl Live {
                 }
                 Frame::Grant { gap, .. } => (gap, Turn::Grant),
                 Frame::End { gap, ref ending } => {
-                    let turn = if ending.kind == END_DEADLOCK {
+                    let turn = if matches!(ending, Ending::Deadlock { .. }) {
                         Turn::Deadlock
                     } else {
                         Turn::Finish
@@ -550,7 +550,7 @@ impl Live {
                     point: format::TakePoint::Pump,
                     ..
                 } => (gap, Turn::Take),
-                Frame::Choose { .. } if self.schedule.chooser == format::CHOOSER_COMMIT => {
+                Frame::Choose { .. } if self.schedule.chooser == format::Chooser::Commit => {
                     return Turn::Event(None);
                 }
                 Frame::Choose { .. } => {
@@ -590,7 +590,8 @@ impl Live {
         if self.fault.is_some() {
             return;
         }
-        if self.schedule.chooser == format::CHOOSER_COMMIT && self.schedule.previous != Some(task) {
+        if self.schedule.chooser == format::Chooser::Commit && self.schedule.previous != Some(task)
+        {
             let index = index();
             if self.mode == Mode::Record {
                 self.write_input(Frame::Choose { gap: 0, index });
@@ -726,7 +727,7 @@ pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64
                 };
             }
             Ok(Frame::Choose { gap, .. })
-                if live.schedule.chooser() == format::CHOOSER_COMMIT && live.schedule.at(*gap) =>
+                if live.schedule.chooser() == format::Chooser::Commit && live.schedule.at(*gap) =>
             {
                 // This choice is checked by the issue's commit, after WAIT is ready.
                 return Wait::default();

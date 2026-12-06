@@ -74,7 +74,7 @@ fn run(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
     let (tape, pin) = tape_cli::portable::open(Path::new(&file), private.path())
         .map_err(|e| Failure::negative("TapeUnreadable", &e.to_string()))?;
     let header = match tape_cli::checked_header(&tape) {
-        Ok(header) if header.kind == hirsel_tape_format::KIND_RUN => header,
+        Ok(header) if matches!(header.kind, hirsel_tape_format::TapeKind::Run(_)) => header,
         Ok(_) => {
             return Err(Failure::negative(
                 "TapeKind",
@@ -300,7 +300,7 @@ pub(super) fn export(
         Ok(n)
     })
     .map_err(|e| Failure::input("tape", tape_cli::block_error(e)))?;
-    let route = (header.kind == hirsel_tape_format::KIND_RUN)
+    let route = matches!(header.kind, hirsel_tape_format::TapeKind::Run(_))
         .then(|| release_route(&header))
         .transpose()?;
     let pin = if state.is_some() || route.is_some_and(|(_, managed)| managed) {
