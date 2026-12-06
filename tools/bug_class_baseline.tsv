@@ -117,7 +117,6 @@ try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, Stop)	R
 try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, ServingEnded)	Runtime: ServingEnded/Stop: the service misses a lifecycle event
 try-send-drop	deploy/front/front_serving.hirsel	channel.try_send(own.slot, take lease)	Runtime: own slot: the serving lease is never returned
 try-send-drop	deploy/front/front_serving.hirsel	channel.try_send(own.slot, take back)	Runtime: own slot: the serving lease is never returned
-unbounded-read	crates/hirsel-core-driver/src/code_admission/closure.rs	Ok(Recipe::decode(&bytes, &Debit::unlimited())?)	Runtime (V-09): admission decodes store bytes without a budget
 unbounded-read	crates/hirsel-core-driver/src/code_admission/reservation.rs	.read(key.kind, &object, &Debit::unlimited())	Runtime (V-09): admission decodes store bytes without a budget
 unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	match read_stored_object(store, kind, object, &Debit::unlimited()) {	Runtime (V-09): admission decodes store bytes without a budget
 unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	&Debit::unlimited(),	Runtime (V-09): admission decodes store bytes without a budget

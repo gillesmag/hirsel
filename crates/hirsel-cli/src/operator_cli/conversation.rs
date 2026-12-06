@@ -273,17 +273,14 @@ impl Exchange<'_> {
                                             ),
                                         ));
                                     }
-                                    let recipe = read_stored_recipe(
-                                        &upload.store,
-                                        root,
-                                        Some(upload.limits.recipe_bytes),
-                                    )
-                                    .map_err(|e| {
-                                        Failure::input(
-                                            "recipe",
-                                            format!("recipe {}: {e}", hex::encode(&hash)),
-                                        )
-                                    })?;
+                                    let recipe =
+                                        read_stored_recipe(&upload.store, root, &upload.limits)
+                                            .map_err(|e| {
+                                                Failure::input(
+                                                    "recipe",
+                                                    format!("recipe {}: {e}", hex::encode(&hash)),
+                                                )
+                                            })?;
                                     template_upload = Some((
                                         a,
                                         Upload {

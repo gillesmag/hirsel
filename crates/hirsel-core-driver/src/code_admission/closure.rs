@@ -15,27 +15,44 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read};
 
-/// The bytes the code store holds for recipe `root`, checked against its name.
+/// The bytes the code store holds for recipe `root`, checked against its name and
+/// decoded within `limits`: an over-long recipe is `Limit(RecipeBytes)`, and its
+/// decode is charged to the same budget an admission attempt uses.
 pub fn read_stored_recipe(
     code: &super::CodeStore,
     root: ContentHash,
-    max: Option<usize>,
+    limits: &super::AdmissionLimits,
 ) -> io::Result<Recipe> {
-    let max = max.map_or(u64::MAX, |max| max as u64);
+    let max = limits.recipe_bytes as u64;
     let mut bytes = Vec::new();
     code.open(ObjectKind::Recipe, root)?
         .take(max.saturating_add(1))
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 <= max && Recipe::obsolete_root(&bytes, root) {
-        return Err(hirsel_core_ir::decode::DecodeError::Unsupported("code frame version").into());
-    }
-    if bytes.len() as u64 > max || Recipe::hash(&bytes) != root {
+    if bytes.len() as u64 > max {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "stored recipe hash or length",
+            io::ErrorKind::OutOfMemory,
+            AdmissionError::limit_with(
+                Limit::RecipeBytes,
+                LimitContext {
+                    recipe: Some(root),
+                    used: Some(bytes.len() as u64),
+                    limit: Some(max),
+                    ..LimitContext::default()
+                },
+            ),
         ));
     }
-    Ok(Recipe::decode(&bytes, &Debit::unlimited())?)
+    if Recipe::obsolete_root(&bytes, root) {
+        return Err(hirsel_core_ir::decode::DecodeError::Unsupported("code frame version").into());
+    }
+    if Recipe::hash(&bytes) != root {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            AdmissionError::Hash(root),
+        ));
+    }
+    let budget = super::limits::budget(limits, None);
+    Ok(Recipe::decode(&bytes, &budget.debit())?)
 }
 
 #[path = "placement.rs"]

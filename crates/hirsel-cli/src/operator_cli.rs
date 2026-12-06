@@ -193,11 +193,7 @@ impl Upload {
         let root = parse_root(root.ok_or("expected a recipe hash")?)?;
         let store = CodeStore::new(store.ok_or("requires --code-store DIR")?);
         let limits = bounds.admission()?;
-        let recipe = hirsel_core_driver::code_admission::read_stored_recipe(
-            &store,
-            root,
-            Some(limits.recipe_bytes),
-        )?;
+        let recipe = hirsel_core_driver::code_admission::read_stored_recipe(&store, root, &limits)?;
         Ok(Self {
             store,
             root,
@@ -579,7 +575,7 @@ fn pinned_image(
     let recipe = hirsel_core_driver::code_admission::read_stored_recipe(
         &CodeStore::new(state.join("code")),
         assembly.recipe,
-        None,
+        &hirsel_core_driver::code_admission::limits::local_admission_limits(),
     )?;
     if let Some(reason) = hirsel_core_driver::reachability::foreign_recording_refusal(&recipe) {
         eprintln!("replay: refused: {reason}");

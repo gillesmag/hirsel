@@ -166,7 +166,7 @@ pub(super) fn submission(
         let root = parse_root(positional.ok_or("expected a recipe hash")?)?;
         let store = code.ok_or("requires --code-store DIR")?;
         let limits = bounds.admission()?;
-        let recipe = read_stored_recipe(&store, root, Some(limits.recipe_bytes))?;
+        let recipe = read_stored_recipe(&store, root, &limits)?;
         let input = Input::Attested(root.0.to_vec());
         let upload = Upload {
             store,

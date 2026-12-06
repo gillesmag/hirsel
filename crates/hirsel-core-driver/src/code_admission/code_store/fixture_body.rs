@@ -306,7 +306,8 @@ fn assert_retired_frames(harness: &Harness) {
     assert!(matches!(error, AdmissionError::Unsupported(reason) if reason.contains("Republish")));
     let store = CodeStore::new(harness.root());
     let stored = store.put(ObjectKind::Recipe, &prior).unwrap();
-    let restore = crate::code_admission::read_stored_recipe(&store, stored.hash, None).unwrap_err();
+    let restore =
+        crate::code_admission::read_stored_recipe(&store, stored.hash, &limits()).unwrap_err();
     assert!(matches!(
         restore.get_ref().and_then(|error| error.downcast_ref::<hirsel_core_ir::decode::DecodeError>()),
         Some(hirsel_core_ir::decode::DecodeError::Unsupported(reason)) if reason.contains("Republish")
@@ -335,6 +336,36 @@ fn assert_retired_frames(harness: &Harness) {
             AdmissionError::Unsupported("code frame version")
         ));
     }
+}
+
+// V-09: a recipe read back from a code store is refused by the caller's recipe byte
+// limit and decoded under its decode budget, never with an unlimited payer.
+#[test]
+fn stored_recipe_reads_within_the_admission_limits() {
+    let harness = Harness::new(LARGE);
+    let fixture = Fixture::leaf();
+    let bytes = fixture.recipe.encode();
+    let store = CodeStore::new(harness.root());
+    let root = store.put(ObjectKind::Recipe, &bytes).unwrap().hash;
+    let refusal = |limits: &AdmissionLimits| {
+        let error = crate::code_admission::read_stored_recipe(&store, root, limits).unwrap_err();
+        (error.kind(), error.to_string())
+    };
+    let short = AdmissionLimits {
+        recipe_bytes: bytes.len() - 1,
+        ..limits()
+    };
+    let (kind, why) = refusal(&short);
+    assert_eq!(kind, std::io::ErrorKind::OutOfMemory);
+    assert!(why.starts_with("Limit(RecipeBytes"), "{why}");
+    let starved = AdmissionLimits {
+        decoded_bytes: 1,
+        ..limits()
+    };
+    let (kind, why) = refusal(&starved);
+    assert_eq!(kind, std::io::ErrorKind::OutOfMemory);
+    assert!(why.contains("Bytes (used="), "{why}");
+    crate::code_admission::read_stored_recipe(&store, root, &limits()).unwrap();
 }
 
 #[test]

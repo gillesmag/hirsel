@@ -209,7 +209,7 @@ impl Inputs {
                     Failure::input("template", "a Fixed class requires an attested code store")
                 })?;
                 template
-                    .resolve_bindings(&proof.store, proof.limits.recipe_bytes)
+                    .resolve_bindings(&proof.store, &proof.limits)
                     .map_err(|why| {
                         Failure::input("template", format!("Places `{}`: {why}", class.param))
                     })?;

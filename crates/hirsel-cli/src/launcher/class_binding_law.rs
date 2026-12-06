@@ -59,8 +59,7 @@ fn fixed_class_projects_the_verified_secret_slots() {
         recipe: root.0,
         bindings: Vec::new(),
     };
-    line.resolve_bindings(&code, control_limits().recipe_bytes)
-        .unwrap();
+    line.resolve_bindings(&code, &control_limits()).unwrap();
     let id = attempt(51);
     rig.ask(Request::Admit(
         group(),

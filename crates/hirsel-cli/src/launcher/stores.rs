@@ -80,9 +80,12 @@ impl Stores {
 
 impl Stores {
     fn image(&self, record: hirsel_core_driver::AssemblyRecord) -> Result<Image, String> {
-        let recipe =
-            hirsel_core_driver::code_admission::read_stored_recipe(&self.code, record.recipe, None)
-                .map_err(|e| format!("recipe: {e}"))?;
+        let recipe = hirsel_core_driver::code_admission::read_stored_recipe(
+            &self.code,
+            record.recipe,
+            &hirsel_core_driver::code_admission::limits::local_admission_limits(),
+        )
+        .map_err(|e| format!("recipe: {e}"))?;
         hirsel_core_driver::foreign_archive::late_load::require_stored_p3(
             self.compiler,
             &recipe,
@@ -201,7 +204,7 @@ impl Images for Stores {
             let recipe = hirsel_core_driver::code_admission::read_stored_recipe(
                 &self.code,
                 record.recipe,
-                None,
+                &hirsel_core_driver::code_admission::limits::local_admission_limits(),
             )?;
             let key = key_of;
             code.insert(key(ObjectKind::Recipe, record.recipe));
