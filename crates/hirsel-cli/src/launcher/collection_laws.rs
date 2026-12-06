@@ -464,8 +464,8 @@ fn entries_under(dir: &Path) -> BTreeSet<String> {
 
 /// An asset collection keeps the generations the root set names and those staged since the
 /// fence, with every blob a kept generation was copied from, and removes every other
-/// generation, blob, stage and blob temporary. Once nothing is kept, nothing but the two
-/// asset directories is left (launch.md "Collect").
+/// generation, blob, stage and blob temporary, whatever kind of entry holds the name. Once
+/// nothing is kept, nothing but the two asset directories is left (launch.md "Collect").
 #[test]
 fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
     let mut rig = rig(&[]);
@@ -492,6 +492,11 @@ fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
     fs::create_dir_all(stage.join("tree/web")).unwrap();
     let part = assets.join("blobs/.part-00000000000000090000000000000009-0");
     fs::write(&part, b"half").unwrap();
+    // Entries under a digest's name that are no generation and no blob.
+    let stray = assets.join("generations").join("ab".repeat(32));
+    fs::write(&stray, b"not a generation").unwrap();
+    let stray_blob = assets.join("blobs").join("cd".repeat(32));
+    fs::create_dir_all(stray_blob.join("x")).unwrap();
 
     assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
     let fresh = stage_assets(&mut rig, 3, &[("web/fresh.txt", b"fresh")]);
@@ -510,6 +515,10 @@ fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
     assert!(
         !stage.exists() && !part.exists(),
         "a dead launcher's debris stayed"
+    );
+    assert!(
+        !stray.exists() && !stray_blob.exists(),
+        "a file named as a generation or a directory named as a blob stayed"
     );
     drop(super::assets::open_tree(&rig.dir.path().join("state"), &rooted).unwrap());
     let kept = generation(&rooted).join("tree/web/one.txt");

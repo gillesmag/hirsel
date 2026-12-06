@@ -16,7 +16,9 @@
 //!
 //! A collection (`collect`) removes each generation that neither the host's root set, a
 //! child the launcher holds, nor a staging since the collection fence names, and each blob
-//! no kept generation or pending staging names.
+//! no kept generation or pending staging names. It deletes beneath the open `generations/`
+//! and `blobs/` directories without following a link, and an entry of any kind under a
+//! digest's name goes like a generation or blob would.
 use super::session::{Attempt, Event, Group, ManifestFile};
 use hirsel_core_ids::hex;
 use hirsel_host_tools::durable_publish;
@@ -394,6 +396,8 @@ fn validate_roots(roots: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Make a published generation writable again, so a law can damage or move it.
+#[cfg(test)]
 fn make_tree_writable(path: &Path) {
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {

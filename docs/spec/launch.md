@@ -3524,7 +3524,9 @@ read it from the same serving record. Fleet's claim protocol is specified in
   tree under a generation's name. It then removes each blob in `STATE/assets/blobs` that no
   kept generation and no pending staging names, and each stage (`.stage-*`) or blob
   temporary (`.part-*`) no pending staging writes: one left there was left by a launcher
-  that stopped. A failure removing any of them answers `CollectFailed`, as for objects.
+  that stopped. Whatever kind of entry holds a removed name goes with it, and every delete
+  is relative to the open `generations/` or `blobs/` directory and follows no link. A
+  failure removing any of them answers `CollectFailed`, as for objects.
 
   An object synced under a reservation is therefore either named by a pending row that was
   durable before the host's snapshot, or still reserved when the launcher unlinks. The

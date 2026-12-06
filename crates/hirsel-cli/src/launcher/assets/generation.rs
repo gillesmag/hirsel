@@ -1,11 +1,13 @@
 //! Immutable asset generations and the tree a start is handed (see [`super`]).
-use super::{copy_hashed, generations_dir, make_tree_readonly, make_tree_writable};
+use super::{copy_hashed, generations_dir, make_tree_readonly};
 use crate::host::spawn::open_beneath;
+use crate::launcher::group_dir::remove_entry;
 use crate::launcher::session::Attempt;
 use hirsel_core_ids::hex;
 use hirsel_host_tools::durable_publish_new;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -33,20 +35,20 @@ pub(super) fn materialize(
     let generation = generations_dir.join(&name);
     fs::create_dir_all(generations_dir)
         .map_err(|e| format!("create asset generations directory: {e}"))?;
+    let generations =
+        open_dir(generations_dir).map_err(|e| format!("open asset generations directory: {e}"))?;
     if fs::symlink_metadata(&generation).is_ok() {
-        let whole = open_dir(generations_dir)
-            .map_err(|e| e.to_string())
-            .and_then(|dir| open_whole(dir.as_fd(), &digest));
-        if whole.is_ok() {
+        if open_whole(generations.as_fd(), &digest).is_ok() {
             return Ok(digest.to_vec());
         }
         // Something left under this name is not the whole generation: never serve it, build
         // it again.
-        remove_generation(generations_dir, &name)
+        remove_generation(generations_dir, generations.as_fd(), &name)
             .map_err(|e| format!("remove partial asset generation {name}: {e}"))?;
     }
-    let stage = generations_dir.join(format!(".stage-{:016x}{:016x}", attempt.hi, attempt.lo));
-    remove_tree(&stage);
+    let stage_name = format!(".stage-{:016x}{:016x}", attempt.hi, attempt.lo);
+    let stage = generations_dir.join(&stage_name);
+    let _ = remove_entry(generations.as_fd(), OsStr::new(&stage_name));
     let built = build_generation(blobs_dir, &stage, roots, files, &manifest).and_then(|()| {
         step("publish")?;
         match durable_publish_new(&stage, &generation) {
@@ -57,7 +59,7 @@ pub(super) fn materialize(
         }
     });
     // Published, the stage name is gone; otherwise this drops the partial tree.
-    remove_tree(&stage);
+    let _ = remove_entry(generations.as_fd(), OsStr::new(&stage_name));
     built.map(|()| digest.to_vec())
 }
 
@@ -116,38 +118,24 @@ fn build_generation(
     make_tree_readonly(stage).map_err(|e| format!("make asset generation read-only: {e}"))
 }
 
-/// Remove `path` and everything under it, read-only or not, if it exists.
-fn remove_tree(path: &Path) {
-    let _ = remove_tree_checked(path);
-}
-
-/// Remove the generation `name` under `generations_dir`. It is first renamed to a stage
-/// name, so a removal cut short leaves a `.stage-` entry the next collection removes, never
-/// a partial tree under a generation's name.
-pub(super) fn remove_generation(generations_dir: &Path, name: &str) -> io::Result<()> {
-    let doomed = generations_dir.join(format!(".stage-gone-{name}"));
-    remove_tree_checked(&doomed)?;
+/// Remove the generation `name` from `generations/`, open as `generations` at
+/// `generations_dir`. It is first renamed to a stage name, so a removal cut short leaves a
+/// `.stage-` entry the next collection removes, never a partial tree under a generation's
+/// name. Each delete is relative to the open directory and follows no link, and an entry of
+/// any kind under the name goes.
+pub(super) fn remove_generation(
+    generations_dir: &Path,
+    generations: BorrowedFd<'_>,
+    name: &str,
+) -> io::Result<()> {
+    let doomed = format!(".stage-gone-{name}");
+    remove_entry(generations, OsStr::new(&doomed))?;
     // Published under the stage name, with `generations/` synced, before any of it goes.
-    match durable_publish_new(&generations_dir.join(name), &doomed) {
+    match durable_publish_new(&generations_dir.join(name), &generations_dir.join(&doomed)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         moved => moved?,
     }
-    remove_tree_checked(&doomed)
-}
-
-/// [`remove_tree`], answering why something stayed.
-pub(super) fn remove_tree_checked(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-        Ok(_) => {
-            make_tree_writable(path);
-            match fs::remove_dir_all(path) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-                removed => removed,
-            }
-        }
-    }
+    remove_entry(generations, OsStr::new(&doomed))
 }
 
 /// Open the read-only `tree` of the generation `assets` names, once [`open_whole`] finds it
@@ -224,7 +212,7 @@ fn open_whole(generations: BorrowedFd<'_>, digest: &[u8; 32]) -> Result<OwnedFd,
 }
 
 /// The directory at `path`, opened to reach what is beneath it.
-fn open_dir(path: &Path) -> io::Result<OwnedFd> {
+pub(super) fn open_dir(path: &Path) -> io::Result<OwnedFd> {
     Ok(rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,

@@ -134,7 +134,7 @@ impl GroupDirs {
 /// Remove `name` beneath `dir` without following a link: a directory after its contents,
 /// anything else by unlinking it. Entry names are carried as raw bytes, so a name a child
 /// wrote that is not UTF-8 is removed like any other.
-fn remove_entry(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+pub(in crate::launcher) fn remove_entry(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     let stat = match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
         Err(rustix::io::Errno::NOENT) => return Ok(()),
@@ -147,6 +147,12 @@ fn remove_entry(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
         };
     }
     let child = open_beneath(dir, name)?;
+    // A directory left read-only (an asset generation's tree, a child's module cache) is
+    // made writable through its own descriptor before it is emptied.
+    let owner = Mode::from_raw_mode(stat.st_mode as _);
+    if !owner.contains(Mode::WUSR | Mode::XUSR) {
+        rustix::fs::fchmod(&child, owner | Mode::RWXU)?;
+    }
     let mut names = Vec::new();
     for entry in rustix::fs::Dir::read_from(&child)? {
         let entry = entry?;
