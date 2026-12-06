@@ -52,24 +52,38 @@ fn collect_periodically(take timer: (Clock, Sender[platform.Input], u64)) waits 
     }
 }
 
+const ACCEPT_BACKOFF_MS: u64 = 50u64
+
 type Accepter: send {
     listener: UnixListener,
+    clock: Clock,
     link: bool,
     to: Sender[platform.Input]
 }
 
 // Posts each accepted operator connection; the listener admits only the operator's UID.
 fn accept_operators(take seed: Accepter) -> () waits {
-    let Accepter(listener: take listener, link, to: take to) = take seed
+    let Accepter(listener: take listener, clock, link, to: take to) = take seed
     let mut l = take listener
-    while let Ok(take s) = host.accept_unix(mut l, Never) {
-        let joined: platform.Input = if link {
-            LinkJoined(take s)
-        } else {
-            Joined(take s)
-        }
-        if let Error(_) = channel.send(to, take joined) {
-            return
+    loop {
+        match host.accept_unix(mut l, Never) {
+            Ok(take s) => {
+                let joined: platform.Input = if link {
+                    LinkJoined(take s)
+                } else {
+                    Joined(take s)
+                }
+                if let Error(_) = channel.send(to, take joined) {
+                    return
+                }
+            },
+            Error(Exhausted) => {
+                host.sleep_until(
+                    clock,
+                    std.clock.deadline_after_ms(host.mono_ns(clock), ACCEPT_BACKOFF_MS),
+                )
+            },
+            Error(_) => return,
         }
     }
 }
@@ -130,6 +144,7 @@ const JOURNAL_SOCKET: String = "fleet-journal.sock"
 
 type JournalAccepter: send {
     listener: UnixListener,
+    clock: Clock,
     to: Sender[platform.Input]
 }
 
@@ -149,15 +164,26 @@ fn read_journal_session(mut r: ReadHalf) -> Option[u64] waits {
 }
 
 fn accept_journal(take seed: JournalAccepter) -> () waits {
-    let JournalAccepter(listener: take listener, to: take to) = take seed
+    let JournalAccepter(listener: take listener, clock, to: take to) = take seed
     let mut l = take listener
-    while let Ok(take s) = host.accept_unix(mut l, Never) {
-        let (take rd, take wr) = net.split(take s)
-        let mut r = take rd
-        if let Some(session) = read_journal_session(mut r) {
-            if let Error(_) = channel.send(to, JournalJoined(session, take r, take wr)) {
-                return
-            }
+    loop {
+        match host.accept_unix(mut l, Never) {
+            Ok(take s) => {
+                let (take rd, take wr) = net.split(take s)
+                let mut r = take rd
+                if let Some(session) = read_journal_session(mut r) {
+                    if let Error(_) = channel.send(to, JournalJoined(session, take r, take wr)) {
+                        return
+                    }
+                }
+            },
+            Error(Exhausted) => {
+                host.sleep_until(
+                    clock,
+                    std.clock.deadline_after_ms(host.mono_ns(clock), ACCEPT_BACKOFF_MS),
+                )
+            },
+            Error(_) => return,
         }
     }
 }
@@ -522,7 +548,7 @@ pub fn main(
         Some(task.spawn(
             tasks,
             bytes 1048576u64,
-            JournalAccepter(listener: take journal_listener, to: channel.sender(to)),
+            JournalAccepter(listener: take journal_listener, clock: c, to: channel.sender(to)),
             accept_journal,
         ))
     } else {
@@ -531,13 +557,13 @@ pub fn main(
     let accepting = task.spawn(
         tasks,
         bytes 1048576u64,
-        Accepter(listener: take listener, link: false, to: channel.sender(to)),
+        Accepter(listener: take listener, clock: c, link: false, to: channel.sender(to)),
         accept_operators,
     )
     let link_accepting = task.spawn(
         tasks,
         bytes 1048576u64,
-        Accepter(listener: take link_listener, link: true, to: channel.sender(to)),
+        Accepter(listener: take link_listener, clock: c, link: true, to: channel.sender(to)),
         accept_operators,
     )
     let collecting = task.spawn(

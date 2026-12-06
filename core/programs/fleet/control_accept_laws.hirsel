@@ -1,0 +1,118 @@
+type AcceptFaultServer: send {
+    port: Served[NetOp],
+    clock: Clock,
+    wire: Bytes,
+    report: Sender[(u64, u64, u64)]
+}
+
+fn serve_accept_clock(take world: std.sim.world.World) waits {
+    let mut running = take world
+    std.sim.world.run(mut running)
+}
+
+fn serve_accept_faults(take job: AcceptFaultServer) waits {
+    let AcceptFaultServer(port: take p, clock, wire: take wire, report: take report) = take job
+    let mut port = take p
+    let mut accepts = 0u64
+    let mut t1 = 0u64
+    let mut t2 = 0u64
+    let mut offset = 0u64
+    while let Some(take call) = provide.next(mut port) {
+        let mut c = take call
+        match provide.net_op(c) {
+            ListenUnix(..) => {
+                let _ = provide.reply(mut port, take c, provide.net_reply(UnixListening(1u64)))
+            },
+            AcceptUnix(listener: 1u64) => {
+                accepts += 1u64
+                if accepts == 1u64 {
+                    t1 = host.mono_ns(clock)
+                    let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Exhausted)))
+                } else if accepts == 2u64 {
+                    t2 = host.mono_ns(clock)
+                    let _ = provide.reply(mut port, take c, provide.net_reply(UnixSocket(2u64)))
+                } else {
+                    // Non-Exhausted error keeps its current exit behaviour.
+                    let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Other(9u32))))
+                    let _ = channel.send(report, (accepts, t1, t2))
+                }
+            },
+            Recv(socket: 2u64, room, max) => {
+                let left = list.len(wire) - offset
+                let n = std.order.min(std.order.min(room, max), left)
+                let _ = provide.fill(mut port, mut c, list.slice(wire, offset, offset + n))
+                offset += n
+                let _ = provide.reply(mut port, take c, provide.net_reply(Count(n)))
+            },
+            Released(..) => {
+                let _ = take c
+            },
+            _ => {
+                let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Denied)))
+            },
+        }
+    }
+}
+
+fn framed_fleet_time_ask() -> Bytes {
+    let co: std.codec.Codec[live.OperatorAsk] = std.codec.of()
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut body, ReadFleetTime))
+    let mut wire: Bytes = list.with_capacity(4u64 + list.len(body))
+    std.codec.put_u32(mut wire, int.narrow(list.len(body)))
+    for b in body {
+        list.push(mut wire, b)
+    }
+    take wire
+}
+
+/// An Exhausted accept backs off ~50 ms and keeps the Fleet operator accept loop alive;
+/// a subsequent non-Exhausted error still ends the loop.
+@test
+fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
+    let (take world, clock) = std.sim.world.new(1u64, 0u64, 1700000000000u64)
+    let time = task.spawn(tasks, bytes 65536u64, take world, serve_accept_clock)
+    let (network, take port) = provide.net(bytes 65536u64)
+    let (
+        report_tx,
+        report_rx,
+    ): (Sender[(u64, u64, u64)], Receiver[(u64, u64, u64)]) = channel.new(1u64)
+    let server = task.spawn(
+        tasks,
+        bytes 262144u64,
+        AcceptFaultServer(
+            port: take port,
+            clock,
+            wire: framed_fleet_time_ask(),
+            report: take report_tx,
+        ),
+        serve_accept_faults,
+    )
+    let listener = result.unwrap(host.listen_unix(network, "fleet", "fleet.sock", 16u16))
+    let (to, from): (Sender[Request], Receiver[Request]) = channel.new(4u64)
+    let accepting = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        Accepter(listener: take listener, placement: false, clock, to: take to),
+        accept_operators,
+    )
+    let Ok(Request(ask: take asked, output: take _out)) = channel.receive(from) else {
+        let _ = task.cancel_join(take accepting)
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take time)
+        fail("accept_operators ended on Error(Exhausted) instead of backing off and continuing")
+    }
+    let ReadFleetTime = asked else {
+        fail("unexpected operator ask after Exhausted recovery")
+    }
+    // Third accept returns Other(9), ending the accept loop cleanly.
+    let _ = task.join(take accepting)
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take time)
+    let Ok((accepts, t1, t2)) = channel.try_receive(report_rx) else {
+        fail("missing accept fault report")
+    }
+    assert(accepts == 3u64)
+    assert(t2 >= t1 + 50000000u64)
+    Ok(())
+}

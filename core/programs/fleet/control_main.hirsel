@@ -18,6 +18,8 @@ const TURN_NS: u64 = 5000000u64
 
 const EXCHANGE_MS: u64 = 5000u64
 
+const ACCEPT_BACKOFF_MS: u64 = 50u64
+
 const POLL_NS: u64 = 200000000u64
 
 // A wait gives up after this many polls in a row found no controller.
@@ -44,7 +46,18 @@ fn within(c: Clock, ms: u64) -> Until {
 fn accept_operators(take seed: Accepter) -> () waits {
     let Accepter(listener: take listener, placement, clock: clock, to: take to) = take seed
     let mut l = take listener
-    while let Ok(take s) = host.accept_unix(mut l, Never) {
+    loop {
+        let s = match host.accept_unix(mut l, Never) {
+            Ok(take s) => take s,
+            Error(Exhausted) => {
+                host.sleep_until(
+                    clock,
+                    std.clock.deadline_after_ms(host.mono_ns(clock), ACCEPT_BACKOFF_MS),
+                )
+                continue
+            },
+            Error(_) => return,
+        }
         let (take input, take output) = net.split(take s)
         let mut r = take input
         let Some(take body) = runner.read_frame(mut r, FRAME, within(clock, EXCHANGE_MS)) else {
