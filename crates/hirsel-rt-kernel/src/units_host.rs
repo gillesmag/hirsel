@@ -7,7 +7,10 @@ use crate::{
 use std::{
     collections::VecDeque,
     io,
-    sync::{Arc, Condvar, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -63,7 +66,11 @@ type Call = *mut (dyn FnMut() + Send);
 pub struct HostJob(JobKind);
 
 enum JobKind {
-    Borrowed { call: Call, reply: *const Reply },
+    Borrowed {
+        call: Call,
+        reply: *const Reply,
+        panicked: *const AtomicBool,
+    },
     Charged(Arc<ChargedJob>),
 }
 // SAFETY: the Unit's wait pins the borrowed call. An admitted charged call
@@ -73,6 +80,7 @@ unsafe impl Send for HostJob {}
 struct ChargedJob {
     call: Call,
     reply: Reply,
+    panicked: AtomicBool,
     finished: Mutex<bool>,
     drained: Condvar,
 }
@@ -140,12 +148,18 @@ pub struct State {
     threads: Vec<thread::JoinHandle<()>>,
 }
 
+type Finished = Vec<thread::JoinHandle<()>>;
+
 impl State {
-    fn keep(&mut self, thread: thread::JoinHandle<()>) {
-        for done in self.threads.extract_if(.., |handle| handle.is_finished()) {
-            done.join().unwrap();
-        }
+    /// Keep `thread` and take out the handles that have finished. The caller
+    /// joins them after releasing the lock.
+    fn keep(&mut self, thread: thread::JoinHandle<()>) -> Finished {
+        let done = self
+            .threads
+            .extract_if(.., |handle| handle.is_finished())
+            .collect();
         self.threads.push(thread);
+        done
     }
 
     fn live(&self) -> usize {
@@ -211,7 +225,9 @@ impl Helpers {
                     s.peers -= 1;
                     crate::run_stop::Stop::from_static(b"HostThreads")
                 })?;
-            s.keep(handle);
+            let done = s.keep(handle);
+            drop(s);
+            reap(done);
             return Ok(());
         }
 
@@ -225,6 +241,7 @@ impl Helpers {
             (reserve, 0)
         };
         let headroom = s.live() < total.saturating_sub(keep_clear);
+        let mut done = Finished::new();
         s.lanes[which].jobs.push_back(job);
         s.update_peaks();
         let lane = &mut s.lanes[which];
@@ -243,7 +260,7 @@ impl Helpers {
             {
                 Ok(handle) => {
                     lane.live += 1;
-                    s.keep(handle);
+                    done = s.keep(handle);
                     s.update_peaks();
                 }
                 Err(error) if lane.live > 0 && transient(&error) => {
@@ -258,6 +275,8 @@ impl Helpers {
             }
         }
         pool.ready[which].notify_one();
+        drop(s);
+        reap(done);
         Ok(())
     }
 
@@ -272,9 +291,7 @@ impl Helpers {
                 .position(|queued| matches!(&queued.0, JobKind::Charged(held) if std::ptr::eq(held.as_ref(), job)))
                 .and_then(|index| jobs.remove(index))
         };
-        if let Some(removed) = removed {
-            complete(removed);
-        }
+        drop(Completion(removed));
     }
 
     /// A peer serves calls until it idles out. The only idle peer stays, so
@@ -282,10 +299,11 @@ impl Helpers {
     fn peer(p: &Pool, mut job: HostJob) {
         let pool = &p.helpers;
         loop {
-            execute(&job);
+            let done = Completion(Some(job));
+            done.execute();
             let mut s = pool.state.lock().unwrap();
             s.peers -= 1;
-            complete(job);
+            drop(done);
             s.idle_peers += 1;
             let wait = if s.idle_peers == 1 {
                 Duration::MAX
@@ -309,12 +327,14 @@ impl Helpers {
 
     fn run(p: &Pool, which: usize) {
         let pool = &p.helpers;
+        let seat = Seat { pool, which };
         let mut s = pool.state.lock().unwrap();
         loop {
             if let Some(job) = s.lanes[which].jobs.pop_front() {
                 drop(s);
-                execute(&job);
-                complete(job);
+                let done = Completion(Some(job));
+                done.execute();
+                drop(done);
                 s = pool.state.lock().unwrap();
                 continue;
             }
@@ -335,7 +355,7 @@ impl Helpers {
                 break;
             }
         }
-        s.lanes[which].live -= 1;
+        seat.leave(&mut s);
     }
 
     pub(super) fn shutdown(&self) {
@@ -348,9 +368,7 @@ impl Helpers {
             self.peer_ready.notify_all();
             std::mem::take(&mut state.threads)
         };
-        for thread in threads {
-            thread.join().unwrap();
-        }
+        reap(threads);
     }
 
     pub fn report(&self) -> (usize, usize, u64) {
@@ -363,14 +381,72 @@ fn transient(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(libc::EAGAIN | libc::ENOMEM))
 }
 
-fn execute(job: &HostJob) {
-    let call = match &job.0 {
-        JobKind::Borrowed { call, .. } => *call,
-        JobKind::Charged(job) => job.call,
-    };
-    // SAFETY: the job's Unit pins the call through helper completion.
-    unsafe { (*call)() };
+/// Join helper threads that have finished. A helper catches its call's
+/// panic, so a join error is only a helper fault after its Reply was posted.
+fn reap(done: Finished) {
+    for thread in done {
+        let _ = thread.join();
+    }
 }
+
+/// A helper's lane seat. Its normal exit leaves under the lock that decided
+/// it; an unwind gives the seat back on the way out.
+struct Seat<'a> {
+    pool: &'a Helpers,
+    which: usize,
+}
+
+impl Seat<'_> {
+    fn leave(self, s: &mut State) {
+        s.lanes[self.which].live -= 1;
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Seat<'_> {
+    fn drop(&mut self) {
+        let mut s = self
+            .pool
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        s.lanes[self.which].live -= 1;
+    }
+}
+
+/// A taken job. Dropping it posts the Reply exactly once on every exit of
+/// its helper, unwind included.
+struct Completion(Option<HostJob>);
+
+impl Completion {
+    /// Run the call. A panic stays on this helper: it is marked on the job
+    /// and the issuing Unit turns it into a run stop after its wait.
+    fn execute(&self) {
+        let Some(job) = &self.0 else { return };
+        let (call, panicked) = match &job.0 {
+            JobKind::Borrowed { call, panicked, .. } => (*call, *panicked),
+            JobKind::Charged(job) => (job.call, &raw const job.panicked),
+        };
+        // SAFETY: the job's Unit pins the call through helper completion.
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*call)() }));
+        if let Err(payload) = ran {
+            // SAFETY: the flag lives with the Reply, pinned until completion.
+            unsafe { (*panicked).store(true, Ordering::Release) };
+            // A payload whose drop panics must not unwind past the Reply.
+            std::mem::forget(payload);
+        }
+    }
+}
+
+impl Drop for Completion {
+    fn drop(&mut self) {
+        if let Some(job) = self.0.take() {
+            complete(job);
+        }
+    }
+}
+
+const HOST_CALL_PANIC: Stop = Stop::from_static(b"HostCallPanic");
 
 fn complete(job: HostJob) {
     match job.0 {
@@ -393,18 +469,23 @@ pub(super) fn run_off_slot(class: HostCall, call: &mut (dyn FnMut() + Send)) -> 
         return false;
     }
     let reply = Reply::new();
+    let panicked = AtomicBool::new(false);
     let issued = Helpers::try_enqueue(
         &pool(),
         class,
         HostJob(JobKind::Borrowed {
             call: erase_call_lifetime(call),
             reply: &reply,
+            panicked: &panicked,
         }),
     );
     if let Err(stop) = issued {
         run_stop::raise(stop);
     }
     reply.wait();
+    if panicked.load(Ordering::Acquire) {
+        run_stop::raise(HOST_CALL_PANIC);
+    }
     true
 }
 
@@ -436,6 +517,7 @@ pub(super) fn run_off_slot_charged(
     let job = Arc::new(ChargedJob {
         call: erase_call_lifetime(call),
         reply: Reply::new(),
+        panicked: AtomicBool::new(false),
         finished: Mutex::new(false),
         drained: Condvar::new(),
     });
@@ -479,7 +561,12 @@ pub(super) fn run_off_slot_charged(
         unit.active_turn().stackful.set(false);
         pool().memory.release_stackful();
     }
+    let panicked = job.panicked.load(Ordering::Acquire);
     drop(local.charged_call.take());
+    if panicked {
+        run_stop::record(HOST_CALL_PANIC);
+        return Err(HOST_CALL_PANIC);
+    }
     Ok(())
 }
 

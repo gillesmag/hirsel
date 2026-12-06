@@ -102,6 +102,10 @@ fn run_host_pool_case() {
         exercise_place_stop(plan, pollers, case == "reused-stop");
         return;
     }
+    if case == "host-call-panic" {
+        exercise_host_call_panic(plan, pollers);
+        return;
+    }
     if case == "off-pool-funding" {
         let result = launch_planned(plan, pollers, &|| u8::from(!off_pool_refunds()), 0).unwrap();
         assert_eq!(
@@ -337,6 +341,41 @@ fn exercise_place_stop(plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPolle
         !STALE_POST_QUEUED.load(Ordering::Relaxed),
         "retired waiter queued a sibling"
     );
+}
+
+// Invariant B: a panicking host call still posts its Reply. The issuing
+// Unit's wait returns a stop by name, and the lane's next call runs.
+fn exercise_host_call_panic(plan: UntiedPlan, pollers: Arc<hirsel_core_net::SlotPollers>) {
+    use hirsel_rt_kernel::{
+        context,
+        run_stop::{EndReason, Execution, current_execution},
+        unit::ledger::charge::Held,
+        units::off_slot_charged,
+    };
+    static CHECKED: AtomicUsize = AtomicUsize::new(0);
+    let action = || {
+        let context = context::new(1 << 20);
+        let charge = Held::admit(&context, 4096).unwrap();
+        let stop = off_slot_charged(charge, || -> () { panic!("host call panics") })
+            .err()
+            .unwrap();
+        assert_eq!(stop.as_bytes(), b"HostCallPanic");
+        assert!(matches!(
+            current_execution().unwrap().end_reason(),
+            Some(EndReason::RunStop(stop)) if stop.as_bytes() == b"HostCallPanic"
+        ));
+        assert_eq!(off_slot(HostCall::Bounded, || 42), 42);
+        CHECKED.store(1, Ordering::Release);
+        0
+    };
+    let place = Box::leak(Box::new(Execution::for_units(Box::leak(Box::new(action)))));
+    let _ = hirsel_rt_kernel::units::launch::launch_executions(plan, pollers, &[place], 0);
+    assert_eq!(CHECKED.load(Ordering::Acquire), 1);
+}
+
+#[test]
+fn panicking_host_call_stops_its_run_and_frees_the_lane() {
+    check_host_case("host-call-panic");
 }
 
 fn check_host_case(case: &str) {
