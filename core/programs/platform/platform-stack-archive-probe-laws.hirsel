@@ -1,0 +1,268 @@
+// A probe or a restarted Catalog's open of a root with a managed PITR archive (fleet.md "A release
+// changes the retention policy"). The probe of an Undecided policy cutover is selected under
+// the intent's revision r, which resolving the deploy may advance to r+1; the probe is
+// resolved first and never accepted, and the next start selects and mints r+1. A probe or a
+// candidate whose deploy commits no policy resumes the receipted decision at its revision.
+
+// Root `control`'s release at `request` of image `assembly`, keeping 7 days of PITR history.
+fn seven_day_begin(r: Rig, request: u64, assembly: Bytes) -> operator.Ask waits {
+    let BeginAsk(
+        id,
+        subject,
+        _,
+        assets,
+        grants,
+        spec,
+        dry,
+    ) = stack_archive_single_begin(r, request, Some(7u32)) else {
+        fail("the release is not a Begin")
+    }
+    BeginAsk(id, subject, AttestedBegin(clone(assembly)), assets, grants, spec, dry)
+}
+
+// Root `control`'s release of image `assembly` at `request`: both ends arrive with no answer
+// and no open, so nothing proves the install and the deploy is Undecided. Gives the probe's
+// plan.
+fn undecided_cutover(
+    mut r: Rig,
+    rnd: Random,
+    request: u64,
+    assembly: Bytes,
+    conn: u64,
+) -> ArchiveLaunchPlan waits {
+    let ask = seven_day_begin(r, request, clone(assembly))
+    let old = last(r, "control")
+    let go = stack_archive_prepare(mut r, "control", take ask, conn, assembly)
+    pump(mut r, take go)
+    let _ = stack_archive_select(mut r, rnd, "control", conn + 1u64)
+    let candidate = last(r, "control")
+    finish(mut r, candidate, Signal(9i32), None)
+    finish(mut r, old, Signal(9i32), None)
+    let Some(Undecided(_)) = deploy_outcome(r.h, "control") else {
+        fail("the cutover with no answer and no open is not Undecided")
+    }
+    stack_archive_select(mut r, rnd, "control", conn + 2u64)
+}
+
+// Root `control`'s Store opened at activation 2 under image `assembly`, with its plan
+// installed when `witness` names it.
+fn installed_open(assembly: Bytes, plan: ArchiveLaunchPlan, witness: Bytes) -> runner.HostReply {
+    stack_archive_opened(assembly, stack_archive_store(0u64), 2u64, plan.opening.binding, witness)
+}
+
+// Root `control`'s cutover to 7 days at `request`, committed, opened and receipted at
+// revision 2. Gives the receipted revision 2 decision row.
+fn cut_over_to_revision_two(mut r: Rig, rnd: Random, request: u64) -> Bytes waits {
+    let id = request_id(request)
+    let ask = stack_archive_single_begin(r, request, Some(7u32))
+    let old = last(r, "control")
+    let go = stack_archive_prepare(mut r, "control", take ask, 480u64, image_three())
+    pump(mut r, take go)
+    let plan = stack_archive_select(mut r, rnd, "control", 481u64)
+    let candidate = last(r, "control")
+    answer(mut r, old, CutInstalled(2u64, true))
+    finish(mut r, old, Code(0i32), None)
+    old_says(mut r, candidate, installed_open(image_three(), plan, image_three()))
+    let g = option.unwrap(must(group_row(r.h, "control"), "group"))
+    let intent = option.unwrap(must(archive_intent(r.h, g.incarnation), "intent"))
+    let decision = stack_archive_prove(mut r, rnd, intent.opening, 482u64)
+    let receipt = stack_archive_receipt(mut r, candidate, decision)
+    if !installed_with(r, id, take receipt) {
+        fail("the policy cutover to revision 2 did not install")
+    }
+    plan_bytes(stack_archive_decision(r, intent.opening))
+}
+
+// 9403c: an Undecided policy cutover whose Store installed NEW. Its probe is selected under
+// revision 1, and its open resolves the deploy, which commits revision 2: the probe is never
+// accepted or routed, and no revision 2 decision exists until the next start selects at
+// revision 2 and mints it with the release's request. Only the receipt admits that start.
+@test
+fn stack_pitr_undecided_policy_cutover_waits_for_its_receipt(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    // Inspections: Register, creation, creation selection, the Begin, and the selections of
+    // gen 2, the probe (gen 3) and gen 4.
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: created_intent,
+        installed,
+    ) = stack_archive_single_root(rnd, tasks, credential, 7u64)
+    let mut fx = take init_fx
+    let id = request_id(800u64)
+    let plan3 = undecided_cutover(mut fx, rnd, 800u64, image_three(), 480u64)
+    let probe = last(fx, "control")
+    if serving_gen(probe) != 3u64 || plan3.opening.policy.revision != 1u64 {
+        fail("the Undecided cutover's probe was not selected under revision 1")
+    }
+    old_says(mut fx, probe, installed_open(image_three(), plan3, image_three()))
+    let (accepted, selected) = candidate_admitted(fx, probe)
+    if accepted || selected || !was_killed(fx.asked, probe) {
+        fail("the probe of an Undecided policy cutover was admitted under revision 1")
+    }
+    let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
+    if intent.opening.policy.revision != 2u64
+        || !awaits_receipt(fx, id)
+        || option.is_some(stack_archive_row(fx, g.incarnation, 2u64)) {
+        fail("the probe's open did not commit revision 2 and wait for its decision")
+    }
+    // The probe's plan predates revision 2: an open repeated before its end is refused too.
+    old_says(mut fx, probe, installed_open(image_three(), plan3, image_three()))
+    let (accepted_again, selected_again) = candidate_admitted(fx, probe)
+    if accepted_again || selected_again {
+        fail("a repeated open of the resolved probe was admitted under revision 1")
+    }
+    finish(mut fx, probe, Signal(9i32), None)
+    let plan4 = stack_archive_select(mut fx, rnd, "control", 490u64)
+    let gen4 = last(fx, "control")
+    if serving_gen(gen4) != 4u64 || plan4.opening.policy.revision != 2u64 {
+        fail("the start after the resolved probe did not select revision 2")
+    }
+    old_says(mut fx, gen4, installed_open(image_three(), plan4, list.new()))
+    let minted = stack_archive_decision(fx, intent.opening)
+    let (accepted4, selected4) = candidate_admitted(fx, gen4)
+    if minted.cut.decision.request != id || accepted4 || selected4 || was_killed(fx.asked, gen4) {
+        fail("the start after the probe did not mint revision 2 and wait for its receipt")
+    }
+    let decision = stack_archive_prove(mut fx, rnd, intent.opening, 491u64)
+    let receipt = stack_archive_receipt(mut fx, gen4, decision)
+    let (accepted_done, selected_done) = candidate_admitted(fx, gen4)
+    if !accepted_done || !selected_done || !installed_with(fx, id, clone(receipt)) {
+        fail("the receipt did not admit the start and install the request")
+    }
+    if plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed {
+        fail("the Undecided policy cutover changed the revision 1 decision")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+// 9403c: after a policy cutover to revision 2, a release that keeps the policy goes
+// Undecided. It commits no policy, so its probe, selected under revision 2, is accepted and
+// routed on its open, which resumes the receipted revision 2 decision unchanged.
+@test
+fn stack_pitr_undecided_keep_policy_probe_serves_at_revision_two(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    // Inspections: Register, creation, creation selection, the Begin to 7 days, gen 2's
+    // selection, and the selections of the keeping release's candidate and its probe.
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: _,
+        installed: _,
+    ) = stack_archive_single_root(rnd, tasks, credential, 7u64)
+    let mut fx = take init_fx
+    let revised = cut_over_to_revision_two(mut fx, rnd, 810u64)
+    let plan = undecided_cutover(mut fx, rnd, 811u64, image_four(), 483u64)
+    let probe = last(fx, "control")
+    if plan.opening.policy.revision != 2u64 {
+        fail("the keeping release's probe was not selected under revision 2")
+    }
+    old_says(mut fx, probe, installed_open(image_four(), plan, image_four()))
+    let (accepted, selected) = candidate_admitted(fx, probe)
+    if was_killed(fx.asked, probe) || !accepted || !selected {
+        fail("the keeping release's probe did not serve")
+    }
+    let Some(Installed) = deploy_outcome(fx.h, "control") else {
+        fail("the keeping release's probe did not install the release")
+    }
+    if plan_bytes(stack_archive_decision(fx, plan.opening)) != revised {
+        fail("the keeping release's probe changed the revision 2 decision")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+// 9403c: after a policy cutover to revision 2 is receipted, a release that keeps the policy
+// has its candidate's selection signed, and the Catalog restarts before the candidate opens.
+// The restarted Catalog adopts the candidate and accepts its open under the selection the
+// prior Catalog incarnation took, because revision 2 is receipted: the cutover commits to
+// the candidate with no replacement start, and neither the intent nor the decision changes.
+@test
+fn stack_pitr_catalog_restart_keeps_revision_two_candidate(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    // Inspections: Register, creation, creation selection, the Begin to 7 days, gen 2's
+    // selection and the keeping release's candidate's selection.
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock,
+        network,
+        rights: take rights,
+        cfg: take cfg,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: _,
+        installed: _,
+    ) = stack_archive_single_root(rnd, tasks, credential, 6u64)
+    let mut fx = take init_fx
+    let revised = cut_over_to_revision_two(mut fx, rnd, 820u64)
+    let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
+    let ask = seven_day_begin(fx, 821u64, image_four())
+    let old = last(fx, "control")
+    let go = stack_archive_prepare(mut fx, "control", take ask, 483u64, image_four())
+    pump(mut fx, take go)
+    let plan = stack_archive_select(mut fx, rnd, "control", 484u64)
+    let candidate = last(fx, "control")
+    if plan.opening.policy.revision != 2u64 {
+        fail("the keeping release's candidate was not selected under revision 2")
+    }
+    let (
+        take restarted,
+        _inbox,
+    ) = restart_archive_catalog(take fx, rnd, cfg, clock, network, credential, rights)
+    let mut fx2 = take restarted
+    if fx2.h.node.incarnation != 2u64 || option.is_none(cut_of(fx2.h, "control")) {
+        fail("the restarted Catalog did not adopt the open cutover")
+    }
+    old_says(mut fx2, candidate, installed_open(image_four(), plan, image_four()))
+    let opened = match cut_of(fx2.h, "control") {
+        Some(cut) => cut.opened,
+        None => false,
+    }
+    if was_killed(fx2.asked, candidate) || !opened {
+        fail("the restarted Catalog did not take the revision 2 candidate's open")
+    }
+    answer(mut fx2, old, CutInstalled(2u64, true))
+    if run_gen(fx2.h, "control") != Some(serving_gen(candidate))
+        || option.is_some(cut_of(fx2.h, "control"))
+        || list.len(fx2.starts) != 0u64 {
+        fail("the cutover did not commit to the revision 2 candidate after the Catalog restart")
+    }
+    let after = option.unwrap(must(archive_intent(fx2.h, g.incarnation), "intent"))
+    if plan_bytes(after) != plan_bytes(intent)
+        || plan_bytes(stack_archive_decision(fx2, intent.opening)) != revised {
+        fail("the Catalog restart changed the intent or the revision 2 decision")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}

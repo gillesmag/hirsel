@@ -125,6 +125,11 @@ fn archive_opened(
         || activation.store_id.lo != ready.store_lo {
         return Error(Denied("archive activation differs from the serving selection"))
     }
+    // A running generation selected before its Undecided policy cutover resolved holds a
+    // plan under the policy that resolution replaced: it never serves.
+    if !candidate && plan.opening.policy != intent.opening.policy {
+        return Error(Denied("archive selection predates the group's archive policy"))
+    }
     let revision = plan.opening.policy.revision
     // The release request that decides a revision past the creation: the deploy row that
     // commits exactly this policy.
@@ -1142,6 +1147,22 @@ fn waiting_policy_decision(h: Host, incarnation: u64) -> Option[Bytes] waits {
     ) {
         Ok(Some(found)) if option.is_none(found.receipt) => Some(clone(found.cut.decision.request)),
         _ => None,
+    }
+}
+
+// Whether the group's deploy is an Undecided policy cutover: its release commits a policy
+// the intent does not hold yet, and a probe's open must resolve it before it is accepted.
+fn undecided_policy_cutover(h: Host, name: String) -> bool waits {
+    let Ok(reader) = store.reader(h.db) else {
+        return true
+    }
+    match store.get(reader, store.snapshot(h.db), h.t.deploys, name) {
+        Ok(Some(d)) => match d.outcome {
+            Undecided(_) => option.is_some(d.archive_policy),
+            _ => false,
+        },
+        Ok(None) => false,
+        Error(_) => true,
     }
 }
 

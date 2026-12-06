@@ -1063,6 +1063,19 @@ fn placed(
                 kept.opened_ready = Some(clone(ready))
                 set_cut(mut h, name, Some(take kept))
             }
+        } else if is_current && undecided_policy_cutover(h, name) {
+            // The probe was selected under the intent's revision, which the resolved deploy
+            // may advance: it is resolved first and never accepted, and the next start
+            // selects under the intent the resolution leaves.
+            let run = vol_read(h, name).run
+            if let Some(r) = run {
+                report_recovery(mut h, name, gen, ready.version, r.selected, ready.read, true)
+            }
+            let mut v = vol_read(h, name)
+            v.reprobe = !undecided_policy_cutover(h, name)
+            vol_put(mut h, name, take v)
+            list.push(mut out, Kill(clone(c)))
+            return
         } else if !placed_accept(
             mut h,
             c,

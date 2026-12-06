@@ -1932,6 +1932,12 @@ unreceipted decision needs a selection from the current Catalog incarnation, and
 its successor resumes the decision the same way. A further release is refused
 `Busy` until the receipt.
 
+If neither OLD's answer nor the candidate's open proves the install, the deploy
+is Undecided and its probe is selected under r. The probe's open resolves the
+deploy before anything is accepted, and the probe is never accepted or routed.
+If the Store installed the release, the resolution commits r+1, and the next
+start selects under r+1 and mints its decision as above.
+
 Shortening or dropping keeps the old window as a residual on the archive head,
 so everything committed up to C stays protected for the old duration. The
 Catalog keeps the r decision unchanged. OLD never installs r+1.
