@@ -175,6 +175,7 @@ fn staged_assets_follow_the_release(c: Clock, rnd: Random) -> Result[(), ()] wai
     first_deploy_serves_its_assets(c, rnd)
     let old_staged = bytes_of(32u64, 5u8)
     let staged = bytes_of(32u64, 7u8)
+    deploys_root_new_generation(c, rnd, old_staged, staged)
     let (installing, old) = staged_cut(c, rnd, old_staged, staged)
     let mut i = take installing
     answer(mut i, old, CutInstalled(2u64, true))
@@ -298,6 +299,11 @@ fn staged_cut(
     r.conn = conn
     let staged_ev: List[launcher.Event] = [AssetsStaged(staging_attempt(r), clone(staged))]
     feed(mut r, take staged_ev)
+    // V-04: before its deploy row exists, only the request roots the staged generation.
+    expect(
+        catalog_roots_hold(r, staged),
+        "V-04: a request staged before its deploy row does not root its generation",
+    )
     let Some((a, _, _)) = last_admit_deadline(r) else {
         fail("VC-04: release Admit did not open after AssetsStaged")
     }
@@ -403,4 +409,54 @@ fn serves(assets: Option[Bytes], want: Bytes) -> bool {
         Some(a) => a == want,
         None => false,
     }
+}
+
+// V-04: each deploy row that may still start NEW roots NEW's generation by itself, with
+// the request that staged it no longer naming it.
+fn deploys_root_new_generation(c: Clock, rnd: Random, old_staged: Bytes, staged: Bytes) waits {
+    let (cut, _) = staged_cut(c, rnd, old_staged, staged)
+    let mut r = take cut
+    let d: Bytes = clone(r.req)
+    only_deploy_holds(mut r, d, Preparing)
+    expect(catalog_roots_hold(r, staged), "V-04: a Preparing deploy does not root NEW's generation")
+    only_deploy_holds(mut r, d, Pending)
+    expect(catalog_roots_hold(r, staged), "V-04: a Pending deploy does not root NEW's generation")
+    let cold = ColdInstall(
+        due: None,
+        store_id: (0u64, 0u64),
+        activation: 0u64,
+        predecessor: list.new(),
+        claim: list.new(),
+    )
+    only_deploy_holds(mut r, d, ColdInstalling(take cold))
+    expect(
+        catalog_roots_hold(r, staged),
+        "V-04: a ColdInstalling deploy does not root NEW's generation",
+    )
+    unplug(mut r)
+}
+
+// Set group `g`'s deploy row to `outcome` and clear the generation request `d` staged, so
+// only the deploy row can root NEW's generation.
+fn only_deploy_holds(mut r: Rig, d: Bytes, take outcome: DeployOutcome) waits {
+    let made = {
+        let t = view r.h.t
+        let o = view outcome
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(d), store.copy_env(t), store.copy_env(o)),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let mut row = option.unwrap(st(store.fetch(tx, call_env.1.deploys, "g"))?)
+                row.outcome = clone(call_env.2)
+                st(store.put(mut tx, call_env.1.deploys, "g", row))?
+                let mut request = option.unwrap(
+                    st(store.fetch(tx, call_env.1.requests, call_env.0))?,
+                )
+                request.assets = None
+                st(store.put(mut tx, call_env.1.requests, call_env.0, request))
+            },
+        )
+    }
+    must(decided(mut r.h, take made), "V-04: rewrite the deploy row")
 }
