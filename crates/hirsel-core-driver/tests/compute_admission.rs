@@ -466,8 +466,17 @@ pub fn probe() -> u64 { native.count(token()) }"#,
     // A Wasm32 frame header occupies 24 bytes. Each incoming word adds eight
     // bytes, and activations advance in multiples of 16 bytes. The one-word
     // identity needs 32 bytes. The six-word export needs 80, including padding.
-    // A profile refusal must happen before the compiler opens any kit inputs.
-    let kit = ComputeKit::open(dir.path()).unwrap();
+    // A kit opens only with this compiler's runtime surface. This kit holds
+    // nothing else, so a profile refusal must come before the compiler opens
+    // any other kit input.
+    let kit_dir = dir.path().join("kit");
+    std::fs::create_dir(&kit_dir).unwrap();
+    std::fs::write(
+        kit_dir.join("compute-rt.json"),
+        hirsel_core_layout::compute_rt::json(),
+    )
+    .unwrap();
+    let kit = ComputeKit::open(&kit_dir).unwrap();
     for (roots, stack, minimum) in [
         (vec![path("identity")], 31, 32),
         (vec![path("identity"), path("wide")], 79, 80),

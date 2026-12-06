@@ -315,12 +315,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
-# ComputeKit::open on the check tempdir now needs compute-rt.json (40516e1c).
-[reds."//:hirsel-core-driver-test-compute_admission"]
-ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#compute-admission-kit-manifest"
-owner = "Compiler"
-first_red = "579a16c64a1d"
-
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
