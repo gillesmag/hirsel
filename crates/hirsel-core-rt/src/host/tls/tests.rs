@@ -9,7 +9,7 @@ mod settings;
 use super::*;
 use hirsel_core_net::{GrantRule, Rule, RuleView, TlsRule};
 use hirsel_rt_host::{entry::*, host::unix_api, host_file, net, net::*, unix_net::*};
-use hirsel_rt_kernel::{causes, context, process::View, provider::*, steps, tasks::*};
+use hirsel_rt_kernel::{Joined, causes, context, process::View, provider::*, steps, tasks::*};
 use rustls::{
     AlertDescription, HandshakeKind, ServerConfig, ServerConnection, StreamOwned,
     SupportedProtocolVersion,
@@ -289,7 +289,7 @@ fn cert_case(run: &mut Run, name: &[u8], roots: Option<&[u8]>, error: Option<Out
         assert_eq!(result.peer, expected);
         run.release_halves(result.outcome.value);
     }
-    assert_eq!(peer.join().unwrap(), error.is_none());
+    assert_eq!(peer.joined(), error.is_none());
     // The peer's listener and accepted descriptor may disappear concurrently;
     // the remaining descriptors are exactly the run baseline.
     assert!(fds() < before);
@@ -310,7 +310,7 @@ fn alpn(run: &mut Run) {
         } else {
             assert_error(result.outcome, tls_failure(4, 120));
         }
-        assert_eq!(peer.join().unwrap(), expected);
+        assert_eq!(peer.joined(), expected);
     }
 }
 
@@ -365,7 +365,7 @@ fn truncated(run: &mut Run) {
         }
         assert_eq!(&bytes[..buffer.len], b"half");
         run.release_halves(key);
-        peer.join().unwrap();
+        peer.joined();
     }
 }
 
@@ -508,7 +508,7 @@ fn tls12_round_trip(run: &mut Run) {
     let (eof, n) = read_tls_law(run, key, &mut bytes);
     assert_eq!((eof.error, eof.value, n), (IoError::OK, 0, 0));
     run.release_halves(key);
-    peer.join().unwrap();
+    peer.joined();
 }
 
 fn read_tls_law(run: &mut Run, key: u64, bytes: &mut [u8]) -> (Outcome, usize) {
@@ -631,7 +631,7 @@ fn tls13_record_boundaries_and_updates(run: &mut Run) {
         )
     };
     assert_eq!((out.error, out.value), (IoError::OK, 1));
-    peer.join().unwrap();
+    peer.joined();
     run.release_halves(key);
 }
 
@@ -707,7 +707,7 @@ fn tls13_record_rejection(run: &mut Run) {
         };
         assert_error(out, tls_failure(4, 0));
         run.release_halves(key);
-        peer.join().unwrap();
+        peer.joined();
     }
 }
 
@@ -766,7 +766,7 @@ fn os_tls_loopback_laws() {
             .outcome,
         tls_failure(0, 0),
     );
-    assert!(!peer.join().unwrap());
+    assert!(!peer.joined());
     run.net = original;
     cert_case(&mut run, b"alpha.test", None, Some(tls_failure(0, 0)));
     authority::before_issue(&mut run);
@@ -866,7 +866,7 @@ fn starttls_loopback_laws() {
             let secured = run.upgrade(joined.value, b"alpha.test", Some(CA), &[]);
             if reply.len() != 1 {
                 assert_error(secured.outcome, tls_failure(4, 0));
-                peer.join().unwrap();
+                peer.joined();
                 assert_eq!(fds(), baseline);
                 continue;
             }
@@ -897,7 +897,7 @@ fn starttls_loopback_laws() {
             hirsel_core_host_send_pair(context, write, &input(b"hello"), &input(b""), 0, 0, 0, 6)
         };
         assert_eq!((sent.error, sent.value), (IoError::OK, 5));
-        peer.join().unwrap();
+        peer.joined();
         run.release_halves(write & !3);
         assert_eq!(fds(), baseline);
     }
@@ -1027,7 +1027,7 @@ fn rfc_scram_and_normalization(run: &mut Run) {
         assert_eq!(run.scram_verify(result.value, verdict), accepted);
         assert_eq!(run.context.available(), before);
         run.release_halves(key);
-        let observed = peer.join().unwrap();
+        let observed = peer.joined();
         if suffix.len() == CLIENT_FINAL.len() {
             assert_eq!(observed, CLIENT_FINAL);
         } else {
@@ -1043,7 +1043,7 @@ fn rfc_scram_and_normalization(run: &mut Run) {
     assert_eq!(result.error, IoError::OK);
     assert!(!run.scram_verify(result.value, SERVER_FINAL));
     run.release_halves(key);
-    peer.join().unwrap();
+    peer.joined();
 }
 
 fn scram_checks(run: &mut Run) {
@@ -1086,7 +1086,7 @@ fn scram_checks(run: &mut Run) {
     // Authority is checked before the malformed transcript.
     assert_eq!(run.scram_send(key, denied, b"", b"").error.tag, 1);
     run.release_halves(key);
-    assert!(peer.join().unwrap().is_empty());
+    assert!(peer.joined().is_empty());
 
     let listener = listener();
     let socket = run.connect(listener.local_addr().unwrap().port());
@@ -1109,7 +1109,7 @@ fn scram_checks(run: &mut Run) {
     unsafe { host_file::hirsel_core_hostfile_drop(&raw mut *run.context, sent.value) };
     assert_eq!(run.context.available(), before_drop + 32);
     run.release_halves(key);
-    let observed = peer.join().unwrap();
+    let observed = peer.joined();
     assert_eq!(&observed[..62], &CLIENT_FINAL[..62]);
     assert_eq!(
         &observed[62..],
@@ -1139,7 +1139,7 @@ fn scram_iteration_steps(run: &mut Run) {
             assert!(unsafe { steps::hirsel_core_step_catch(context) });
         }
         run.release_halves(key);
-        let observed = peer.join().unwrap();
+        let observed = peer.joined();
         assert_eq!(observed, if budget == 4097 { CLIENT_FINAL } else { b"" });
     }
 }
@@ -1198,7 +1198,7 @@ fn expired_secret_send_issues_no_host_tls_bytes() {
         )
     };
     run.release_halves(key);
-    let received = peer.join().unwrap();
+    let received = peer.joined();
     assert_error(expired, hirsel_rt_host::os_net::signal(6));
     assert_eq!(expired.written, 0);
     assert_eq!(sent.error, IoError::OK);

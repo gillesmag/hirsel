@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_rt_kernel::Joined;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
@@ -66,7 +67,7 @@ pub fn check_transport() {
     ready
         .recv_timeout(Duration::from_secs(3))
         .expect("finalizer blocked on a full helper socket");
-    caller.join().unwrap();
+    caller.joined();
     assert_eq!(
         proc.wait_or_park(None).unwrap(),
         Some(Termination::Exited(23))
@@ -117,10 +118,10 @@ pub fn check_transport() {
     }
     // Disconnect after reading KILL but before its acknowledgement.
     drop(peer);
-    reader.join().unwrap();
-    control.join().unwrap();
+    reader.joined();
+    control.joined();
     writer.thread().unpark();
-    writer.join().unwrap();
+    writer.joined();
 }
 
 /// The embedder dies with the spawn reply unread or after the helper reports

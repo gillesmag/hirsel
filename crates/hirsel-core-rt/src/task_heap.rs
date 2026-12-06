@@ -1,4 +1,5 @@
 //! Tests of the kernel module of the same name that run against the whole runtime.
+use hirsel_rt_kernel::Joined;
 
 use hirsel_rt_kernel::context;
 
@@ -206,8 +207,7 @@ mod tests {
                 }
                 assert_eq!(foreign.available(), 64);
             })
-            .join()
-            .unwrap();
+            .joined();
         }
 
         // A deliberately misrouted refund can corrupt the retired-domain sum.

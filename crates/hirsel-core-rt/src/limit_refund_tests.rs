@@ -1,3 +1,4 @@
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, block::Block, funding::Funding, limit::Capacity, object_abi};
 use std::{cell::Cell, ptr::NonNull, sync::atomic::Ordering};
@@ -136,7 +137,7 @@ fn a_step_boundary_credits_the_child_and_keeps_parent_refunds_on_the_parent() {
             assert!(hirsel_core_step_enter(ctx, SLICE + 1));
             let child = Foreign(vec![Block::new(&*ctx, Some(7), 7, 1).unwrap()]);
             drop(parent);
-            std::thread::spawn(move || child.release()).join().unwrap();
+            std::thread::spawn(move || child.release()).joined();
             assert_eq!((*ctx).available(), 25);
             // Consume the same counter window as native step instructions.
             for _ in 0..SLICE {
@@ -188,9 +189,7 @@ fn nested_limits_keep_their_charges_through_growth_and_exit() {
     }
     assert_eq!(context.available(), 3896);
     let foreign = Foreign(blocks);
-    std::thread::spawn(move || foreign.release())
-        .join()
-        .unwrap();
+    std::thread::spawn(move || foreign.release()).joined();
     assert_eq!(context.available(), 3896);
     context.current.drain();
     assert_eq!(context.available(), 4096);
@@ -207,9 +206,7 @@ fn dirty_inbox_aggregates_bytes_and_zero_pins_among_many_clean_records() {
         Block::new(&context, Some(8), 8, 8).unwrap(),
         Block::new(&context, Some(0), 1, 8).unwrap(),
     ]);
-    std::thread::spawn(move || foreign.release())
-        .join()
-        .unwrap();
+    std::thread::spawn(move || foreign.release()).joined();
     assert_eq!(context.available(), 48);
     context.current.drain();
     assert_eq!(context.available(), 64);
@@ -234,7 +231,7 @@ fn many_handed_over_limits_refund_only_at_the_recipient_event() {
         children.push(context);
     }
     let early = Foreign(early);
-    std::thread::spawn(move || early.release()).join().unwrap();
+    std::thread::spawn(move || early.release()).joined();
     root.drain();
     assert_eq!(root.available(), 0);
     for (index, child) in children.iter_mut().enumerate() {
@@ -245,7 +242,7 @@ fn many_handed_over_limits_refund_only_at_the_recipient_event() {
         assert_eq!(root.available(), index as u64 * 28);
     }
     let late = Foreign(late);
-    std::thread::spawn(move || late.release()).join().unwrap();
+    std::thread::spawn(move || late.release()).joined();
     assert_eq!(root.available(), (CHILDREN - 1) * 28);
     root.drain();
     assert_eq!(root.available(), CHILDREN * 32);
@@ -282,9 +279,7 @@ fn foreign_thread_routing_and_owner_reassignment_leave_no_stale_post() {
     let context = context::with_funding(child, context::default_keys());
     let pending = |owner| root.pending_for(owner);
     let foreign = Foreign(vec![Block::new(&context, Some(8), 8, 8).unwrap()]);
-    std::thread::spawn(move || foreign.release())
-        .join()
-        .unwrap();
+    std::thread::spawn(move || foreign.release()).joined();
     assert!(root.pending());
     root.drain(); // Routes the OS-thread publication, but cannot deliver owner 1.
     assert!(!pending(0));
@@ -829,7 +824,7 @@ fn concurrent_foreign_posts_leave_exactly_the_kept_charges_outstanding() {
         context.current.drain();
     }
     for worker in workers {
-        worker.join().unwrap();
+        worker.joined();
     }
     context.current.drain();
     assert_eq!(context.available(), CAPACITY - kept_bytes);

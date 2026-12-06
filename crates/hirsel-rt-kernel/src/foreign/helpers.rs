@@ -1,6 +1,7 @@
 //! One run owns its helpers. Scheduler callbacks reserve a lane in FIFO order;
 //! the helper itself checks cancellation at issue and delivers before freeing it.
 use super::{Invocation, RELEASE_WAIT_OP, WAIT_OP};
+use crate::Joined;
 use crate::tasks::{self, Outside};
 use crate::{
     Context,
@@ -191,7 +192,7 @@ impl Drop for Helpers {
     fn drop(&mut self) {
         self.close();
         for worker in self.workers.drain(..) {
-            worker.join().unwrap();
+            worker.joined();
         }
     }
 }

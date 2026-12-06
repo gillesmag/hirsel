@@ -90,3 +90,21 @@ pub mod worker_fault;
 pub mod worker_tls;
 
 pub use context::{Context, HelperAbi, HelperBindings, MapKeys, map_keys};
+
+/// Join a thread and resume its own panic in the joiner. The joined thread
+/// posts its completions in drop guards (invariant B), so the panic's
+/// payload, not a wrapper around it, is what the joiner reports.
+pub trait Joined<T> {
+    fn joined(self) -> T;
+}
+
+impl<T> Joined<T> for std::thread::JoinHandle<T> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one join whose error is unwrapped: it resumes the joined thread's panic"
+    )]
+    fn joined(self) -> T {
+        self.join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+}

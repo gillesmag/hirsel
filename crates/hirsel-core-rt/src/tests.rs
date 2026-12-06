@@ -1,4 +1,5 @@
 use hirsel_core_layout::{abi_layout::*, charge};
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::{
     Context,
     block::{self, Block, PLAIN},
@@ -206,7 +207,7 @@ fn native_task_context_moves_workers_with_exclusive_execution_custody() {
             block: std::ptr::NonNull::new(result.pointer).unwrap(),
         };
         hirsel_core_task_bind(std::ptr::null());
-        std::thread::spawn(move || task.run()).join().unwrap();
+        std::thread::spawn(move || task.run()).joined();
     }
 }
 
@@ -642,7 +643,7 @@ fn migrated_context_keeps_the_slot_of_an_in_flight_foreign_return() {
                 let other = Block::new(context, Some(CHARGE), BYTES, 8).unwrap();
                 let unpublished_was_reused = other.pointer().addr().get() == saved;
                 gate.wait();
-                foreign.join().unwrap();
+                foreign.joined();
                 assert_eq!(refunded, LIMIT, "migration left the original refund behind");
                 assert!(
                     !unpublished_was_reused,
@@ -670,9 +671,7 @@ fn migrated_context_keeps_the_slot_of_an_in_flight_foreign_return() {
         let saved = block.pointer().addr().get();
         let (gate, foreign) = pause_foreign_return(block);
         hirsel_core_task_bind(std::ptr::null());
-        std::thread::spawn(move || context.resume(saved, gate, foreign))
-            .join()
-            .unwrap();
+        std::thread::spawn(move || context.resume(saved, gate, foreign)).joined();
     }
 }
 
@@ -705,7 +704,7 @@ fn close_hands_an_in_flight_foreign_return_to_idle_purge() {
     drop(context);
     let mapped_while_publishing = mapped();
     gate.wait();
-    foreign.join().unwrap();
+    foreign.joined();
     assert_eq!(
         refunded, LIMIT,
         "close saw the charge after physical publication"

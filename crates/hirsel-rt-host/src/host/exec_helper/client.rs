@@ -161,6 +161,10 @@ impl Helper {
             Err(error) => {
                 shared.state.lock().unwrap().lost = true;
                 writer.thread().unpark();
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "teardown: a pump thread's panic was already reported on its own thread"
+                )]
                 let _ = writer.join();
                 drop(shared);
                 started.reap();
@@ -272,8 +276,16 @@ impl Drop for Helper {
         let writer = self.writer.take().unwrap();
         let started = self.started.take().unwrap();
         hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "teardown: a pump thread's panic was already reported on its own thread"
+            )]
             let _ = reader.join();
             writer.thread().unpark();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "teardown: a pump thread's panic was already reported on its own thread"
+            )]
             let _ = writer.join();
             started.reap();
         });

@@ -6,6 +6,7 @@ use hirsel_rt_host::{
     provider::TLS_CONNECT,
     tls::HandshakeState,
 };
+use hirsel_rt_kernel::Joined;
 use rustls::pki_types::{ServerName, UnixTime};
 use std::{
     os::fd::{FromRawFd, OwnedFd},
@@ -104,7 +105,7 @@ fn exchange(
     if accepted {
         run.release_halves(outcome.value);
     }
-    assert_eq!(peer.join().unwrap(), accepted);
+    assert_eq!(peer.joined(), accepted);
     outcome
 }
 
@@ -306,7 +307,7 @@ fn held_evaluation(reason: u8, expected: u8) {
         );
         assert!(state.consumed && state.stream.is_none());
         assert!(run.files.sockets.is_empty() && run.files.tls_sessions.is_empty());
-        assert!(!peer.join().unwrap());
+        assert!(!peer.joined());
     });
     drop(run);
     let mut next = Run::new();

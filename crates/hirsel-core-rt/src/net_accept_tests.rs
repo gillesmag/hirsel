@@ -5,6 +5,7 @@ use hirsel_rt_host::{
     os_net::{ACCEPT_FAULTS, ACCEPT_RETRIES, NODELAY_FAULTS},
     unix_net::{hirsel_core_host_accept_unix, hirsel_core_host_listen_unix},
 };
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::{
     Context,
     provider::{Buffer, IoError},
@@ -178,7 +179,7 @@ pub(crate) unsafe fn law(context: *mut Context, n: u64) {
             c
         });
         let accepted3 = hirsel_core_host_accept(context, l.value, 0, 0, 0, 7);
-        let client3 = connector.join().unwrap();
+        let client3 = connector.joined();
         assert_eq!(accepted3.error, IoError::OK);
         assert!(ACCEPT_FAULTS.with_borrow(|q| q.is_empty()));
         let accepted3_key = if accepted3.port == client3.local_addr().unwrap().port() {

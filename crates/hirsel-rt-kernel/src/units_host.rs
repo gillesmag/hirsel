@@ -385,6 +385,10 @@ fn transient(error: &io::Error) -> bool {
 /// panic, so a join error is only a helper fault after its Reply was posted.
 fn reap(done: Finished) {
     for thread in done {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a helper posts its Reply in a drop guard and catches its call's panic"
+        )]
         let _ = thread.join();
     }
 }

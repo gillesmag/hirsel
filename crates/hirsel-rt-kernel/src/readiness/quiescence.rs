@@ -192,6 +192,7 @@ impl Quiet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Joined;
     use crate::readiness::Readies;
     use crate::unit::UnitKey;
 
@@ -268,18 +269,26 @@ mod tests {
                     Decision::Run | Decision::Park => a.quiet.unquiet(&view),
                     Decision::Deadlock => {
                         done.store(true, Ordering::Relaxed);
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "the test fails on the line below either way"
+                        )]
                         let _ = publisher.join();
                         panic!("false Deadlock while second member is active (conn={conn})");
                     }
                     Decision::Idle => {
                         done.store(true, Ordering::Relaxed);
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "the test fails on the line below either way"
+                        )]
                         let _ = publisher.join();
                         panic!("false Idle while second member is active (conn={conn})");
                     }
                 }
             }
             done.store(true, Ordering::Relaxed);
-            publisher.join().unwrap();
+            publisher.joined();
             a.quiet.unquiet(&view);
             assert_eq!(
                 view.active.load(SeqCst),

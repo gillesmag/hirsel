@@ -215,6 +215,10 @@ impl Transport {
             self.wake();
         }
         if let Some(join) = self.handle.lock().unwrap().take() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "teardown: the worker's panic was already reported on its own thread"
+            )]
             let _ = join.join();
         }
     }

@@ -1,5 +1,6 @@
 //! Signal chaining, publication race, and replaced-handler laws for Slice 2s.
 use super::{recurse_bytes, test_config};
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::fiber::{self, ArmError};
 use hirsel_rt_kernel::run_stop::{Execution, run_contained_worker};
 use hirsel_rt_kernel::{
@@ -122,7 +123,7 @@ fn publication_race_child() {
         std::hint::spin_loop();
     }
     fiber::arm_embedded().unwrap();
-    faulter.join().unwrap();
+    faulter.joined();
     assert_eq!(HOST_SEGV_HITS.load(Ordering::Acquire), ITERS);
 }
 
@@ -273,7 +274,7 @@ fn chaining_child() {
             }
             assert_eq!(HOST_SEGV_HITS.load(Ordering::Acquire), 1);
             sync.release.wait();
-            assert_eq!(worker.join().unwrap(), Ok(0));
+            assert_eq!(worker.joined(), Ok(0));
             // Fault on host thread AFTER contained worker stopped.
             unsafe {
                 assert_eq!(libc::mprotect(probe.cast(), page, libc::PROT_NONE), 0);

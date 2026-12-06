@@ -20,6 +20,7 @@
 //!   client the next (2553's logged reading).
 use super::*;
 use format::TakePoint::{self, Operation};
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::unit::cross::Cross;
 use hirsel_rt_kernel::units_lang::{
     hirsel_core_client_drop, hirsel_core_conn_new, hirsel_core_conn_receive, hirsel_core_conn_send,
@@ -391,8 +392,7 @@ fn rl8_refund_from_another_unit() {
                     tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
                 });
             })
-            .join()
-            .unwrap();
+            .joined();
             hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
             drop(child);
             tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
@@ -529,8 +529,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
                     tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
                 });
             })
-            .join()
-            .unwrap();
+            .joined();
             hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
             drop(child);
             tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
@@ -569,8 +568,7 @@ fn rl8_refund_take_replays_and_holds_foreign_posts() {
                     tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
                 });
             })
-            .join()
-            .unwrap();
+            .joined();
             // Fold the foreign post before the take point: it must be held,
             // leaving child at 48 available.
             (*context).current.drain();
@@ -677,8 +675,7 @@ fn rl8_credit_at_either_fold_preserves_capacity() {
                                     tape.end(&Ending::returned(&[])).unwrap();
                                 });
                             })
-                            .join()
-                            .unwrap();
+                            .joined();
                         }
                         (*context).current.drain_in_operation();
                         if first {

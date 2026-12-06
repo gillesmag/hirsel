@@ -1,6 +1,7 @@
 use hirsel_core_layout::abi_layout::{
     FIXED_POINT_DONE, FIXED_POINT_NO_INDEX, NODE_PAYLOAD, fixed_point,
 };
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::{
     Context,
     block::{self, Block, Descriptor, Point},
@@ -207,7 +208,7 @@ fn arc_last_release_on_another_task_refunds_the_original_domain() {
     ctx.limit_exit();
     drop(ctx);
     let holder = Holder(node);
-    std::thread::spawn(move || holder.release()).join().unwrap();
+    std::thread::spawn(move || holder.release()).joined();
     payer.drain(); // Provider applies the ordered remote-refund event before resume.
     assert_eq!(payer.available(), 64);
 }
@@ -351,7 +352,7 @@ fn remote_refunds_wait_for_the_ordered_handoff_while_local_admission_runs() {
         assert_eq!(ctx.available(), 888);
         drop(local);
     }
-    worker.join().unwrap();
+    worker.joined();
     assert_eq!(ctx.available(), 896);
     ctx.current.inject(1, true);
     ctx.current.drain();

@@ -2,6 +2,7 @@
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
 use hirsel_rt_host::entry::ServingExecution as _;
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::fiber;
 use hirsel_rt_kernel::{Context, cause, isolate, object_abi, process::Config};
 use hirsel_rt_kernel::{
@@ -844,7 +845,7 @@ fn busy_pure_code_peer_worker_exits_on_run_stop_and_host_stop() {
             Err(EndReason::RunStop(stop)) => assert_eq!(stop.name(), "Stack"),
             other => panic!("expected Stack stop, got {other:?}"),
         }
-        let res_a = busy.join().unwrap();
+        let res_a = busy.joined();
         match res_a {
             Err(EndReason::RunStop(stop)) => assert_eq!(stop.name(), "Stack"),
             other => panic!("busy peer should exit with Stack, got {other:?}"),
@@ -871,7 +872,7 @@ fn busy_pure_code_peer_worker_exits_on_run_stop_and_host_stop() {
             std::thread::sleep(Duration::from_millis(1));
         }
         generation.request_host_stop();
-        let res_a = busy.join().unwrap();
+        let res_a = busy.joined();
         assert_eq!(res_a, Err(EndReason::HostStop));
         assert_eq!(generation.end_reason(), Some(EndReason::HostStop));
     }

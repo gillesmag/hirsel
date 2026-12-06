@@ -1,5 +1,6 @@
 use super::*;
 use hirsel_rt_host::net::{DENIED, tls_failure};
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::provider::IoError;
 use hirsel_rt_kernel::provider::Outcome;
 use hirsel_rt_kernel::tasks::continuations::task_waits_for_provider;
@@ -84,7 +85,7 @@ pub(super) fn configured_alpn() {
             (IoError::OK, count as u64)
         );
         run.release_halves(result.outcome.value);
-        peer.join().unwrap();
+        peer.joined();
     }
 
     let mut run = Run::with_files(host_file::Files::with_tls(hirsel_core_net::tls::Settings {
@@ -219,7 +220,7 @@ pub(super) fn committed_prefix(run: &mut Run) {
     };
     assert_eq!(out.error, IoError::OK);
     run.release_halves(key);
-    assert_eq!(peer.join().unwrap(), pattern);
+    assert_eq!(peer.joined(), pattern);
 }
 
 struct SlotSend<'a> {
@@ -376,7 +377,7 @@ pub(super) fn committed_final_slot(run: &mut Run, first_slot: usize) {
         let (out, n) = read_tls_law(run, key, &mut reply);
         assert_eq!((out.error, n, reply), (IoError::OK, 1, [b'!']));
         run.release_halves(key);
-        peer.join().unwrap();
+        peer.joined();
     }
 }
 
@@ -447,5 +448,5 @@ pub(super) fn resumption(run: &mut Run, second: HandshakeKind) {
     let key = run.connect(port);
     let result = run.upgrade(key, b"alpha.test", Some(CA), &[PROTOCOL]);
     assert_error(result.outcome, tls_failure(0, 1));
-    assert_eq!(peer.join().unwrap(), [HandshakeKind::Full, second]);
+    assert_eq!(peer.joined(), [HandshakeKind::Full, second]);
 }

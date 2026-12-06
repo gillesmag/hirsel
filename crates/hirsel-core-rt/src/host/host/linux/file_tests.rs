@@ -4,6 +4,7 @@ use hirsel_rt_host::{
     host::file::*,
     provider::{CLOSE, DIRECT_ALIGNMENT, MODE_DIRECT, WRITE, WRITE_AT, ZERO_AT},
 };
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::provider::IoError;
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
@@ -484,8 +485,7 @@ fn tied_write_close_releases_flock_immediately() {
         let ro = f.open(b"stdout", 0);
         assert_eq!(f.simple(CLOSE, ro, b"", 0).error, IoError::OK);
     })
-    .join()
-    .unwrap();
+    .joined();
 
     std::thread::scope(|scope| {
         for worker in 0..THREADS {

@@ -1,3 +1,4 @@
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::{
     Context, abi::ARC_HOOK_CALLS, abi::*, block, block::Block, cause, cause::CANCELLED, causes,
     channel::*, context, counted, object_abi::*, tasks::Event, tasks::POLLS_PER_TURN,
@@ -925,8 +926,7 @@ fn a_quiet_arc_event_delivers_a_refund_published_while_its_task_runs() {
                 let mut foreign = context::new(0);
                 crate::counted_tests::release_leaf(&mut foreign, node.0, true);
             })
-            .join()
-            .unwrap();
+            .joined();
             let published = (*context).available();
             let other = AtomicU64::new(2);
             if (*context).events != 0 {

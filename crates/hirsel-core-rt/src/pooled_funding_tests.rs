@@ -1,5 +1,6 @@
 //! Sibling roots share allocation pages and a local task number. A parked
 //! root's mailbox and outstanding charges remain private across a worker switch.
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::funding::{
     DomainPool, Funding, Payer,
     charge::{Charge, ChargeCell},
@@ -56,8 +57,7 @@ fn pooled_siblings_refund_only_the_original_unit_across_migration_and_retirement
                 Funding::unbind();
                 ((!retired).then_some(Parked(root)), cell, Zero(payer))
             })
-            .join()
-            .unwrap();
+            .joined();
             let second = pool.clone();
             std::thread::spawn(move || {
                 // SAFETY: worker B owns this fresh root through its final drop.
@@ -72,12 +72,9 @@ fn pooled_siblings_refund_only_the_original_unit_across_migration_and_retirement
                 payer.settle(19);
                 assert_eq!(root.available(), 128);
             })
-            .join()
-            .unwrap();
+            .joined();
             if let Some(parked) = parked {
-                std::thread::spawn(move || parked.resume(87, 41))
-                    .join()
-                    .unwrap();
+                std::thread::spawn(move || parked.resume(87, 41)).joined();
             }
         }
     }
@@ -202,9 +199,7 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
                 control,
                 scopes,
             };
-            std::thread::spawn(move || parked.finish(abandon, nested, site))
-                .join()
-                .unwrap();
+            std::thread::spawn(move || parked.finish(abandon, nested, site)).joined();
             original.bind();
             original.drain_at_bind();
             assert_eq!(

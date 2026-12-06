@@ -373,6 +373,7 @@ pub unsafe fn set_idle_sanitizer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Joined;
     use std::sync::{Arc, Barrier};
 
     /// More live threads than the old fixed table held each get their own
@@ -400,7 +401,7 @@ mod tests {
             .collect();
         let mut slots = std::collections::HashSet::new();
         for thread in threads {
-            let (mine, found) = thread.join().unwrap();
+            let (mine, found) = thread.joined();
             assert_eq!(
                 found,
                 Some(mine),

@@ -1,6 +1,7 @@
 //! The client certificate laws (TLS-1): a `tls.connect_presenting` client
 //! against the built `accept_verified` server.
 use super::*;
+use hirsel_rt_kernel::Joined;
 
 /// The four big-endian words of a fixture's SHA-256, as `openssl x509
 /// -outform der | sha256sum` wrote it.
@@ -140,7 +141,7 @@ pub(super) fn presenting_client(run: &mut Run, server: &Server) {
         assert_eq!(run.verified_name(accepted.outcome.value | 2), b"alpha.test");
         assert_eq!(accepted.peer, digest_words(leaf));
         run.release_halves(accepted.outcome.value);
-        let (outcome, peer, received) = client.join().unwrap();
+        let (outcome, peer, received) = client.joined();
         assert_eq!(outcome.error, IoError::OK);
         assert_eq!(peer, digest_words("beta"));
         let (eof, bytes) = received.unwrap();
@@ -159,7 +160,7 @@ pub(super) fn presenting_client(run: &mut Run, server: &Server) {
     let secret = run.serving_key("beta", b"tls_serve");
     let accepted = run.serve(hello.value, &[&beta], secret, &[]);
     assert_eq!(accepted.error, IoError::OK);
-    let (outcome, _, received) = client.join().unwrap();
+    let (outcome, _, received) = client.joined();
     assert_error(outcome, tls_failure(10, 0));
     assert!(received.is_none());
     let mut bytes = [0; 16];
@@ -175,7 +176,7 @@ pub(super) fn presenting_client(run: &mut Run, server: &Server) {
     let secret = run.serving_key("beta", b"tls_serve");
     let accepted = run.serve_verified(n, hello.value, &[&beta], secret, &roots);
     assert_error(accepted.outcome, tls_failure(0, 5));
-    let (outcome, _, received) = client.join().unwrap();
+    let (outcome, _, received) = client.joined();
     assert_eq!(outcome.error, IoError::OK);
     assert_error(received.unwrap().0, tls_failure(4, 116));
 
@@ -187,7 +188,7 @@ pub(super) fn presenting_client(run: &mut Run, server: &Server) {
         Some(("alpha", "beta", presenting)),
     );
     let key = unsafe { super::accept_from_port(&raw mut *run.context, server.listener, port, 1) };
-    let (outcome, _, _) = client.join().unwrap();
+    let (outcome, _, _) = client.joined();
     assert_error(outcome, tls_failure(8, 0));
     assert_error(run.hello(key.value), tls_failure(5, 0));
 
@@ -304,11 +305,11 @@ pub(super) fn presenting_hellos() {
     for _ in 0..2 {
         let presenting: &'static [u8] = b"mtls_client_id(beta.test)";
         let (_, client) = presenter(port, "beta.test", Some(("alpha", "alpha", presenting)));
-        let (outcome, _, received) = client.join().unwrap();
+        let (outcome, _, received) = client.joined();
         assert_eq!(outcome.error, IoError::OK);
         assert_eq!(received.unwrap().0.error, IoError::OK);
     }
-    for wire in server.join().unwrap() {
+    for wire in server.joined() {
         let (types, versions) = hello_extensions(&wire);
         assert_eq!(versions, [2, 3, 4], "supported_versions: TLS 1.3 alone");
         assert!(!types.contains(&41), "pre_shared_key in {types:?}");

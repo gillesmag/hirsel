@@ -264,7 +264,7 @@ fn served(run: &mut Run, server: &Server, name: &str, offered: &[&[u8]], alpn: &
     };
     assert_eq!((sent.error, sent.value), (IoError::OK, 2));
     run.release_halves(accepted.value);
-    let (protocol, got, received) = client.peer.join().unwrap().unwrap();
+    let (protocol, got, received) = client.peer.joined().unwrap();
     assert_eq!(got, leaf, "{name}");
     assert_eq!(received, b"hi");
     // RFC 7301 §3.2 with server preference: written is the index plus one.
@@ -284,7 +284,7 @@ fn refused(run: &mut Run, server: &Server, chain: &[&[u8]], secret: u64, expecte
     let outcome = run.serve(hello.value, chain, secret, &[]);
     assert_error(outcome, expected);
     assert_eq!(
-        client.peer.join().unwrap().map(|_| ()),
+        client.peer.joined().map(|_| ()),
         alert(AlertDescription::InternalError)
     );
     assert_eq!(fds(), before);
@@ -318,7 +318,7 @@ fn handshakes(run: &mut Run, server: &Server) {
     // TL21 with no SNI: the server half authorizes no secret.
     server_half_refusals(run, accepted.value);
     run.release_halves(accepted.value);
-    let (_, got, _) = client.peer.join().unwrap().unwrap();
+    let (_, got, _) = client.peer.joined().unwrap();
     assert_eq!(got, leaf);
 }
 
@@ -390,7 +390,7 @@ fn tl21(run: &mut Run, server: &Server) {
         unsafe { hirsel_core_net_join(context, accepted.value | 2, accepted.value | 1, 24) };
     assert_ne!(joined.error, IoError::OK);
     run.release_halves(accepted.value);
-    let (_, _, received) = client.peer.join().unwrap().unwrap();
+    let (_, _, received) = client.peer.joined().unwrap();
     assert_eq!(received, b"");
 }
 
@@ -447,7 +447,7 @@ fn client_certificates(run: &mut Run, server: &Server) {
     let (client, outcome) = verified(run, None);
     assert_error(outcome.outcome, tls_failure(0, 5));
     // TLS 1.3: the client finishes before the server's verdict reaches it.
-    let (_, _, received) = client.peer.join().unwrap().unwrap();
+    let (_, _, received) = client.peer.joined().unwrap();
     assert_eq!(received, b"");
 
     // 2. A beta.test client completes, but a secret for alpha.test is
@@ -460,7 +460,7 @@ fn client_certificates(run: &mut Run, server: &Server) {
     assert_eq!(sent.error, DENIED.error);
     assert!(calls.is_empty(), "{calls:?}");
     run.release_halves(key);
-    let (_, _, received) = client.peer.join().unwrap().unwrap();
+    let (_, _, received) = client.peer.joined().unwrap();
     assert_eq!(received, b"");
 
     // 3. An alpha.test client receives the message with the secret in it.
@@ -470,7 +470,7 @@ fn client_certificates(run: &mut Run, server: &Server) {
     let (sent, _) = send_alpha_secret(run, key);
     assert_eq!(sent.error, IoError::OK);
     run.release_halves(key);
-    let (_, _, received) = client.peer.join().unwrap().unwrap();
+    let (_, _, received) = client.peer.joined().unwrap();
     assert_eq!(received, b"ABCDE");
 }
 
@@ -651,7 +651,7 @@ fn release(run: &mut Run, server: &Server) {
     assert_eq!(run.server_name(hello.value), b"gamma.test");
     run.release(hello.value);
     assert_eq!(
-        client.peer.join().unwrap().map(|_| ()),
+        client.peer.joined().map(|_| ()),
         alert(AlertDescription::UnrecognisedName)
     );
     assert_eq!(fds(), before);
@@ -735,7 +735,7 @@ fn identity_cache_laws(run: &mut Run, server: &Server) {
         };
         assert_eq!((sent.error, sent.value), (IoError::OK, 2));
         run.release_halves(accepted.value);
-        let (protocol, got, received) = client.peer.join().unwrap().unwrap();
+        let (protocol, got, received) = client.peer.joined().unwrap();
         assert_eq!(protocol.as_deref(), Some(http));
         assert_eq!(got, leaf);
         assert_eq!(received, b"hi");
@@ -874,7 +874,7 @@ fn zero_copy_sends(run: &mut Run, server: &Server) {
     };
     assert_eq!((sent.error, sent.value), (IoError::OK, body.len() as u64));
     run.release_halves(accepted.value);
-    let (_, got, received) = client.peer.join().unwrap().unwrap();
+    let (_, got, received) = client.peer.joined().unwrap();
     assert_eq!(got, leaf);
     assert_eq!(received, body);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -952,7 +952,7 @@ fn paced_records(run: &mut Run, server: &Server) {
         )
     };
     assert_eq!((sent.error, sent.value), (IoError::OK, total as u64));
-    let sizes = peer.join().unwrap();
+    let sizes = peer.joined();
     run.release_halves(accepted.value);
     let (last, sizes) = sizes.split_last().unwrap();
     let mut plain = 0;

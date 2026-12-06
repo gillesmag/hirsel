@@ -1,5 +1,6 @@
 //! Receive slots return to the pool holding no decrypted byte.
 use super::*;
+use hirsel_rt_kernel::Joined;
 
 pub(super) fn tls13_receive_slot_scrub(run: &mut Run) {
     const PAYLOAD: [u8; 128] = [0x5a; 128];
@@ -47,7 +48,7 @@ pub(super) fn tls13_receive_slot_scrub(run: &mut Run) {
             run.release_halves(key);
             hirsel_rt_host::os_tls::inspect_test_slot(address, assert_scrubbed);
         }
-        peer.join().unwrap();
+        peer.joined();
     }
 }
 
@@ -94,6 +95,6 @@ pub(super) fn tls12_receive_slot_scrub(run: &mut Run) {
         if read == PAYLOAD.len() {
             run.release_halves(key);
         }
-        peer.join().unwrap();
+        peer.joined();
     }
 }

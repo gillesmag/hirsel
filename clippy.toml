@@ -8,4 +8,8 @@ disallowed-methods = [
     { path = "core::str::from_utf8_unchecked_mut", reason = "keep foreign bytes as bytes; validate or escape them on use" },
     { path = "str::from_utf8_unchecked", reason = "keep foreign bytes as bytes; validate or escape them on use" },
     { path = "str::from_utf8_unchecked_mut", reason = "keep foreign bytes as bytes; validate or escape them on use" },
+    # A joined thread's panic is that thread's fault, not the joiner's: a
+    # runtime thread posts its completions in a drop guard (invariant B), and
+    # the joiner handles the join result instead of unwrapping it.
+    { path = "std::thread::JoinHandle::join", reason = "post completions in a drop guard and handle the join result; never unwrap it" },
 ]

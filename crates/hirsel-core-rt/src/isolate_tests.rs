@@ -1,3 +1,4 @@
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{
     Context,
@@ -299,8 +300,7 @@ fn caught_reserved_cell_dropped_on_foreign_thread_returns_bytes_to_parent() {
         // SAFETY: `cell.0` is an exclusively owned `OwnedCell` pointer.
         unsafe { drop(causes::OwnedCell::from_raw(cell.0)) };
     })
-    .join()
-    .unwrap();
+    .joined();
     context.current.drain();
     assert_eq!(context.available(), before + 32);
 }

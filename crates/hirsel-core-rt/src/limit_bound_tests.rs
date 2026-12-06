@@ -1,3 +1,4 @@
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, block::Block, funding::Payer, limit::Capacity, object_abi};
 use std::{cell::Cell, ptr::NonNull};
@@ -104,10 +105,10 @@ fn settlement_resolves_again_after_owner_event_and_outer_rank_handover() {
         // First lookup resolves to the inner scope. It cannot be retained across the next events.
         let _ = unsafe { kept.payer() }.canonical();
         if publish_before_exit {
-            std::thread::spawn(move || sent.release()).join().unwrap();
+            std::thread::spawn(move || sent.release()).joined();
         } else {
             exit(&mut ctx, general);
-            std::thread::spawn(move || sent.release()).join().unwrap();
+            std::thread::spawn(move || sent.release()).joined();
         }
         let mut states = vec![snapshot(&ctx)];
         ctx.current.drain();

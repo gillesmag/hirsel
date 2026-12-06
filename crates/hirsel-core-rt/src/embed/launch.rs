@@ -713,6 +713,10 @@ impl LaunchedPlace {
         self.bridge.host_stopping.store(true, Ordering::Release);
         notify_process_stop(&self.stop_trigger, &self.generation_end);
         if let Some(join) = self.worker.lock().unwrap().take() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "teardown: the worker's panic was already reported on its own thread"
+            )]
             let _ = join.join();
         }
     }
@@ -724,6 +728,10 @@ impl LaunchedPlace {
         self.generation_end.request_host_stop();
         notify_process_stop(&self.stop_trigger, &self.generation_end);
         if let Some(join) = self.worker.lock().unwrap().take() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "teardown: the worker's panic was already reported on its own thread"
+            )]
             let _ = join.join();
         }
     }

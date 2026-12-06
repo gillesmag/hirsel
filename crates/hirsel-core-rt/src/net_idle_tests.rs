@@ -1,6 +1,7 @@
 use crate::net_tests::carrier;
 use hirsel_rt_host::net::*;
 use hirsel_rt_kernel::Context;
+use hirsel_rt_kernel::Joined;
 use std::{ptr, time::Duration};
 
 /// An idle wait releases a waiting task's stack only once it has run
@@ -133,7 +134,7 @@ unsafe fn short_wake_law(context: *mut Context) {
             hirsel_rt_kernel::tasks::SchedulerProvider::default(),
         );
         assert_eq!(failed, 0);
-        drop(writer.join().unwrap());
+        drop(writer.joined());
         let (tail, busy) = scenario.faults.split_last().unwrap();
         let busy = &busy[SHORT_WAKE_WARMUP.min(busy.len())..];
         let busy_faults: i64 = busy.iter().sum();

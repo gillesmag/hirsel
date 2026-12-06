@@ -1,5 +1,6 @@
 //! ABI fixtures for FORM v1b's ordinary producer code. Writers and compact
 //! checks are emitted code; this runtime owns identity, storage and refunds.
+use hirsel_rt_kernel::Joined;
 
 use crate::destination::hirsel_core_dest_id;
 use hirsel_core_layout::charge;
@@ -65,10 +66,8 @@ fn destination_identity_is_unique_across_workers_and_released_storage() {
             std::thread::spawn(|| (0..1000).map(|_| hirsel_core_dest_id()).collect::<Vec<_>>())
         })
         .collect();
-    let mut ids: std::collections::BTreeSet<_> = workers
-        .into_iter()
-        .flat_map(|w| w.join().unwrap())
-        .collect();
+    let mut ids: std::collections::BTreeSet<_> =
+        workers.into_iter().flat_map(|w| w.joined()).collect();
     assert_eq!(ids.len(), 4000);
     for _ in 0..16 {
         let ctx = context::new(8);

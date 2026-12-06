@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_rt_kernel::Joined;
 
 pub(super) fn fleet_resumption(run: &mut Run, server: &Server) {
     use hirsel_rt_host::os_tls::TEST_TICKET_TIME_MS;
@@ -84,7 +85,7 @@ pub(super) fn fleet_resumption(run: &mut Run, server: &Server) {
         };
         assert_eq!((sent.error, sent.value), (IoError::OK, 8));
         run.release_halves(secured.value);
-        client.join().unwrap()
+        client.joined()
     };
     assert_eq!(connect(run, ISSUED), (HandshakeKind::Full, 2));
     // Each full handshake issues two single-use client tickets. Rustls can use

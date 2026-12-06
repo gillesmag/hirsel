@@ -1,6 +1,7 @@
 //! Stream child custody shared by the standalone and helper supervisors.
 use super::exec::{Identity, Platform, start_thread};
 use hirsel_core_net::ready::{Event, Selector, Wake};
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::{run_stop, tasks::Outside};
 use std::{
     ffi::{CStr, CString},
@@ -231,7 +232,7 @@ impl Supervisor {
                 }
             })?;
         if let Err(error) = initialized.recv().expect("Exec supervisor startup") {
-            thread.join().expect("Exec supervisor startup");
+            thread.joined();
             return Err(error);
         }
         Ok(Self {
@@ -298,7 +299,7 @@ impl Drop for Supervisor {
         self.shared.change.wake();
         let owner = self.thread.take().unwrap();
         hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
-            owner.join().expect("Exec supervisor")
+            owner.joined()
         });
     }
 }

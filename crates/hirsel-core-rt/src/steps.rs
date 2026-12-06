@@ -1,4 +1,5 @@
 //! Tests of the kernel module of the same name that run against the whole runtime.
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::steps::end;
 use hirsel_rt_kernel::steps::grant;
 use hirsel_rt_kernel::steps::settle;
@@ -67,10 +68,7 @@ mod tests {
                 })
             })
             .collect();
-        let mut ids: Vec<u64> = tasks
-            .into_iter()
-            .flat_map(|task| task.join().unwrap())
-            .collect();
+        let mut ids: Vec<u64> = tasks.into_iter().flat_map(|task| task.joined()).collect();
         assert!(ids.iter().all(|id| *id != 0));
         ids.sort_unstable();
         ids.dedup();

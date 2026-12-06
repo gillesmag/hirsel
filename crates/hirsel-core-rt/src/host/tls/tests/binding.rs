@@ -1,6 +1,7 @@
 //! SCRAM's tls-server-end-point channel binding over each leaf signature
 //! hash, from absent (Ed25519) to the widest, 64 bytes (SHA-512).
 use super::*;
+use hirsel_rt_kernel::Joined;
 
 pub(super) fn scram_channel_binding(run: &mut Run) {
     const BINDING_CA: &[u8] = include_bytes!("../../../../testdata/tls/binding-ca.pem");
@@ -64,7 +65,7 @@ pub(super) fn scram_channel_binding(run: &mut Run) {
             unsafe { host_file::hirsel_core_hostfile_drop(&raw mut *run.context, sent.value) };
         }
         run.release_halves(key);
-        let received = peer.join().unwrap();
+        let received = peer.joined();
         if len != 0 {
             assert_eq!(&received[..2], b"c=");
             assert_eq!(&received[2..2 + cbind.len()], cbind);

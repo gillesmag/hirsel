@@ -1,5 +1,6 @@
 //! Native Compiler queue and socket custody at the two host ABI entry points.
 #![cfg(target_os = "linux")]
+use hirsel_rt_kernel::Joined;
 hirsel_guard::install!();
 use hirsel_core_rt as _;
 use hirsel_rt_host::{
@@ -233,7 +234,7 @@ fn library_input_queue_custody_and_hcl2() {
         assert_eq!(peer.read(&mut [0]).unwrap(), 0);
     });
     let (outcome, reply) = check(&mut ctx, Some(key), &manifest);
-    producer.join().unwrap();
+    producer.joined();
     assert_eq!(
         (outcome.status, outcome.error, outcome.value),
         (0, IoError::OK, 0)

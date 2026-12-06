@@ -5,6 +5,7 @@ use hirsel_rt_host::{
     os::OsProvider,
     provider::MONO_NS,
 };
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::{
     Context,
     entry::Grant,
@@ -206,7 +207,7 @@ fn live_idle_without_deadlines_does_not_wake_child() {
             break;
         }
     }
-    waker.join().unwrap();
+    waker.joined();
     let after = hirsel_core_net::EPOLL_WAITS.load(Ordering::Relaxed);
     assert!(
         started.elapsed() >= Duration::from_millis(45),

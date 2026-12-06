@@ -1,3 +1,4 @@
+use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::host::park::Parker;
 use hirsel_rt_kernel::tasks::clock::monotonic_ns;
 use std::{sync::Arc, sync::mpsc, thread, time::Duration};
@@ -25,7 +26,7 @@ fn timed_park_waits_for_its_deadline_or_an_earlier_unpark() {
     parker.park(Some(deadline));
     let woke = monotonic_ns();
     parked.send(()).unwrap();
-    guard.join().unwrap();
+    guard.joined();
     assert!(woke >= deadline, "returned {} ns early", deadline - woke);
     assert!(woke < deadline + 1_000 * MS, "ignored its deadline");
 
@@ -38,7 +39,7 @@ fn timed_park_waits_for_its_deadline_or_an_earlier_unpark() {
     };
     let started = monotonic_ns();
     parker.park(Some(started + 60_000 * MS));
-    waker.join().unwrap();
+    waker.joined();
     assert!(monotonic_ns() < started + 5_000 * MS, "missed the unpark");
 
     parker.unpark();

@@ -441,7 +441,12 @@ impl Drop for Run {
     fn drop(&mut self) {
         if let Some((stop, sampler)) = self.sampler.take() {
             stop.store(true, Ordering::Release);
-            if sampler.join().is_err() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a stopped sampler is reported, not unwrapped"
+            )]
+            let sampled = sampler.join();
+            if sampled.is_err() {
                 eprintln!("hirsel: CPU sampler stopped");
             }
         }
@@ -454,7 +459,12 @@ impl Drop for Run {
         self.shared.done.store(true, Ordering::Release);
         let drain = self.drain.take().unwrap();
         self.shared.drain.unpark();
-        match drain.join() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a stopped writer is reported, not unwrapped"
+        )]
+        let drained = drain.join();
+        match drained {
             Ok(Ok(())) => {}
             Ok(Err(error)) => eprintln!("hirsel: cannot finish runtime profile: {error}"),
             Err(_) => eprintln!("hirsel: runtime profile writer stopped"),

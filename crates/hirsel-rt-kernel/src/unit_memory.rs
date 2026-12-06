@@ -2,6 +2,7 @@
 //! while a turn of it is on that stack (PACK-18): each worker keeps one spare
 //! and the rest wait in the shared retention. Reclamation runs under its own
 //! bounded budget so releases never stall maps.
+use crate::Joined;
 use crate::extent::Extent;
 use crate::fiber::{Stack, stock::StackStock};
 use crate::shards::Slab;
@@ -653,7 +654,7 @@ impl Drop for MemoryThread {
     fn drop(&mut self) {
         self.memory.work.lock().unwrap().closing = true;
         self.memory.ready.notify_one();
-        self.thread.take().unwrap().join().unwrap();
+        self.thread.take().unwrap().joined();
     }
 }
 

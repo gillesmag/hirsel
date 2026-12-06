@@ -1,6 +1,6 @@
 use hirsel_rt_host::{entry::*, host_file::Files, net::*, provider::*};
 use hirsel_rt_kernel::{
-    Context, causes, channel::*, context, entry, host::sys, process, provider::*, tasks,
+    Context, Joined, causes, channel::*, context, entry, host::sys, process, provider::*, tasks,
     tasks::clock, tasks::continuations::task_waits_for_provider, tasks::layout::*,
 };
 use hirsel_test_platform::process as test_process;
@@ -1319,7 +1319,7 @@ fn resolve_only_checks_names_and_grants_no_connect_authority() {
         );
         files.close_all(&mut context);
     }
-    let mut host = responder.join().unwrap();
+    let mut host = responder.joined();
     host.set_nonblocking(true).unwrap();
     let mut byte = [0u8];
     assert_eq!(
@@ -1467,5 +1467,5 @@ unsafe fn resolve_wait_law(context: *mut Context, parent: u64, clock: u64) {
             "discarded_resolver_answers_never_reach_next_list"
         );
     }
-    responses.join().unwrap();
+    responses.joined();
 }
