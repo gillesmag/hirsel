@@ -1097,6 +1097,7 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
             taken: None,
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(None, None, None),
         ),
     )
@@ -1140,6 +1141,7 @@ fn sse_law_retire_state(c: Clock, r: Random) waits {
                 taken: None,
                 handed: 0u64,
                 http_credit: None,
+                plan: None,
                 signals: join_signals(take mark, None, None),
             ),
         )

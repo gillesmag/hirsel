@@ -1130,8 +1130,9 @@ fn regenerated_entry[G: send, H: shareable + inert + send](
     Rerun
 }
 
-// The publisher's side of a switch: a session with a live subscription whose entry the
-// activated generation does not register is Reset; every other session keeps its
+// The publisher's side of a switch: a session in `replanned` (an app HTTP read on replaced
+// plans) or with a live subscription whose entry the activated generation does not
+// register is Reset; every other session keeps its
 // subscriptions, and each changed Query among them is removed here and returned, so the
 // publisher subscribes it again on the activated generation once no session holds its view.
 fn regenerate_subscriptions[G: send, H: shareable + inert + send](
@@ -1140,6 +1141,7 @@ fn regenerate_subscriptions[G: send, H: shareable + inert + send](
     replaced: Registry[G, H],
     activated: Registry[G, H],
     version: u64,
+    replanned: List[u64],
 ) -> List[Resubscribe] {
     let mut sessions: List[u64] = list.with_capacity(list.len(subs.by_session.rows))
     seat_walk(
@@ -1150,8 +1152,12 @@ fn regenerate_subscriptions[G: send, H: shareable + inert + send](
     )
     let mut again: List[Resubscribe] = list.new()
     for who in sessions {
-        let mut gone = false
+        let mut gone = list.contains(replanned, who)
         let mut changed: List[u32] = list.new()
+        if gone {
+            reset_session(mut subs, mut owes, who, version)
+            continue
+        }
         if let Some(group) = seat_value(subs.by_session, who) {
             seat_walk(
                 group,

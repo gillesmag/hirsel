@@ -661,6 +661,7 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
             taken: None,
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(Some(take l_mark), None, None),
         ),
     )
@@ -679,6 +680,7 @@ fn retired_state(c: Clock, r: Random) -> bool waits {
             taken: None,
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(Some(take m_mark), None, None),
         ),
     )
@@ -1140,6 +1142,7 @@ fn ended_trace(c: Clock, r: Random) -> bool waits {
             taken: None,
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(None, None, Some(DrainInbox(take progress))),
         ),
     )

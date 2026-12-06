@@ -382,6 +382,7 @@ pub fn law_repair_one_unsent(tasks: Tasks, c: Clock, r: Random) -> bool waits {
             taken: Some(take register),
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(None, None, Some(DrainInbox(take progress))),
         ),
     )

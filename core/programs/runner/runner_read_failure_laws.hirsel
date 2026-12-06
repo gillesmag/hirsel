@@ -69,6 +69,7 @@ fn failed_read_owner(
             taken: None,
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(None, None, None),
         ),
     )

@@ -165,6 +165,9 @@ type Joiner {
     taken: Option[Latest[Taken]],
     handed: u64,
     http_credit: Option[Box[HttpBatchCredit]],
+    // The generation handle whose plans render this session's app HTTP read; a switch
+    // that replaces it resets the session.
+    plan: Option[u64],
     signals: JoinSignals
 }
 

@@ -308,6 +308,7 @@ fn terminal_update_releases_lease_and_allows_ninth_room(
             taken: None,
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(None, None, None),
         ),
     )

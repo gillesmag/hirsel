@@ -294,12 +294,21 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                             handle,
                             retire: take retired,
                         ) = box.unbox(take boxed)
+                        // An app HTTP read renders through its generation's plans; one
+                        // whose plans this switch replaces is reset.
+                        let mut replanned: List[u64] = list.new()
+                        for i in 0u64 .. list.len(joined) {
+                            if replaced_plan(joined[i].plan, Some(handle)) {
+                                list.push(mut replanned, joined[i].who)
+                            }
+                        }
                         let again = regenerate_subscriptions(
                             mut b.subs,
                             mut owes,
                             b.r,
                             activated,
                             at,
+                            replanned,
                         )
                         b.r = take activated
                         serving = Some(handle)
@@ -421,6 +430,10 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                     first: take first,
                     http_credit: take http_credit,
                 ) = take j
+                let joined_plan: Option[u64] = match first {
+                    Some(f) => f.plan,
+                    None => None,
+                }
                 let wake: Option[
                     WirePort,
                 ] = if option.is_some(closed) || (option.is_none(mark) && option.is_some(taken)) {
@@ -455,6 +468,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                                 taken: take taken,
                                 handed: 0u64,
                                 http_credit: take http_credit,
+                                plan: joined_plan,
                                 signals: take signals,
                             ),
                         )

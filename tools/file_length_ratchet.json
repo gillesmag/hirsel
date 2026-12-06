@@ -25,9 +25,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/admission-laws.hirsel": {
-    "lines": 2152,
-    "raise_revision": 2,
-    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
+    "lines": 2153,
+    "raise_revision": 3,
+    "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
   },
   "core/programs/runner/client-events-law.hirsel": {
     "lines": 2631,
@@ -84,6 +84,11 @@
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
+  "core/programs/runner/runner-http-sse-law.hirsel": {
+    "lines": 2001,
+    "raise_revision": 1,
+    "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
+  },
   "core/programs/runner/runner-reader-relay-law.hirsel": {
     "lines": 2158,
     "raise_revision": 2,
@@ -110,9 +115,9 @@
     "reason": "runner-rebind-30385: a resident switch's session laws cover the rebound and both closing cases"
   },
   "core/programs/runner/runner_owner_laws.hirsel": {
-    "lines": 2684,
-    "raise_revision": 3,
-    "reason": "runner-renew-cut-30357: a generation switch shares the drain's Front cut"
+    "lines": 2685,
+    "raise_revision": 4,
+    "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
   },
   "core/programs/runner/session-laws.hirsel": {
     "lines": 2613,

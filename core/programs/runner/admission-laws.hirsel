@@ -572,6 +572,7 @@ pub fn law_join_cleanup() -> bool {
             taken: Some(take closed),
             handed: 0u64,
             http_credit: None,
+            plan: None,
             signals: join_signals(None, None, None),
         ),
     )
