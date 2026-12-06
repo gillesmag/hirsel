@@ -1,16 +1,17 @@
 """Workspace inputs for compiler identity and bundled sources.
 
 crates/hirsel-build-inputs/src/compiler_source.rs names the compiler's source:
-its PINS, its EXTRA directories and its crate closure (path dependencies,
-normal and build), each without its SKIPPED directories. The build script
-hashes them, so Buck must lay out exactly those files.
+the pins and extra directories of compiler_source.toml and its crate closure
+(path dependencies, normal and build), each without the toml's skipped
+directories. The crate compiles that toml in and the build script hashes those
+files, so Buck must lay out exactly them; this module reads the same toml.
 """
 
 from __future__ import annotations
 
 import pathlib
-import re
 import sys
+import tomllib
 
 try:
     from tools.lib import hcfg
@@ -19,6 +20,7 @@ except ModuleNotFoundError:
     from tools.lib import hcfg
 
 SOURCE = "crates/hirsel-build-inputs/src/compiler_source.rs"
+LISTS = "crates/hirsel-build-inputs/src/compiler_source.toml"
 OPERATOR = "core/programs/platform/operator.hirsel"
 ARCHIVE_BINDING = "core/programs/store/archive-binding.hirsel"
 EDGE_POLICY = "core/programs/runner/edge-policy-schema.hirsel"
@@ -33,14 +35,9 @@ def toolchain_packages(reads, root: pathlib.Path) -> list[str]:
 
 
 def lists(reads, root: pathlib.Path) -> tuple[list[str], list[str], list[str]]:
-    """compiler_source.rs's PINS, EXTRA and SKIPPED string arrays."""
-    text = reads.text(root / SOURCE)
-
-    def strings(name: str) -> list[str]:
-        body = re.search(rf"const {name}: \[&str; \d+\] = \[(.*?)\];", text, re.S)
-        assert body, f"{SOURCE} has no {name}"
-        return re.findall(r'"([^"\\\n]+)"', body.group(1))
-    return strings("PINS"), strings("EXTRA"), strings("SKIPPED")
+    """compiler_source.toml's pins, extra and skipped lists."""
+    table = tomllib.loads(reads.text(root / LISTS))
+    return table["pins"], table["extra"], table["skipped"]
 
 
 def closure(root: pathlib.Path, start: str, nodes: dict, packages: dict, members) -> list[str]:

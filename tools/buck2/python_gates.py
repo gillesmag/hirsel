@@ -22,8 +22,10 @@ def python_gates(out, reads, root):
         "pins.json",
     )] + product + ["tools/native-toolchain/llvm_lock.py", "tools/check_boundaries.py", "tools/check_file_lengths.py"]
     out.append("\n" + call("hirsel_script_test", name="test-native-scratch-tools", script="tools/tests/buck2_sync.py",
-                            args=["AtomicScratch", "ProductionFeatures", "CargoUnits", "ExecutorConfiguration", "ProjectionStamp", "AppleTargetRecords"],
-                            data=sync_test_sources + ["tools/native-toolchain/apple-targets.json"], files_env=exporter))
+                            args=["AtomicScratch", "ProductionFeatures", "CargoUnits", "ExecutorConfiguration", "ProjectionStamp", "AppleTargetRecords",
+                                  "CompilerSourceLists"],
+                            data=sync_test_sources + ["tools/native-toolchain/apple-targets.json", "crates/hirsel-build-inputs/src/compiler_source.rs",
+                                                      "crates/hirsel-build-inputs/src/compiler_source.toml"], files_env=exporter))
     out.append("\n" + call("hirsel_script_test", name="test-toolchain-std-closure", script="tools/tests/buck2_sync.py",
                             args=["ToolchainStdClosure.test_only_the_bundle_targets_contribute_release_std"], needs_llvm=False,
                             data=sync_test_sources + ["BUCK", "//third-party:reindeer.toml"], files_env=exporter))

@@ -1,0 +1,19 @@
+# What the compiler's source digest covers beyond its crate closure
+# (compiler_source.rs). The crate compiles this file in; the Buck generator
+# (tools/buck2/compiler_source.py) reads it to lay out the same files.
+
+# The pins the compiler is built with: the workspace and its lockfile, the
+# Rust release, the LLVM tree and the link kit.
+pins = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "tools/native-toolchain/llvm-23.lock",
+    "tools/native-toolchain/native.lock.json",
+    "tools/toolchain-dist/product.hcfg",
+]
+# Directories a closure crate's build script compiles that sit outside the
+# closure: hirsel-llvm-lazy's component is built from hirsel-llvm's bridge.
+extra = ["crates/hirsel-llvm/bridge"]
+# Crate subdirectories that build no part of the compiler.
+skipped = ["tests", "benches", "examples"]

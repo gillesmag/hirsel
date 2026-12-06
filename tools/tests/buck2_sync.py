@@ -741,6 +741,23 @@ class ToolchainStdClosure(unittest.TestCase):
         })
 
 
+class CompilerSourceLists(unittest.TestCase):
+    def test_a_pin_added_to_the_lists_reaches_the_crate_and_buck(self):
+        """The crate compiles in the very file the generator reads, so a pin
+        added there is hashed by Rust and laid out by Buck alike."""
+        import compiler_source
+        lists = compiler_source.LISTS
+        self.assertIn(lists, sync.references(sync.ROOT / compiler_source.SOURCE, set()))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / lists
+            path.parent.mkdir(parents=True)
+            text = (sync.ROOT / lists).read_text()
+            path.write_text(text.replace('pins = [', 'pins = [\n    "tools/new.lock",', 1))
+            pins, _, _ = compiler_source.lists(sync.generated.Reads(root), root)
+        self.assertIn('tools/new.lock', pins)
+
+
 class NativePoolRouting(unittest.TestCase):
     def test_generated_tests_have_no_host_partition(self):
         buck = (sync.ROOT / 'BUCK').read_text()

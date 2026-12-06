@@ -6,21 +6,59 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The pins the compiler is built with: the workspace and its lockfile, the
-/// Rust release, the LLVM tree and the link kit.
-pub const PINS: [&str; 6] = [
-    "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain.toml",
-    "tools/native-toolchain/llvm-23.lock",
-    "tools/native-toolchain/native.lock.json",
-    "tools/toolchain-dist/product.hcfg",
-];
-/// Directories a closure crate's build script compiles that sit outside the
-/// closure: hirsel-llvm-lazy's component is built from hirsel-llvm's bridge.
-pub const EXTRA: [&str; 1] = ["crates/hirsel-llvm/bridge"];
-/// Crate subdirectories that build no part of the compiler.
-const SKIPPED: [&str; 3] = ["tests", "benches", "examples"];
+/// What the digest covers beyond the crate closure, from compiler_source.toml,
+/// the one list the Buck generator (tools/buck2/compiler_source.py) also reads.
+pub struct Lists {
+    /// The pins the compiler is built with.
+    pub pins: Vec<String>,
+    /// Directories outside the closure that a closure crate's build script compiles.
+    pub extra: Vec<String>,
+    /// Crate subdirectories that build no part of the compiler.
+    pub skipped: Vec<String>,
+}
+
+pub fn lists() -> Lists {
+    let text = include_str!("compiler_source.toml");
+    let array =
+        |key| string_array(text, key).unwrap_or_else(|e| panic!("compiler_source.toml: {e}"));
+    Lists {
+        pins: array("pins"),
+        extra: array("extra"),
+        skipped: array("skipped"),
+    }
+}
+
+/// The strings of the top-level TOML array `key = ["...", ...]`, which may
+/// span lines.
+fn string_array(text: &str, key: &str) -> Result<Vec<String>, String> {
+    let mut lines = text.lines().map(|line| strip_comment(line).trim());
+    let mut value = loop {
+        let line = lines.next().ok_or_else(|| format!("no {key}"))?;
+        if let Some((k, v)) = split_assignment(line)
+            && k == key
+        {
+            break v.to_owned();
+        }
+    };
+    while !value.ends_with(']') {
+        let line = lines
+            .next()
+            .ok_or_else(|| format!("{key}: unterminated array"))?;
+        value.push_str(line);
+    }
+    let mut rest = value
+        .strip_prefix('[')
+        .ok_or_else(|| format!("{key} is not an array"))?
+        .trim_start();
+    let mut items = Vec::new();
+    while rest != "]" {
+        let (item, next) = parse_leading_string(rest)?;
+        items.push(item);
+        let next = next.trim_start();
+        rest = next.strip_prefix(',').unwrap_or(next).trim_start();
+    }
+    Ok(items)
+}
 
 /// The workspace crates `crate_dir` (repository-relative) compiles from:
 /// itself and its path dependencies, normal and build, on every target,
@@ -293,42 +331,49 @@ fn normal(path: &str) -> String {
     parts.join("/")
 }
 
-/// The repository-relative files the source digest covers: [`PINS`], and
-/// every file under [`EXTRA`] and each closure crate except its [`SKIPPED`]
-/// directories. Names starting with `.` and Buck build files are skipped: a
+/// The repository-relative files the source digest covers: the [`Lists`]
+/// pins, and every file under its extra directories and each closure crate
+/// except its skipped directories. Names starting with `.` and Buck build files are skipped: a
 /// build recipe, like a profile, does not change what the compiler emits.
 /// Sorted.
 pub fn files(root: &Path, crate_dir: &str) -> io::Result<Vec<String>> {
-    let mut files: Vec<String> = PINS.iter().map(|p| (*p).to_owned()).collect();
-    for dir in roots(root, crate_dir)? {
-        walk(root, &dir, true, &mut files)?;
+    let lists = lists();
+    let mut files = lists.pins.clone();
+    for dir in roots(root, crate_dir, &lists)? {
+        walk(root, &dir, true, &lists.skipped, &mut files)?;
     }
     files.sort();
     files.dedup();
     Ok(files)
 }
 
-/// The closure crates' directories and [`EXTRA`].
-fn roots(root: &Path, crate_dir: &str) -> io::Result<Vec<String>> {
+/// The closure crates' directories and the extra directories.
+fn roots(root: &Path, crate_dir: &str, lists: &Lists) -> io::Result<Vec<String>> {
     let mut dirs = closure(root, crate_dir)?;
-    dirs.extend(EXTRA.iter().map(|d| (*d).to_owned()));
+    dirs.extend(lists.extra.iter().cloned());
     Ok(dirs)
 }
 
-fn walk(root: &Path, dir: &str, top: bool, files: &mut Vec<String>) -> io::Result<()> {
+fn walk(
+    root: &Path,
+    dir: &str,
+    top: bool,
+    skipped: &[String],
+    files: &mut Vec<String>,
+) -> io::Result<()> {
     for entry in fs::read_dir(root.join(dir))? {
         let entry = entry?;
         let name = entry.file_name();
         let name = name
             .to_str()
             .ok_or_else(|| io::Error::other(format!("{dir}: a non-UTF-8 name")))?;
-        if name.starts_with('.') || name == "BUCK" || (top && SKIPPED.contains(&name)) {
+        if name.starts_with('.') || name == "BUCK" || (top && skipped.iter().any(|s| s == name)) {
             continue;
         }
         let path = format!("{dir}/{name}");
         // Buck lays inputs out as symbolic links: follow them.
         if fs::metadata(entry.path())?.is_dir() {
-            walk(root, &path, false, files)?;
+            walk(root, &path, false, skipped, files)?;
         } else {
             files.push(path);
         }
@@ -349,10 +394,12 @@ pub fn digest(root: &Path, crate_dir: &str) -> io::Result<([u8; 32], Vec<PathBuf
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(&bytes);
     }
-    let watched = PINS
+    let lists = lists();
+    let watched = lists
+        .pins
         .iter()
-        .map(|p| (*p).to_owned())
-        .chain(roots(root, crate_dir)?)
+        .cloned()
+        .chain(roots(root, crate_dir, &lists)?)
         .map(|p| root.join(p))
         .collect();
     Ok((hash.finalize().into(), watched))
@@ -372,8 +419,8 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
-        for pin in super::PINS {
-            write(pin, pin);
+        for pin in super::lists().pins {
+            write(&pin, &pin);
         }
         write(
             "crates/hirsel-core-driver/Cargo.toml",
