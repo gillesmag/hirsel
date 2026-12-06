@@ -659,7 +659,7 @@ fn release(run: &mut Run, server: &Server) {
 
 #[test]
 fn tls_server_loopback_laws() {
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = hirsel_test_platform::process::command()
         .args([
             "--exact",
             "host::tls::tests::server::tls_server_loopback_child",

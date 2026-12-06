@@ -23,7 +23,7 @@ const CHILD: &str = "HIRSEL_TEST_HOST_POOL_CASE";
 #[test]
 fn host_pool_bounded_and_system_lane_progress() {
     let run = |case| {
-        std::process::Command::new(std::env::current_exe().unwrap())
+        hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "units::host_calls::tests::run_host_pool_case",
@@ -379,7 +379,7 @@ fn panicking_host_call_stops_its_run_and_frees_the_lane() {
 }
 
 fn check_host_case(case: &str) {
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
+    let child = hirsel_test_platform::process::command()
         .args([
             "--exact",
             "units::host_calls::tests::run_host_pool_case",

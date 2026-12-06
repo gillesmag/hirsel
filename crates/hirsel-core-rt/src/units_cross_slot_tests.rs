@@ -37,7 +37,7 @@ const CHILD: &str = "HIRSEL_TEST_CROSS_SLOT_BACKEND";
 #[test]
 fn cross_slot_socket_wake_survives_internal_unit_parks() {
     let run = |backend: &str| {
-        std::process::Command::new(std::env::current_exe().unwrap())
+        hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "units::cross_slot::run_cross_slot_child",

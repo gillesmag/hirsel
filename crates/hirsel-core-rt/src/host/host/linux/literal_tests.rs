@@ -2,7 +2,7 @@
 fn small_release_owners_share_read_only_pages_until_last_release() {
     const CHILD: &str = "HIRSEL_TEST_LITERAL_ARENA";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let status = hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "host::host::linux::literal_tests::small_release_owners_share_read_only_pages_until_last_release",

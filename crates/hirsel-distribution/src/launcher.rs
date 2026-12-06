@@ -541,6 +541,10 @@ fn dispatch(
                     "this command requires a managed release",
                 ));
             }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the launcher runs the toolchain in the caller's own session"
+            )]
             let mut command = Command::new(&local.executable);
             command.env(
                 "HIRSEL_TOOLCHAIN",
@@ -570,6 +574,10 @@ fn dispatch(
             rustix::io::fcntl_setfd(&dir, rustix::io::FdFlags::empty())
                 .map_err(fsx::fs("inherit generation lease"))?;
             lease = Some(dir);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the launcher runs the toolchain in the caller's own session"
+            )]
             let mut command = Command::new(release.root.join("hirsel"));
             command.env("HIRSEL_TOOLCHAIN", format!("record:{}", release.record));
             command

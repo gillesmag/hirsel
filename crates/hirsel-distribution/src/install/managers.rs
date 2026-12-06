@@ -298,6 +298,10 @@ fn pacman(executable: &Path, query: bool) -> Option<Install> {
 
 fn pacman_sync_package(executable: &Path, package: &str) -> bool {
     let command = || {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fixed system tool, run in the installer's own session"
+        )]
         let mut command = Command::new("pacman");
         command
             .env("LC_ALL", "C")

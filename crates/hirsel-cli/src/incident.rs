@@ -14,7 +14,7 @@ use std::{
     io::{self, Read},
     os::unix::fs::PermissionsExt,
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 type Error = Box<dyn std::error::Error>;
 /// An incident root and its opaque Store reference. The reference grants no access by itself.
@@ -126,11 +126,10 @@ impl OwnerPublications {
         fs::set_permissions(&image, fs::Permissions::from_mode(0o500))?;
         fs::write(&tape, verified.tape)?;
         let status = crate::tape_cli::outputs::execute(
-            Command::new(&image)
+            crate::child_env::command(&image, crate::child_env::Kind::Inspection)
                 .args(["--hirsel-replay-recording", "same"])
                 .arg(&tape)
                 .current_dir(stage.path())
-                .env_clear()
                 .stdin(Stdio::null()),
             outputs,
         )?;

@@ -140,6 +140,10 @@ fn compare(
     env: &mut Envelope<'_>,
 ) -> Result<(), Failure> {
     let candidate = std::fs::canonicalize(candidate).map_err(Failure::io)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "runs this toolchain's own CLI in the operator's session, which holds the tape key"
+    )]
     let mut command = Command::new(hirsel_host_tools::compiler_executable().map_err(Failure::io)?);
     command
         .args(["tape", "replay"])

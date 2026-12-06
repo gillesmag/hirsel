@@ -40,6 +40,10 @@ pub(super) struct Custody {
 }
 
 fn manager(args: &[&str]) -> io::Result<()> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let status = Command::new("/usr/bin/systemctl")
         .env_remove("NOTIFY_SOCKET")
         .arg("--no-ask-password")
@@ -176,6 +180,10 @@ impl Custody {
         if !matches!(slot.phase, Phase::Running) {
             return Ok(());
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fixed system tool, run in the operator's own session"
+        )]
         let output = Command::new("/usr/bin/systemctl")
             .env_remove("NOTIFY_SOCKET")
             .args([

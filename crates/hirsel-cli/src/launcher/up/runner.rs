@@ -29,6 +29,10 @@ pub(super) fn check_role(dir: &Path, runner: bool) -> Result<(), Error> {
         return Err(format!("host already has state for the other role at {state}").into());
     }
     for unit in units {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fixed system tool, run in the operator's own session"
+        )]
         let show = Command::new("/usr/bin/systemctl")
             .args(["show", "-p", "LoadState", "--value", unit])
             .output()?;
@@ -102,6 +106,10 @@ pub(super) fn install(dir: &Path, exe: &Path) -> Result<(), Error> {
         }
     }
     let exe = unit_exe(exe)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let mut add = Command::new("/usr/bin/systemd-sysusers")
         .arg("-")
         .stdin(Stdio::piped())

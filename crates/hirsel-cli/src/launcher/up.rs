@@ -193,6 +193,10 @@ fn validate_abs_dir(raw: &str, flag: &str, reject_root: bool) -> Result<PathBuf,
 }
 
 fn run(program: &str, args: &[&str]) -> Result<(), Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let status = Command::new(program).args(args).status()?;
     if !status.success() {
         return Err(format!("{program} {} exited {status}", args.join(" ")).into());
@@ -453,6 +457,10 @@ WantedBy=multi-user.target
 }
 
 fn socket_properties(unit: &str) -> Result<String, Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let output = Command::new("/usr/bin/systemctl")
         .args([
             "show",
@@ -753,6 +761,10 @@ pub(crate) fn install(options: &[hirsel_cli_args::UpOption]) -> Result<(), Error
     )?;
     let changes = reconcile::unit_changes(dir, &desired)?;
     check_ports(dir, config.ports, socket_properties)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let mut add = Command::new("/usr/bin/systemd-sysusers")
         .arg("-")
         .stdin(Stdio::piped())

@@ -166,6 +166,10 @@ impl Kind<'_> {
 /// `program` with an environment of exactly the names `kind` inherits from this process,
 /// and an application's own XDG bases.
 pub(crate) fn command(program: impl AsRef<OsStr>, kind: Kind) -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one constructor of a child's command, which clears the environment next"
+    )]
     let mut command = Command::new(program);
     command.env_clear();
     for (name, value) in std::env::vars_os() {

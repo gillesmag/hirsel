@@ -4,6 +4,18 @@
 
 #[cfg(test)]
 mod embed_stop_tests;
+/// A fixed tool (the system C compiler, a shell) or a program a test built, with this
+/// process's environment. A test re-runs itself through `hirsel_test_platform::process`.
+#[cfg(test)]
+mod test_command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test runs a fixed tool or its build"
+    )]
+    pub(crate) fn tool(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        std::process::Command::new(program)
+    }
+}
 #[cfg(test)]
 use hirsel_test_platform::loopback;
 #[cfg(test)]

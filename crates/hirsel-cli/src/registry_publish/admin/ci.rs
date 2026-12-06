@@ -446,6 +446,10 @@ fn persist(file: tempfile::NamedTempFile, path: &Path) -> Result<()> {
 
 fn git(arguments: &[&str]) -> Result<String> {
     let failure = || Refusal::usage("ci commands need a Git repository with an origin remote");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let result = Command::new("git")
         .args(arguments)
         .stdin(Stdio::null())

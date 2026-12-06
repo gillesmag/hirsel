@@ -495,6 +495,10 @@ fn check_enrollment(state: &Path, owner: Option<&str>) -> Result<(), Error> {
 }
 
 fn systemctl(action: &str) -> Result<(), Error> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let mut c = Command::new("/usr/bin/systemctl");
     c.args([action, "hirsel.service"]);
     if action == "stop" {

@@ -427,6 +427,10 @@ fn run_bounded(
     let output = scratch.join("stdout");
     let errors = scratch.join("stderr");
     let open = |path: &Path| File::create(path).map_err(|error| format!("smoke output: {error}"));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a smoke run that clears its environment next"
+    )]
     let mut child = Command::new(executable)
         .args(args)
         .env_clear()

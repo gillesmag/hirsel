@@ -141,6 +141,10 @@ fn host_key_for_uid(create: bool, config: Option<&Path>, uid: u32) -> io::Result
 }
 
 fn tpm(input: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let mut cmd = Command::new("/usr/bin/systemd-creds");
     cmd.arg("--name=hirsel-host-sealing-root");
     if encrypt {

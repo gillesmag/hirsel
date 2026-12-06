@@ -226,6 +226,10 @@ fn launch_and_generate(
         options.program.canonicalize()?
     } else {
         let executable = work.path().join("server");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "re-runs this CLI in the developer's own session"
+        )]
         let status = Command::new(std::env::current_exe()?)
             .arg(BUILD_DESCRIBE)
             .arg(&options.program)

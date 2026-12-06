@@ -1015,7 +1015,7 @@ fn exec_helper_releases_groups_on_caller_death() {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixListener;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::time::Duration;
 
     const CASE: &str = "provider_tests::exec_helper_releases_groups_on_caller_death";
@@ -1038,7 +1038,7 @@ fn exec_helper_releases_groups_on_caller_death() {
     let worker = cwd.join("worker");
     let source = cwd.join("worker.c");
     std::fs::write(&source, include_str!("../testdata/embed_exec/worker.c")).unwrap();
-    let compiler = Command::new("cc")
+    let compiler = crate::test_command::tool("cc")
         .arg(source)
         .arg("-o")
         .arg(&worker)
@@ -1051,7 +1051,7 @@ fn exec_helper_releases_groups_on_caller_death() {
     );
     let listener = UnixListener::bind(cwd.join("witness")).unwrap();
     for role in ["unread", "observed"] {
-        let mut caller = Command::new(std::env::current_exe().unwrap())
+        let mut caller = hirsel_test_platform::process::command()
             .args(["--exact", CASE, "--nocapture"])
             .env(ROLE, role)
             .current_dir(cwd)

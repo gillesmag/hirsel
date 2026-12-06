@@ -204,6 +204,10 @@ impl LaunchSpec {
         budget: Option<&OutputBudget>,
     ) -> io::Result<Ran> {
         let setup = hirsel_core_driver::meter::law_report::span("worker_preparation");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test runs in the caller's own session, less the names test_command drops"
+        )]
         let mut command = Command::new(&self.program);
         command.args(&self.args);
         for (name, value) in &self.env {

@@ -1,5 +1,4 @@
 use super::*;
-use std::process::Command;
 
 const CASE: &str = "tape::run::tests::panic_trace::recorded_panic_names_the_replay_truncation";
 
@@ -54,7 +53,7 @@ fn recorded_panic_names_the_replay_truncation() {
     }
     let dir = tempfile::tempdir().unwrap();
     let run = |role: &str| {
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let mut cmd = hirsel_test_platform::process::command();
         cmd.args(["--exact", CASE, "--nocapture"])
             .current_dir(dir.path())
             .env("HIRSEL_PANIC_TRACE_CHILD", role)

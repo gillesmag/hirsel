@@ -145,6 +145,10 @@ pub fn replay(
     let mut file = File::open(&path)?;
     let provenance = Provenance::load(&path, &mut file, resolve)?;
     let start = crate::host::monotonic_ns()?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the profiled program runs in the caller's own session, less the recording names"
+    )]
     let mut command = std::process::Command::new(&path);
     command.args(launch.arguments).env_remove("HIRSEL_RECORD");
     for key in ObservationOptions::KEYS {

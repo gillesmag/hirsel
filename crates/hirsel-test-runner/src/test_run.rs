@@ -148,6 +148,10 @@ impl Runner {
         Ok(match self {
             Self::Native => hirsel_launch::command(executable)?,
             Self::Qemu { emulator, sysroot } => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the emulator runs a test in the caller's own session, as a native run does"
+                )]
                 let mut command = Command::new(emulator);
                 command.arg("-L").arg(sysroot).arg(executable);
                 command

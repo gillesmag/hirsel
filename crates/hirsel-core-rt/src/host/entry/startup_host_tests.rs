@@ -786,7 +786,7 @@ fn archive_inspection_rights_only_load_at_catalog_bootstrap() {
         std::fs::File::from(writer)
             .write_all(&encode(&records).unwrap())
             .unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut child = hirsel_test_platform::process::command();
         child.args(["--exact", TEST]).env(CHILD, mode).env(
             SECRET_RIGHTS_ENV,
             designation(std::process::id() as i32, FD),

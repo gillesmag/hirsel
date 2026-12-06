@@ -609,6 +609,10 @@ pub(crate) fn keyed_environment(children: &[(&str, &[u8])]) -> ContentHash {
 /// [`CAPTURE_VARIABLES`]. Descriptors past stderr are close-on-exec in this
 /// process (main), so a child inherits none.
 pub(crate) fn tool_command(program: impl AsRef<OsStr>) -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a tool's command clears its environment next"
+    )]
     let mut command = Command::new(program);
     hirsel_guard::toolchain(&mut command);
     command.env_clear().stdin(Stdio::null());

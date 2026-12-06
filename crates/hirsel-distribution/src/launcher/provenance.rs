@@ -92,6 +92,10 @@ impl Provenance for ReleaseSource {
         bundles
             .flush()
             .map_err(|e| Failure::filesystem("write attestation scratch", e))?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fixed system tool, run in the caller's own session"
+        )]
         let mut command = Command::new("gh");
         command
             .args(["attestation", "verify"])

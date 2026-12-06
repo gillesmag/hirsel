@@ -29,4 +29,9 @@ disallowed-methods = [
     { path = "std::fs::hard_link", reason = "publish through hirsel_host_tools::durable_publish_new (invariant D)" },
     { path = "tempfile::TempPath::persist_noclobber", reason = "publish through hirsel_host_tools::durable_publish_new (invariant D)" },
     { path = "libc::renameat2", reason = "publish through hirsel_host_tools::durable_publish(_new) (invariant D)", allow-invalid = true },
+    # A child's environment is built from its kind's list (launch.md "Child environments"):
+    # hirsel-cli starts every child through crate::child_env, which clears the environment
+    # first. A site that runs a fixed system tool, or is child_env itself, expects the lint
+    # with its reason.
+    { path = "std::process::Command::new", reason = "start a child through crate::child_env, which builds its environment from its kind's list" },
 ]

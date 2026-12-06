@@ -126,6 +126,10 @@ impl Compiler {
     pub(super) fn start(timing: DevTiming) -> io::Result<Self> {
         let (parent, worker) = UnixStream::pair()?;
         parent.set_read_timeout(Some(timing.poll))?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "re-runs this CLI in the developer's own session"
+        )]
         let mut command = Command::new(std::env::current_exe()?);
         command
             .process_group(0)

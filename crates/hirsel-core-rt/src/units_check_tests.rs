@@ -1,5 +1,4 @@
 use super::{cases, run_one};
-use std::process::Command;
 
 /// Run `case` over seeds in child processes (one schedule each, on the
 /// CPUs this process may use, up to two at a time by default). Returns the first failing
@@ -39,7 +38,7 @@ fn search(case: &str) -> (Option<(u64, String)>, u64, u64, u64) {
         while running.len() < jobs && seed < first + count && (all || found.is_none()) {
             let out = dir.path().join(format!("{seed}.txt"));
             let cpu = cpus[(case_index + (seed - first) as usize) % cpus.len()];
-            let child = Command::new(&exe)
+            let child = crate::test_command::tool(&exe)
                 .env("HIRSEL_CHECK_CPU", cpu.to_string())
                 .args(["--exact", &test, "--nocapture", "--test-threads=1", "-q"])
                 .env("HIRSEL_CHECK_CHILD", case)

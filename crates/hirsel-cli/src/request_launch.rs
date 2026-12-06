@@ -57,6 +57,10 @@ impl Launch {
         mode: &crate::tape_cli::outputs::Mode,
         image: &std::path::Path,
     ) -> Result<i32, Box<dyn std::error::Error>> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the request carries the run's whole environment, which envs sets"
+        )]
         let mut command = std::process::Command::new(&argv[0]);
         command
             .args(&argv[1..])

@@ -424,6 +424,10 @@ pub(crate) fn plain(executable: &Path, arguments: &[String]) -> Command {
 /// it is given that session's environment (less the toolchain's own names, which
 /// `spawn_child` drops): `spawn::start` passes only the names set here.
 fn session(executable: &Path) -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "hirsel dev runs the program in the developer's session, as hirsel run does; spawn_child drops the toolchain's names"
+    )]
     let mut command = Command::new(executable);
     command.envs(std::env::vars_os());
     command

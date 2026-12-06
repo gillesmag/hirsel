@@ -1,7 +1,6 @@
 /// Exercise Linux session setup, pidfd custody, subreaping and descriptor isolation.
 #[test]
 fn exec_supervisor_preserves_inputs_and_only_reaps_its_children() {
-    use std::process::Command;
     crate::openat2_required::require();
     const PROBE: &str = "HIRSEL_EXEC_SUPERVISOR_TEST_IMAGE";
     if let Some(image) = std::env::var_os(PROBE) {
@@ -12,7 +11,7 @@ fn exec_supervisor_preserves_inputs_and_only_reaps_its_children() {
     let source = fixture.path().join("state.c");
     let image = fixture.path().join("state");
     std::fs::write(&source, include_str!("testdata/exec_supervisor.c")).unwrap();
-    let compiled = Command::new("cc")
+    let compiled = crate::test_command::tool("cc")
         .arg(&source)
         .arg("-o")
         .arg(&image)
@@ -44,7 +43,7 @@ fn exec_supervisor_preserves_inputs_and_only_reaps_its_children() {
     );
     let _master = unsafe { OwnedFd::from_raw_fd(master) };
     let slave = unsafe { OwnedFd::from_raw_fd(slave) };
-    let mut command = Command::new(std::env::current_exe().unwrap());
+    let mut command = hirsel_test_platform::process::command();
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() < 0 || libc::ioctl(slave.as_raw_fd(), libc::TIOCSCTTY, 0) < 0 {

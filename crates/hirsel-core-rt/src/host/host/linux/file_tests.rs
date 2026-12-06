@@ -49,7 +49,7 @@ fn file_issuer_writes_and_reaps() {
             )
             .unwrap();
             for child in ["tied", "pool", "epoll"] {
-                let mut cmd = Command::new(std::env::current_exe().unwrap());
+                let mut cmd = hirsel_test_platform::process::command();
                 cmd.args(["--exact", name]).env(CHILD, child);
                 if child == "epoll" {
                     cmd.env("HIRSEL_NETWORK_SETTINGS", &config);

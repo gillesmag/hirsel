@@ -99,7 +99,7 @@ fn plan_derivation_and_envelope_refusal() {
         );
     }
 
-    let outcome = std::process::Command::new(std::env::current_exe().unwrap())
+    let outcome = hirsel_test_platform::process::command()
         .args([
             "--exact",
             "units::plan::tests::refuse_tight_nproc",
@@ -158,7 +158,7 @@ fn derived_count_follows_allowed_cpus() {
             continue;
         }
         let expected = cpus.saturating_sub(lanes).max(1);
-        let outcome = std::process::Command::new(std::env::current_exe().unwrap())
+        let outcome = hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "units::plan::tests::derived_count_child",

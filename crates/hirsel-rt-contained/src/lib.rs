@@ -898,6 +898,10 @@ mod tests {
 
     /// This test binary again: directly on the host's own architecture, and
     /// through the explicitly selected ARM runner under QEMU.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test runs the program it built, under the selected ARM runner when there is one"
+    )]
     fn child() -> Command {
         let executable = std::env::current_exe().unwrap();
         #[cfg(target_arch = "aarch64")]

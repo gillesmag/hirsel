@@ -101,7 +101,6 @@ fn with_exec_context(
 
 #[test]
 fn exec_provider_runs_in_place_and_uses_directional_pipes() {
-    use std::process::Command;
     crate::openat2_required::require();
     const PROBE: &str = "HIRSEL_EXEC_PROVIDER_TEST_IMAGE";
     if let Some(image) = std::env::var_os(PROBE) {
@@ -190,7 +189,7 @@ int main(void) {
     let library: &[&str] = &["-lcrypto"];
     #[cfg(target_os = "macos")]
     let library: &[&str] = &[];
-    let compilation = Command::new("cc")
+    let compilation = crate::test_command::tool("cc")
         .arg(&source)
         .args(["-o"])
         .arg(&image)
@@ -209,7 +208,7 @@ int main(void) {
         // this machine runs its own in place.
         std::fs::create_dir(fixture.path().join("universal")).unwrap();
         let universal = fixture.path().join("universal/digest");
-        let compilation = Command::new("cc")
+        let compilation = crate::test_command::tool("cc")
             .args(["-arch", "arm64", "-arch", "x86_64"])
             .arg(&source)
             .args(["-o"])
@@ -226,7 +225,7 @@ int main(void) {
     #[cfg(target_os = "linux")]
     let forms = Vec::new();
     for image in std::iter::once(image).chain(forms) {
-        let check = Command::new(std::env::current_exe().unwrap())
+        let check = hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "provider_tests::exec_provider_tests::exec_provider_runs_in_place_and_uses_directional_pipes",
@@ -482,7 +481,6 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
     use std::{
         io::Write,
         os::unix::fs::{MetadataExt, PermissionsExt},
-        process::Command,
         sync::Arc,
         time::Duration,
     };
@@ -508,7 +506,7 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
             ),
         )
         .unwrap();
-        let output = Command::new("cc")
+        let output = crate::test_command::tool("cc")
             .arg(&source)
             .args(["-o"])
             .arg(&binary)
@@ -662,7 +660,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
         exec_runtime::{hirsel_core_exec_spawn, hirsel_core_exec_wait},
         host::exec::Supervisor,
     };
-    use std::{path::Path, process::Command, sync::Arc};
+    use std::{path::Path, sync::Arc};
 
     crate::openat2_required::require();
     if hirsel_test_platform::process::run_isolated(
@@ -686,7 +684,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
     #[cfg(target_os = "linux")]
     {
         let lib = root.join("liborigin_helper.so");
-        let lib_build = Command::new("cc")
+        let lib_build = crate::test_command::tool("cc")
             .args(["-shared", "-fPIC"])
             .arg(&helper_src)
             .args(["-o"])
@@ -698,7 +696,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
             "{}",
             String::from_utf8_lossy(&lib_build.stderr)
         );
-        let tool_build = Command::new("cc")
+        let tool_build = crate::test_command::tool("cc")
             .arg(&tool_src)
             .arg(format!("-L{}", root.display()))
             .args(["-lorigin_helper", "-Wl,-rpath,$ORIGIN", "-o"])
@@ -715,7 +713,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
     #[cfg(target_os = "macos")]
     {
         let lib = root.join("liborigin_helper.dylib");
-        let lib_build = Command::new("cc")
+        let lib_build = crate::test_command::tool("cc")
             .args(["-dynamiclib"])
             .arg(&helper_src)
             .args([
@@ -731,7 +729,7 @@ fn exec_provider_runs_system_shells_and_origin_tools() {
             "{}",
             String::from_utf8_lossy(&lib_build.stderr)
         );
-        let tool_build = Command::new("cc")
+        let tool_build = crate::test_command::tool("cc")
             .arg(&tool_src)
             .arg(&lib)
             .args(["-o"])

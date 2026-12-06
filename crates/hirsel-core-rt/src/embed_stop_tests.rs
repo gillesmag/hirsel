@@ -373,7 +373,7 @@ fn closed_pipe_sig_dfl_child() {
 
     // Spawn a real child with piped stdin that immediately closes stdin and
     // signals readiness on stdout.
-    let mut child = std::process::Command::new("/bin/sh")
+    let mut child = crate::test_command::tool("/bin/sh")
         .args(["-c", "exec 0<&-; echo READY; sleep 2"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

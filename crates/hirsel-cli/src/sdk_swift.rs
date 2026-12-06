@@ -66,6 +66,10 @@ pub(crate) fn run(request: Request<SdkOption>) -> Result<i32, Error> {
         let dir = work.path().join(apple.xcframework_slice);
         fs::create_dir(&dir)?;
         let archive = dir.join("libprogram.a");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "re-runs this CLI in the developer's own session"
+        )]
         let mut build = Command::new(std::env::current_exe()?);
         build.arg("build");
         if !inputs {

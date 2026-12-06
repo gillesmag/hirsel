@@ -10,6 +10,10 @@ pub fn link_sdk(target: hirsel_core_layout::Target) -> Option<OsString> {
         Target::Aarch64IosSim => "iphonesimulator",
         Target::Aarch64Linux | Target::X86_64Linux => return None,
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool that reports the SDK path, run in the caller's session"
+    )]
     let output = Command::new("/usr/bin/xcrun")
         .args(["--sdk", sdk, "--show-sdk-path"])
         .output()

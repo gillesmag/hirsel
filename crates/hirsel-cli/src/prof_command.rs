@@ -302,6 +302,10 @@ fn profiler(job: &Job) -> Result<Command> {
     #[cfg(not(test))]
     let path =
         crate::toolchain::installed_input(crate::operator_cli::installed("prof")?, "profiler")?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the installed profiler runs in the operator's own session"
+    )]
     let mut command = Command::new(path);
     command.arg(serde_json::to_string(job)?);
     Ok(command)

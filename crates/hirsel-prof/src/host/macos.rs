@@ -71,6 +71,10 @@ pub fn run(
         mem: None,
         memory: Default::default(),
     });
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the profiled program runs in the caller's own session, less the observation names"
+    )]
     let mut command = std::process::Command::new(&path);
     command.args(launch.arguments);
     for key in ObservationOptions::KEYS {

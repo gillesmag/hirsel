@@ -334,11 +334,11 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     );
 }
 fn inherited_child(listener: &std::net::TcpListener, law: &str) -> std::process::Command {
-    use std::{os::fd::AsRawFd, os::unix::process::CommandExt, process::Command};
+    use std::{os::fd::AsRawFd, os::unix::process::CommandExt};
     use sys::ACTIVATION_PID_SHELL as PID;
     let fd = listener.as_raw_fd();
     let executable = test_process::command();
-    let mut child = Command::new("sh");
+    let mut child = crate::test_command::tool("sh");
     child
         .args([
             "-c",

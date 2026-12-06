@@ -107,7 +107,7 @@ impl Join {
 // when no verdict arrived. Any other exit is a known failure that leaves the pending
 // state for the same command to retry.
 fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Result<Vec<u8>, Error> {
-    let mut command = Command::new(helper);
+    let mut command = crate::child_env::command(helper, crate::child_env::Kind::Helper);
     command
         .current_dir(state)
         .args(arguments)
@@ -145,6 +145,10 @@ fn redeem_staged(
     for socket in ["launcher.sock", "operator.sock"] {
         remove_file(&host.join(socket))?;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a staged join's launcher is the toolchain itself, run in the operator's session with its own scratch"
+    )]
     let mut command = Command::new(hirsel_host_tools::compiler_executable()?);
     command
         .args(["dev", "launcher", "--state"])

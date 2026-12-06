@@ -333,7 +333,7 @@ fn isolated_file_child(case: &str) -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut child = hirsel_test_platform::process::command();
     child.env(CHILD, "1");
     hirsel_test_platform::process::run_exactly(child, case);
     false

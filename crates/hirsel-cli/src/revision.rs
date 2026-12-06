@@ -28,6 +28,10 @@ impl Captured {
             .stdout(Stdio::piped())
             .spawn()?;
         let stdin = archive.stdout.take().expect("archive has a pipe");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a fixed system tool, run in the operator's own session"
+        )]
         let extracted = Command::new("tar")
             .args(["-xf", "-"])
             .current_dir(directory.path())
@@ -65,6 +69,10 @@ impl Captured {
 }
 
 fn git(directory: &Path) -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a fixed system tool, run in the operator's own session"
+    )]
     let mut command = Command::new("git");
     command.arg("--no-replace-objects").arg("-C").arg(directory);
     command

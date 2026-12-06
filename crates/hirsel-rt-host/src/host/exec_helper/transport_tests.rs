@@ -136,6 +136,10 @@ pub fn abandoned_launch(
     use std::process::{Command, Stdio};
     let (ours, theirs) = wire::pair().unwrap();
     let socket = theirs.as_raw_fd();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test re-runs its own binary as the child under test"
+    )]
     let mut helper = Command::new(std::env::current_exe().unwrap());
     helper
         .args(["--exact", test, "--nocapture"])

@@ -9,7 +9,6 @@ use hirsel_core_driver::native::recipe_grants::EntryBinding;
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ir::release_recipe::GrantKind;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
@@ -135,9 +134,8 @@ impl Hub<'_> {
         if image_bytes > self.image_bytes {
             return Err(Failure::ImageFull(self.image_bytes));
         }
-        let mut command = Command::new(pack_host);
+        let mut command = crate::child_env::command(pack_host, crate::child_env::Kind::Inspection);
         command
-            .env_clear()
             .current_dir(scratch)
             .arg("--describe")
             .arg(code)

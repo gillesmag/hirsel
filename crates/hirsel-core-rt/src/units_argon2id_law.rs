@@ -26,7 +26,7 @@ fn raw_argon2id_pool_admission_and_cancellation() {
         "cancel-queued",
         "cancel-running",
     ] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "units::host_calls::tests::argon2id_law::run_raw_argon2id_pool_case",

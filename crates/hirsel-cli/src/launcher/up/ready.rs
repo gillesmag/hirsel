@@ -4,7 +4,7 @@ use super::{Error, READY_POLL_INTERVAL, STATE, validate_abs_dir};
 use crate::host::{ProcessLiveness, inspect_process};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -80,7 +80,7 @@ fn probe_fleet_status(
     if !state.join("fleet.sock").exists() {
         return Ok(false);
     }
-    let mut cmd = Command::new(helper);
+    let mut cmd = crate::child_env::command(helper, crate::child_env::Kind::Helper);
     cmd.current_dir(state)
         .args(["status", "json"])
         .stdout(Stdio::null())

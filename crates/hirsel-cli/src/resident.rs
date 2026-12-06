@@ -408,6 +408,10 @@ fn wait_gone(toolchain: Toolchain) {
 /// use. The server runs in `/`, so that it holds no client's directory.
 fn start(toolchain: Toolchain) -> io::Result<UnixStream> {
     use std::os::unix::process::CommandExt;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "re-runs this CLI in the caller's own session"
+    )]
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command
         .arg("serve")

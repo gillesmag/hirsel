@@ -18,7 +18,7 @@ const CAPACITY: &str = "HIRSEL_TEST_UNIT_DIRECTORY_CAPACITY";
 #[test]
 fn unit_ids_past_32k_and_directory_bounded() {
     for capacity in [64, 33_001] {
-        let outcome = std::process::Command::new(std::env::current_exe().unwrap())
+        let outcome = hirsel_test_platform::process::command()
             .args([
                 "--exact",
                 "units::directory::tests::run_directory_case",

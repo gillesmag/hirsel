@@ -445,6 +445,10 @@ pub(super) fn preflight_child(state: &Path, root: &Path) -> io::Result<()> {
     }
     let probe = (|| {
         let directory = std::fs::File::open(&leaf)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "spawn::start passes only the names set on a command, so this probe has none"
+        )]
         let command = std::process::Command::new("/usr/bin/true");
         let child = super::spawn::start(&command, state, Vec::<(_, super::spawn::layout::Stdio)>::new(), Some(&directory), false)
             .map_err(|error| {
