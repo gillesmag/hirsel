@@ -337,6 +337,100 @@ fn refuse_release(mut db: Db, limits: Limits, name: String) -> Result[(), Error]
     Ok(())
 }
 
+// TEND-9 through `tend`: a dropped projector's release cut refused at its Pin
+// (`at` 0), in a quantum of the cut in flight (1), or in the one-quantum cut a
+// Tiered table takes through `cut_install` (2). Each keeps the release queued
+// for the pin still held, makes no cut due, refuses no projector, and the
+// next seal releases the pin.
+fn law_refused_tended_release(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    at: u64,
+) -> Result[(), Error] waits {
+    let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
+    let tiered = at == 2
+    let options = if tiered {
+        let mut base = l70_open_options(300000000u64)?
+        base.compact_permille = 1001
+        base.probe_budget = 65536
+        l70_source_plan(base, 4096)
+    } else {
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    }
+    let mut db = open_funded(tasks, disk_test_directory(d), c, r, options)?
+    let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+    bounded_put(mut db, fixture.source_table, 1, 10)?
+    if tiered {
+        set_residency(mut db, fixture.source_table.id, Tiered)?
+    }
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    if tiered && db.accounting.tiered == 0 {
+        fail("TEND-9 tended release: the Tiered arm's cut does not take cut_install")
+    }
+    let Some(image) = read_projection(db, fixture.decl)?.image else {
+        fail("TEND-9 tended release: the dropped projector's image did not publish")
+    }
+    let dropped = pages.projector_pin_name("fixture", image.slot)
+    let _ = whole_only_projector(mut db)?
+    let generation = db.accounting.checkpointed
+    let mut next_node: Option[u64] = None
+    if at == 1 {
+        let mut cut_pinned = false
+        for _ in 0u64 .. 64 {
+            let _ = tend(mut db, limits) ?=> projector_refusal
+            if pin_release_in_flight(db, dropped) {
+                cut_pinned = true
+                break
+            }
+        }
+        if !cut_pinned {
+            fail("TEND-9 tended release: the release cut never pinned")
+        }
+        // The flight's next quantum can draw no stamp.
+        next_node = Some(pages.holder_next_node(db.holders))
+        pages.set_next_node(mut db.holders, 18446744073709551615u64)
+    } else {
+        // The release cut's Pin can draw no generation.
+        db.accounting.checkpointed = 18446744073709551615u64
+    }
+    let mut refused = false
+    for _ in 0u64 .. 64 {
+        match tend(mut db, limits) {
+            Ok(_) => (),
+            Error(Store(Limit(Ids))) => {
+                refused = true
+                break
+            },
+            Error(_) => fail("TEND-9 tended release: the release cut was refused otherwise"),
+        }
+    }
+    db.accounting.checkpointed = generation
+    if let Some(saved) = next_node {
+        pages.set_next_node(mut db.holders, saved)
+    }
+    if !refused {
+        fail("TEND-9 tended release: the release cut was not refused at \(at)")
+    }
+    if option.is_some(db.tend.flight) || !option.is_some(owned_pin(db, ProjectorPin, dropped)) {
+        fail("TEND-9 tended release: a refused release cut stayed in flight or lost its pin")
+    }
+    if !contains_name(db.tend.pin_releases, dropped) {
+        fail("TEND-9 tended release: the cut refused at \(at) dropped its queued release")
+    }
+    if cut_due(db) || map.len(db.tend.refused) != 0 {
+        fail("TEND-9 tended release: a refused release cut is due again at once or refused a projector")
+    }
+    let _ = whole_only_projector(mut db)?
+    let _ = tend_until_idle(mut db)?
+    if !pins_are_images(db, fixture_owners(fixture, false))? {
+        fail("TEND-9 tended release: the next seal did not release the dropped projector's pin")
+    }
+    close(take db)
+}
+
 // TEND-9: a refused release cut makes no cut due again at once and disables
 // no projector. Its releases stay queued: a publish into the stale slot
 // withdraws that one, the next seal makes a dropped projector's due again,
@@ -445,6 +539,10 @@ fn test_refused_release_cut_keeps_its_release(
             fail("TEND-9 release: the ridden release left a pin no declared projector owns")
         }
         close(take db)?
+    }
+    // Refused through `tend` at its Pin, in flight, and through `cut_install`.
+    for at in 0u64 .. 3 {
+        law_refused_tended_release(d, c, r, tasks, at)?
     }
     Ok(())
 }

@@ -1081,6 +1081,10 @@ pkg_v1.Package(
                 "store@1/store/test_dropped_projector_releases_its_pins",
                 TestRun(root_limit: Some(268435456)),
             ),
+            (
+                "store@1/store/test_refused_release_cut_keeps_its_release",
+                TestRun(root_limit: Some(268435456)),
+            ),
             ("store@1/store/test_tail_tiered", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l104_mixed_tail", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l105_mixed_tail_staged", TestRun(root_limit: Some(268435456))),
