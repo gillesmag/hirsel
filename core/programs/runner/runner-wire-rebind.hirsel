@@ -30,13 +30,19 @@ fn wire_bind_generation[G: send, H: shareable + inert + send](
             if s.seat.place_generation == generation {
                 return Ok(())
             }
-            let renewed = match s.seat.handshake {
-                AwaitHello(_) => return Ok(()),
-                Open(caller: _, entries) => wire_rebound_entries(r, entries, s.seat.reply_bounds)?,
+            // A session before Hello holds no entry; its Hello reaches the activated
+            // allocator.
+            let renewed: Option[List[(Arc[Bytes], Known)]] = match s.seat.handshake {
+                AwaitHello(_) => None,
+                Open(caller: _, entries) => {
+                    Some(wire_rebound_entries(r, entries, s.seat.reply_bounds)?)
+                },
                 _ => return Error(1012u16),
             }
-            if let Open(caller: _, entries: mut entries) = s.seat.handshake {
-                entries = take renewed
+            if let Some(take fresh) = take renewed {
+                if let Open(caller: _, entries: mut entries) = s.seat.handshake {
+                    entries = take fresh
+                }
             }
         },
         _ => {
