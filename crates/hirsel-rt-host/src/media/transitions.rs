@@ -401,13 +401,5 @@ pub unsafe extern "C" fn hirsel_core_tls_resumption_master(
         .state
         .take_resumption_master(hash)
         .map(|bytes| std::sync::Arc::new(SecretBytes::new(bytes)));
-    unsafe {
-        store_sealed(
-            context,
-            policy,
-            bytes,
-            charge,
-            origin,
-        )
-    }
+    unsafe { store_sealed(context, policy, bytes, charge, origin) }
 }

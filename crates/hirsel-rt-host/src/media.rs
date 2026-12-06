@@ -123,7 +123,12 @@ impl Charges {
     fn hand_over(&self, payer: Payer) -> (HandedOver, Vec<Charge>) {
         let mut handed = Vec::new();
         let mut refunds = Vec::new();
-        for weak in self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values() {
+        for weak in self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+        {
             if let Some(cell) = weak.upgrade()
                 && let Some(charge) = cell.take_charge(payer)
             {
