@@ -18,6 +18,27 @@ ROOT = Path(__file__).resolve().parents[2]
 loader = SourceFileLoader('main_sentinel', str(Path(__file__).resolve().parents[1] / 'main-sentinel'))
 entry = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(entry)
+RUNNER = entry.Runner
+# The test runner's transport: runs the script it is given here, as ssh runs it there, unless
+# transport.json makes the chunk named in it misbehave the way a remote chunk can.
+TRANSPORT = dedent("""\
+    import json, os, subprocess, sys, time
+    from pathlib import Path
+    script = ' '.join(sys.argv[1:])
+    mode = json.loads((Path(__file__).parent / 'transport.json').read_text() or '{}')
+    if mode.get('chunk') == 'any' or mode.get('chunk') and f"--shard {mode['chunk']} " in script:
+        if mode['mode'] == 'unreachable':
+            sys.exit(print('ssh: connect to host runner-fixture port 22: Connection refused', file=sys.stderr) or 255)
+        if mode['mode'] == 'hang':
+            time.sleep(60)
+        if mode['mode'] == 'silent':
+            sys.exit(0)
+        if mode['mode'] == 'stale':
+            done = subprocess.run(['sh', '-c', script], capture_output=True, text=True)
+            sys.stdout.write(json.dumps({**json.loads(done.stdout), 'sha': mode['sha']}))
+            sys.exit(done.returncode)
+    os.execvp('sh', ['sh', '-c', script])
+    """)
 
 
 class Cycle(unittest.TestCase):
@@ -86,12 +107,23 @@ class Cycle(unittest.TestCase):
         for name in ('checkout', 'aggregate-checkout', 'tests-checkout'):
             self.git('worktree', 'add', '-q', '--detach', self.share / name, self.base)
             self.fake_buck(self.share / name)
+        # The runner's checkout is its own clone of origin; its Buck is the fixture's.
+        self.runner = self.top / 'runner'
+        self.git('clone', '-q', self.origin, self.runner / 'checkout')
+        self.fake_buck(self.runner / 'checkout')
+        transport = self.top / 'ssh'
+        transport.write_text(f'#!{sys.executable}\n' + TRANSPORT)
+        transport.chmod(0o755)
+        (self.top / 'transport.json').write_text('{}')
+        self.enterContext(patch.object(entry, 'Runner', lambda: RUNNER(
+            transport=[str(transport)], host='runner-fixture', root=str(self.runner),
+            scratch=str(self.top / 'runner-scratch'), isolate=False)))
+        self.enterContext(patch.object(entry, 'RUNNER_PREPARE', ()))
         self.jobs = []
         self.enterContext(patch.object(entry, 'SHARE', self.share))
         self.enterContext(patch.object(entry, 'SCRATCH', self.top / 'scratch'))
         self.enterContext(patch.object(entry, 'start_worker', side_effect=lambda *job: self.jobs.append(job)))
         self.enterContext(patch.object(entry, 'TEST_CHUNKS', 4))
-        self.enterContext(patch.object(entry, 'TESTS_SCRATCH', self.top / 'scratch-tests'))
         self.posted = []
         self.enterContext(patch.object(entry, 'post_status', side_effect=lambda sha, state, _: (
             self.posted.append((sha, state)) or {'state': state})))
@@ -125,7 +157,7 @@ class Cycle(unittest.TestCase):
 
             if sys.argv[1] == 'kill':
                 with Path({str(self.kills)!r}).open('a') as log:
-                    log.write(Path.cwd().name + '\\n')
+                    log.write(str(Path.cwd()) + '\\n')
                 sys.exit(0)
             if sys.argv[1] == 'log' and sys.argv[2] == 'show':
                 sys.stdout.write(Path(sys.argv[3]).read_text())
@@ -371,19 +403,19 @@ class Cycle(unittest.TestCase):
         skipped = [self.commit('one', notes='1'), self.commit('two', notes='2')]
         accepted = self.commit('three', notes='3')
         self.tick()
-        run_chunk = entry.Checkout.run_chunk
+        run_chunk = RUNNER.run_chunk
 
-        def land_during_run(checkout, index, total):
+        def land_during_run(runner, index, total):
             if index == 1:
                 self.commit('lands while the run is in flight', notes='4')
-            return run_chunk(checkout, index, total)
-        with patch.object(entry.Checkout, 'run_chunk', land_during_run):
+            return run_chunk(runner, index, total)
+        with patch.object(RUNNER, 'run_chunk', land_during_run):
             state = self.run_tests()
         tests = state['tests']
         self.assertEqual((tests['sha'], tests['verdict'], tests['superseded'], tests['previous_sha']),
                          (accepted, 'green', len(skipped), self.base))
         self.assertEqual((tests['pass'], tests['fail'], tests['unknown'], tests['universe']), (16, 0, 0, 16))
-        runs = [call for call in self.calls()[self.calls_before:] if call[0] == 'tests-checkout']
+        runs = [call for call in self.calls()[self.calls_before:] if call[2][0].startswith('root//:qual-')]
         self.assertEqual({sha for _, sha, _ in runs}, {accepted})
         tested = [target for _, _, targets in runs for target in targets]
         self.assertEqual(sorted(tested), sorted(self.TEST_TARGETS))
@@ -396,21 +428,22 @@ class Cycle(unittest.TestCase):
     def test_unknown_leaf_missing_chunk_or_other_sha_posts_nothing(self):
         self.tick()
         self.run_tests()
-        run_chunk = entry.Checkout.run_chunk
+        run_chunk = RUNNER.run_chunk
         newer = None
 
-        def chunk_two_elsewhere(checkout, index, total):
+        def chunk_two_elsewhere(runner, index, total):
             if index != 2:
-                return run_chunk(checkout, index, total)
-            accepted = checkout.git('rev-parse', 'HEAD')
-            checkout.at(newer)
+                return run_chunk(runner, index, total)
+            accepted = self.git('-C', self.runner / 'checkout', 'rev-parse', 'HEAD')
+            self.git('-C', self.runner / 'checkout', 'fetch', '-q', 'origin', newer)
+            self.git('-C', self.runner / 'checkout', 'checkout', '-q', '--detach', newer)
             try:
-                return run_chunk(checkout, index, total)
+                return run_chunk(runner, index, total)
             finally:
-                checkout.at(accepted)
+                self.git('-C', self.runner / 'checkout', 'checkout', '-q', '--detach', accepted)
 
-        def chunk_two_missing(checkout, index, total):
-            return ({}, 'killed') if index == 2 else run_chunk(checkout, index, total)
+        def chunk_two_missing(runner, index, total):
+            return ({}, 'killed', 'chunk 2/4 was lost') if index == 2 else run_chunk(runner, index, total)
         clean = {'test-outcomes.json': '{}'}
         # Chunk 2/4 holds qual-test-01: its red at the later SHA must not count for the accepted one.
         later_red = {'test-outcomes.json': json.dumps({'root//:qual-test-01': 'fail'})}
@@ -425,7 +458,7 @@ class Cycle(unittest.TestCase):
                 newer = self.commit('a later main', **later)
                 self.git('push', '-q', '-f', 'origin', f'{sha}:main')
                 self.tick()
-                with patch.object(entry.Checkout, 'run_chunk', runner or run_chunk):
+                with patch.object(RUNNER, 'run_chunk', runner or run_chunk):
                     state = self.run_tests()
                 self.assertEqual((state['tests']['sha'], state['tests']['verdict'], state['tests']['status']),
                                  (sha, 'unknown', None))
@@ -447,9 +480,9 @@ class Cycle(unittest.TestCase):
         # Chunk 2/4 (qual-test-01) never reports: the known red alone cannot vouch for the run.
         partial = self.commit('a known red, one chunk lost', notes='partial')
         self.tick()
-        run_chunk = entry.Checkout.run_chunk
-        with patch.object(entry.Checkout, 'run_chunk',
-                          lambda checkout, index, total: ({}, 'killed') if index == 2 else run_chunk(checkout, index, total)):
+        run_chunk = RUNNER.run_chunk
+        with patch.object(RUNNER, 'run_chunk', lambda runner, index, total: (
+                ({}, 'killed', 'chunk 2/4 was lost') if index == 2 else run_chunk(runner, index, total))):
             state = self.run_tests()
         self.assertEqual((state['tests']['verdict'], state['tests']['gate'], state['tests']['status']),
                          ('red', None, None))
@@ -502,8 +535,53 @@ class Cycle(unittest.TestCase):
         self.assertEqual([(alert['kind'], alert['sha'], alert['targets']) for alert in self.alerts()],
                          [('tests-red', red1, ['//:qual-test-00']), ('tests-red', red2, ['//:qual-test-09'])])
         self.assertEqual(self.posted, [(red1, 'failure'), (red2, 'failure')])
-        self.assertIn('tests-checkout', self.kills.read_text().splitlines())
+        self.assertIn(str(self.runner / 'checkout'), self.kills.read_text().splitlines())
         self.assertFalse(entry.should_run_tests(state, red2))
+
+    def test_a_remote_chunk_that_cannot_start_times_out_or_returns_no_receipt_is_never_green(self):
+        # 5378: the chunks run on a remote runner. A chunk lost there must name why and leave the
+        # run incomplete, or red when another chunk holds a new red; it must never let it go green.
+        self.tick()
+        accepted = self.run_tests()['tests']['sha']
+        cases = {
+            'cannot start': ('unreachable', 'chunk 2/4 could not run on runner-fixture: ssh: connect to host'),
+            'outlives its bound': ('hang', 'chunk 2/4 did not return from runner-fixture within 2 s; stopped it'),
+            'returns no receipt': ('silent', 'chunk 2/4 on runner-fixture returned no verdict report (exit 0)'),
+            'returns a stale receipt': ('stale', f'chunk 2/4 tested {accepted[:12]}, not '),
+        }
+        for case, (mode, error) in cases.items():
+            for other, verdict, gate in (('pass', 'unknown', None), ('fail', 'red', 'failure')):
+                with self.subTest(case=case, other_chunk=other):
+                    # Chunk 1/4 holds qual-test-00.
+                    sha = self.commit(f'{case}, other chunk {other}', **{'test-outcomes.json': json.dumps(
+                        {'root//:qual-test-00': other})})
+                    (self.top / 'transport.json').write_text(json.dumps({'chunk': '2/4', 'mode': mode,
+                                                                        'sha': accepted}))
+                    posted = len(self.posted)
+                    self.tick()
+                    with patch.object(entry, 'CHUNK_BOUND', 1), patch.object(entry, 'CHUNK_MARGIN', 1):
+                        state = self.run_tests()
+                    tests = state['tests']
+                    self.assertEqual((tests['sha'], tests['verdict'], tests['gate']), (sha, verdict, gate))
+                    self.assertIn(error, ' | '.join(tests['errors']))
+                    self.assertNotEqual(state.get('tests_green_sha'), sha)
+                    self.assertTrue(gate or entry.should_run_tests(state, sha))
+                    # The other chunks still ran.
+                    self.assertEqual([run['chunk'] for run in tests['chunk_runs']], ['1/4', '2/4', '3/4', '4/4'])
+                    self.assertEqual(self.posted[posted:], [(sha, 'failure')] if gate else [])
+        # A runner that cannot be reached at all fails in preparation: no chunk runs.
+        sha = self.commit('runner down', **{'test-outcomes.json': json.dumps({'root//:qual-test-01': 'fail'})})
+        (self.top / 'transport.json').write_text(json.dumps({'chunk': 'any', 'mode': 'unreachable'}))
+        posted = len(self.posted)
+        self.tick()
+        state = self.run_tests()
+        tests = state['tests']
+        self.assertEqual((tests['sha'], tests['verdict'], tests['gate'], tests['chunk_runs']), (sha, 'unknown', None, []))
+        self.assertIn('could not reach the test runner runner-fixture: ssh: connect to host', tests['errors'][0])
+        self.assertEqual(self.posted[posted:], [])
+        self.assertTrue(entry.should_run_tests(state, sha))
+        (self.top / 'transport.json').write_text('{}')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -14,10 +14,14 @@ aggregate red named `clippy:<crate>`.
 The tests worker accepts one candidate, the newest origin/main when it starts, counts the
 first-parent revisions it skipped since the previous candidate, and runs the primary Buck test
 universe of tools/toolchain-dist/full-tests (`--primary`: every leaf but those labelled `nightly`,
-which tier N runs) at that one SHA, as TEST_CHUNKS sequential
-`--shard I/N` commands in one checkout (each Buck command stays far under the daemon's 3-hour
-idle timeout). Test bodies always run (no universe leaf opts into the test-result cache) while
-their builds use the remote action cache. The raw verdict is green when the chunk receipts
+which tier N runs) at that one SHA on the test runner RUNNER, a Kiln box reached over ssh, so this
+host's CPUs stay with interactive lanes. The runner's checkout is prepared at the SHA, then runs
+TEST_CHUNKS sequential `--shard I/N` commands, each in its own transient user unit there (its Buck
+daemon, leaves, CPU quota and CHUNK_BOUND in one cgroup; each Buck command stays far under the
+daemon's 3-hour idle timeout), and returns its receipt over ssh. A chunk that cannot start, outlives
+its bound or returns no receipt is a named error, so the run is incomplete, never green. Test bodies
+always run (no universe leaf opts into the test-result cache) while their builds use the remote
+action cache. The raw verdict is green when the chunk receipts
 partition one universe at that SHA exactly once and every leaf passes, red when any leaf fails
 or exceeds its wall budget (a `timeout`) there, otherwise unknown. The workspace law board is not part of it (full-tests runs it only
 unsharded).
@@ -40,7 +44,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -56,21 +62,35 @@ MAIN = "refs/hirsel-main-sentinel/main"
 TARGET = "//:hirsel-toolchain"
 CHECK_WORKERS = ("aggregate",)
 WORKERS = (*CHECK_WORKERS, "tests")
-# A chunk's wall is about its leaves' summed wall over TEST_JOBS (a cycle holds about 127k
-# leaf-seconds; eighths at -j 4 took 3,139-3,758 s, 2026-12-05, SENTINEL-SPEED-5366), and every
-# chunk must stay far under the daemon's 3-hour idle timeout. Quarters at -j 8 take about 66
-# minutes; -j 16 held host load1 above 32 next to lanes (2026-12-05), so the sentinel trades
-# cycle wall for a share of the host. Release prepare runs at -j 4 and so keeps its own
-# test_qualification.CHUNKS.
+# A chunk's wall is about its leaves' summed wall over TEST_JOBS (a cycle holds about 95k
+# leaf-seconds, SENTINEL-LEVERS-5372), and every chunk must stay far under the daemon's 3-hour
+# idle timeout. The runner (a 32-thread Kiln box whose executor slice is capped at 28 CPUs) gives
+# the leaves, about 0.55 CPU each, a 16-CPU quota at low weight, so its executor keeps priority.
+# Release prepare runs at -j 4 and so keeps its own test_qualification.CHUNKS.
 TEST_CHUNKS = 4
-TEST_JOBS = 8
+TEST_JOBS = 16
+# The test runner: this host's ssh alias for a Kiln box provisioned like tier N's hosted runner
+# (lld, cc, docker, a real /bin/cat, perf_event_paranoid -1, Chrome for Testing, the Kiln RE hook
+# with the box's own client identity) and holding a clone of the public repository.
+RUNNER = "hirsel-sentinel-runner"
+RUNNER_SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=60",
+              "-o", "ServerAliveCountMax=10", RUNNER)
+RUNNER_ROOT = "$HOME/hirsel-main-sentinel"
+# Full tests can outgrow /dev/shm, so their scratch is on disk. Keep it short: tests bind
+# AF_UNIX sockets under TMPDIR/hirsel-action-<pid>-<start>-<id>/, and sun_path holds 107 bytes.
+RUNNER_SCRATCH = "/var/tmp/hirsel-sentinel"
+RUNNER_UNIT = "hirsel-main-sentinel-chunk"
+# cargo, a rustup proxy, installs a newly pinned rust-toolchain.toml channel on first use.
+RUNNER_PREPARE = ("cargo fetch --locked --quiet", "python3 -B tools/buck2/project_config.py",
+                  "python3 -B tools/buck2/prepare.py")
+# A chunk's unit stops past this (the Buck daemon's idle timeout); the ssh call gets a margin more.
+CHUNK_BOUND = 3 * 3600
+CHUNK_MARGIN = 900
+PREPARE_BOUND = 3600
 KNOWN_REDS = "tools/ci/known-reds.toml"
 REPOSITORY_SLUG = "hirsel-lang/hirsel"
 STATUS_CONTEXT = "ci/sentinel"
 SCRATCH = Path("/dev/shm/hirsel-main-sentinel")
-# Full tests can outgrow /dev/shm, so their scratch is on disk. Keep it short: tests bind
-# AF_UNIX sockets under TMPDIR/hirsel-action-<pid>-<start>-<id>/, and sun_path holds 107 bytes.
-TESTS_SCRATCH = Path("/var/tmp/hirsel-sentinel")
 FIRST_PARTY = "//... - //third-party/..."
 CHECKED = {"rust_library", "rust_binary"}
 BUILT = {"hirsel_toolchain_packages", "_toolchain_package", "apple_metadata_check", "_pic_staticlib",
@@ -267,11 +287,6 @@ class Checkout:
                 return [f"{script} exited {done.returncode}"] + done.stdout.splitlines()[-19:]
         return None
 
-    def kill_buck(self):
-        buck = self.root / ".buck2/bin/buck2"
-        if buck.exists():
-            subprocess.run([str(buck), "kill"], cwd=self.root, capture_output=True, text=True, check=False)
-
     def census(self):
         """Select first-party Rust checks and build targets for the aggregate."""
         listed = subprocess.run([str(self.root / ".buck2/bin/buck2"), "uquery", "--output-attribute", "buck.type",
@@ -348,17 +363,113 @@ class Checkout:
                   index and lines[index - 1].startswith("error")]
         return "red", [named.group(0)] + list(dict.fromkeys(errors))[:19], [f"clippy:{crate}" for crate in crates]
 
+
+class Runner:
+    """The remote host that runs the tests chunks: each step is one bash script over `transport`."""
+
+    def __init__(self, transport=RUNNER_SSH, host=RUNNER, root=RUNNER_ROOT, scratch=RUNNER_SCRATCH, isolate=True):
+        self.transport, self.host, self.root, self.scratch, self.isolate = tuple(transport), host, root, scratch, isolate
+
+    def call(self, script, bound):
+        """(exit status, stdout, stderr) of script on the runner; TimeoutExpired past bound, after
+        the whole local process group is gone."""
+        process = subprocess.Popen([*self.transport, "bash -c " + shlex.quote(script)], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            out, err = process.communicate(timeout=bound)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        return process.returncode, out, err
+
+    def unit(self, name, bound):
+        """The prefix that runs a command in its own user unit on the runner: its processes, the Buck
+        daemon it starts included, share one cgroup, quota and bound, and all stop together."""
+        if not self.isolate:
+            return ""
+        return (f"systemd-run --user --wait --collect --unit={name} --nice=19 --property=CPUWeight=20 "
+                f"--property=IOWeight=20 --property=KillMode=control-group --property=RuntimeMaxSec={bound} "
+                f'--property=CPUQuota={TEST_JOBS * 100}% "--property=ExecStopPost=/usr/bin/rm -rf -- '
+                f'{self.scratch}" --setenv=TMPDIR={self.scratch} --setenv=PYTHONDONTWRITEBYTECODE=1 '
+                '"--property=StandardOutput=append:$log" "--property=StandardError=append:$log" '
+                '"--working-directory=$PWD" ')
+
+    @staticmethod
+    def unreachable(code, err):
+        """ssh's own error when the transport, not the script, failed."""
+        lines = [line for line in err.splitlines() if line.strip()]
+        return lines[-1] if code == 255 and lines and lines[-1].startswith("ssh:") else None
+
+    def stop(self):
+        """Stop a chunk left running there and its Buck daemon; best effort."""
+        script = (f"{'systemctl --user stop ' + RUNNER_UNIT + '.service; ' if self.isolate else ''}"
+                  f"cd {self.root}/checkout 2> /dev/null && .buck2/bin/buck2 kill; rm -rf -- {self.scratch}")
+        try:
+            self.call(script, 300)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def prepare(self, sha):
+        """Errors preparing the runner's checkout at sha, or None."""
+        script = "\n".join([
+            "set -eu",
+            *([f"systemctl --user stop {RUNNER_UNIT}.service 2> /dev/null || true"] if self.isolate else []),
+            f"[ -e {self.root}/checkout/.git ] || git clone --quiet https://github.com/{REPOSITORY_SLUG} "
+            f"{self.root}/checkout",
+            f"cd {self.root}/checkout",
+            f"git fetch --quiet origin +refs/heads/main:{MAIN}",
+            f"git checkout --quiet --force --detach {sha}",
+            f"export TMPDIR={self.scratch}",
+            'mkdir -p "$TMPDIR"',
+            *RUNNER_PREPARE,
+        ])
+        try:
+            code, out, err = self.call(script, PREPARE_BOUND)
+        except subprocess.TimeoutExpired:
+            return [f"preparing {sha[:12]} on {self.host} took over {PREPARE_BOUND} s"]
+        if code == 0:
+            return None
+        return ([f"could not reach the test runner {self.host}: {self.unreachable(code, err)}"]
+                if self.unreachable(code, err) else
+                [f"preparing {sha[:12]} on {self.host} exited {code}"] + (out + err).splitlines()[-19:])
+
     def run_chunk(self, index, total):
-        """Run one full-tests chunk; return its receipt ({} when it wrote none) and output."""
-        env = self.build_env()
-        report_path = self.scratch / f"verdicts-{index}.json"
-        report_path.unlink(missing_ok=True)
-        command = [sys.executable, "-B", str(self.root / "tools/toolchain-dist/full-tests"),
-                   "--primary", "--shard", f"{index}/{total}", "--keep-going", "--jobs", str(TEST_JOBS),
-                   "--verdict-report", str(report_path)]
-        done = subprocess.run(command, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True)
-        return read_json(report_path), done.stdout
+        """Run one full-tests chunk on the runner: (receipt, {} when none came back; its output's
+        tail; the named error when it did not return a receipt)."""
+        name = f"chunk {index}/{total}"
+        report, log = f"{self.root}/verdicts-{index}.json", f"{self.root}/chunk-{index}.log"
+        script = "\n".join([
+            # A chunk left running by a dropped connection would hold the unit name and the daemon.
+            *([f"systemctl --user stop {RUNNER_UNIT}.service 2> /dev/null"] if self.isolate else []),
+            f"cd {self.root}/checkout || exit 2",
+            f'report="{report}" log="{log}"',
+            'rm -f "$report"; : > "$log"',
+            f'mkdir -p {self.scratch}',
+            # A Buck daemon started outside the unit (by preparation) would run the leaves outside it.
+            ".buck2/bin/buck2 kill > /dev/null 2>&1",
+            self.unit(RUNNER_UNIT, CHUNK_BOUND)
+            + f'python3 -B tools/toolchain-dist/full-tests --primary --shard {index}/{total} --keep-going '
+            f'--jobs {TEST_JOBS} --verdict-report "$report" >> "$log" 2>&1',
+            "status=$?",
+            'tail -c 8000 "$log" >&2',
+            '[ ! -f "$report" ] || cat "$report"',
+            'exit "$status"',
+        ])
+        try:
+            code, out, err = self.call(script, CHUNK_BOUND + CHUNK_MARGIN)
+        except subprocess.TimeoutExpired:
+            self.stop()
+            return {}, "", f"{name} did not return from {self.host} within {CHUNK_BOUND + CHUNK_MARGIN} s; stopped it"
+        if self.unreachable(code, err):
+            return {}, "", f"{name} could not run on {self.host}: {self.unreachable(code, err)}"
+        try:
+            receipt = json.loads(out) if out.strip() else {}
+        except ValueError:
+            receipt = {}
+        if not isinstance(receipt, dict) or not receipt:
+            return {}, err, f"{name} on {self.host} returned no verdict report (exit {code})"
+        return receipt, err, None
 
 
 def publish(share, track, sha, verdict, errors, failed):
@@ -425,8 +536,9 @@ def record_chunk(state, sha, run):
         record["chunk_runs"].append(run)
 
 
-def judge_tests(checkout, share):
-    """Accept the newest main, run its whole universe chunk by chunk, publish one verdict."""
+def judge_tests(checkout, share, runner):
+    """Accept the newest main, run its whole universe chunk by chunk on the runner, publish one verdict.
+    The local checkout at the SHA gives the baseline and the superseded count."""
     try:
         sha = checkout.fetch_main()
     except subprocess.CalledProcessError as error:
@@ -451,33 +563,32 @@ def judge_tests(checkout, share):
     update_tests(share, accept)
     reports, errors = {}, []
     try:
-        prepare_errors = checkout.prepare()
+        prepare_errors = runner.prepare(sha)
         prepared = now()
         if prepare_errors:
             errors = prepare_errors
         else:
             for index in range(1, TEST_CHUNKS + 1):
                 started = datetime.now(timezone.utc).timestamp()
-                report, output = checkout.run_chunk(index, TEST_CHUNKS)
+                report, output, problem = runner.run_chunk(index, TEST_CHUNKS)
                 if report:
                     reports[index] = report
-                elif not errors:
-                    errors = first_errors(output) or [f"chunk {index}/{TEST_CHUNKS} wrote no verdict report"]
+                else:
+                    errors += [problem] + first_errors(output)[-5:]
                 outcomes = list((report.get("verdicts") or {}).values()) if report else []
-                run = {"chunk": f"{index}/{TEST_CHUNKS}",
+                run = {"chunk": f"{index}/{TEST_CHUNKS}", "runner": runner.host,
                        "seconds": round(datetime.now(timezone.utc).timestamp() - started),
                        **{key: outcomes.count(key) for key in (*OUTCOMES, "unknown")}}
                 update_tests(share, lambda before, state: record_chunk(state, sha, run))
-                log(f"tests chunk {index}/{TEST_CHUNKS} at {sha[:12]}: {run}")
+                log(f"tests chunk {index}/{TEST_CHUNKS} at {sha[:12]}: {run}" + (f": {problem}" if problem else ""))
     finally:
-        checkout.kill_buck()
-        shutil.rmtree(checkout.scratch, ignore_errors=True)
+        runner.stop()
     complete, failing, problems, valid = tests_verdict(sha, reports, TEST_CHUNKS)
     if prepare_errors:
         complete, failing, problems, valid = False, [], prepare_errors, {}
     gate, description, known, baseline_error = sentinel_gate(sha, failing, complete, checkout.root)
     verdict = "red" if failing else ("green" if complete else "unknown")
-    errors = list(dict.fromkeys(problems + errors + ([baseline_error] if baseline_error else [])))[:20]
+    errors = list(dict.fromkeys(errors + problems + ([baseline_error] if baseline_error else [])))[:20]
     # Counts come only from receipts at the accepted SHA.
     universe = next((len(report["universe"]) for report in valid.values()), 0)
     leaves = [outcome for report in valid.values() for outcome in report["verdicts"].values()]
@@ -531,8 +642,6 @@ def unit_name(track):
 
 
 def worker_scratch(track):
-    if track == "tests":
-        return TESTS_SCRATCH
     return SCRATCH.with_name(f"{SCRATCH.name}-{track}")
 
 
@@ -542,12 +651,9 @@ def start_worker(track, sha=None):
                             capture_output=True, text=True)
     if active.returncode == 0 and active.stdout.strip() not in ("inactive", "failed"):
         return
-    # The tests run is the whole universe in one process; its limit only stops a hung run.
-    # Its CPU quota matches TEST_JOBS, since a leaf uses about one CPU; the low weight and nice
-    # still yield that CPU to every other host user.
-    limits = ([f"--property=ExecStopPost=/usr/bin/rm -rf -- {worker_scratch(track)}",
-               "--property=RuntimeMaxSec=24h", f"--property=CPUQuota={TEST_JOBS * 100}%"]
-              if track == "tests" else ["--property=RuntimeMaxSec=4h", "--property=CPUQuota=400%"])
+    # The tests worker only drives the runner over ssh; its limit only stops a hung run.
+    limits = (["--property=RuntimeMaxSec=24h"] if track == "tests"
+              else ["--property=RuntimeMaxSec=4h", "--property=CPUQuota=400%"])
     done = subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", "--no-block", f"--unit={unit}",
          "--nice=19", "--property=CPUWeight=20", "--property=IOWeight=20",
@@ -579,7 +685,7 @@ def worker(args):
                             args.sha or "HEAD"], check=True)
         checkout = Checkout(path, worker_scratch(args.track))
         if args.track == "tests":
-            judge_tests(checkout, SHARE)
+            judge_tests(checkout, SHARE, Runner())
         elif args.sha:
             judge(checkout, SHARE, args.track, args.sha)
         else:
@@ -632,12 +738,13 @@ def uninstall(_args):
     for name in NAMES:
         (UNITS / name).unlink(missing_ok=True)
     systemctl("daemon-reload")
-    for checkout in (SHARE / "checkout", *(SHARE / f"{track}-checkout" for track in WORKERS)):
+    for checkout in (SHARE / "checkout", *(SHARE / f"{track}-checkout" for track in CHECK_WORKERS)):
         for pinned in sorted((checkout / ".buck2/bin").glob("buck2-*")):
             subprocess.run([str(pinned), "kill"], cwd=checkout, check=False)
-    for scratch in (SCRATCH, *(worker_scratch(track) for track in WORKERS)):
+    for scratch in (SCRATCH, *(worker_scratch(track) for track in CHECK_WORKERS)):
         shutil.rmtree(scratch, ignore_errors=True)
-    log("removed the units and stopped the Buck2 daemons")
+    Runner().stop()
+    log(f"removed the units and stopped the Buck2 daemons, {RUNNER}'s included")
     return 0
 
 
