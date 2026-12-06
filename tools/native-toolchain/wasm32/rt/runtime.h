@@ -111,11 +111,12 @@ extern word hirsel_core_packet_seal_into(word sealer, word sequence,
 extern word hirsel_core_packet_open_into(word opener, word domain, word sequence,
     const uint8_t *header, word header_len, const uint8_t *sealed, word sealed_len,
     const uint8_t *extra, word extra_len, uint8_t *out, word available, word *result);
-extern word hirsel_core_packet_schedule_release(word handle);
-extern word hirsel_core_packet_sealer_release(word handle);
-extern word hirsel_core_packet_opener_release(word handle);
 // Only a module that holds a packet owner links the packet provider, and only
-// then has provider tables to wipe.
+// then has provider tables to wipe or owners to release, so the runtime names
+// the provider weakly and a module without packet operations links none of it.
+extern word hirsel_core_packet_schedule_release(word handle) __attribute__((weak));
+extern word hirsel_core_packet_sealer_release(word handle) __attribute__((weak));
+extern word hirsel_core_packet_opener_release(word handle) __attribute__((weak));
 extern void hirsel_core_packet_reset(void) __attribute__((weak));
 static unsigned fits(word p, word size) {
     return p <= MEMORY_BYTES && size <= MEMORY_BYTES - p;

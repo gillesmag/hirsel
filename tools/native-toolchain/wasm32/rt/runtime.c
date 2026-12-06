@@ -122,3 +122,254 @@ double hirsel_rt_fma_f64(double a, double b, double c) {
 float hirsel_rt_fma_f32(float a, float b, float c) {
     return fmaf(a, b, c);
 }
+
+// R4: the entries generated code calls, each over the runtime's own function. A
+// result past the first goes to `invocation.result`.
+_Static_assert(sizeof(FrameCharge) == HIRSEL_FRAME_CHARGE_BYTES, "frame charge");
+_Static_assert(offsetof(FrameCharge, active) == HIRSEL_FRAME_CHARGE_ACTIVE, "frame charge.active");
+_Static_assert(sizeof(MapHash) == HIRSEL_MAP_STREAM_BYTES, "map stream");
+
+addr hirsel_rt_allocate(word charge, word size, uint32_t align, uint32_t overflow) {
+    return allocate(charge, size, align, overflow, &invocation.result[0]);
+}
+
+addr hirsel_rt_allocate_resource(word charge, word size, uint32_t align, word grant) {
+    return allocate_resource(charge, size, align, grant, &invocation.result[0]);
+}
+
+addr hirsel_rt_lend(addr data, word size, word charge, uint32_t overflow) {
+    return lend(data, size, charge, overflow, &invocation.result[0]);
+}
+
+void hirsel_rt_free_value(addr ptr, word refund) {
+    free_value(ptr, refund);
+}
+
+void hirsel_rt_promote_frame(addr carrier, word stride) {
+    promote_frame(carrier, stride);
+}
+
+addr hirsel_rt_grow(addr carrier, word charge, uint32_t overflow, word size, uint32_t align,
+                    word capacity, word moved, word refund) {
+    return grow(carrier, charge, overflow, size, align, capacity, moved, refund, &invocation.result[0]);
+}
+
+addr hirsel_rt_region_open(void) {
+    return region_open();
+}
+
+addr hirsel_rt_region_alloc(addr region, word charge, word size, uint32_t align, uint32_t overflow) {
+    return region_alloc(region, charge, size, align, overflow, &invocation.result[0], &invocation.result[1]);
+}
+
+void hirsel_rt_region_trim(addr block, word previous, word charge) {
+    region_trim(block, 0, 0, previous, charge);
+}
+
+void hirsel_rt_region_close(addr region) {
+    region_close(region);
+}
+
+uint32_t hirsel_rt_frame_admit(addr slot, word charge, uint32_t overflow, uint32_t replace) {
+    return frame_admit((FrameCharge *)(uintptr_t)slot, charge, overflow, replace, &invocation.result[0]);
+}
+
+void hirsel_rt_frame_refund(addr slot) {
+    frame_refund((FrameCharge *)(uintptr_t)slot);
+}
+
+uint32_t hirsel_rt_enter_bytes(word bytes) {
+    return enter_bytes(bytes, &invocation.result[0]);
+}
+
+void hirsel_rt_leave_bytes(void) {
+    leave_bytes();
+}
+
+void hirsel_rt_cause(uint32_t kind, word site) {
+    cause(kind, site);
+}
+
+void hirsel_rt_record(word site, word data, word length, word tag) {
+    record(site, data, length, tag, 0);
+}
+
+void hirsel_rt_unwrap(word site, addr value, addr program) {
+    record_unwrap(site, value, (const unsigned char *)(uintptr_t)program);
+}
+
+uint32_t hirsel_rt_isolate_enter(void) {
+    return isolate_enter(&invocation.result[0]);
+}
+
+void hirsel_rt_isolate_leave(void) {
+    close_isolation(0);
+}
+
+addr hirsel_rt_isolate_catch(void) {
+    return isolate_catch();
+}
+
+uint32_t hirsel_rt_step_enter(word budget) {
+    return enter_steps(budget);
+}
+
+void hirsel_rt_step_leave(void) {
+    leave_steps();
+}
+
+uint32_t hirsel_rt_step_catch(void) {
+    return catch_steps();
+}
+
+uint32_t hirsel_rt_work_steps(word units, word shift, word weight, word site) {
+    return work_steps(units, shift, weight, site);
+}
+
+word hirsel_rt_dest_id(void) {
+    return next_dest_id();
+}
+
+uint32_t hirsel_rt_compare_bytes(addr left, word left_length, addr right, word right_length) {
+    return compare_bytes(left, left_length, right, right_length);
+}
+
+word hirsel_rt_glue_mark(void) {
+    return glue_mark();
+}
+
+void hirsel_rt_glue_push(word a, word b, word c, word d) {
+    glue_push(a, b, c, d);
+}
+
+addr hirsel_rt_glue_pop(word mark) {
+    return glue_pop(mark);
+}
+
+void hirsel_rt_glue_cut(word mark) {
+    glue_cut(mark);
+}
+
+static const uint8_t *guest_bytes(addr at) {
+    return (const uint8_t *)(uintptr_t)at;
+}
+
+word hirsel_rt_map_hash_word(word value) {
+    return map_hash_word(&invocation.map_hash, value);
+}
+
+word hirsel_rt_map_strong_word(word value) {
+    return map_hash_word(&invocation.map_strong, value);
+}
+
+word hirsel_rt_map_hash_bytes(addr bytes, word length) {
+    return map_hash_bytes(&invocation.map_hash, guest_bytes(bytes), length);
+}
+
+word hirsel_rt_map_strong_bytes(addr bytes, word length) {
+    return map_hash_bytes(&invocation.map_strong, guest_bytes(bytes), length);
+}
+
+word hirsel_rt_map_place_word(word value) {
+    return map_fold(value ^ invocation.map_fast[0], MAP_MIX);
+}
+
+word hirsel_rt_map_place_bytes(addr bytes, word length) {
+    return map_fast_bytes(guest_bytes(bytes), length);
+}
+
+void hirsel_rt_map_hash_start(addr at) {
+    map_start_at(at, &invocation.map_hash);
+}
+
+void hirsel_rt_map_strong_start(addr at) {
+    map_start_at(at, &invocation.map_strong);
+}
+
+void hirsel_rt_map_add_word(addr at, word value) {
+    map_add_word_at(at, value);
+}
+
+void hirsel_rt_map_add_bytes(addr at, addr bytes, word length) {
+    map_add_bytes_at(at, guest_bytes(bytes), length);
+}
+
+word hirsel_rt_map_finish(addr at) {
+    return map_finish_at(at);
+}
+
+void hirsel_rt_sha256_blocks(addr state, addr bytes, word length) {
+    hirsel_core_sha256_blocks((uint32_t *)(uintptr_t)state, guest_bytes(bytes), length);
+}
+
+void hirsel_rt_sha512_blocks(addr state, addr bytes, word length) {
+    hirsel_core_sha512_blocks((uint64_t *)(uintptr_t)state, guest_bytes(bytes), length);
+}
+
+void hirsel_rt_sha1_blocks(addr state, addr bytes, word length) {
+    hirsel_core_sha1_blocks((uint32_t *)(uintptr_t)state, guest_bytes(bytes), length);
+}
+
+void hirsel_rt_sha1_compress(addr state, addr bytes, word length) {
+    hirsel_core_sha1_compress((uint32_t *)(uintptr_t)state, guest_bytes(bytes), length);
+}
+
+uint32_t hirsel_rt_crc32c(uint32_t crc, addr bytes, word length) {
+    return hirsel_core_crc32c(crc, guest_bytes(bytes), length);
+}
+
+word hirsel_rt_crc64nvme(word crc, addr bytes, word length) {
+    return hirsel_core_crc64nvme(crc, guest_bytes(bytes), length);
+}
+
+uint32_t hirsel_rt_crc32c_combine(uint32_t a, uint32_t b, word length) {
+    return hirsel_core_crc32c_combine(a, b, length);
+}
+
+word hirsel_rt_crc64nvme_combine(word a, word b, word length) {
+    return hirsel_core_crc64nvme_combine(a, b, length);
+}
+
+word hirsel_rt_xxh3_short(addr bytes, word length) {
+    return hirsel_core_xxh3_short(guest_bytes(bytes), length);
+}
+
+void hirsel_rt_xxh3_stripes(addr state, addr bytes, addr secret, word stripes) {
+    hirsel_core_xxh3_stripes((uint64_t *)(uintptr_t)state, guest_bytes(bytes), guest_bytes(secret), stripes);
+}
+
+uint32_t hirsel_rt_argon2id(addr password, word password_length, addr salt, word salt_length,
+                            addr key, word key_length, addr data, word data_length,
+                            word memory_kib, word passes, word lanes, word out_length,
+                            addr out_carrier, word site) {
+    return compute_argon2id(password, password_length, salt, salt_length, key, key_length, data,
+                            data_length, memory_kib, passes, lanes, out_length, out_carrier, site,
+                            &invocation.result[0], &invocation.result[1], &invocation.result[2]);
+}
+
+static unsigned check_spans(addr a, word an, addr b, word bn, addr c, word cn) {
+    return check_span(a, an) && check_span(b, bn) && check_span(c, cn);
+}
+
+// Each span is checked before the kernel reads it, in the kernel's order.
+#define VERIFY(name)                                                                   \
+    word hirsel_rt_##name(addr a, word an, addr b, word bn, addr c, word cn) {         \
+        if (!check_spans(a, an, b, bn, c, cn)) return 0;                               \
+        return hirsel_core_##name(guest_bytes(a), an, guest_bytes(b), bn, guest_bytes(c), cn); \
+    }
+VERIFY(ed25519_verify)
+VERIFY(p256_verify)
+VERIFY(p256_verify_der)
+VERIFY(p384_verify)
+VERIFY(p384_verify_der)
+#undef VERIFY
+
+#define RSA_VERIFY(name)                                                                      \
+    word hirsel_rt_##name(addr a, word an, addr b, word bn, addr c, word cn, addr d, word dn) { \
+        if (!check_spans(a, an, b, bn, c, cn) || !check_span(d, dn)) return 0;                \
+        return hirsel_core_##name(guest_bytes(a), an, guest_bytes(b), bn, guest_bytes(c), cn,  \
+                                  guest_bytes(d), dn);                                         \
+    }
+RSA_VERIFY(rsa_verify_pkcs1_sha256)
+RSA_VERIFY(rsa_verify_pss_sha256)
+#undef RSA_VERIFY

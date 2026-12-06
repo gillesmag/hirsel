@@ -106,7 +106,114 @@ pub const ENTRIES: &[Entry] = &[
         true,
     ),
     entry("hirsel_rt_drop_hook", &[I32, I32, I32], &[], true),
+    // Allocation against the current payer. An entry that can refuse returns 0 and
+    // leaves the room it had in `result[0]`; `hirsel_rt_region_alloc` leaves the
+    // block's region entry in `result[1]`. Flags (`overflow`, `replace`) are i32.
+    entry("hirsel_rt_allocate", &[I64, I64, I32, I32], &[I32], true),
+    entry(
+        "hirsel_rt_allocate_resource",
+        &[I64, I64, I32, I64],
+        &[I32],
+        true,
+    ),
+    entry("hirsel_rt_lend", &[I32, I64, I64, I32], &[I32], true),
+    entry("hirsel_rt_free_value", &[I32, I64], &[], true),
+    entry("hirsel_rt_promote_frame", &[I32, I64], &[], true),
+    entry("hirsel_rt_grow", GROW, &[I32], true),
+    entry("hirsel_rt_region_open", &[], &[I32], true),
+    entry(
+        "hirsel_rt_region_alloc",
+        &[I32, I64, I64, I32, I32],
+        &[I32],
+        true,
+    ),
+    entry("hirsel_rt_region_trim", &[I32, I64, I64], &[], true),
+    entry("hirsel_rt_region_close", &[I32], &[], true),
+    // A frame charge slot is `FRAME_CHARGE_BYTES` of guest memory in the frame.
+    entry("hirsel_rt_frame_admit", &[I32, I64, I32, I32], &[I32], true),
+    entry("hirsel_rt_frame_refund", &[I32], &[], true),
+    entry("hirsel_rt_enter_bytes", &[I64], &[I32], true),
+    entry("hirsel_rt_leave_bytes", &[], &[], true),
+    // Failures: `cause(kind, site)`, `record(site, data, length, tag)` with the
+    // tag from `CAUSE_KIND_START`, and an unwrap's rendered detail.
+    entry("hirsel_rt_cause", &[I32, I64], &[], true),
+    entry("hirsel_rt_record", &[I64, I64, I64, I64], &[], true),
+    entry("hirsel_rt_unwrap", &[I64, I32, I32], &[], true),
+    entry("hirsel_rt_isolate_enter", &[], &[I32], true),
+    entry("hirsel_rt_isolate_leave", &[], &[], true),
+    entry("hirsel_rt_isolate_catch", &[], &[I32], false),
+    entry("hirsel_rt_step_enter", &[I64], &[I32], false),
+    entry("hirsel_rt_step_leave", &[], &[], false),
+    entry("hirsel_rt_step_catch", &[], &[I32], false),
+    entry("hirsel_rt_work_steps", &[I64, I64, I64, I64], &[I32], false),
+    entry("hirsel_rt_dest_id", &[], &[I64], true),
+    entry(
+        "hirsel_rt_compare_bytes",
+        &[I32, I64, I32, I64],
+        &[I32],
+        true,
+    ),
+    entry("hirsel_rt_glue_mark", &[], &[I64], true),
+    entry("hirsel_rt_glue_push", &[I64, I64, I64, I64], &[], true),
+    entry("hirsel_rt_glue_pop", &[I64], &[I32], true),
+    entry("hirsel_rt_glue_cut", &[I64], &[], true),
+    // Map hashing under the invocation's keys. A stream is `MAP_STREAM_BYTES` of
+    // guest memory at its address.
+    entry("hirsel_rt_map_hash_word", &[I64], &[I64], true),
+    entry("hirsel_rt_map_strong_word", &[I64], &[I64], true),
+    entry("hirsel_rt_map_hash_bytes", &[I32, I64], &[I64], true),
+    entry("hirsel_rt_map_strong_bytes", &[I32, I64], &[I64], true),
+    entry("hirsel_rt_map_place_word", &[I64], &[I64], true),
+    entry("hirsel_rt_map_place_bytes", &[I32, I64], &[I64], true),
+    entry("hirsel_rt_map_hash_start", &[I32], &[], true),
+    entry("hirsel_rt_map_strong_start", &[I32], &[], true),
+    entry("hirsel_rt_map_add_word", &[I32, I64], &[], true),
+    entry("hirsel_rt_map_add_bytes", &[I32, I32, I64], &[], true),
+    entry("hirsel_rt_map_finish", &[I32], &[I64], true),
+    // Kernels, on guest bytes in place.
+    entry("hirsel_rt_sha256_blocks", &[I32, I32, I64], &[], true),
+    entry("hirsel_rt_sha512_blocks", &[I32, I32, I64], &[], true),
+    entry("hirsel_rt_sha1_blocks", &[I32, I32, I64], &[], true),
+    entry("hirsel_rt_sha1_compress", &[I32, I32, I64], &[], true),
+    entry("hirsel_rt_crc32c", &[I32, I32, I64], &[I32], true),
+    entry("hirsel_rt_crc64nvme", &[I64, I32, I64], &[I64], true),
+    entry("hirsel_rt_crc32c_combine", &[I32, I32, I64], &[I32], true),
+    entry(
+        "hirsel_rt_crc64nvme_combine",
+        &[I64, I64, I64],
+        &[I64],
+        true,
+    ),
+    entry("hirsel_rt_xxh3_short", &[I32, I64], &[I64], true),
+    entry("hirsel_rt_xxh3_stripes", &[I32, I32, I32, I64], &[], true),
+    // Returns 0 after a stop; otherwise 1 with the outcome in `result[0..3]`.
+    entry("hirsel_rt_argon2id", ARGON2ID, &[I32], false),
+    // A verify whose span does not fit stops the invocation (status 2).
+    entry("hirsel_rt_ed25519_verify", VERIFY, &[I64], true),
+    entry("hirsel_rt_p256_verify", VERIFY, &[I64], true),
+    entry("hirsel_rt_p256_verify_der", VERIFY, &[I64], true),
+    entry("hirsel_rt_p384_verify", VERIFY, &[I64], true),
+    entry("hirsel_rt_p384_verify_der", VERIFY, &[I64], true),
+    entry(
+        "hirsel_rt_rsa_verify_pkcs1_sha256",
+        RSA_VERIFY,
+        &[I64],
+        true,
+    ),
+    entry("hirsel_rt_rsa_verify_pss_sha256", RSA_VERIFY, &[I64], true),
 ];
+
+/// `grow(carrier, charge, overflow, size, align, capacity, moved, refund)`.
+const GROW: &[Value] = &[I32, I64, I32, I64, I32, I64, I64, I64];
+/// Password, salt, key and data spans; memory KiB, passes, lanes; output length,
+/// output carrier, site.
+const ARGON2ID: &[Value] = &[
+    I32, I64, I32, I64, I32, I64, I32, I64, I64, I64, I64, I64, I32, I64,
+];
+/// `(address, length)` spans in the kernel's order: key, message, signature;
+/// for RSA, modulus, exponent, message, signature.
+const VERIFY: &[Value] = &[I32, I64, I32, I64, I32, I64];
+const RSA_VERIFY: &[Value] = &[I32, I64, I32, I64, I32, I64, I32, I64];
 
 /// Symbols the archive takes from the closing unit of each module.
 pub const PROFILE: &str = "hirsel_profile";
@@ -119,6 +226,8 @@ pub const IMPORTS: &[Function] = &[
     // the one value there when `limit` is 0. It returns 0, or the step function of a
     // hook to run next with the argument `hirsel_rt_drop_hook` recorded. A number
     // with nothing to drop returns 0. Type numbers name their own type's drop.
+    // A drop function calls `hirsel_rt_drop_hook` after its last push: an item
+    // pushed later would run before the hook's grant payer is given back.
     function("hirsel_drop_dispatch", &[I32, I32, I32, I64, I64], &[I32]),
 ];
 
@@ -218,6 +327,11 @@ pub const DROP_FRAME_BYTES: u64 =
 pub const DROP_FRAME_STRIDE: u64 = DROP_FRAME_BYTES.next_multiple_of(FRAME_ALIGN);
 /// An `own fn` carrier: the code word, then the environment's address.
 pub const OWN_FN_ENV: u64 = crate::PhysicalLayout::Wasm32.pointer_bytes();
+/// A frame charge slot: the charge it holds, then whether it is active (u32).
+pub const FRAME_CHARGE_BYTES: u64 = 16;
+pub const FRAME_CHARGE_ACTIVE: u64 = 8;
+/// A map hash stream: four SipHash lanes, then the byte count.
+pub const MAP_STREAM_BYTES: u64 = 40;
 
 /// Every constant `layout.h` defines, as `HIRSEL_<name>`.
 pub fn layout() -> Vec<(String, u64)> {
@@ -252,6 +366,9 @@ pub fn layout() -> Vec<(String, u64)> {
         ("DROP_FRAME_BYTES", DROP_FRAME_BYTES),
         ("DROP_FRAME_STRIDE", DROP_FRAME_STRIDE),
         ("OWN_FN_ENV", OWN_FN_ENV),
+        ("FRAME_CHARGE_BYTES", FRAME_CHARGE_BYTES),
+        ("FRAME_CHARGE_ACTIVE", FRAME_CHARGE_ACTIVE),
+        ("MAP_STREAM_BYTES", MAP_STREAM_BYTES),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), value))
