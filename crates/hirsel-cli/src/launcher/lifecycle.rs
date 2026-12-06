@@ -103,7 +103,7 @@ impl<I: Images> Launcher<I> {
     }
 
     /// Remove the asset generations and blobs neither `roots`, a child this launcher holds,
-    /// nor a staging since the fence keeps. A root set that is not whole removes nothing.
+    /// a start waiting on its journal decision, nor a staging since the fence keeps. A root set that is not whole removes nothing.
     /// A generation digest names no assembly record, so the record sweep keeps nothing more
     /// for it.
     fn collect_assets(&mut self, roots: &[Vec<u8>]) -> io::Result<u64> {
@@ -115,6 +115,7 @@ impl<I: Images> Launcher<I> {
             }
         }
         keep.extend(self.supervisor.linked_generations());
+        keep.extend(self.journal.offered_generations());
         self.assets.collect(&keep)
     }
 

@@ -229,6 +229,29 @@ impl Journal {
         false
     }
 
+    /// The asset generation each offer still waiting on its journal decision will start
+    /// with. No supervisor map holds such a start until its slot is granted, so a collection
+    /// keeps these too: a start whose generation went cannot open its tree.
+    pub(super) fn offered_generations(&self) -> impl Iterator<Item = [u8; 32]> + '_ {
+        let waiting = self.waiting.iter().map(|offer| &offer.launch);
+        let in_flight = self.in_flight.values().map(|offer| &offer.launch);
+        waiting
+            .chain(in_flight)
+            .filter_map(|launch| launch.assets.as_deref()?.try_into().ok())
+    }
+
+    /// Queue `launch` as an offer waiting on its journal decision, without a helper: a law
+    /// holds a start there to collect around it.
+    #[cfg(test)]
+    pub(super) fn queue_for_law(&mut self, launch: Launch, program: ChildProgram) {
+        self.waiting.push_back(WaitingOffer {
+            child: launch.child(),
+            launch,
+            program,
+            pending_signal: None,
+        });
+    }
+
     /// Clear pending offers and end any old helper when a new platform host session starts.
     pub(super) fn on_hello(&mut self) -> Vec<Child> {
         let mut released = Vec::new();

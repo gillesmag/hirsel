@@ -3514,8 +3514,8 @@ read it from the same serving record. Fleet's claim protocol is specified in
   and three more kinds the host cannot name:
   - a generation a child of this launcher holds: a dedicated child while its process lives,
     and a packed Place while the pack host starts or serves it;
-  - a generation a request in flight holds: a child pending its start, queued, draining or
-    in failed cleanup;
+  - a generation a request in flight holds: a child pending its start, queued, waiting on
+    its journal decision, draining or in failed cleanup;
   - a generation staged since the fence (`AssetsStaged` answered after `CollectBegin`):
     the host's snapshot cannot name it yet, so it is kept until the next collection.
 

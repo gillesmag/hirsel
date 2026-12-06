@@ -563,3 +563,37 @@ fn a_dedicated_child_reads_its_tree_and_keeps_its_generation_while_held() {
         rig.launcher.supervisor.linked_generations()
     );
 }
+
+/// A seated serving start waiting on its journal decision keeps the generation it will start
+/// with: no supervisor map holds it until its slot is granted (launch.md "Collect").
+#[test]
+fn a_start_waiting_on_its_journal_decision_keeps_its_generation() {
+    let mut rig = rig(&[]);
+    let digest = stage_assets(&mut rig, 1, &[("web/page.txt", b"page")]);
+    let held = rig
+        .dir
+        .path()
+        .join("state/assets/generations")
+        .join(hex::encode(&digest));
+    let Request::Start(mut start) = launch(0, Mode::Serving(3, serve(0, None))) else {
+        unreachable!("launch builds a Start")
+    };
+    start.assets = Some(digest);
+    let program = super::supervision::ChildProgram::StoreControl;
+    rig.launcher.journal.queue_for_law(start, program);
+
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    rig.ask(Request::Collect(vec![]));
+    assert!(
+        held.is_dir(),
+        "a collection removed the generation of a start waiting on its journal decision"
+    );
+    let released = rig.launcher.journal.on_hello();
+    assert_eq!(released, [serving(3)]);
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    rig.ask(Request::Collect(vec![]));
+    assert!(
+        !held.exists(),
+        "a collection kept the generation of a start the journal released"
+    );
+}
