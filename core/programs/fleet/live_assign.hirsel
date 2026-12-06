@@ -369,39 +369,25 @@ pub fn delivery_pump(
             m.incarnation
         }
         if incarnation > row.order.incarnation {
-            // A Place row's kernel takes the re-sign first, above both the Order's and its
+            // The Place row's kernel takes the re-sign first, above both the Order's and its
             // own desired generation, so it moves with the Order; when it refuses (a move is
             // open, or it seats another node) no Order is signed.
-            let mut generation = row.order.generation
-            let seated: Option[PlaceRow] = match map.get(c.rows, place) {
-                Some(held) => {
-                    if held.kernel.desired_generation > generation {
-                        generation = held.kernel.desired_generation
-                    }
-                    generation += 1
-                    let (
-                        take edited,
-                        _,
-                    ) = fleet_kernel.move_kernel.step_with(
-                        c.policy,
-                        held.kernel,
-                        OrderResigned(
-                            row.order.node,
-                            row.order.incarnation,
-                            incarnation,
-                            generation,
-                        ),
-                    )
-                    if edited.incumbent_incarnation == held.kernel.incumbent_incarnation {
-                        continue
-                    }
-                    Some(PlaceRow(kernel: take edited, head_store: held.head_store))
-                },
-                None => {
-                    generation += 1
-                    None
-                },
+            let Some(take held) = row_of(c, place) else {
+                continue
             }
+            let generation = std.order.max(row.order.generation, held.kernel.desired_generation) + 1
+            let (
+                take edited,
+                _,
+            ) = fleet_kernel.move_kernel.step_with(
+                c.policy,
+                held.kernel,
+                OrderResigned(row.order.node, row.order.incarnation, incarnation, generation),
+            )
+            if edited.incumbent_incarnation == held.kernel.incumbent_incarnation {
+                continue
+            }
+            let seated = PlaceRow(kernel: take edited, head_store: held.head_store)
             let order = Order(
                 group: clone(row.order.group),
                 place,
@@ -424,11 +410,12 @@ pub fn delivery_pump(
                 restored: clone(row.restored),
                 outcome: None,
             )
-            let write: PlaceWrite = match seated {
-                Some(kept) => Put(clone(kept)),
-                None => Untouched,
-            }
-            let env = (store.copy_env(d.tables), store.copy_env(row))
+            // The incumbent's generation follows the Order it now holds (FLT-10 stream grants).
+            let env = (
+                store.copy_env(d.tables),
+                store.copy_env(row),
+                store.copy_env(c.tables.incumbent_generations),
+            )
             let (
                 ticket,
                 _,
@@ -436,16 +423,18 @@ pub fn delivery_pump(
                 mut c,
                 mut db,
                 place,
-                take write,
+                Put(clone(seated)),
                 take env,
                 fn(mut tx, e) -> Result[(), store.Error] {
-                    put_delivery(mut tx, e.0, e.1)
+                    put_delivery(mut tx, e.0, e.1)?
+                    if let Some(_) = store.fetch(tx, e.2, e.1.order.place)? {
+                        store.put(mut tx, e.2, e.1.order.place, e.1.order.generation)?
+                    }
+                    Ok(())
                 },
             )?
             let _ = store.durable(mut db, ticket) ?=> |_| Storage
-            if let Some(take edited) = take seated {
-                map.insert(mut c.rows, place, take edited)
-            }
+            map.insert(mut c.rows, place, take seated)
             map.insert(mut d.rows, place, clone(row))
             map.insert(mut d.sent_at, place, 0)
         }

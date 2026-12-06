@@ -1031,8 +1031,8 @@ fn fleet_archive_seat_follows_a_re_signed_order(
     move_done(take cl)
 }
 
-/// bug: A move from the seat's node is authorized after the Order and before its host answers, and the host then restarts. The delivery pump signs the Order again for that node at the Order's generation plus one, which is the move permit's generation, so a signed Order and the move name two seats at one generation, and once the move dies the kernel still desires the target there and the Order's seat is refused.
-/// oracle: fleet.md FLT-2 "the group assigned to the permitted host incarnation at the permit's generation" and FLT-4 "Deploy delivery" (each order of a Place takes a generation after its last). Hand-derived: Place 1 sits on node 1 at generation g with an unanswered Order (node 1, incarnation i - 1, g); request_move(1, 2) opens a permit at g + 1, the generation of node 2's seat. While it is open the pump leaves the Order as it was. Once the permit closes unsettled, node 1 still holds the seat and the kernel still desires (node 2, g + 1), so the pump signs (node 1, i, g + 2) and the kernel seats incarnation i and desires (node 1, g + 2).
+/// bug: A move from the seat's node is authorized after the Order and before its host answers, the move's recovery contender to the seat's own incarnation wins, and the host then restarts. The delivery pump signs the Order again at the permit's generation, so a signed Order and the move name two seats at one generation; or it signs above it but leaves `fleet.incumbent_generations` at the permit's generation, so the host's stream grant at the re-signed generation is refused and one at the permit's generation, a triple nothing signed, is granted.
+/// oracle: fleet.md FLT-2 (every later order of a Place takes a generation above every permit's) and FLT-4 "Deploy delivery"; FLT-10 grants a stream only to an assigned (node, incarnation, generation). Hand-derived: Place 1 sits on node 1 at generation g with an unanswered Order (node 1, incarnation i - 1, g); request_move(1, 2) opens a permit at g + 1. While it is open the pump leaves the Order as it was. A recovery contender to (node 1, i - 1) wins the head, so the controller records incumbent generation g + 1 and the kernel still desires (node 2, g + 1). The pump then signs (node 1, i, g + 2), the kernel seats incarnation i and desires (node 1, g + 2), and node 1's grant request at (i, g + 2) is granted while one at (i, g + 1) is refused.
 @test
 fn fleet_re_signed_order_follows_the_kernel_seat(
     network: Net,
@@ -1075,17 +1075,50 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     if unsent != Some(clone(order.order)) {
         fail("an Order was signed again for a seat whose kernel is moving it to another node")
     }
-    // The permit closes unsettled, as when every contender dies: node 1 keeps the seat
-    // and the kernel still desires node 2 at the permit's generation.
-    let mut back: live.PlaceRow = match map.get(cl.control.rows, 1u64) {
+    let moving: live.PlaceRow = match map.get(cl.control.rows, 1u64) {
         Some(held) => clone(held),
         None => fail("fixture: Place 1 has no row"),
     }
-    if back.kernel.desired_node != 2 || back.kernel.desired_generation != g + 1 {
+    if moving.kernel.desired_node != 2 || moving.kernel.desired_generation != g + 1 {
         fail("fixture: the move did not desire node 2 at the next generation")
     }
-    back.kernel.open_permits = list.new()
-    law_put_seat(mut cl, take back, clone(order))
+    // The recovery contender to node 1's own seat wins the head, and the controller
+    // records the permit's generation as the incumbent's, as `observe` does.
+    let (
+        take contended,
+        _,
+    ) = fleet_kernel.move_kernel.step(moving.kernel, RequestRecovery(1, now - 1, g + 1, 0))
+    if list.len(contended.open_permits) != 2 {
+        fail("fixture: the recovery contender to node 1 was refused")
+    }
+    let recovery = contended.open_permits[1]
+    let epoch = recovery.expect.epoch + 1
+    let won = fleet_kernel.move_kernel.HeadView(
+        pair: fleet_kernel.move_kernel.HeadPair(
+            epoch,
+            holder: fleet_kernel.move_kernel.id16_from_u64(epoch),
+        ),
+        origin: Some(fleet_kernel.move_kernel.OriginFrame(
+            epoch,
+            attempt: recovery.attempt,
+            class: Permit,
+            permit_epoch: epoch,
+            permit_attempt: recovery.attempt,
+        )),
+    )
+    let (take settled, _) = fleet_kernel.move_kernel.step(contended, HeadRead(won))
+    if list.len(settled.open_permits) != 0
+        || settled.incumbent_node != 1
+        || settled.incumbent_incarnation != now - 1
+        || settled.desired_node != 2 {
+        fail("fixture: the recovery contender's head did not settle node 1's seat")
+    }
+    law_put_seat(
+        mut cl,
+        live.PlaceRow(kernel: take settled, head_store: moving.head_store),
+        clone(order),
+    )
+    law_put_incumbent(mut cl, g + 1)
     pump_deliveries(mut cl, clock)
     let resent: Option[(u64, u64, u64)] = match map.get(cl.deliveries.rows, 1u64) {
         Some(sent) => Some((sent.order.node, sent.order.incarnation, sent.order.generation)),
@@ -1107,7 +1140,51 @@ fn fleet_re_signed_order_follows_the_kernel_seat(
     if seat != Some((now, 1, g + 2)) {
         fail("the re-signed Order names a seat the kernel does not hold and desire")
     }
+    // Node 1's host asks for its stream grant at the generation its held Order names.
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    law_enroll_catalog(mut cl, 1, take public)
+    if law_grant(mut cl, law_stream_request(random, key, 1, 1, now, g + 1, 254)) != None {
+        fail("a stream grant was signed at a generation no Order names for the incarnation")
+    }
+    if law_grant(mut cl, law_stream_request(random, key, 1, 1, now, g + 2, 254)) == None {
+        fail("the host was refused its stream grant at the re-signed Order's generation")
+    }
     move_done(take cl)
+}
+
+// Commit `generation` as Place 1's incumbent generation, as a won permit records it.
+fn law_put_incumbent(mut cl: MoveCluster, generation: u64) waits {
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.control.tables.incumbent_generations), generation),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, e.1)
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the incumbent generation did not commit")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+}
+
+// Enroll `node`'s catalog attestation key.
+fn law_enroll_catalog(mut cl: MoveCluster, node: u64, take public: Bytes) waits {
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.catalog_keys), node, take public),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, e.1, clone(e.2))
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the catalog key did not commit")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
 }
 
 // Commit Place 1's row and unanswered Order as the law sets them, unsent.

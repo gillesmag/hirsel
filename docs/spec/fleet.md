@@ -128,6 +128,9 @@ pub fn settle_permit(mut client: s3.Client, store: StoreId, predecessor: Claim, 
   it before sending the claim. An eligible new incarnation of the target can contend,
   as can another eligible worker or the previous holder itself. Every contender opens
   the Place's Store under its permit, and the head CAS admits one.
+- A recovery permit takes its primary's generation. Authorizing a permit raises the
+  Place's desired generation to the permit's, so every later order of the Place, a
+  re-signed one included, takes a generation above every permit's, open or settled.
 - The controller's move (`live_control`) is that claim and nothing else. It persists the
   permit, sends the destination `MoveClaim`, and the destination opens the Place's Store
   under `head_auth` of the claim. For a Place deployed as a platform group, the
