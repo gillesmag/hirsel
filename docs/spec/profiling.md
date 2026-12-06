@@ -93,31 +93,11 @@ package root. The profiler includes a snippet only when the file's content
 digest matches the build. Unavailable or stale sources leave the logical
 site in the profile. Attach prints a single count of those sites.
 
-The database has the following tables, views and columns.
-
-| Table | Columns |
-| --- | --- |
-| `run_meta` | `key, value` |
-| `runtime_loss_footer` | `stream_id, ordinal, tid, lost, memory_emitted` |
-| `mapping` | `id, start_addr_hex, end_addr_hex, file_offset, path, build_id, image_digest, start_ns, end_ns` |
-| `thread` | `id, pid, tid, name, start_ns, end_ns` |
-| `function` | `id, def_path, instance_label, name, module_kind` |
-| `frame` | `id, mapping_id, rel_pc, function_id, file, line, col, inlined` |
-| `callsite` | `id, parent_id, frame_id, depth` |
-| `cpu_sample` | `id, ts_ns, thread_id, task_id, host_stack_interval_id, cpu, callsite_id, raw_pc_hex, event, period, stack_root, unwind_status` |
-| `source_snippet` | `file, start_line, end_line, text` |
-| `fn_cpu_summary` | `function_id, event, self_total, inclusive_total, sample_count` |
-| `line_cpu_summary` | `file, line, function_id, event, self_total, sample_count` |
-| `codegen_remark` | `function_id, file, line, col, kind, outcome, evidence_level, count, details` |
-| `peak_snapshot` | `id, metric, scope_id, ts_ns, total_bytes, resident_bytes` |
-| `peak_callsite` | `snapshot_id, callsite_id, live_bytes, live_count, resident_bytes` |
-| `mem_alloc_agg` | `callsite_id, allocation_kind, observed_count, observed_bytes, estimated_count, estimated_bytes, freed_count, lifetime_ns` |
-| `budget_scope_summary` | `scope_id, parent_id, scope_kind, task_id, callsite_id, enter_ts, exit_ts, limit_val, peak_val, refused` |
-| `task` | `id, unit_id, runtime_id, parent_id, start_ns, end_ns` |
-| `task_slice` | `id, task_id, tid, worker_id, state, wait_reason, object_id, start_ns, end_ns` |
-| `causal_edge` | `id, src_kind, src_id, dst_task_id, object_id, ts_ns` |
-| `task_wait_episode` (view) | `id, task_id, state, wait_reason, object_id, start_ns, end_ns, slice_end_ns, wake_id, wake_kind, source_task_id, wake_ns, boundary` |
-| `task_wait_critical_path` (view) | `root_id, root_task_id, slice_id, depth, task_id, state, wait_reason, object_id, source_task_id, start_ns, end_ns, boundary` |
+`crates/hirsel-prof/src/schema.sql` creates the database, and it is the
+only list of its tables, views and columns. `host_stack_interval` records
+when a task ran host code, so a host-stack sample in `cpu_sample` names the
+task and source site that called it. `io_op` records each I/O operation, its
+callback time and its wait time.
 
 `run_meta` has the keys `hprof_version`, `capture_mode`, `target`, `cmdline`,
 `build_id`, `image_digest`, `symbol_tier`, `clock`, `primary_event`,
