@@ -28,8 +28,23 @@ pub fn accept_wake(take job: Control) waits {
             Error(_) => break,
         }
     }
-    let _ = channel.try_send(events, ServingEnded)
+    post(events, ServingEnded)
 }
+
+// `events` has one slot per sender (the two servers, the wake listener, the reload reader
+// and the stop signaller), and each has at most one event queued: a Wake waits for its
+// reply before the next, and each ends with at most one Stop or ServingEnded. A post
+// therefore never finds the queue full. Closed means `serve` has already returned.
+fn post(events: Sender[Event], take event: Event) {
+    match channel.try_send(events, take event) {
+        Ok(()) => (),
+        Error(Closed(_)) => (),
+        Error(Full(_)) => assert(false),
+    }
+}
+
+// The tasks that post to `events`; see `post`.
+const FRONT_EVENT_SENDERS: u64 = 5u64
 
 fn request_wake(events: Sender[Event]) -> Option[String] waits {
     let (reply, receipt): (Sender[String], Receiver[String]) = channel.new(1)
@@ -62,7 +77,7 @@ fn await_reload(take input: (Stdin, Stderr, Sender[Event])) waits {
 fn await_stop(take input: (Process, Sender[Event])) waits {
     let (process, take events) = take input
     host.stopped(process)
-    let _ = channel.try_send(events, Stop)
+    post(events, Stop)
 }
 
 fn listen(
@@ -70,7 +85,7 @@ fn listen(
 ) -> Result[(), std.http.ServeError] waits {
     let (take serving, take events) = take input
     let outcome = front_serving.run(take serving)
-    let _ = channel.try_send(events, ServingEnded)
+    post(events, ServingEnded)
     take outcome
 }
 
@@ -148,7 +163,7 @@ fn serve(
         stage,
     )?
     let readiness_root = front_reload.fixed(take ready, baseline.digest)
-    let (events, inbox): (Sender[Event], Receiver[Event]) = channel.new(4)
+    let (events, inbox): (Sender[Event], Receiver[Event]) = channel.new(FRONT_EVENT_SENDERS)
     let (stop_origin, public_stop): (Sender[u64], Receiver[u64]) = channel.new(1)
     let (stop_readiness, private_stop): (Sender[u64], Receiver[u64]) = channel.new(1)
     let public = task.spawn(

@@ -49,7 +49,17 @@ fn request_done(own: Connection, _end: std.http.RequestEnd) waits {
     }
     let mut lease = take parked
     front_rate.release(mut lease)
-    let _ = channel.try_send(own.slot, take lease)
+    park(own, take lease)
+}
+
+// Puts the connection's one lease back in its cap-1 slot. Each caller took that lease
+// from the slot, and the connection mints no other, so the slot is empty: the put never
+// finds it full, and `own` holds its receiver open.
+fn park(own: Connection, take lease: front_rate.Lease) {
+    match channel.try_send(own.slot, take lease) {
+        Ok(()) => (),
+        Error(_) => assert(false),
+    }
 }
 
 type Action: shareable + send =
@@ -303,8 +313,9 @@ fn admitted(
         }
     }
     let decision = front_rate.admit(own.rate, rule, ip, mut lease)
+    // The ledger hands back only the lease it was given, which came from the slot.
     if let Some(take back) = take lease {
-        let _ = channel.try_send(own.slot, take back)
+        park(own, take back)
     }
     decision
 }

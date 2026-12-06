@@ -105,11 +105,6 @@ try-send-drop	core/std/stream.hirsel	channel.try_send(units, Refusal)	Compiler: 
 try-send-drop	core/std/stream.hirsel	channel.try_send(units, Data(take item, order.min(cap, transfer_end), relay))	Compiler: wire unit: the stream loses an auth, head or refusal unit
 try-send-drop	core/std/stream.hirsel	channel.try_send(units, Terminal(order.min(deadline, transfer_end)))	Compiler: wire unit: the stream loses an auth, head or refusal unit
 try-send-drop	core/std/stream.hirsel	channel.try_send(units, Heartbeat)	Compiler: wire unit: the stream loses an auth, head or refusal unit
-try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, ServingEnded)	Runtime: ServingEnded/Stop: the service misses a lifecycle event
-try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, Stop)	Runtime: ServingEnded/Stop: the service misses a lifecycle event
-try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, ServingEnded)	Runtime: ServingEnded/Stop: the service misses a lifecycle event
-try-send-drop	deploy/front/front_serving.hirsel	channel.try_send(own.slot, take lease)	Runtime: own slot: the serving lease is never returned
-try-send-drop	deploy/front/front_serving.hirsel	channel.try_send(own.slot, take back)	Runtime: own slot: the serving lease is never returned
 unbounded-read	crates/hirsel-core-driver/src/foreign_archive.rs	let mut symbols = self.definitions(&Debit::unlimited())?;	Compiler: reads foreign archive symbols without a budget
 unbounded-read	crates/hirsel-core-driver/src/native_archive.rs	let mut symbols = foreign.definitions(&hirsel_core_ir::decode::Debit::unlimited())?;	Compiler: reads foreign archive symbols without a budget
 unbounded-read	crates/hirsel-core-driver/src/release_publication.rs	&Debit::unlimited(),	Compiler: decodes release groups without a budget
