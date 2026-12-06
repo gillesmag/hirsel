@@ -4,7 +4,9 @@
 //! kinds in chain order. This covers the A3 shapes plus `bound steps`
 //! accounts that run out between step-free calls and checked operations, and
 //! recursion that ends in `Stack`, which the native leg cannot run because it
-//! calls from a C thread with no task stack.
+//! calls from a C thread with no task stack. The D-form leg (V2, reachable only
+//! from the gate harnesses) runs the same calls on the LLVM path whenever that
+//! path lowers the module, so its recursion ends in `Stack` too (W7).
 //!
 //! The raw compute boundary reports no bytes `used`, no drop trace, no stderr
 //! and sites only as module addresses, so those stay with the native leg. The
@@ -47,6 +49,8 @@ struct Reached {
     covered: usize,
     failed: usize,
     returned: usize,
+    /// `Stack` runs the D-form leg lowered and agreed on.
+    dform_stack: usize,
 }
 
 fn kit() -> ComputeKit {
@@ -89,7 +93,25 @@ fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), Strin
     let expected = run_eval(&program, &calls);
     let actual = run_wasm_module(&program, &exports, &calls, kit, PROFILE)
         .map_err(|e| format!("wasm32: {e}"))?;
+    let lowered = match dform::run_dform_module(&program, &exports, &calls, kit, PROFILE) {
+        Ok(outcomes) => Some(outcomes),
+        // A lane's refusal leaves the module to the C leg alone.
+        Err(e) if dform::refusal_owner(&e.to_string()).is_some() => None,
+        Err(e) => return Err(format!("dform: {e}")),
+    };
     let mut disagreements = Vec::new();
+    for (i, d) in lowered.iter().flatten().enumerate() {
+        if *d != expected[i] {
+            disagreements.push(format!(
+                "{}: eval {}, dform {}",
+                calls[i].label,
+                describe_outcome(&expected[i]),
+                describe_outcome(d)
+            ));
+        } else if matches!(d, Outcome::Failed(k) if k.first() == Some(&exec::cause_code("Stack"))) {
+            reached.dform_stack += 1
+        }
+    }
     for ((call, e), w) in calls.iter().zip(&expected).zip(&actual) {
         match e {
             Outcome::Failed(kinds) if kinds.first() == Some(&exec::cause_code("Stack")) => {
@@ -170,12 +192,21 @@ fn wasm_differential_smoke() {
         }
     }
     println!(
-        "wasm differential: {} returned, {} failed, {} Stack; budget runs: {} refused, {} covered",
-        reached.returned, reached.failed, reached.stack, reached.refused, reached.covered
+        "wasm differential: {} returned, {} failed, {} Stack ({} on the D-form leg); budget runs: {} refused, {} covered",
+        reached.returned,
+        reached.failed,
+        reached.stack,
+        reached.dform_stack,
+        reached.refused,
+        reached.covered
     );
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     assert!(
-        reached.stack > 0 && reached.refused > 0 && reached.covered > 0 && reached.failed > 0,
-        "the seeds reach no Stack, no refused or no covered budget, or no failure"
+        reached.stack > 0
+            && reached.dform_stack > 0
+            && reached.refused > 0
+            && reached.covered > 0
+            && reached.failed > 0,
+        "the seeds reach no Stack (on either leg), no refused or no covered budget, or no failure"
     );
 }
