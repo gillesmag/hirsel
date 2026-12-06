@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ids::host_op::{NetCall, delivers_exhausted};
 
 pub(super) mod detached;
 
@@ -189,12 +190,12 @@ impl Port {
 pub(super) fn reply_error(vocab: Vocab, call: &PortCall, tag: u64, code: u64) -> Option<IoError> {
     let op = call.words[0];
     // An IoError's tags are 1 to 5; a NetError's are 1 to 9, plus 10
-    // (`BoundNotListening`) on ListenUnix and 13 (`Exhausted`) with code 0.
+    // (`BoundNotListening`) on ListenUnix and 13 (`Exhausted`) with code 0 on an accept.
     let ok = match vocab {
         Vocab::Net => {
             (1..=9).contains(&tag)
                 || (op == SERVED_UNIX_LISTEN && tag == 10)
-                || (tag == u64::from(hirsel_rt_host::os_net::EXHAUSTED) && code == 0)
+                || (tag == 13 && code == 0 && delivers_exhausted(NetCall::Served(op)))
         }
         _ => (1..=5).contains(&tag),
     };

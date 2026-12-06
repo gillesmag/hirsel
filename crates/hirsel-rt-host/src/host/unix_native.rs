@@ -366,10 +366,11 @@ pub fn accept(
     fd: i32,
     uid: Option<u32>,
 ) -> std::result::Result<Option<Outcome>, Outcome> {
+    let mut retries = 0;
     let accepted = loop {
         // SAFETY: no peer address is requested. Success returns a fresh descriptor.
         let Some(accepted) = (unsafe {
-            accept_raw(|| {
+            accept_raw(&mut retries, || {
                 hirsel_rt_kernel::host::sys::accept(fd, std::ptr::null_mut(), std::ptr::null_mut())
             })
         })?

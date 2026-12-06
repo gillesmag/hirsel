@@ -123,11 +123,14 @@ pub(crate) enum AcceptError {
 /// Shared classifier for every host accept site (TCP and Unix).
 ///
 /// `ECONNABORTED`, `EPROTO`, and `ECONNRESET` belong to a single aborted peer and are
-/// retried inside the accept loop. `EMFILE`, `ENFILE`, `ENOBUFS`, and `ENOMEM` map to
-/// `NetError::Exhausted` (`signal(EXHAUSTED)`).
+/// retried inside the accept loop, as is each host's `ACCEPT_PENDING_ERRORS`. `EMFILE`,
+/// `ENFILE`, `ENOBUFS`, and `ENOMEM` map to `NetError::Exhausted`.
 pub(crate) fn classify_accept_error(code: i32) -> AcceptError {
     match code {
         libc::ECONNABORTED | libc::EPROTO | libc::ECONNRESET => AcceptError::Retry,
+        code if hirsel_rt_kernel::host::sys::ACCEPT_PENDING_ERRORS.contains(&code) => {
+            AcceptError::Retry
+        }
         libc::EAGAIN => AcceptError::WouldBlock,
         #[allow(unreachable_patterns)]
         libc::EWOULDBLOCK => AcceptError::WouldBlock,
@@ -143,12 +146,26 @@ thread_local! {
     /// Queued errnos injected ahead of `sys::accept` in unit tests.
     pub static ACCEPT_FAULTS: std::cell::RefCell<std::collections::VecDeque<i32>> =
         const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    /// Queued errnos injected in place of `TCP_NODELAY` on a freshly accepted socket.
+    pub static NODELAY_FAULTS: std::cell::RefCell<std::collections::VecDeque<i32>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
-/// Accept one nonblocking descriptor, retrying `EINTR`, `ECONNABORTED`, `EPROTO`, and
-/// `ECONNRESET` inside the loop. Returns `Ok(None)` when the queue is empty, `Ok(Some(fd))`
-/// on a fresh descriptor, or `Err(Outcome)` from [`classify_accept_error`].
+/// Per-connection failures one accept call absorbs: `EPERM` and `EOPNOTSUPP` can recur
+/// without dequeuing a peer, and the next call retries the queue before arming readiness.
+pub const ACCEPT_RETRIES: u32 = 1024;
+
+/// Count one failure: `None` to take the next peer, or the errno's outcome past the bound.
+pub(crate) fn absorb_accept_failure(retries: &mut u32, code: i32) -> Option<Outcome> {
+    *retries += 1;
+    (*retries > ACCEPT_RETRIES).then(|| error(code))
+}
+
+/// Accept one nonblocking descriptor, retrying `EINTR` and each [`AcceptError::Retry`] errno
+/// within the call's [`ACCEPT_RETRIES`]. Returns `Ok(None)` when the queue is empty,
+/// `Ok(Some(fd))` on a fresh descriptor, or `Err(Outcome)` from [`classify_accept_error`].
 pub(crate) unsafe fn accept_raw(
+    retries: &mut u32,
     mut call: impl FnMut() -> isize,
 ) -> Result<Option<OwnedFd>, Outcome> {
     loop {
@@ -166,7 +183,10 @@ pub(crate) unsafe fn accept_raw(
                 return Ok(Some(unsafe { OwnedFd::from_raw_fd(fd as i32) }));
             }
             Err(code) => match classify_accept_error(code) {
-                AcceptError::Retry => continue,
+                AcceptError::Retry => match absorb_accept_failure(retries, code) {
+                    None => continue,
+                    Some(outcome) => return Err(outcome),
+                },
                 AcceptError::WouldBlock => return Ok(None),
                 AcceptError::Fail(outcome) => return Err(outcome),
             },
@@ -453,37 +473,51 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                     }
                 }
             }
-            ACCEPT => loop {
-                let mut peer = zeroed();
-                let accepted = match accept_raw(|| {
-                    let mut len = size_of::<libc::sockaddr_storage>() as u32;
-                    hirsel_rt_kernel::host::sys::accept(
-                        sockets.fd(key),
-                        (&mut peer as *mut libc::sockaddr_storage).cast(),
-                        &mut len,
-                    )
-                }) {
-                    Ok(Some(owned)) => owned,
-                    Ok(None) => return None,
-                    Err(outcome) => return Some(outcome),
-                };
-                n.address = decoded(&mut peer);
-                match options(accepted.as_raw_fd(), n.address.family, false, true) {
-                    Ok(()) => {
-                        break Ok(Outcome {
-                            value: sockets.insert(accepted).unwrap_or_else(|| {
-                                hirsel_rt_kernel::run_stop::stop_static(b"HostHandles")
-                            }),
-                            ..Outcome::default()
-                        });
+            ACCEPT => {
+                let mut retries = 0;
+                loop {
+                    let mut peer = zeroed();
+                    let accepted = match accept_raw(&mut retries, || {
+                        let mut len = size_of::<libc::sockaddr_storage>() as u32;
+                        hirsel_rt_kernel::host::sys::accept(
+                            sockets.fd(key),
+                            (&mut peer as *mut libc::sockaddr_storage).cast(),
+                            &mut len,
+                        )
+                    }) {
+                        Ok(Some(owned)) => owned,
+                        Ok(None) => return None,
+                        Err(outcome) => return Some(outcome),
+                    };
+                    n.address = decoded(&mut peer);
+                    #[cfg(feature = "unit-check")]
+                    let fault = NODELAY_FAULTS.with_borrow_mut(|queue| queue.pop_front());
+                    #[cfg(not(feature = "unit-check"))]
+                    let fault: Option<i32> = None;
+                    let set = match fault {
+                        Some(code) => Err(code),
+                        None => options(accepted.as_raw_fd(), n.address.family, false, true),
+                    };
+                    match set {
+                        Ok(()) => {
+                            break Ok(Outcome {
+                                value: sockets.insert(accepted).unwrap_or_else(|| {
+                                    hirsel_rt_kernel::run_stop::stop_static(b"HostHandles")
+                                }),
+                                ..Outcome::default()
+                            });
+                        }
+                        // A socket option failure belongs to this one connection, never to
+                        // the listener: drop the descriptor and take the next queued peer.
+                        Err(e) => {
+                            drop(accepted);
+                            if let Some(outcome) = absorb_accept_failure(&mut retries, e) {
+                                return Some(outcome);
+                            }
+                        }
                     }
-                    Err(e) => match classify_accept_error(e) {
-                        AcceptError::Retry => continue,
-                        AcceptError::Fail(outcome) => return Some(outcome),
-                        AcceptError::WouldBlock => break Err(e),
-                    },
                 }
-            },
+            }
             SEND_SECRET | SCRAM => {
                 let Some(stream) = n
                     .tls

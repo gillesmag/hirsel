@@ -51,6 +51,17 @@ An address argument outside the grant returns `Denied` before issue.
 [TLS-1](tls.md#tls-1-client-handshake) defines `Tls`. On a TLS stream, receive and send
 move plaintext ([TLS-2](tls.md#tls-2-plaintext-on-a-tls-stream)).
 
+`host.accept` and `host.accept_unix` return `Exhausted` when the host has no descriptor or
+memory for the next connection (`EMFILE`, `ENFILE`, `ENOBUFS`, `ENOMEM`); the listener and
+its queue are unchanged, and a caller backs off and accepts again. An error that belongs to
+one queued connection is not the listener's: a peer that aborted before it was taken, a
+pending network error the kernel passes through accept (on Linux `ENETDOWN`, `EPROTO`,
+`ENOPROTOOPT`, `EHOSTDOWN`, `ENONET`, `EHOSTUNREACH`, `EOPNOTSUPP`, `ENETUNREACH`, and a
+firewall's `EPERM`), or a socket option the host cannot set on the accepted socket. The host
+drops that connection and takes the next one in the same call. One call absorbs a bounded
+run of such errors; past it, the call returns the last one with its ordinary meaning, and the
+next call tries the queue again before it waits.
+
 `net.local_addr(s: Socket)` and `net.peer_addr(s: Socket)` return the local and
 remote TCP endpoints. `net.listener_addr(l: Listener)` returns the bound TCP
 endpoint. The queries borrow the resource and return `Result[Addr, NetError]`.
@@ -874,7 +885,10 @@ pub fn udp_local_addr(s: UdpSocket) -> Result[Addr, NetError] waits
 - `Oversize(max: u32)` (below).
 - `Exhausted`, a host resource the provider could not obtain after issue: the UDP host
   allowance, a descriptor or a socket. It is recorded like any delivered error, and
-  nothing of the operation remains.
+  nothing of the operation remains. The two accepts deliver it too
+  ([NET-1](#net-1-socket-operation-declarations)), and of the stream operations only they do: a served Net may answer
+  `Accept` and `AcceptUnix` with `Failed(Exhausted)`, and that reply to any other stream
+  `NetOp` fails the server with `Fail`.
 
 `UdpSocket` is a mechanical resource of logical size 8. It is `send` and `cross`
 ([CONC-2](tasks.md#conc-2-the-send-bound)): like `Socket` and `Listener`, it may move to

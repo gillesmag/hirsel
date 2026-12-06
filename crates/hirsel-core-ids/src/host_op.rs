@@ -270,6 +270,27 @@ pub fn net_operation(op: u8) -> bool {
     )
 }
 
+/// `NetOp` ordinals (`core/core/provide.hirsel`) of `accept` and `accept_unix`.
+pub const NET_OP_ACCEPT: u64 = 3;
+pub const NET_OP_UNIX_ACCEPT: u64 = 11;
+
+/// A Net call named by its provider operation code (a tape row) or, for a served Net,
+/// by its `NetOp` ordinal.
+#[derive(Clone, Copy)]
+pub enum NetCall {
+    Host(u8),
+    Served(u64),
+}
+
+/// Whether a stream Net call may deliver `NetError::Exhausted` (wire `(13, 0)`): only the
+/// two accepts, natively and as a served Net's reply.
+pub fn delivers_exhausted(call: NetCall) -> bool {
+    matches!(
+        call,
+        NetCall::Host(ACCEPT | UNIX_ACCEPT) | NetCall::Served(NET_OP_ACCEPT | NET_OP_UNIX_ACCEPT)
+    )
+}
+
 pub fn unix_operation(op: u8) -> bool {
     (UNIX_CONNECT..=DATAGRAM_RECV).contains(&op)
 }

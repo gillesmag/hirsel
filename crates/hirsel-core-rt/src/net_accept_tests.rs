@@ -2,7 +2,7 @@ use crate::net_tests::{accept_from_port, carrier, fds, isolated};
 use hirsel_rt_host::{
     entry::hirsel_core_capability_provider,
     net::*,
-    os_net::{ACCEPT_FAULTS, EXHAUSTED},
+    os_net::{ACCEPT_FAULTS, ACCEPT_RETRIES, NODELAY_FAULTS},
     unix_net::{hirsel_core_host_accept_unix, hirsel_core_host_listen_unix},
 };
 use hirsel_rt_kernel::{
@@ -89,10 +89,8 @@ pub(crate) unsafe fn law(context: *mut Context, n: u64) {
             hirsel_core_socket_drop(context, pair.written);
         }
     };
-    let expected_exhausted = IoError {
-        tag: EXHAUSTED,
-        code: 0,
-    };
+    // Wire tag of `NetError::Exhausted` (`core/core/provide.hirsel`).
+    let expected_exhausted = IoError { tag: 13, code: 0 };
     // SAFETY: isolated child owns `context`, its host files, and its OS provider.
     unsafe {
         // 1. TCP accept: real kernel EMFILE returns NetError::Exhausted and listener survives.
@@ -119,6 +117,55 @@ pub(crate) unsafe fn law(context: *mut Context, n: u64) {
         let accepted2 = accept_from_port(context, l.value, client2.local_addr().unwrap().port(), 6);
         assert!(ACCEPT_FAULTS.with_borrow(|q| q.is_empty()));
         exchange(context, accepted2.value, &mut client2, b"tcp-retry");
+
+        // 2b. Errors accept(2) passes through from one queued connection (on Linux the new
+        //     socket's pending network errors and a firewall EPERM) are retried, never the
+        //     listener's error.
+        for &code in hirsel_rt_kernel::host::sys::ACCEPT_PENDING_ERRORS {
+            let mut client = TcpStream::connect(("127.0.0.1", l.port)).unwrap();
+            ACCEPT_FAULTS.with_borrow_mut(|q| q.push_back(code));
+            let accepted =
+                accept_from_port(context, l.value, client.local_addr().unwrap().port(), 6);
+            assert!(ACCEPT_FAULTS.with_borrow(|q| q.is_empty()), "errno {code}");
+            exchange(context, accepted.value, &mut client, b"tcp-pending");
+        }
+
+        // 2c. A TCP_NODELAY failure on a freshly accepted socket drops that one connection;
+        //     the call goes on to the next queued peer.
+        let mut dropped = TcpStream::connect(("127.0.0.1", l.port)).unwrap();
+        let mut kept = TcpStream::connect(("127.0.0.1", l.port)).unwrap();
+        NODELAY_FAULTS.with_borrow_mut(|q| q.push_back(libc::EINVAL));
+        let accepted = hirsel_core_host_accept(context, l.value, 0, 0, 0, 6);
+        assert_eq!(accepted.error, IoError::OK);
+        assert!(NODELAY_FAULTS.with_borrow(|q| q.is_empty()));
+        assert_eq!(accepted.port, kept.local_addr().unwrap().port());
+        exchange(context, accepted.value, &mut kept, b"tcp-nodelay");
+        dropped
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        assert_eq!(std::io::Read::read(&mut dropped, &mut [0u8; 1]).unwrap(), 0);
+
+        // 2d. Retries are bounded per call: past ACCEPT_RETRIES consecutive per-connection
+        //     failures the call returns the last errno with its ordinary meaning instead of
+        //     spinning, and the still-queued peer is accepted by the next call.
+        let mut client = TcpStream::connect(("127.0.0.1", l.port)).unwrap();
+        ACCEPT_FAULTS.with_borrow_mut(|q| {
+            q.extend(std::iter::repeat_n(
+                libc::ECONNABORTED,
+                ACCEPT_RETRIES as usize + 1,
+            ));
+        });
+        let bounded = hirsel_core_host_accept(context, l.value, 0, 0, 0, 6);
+        assert!(ACCEPT_FAULTS.with_borrow(|q| q.is_empty()));
+        assert_eq!(
+            bounded.error,
+            IoError {
+                tag: 8,
+                code: libc::ECONNABORTED as u32,
+            }
+        );
+        let accepted = accept_from_port(context, l.value, client.local_addr().unwrap().port(), 6);
+        exchange(context, accepted.value, &mut client, b"tcp-bounded");
 
         // 3. TCP accept: ECONNABORTED on an empty queue retries into EAGAIN, parks on the
         //    reactor, and accepts the subsequent connection when it arrives.

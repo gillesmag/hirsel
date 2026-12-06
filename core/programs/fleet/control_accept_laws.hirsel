@@ -5,6 +5,9 @@ type AcceptFaultServer: send {
     report: Sender[(u64, u64, u64)]
 }
 
+/// Consecutive Exhausted replies before the accept that succeeds.
+const ACCEPT_EXHAUSTED_RUN: u64 = 3u64
+
 fn serve_accept_clock(take world: std.sim.world.World) waits {
     let mut running = take world
     std.sim.world.run(mut running)
@@ -14,8 +17,9 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
     let AcceptFaultServer(port: take p, clock, wire: take wire, report: take report) = take job
     let mut port = take p
     let mut accepts = 0u64
-    let mut t1 = 0u64
-    let mut t2 = 0u64
+    let mut last = 0u64
+    let mut shortest = 0u64
+    let mut longest = 0u64
     let mut offset = 0u64
     while let Some(take call) = provide.next(mut port) {
         let mut c = take call
@@ -25,16 +29,26 @@ fn serve_accept_faults(take job: AcceptFaultServer) waits {
             },
             AcceptUnix(listener: 1u64) => {
                 accepts += 1u64
-                if accepts == 1u64 {
-                    t1 = host.mono_ns(clock)
+                let now = host.mono_ns(clock)
+                if accepts >= 2u64 && accepts <= ACCEPT_EXHAUSTED_RUN + 1u64 {
+                    // The gap after each Exhausted reply is one backoff.
+                    let gap = now - last
+                    shortest = if accepts == 2u64 {
+                        gap
+                    } else {
+                        std.order.min(shortest, gap)
+                    }
+                    longest = std.order.max(longest, gap)
+                }
+                last = now
+                if accepts <= ACCEPT_EXHAUSTED_RUN {
                     let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Exhausted)))
-                } else if accepts == 2u64 {
-                    t2 = host.mono_ns(clock)
+                } else if accepts == ACCEPT_EXHAUSTED_RUN + 1u64 {
                     let _ = provide.reply(mut port, take c, provide.net_reply(UnixSocket(2u64)))
                 } else {
                     // Non-Exhausted error keeps its current exit behaviour.
                     let _ = provide.reply(mut port, take c, provide.net_reply(Failed(Other(9u32))))
-                    let _ = channel.send(report, (accepts, t1, t2))
+                    let _ = channel.send(report, (accepts, shortest, longest))
                 }
             },
             Recv(socket: 2u64, room, max) => {
@@ -66,7 +80,7 @@ fn framed_fleet_time_ask() -> Bytes {
     take wire
 }
 
-/// An Exhausted accept backs off ~50 ms and keeps the Fleet operator accept loop alive;
+/// A run of Exhausted accepts backs off ~50 ms each and keeps the Fleet operator accept loop alive;
 /// a subsequent non-Exhausted error still ends the loop.
 @test
 fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
@@ -105,14 +119,16 @@ fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     let ReadFleetTime = asked else {
         fail("unexpected operator ask after Exhausted recovery")
     }
-    // Third accept returns Other(9), ending the accept loop cleanly.
+    // The accept after the success returns Other(9), ending the accept loop cleanly.
     let _ = task.join(take accepting)
     let _ = task.cancel_join(take server)
     let _ = task.cancel_join(take time)
-    let Ok((accepts, t1, t2)) = channel.try_receive(report_rx) else {
+    let Ok((accepts, shortest, longest)) = channel.try_receive(report_rx) else {
         fail("missing accept fault report")
     }
-    assert(accepts == 3u64)
-    assert(t2 >= t1 + 50000000u64)
+    assert(accepts == ACCEPT_EXHAUSTED_RUN + 2u64)
+    // Each backoff is the 50 ms the loop sleeps: at least that, and well under 100 ms.
+    assert(shortest >= 50000000u64)
+    assert(longest < 100000000u64)
     Ok(())
 }

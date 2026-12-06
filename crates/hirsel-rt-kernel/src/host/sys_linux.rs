@@ -95,6 +95,19 @@ pub unsafe fn accept(fd: RawFd, address: *mut libc::sockaddr, len: *mut libc::so
     unsafe { libc::accept4(fd, address, len, libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK) as isize }
 }
 
+/// Errors `accept(2)` passes through from one queued connection, to be treated like
+/// `EAGAIN`: the new socket's pending network errors and a firewall's `EPERM`.
+pub const ACCEPT_PENDING_ERRORS: &[i32] = &[
+    libc::ENETDOWN,
+    libc::ENOPROTOOPT,
+    libc::EHOSTDOWN,
+    libc::ENONET,
+    libc::EHOSTUNREACH,
+    libc::EOPNOTSUPP,
+    libc::ENETUNREACH,
+    libc::EPERM,
+];
+
 /// The socket option naming a socket's protocol, where the host has one.
 pub const PROTOCOL: Option<libc::c_int> = Some(libc::SO_PROTOCOL);
 

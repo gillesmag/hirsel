@@ -166,6 +166,9 @@ pub unsafe fn accept(fd: RawFd, address: *mut libc::sockaddr, len: *mut libc::so
     finish_socket(unsafe { libc::accept(fd, address, len) })
 }
 
+/// Darwin's accept passes no pending error of a queued connection through.
+pub const ACCEPT_PENDING_ERRORS: &[i32] = &[];
+
 /// Darwin has no socket option naming a protocol; a stream socket of an
 /// Internet family is TCP.
 #[cfg(target_os = "macos")]
