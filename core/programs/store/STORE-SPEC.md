@@ -4119,11 +4119,12 @@ and the next one reads no batch the cursor has passed. A step that ends
 GETs `reg` and goes on only while the holder's own incarnation is current;
 otherwise it ends `Latched(Superseded)` and reads and writes nothing more. A
 Serving holder steps until the rebuild is done before its service is ready, so
-it serves no Place, acks nothing and moves no `low` in between. The service
-ends, and its opener gets the failure, when a step resolves nothing (`Retriable`
-with the cursor unmoved: the bucket gave no answer for a whole `op_ms`), on
-`Corrupt`, on `Full(Allocation)` and on a latch. These are the faults a retry of
-the same step cannot clear. The cursor is in memory only, so a new process
+it serves no Place, acks nothing and moves no `low` in between. On every other
+outcome the service ends and its opener gets the failure: a step that resolves
+nothing (`Retriable` with the cursor unmoved: the bucket gave no answer for a
+whole `op_ms`), any failure that is not `Retriable` (`Corrupt`,
+`Full(Allocation)`, a fatal or uncertain remote answer), a failed `reg` GET
+between steps, and a latch. The cursor is in memory only, so a new process
 rebuilds from `low` again. A Collecting election (FLT-10 retirement) runs inside
 its Serving holder's wake and takes one step under that wake's deadline.
 
@@ -4164,9 +4165,10 @@ index, the Fleet catalogs and the permanent Place head (§12.3).
 
 **Index checkpoint.** `index_every` is 1 to 1,048,505. One Place with a frame
 in each of `index_every` batches needs 40 + (28 + 16 × `index_every`) + (36 +
-its prefix, at most 1,024 bytes as an S3 key) bytes of XINDEX payload. Above
-the bound no checkpoint holding that Place fits `STREAM_XINDEX_LIMIT` (16 MiB),
-so no checkpoint could publish and the batch lag would have no bound at all.
+its prefix, at most 1,024 bytes as an S3 key) bytes of XINDEX payload. The
+bound is the largest value at which that payload fits `STREAM_XINDEX_LIMIT`
+(16 MiB) for every allowed prefix. Above it one such Place can keep every
+checkpoint from publishing, and the batch lag then has no bound at all.
 A value outside the range is `Stream(Bound(IndexEvery))` at `journal_service`,
 before any request, and is never clamped.
 
