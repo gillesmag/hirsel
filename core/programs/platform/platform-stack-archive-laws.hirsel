@@ -26,7 +26,7 @@ fn stack_archive_provider_n(take env: (Listener, Clock, u64)) waits {
         }
         let (take input, take tx) = net.split(take socket)
         let mut output = take tx
-        inspection_authorized(take input, until)
+        inspection_authorized(take input, until, true)
         let body = "<Error><Code>NoSuchLifecycleConfiguration</Code></Error>"
         let raw = string.as_bytes(
             "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)",
@@ -392,7 +392,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
     let inspection_scope = operator.ArchiveInspectionScope(
         attachment: b"0123456789abcdef",
         coordinates: clone(coordinates),
-        expected_owner: INSPECTION_TEST_OWNER,
+        expected_owner: Some(string.from(INSPECTION_TEST_OWNER)),
     )
     let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
     let rights = operator.ArchiveCatalogRights(
@@ -717,7 +717,7 @@ fn stack_archive_single_root(
     let inspection_scope = operator.ArchiveInspectionScope(
         attachment: b"0123456789abcdef",
         coordinates: clone(coordinates),
-        expected_owner: INSPECTION_TEST_OWNER,
+        expected_owner: Some(string.from(INSPECTION_TEST_OWNER)),
     )
     let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
     let rights = operator.ArchiveCatalogRights(

@@ -896,12 +896,22 @@ fn archive_inspection_requires_a_committed_founder_profile_and_distinct_principa
     std::fs::rename(pending, state.join("fleet-bucket")).unwrap();
     let scope = inspection_scope(&state).unwrap().unwrap();
     assert_eq!(scope.attachment, [0x11; 16]);
-    assert_eq!(scope.expected_owner, "012345678901");
+    assert_eq!(scope.expected_owner.as_deref(), Some("012345678901"));
     assert_eq!(scope.coordinates.prefix, "fleet/");
     assert_eq!(
         *vault.catalog_inspector().unwrap().unwrap(),
         credential("inspector")
     );
+
+    // A non-AWS endpoint enrolls no owner and is still inspected.
+    std::fs::write(
+        state.join("fleet-bucket/plan"),
+        br#"{"coordinates":{"endpoint":"https://s3.nl-ams.scw.cloud","region":"nl-ams","bucket":"enrolled-bucket","prefix":"fleet/"},"expected_bucket_owner":null,"attachment":"11111111111111111111111111111111","places":[],"recipients":[]}"#,
+    )
+    .unwrap();
+    let scope = inspection_scope(&state).unwrap().unwrap();
+    assert_eq!(scope.expected_owner, None);
+    assert_eq!(scope.coordinates.endpoint, "https://s3.nl-ams.scw.cloud");
 
     let seat = std::fs::read(state.join("sealed/values/fleet_bucket")).unwrap();
     vault.attach_worker(&seat).unwrap();

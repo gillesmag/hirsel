@@ -1,5 +1,8 @@
 const INSPECTION_TEST_HOST: String = "s3.us-east-1.amazonaws.com"
 
+// A Scaleway-shaped endpoint: not AWS, so it takes no expected owner.
+const INSPECTION_OTHER_HOST: String = "s3.nl-ams.scw.cloud"
+
 const INSPECTION_TEST_OWNER: String = "012345678901"
 
 type InspectionNetwork: send {
@@ -20,17 +23,19 @@ fn serve_inspection_network(take job: InspectionNetwork) waits {
         .sim
         .net
         .new(std.sim.net.Config(queue_bytes: 8192, fragment_bytes: 8192, latency_ns: 0))
-    std.sim.net.resolve_as(mut simulated, INSPECTION_TEST_HOST, [net.LOCALHOST_V4])
-    std.sim.net.handshake_as(
-        mut simulated,
-        INSPECTION_TEST_HOST,
-        Ok(Handshake(protocol: None, peer: (0, 0, 0, 0))),
-    )
+    for name in [INSPECTION_TEST_HOST, INSPECTION_OTHER_HOST] {
+        std.sim.net.resolve_as(mut simulated, clone(name), [net.LOCALHOST_V4])
+        std.sim.net.handshake_as(
+            mut simulated,
+            clone(name),
+            Ok(Handshake(protocol: None, peer: (0, 0, 0, 0))),
+        )
+    }
     let mut schedule = std.sim.world.plan(11u64)
     let _ = std.sim.net.serve(tasks, network, simulated, mut schedule, clock, take port)
 }
 
-fn inspection_authorized(take input: ReadHalf, until: Until) waits {
+fn inspection_authorized(take input: ReadHalf, until: Until, aws: bool) waits {
     let mut reading = take input
     let mut wire: Bytes = list.with_capacity(4096u64)
     let mut head = std.http1.head()
@@ -48,6 +53,12 @@ fn inspection_authorized(take input: ReadHalf, until: Until) waits {
     assert(list.len(wire) == head.end)
     let request = result.unwrap(string.from_utf8(take wire))
     assert(string.starts_with(request, "GET /enrolled-bucket/?lifecycle= HTTP/1.1\r\n"))
+    if !aws {
+        // Neither sent nor signed: the owner header has no meaning off AWS.
+        assert(string.contains(request, "\r\nHost: s3.nl-ams.scw.cloud\r\n"))
+        assert(!string.contains(request, "x-amz-expected-bucket-owner"))
+        return
+    }
     assert(string.contains(request, "x-amz-expected-bucket-owner: 012345678901\r\n"))
     assert(string.contains(
         request,
@@ -61,12 +72,21 @@ fn serve_inspection_provider(take env: (Listener, Clock)) waits {
     // Each attempt issues its own GET, including the stale-evidence case.
     let policy =
         "<LifecycleConfiguration><Rule><ID>expire</ID><Filter><Prefix>fleet/archive/171/</Prefix></Filter><Status>Enabled</Status><Expiration><Days>19</Days></Expiration></Rule></LifecycleConfiguration>"
-    for response_status in ["404 Not Found", "200 OK", "403 Forbidden", "200 OK", "404 Not Found"] {
+    let mut served = 0u64
+    for response_status in [
+        "404 Not Found",
+        "200 OK",
+        "403 Forbidden",
+        "200 OK",
+        "404 Not Found",
+        "200 OK",
+    ] {
         let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1000u64))
         let (take socket, _) = result.unwrap(host.accept(mut listener, until))
         let (take input, take tx) = net.split(take socket)
         let mut output = take tx
-        inspection_authorized(take input, until)
+        inspection_authorized(take input, until, served < 5u64)
+        served += 1u64
         let body = match response_status {
             "404 Not Found" => "<Error><Code>NoSuchLifecycleConfiguration</Code></Error>",
             "403 Forbidden" => "<Error><Code>AccessDenied</Code></Error>",
@@ -131,7 +151,7 @@ fn archive_inspection_uses_signed_owner_and_exact_prefix(tasks: Tasks) -> Result
             network,
             clock,
             scope,
-            INSPECTION_TEST_OWNER,
+            Some(string.from(INSPECTION_TEST_OWNER)),
             inspection_fixture_credential(),
             started,
             std.clock.deadline_after_ms(started, 1000u64),
@@ -150,7 +170,7 @@ fn archive_inspection_uses_signed_owner_and_exact_prefix(tasks: Tasks) -> Result
         network,
         clock,
         scope,
-        INSPECTION_TEST_OWNER,
+        Some(string.from(INSPECTION_TEST_OWNER)),
         inspection_fixture_credential(),
         issued_after - 1u64,
         issued_after,
@@ -165,12 +185,55 @@ fn archive_inspection_uses_signed_owner_and_exact_prefix(tasks: Tasks) -> Result
         network,
         clock,
         scope,
-        INSPECTION_TEST_OWNER,
+        Some(string.from(INSPECTION_TEST_OWNER)),
         inspection_fixture_credential(),
         started,
         std.clock.deadline_after_ms(started, 1000u64),
     ) else {
         fail("unsupported provider produced lifecycle evidence")
+    }
+    scope.endpoint = "https://s3.us-east-1.amazonaws.com"
+    let Error(
+        LifecycleOwnerMissingClass,
+    ) = inspect_archive_lifecycle(
+        network,
+        clock,
+        scope,
+        None,
+        inspection_fixture_credential(),
+        started,
+        std.clock.deadline_after_ms(started, 1000u64),
+    ) else {
+        fail("an AWS endpoint was inspected without the expected owner")
+    }
+    scope.endpoint = "https://s3.nl-ams.scw.cloud"
+    scope.aws_region = "nl-ams"
+    let Error(
+        LifecycleOwnerUnexpectedClass,
+    ) = inspect_archive_lifecycle(
+        network,
+        clock,
+        scope,
+        Some(string.from(INSPECTION_TEST_OWNER)),
+        inspection_fixture_credential(),
+        started,
+        std.clock.deadline_after_ms(started, 1000u64),
+    ) else {
+        fail("a non-AWS endpoint accepted an expected owner")
+    }
+    let other_started = host.mono_ns(clock)
+    let Ok(
+        (),
+    ) = inspect_archive_lifecycle(
+        network,
+        clock,
+        scope,
+        None,
+        inspection_fixture_credential(),
+        other_started,
+        std.clock.deadline_after_ms(other_started, 1000u64),
+    ) else {
+        fail("a compliant lifecycle on a non-AWS endpoint was not admitted")
     }
     match task.join(take peer) {
         Ok(()) => (),
@@ -210,7 +273,7 @@ fn archive_channel_rig(
     let inspection_scope = operator.ArchiveInspectionScope(
         attachment: b"0123456789abcdef",
         coordinates: clone(coordinates),
-        expected_owner: INSPECTION_TEST_OWNER,
+        expected_owner: Some(string.from(INSPECTION_TEST_OWNER)),
     )
     let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
     let rights = operator.ArchiveCatalogRights(

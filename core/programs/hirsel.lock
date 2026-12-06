@@ -26,8 +26,8 @@ pkg_v1.Lock(
         ("hirsel.ai/analytics@1", LockRow(
             kind: Published(
                 version: "1.0.2",
-                root: "sha256:6595f6aff01404f0db572775760380d6f745fd4d9f43f1b99dd4896f02f68bcc",
-                source: Git(url: "https://github.com/hirsel-lang/analytics", rev: "31fe5210594b8504313b75650422860771162c45"),
+                root: "sha256:8e035cdf07ad7682370720a874c9e68eafccf97b7683bbc95bc6b8af3fc18fce",
+                source: Git(url: "https://github.com/hirsel-lang/analytics", rev: "3d61628e739f07d76bb189a0e32cfd13a9d9e6a7"),
             ),
             edges: ["hirsel.ai/bitpack@1", "hirsel.ai/s3@1", "std@1"],
         )),
@@ -50,8 +50,8 @@ pkg_v1.Lock(
         ("hirsel.ai/certs@1", LockRow(
             kind: Published(
                 version: "1.1.0",
-                root: "sha256:e29781489cc8cf3e194854d28266b8af02da7f28c87656903054d4cb70c6ea1b",
-                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "908c64ed469be39ddb60e1c426182f6981007ea0", dir: Some("certs")),
+                root: "sha256:f0882ae215ee061a337beed44148d0c05e9a2a097e501ffc29699f39ffb1a4c2",
+                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "657e0aac23e0c9060aecbcae706dec52962bbfca", dir: Some("certs")),
             ),
             edges: ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"],
         )),
@@ -88,7 +88,7 @@ pkg_v1.Lock(
             kind: Published(
                 version: "1.1.0",
                 root: "sha256:6f947cd7c4f4e49a0b9f95b6d1e28661504b811aeba488e0856b6ef7dd24a241",
-                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "908c64ed469be39ddb60e1c426182f6981007ea0", dir: Some("dns_route53")),
+                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "657e0aac23e0c9060aecbcae706dec52962bbfca", dir: Some("dns_route53")),
             ),
             edges: ["hirsel.ai/aws_sigv4@1", "std@1"],
         )),
@@ -209,9 +209,9 @@ pkg_v1.Lock(
         )),
         ("hirsel.ai/s3@1", LockRow(
             kind: Published(
-                version: "1.0.4",
-                root: "sha256:b9400f87f94621dcf326f9559b3ef20d13e02219f706eef383c421fa8da2ce31",
-                source: Git(url: "https://github.com/hirsel-lang/s3", rev: "16c74b70d4df4c3ee87629020b21a82671ab4fdb"),
+                version: "1.0.7",
+                root: "sha256:5b1c0a6562ead605a4530204abc7cb4675bbd1bbcf27b8932e4d408bf147641e",
+                source: Git(url: "https://github.com/hirsel-lang/s3", rev: "1ff371078261e592c99b317aaf0beca1968b29f7"),
             ),
             edges: ["hirsel.ai/aws_sigv4@1", "std@1"],
         )),

@@ -441,7 +441,7 @@ fn register_archive_admission(
     }
     match archive_register_intent(h, request, spec, input) {
         Ok(take selection) => Ok(take selection),
-        Error(class) => Error((class, "the Fleet refused the reviewed archive selection")),
+        Error(class) => Error((class, archive_refusal_text(class))),
     }
 }
 

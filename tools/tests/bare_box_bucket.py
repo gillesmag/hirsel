@@ -149,7 +149,11 @@ def exercise(hirsel, prepared):
             denied = subprocess.run([*command, '--expected-bucket-owner', owner], env=cfg, capture_output=True)
             assert denied.returncode and b'12-digit AWS account ID' in denied.stderr
             assert not objects.requests and not objects.denied
-        command.extend(['--expected-bucket-owner', '012345678901'])
+        # The loopback drill endpoint is not AWS, so it takes no expected owner.
+        owned = [*command, '--expected-bucket-owner', '012345678901']
+        denied = subprocess.run(owned, env=cfg, capture_output=True)
+        assert denied.returncode and b'not an AWS endpoint' in denied.stderr, denied
+        assert not objects.requests and not objects.denied
         for expiration in ['invalid', '2000-01-01T00:00:00Z']:
             bad = dict(cfg, AWS_SESSION_TOKEN='fixture', AWS_CREDENTIAL_EXPIRATION=expiration)
             denied = subprocess.run(command, env=bad, capture_output=True)
@@ -186,11 +190,10 @@ def exercise(hirsel, prepared):
             return [r for r in objects.requests + objects.denied if r[1] not in ('GET', 'HEAD')]
 
         pid, before_mutations = service_pid(), mutations()
-        for retry in [command[:-2], [*command[:-1], '012345678902']]:
-            conflict = subprocess.run(retry, env=cfg, capture_output=True)
-            assert conflict.returncode and b'different expected bucket owner' in conflict.stderr, conflict.stderr
-            assert service_pid() == pid and pending_plan.read_bytes() == saved_pending
-            assert mutations() == before_mutations
+        conflict = subprocess.run(owned, env=cfg, capture_output=True)
+        assert conflict.returncode and b'not an AWS endpoint' in conflict.stderr, conflict.stderr
+        assert service_pid() == pid and pending_plan.read_bytes() == saved_pending
+        assert mutations() == before_mutations
         # Each recovery or cutover restarts the public sockets. Let systemd's
         # start-limit interval elapse after the burst of deliberate failures.
         _, interval_us = run('busctl', 'get-property', 'org.freedesktop.systemd1',
@@ -221,12 +224,11 @@ def exercise(hirsel, prepared):
             assert operator('store', 'inspect', work / name / 'live') == before[name]
         profile = STATE / 'fleet-bucket/plan'
         saved = profile.read_bytes()
-        assert json.loads(saved)['expected_bucket_owner'] == '012345678901'
+        assert json.loads(saved)['expected_bucket_owner'] is None
         pid, before_mutations = service_pid(), mutations()
-        for retry in [command[:-2], [*command[:-1], '012345678902']]:
-            conflict = subprocess.run(retry, env=cfg, capture_output=True)
-            assert conflict.returncode and b'different expected bucket owner' in conflict.stderr, conflict.stderr
-            assert service_pid() == pid and profile.read_bytes() == saved and mutations() == before_mutations
+        conflict = subprocess.run(owned, env=cfg, capture_output=True)
+        assert conflict.returncode and b'not an AWS endpoint' in conflict.stderr, conflict.stderr
+        assert service_pid() == pid and profile.read_bytes() == saved and mutations() == before_mutations
         print('fenced two acknowledged Directory Stores, recovered both Bucket seats, preserved all rows', children)
 
 

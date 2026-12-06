@@ -215,7 +215,7 @@ flags! {
     FleetFounder ["--founder"] => "Initialize founder identity on first start and enable founder enrollment.";
     FleetListen ["--listen"] "IP:PORT" => "UDP address of the controller's Fleet links.";
     FleetPlace ["--place"] "P" => "Fleet Place number to remove.";
-    ExpectedBucketOwner ["--expected-bucket-owner"] "ACCOUNT" => "Enroll the 12-digit AWS account that owns this bucket for lifecycle inspection.";
+    ExpectedBucketOwner ["--expected-bucket-owner"] "ACCOUNT" => "The 12-digit AWS account that owns this bucket: required on an AWS endpoint, refused on any other.";
     FleetExpiry ["--expires-at"] "UNIX_MS" => "Expire the join token at this Unix timestamp in milliseconds.";
     FleetHosts ["--hosts"] "N" => "Number of simulated hosts (e.g. 50 or 1000).";
     FleetRounds ["--rounds"] "R" => "Number of steady-state move churn rounds.";

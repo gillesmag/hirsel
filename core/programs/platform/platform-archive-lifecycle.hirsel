@@ -230,7 +230,7 @@ fn inspect_archive_lifecycle(
     network: Net,
     clock: Clock,
     sink: store.ArchiveSink,
-    take owner: String,
+    take owner: Option[String],
     take credentials: std.cred.Credentials,
     started: u64,
     due: u64,
@@ -242,12 +242,18 @@ fn inspect_archive_lifecycle(
         prefix: clone(sink.prefix),
         style: Path,
     )
-    let Ok(
-        take opened,
-    ) = s3.open_lifecycle_reader(network, clock, take bucket, take credentials, take owner) else {
-        return Error(LifecycleUnknownClass)
+    let mut lifecycle = match s3.open_lifecycle_reader(
+        network,
+        clock,
+        take bucket,
+        take credentials,
+        take owner,
+    ) {
+        Ok(take opened) => take opened,
+        Error(MissingOwner) => return Error(LifecycleOwnerMissingClass),
+        Error(UnexpectedOwner) => return Error(LifecycleOwnerUnexpectedClass),
+        Error(_) => return Error(LifecycleUnknownClass),
     }
-    let mut lifecycle = take opened
     match s3.inspect_lifecycle(mut lifecycle, sink.prefix, due) {
         VerifiedNoMatch(evidence) => {
             let issuing = host.mono_ns(clock)
@@ -260,5 +266,20 @@ fn inspect_archive_lifecycle(
         Matching(_, _) => Error(LifecycleMatchClass),
         Unknown(_) => Error(LifecycleUnknownClass),
         Denied => Error(LifecycleDeniedClass),
+    }
+}
+
+// The operator text for a refused archive selection. fleet bucket refuses an owner
+// selection its endpoint does not fit, so an owner refusal means an enrollment from
+// before that rule, which is redeployed; every other class keeps the generic text.
+fn archive_refusal_text(class: operator.Class) -> String {
+    match class {
+        LifecycleOwnerMissingClass => string.from(
+            "the Fleet bucket is on an AWS endpoint but was enrolled without an expected bucket owner; this enrollment predates the AWS-endpoint rule, so redeploy the host with fresh state and enroll the bucket again with --expected-bucket-owner",
+        ),
+        LifecycleOwnerUnexpectedClass => string.from(
+            "the Fleet bucket is not on an AWS endpoint but was enrolled with an expected bucket owner; this enrollment predates the AWS-endpoint rule, so redeploy the host with fresh state and enroll the bucket again without one",
+        ),
+        _ => string.from("the Fleet refused the reviewed archive selection"),
     }
 }

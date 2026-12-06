@@ -1144,13 +1144,32 @@ cause.
 
 ### Attaching the founder's Places
 
-The founder can enroll the AWS account that owns its bucket by passing
-`--expected-bucket-owner ACCOUNT` to `hirsel fleet bucket`. The account is
-exactly twelve ASCII digits. The founder stores it with the resolved endpoint,
-signing region, bucket and prefix. Resuming the same operation requires the
-same owner selection. A different owner or a worker enrollment refuses the
-command before it stops a service or writes to S3. Without an expected owner
-the lifecycle inspection result is unknown.
+Archive lifecycle is inspected with the enrolled credentials on any S3
+endpoint. The expected bucket owner is an AWS binding, the signed
+`x-amz-expected-bucket-owner` header, so the endpoint decides whether one is
+enrolled. The rule is the s3 package's, in its SPEC.md "Lifecycle inspection ›
+AWS endpoints", and `hirsel fleet bucket` applies the same table to the
+endpoint it stores:
+
+- On an AWS endpoint, one of that table's service hosts for the signing region,
+  the founder must pass `--expected-bucket-owner ACCOUNT`, the AWS account that
+  owns the bucket, exactly twelve ASCII digits.
+- On any other endpoint (Scaleway, Tigris) it must pass none: the header has
+  no meaning there, so an owner is refused, not dropped. Inspection needs
+  HTTPS, so a loopback HTTP drill enrolls with no owner and its lifecycle is
+  unknown.
+- A host under `amazonaws.com` or `amazonaws.com.cn` in no form of the table is
+  refused, as are the virtual-only acceleration hosts, since inspection uses
+  path style.
+
+The founder stores the owner selection with the resolved endpoint, signing
+region, bucket and prefix. Resuming the same operation requires the same owner
+selection. A different owner, an owner selection the endpoint refuses, or a
+worker enrollment refuses the command before it stops a service or writes to
+S3. Such an enrollment predates this rule, and no retry of the command repairs it:
+`fleet bucket` refuses it and a Stack's archive selection is refused
+`LifecycleOwnerMissing` or `LifecycleOwnerUnexpected`, each naming the remedy, a
+redeploy of the host with fresh state and a new enrollment.
 
 On the installed founder, `sudo hirsel fleet bucket s3://BUCKET[/PREFIX]`
 moves the Fleet's managed Directory groups together. The command uses the host's
@@ -1158,7 +1177,9 @@ sealed `fleet_bucket` credential. To initialize one, supply `AWS_ACCESS_KEY_ID`
 and `AWS_SECRET_ACCESS_KEY` in the command environment. A session token requires
 `AWS_SESSION_TOKEN` and `AWS_CREDENTIAL_EXPIRATION`. An uninitialized host also
 requires its public `HIRSEL_FLEET_RECOVERY_RECIPIENT`. `AWS_REGION` and
-`AWS_ENDPOINT_URL_S3` select the region and endpoint.
+`AWS_ENDPOINT_URL_S3` select the region and endpoint; with no endpoint the
+region's own, `s3.<region>.amazonaws.com`, or `s3.<region>.amazonaws.com.cn` for a
+`cn-*` region.
 
 The founder checks every group's admitted backing capability before stopping
 service. During maintenance it holds the Directory writers, captures their
@@ -1174,7 +1195,8 @@ Repeating the command with the selected coordinates resumes delivery of any
 pending first seats. The Catalog's durable attachment identifies the receipts
 to resume after interruption.
 On success the command prints the attachment ID, the bucket coordinates, the
-enrolled expected owner and whether lifecycle inspection is bound.
+enrolled expected owner, and how lifecycle is inspected: bound to the expected
+owner on AWS, or with the enrolled credentials on any other endpoint.
 
 ### The seat
 
