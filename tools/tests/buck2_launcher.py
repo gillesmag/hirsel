@@ -884,7 +884,9 @@ print(json.dumps(dict(cache=str(cache), data=os.environ['XDG_DATA_HOME'], leaked
             cache = Path(paths['cache']).parent
             action = Path(paths['leaked']).parent.parent
             self.assertEqual(Path(paths['data']).parent, cache)
-            self.assertEqual(cache.parent, Path('/tmp'))
+            # The pool's /tmp is disk scratch; a host whose /tmp is a tmpfs keeps caches in /var/tmp.
+            tmp_fs = subprocess.check_output(['stat', '-f', '-c', '%T', '/tmp'], text=True).strip()
+            self.assertEqual(cache.parent, Path('/var/tmp' if tmp_fs == 'tmpfs' else '/tmp'))
             self.assertNotEqual(paths['filesystem'], 'tmpfs')
             self.assertEqual(action.parent, shm)
             self.assertFalse(cache.exists())

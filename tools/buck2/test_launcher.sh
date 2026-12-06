@@ -89,8 +89,12 @@ root="$(pwd)"
 # recording tests select their ancestry-safe /dev/shm TMPDIR.
 native_inputs_tmp="${TMPDIR:-/tmp}"
 # The pool binds the operation's disk scratch at /tmp. Use the same default
-# on the host, where the caller can set TMPDIR to /dev/shm.
+# on the host, where the caller can set TMPDIR to /dev/shm, or /var/tmp where
+# the host's /tmp is a tmpfs.
 cache_root="${HIRSEL_TEST_CACHE_ROOT:-/tmp}"
+if [ -z "${HIRSEL_TEST_CACHE_ROOT:-}" ] && [ "$(stat -f -c %T /tmp)" = tmpfs ]; then
+  cache_root=/var/tmp
+fi
 mkdir -p -- "$cache_root"
 cache_fs="$(stat -f -c %T -- "$cache_root")"
 if [ "$cache_fs" = tmpfs ]; then

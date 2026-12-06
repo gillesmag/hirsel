@@ -392,7 +392,8 @@ Target names follow Cargo's targets, all in the root package:
   source ancestry, so the launcher puts
   `CARGO_TARGET_TMPDIR` and `TMPDIR` on the action's private `/dev/shm`.
 - The launcher puts `XDG_CACHE_HOME` and `XDG_DATA_HOME` in a separate owned
-  directory under `/tmp`, which the pool binds to the action's disk scratch.
+  directory under `/tmp`, which the pool binds to the action's disk scratch,
+  or under `/var/tmp` on a host whose `/tmp` is a tmpfs.
   Set `HIRSEL_TEST_CACHE_ROOT` to use another disk directory. The launcher
   refuses a tmpfs cache root and removes the owned directory on exit unless
   `HIRSEL_KEEP_TEST_SCRATCH` retains a failed action's scratch.
