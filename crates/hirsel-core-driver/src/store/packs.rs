@@ -52,7 +52,7 @@ use super::hpack::{self, Key, Pack, Put};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -60,6 +60,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod product;
 pub(super) mod repro;
 mod revision;
+mod sizes;
 #[cfg(test)]
 use revision::REV;
 use revision::{QueuedWrite, find_in_packs};
@@ -148,6 +149,8 @@ pub(crate) struct Packs {
     /// Atomic primary -> companion pairs (e.g. body HEAD -> IR) that must never
     /// be split across packs or generations.
     pairs: FxHashMap<Keyed, Keyed>,
+    /// The size of each listed pack of the newest two generations.
+    sizes: FxHashMap<(u64, String), sizes::Size>,
 }
 
 impl Packs {
@@ -174,6 +177,7 @@ impl Packs {
             max_pack_bytes: u64::MAX,
             forward: FxHashMap::default(),
             pairs: FxHashMap::default(),
+            sizes: FxHashMap::default(),
         }
     }
 
@@ -851,17 +855,6 @@ impl Packs {
                 }
             }
         }
-    }
-
-    /// The bytes allocated to `generation`'s packs.
-    pub(super) fn allocated(&self, generation: u64) -> io::Result<u64> {
-        let mut bytes = 0;
-        for stamp in self.stamps(generation)? {
-            if let Some(metadata) = present(fs::metadata(self.path(generation, &stamp)))? {
-                bytes += metadata.blocks() * 512;
-            }
-        }
-        Ok(bytes)
     }
 
     /// Start generation `active + 1` and remove every older one than

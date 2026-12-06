@@ -190,7 +190,7 @@ fn rotate(root: &Path, capacity: u64) -> io::Result<u64> {
     if !root.join(super::PACKS).try_exists()? {
         return Ok(0);
     }
-    let packs = packs::Packs::new(root.join(super::PACKS), hpack::Key::user()?, capacity);
+    let mut packs = packs::Packs::new(root.join(super::PACKS), hpack::Key::user()?, capacity);
     let generations = packs.generations()?;
     let Some(&active) = generations.last() else {
         return Ok(0);

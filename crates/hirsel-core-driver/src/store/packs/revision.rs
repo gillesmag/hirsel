@@ -268,7 +268,7 @@ impl Packs {
     /// Merge adjacent packs of one tier of `generation` while four are,
     /// under its lock, taken without waiting.
     pub(super) fn merge(
-        &self,
+        &mut self,
         generation: u64,
         max_pack_bytes: u64,
         capacity: u64,
@@ -284,12 +284,11 @@ impl Packs {
         }
         let full = capacity / 16;
         loop {
-            let mut sized = Vec::new();
-            for stamp in self.stamps(generation)? {
-                if let Some(metadata) = present(fs::metadata(self.path(generation, &stamp)))? {
-                    sized.push((stamp, metadata.len()));
-                }
-            }
+            let sized: Vec<_> = self
+                .sized(generation)?
+                .into_iter()
+                .map(|(stamp, size)| (stamp, size.len))
+                .collect();
             let tiers = sized
                 .iter()
                 .map(|(_, len)| (*len < full).then(|| tier(*len)))
@@ -428,6 +427,7 @@ impl Packs {
         fs::rename(&staged, path)?;
         self.packs.clear();
         self.refused.clear();
+        self.sizes.clear();
         self.listed = false;
         Ok(true)
     }
