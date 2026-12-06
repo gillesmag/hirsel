@@ -398,6 +398,9 @@ impl crate::unit::ledger::UnitCtx {
         }
         unregister_port(&self.port);
         let view = self.port.scheduler().run();
+        if let Some(view) = &view {
+            self.port.scheduler().quiet.unquiet(view);
+        }
         view.map(quiescence::Member::from_helper)
     }
 }

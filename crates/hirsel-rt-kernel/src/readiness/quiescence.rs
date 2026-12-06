@@ -130,6 +130,9 @@ impl Quiet {
         if self.0.load(SeqCst) == ACTIVE {
             return;
         }
+        // Count the member active BEFORE publishing ACTIVE so a concurrent
+        // `decide` or waking scheduler can never observe ACTIVE and subtract
+        // this member's count before the increment lands.
         view.active.fetch_add(1, SeqCst);
         match self.0.swap(ACTIVE, SeqCst) {
             ACTIVE => view.leave(),
@@ -151,8 +154,8 @@ impl Quiet {
         self.0.store(if conn { QUIET_CONN } else { QUIET }, SeqCst);
         fence(SeqCst);
         if posted.has_pending() {
-            // Take the quiet back. A publisher that saw it already counted
-            // this member again: drop that second count.
+            // Take the quiet back. A publisher that saw it already added
+            // to `view.active` before swapping to ACTIVE; drop that second count.
             match self.0.swap(ACTIVE, SeqCst) {
                 ACTIVE => {
                     view.active.fetch_sub(1, SeqCst);
@@ -169,12 +172,14 @@ impl Quiet {
             return Decision::Park;
         }
         let _one = view.deciding.lock().unwrap_or_else(|e| e.into_inner());
-        if self.0.load(SeqCst) == ACTIVE || view.active.load(SeqCst) != 0 {
-            return Decision::Run;
-        }
-        if crate::cell::quiesce(crate::cell::Scope::Run(view.tag()))
+        if self.0.load(SeqCst) == ACTIVE
+            || view.active.load(SeqCst) != 0
+            || posted.has_pending()
             || super::any_pending_in_view(view)
         {
+            return Decision::Run;
+        }
+        if crate::cell::quiesce(crate::cell::Scope::Run(view.tag())) {
             Decision::Run
         } else if view.conn.load(SeqCst) == 0 {
             Decision::Deadlock
@@ -236,5 +241,56 @@ mod tests {
         b.waiter().quiet.unquiet(&view);
         a.waiter().quiet.unquiet(&view);
         drop(members);
+    }
+
+    /// While another active member publishes to A, A's decide must never
+    /// observe active == 0 (which would falsely quiesce served ports or
+    /// declare Deadlock), and active/conn counts stay exact afterwards.
+    #[test]
+    fn concurrent_publisher_never_lets_decide_see_zero_active() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        for conn in [false, true] {
+            let view = RunView::new();
+            let _m_a = Member::of(view.clone());
+            let _m_b = Member::of(view.clone());
+            let a = Readies::standalone(UnitKey::NONE, Some(view.clone()));
+            let done = Arc::new(AtomicBool::new(false));
+            let a_pub = a.clone();
+            let done_pub = done.clone();
+            let publisher = std::thread::spawn(move || {
+                while !done_pub.load(Ordering::Relaxed) {
+                    a_pub.publish_port_ready(true);
+                }
+            });
+            for _ in 0..500_000 {
+                a.begin_port_drain();
+                match a.quiet.decide(&view, conn, &a) {
+                    Decision::Run | Decision::Park => a.quiet.unquiet(&view),
+                    Decision::Deadlock => {
+                        done.store(true, Ordering::Relaxed);
+                        let _ = publisher.join();
+                        panic!("false Deadlock while second member is active (conn={conn})");
+                    }
+                    Decision::Idle => {
+                        done.store(true, Ordering::Relaxed);
+                        let _ = publisher.join();
+                        panic!("false Idle while second member is active (conn={conn})");
+                    }
+                }
+            }
+            done.store(true, Ordering::Relaxed);
+            publisher.join().unwrap();
+            a.quiet.unquiet(&view);
+            assert_eq!(
+                view.active.load(SeqCst),
+                2,
+                "active count drifted (conn={conn})"
+            );
+            assert_eq!(
+                view.conn.load(SeqCst),
+                0,
+                "conn count drifted (conn={conn})"
+            );
+        }
     }
 }
