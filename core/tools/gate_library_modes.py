@@ -268,7 +268,7 @@ def main():
 
                 def check_directory_grants(*flags):
                     invoke('run', str(app), *flags, '--dir', str(work / 'data'))
-                    missing = invoke('run', str(app), *flags, '--dir', str(work / 'empty'), expected=1)
+                    missing = invoke('run', str(app), *flags, '--dir', str(work / 'empty'), expected=3)
                     self.assertIn('hirsel: main returned an error, exit status 3', missing.stderr.splitlines())
 
                 limit = ['--set', 'build.root_limit=67108864']
@@ -278,14 +278,14 @@ def main():
                     for profile in [[], ['--release']]:
                         flags = ['--backend', engine, *profile, *limit]
                         program = work / ('program-' + engine + ''.join(profile))
-                        self.assertTrue(json.loads(invoke('build', str(app), *flags, '-o', str(program), '--json').stdout)['result']['native']['linked'])
+                        self.assertTrue(json.loads(invoke('build', str(app), *flags, '--dir', str(work / 'data'), '-o', str(program), '--json').stdout)['result']['native']['linked'])
                         check_directory_grants(*flags)
                         invoke('test', str(app), '--backend', engine, *profile, '--set', 'tests.root_limit=67108864')
                 # An LLVM build in a fresh store loads the prefix's engine libLLVM, and
                 # with it none of the deb library's z3, ICU, libxml2, libedit, libffi,
                 # zstd or libbsd: the loader's own record of what it initialised.
                 trace = work / 'loader'
-                traced = self.progress.run([str(installed), 'build', str(app), '--backend', 'llvm', '--release', *limit,
+                traced = self.progress.run([str(installed), 'build', str(app), '--backend', 'llvm', '--release', *limit, '--dir', str(work / 'data'),
                                          '--store', str(work / 'traced-store'), '-o', str(work / 'traced'), '--json'],
                                         cwd=work, env=clean | {'LD_DEBUG': 'libs', 'LD_DEBUG_OUTPUT': str(trace)},
                                         capture_output=True, text=True)
@@ -332,7 +332,7 @@ def main():
                 for engine in ['cranelift', 'llvm']:
                     aarch64 = ['--backend', engine, '--release', *limit, '--target', 'aarch64-unknown-linux-gnu']
                     program = work / ('program-aarch64-' + engine)
-                    self.assertTrue(json.loads(invoke('build', str(app), *aarch64, '-o', str(program), '--json').stdout)['result']['native']['linked'])
+                    self.assertTrue(json.loads(invoke('build', str(app), *aarch64, '--dir', str(work / 'data'), '-o', str(program), '--json').stdout)['result']['native']['linked'])
                     elf = program.read_bytes()
                     self.assertEqual(elf[18:20], (183).to_bytes(2, 'little'))  # EM_AARCH64
                     self.assertIn(b'/lib/ld-linux-aarch64.so.1\0', elf)

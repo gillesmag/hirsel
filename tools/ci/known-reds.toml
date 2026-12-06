@@ -214,7 +214,7 @@ owner = "Compiler"
 first_red = "225e14729784"
 
 [reds."//:core-library-modes"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+ticket = "ci-b1-5336/CORE-LIBRARY-MODES-5383.md#remaining-reds"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
