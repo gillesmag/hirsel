@@ -5,8 +5,7 @@ use std::{
     os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
 };
 
-/// Resolve every component beneath the starting directory (xnu `fcntl.h`).
-const O_RESOLVE_BENEATH: i32 = 0x1000;
+use hirsel_core_ids::darwin_abi::O_RESOLVE_BENEATH;
 /// A directory handle that grants lookups but no reads.
 #[cfg(target_os = "macos")]
 pub(crate) const DIRECTORY: i32 = libc::O_SEARCH | libc::O_DIRECTORY;

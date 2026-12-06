@@ -9,8 +9,7 @@ use std::{
     os::fd::{FromRawFd, OwnedFd, RawFd},
 };
 
-/// `O_RESOLVE_BENEATH` (macOS 15+), not yet exported by the libc crate.
-const O_RESOLVE_BENEATH: i32 = 0x1000;
+use hirsel_core_ids::darwin_abi::O_RESOLVE_BENEATH;
 
 /// A directory handle that grants lookups but no reads (`O_SEARCH`).
 pub(crate) const DIRECTORY_HANDLE: i32 = libc::O_SEARCH | libc::O_DIRECTORY;

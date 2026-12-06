@@ -3,8 +3,7 @@ use std::ffi::CStr;
 use std::io;
 use std::os::fd::RawFd;
 
-/// `POSIX_SPAWN_SETSID` from `<spawn.h>`, not yet exported by the libc crate.
-const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
+use hirsel_core_ids::darwin_abi::POSIX_SPAWN_SETSID;
 
 /// `posix_spawn*` calls return their errno rather than setting it.
 fn spawned(rc: libc::c_int) -> io::Result<()> {
