@@ -476,11 +476,11 @@ if "$discovery" && [ -n "${HIRSEL_TEST_FILTER_CASES:-}" ]; then
   echo "test_launcher.sh: filtered execution requires test bodies" >&2
   exit 2
 fi
-excluded_cases="${HIRSEL_TEST_HOST_CASES:-}${HIRSEL_TEST_POOL_CASES:+ $HIRSEL_TEST_POOL_CASES}"
+excluded_cases="${HIRSEL_TEST_HOST_CASES:-}${HIRSEL_TEST_POOL_CASES:+ $HIRSEL_TEST_POOL_CASES}${HIRSEL_TEST_GATE_CASES:+ $HIRSEL_TEST_GATE_CASES}"
 shard_count="${HIRSEL_TEST_SHARD_COUNT:-1}"
 shard_index="${HIRSEL_TEST_SHARD_INDEX:-0}"
 unset HIRSEL_TEST_SHARD_COUNT HIRSEL_TEST_SHARD_INDEX
-unset HIRSEL_TEST_HOST_CASES HIRSEL_TEST_POOL_CASES
+unset HIRSEL_TEST_HOST_CASES HIRSEL_TEST_POOL_CASES HIRSEL_TEST_GATE_CASES
 if "$discovery" && [ "$shard_count" -eq 1 ] && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then run_harness "$@"; exit $?; fi
 if ! "$suite_selection" && [ "$shard_count" -eq 1 ] && [ -z "$excluded_cases" ] && [ -z "${HIRSEL_TEST_DEDICATED_CASE:-}" ]; then
   if [ -n "$test_binary" ] && { "$filtered" || "$restricted"; }; then

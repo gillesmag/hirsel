@@ -274,7 +274,6 @@ impl Front {
 }
 
 #[test]
-#[ignore = "requires deploy/front inputs; runs in //:core-deploy-front"]
 fn hup_reloads_the_compiled_front_and_coalesces_wakes() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();

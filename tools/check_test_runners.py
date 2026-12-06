@@ -458,6 +458,16 @@ def requirement_problems(root, rules, inventories):
             for case in cases:
                 if case not in tests:
                     yield f'{path.relative_to(root)}: {requirement}[{suite!r}] case {case} names no test body'
+    # Ordinary shards exclude a gate case, so only its gate script runs it.
+    scripts = {literal(attrs, 'name'): buck_script_path(root, attrs)
+               for rule, attrs in rules if rule == 'hirsel_script_test'}
+    for suite, cases in sorted(namespace.get('GATE_TEST_CASES', {}).items()):
+        tests = suites.get(suite)
+        for case, gate in sorted(cases.items()):
+            if tests is None or case not in tests:
+                yield f'{path.relative_to(root)}: GATE_TEST_CASES[{suite!r}] case {case} names no test body'
+            elif gate not in scripts or f'"{case}"' not in scripts[gate].read_text():
+                yield f'{path.relative_to(root)}: GATE_TEST_CASES[{suite!r}] case {case} is not run by //:{gate}'
 
 
 def spawns(source, quoted_name):

@@ -14,7 +14,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
-load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "host_case_target", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
+load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "GATE_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "host_case_target", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":leaf_timeouts.bzl", "LEAF_TIMEOUTS_S", "LEAF_TIMEOUT_DEFAULT_S")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
@@ -436,6 +436,9 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
     selection_env = {"HIRSEL_TEST_HOST_CASES": " ".join(host_cases)} if host_cases else {}
     if pool_cases:
         selection_env["HIRSEL_TEST_POOL_CASES"] = " ".join(pool_cases)
+    gate_cases = sorted(GATE_TEST_CASES.get(name, {}))
+    if gate_cases:
+        selection_env["HIRSEL_TEST_GATE_CASES"] = " ".join(gate_cases)
     shard_count = PARALLEL_TEST_SHARDS.get(name, 1)
     sharded = bool(host_cases or pool_cases or shard_count > 1)
     ordinary_targets = []

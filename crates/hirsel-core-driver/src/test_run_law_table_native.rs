@@ -32,7 +32,7 @@ fn step_bound() -> Result[(), ()] {
 }
 
 fn campaign_script(seed: u64) -> std.sim.world.Script {
-    std.sim.world.Script(tail_seed: seed, streams: list.new())
+    std.sim.world.Script(tail: Some(seed), streams: list.new())
 }
 
 fn two_draws(take run: std.sim.world.ScriptRun) -> (bool, std.sim.world.Feedback) {

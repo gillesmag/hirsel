@@ -51,6 +51,7 @@ fn persisted_declarations_solve_as_a_fresh_walk() {
     let directory = tempfile::tempdir().unwrap();
     let staged = directory.path().join("programs");
     let members = [
+        "claim_rule",
         "store",
         "runner",
         "runner/fixtures",

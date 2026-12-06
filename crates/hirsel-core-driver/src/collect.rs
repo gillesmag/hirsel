@@ -394,14 +394,17 @@ pub(super) fn claim(store: &Store) -> io::Result<()> {
     }
     // Staged in a locked scratch directory, which a later open sweeps if
     // this one is killed: the root never holds a name outside `ENTRIES`.
+    // Published with `persist_noclobber` (`renameat2(RENAME_NOREPLACE)` on
+    // Linux) so confined `check_library` workers need no `linkat` syscall.
     let scratch = store.scratch()?;
     let staged = scratch.path().join("FORMAT");
     fs::write(&staged, FORMAT)?;
     #[cfg(test)]
     step()?;
-    match fs::hard_link(&staged, root.join("FORMAT")) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
-        _ => Ok(()),
+    match tempfile::TempPath::from_path(staged).persist_noclobber(root.join("FORMAT")) {
+        Ok(_) => Ok(()),
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e.error),
     }
 }
 

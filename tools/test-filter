@@ -157,6 +157,11 @@ def plan(binaries, config, arguments, graph=None):
             dedicated = {attrs.get('extra_env', {}).get('HIRSEL_TEST_DEDICATED_CASE')
                          for attrs in graph.values() if attrs.get('test_binary') == binary}
             names &= scope | dedicated
+        gated = names & set(env.get('HIRSEL_TEST_GATE_CASES', '').split())
+        if gated:
+            print(f'test-filter: {sorted(gated)} run only in their script gate '
+                  '(GATE_TEST_CASES in tools/buck2/test_requirements.bzl)', file=sys.stderr, flush=True)
+            names = names - gated
         dealt[binary] = names
         if not any(a in ('--ignored', '--include-ignored') for a in arguments):
             names = names - listing(binary, graph, config, [*arguments, '--ignored'])

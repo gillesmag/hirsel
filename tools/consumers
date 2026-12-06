@@ -69,10 +69,12 @@ def assignments(root, graph, inventories, *, overrides=True, universes=None):
             target += '-shard-1'
         env = graph.get(target, {}).get('extra_env', {})
         count = int(env.get('HIRSEL_TEST_SHARD_COUNT', 1))
+        # A gate-owned case runs only in its script gate, never an ordinary shard.
+        gated = set(env.get('HIRSEL_TEST_GATE_CASES', '').split())
         if count == 1:
-            result.update({(binary, case): target for case in cases})
+            result.update({(binary, case): target for case in cases - gated})
             continue
-        excluded = set(env.get('HIRSEL_TEST_HOST_CASES', '').split())
+        excluded = set(env.get('HIRSEL_TEST_HOST_CASES', '').split()) | gated
         excluded.update(env.get('HIRSEL_TEST_POOL_CASES', '').split())
         for ordinal, case in enumerate(sorted(universes[binary] - excluded)):
             if case in cases:

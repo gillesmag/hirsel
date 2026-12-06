@@ -283,14 +283,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
-[reds."//:hirsel-core-driver-unittest-shard-1"]
-# 18 remaining failures after 9cf64c31: core_inventory HOOK-ALLOWLIST (store), 6x runner_launch_fixture
-# LANG-13, stale pkg_v1.Package.witness, front_hup_law, bounded_numeric_package_artifacts, package_l1/l2/l10,
-# 3x prop_witness/property_* LANG-12, store_recovery::rotation_refusal, body_demand_reports_lang_7.
-ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#hirsel-core-driver-unittest-shard-1"
-owner = "Compiler"
-first_red = "dc06ab82"
-
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"

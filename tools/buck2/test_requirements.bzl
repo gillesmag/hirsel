@@ -54,6 +54,16 @@ USER_SCOPE_TEST_CASES = {
     "hirsel-core-net-unittest": ["reactor::tests::iowait_tests::an_idle_reactor_blocked_in_a_cq_wait_is_not_iowait"],
 }
 
+# Cases a script gate runs with inputs the suite does not carry, by the gate
+# that owns them. Ordinary shards exclude them; the gate script runs each by
+# its exact name (tools/check_test_runners.py checks it names the case).
+GATE_TEST_CASES = {
+    "hirsel-core-driver-unittest": {
+        # deploy/front and the installed Place toolchain (tools/tests/front_gate.py).
+        "front_reload_fixture::front_hup_law::hup_reloads_the_compiled_front_and_coalesces_wakes": "core-deploy-front",
+    },
+}
+
 # Each scheduler campaign spawns one process per seed. Give each full
 # campaign its own action so they can run concurrently on the pool.
 POOL_TEST_CASES = {
