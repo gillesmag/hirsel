@@ -80,6 +80,7 @@ hirsel-build-inputs = { path = "../hirsel-build-inputs" }
 
 [dev-dependencies]
 rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
+hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
 hirsel-compiler-id = { path = "../hirsel-compiler-id" }
 hirsel-test-platform = { path = "../hirsel-test-platform" }
 hirsel-core-driver = { path = "../hirsel-core-driver", default-features = false, features = ["native-test-fixtures"] }

@@ -17,13 +17,28 @@ class BugClasses(unittest.TestCase):
 
     def test_unbounded_read_needs_a_reason(self):
         source = ('fn f(bytes: &[u8]) {\n'
-                  '    let a = Group::decode(bytes, &Debit::unlimited());\n'
+                  '    let a = Group::decode(bytes, &DecodeBudget::built().debit());\n'
                   '    // unbounded-ok: decodes the bytes encoded just above\n'
-                  '    let b = Group::decode(bytes, &Debit::unlimited());\n'
+                  '    let b = Group::decode(bytes, &DecodeBudget::built().debit());\n'
                   '    let c = read_optional(&path, u64::MAX)?;\n'
+                  '    let d = Group::decode(bytes, &limits::local_budget().debit());\n'
+                  '    let e = Group::decode(bytes, &DecodeBudget::fixture().debit());\n'
                   '}\n')
         found = [line for _, line, _, _ in check_bug_classes.unbounded_violations('crates/x/src/y.rs', source)]
-        self.assertEqual(found, [2, 5])
+        self.assertEqual(found, [2, 5, 6, 7])
+
+    def test_each_budget_stands_only_on_its_listed_paths(self):
+        source = ('pub(crate) fn local_budget() -> DecodeBudget {\n'
+                  '    budget(&local_admission_limits(), None)\n'
+                  '}\n'
+                  'fn f(bytes: &[u8]) {\n'
+                  '    let a = Group::decode(bytes, &limits::local_budget().debit());\n'
+                  '    let b = Group::decode(bytes, &DecodeBudget::built().debit());\n'
+                  '    let c = Group::decode(bytes, &DecodeBudget::fixture().debit());\n'
+                  '}\n')
+        found = [line for _, line, _, _ in check_bug_classes.unbounded_violations(
+            'crates/hirsel-core-driver/src/place_members.rs', source)]
+        self.assertEqual(found, [6, 7])
 
     def test_place_never_waits_on_a_child_inbox(self):
         source = ('fn f(seed: PlaceLoopSeed) {\n'

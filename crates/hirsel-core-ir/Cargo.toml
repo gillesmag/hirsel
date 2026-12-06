@@ -11,5 +11,8 @@ serde = { version = "1", features = ["derive", "rc"] }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 
+[features]
+test-fixtures = []
+
 [dev-dependencies]
 hirsel-guard = { path = "../hirsel-guard" }

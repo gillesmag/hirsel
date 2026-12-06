@@ -113,7 +113,9 @@ impl DecodeBudget {
         })
     }
 
-    /// A finite budget for test fixtures, generous enough for any fixture they build.
+    /// A finite budget for test fixtures, generous enough for any fixture they build. Only
+    /// tests see it: production decodes are bounded by an envelope or a listed length.
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub fn fixture() -> Self {
         Self::new(DecodeLimits {
             bytes: 4 << 30,
@@ -452,5 +454,32 @@ mod tests {
             DecodeError::Limit(DecodeLimit::Depth { used: 4, limit: 3 })
         );
         assert!(err.to_string().contains("used=4, limit=3"), "{err}");
+    }
+
+    // 62743769: a listed decode bounds members and slots by the object's length, which a
+    // deep value does not exceed, so its nesting stops at NESTING alone: a static value
+    // nested one level deeper than the format allows is refused, not recursed into.
+    #[test]
+    fn listed_decode_refuses_a_static_nested_past_the_format() {
+        use crate::static_data::{StaticValue, decode_value_object, encode_value_object};
+        // The frame is depth 1 and each value one more, so `depth` reaches that decoder depth.
+        let nested = |depth: usize| {
+            let value = (2..depth).fold(StaticValue::Bits(7), |inner, _| StaticValue::Fields {
+                case: None,
+                fields: vec![inner],
+            });
+            encode_value_object(hirsel_core_ids::ContentHash::default(), &value)
+        };
+        let decode = |bytes: &[u8]| {
+            decode_value_object(bytes, &DecodeBudget::listed(bytes.len()).debit()).map(|_| ())
+        };
+        decode(&nested(NESTING)).unwrap();
+        assert_eq!(
+            decode(&nested(NESTING + 1)),
+            Err(DecodeError::Limit(DecodeLimit::Depth {
+                used: NESTING as u64 + 1,
+                limit: NESTING as u64,
+            }))
+        );
     }
 }
