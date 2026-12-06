@@ -41,6 +41,8 @@ _Static_assert(sizeof(FrameHeader) == HIRSEL_FRAME_HEADER, "frame header");
 
 extern void hirsel_entry_run(uint32_t entry, uint64_t frame);
 
+#include "drop.h"
+
 static FrameHeader *entry_frame(void) {
     return (FrameHeader *)(hirsel_profile.activations + HIRSEL_ROOT_FRAME_BYTES);
 }

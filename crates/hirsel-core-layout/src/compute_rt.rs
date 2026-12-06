@@ -93,6 +93,19 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_mulhi_s64", &[I64, I64], &[I64], true),
     entry("hirsel_rt_fma_f64", &[F64, F64, F64], &[F64], true),
     entry("hirsel_rt_fma_f32", &[F32, F32, F32], &[F32], true),
+    // W6.1: a mechanical drop or release, run to completion on constant stack.
+    entry("hirsel_rt_drop", &[I32, I32, I64], &[], false),
+    entry("hirsel_rt_release", &[I32, I32, I64], &[], false),
+    // W6.2: the worklist as a frame-form participant, for drops that can reach a hook.
+    entry("hirsel_rt_drop_step", STEP.0, STEP.1, false),
+    // D1: what a drop function calls. Neither reaches a drop function again.
+    entry(
+        "hirsel_rt_drop_push",
+        &[I32, I32, I32, I32, I64, I64],
+        &[],
+        true,
+    ),
+    entry("hirsel_rt_drop_hook", &[I32, I32, I32], &[], true),
 ];
 
 /// Symbols the archive takes from the closing unit of each module.
@@ -101,6 +114,12 @@ pub const IMPORTED_DATA: &[&str] = &[PROFILE];
 pub const IMPORTS: &[Function] = &[
     // Runs the entry's step function on its frame, then the loop of W4.5.
     function("hirsel_entry_run", &[I32, I64], &[]),
+    // D1: `hirsel_drop_dispatch(number, drop_frame, address, index, limit)` runs the
+    // drop function `number` names on element `index` of `limit` at `address`, or on
+    // the one value there when `limit` is 0. It returns 0, or the step function of a
+    // hook to run next with the argument `hirsel_rt_drop_hook` recorded. A number
+    // with nothing to drop returns 0. Type numbers name their own type's drop.
+    function("hirsel_drop_dispatch", &[I32, I32, I32, I64, I64], &[I32]),
 ];
 
 /// The compute ABI's exports, unchanged by V2.
@@ -165,6 +184,41 @@ pub const ENTRY_CELLS: &[&str] = &[
     "RECEIVE",
 ];
 
+/// Worklist item kinds (D2). `TYPED` items run a drop function through
+/// `hirsel_drop_dispatch`; the runtime runs every other kind itself.
+pub const DROP_KINDS: &[&str] = &[
+    "TYPED",
+    "FREE_RESOURCE",
+    "FINALIZER_END",
+    "FREE_SEQ",
+    "FREE_BOX",
+    "SEQ_START",
+    "MAP_START",
+    "COLUMNS_START",
+    "BOX",
+    "COUNTED",
+    "RELEASE_NODE",
+    "OWN_FN",
+    "CAUSES",
+    "FROZEN_BYTES",
+    "PACKET_OWNER",
+    "PACKET_GRANT",
+];
+
+/// The drop step's frame (W6.2): the header, then the first item as three cells
+/// the caller writes, then the runtime's own state and the inline items. A hook's
+/// frame follows at `DROP_FRAME_STRIDE` with its argument in cell 0.
+pub const DROP_FRAME_KIND: u64 = 0;
+pub const DROP_FRAME_AUX: u64 = 1;
+pub const DROP_FRAME_AT: u64 = 2;
+pub const DROP_ITEM_BYTES: u64 = 32;
+pub const DROP_INLINE_ITEMS: u64 = 16;
+pub const DROP_FRAME_BYTES: u64 =
+    FRAME_HEADER + 3 * FRAME_CELL + 24 + DROP_INLINE_ITEMS * DROP_ITEM_BYTES;
+pub const DROP_FRAME_STRIDE: u64 = DROP_FRAME_BYTES.next_multiple_of(FRAME_ALIGN);
+/// An `own fn` carrier: the code word, then the environment's address.
+pub const OWN_FN_ENV: u64 = crate::PhysicalLayout::Wasm32.pointer_bytes();
+
 /// Every constant `layout.h` defines, as `HIRSEL_<name>`.
 pub fn layout() -> Vec<(String, u64)> {
     let mut words: Vec<(String, u64)> = [
@@ -190,6 +244,14 @@ pub fn layout() -> Vec<(String, u64)> {
         ("CAUSE_CHARGE", crate::charge::CAUSE_CELL),
         ("FRAME_LIST_LINK_BYTES", crate::FRAME_LIST_LINK_BYTES),
         ("MAP_MIX", crate::map_index::MIX),
+        ("DROP_FRAME_KIND", DROP_FRAME_KIND),
+        ("DROP_FRAME_AUX", DROP_FRAME_AUX),
+        ("DROP_FRAME_AT", DROP_FRAME_AT),
+        ("DROP_ITEM_BYTES", DROP_ITEM_BYTES),
+        ("DROP_INLINE_ITEMS", DROP_INLINE_ITEMS),
+        ("DROP_FRAME_BYTES", DROP_FRAME_BYTES),
+        ("DROP_FRAME_STRIDE", DROP_FRAME_STRIDE),
+        ("OWN_FN_ENV", OWN_FN_ENV),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), value))
@@ -198,6 +260,12 @@ pub fn layout() -> Vec<(String, u64)> {
         PROFILE_FIELDS
             .iter()
             .map(|(name, offset)| (format!("PROFILE_{name}"), *offset)),
+    );
+    words.extend(
+        DROP_KINDS
+            .iter()
+            .enumerate()
+            .map(|(kind, name)| (format!("DROP_{name}"), kind as u64)),
     );
     words.extend(
         ENTRY_CELLS
