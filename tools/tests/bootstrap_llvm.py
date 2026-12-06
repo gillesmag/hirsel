@@ -16,9 +16,10 @@ SPEC = importlib.util.spec_from_file_location('bootstrap_llvm', SCRIPTS / 'boots
 
 def setUpModule():
     install()
-    global llvm
+    global llvm, ASSETS
     llvm = importlib.util.module_from_spec(SPEC)
     SPEC.loader.exec_module(llvm)
+    from llvm_lock import ASSETS
 
 
 class LlvmWrappers(unittest.TestCase):
@@ -44,8 +45,7 @@ class LlvmWrappers(unittest.TestCase):
 class LlvmLock(unittest.TestCase):
     def test_refuses_unknown_records_and_unverified_assets_before_fetch(self):
         lock = llvm.LOCK.read_text()
-        assets = [line.split() for line in lock.splitlines()
-                  if line and not line.startswith('#') and len(line.split()) == 4]
+        assets = [fields for fields in map(str.split, lock.splitlines()) if fields and fields[0] in ASSETS]
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / 'llvm-23.lock'
             cases = {'unknown': lock + 'wasm_linker unknown\n'}

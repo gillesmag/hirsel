@@ -20,6 +20,10 @@ SPEC = importlib.util.spec_from_file_location('buck2_fmt', ROOT / 'tools/buck2/f
 fmt = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fmt)
 
+# The tree checks fmt imports from tools/ read the real checkout's sources and baselines, which a
+# fixture tree lacks; each passes here. Derived from fmt's imports, so a new check is covered.
+SOURCE_CHECKS = {name: lambda *args, **kwargs: True for name, value in vars(fmt).items()
+                 if name.startswith('check_') and callable(value) and value.__module__ != fmt.__name__}
 
 # What the fixture's Buck claims each gated target reads. The law below asks that a change to any
 # of them, or to the build graph or a file the check script reads, runs that target's check.
@@ -146,13 +150,7 @@ sys.exit(index.read_text() != 'current')
         self.git('commit', '-qm', 'base')
         self.base = self.git('rev-parse', 'HEAD').strip()
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
-        self.preflights = dict(check_file_lengths=lambda root: True, check_repo_hygiene=lambda root: True,
-                               check_boundaries=lambda root: True,
-                               check_target=lambda root: True, check_runners=lambda root: True,
-                               check_workflows=lambda root: True, check_ci_reach=lambda root: True,
-                               check_pool_budgets=lambda root: True,
-                               check_notices=lambda: True,
-                               check_spec_narration=lambda root, *, blocking: True,
+        self.preflights = dict(SOURCE_CHECKS, check_notices=lambda: True,
                                apple_check=SimpleNamespace(rust_changed=lambda: True, command=lambda: ['true']))
         actives = [patch.multiple(fmt, **self.preflights),
                    patch.multiple(fmt, ROOT=self.root, BUCK2=buck, RUSTFMT=rustfmt)]

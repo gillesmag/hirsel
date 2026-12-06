@@ -104,7 +104,12 @@ class HotFiles(unittest.TestCase):
         self.registry.write_text('mod zed;\nmod alpha;\n')
         for name in ['zed', 'alpha']:
             self.registry.with_name(name + '.rs').write_text('#[test]\nfn passes() {}\n')
-        fmt = runpy.run_path(str(ROOT / 'tools/buck2/fmt.py'))['main']
+        namespace = runpy.run_path(str(ROOT / 'tools/buck2/fmt.py'))
+        fmt = namespace['main']
+        # The tree checks fmt imports from tools/ read the real checkout, which this tree is not.
+        source_checks = {name: lambda *args, **kwargs: True for name, value in namespace.items()
+                         if name.startswith('check_') and callable(value)
+                         and value.__module__ != namespace['__name__']}
         query = {'example': {'crate_root': 'crates/example/tests/it/main.rs', 'edition': '2024'}}
 
         commands = []
@@ -116,19 +121,10 @@ class HotFiles(unittest.TestCase):
             stdout = json.dumps(query) if 'uquery' in command else ''
             return SimpleNamespace(stdout=stdout, returncode=0)
 
-        with patch.dict(fmt.__globals__, ROOT=self.root, call=finished,
-                        check_boundaries=lambda root: True,
-                        check_file_lengths=lambda root: True,
-                        check_repo_hygiene=lambda root: True,
-                        check_spec_narration=lambda root, blocking: True,
-                        check_target=lambda root: True,
-                        check_workflows=lambda root: True,
-                        check_ci_reach=lambda root: True,
+        with patch.dict(fmt.__globals__, source_checks, ROOT=self.root, call=finished,
                         check_notices=lambda: True,
-                        check_pool_budgets=lambda root: True,
                         check_compiler_metadata=lambda change: 0,
                         check_settings_reference=lambda change: 0,
-                        check_runners=lambda root: True,
                         changed_cases=lambda: []), \
                 patch.object(fmt.__globals__['apple_check'], 'rust_changed', return_value=False), \
                 patch.object(sys, 'argv', ['fmt.py']), \
