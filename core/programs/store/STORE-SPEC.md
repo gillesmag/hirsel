@@ -1174,6 +1174,48 @@ Each law identifies its independent oracle, counterexample and harness. Partial 
 | **L-IX catch-up** | (delta rounds and crash cuts) A deploy that adds a Many index by value and, in some seeds, a Unique index by id ships PREPARED once, keeps it under the import pin, then follows OLD through rounds of single writes, checkpointed rounds, a Unique swap, a renewal (`Full`), a Backfilling OLD index, build chunks on OLD's Backfilling index under the lease with a write between them, and an unchanged small Public index that OLD demotes and rebuilds in chunks under the lease (the plan holds its pre-round record, so follow_moves carries each move) (after each round the child's catalog and the index's entries are OLD's at the cut), each round shipped as ROUND and applied by `apply_round`. After the install, and again after a reopen, every index's entries equal a fold of the model rows, the followed index serves exactly its model rows through `find` with the model's row charge, and no import pin is held; a Unique key held twice refuses `Conflict` and leaves no pin after the next cut and a reopen. The first pack a checkpoint after the export copy writes, damaged after it is written and before the cut's check (the first payload byte of its frame at 72 flipped), refuses that checkpoint with `Corrupt(Fault(p-<pack>, 72, Checksum))`; OLD keeps serving, the next checkpoint rewrites the pack, and the deploy follows a round and installs. A leaf the kept import reaches, damaged in a pack after its read-back and before the install (its last payload byte flipped), does not stop the install, whose AP21 settles that pack, and the reopen refuses the store with `Corrupt(Fault(p-<pack>, the leaf's offset, Checksum))`. Under every W2 cut of a three-round deploy (crash scenario `catch-up`), recovery is OLD (no new index, no other table) or NEW (the rows equal the rounds' model, and the index is `Public` with entries equal to an extraction of that model), never a mix, and holds no import pin after a checkpoint and a reopen | the law's model of the rows, folded through the index function; at the cuts, the same model of the crash run's rounds | patching the kept trees in place from a stamp far below `next_node`, so a reopen reads packed pages the patch changed unwritten (`low_private_from`); a round that omits removals (`skip_round_removals`); no orphan import pin removal (`no_orphan_removal`); an install cut that keeps the import pin (`install_keeps_pin`); an open that settled packs as a cut does would open the damaged store; a checkpoint under the lease that skips the read-back publishes the damaged pack | **BUILT.** `test_index_catch_up_law` (`store_catchup_laws`), crash scenario `catch-up` (`core/tools/store_crash_tests.py`) |
 
 
+### 1.16 Attention and owed work
+
+`attention` answers what a working store reports to its operator. `Health` (§12, "Health") signals once, when the store stops working. `Attention` reports conditions while it keeps working.
+
+```hirsel signatures store/store
+pub type Duty = status.Duty            // Reclaim | Cut | Archive | HeadPoll
+pub type OwedCause = status.OwedCause  // Permanent | Transient | Capacity | Corrupt | Refused
+pub type Owed = status.Owed            // { duty: Duty, cause: OwedCause }
+pub fn attention(db: Db) -> Result[Attention, Error]
+pub fn attention_mark(db: Db) -> (u64, u64)
+```
+
+`Attention` holds `indexes` (every index on main's head in catalog order, with its build state; §1.2), `drift` (§1.2 "Drift"), `archive` (§15.7) and `owed`.
+
+A **duty** is background work that the store must eventually do and that no application call waits on. A duty is **owed** from the first attempt that fails or is refused without ending the store until the next attempt that succeeds. The store keeps serving, so no other answer reports an owed duty. The duties, and what counts as an attempt and as a success for each, are:
+
+| Duty | Attempt | Success | Cost while owed |
+|---|---|---|---|
+| `Reclaim` | a Bucket reclaim pass on the journal task (§12.6) | a pass that completes | dead packs and entries stay in the bucket |
+| `Cut` | a due cut that no caller asked for: a `tend` cut quantum (TEND-1), a commit's backpressure (TEND-6), or the open-time forced cut (§12.11.5 step 7) | a cut publishes or installs, by any route, including `checkpoint` and the other cut-made operations | the journal grows towards `Full(Journal)` |
+| `Archive` | an archiver step (§15.7) | a step that returns | the recovery point falls behind |
+| `HeadPoll` | the idle head poll (§12, "The idle head poll") | a poll that answers, or a head advance, which confirms the head as a poll does | a fenced holder can serve stale reads |
+
+**Rules.**
+- **O1 Record.** When an attempt at a duty fails or is refused and the store keeps working, the duty's owner records `Owed`. There is at most one entry per duty. A later failure replaces only `cause`.
+- **O2 Clear.** Only the duty's next success removes its entry. No timer and no operator command clears it. A new open starts with an empty list and finds the condition again by attempting.
+- **O3 Not health, not durable.** `Health` stays `Ok`, and commits, reads and acks are unchanged. The list is writer memory: no object, frame, register field or setting holds it. A failure that ends the store (a fence, poison, `Undecided`, a latch) goes to `Health` as before and records nothing.
+- **O4 No threshold, no clock.** The store states the fact. How long the duty has been owed is for the observer to measure, and when that warrants action is operator policy. `Owed` carries no time.
+- **O5 Mark.** `attention_mark` is a pair. Its first part moves on every schema commit, on every drift or demotion counted, and on every archive status change. Its second part counts owed edges: it moves on every record, clear and change of cause, and on nothing else. Equal marks give equal answers, so a repeated failure with the same cause publishes nothing. `owed` lists its entries in `Duty` declaration order.
+
+**Cause.** Each recorder derives `cause` from the attempt's error by one total table:
+
+| Error | Cause |
+|---|---|
+| `Remote(Fatal(_))`, `Remote(TooLarge)` | `Permanent`: the object store refused and the client does not retry, as a 403 for a missing permission. Fix the bucket or the credential |
+| `Remote(Retriable(_))`, `Remote(Uncertain(_))`, `Remote(Precondition)`, `Undecided`, `Io(_)` | `Transient`: an outage or a lost race, which is waited out |
+| `Full(_)`, `Limit(_)` | `Capacity` |
+| `Corrupt(_)`, `Decode(_)`, `Remote(NotFound)`, `Lost`, `Diverged(_)` | `Corrupt`: an object the store relies on is missing or damaged |
+| any other error | `Refused` |
+
+`Attention` crosses units only in the Runner's same-build status image (RUNNER-SPEC §14.11 "What crosses"), so a new `Duty` variant changes no wire format.
+
 ---
 
 ## 2. On-disk format
@@ -3503,7 +3545,7 @@ At most one head write is outstanding, and entry p + 2 is created only after p +
 **The idle head poll (Q3).** While the holder is healthy and no head write is outstanding, the journal task GETs `head` with `If-None-Match: <own last tag>` once every `o.head_poll_ms` (0 is `Missing("head_poll_ms")` at open) on the local monotonic clock:
 - 304, or 200 with this holder's own (epoch, holder), changes nothing;
 - 200 with another (epoch, holder) makes the holder `Fenced(e)`, sticky, and publishes it as health;
-- a failed poll changes nothing and is retried at the next tick. It is a read, so it never poisons. Health counts consecutive failed polls, so an operator can see a partitioned holder.
+- a failed poll changes nothing else and is retried at the next tick. It is a read, so it never poisons. It records `Owed(HeadPoll)` (§1.16), so an operator can see a partitioned holder; the next poll that answers, or the next head advance, clears it.
 
 The poll runs only while the Db is open: a runner that unloads the place (`idle_ms`, RUNNER §14.4) closes it, and the poll stops. It does not run during a cut's uploads, because a head write is then imminent and decides the same question.
 
@@ -3512,7 +3554,7 @@ The poll runs only while the Db is open: a runner that unloads the place (`idle_
 **Health.**
 
 ```hirsel signatures store/store
-pub type Health = status.Health   // Ok carries consecutive failed polls (failed register reads on an attached Place); Latched: §12.11.10
+pub type Health = status.Health   // Ok while working (owed work: §1.16); Latched: §12.11.10
 pub fn health(db: Db) -> Health                                              // the current value
 pub fn on_unhealthy[M: send](mut db: Db, take to: Sender[M], take m: M) -> Result[(), Error]   // sends m once, when health leaves Ok
 ```
@@ -4298,7 +4340,7 @@ The service runs in the actor's unit (CONC-17; RUNNER §14.11: only `cross` valu
 
 The local monotonic clock triggers the polls, holds and eligibility checks in §§12.11.4–12.11.8. Only a successful register CAS or head write decides a transition.
 
-An attached Place checks the register on `idle_poll_ms` when no batch is decided. A row for the Place stalls it and triggers the head probe (§12.11.4). A different incarnation or holder latches the stream. Observation depends on the polls and request deadlines. Health's `Ok(n)` counts consecutive failed register reads.
+An attached Place checks the register on `idle_poll_ms` when no batch is decided. A row for the Place stalls it and triggers the head probe (§12.11.4). A different incarnation or holder latches the stream. Observation depends on the polls and request deadlines. A failed register read leaves health `Ok`.
 
 #### 12.11.15 Laws L90
 
