@@ -58,8 +58,12 @@ fn owe_reclaim(shared: Option[Latest[JournalOwed]], wanted: Option[status.OwedCa
     if let Some(target) = shared {
         let current = latest.read(target)
         if owed_moves(current.reclaim, wanted) {
-            latest.publish(target, arc.new(JournalOwed(reclaim: wanted, head_poll: current.head_poll,
-                edges: int.saturating_add(current.edges, 1))))
+            let moved = JournalOwed(
+                reclaim: wanted,
+                head_poll: current.head_poll,
+                edges: int.saturating_add(current.edges, 1),
+            )
+            latest.publish(target, arc.new(moved))
         }
     }
 }
@@ -68,8 +72,12 @@ fn owe_head_poll(shared: Option[Latest[JournalOwed]], wanted: Option[status.Owed
     if let Some(target) = shared {
         let current = latest.read(target)
         if owed_moves(current.head_poll, wanted) {
-            latest.publish(target, arc.new(JournalOwed(reclaim: current.reclaim, head_poll: wanted,
-                edges: int.saturating_add(current.edges, 1))))
+            let moved = JournalOwed(
+                reclaim: current.reclaim,
+                head_poll: wanted,
+                edges: int.saturating_add(current.edges, 1),
+            )
+            latest.publish(target, arc.new(moved))
         }
     }
 }

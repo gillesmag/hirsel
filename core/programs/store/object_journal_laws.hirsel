@@ -514,12 +514,7 @@ fn object_reclaim_retry_law(
         fail("the journal dropped a reclaim whose second delete failed")
     }
     let repeated = owed_law_check(writer, Some(Reclaim), failed, false)?
-    result.unwrap(s3.sim.requested(
-        sim.endpoint,
-        "DELETE",
-        orphan,
-        2 * RECLAIM_DELETE_ATTEMPTS + 1,
-    ))
+    result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", orphan, 2 * RECLAIM_DELETE_ATTEMPTS + 1))
     if journal_turn(writer)? {
         fail("the retried reclaim stayed pending")
     }

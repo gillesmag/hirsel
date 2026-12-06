@@ -512,7 +512,9 @@ fn disk_law_owed_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     let mut raw: Bytes = list.with_capacity(1048566)
     list.fill(mut raw, 1048566, 97u8)
     let large = string.from_utf8(take raw) ?=> |_| Missing("row")
-    let Committed(_) = run(
+    let Committed(
+        _,
+    ) = run(
         mut db,
         None,
         (copy_env(t), copy_env(large)),

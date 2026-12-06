@@ -61,9 +61,7 @@ fn idle_store_reported(seen: store.Attention) -> bool {
             due += 1
         }
     }
-    due == 1u64
-        && list.len(seen.drift) == 0u64
-        && list.len(seen.owed) == 0u64
+    due == 1u64 && list.len(seen.drift) == 0u64 && list.len(seen.owed) == 0u64
 }
 
 // A listener with no clients keeps each accept pending until withdrawn.
