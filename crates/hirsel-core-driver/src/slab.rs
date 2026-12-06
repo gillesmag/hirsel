@@ -149,7 +149,8 @@ pub(super) fn host(
             held.insert(path, pin);
             return Ok(Some(prefix));
         }
-        // Absent, or evicted between its write and its pin: write it again.
+        // Absent, or evicted between its write and its pin: write it again,
+        // never over a host another process wrote and may hold meanwhile.
         let bytes = match &linked {
             Some(bytes) => bytes,
             None => match link_host(store, options, recipe)? {
@@ -160,8 +161,7 @@ pub(super) fn host(
                 }
             },
         };
-        std::fs::create_dir_all(path.parent().expect("a host has a directory"))?;
-        crate::executable::write(&path, bytes, 0o755)?;
+        crate::executable::write_new(&path, bytes, 0o755)?;
     }
 }
 

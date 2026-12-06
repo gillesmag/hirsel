@@ -48,6 +48,25 @@ pub(crate) fn write_with(
     mode: u32,
     fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
 ) -> io::Result<()> {
+    publish(path, mode, fill, false)
+}
+
+/// `write`, unless `path` already names a file, which it keeps: false then.
+/// A reader that holds what the name holds (`collect::pin_file`) keeps it
+/// named, where a replacing write would leave it holding an unnamed file.
+pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<bool> {
+    match publish(path, mode, |file| fill(file, bytes, None), true) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        written => written.map(|()| true),
+    }
+}
+
+fn publish(
+    path: &Path,
+    mode: u32,
+    fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
+    new: bool,
+) -> io::Result<()> {
     let parent = output_directory(path)?;
     std::thread::scope(|scope| {
         scope
@@ -57,7 +76,11 @@ pub(crate) fn write_with(
                 fill(file.as_file_mut())?;
                 file.as_file()
                     .set_permissions(std::fs::Permissions::from_mode(mode))?;
-                file.persist(path).map_err(|e| e.error)?;
+                if new {
+                    file.persist_noclobber(path).map_err(|e| e.error)?;
+                } else {
+                    file.persist(path).map_err(|e| e.error)?;
+                }
                 Ok(())
             })
             .join()
