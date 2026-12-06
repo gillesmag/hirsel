@@ -282,6 +282,13 @@ ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#fleet-host-move
 owner = "Runtime"
 first_red = "579a16c64a1d"
 
+# redeem_host's seat delivery is 0 bytes: fleet_control starts as a plain Helper since fec1b5e5,
+# so HIRSEL_FLEET_BUCKET_* never reaches it, and since ebeeebc8 no Env grant reads a HIRSEL_* name.
+[reds."//:fleet-journal"]
+ticket = "orchestrators/runtime/briefs/9413b-fleet-control-settings-delivery.md"
+owner = "Runtime"
+first_red = "fec1b5e5"
+
 # The index-repair drill copies core/programs/store alone, so its fixture cannot resolve
 # store's path dependency on ../claim_rule (added in 3473f9ba).
 [reds."//:store-archive-recovery"]
