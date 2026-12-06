@@ -48,9 +48,9 @@ impl Dfn<'_, '_> {
         else {
             unreachable!()
         };
-        let constant = |this: &mut Self, word: u64| {
+        let constant = |this: &mut Self, word: u64, no_receipt: u64| {
             this.put_as(result, &int(word), &Type::I64);
-            this.put_as(available, &int(0), &Type::I64);
+            this.put_as(available, &int(no_receipt), &Type::I64);
         };
         match (kind, place, region_entry) {
             (AllocKind::Own { .. }, AllocPlace::LentFrame(frame), None) => {
@@ -66,10 +66,10 @@ impl Dfn<'_, '_> {
                 self.put_as(available, &room, &Type::I64);
             }
             (_, AllocPlace::ConstantCharge, _) => {
-                constant(self, hirsel_core_ir::CONSTANT_CHARGE_SKIPPED)
+                constant(self, hirsel_core_ir::CONSTANT_CHARGE_SKIPPED, 1)
             }
             (AllocKind::Own { edge }, _, _) if **edge == FieldTy::FrozenBytes => {
-                constant(self, hirsel_core_layout::FROZEN_STATIC_UNCHARGED)
+                constant(self, hirsel_core_layout::FROZEN_STATIC_UNCHARGED, 0)
             }
             (_, AllocPlace::Region(region), _) => {
                 let region = self.typed(region);

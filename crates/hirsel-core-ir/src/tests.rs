@@ -510,6 +510,17 @@ fn well_formedness_rejects_producer_mistakes() {
             aliased_mut.as_str(),
             "a mut place overlaps another argument",
         ),
+        // Bug (provenance 1a): an integer constant typed `ptr` is any address, and a
+        // store through it writes there
+        (
+            "addr a0 = v2 : u64\nb0(v0: i32, v1: i32):\n  v2: ptr = const 0x4141\n  address a0\n  v3: u64 = const 7\n  store a0, v3\n  return v0\n}\n",
+            "v2: a pointer constant is null",
+        ),
+        // Bug (provenance 1a): a conversion makes a pointer of an integer
+        (
+            "b0(v0: i32, v1: i32):\n  v2: u64 = const 16705\n  v3: ptr = widen v2\n  return v0\n}\n",
+            "Widen from Scalar(U64) to Ptr",
+        ),
     ];
     // An address evaluated on each arm before the join is defined on every path.
     let joined = "slot s0 = i32\naddr a0 = s0 : i32\nb0(v0: i32, v1: i32):\n  live s0\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n  address a0\n  store a0, v0\n  jump b3\nb2:\n  address a0\n  store a0, v1\n  jump b3\nb3:\n  v3: i32 = read a0\n  return v3\n}\n";

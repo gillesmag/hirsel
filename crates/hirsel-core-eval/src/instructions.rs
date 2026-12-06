@@ -413,7 +413,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             } => {
                 if place == AllocPlace::ConstantCharge && !self.host.constant_budget() {
                     vals[result.index()] = hirsel_core_ir::CONSTANT_CHARGE_SKIPPED;
-                    vals[available.index()] = 0;
+                    vals[available.index()] = 1;
                     return Ok(());
                 }
                 let l = t.limits.last().unwrap().clone();

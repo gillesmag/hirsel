@@ -289,13 +289,12 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 Some(None)
             }
             "strong_empty" | "set_strong_empty" => {
-                let carrier = vals[0]?;
-                let marker = self.konst(Ty::Ptr, idx::STRONG_EMPTY, n)?;
+                let (carrier, marker) = (vals[0]?, self.map_u64(idx::STRONG_EMPTY, n)?);
                 if name == "strong_empty" {
-                    let data = self.read_sequence_word(carrier, 0, Ty::Ptr, n);
+                    let data = self.read_sequence_word(carrier, 0, Ty::Scalar(Scalar::U64), n);
                     Some(Some(self.map_compare(CompareOp::Eq, data, marker, n)))
                 } else {
-                    self.sequence_word(carrier, 0, Ty::Ptr, marker, n);
+                    self.sequence_word(carrier, 0, Ty::Scalar(Scalar::U64), marker, n);
                     Some(None)
                 }
             }
@@ -541,8 +540,9 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let allocated = self.new_block(&[Ty::Ptr, u, Ty::Scalar(Scalar::Bool)]);
         self.map_branch(empty, first, growth, n);
         self.start(first);
-        let strong_empty = self.konst(Ty::Ptr, idx::STRONG_EMPTY, n)?;
-        let was_strong = self.map_compare(CompareOp::Eq, old_data, strong_empty, n);
+        let mark = self.read_sequence_word(header, 0, u, n); // a mark at cap 0, not an address
+        let strong_empty = self.map_u64(idx::STRONG_EMPTY, n)?;
+        let was_strong = self.map_compare(CompareOp::Eq, mark, strong_empty, n);
         let class = self.key_operation(key_glue::KeyOp::Class, types[0], &[], n)?;
         let zero_class = self.konst(Ty::Scalar(Scalar::U8), 0, n)?;
         let composite = self.map_compare(CompareOp::Eq, class, zero_class, n);

@@ -127,7 +127,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.owners.push(cleanup::Owner::Free {
                     block,
                     charge,
-                    constant_only: true,
+                    constant_only: Some(available),
                 });
                 self.changed();
                 ok(self, source, None);
@@ -153,20 +153,18 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         (ty, Some(v))
     }
 
-    pub(super) fn refund_literal_charge(&mut self, block: ValueId, charge: ValueId, n: NodeId) {
-        let Some(skipped) = self.konst(Ty::Ptr, hirsel_core_ir::CONSTANT_CHARGE_SKIPPED, n) else {
+    /// Free a borrowed literal's MEM-34 receipt, when its alloc issued one
+    /// (`available` 0; see `AllocPlace::ConstantCharge`).
+    pub(super) fn refund_literal_charge(
+        &mut self,
+        block: ValueId,
+        charge: ValueId,
+        available: ValueId,
+        n: NodeId,
+    ) {
+        let Some(charged) = self.runtime_compare(Ty::Scalar(Scalar::U64), available, 0, n) else {
             return;
         };
-        let charged = self.value(Ty::Scalar(Scalar::Bool));
-        self.inst(
-            Inst::Compare {
-                result: charged,
-                op: CompareOp::Ne,
-                left: block,
-                right: skipped,
-            },
-            n,
-        );
         let (refund, next) = (self.new_block(&[]), self.new_block(&[]));
         self.runtime_branch(charged, refund, next, n);
         self.start(refund);

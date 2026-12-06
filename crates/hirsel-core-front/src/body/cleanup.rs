@@ -21,11 +21,12 @@ pub(super) enum Owner {
     },
     /// Remaining rows of a cut `Columns` (MEM-24): its row `column_drains` entry.
     Columns(u32),
-    /// A destructured resource's block or a borrowed literal's MEM-34 receipt.
+    /// A destructured resource's block, or a borrowed literal's MEM-34 receipt
+    /// with its alloc's `available` (1 when no receipt was issued).
     Free {
         block: ValueId,
         charge: ValueId,
-        constant_only: bool,
+        constant_only: Option<ValueId>,
     },
 }
 /// A statement temporary: an own value no consumer has taken yet.
@@ -414,8 +415,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 charge,
                 constant_only,
             } => {
-                if constant_only {
-                    self.refund_literal_charge(block, charge, n);
+                if let Some(available) = constant_only {
+                    self.refund_literal_charge(block, charge, available, n);
                 } else {
                     self.inst(Inst::Free { block, charge }, n);
                 }
@@ -468,7 +469,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                 self.owners.push(Owner::Free {
                     block,
                     charge,
-                    constant_only: false,
+                    constant_only: None,
                 });
                 self.changed();
             }
@@ -925,7 +926,7 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         for i in (mark..self.owners.len()).rev() {
             if let o @ (Owner::Temp(_)
             | Owner::Free {
-                constant_only: true,
+                constant_only: Some(_),
                 ..
             }) = self.owners[i]
             {

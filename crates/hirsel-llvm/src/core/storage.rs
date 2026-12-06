@@ -717,7 +717,7 @@ impl FunctionEmitter<'_> {
                 let payer = match place {
                     AllocPlace::ConstantCharge => {
                         self.put(result, &self.literal(result, CONSTANT_CHARGE_SKIPPED));
-                        self.put(available, &int(0));
+                        self.put(available, &int(1));
                         return Ok(());
                     }
                     AllocPlace::Region(r) => Payer::Region(self.numeric(r)),

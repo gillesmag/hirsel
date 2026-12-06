@@ -239,7 +239,7 @@ impl Code<'_> {
             } => {
                 writeln!(
                     self.out,
-                    "{} = {}ull; {} = 0;",
+                    "{} = {}ull; {} = 1;",
                     self.registers.value(result),
                     hirsel_core_ir::CONSTANT_CHARGE_SKIPPED,
                     self.registers.value(available)

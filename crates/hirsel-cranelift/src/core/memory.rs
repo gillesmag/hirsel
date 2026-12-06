@@ -189,9 +189,9 @@ impl Function<'_, '_, '_> {
                         .b
                         .ins()
                         .iconst(types::I64, hirsel_core_ir::CONSTANT_CHARGE_SKIPPED as i64);
-                    let zero = self.b.ins().iconst(types::I64, 0);
+                    let no_receipt = self.b.ins().iconst(types::I64, 1);
                     self.set(result, skipped);
-                    self.set(available, zero);
+                    self.set(available, no_receipt);
                     return Ok(());
                 }
                 let native_kind = match kind.cleanup(&self.input.types, self.layouts) {

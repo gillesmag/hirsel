@@ -110,8 +110,10 @@ pub enum AllocPlace {
     /// Partner of an exclusively lent first sequence, paid independently.
     FilePartner(ValueId),
     /// A zero-sized receipt for an elided allocation's current-limit charge
-    /// during computed-constant evaluation (MEM-34). Other runs return
-    /// `CONSTANT_CHARGE_SKIPPED` instead of a block.
+    /// during computed-constant evaluation (MEM-34), with `available` 0. Other
+    /// runs return `CONSTANT_CHARGE_SKIPPED` instead of a block, with
+    /// `available` 1: the body frees the result only when `available` is 0, so
+    /// it never names the tag (a pointer constant is null).
     ConstantCharge,
 }
 

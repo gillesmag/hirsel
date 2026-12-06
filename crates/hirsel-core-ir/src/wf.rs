@@ -13,6 +13,7 @@ mod alloc_size;
 mod available;
 mod columns;
 use columns::field_wf;
+mod constant;
 mod descriptor;
 mod frame;
 pub mod metering;
@@ -771,34 +772,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         | Inst::SimdShuffle { .. }
         | Inst::SimdExtract { .. }
         | Inst::PutLanes { .. } => simd::instruction(c, inst),
-        Inst::Const { result, bits } => {
-            c.def(result)?;
-            let fits = match c.ty(result)? {
-                Ty::Scalar(Scalar::Bool) => bits <= 1,
-                Ty::Scalar(Scalar::Char) => {
-                    u32::try_from(bits).ok().and_then(char::from_u32).is_some()
-                }
-                Ty::Scalar(Scalar::F32) => bits <= u64::from(u32::MAX),
-                Ty::Vector(_) => false,
-                t => t.int().is_none_or(|(_, w)| w == 64 || bits >> w == 0),
-            };
-            need(fits, || {
-                format!("const v{} does not fit its type", result.0)
-            })?;
-            // One spelling per constant, whatever NaN the producer's host computed (#97).
-            let other_nan = match c.ty(result)? {
-                Ty::Scalar(Scalar::F32) => {
-                    f32::from_bits(bits as u32).is_nan() && bits != 0x7fc0_0000
-                }
-                Ty::Scalar(Scalar::F64) => {
-                    f64::from_bits(bits).is_nan() && bits != 0x7ff8_0000_0000_0000
-                }
-                _ => false,
-            };
-            need(!other_nan, || {
-                format!("const v{} is a NaN other than the canonical one", result.0)
-            })
-        }
+        Inst::Const { result, bits } => constant::constant(c, result, bits),
         Inst::LayoutConst { result, ref query } => {
             c.def(result)?;
             let mut known = true;

@@ -719,7 +719,9 @@ objects it lacks.
    or `Limit`). A matching pass from step 5 establishes that the same verifier accepted
    each body with its constants bound. The attempt charges the lookup and digest checks
    and checks its own deadline before it succeeds. Native object and release-image emission
-   verify every final CoreIR module before handing it to Cranelift or LLVM.
+   verify every final CoreIR module before handing it to Cranelift or LLVM. In a body the
+   verifier admits, no pointer is made from an integer: the only pointer constant is null, and
+   no conversion takes or gives a pointer.
 
 A refusal, a disconnect or a host restart
 releases the attempt's reservations and discards its staging. Publication of outside source and
@@ -1619,11 +1621,16 @@ store. Grants are approved per group at each deploy.
 - **What an untrusted author submits.** An author whom the operator has not named a trusted
   publisher submits source only. The platform publishes that source itself with the normal
   checker, under its own compiler caches and package images and the limits of "Authority"
-  above (the launcher's `Source` input, "Publish and assemble" below). It never accepts a raw R, a code object or an image from such an author, because
-  the source checker enforces language-level capabilities, grants and module visibility beyond
-  CoreIR well-formedness (step 9 above). Admission refuses foreign code, an
-  `Exec` grant and a recording build for source submitted by an untrusted author
-  (FFI-1, EXEC-1).
+  above (the launcher's `Source` input, "Publish and assemble" below). It never accepts a raw R, a code object or an image from such an author: admission is the
+  boundary for raw CoreIR from trusted publishers. The verifier (step 9) refuses any body that
+  could read, write or call outside the places and functions its types grant, provided the body
+  uses no memory after it is freed. That proviso (one owner for each box, sequence and resource;
+  no pointer or view outliving its source) is established by the source checker for programs
+  built from source, and is the property a publisher of raw CoreIR is still trusted for. The
+  source checker also enforces language-level capabilities, grants and module visibility. The
+  verifier's trusted base is the engines, the layout rules, the runtime operations and the
+  allocator. Admission refuses foreign code, an `Exec` grant and a recording build for source
+  submitted by an untrusted author (FFI-1, EXEC-1).
 
 The Platform library's `add_restored_bucket_group` verifies a standalone Bucket successor with its
 caller's scoped object client. Enrollment refuses while the parent StoreId has a registered Catalog
