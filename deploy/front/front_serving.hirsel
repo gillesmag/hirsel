@@ -17,7 +17,7 @@ pub opaque type State: shareable + send {
 
 /// What one connection owns: a sender to the rate ledger and a one-item park for its
 /// lease. A capped request parks its armed lease there until the request ends on the
-/// wire; a promoted stream keeps it until the stream ends.
+/// wire, after its whole reply body.
 pub type Connection: send {
     rate: front_rate.Handle,
     slot: Sender[front_rate.Lease],
@@ -41,12 +41,8 @@ fn connection(rate: front_rate.Handle) -> Connection {
     Connection(rate: front_rate.share(rate), slot: take slot, parked: take parked)
 }
 
-// Releases the lease once the request has ended on the wire. A promoted stream holds it
-// in the context it took with the socket, and drops it when the stream ends.
-fn request_done(own: Connection, end: std.http.RequestEnd) waits {
-    if let Transferred = end {
-        return
-    }
+// Releases the lease once the request has ended on the wire.
+fn request_done(own: Connection, _end: std.http.RequestEnd) waits {
     let Ok(take parked) = channel.try_receive(own.parked) else {
         return
     }
@@ -123,7 +119,6 @@ fn same_limits(a: front_v1.Limits, b: front_v1.Limits) -> bool noalloc {
         && a.body_ms == b.body_ms
         && a.handler_ms == b.handler_ms
         && a.handler_bytes == b.handler_bytes
-        && a.streams == b.streams
 }
 
 /// Bind all route payloads before publication. Files are read into immutable storage
@@ -157,7 +152,6 @@ pub fn bind(
         let route = view plan.routes[row.route]
         let mut handler = std.router.raw(handle)
         handler.body_max = Some(route.registration_body_max)
-        handler.stream_bytes = Some(front_proxy.STREAM_GROUP_BYTES)
         std.router.add_tagged(mut builder, row.method, row.pattern, row.route + 1, take handler)
             ?=> |_| Binding("could not register route")
     }
@@ -387,14 +381,9 @@ pub fn limits(intake: front_plan.Intake) -> std.http.Config noalloc {
     config.body_ms = intake.limits.body_ms
     config.handler_ms = intake.limits.handler_ms
     config.handler_bytes = intake.limits.handler_bytes
-    config.streams_max = intake.limits.streams
     // One gzip output per connection at a time (front_proxy.compress).
     config.reads_max = intake.limits.sockets
     config.write_ms = intake.limits.handler_ms
-    let Ok(lease) = std.stream.lease(intake.limits.handler_ms) else {
-        fail("validated intake has no stream lifetime")
-    }
-    config.lease = lease
     take config
 }
 
@@ -452,7 +441,7 @@ pub fn prepare(launch: Launch) -> Result[Prepared, front_reload.ReloadError] wai
         context,
         0,
         None,
-        Some(front_proxy.STREAM_GROUP_BYTES),
+        None,
     ) else {
         return Error(Binding("invalid origin supervisor budget"))
     }
@@ -464,7 +453,7 @@ pub fn prepare(launch: Launch) -> Result[Prepared, front_reload.ReloadError] wai
         context,
         0,
         None,
-        Some(front_proxy.STREAM_GROUP_BYTES),
+        None,
     ) else {
         return Error(Binding("invalid readiness supervisor budget"))
     }

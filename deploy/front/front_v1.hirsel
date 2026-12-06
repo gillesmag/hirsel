@@ -30,7 +30,6 @@ pub type Limits: shareable + send {
     body_ms: u64,
     handler_ms: u64,
     handler_bytes: u64,
-    streams: u64,
 }
 
 pub type Intake {
@@ -487,13 +486,11 @@ fn check_intakes(cfg: Config, mut c: std.data.Check[Config]) {
             || l.per_source > l.sockets
             || l.body_ms == 0
             || l.handler_ms == 0
-            || l.handler_bytes == 0
-            || l.streams == 0
-            || l.streams > l.sockets {
+            || l.handler_bytes == 0 {
             std.data.issue(
                 mut c,
                 "intake.limits",
-                "Use nonzero limits with per_source and streams within sockets",
+                "Use nonzero limits with per_source within sockets",
                 std.data.path_at(cfg, "intakes.[].limits", i),
                 None,
             )

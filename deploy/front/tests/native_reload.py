@@ -9,8 +9,8 @@ mount, the over-cap 413 with nothing forwarded, the control-socket trigger, a
 refusal while the previous epoch still drains, an ungranted file route, the
 `rollback` manifest, forwarded-header stripping, recovery from the
 committed record after a restart, response gzip in the shape of nginx-tests
-`gzip.t`, replies of unknown length in the shape of `proxy_chunked.t`, and
-admission in the shape of `limit_req.t` and `limit_conn.t`. The
+`gzip.t`, replies of unknown length in the shape of `proxy_chunked.t` and
+`http_keepalive.t`, and admission in the shape of `limit_req.t` and `limit_conn.t`. The
 transform and the admission are taken from `fixtures/registry.hcfg`, and
 `--check-config` must accept that file and refuse what a reload refuses.
 """
@@ -70,10 +70,16 @@ TEXTS = {
     "/text/ceiling": NOISE[:MAX_BYTES],
     "/text/over": NOISE,
 }
-# Upstream bodies whose length the head does not give: chunked, ended by close, or a
-# chunked body cut before its last chunk. Each block is one upstream chunk or write.
+# Upstream bodies whose length the head does not give: chunked, ended by close, a
+# chunked body cut before its last chunk, or a slow one. Each block is one upstream chunk
+# or write.
 BLOCKS = [b"first block\n", b"second block\n" * 40, b"third\n"]
 UNMEASURED = b"".join(BLOCKS)
+# The origin intake's handler_ms, which is also its write_ms (front_serving `limits`).
+HANDLER_MS = 2000
+# The slow upstream waits this long before each block: under the route's 2000 ms deadline
+# (each read's idle bound) and under write_ms, while the whole body outlasts write_ms.
+SLOW_GAP_S = 0.8
 
 
 def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
@@ -84,11 +90,11 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
             source: RestrictedConnector(field: "cf-connecting-ip", pending_heads: 2),
             authority: ExactHost("front.example"), table: "public",
             limits: Limits(sockets: 8, per_source: 8, body_max: 64, body_ms: 1500,
-                handler_ms: 2000, handler_bytes: 4194304, streams: 1))),
+                handler_ms: {HANDLER_MS}, handler_bytes: 4194304))),
         ("ready", Intake(listener: TcpPair(port: {port}, backlog: 8), source: TransportPeer,
             authority: AnyAuthority, table: "private",
             limits: Limits(sockets: 4, per_source: 4, body_max: 64, body_ms: 1500,
-                handler_ms: 2000, handler_bytes: 262144, streams: 1))),
+                handler_ms: 2000, handler_bytes: 262144))),
     ],
     queries: [], admission: {ADMISSION},
     transforms: [("text-gzip", {TRANSFORM})], cache: CachePolicy(private_request_fields: [], private_upstream_fields: [],
@@ -119,7 +125,7 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
             admission: Some("submit"), action: Proxy(upstream: "old", failure: Gateway),
             request_body_max: Some(1), response_body_max: Some(64))),
         ("unmeasured", Route(table: "public", paths: [Exact("/unmeasured/chunked"),
-            Exact("/unmeasured/eof"), Exact("/unmeasured/cut")],
+            Exact("/unmeasured/eof"), Exact("/unmeasured/cut"), Exact("/unmeasured/slow")],
             action: Proxy(upstream: "old", failure: Gateway))),
         ("text", Route(table: "public", paths: [Exact("/text/large"), Exact("/text/small"),
             Exact("/text/ceiling"), Exact("/text/over")],
@@ -209,7 +215,7 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length)
         if self.path == "/v1/submit":
-            # An empty reply ends its exchange Completed; a body is relayed as a stream.
+            # An empty reply and a relayed body both end their exchange Completed.
             reply = b"ok" if body == b"s" else b""
             self.send_response(200)
             self.send_header("Content-Length", str(len(reply)))
@@ -236,7 +242,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.text(False)
 
     def unmeasured(self, body):
-        """An unknown-length reply: chunked, close-delimited, or chunked and cut mid-body."""
+        """An unknown-length reply: chunked, close-delimited, chunked and cut mid-body, or
+        chunked with a pause before each block."""
         kind = self.path.rsplit("/", 1)[1]
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
@@ -249,11 +256,13 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         if not body:
             return
         for block in BLOCKS[:1] if kind == "cut" else BLOCKS:
+            if kind == "slow":
+                time.sleep(SLOW_GAP_S)
             self.wfile.write(block if kind == "eof" else b"%x\r\n%s\r\n" % (len(block), block))
             self.wfile.flush()
-        if kind == "chunked":
+        if kind in ("chunked", "slow"):
             self.wfile.write(b"0\r\n\r\n")
-        self.close_connection = kind != "chunked"
+        self.close_connection = kind not in ("chunked", "slow")
 
     def text(self, body):
         if self.path.startswith("/unmeasured/"):
@@ -376,7 +385,7 @@ def read_chunked(incoming):
 
 
 def unmeasured(origin):
-    """nginx-tests proxy_chunked.t: a reply of unknown length."""
+    """nginx-tests proxy_chunked.t and http_keepalive.t: a reply of unknown length."""
     def send(sock, method, path, version="1.1"):
         sock.sendall(f"{method} /unmeasured/{path} HTTP/{version}\r\n".encode() + ADDRESS + b"\r\n")
 
@@ -406,6 +415,29 @@ def unmeasured(origin):
         assert status == 200 and headers["Transfer-Encoding"] == "chunked", dict(headers)
         assert read_chunked(incoming) == (BLOCKS[0], False)
         assert incoming.read() == b""
+    # HTTP/1.1 frames it chunked and keeps the connection (RFC 9112 6.3, 7.1): the next
+    # request on the same socket gets its whole body too.
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        for path in ("chunked", "eof"):
+            send(sock, "GET", path)
+            status, headers = head(incoming)
+            assert status == 200 and headers["Transfer-Encoding"] == "chunked", (path, dict(headers))
+            assert "Content-Length" not in headers and headers["Connection"] != "close", dict(headers)
+            assert read_chunked(incoming) == (UNMEASURED, True), path
+    # nginx proxy_read_timeout and send_timeout bound each read and write, not the whole
+    # body: a slow but steady upstream that outlasts write_ms is relayed whole, with its
+    # last chunk, and the connection carries the next request.
+    assert SLOW_GAP_S * 1000 < HANDLER_MS < SLOW_GAP_S * 1000 * len(BLOCKS)
+    with unix(origin) as sock, sock.makefile("rb") as incoming:
+        began = time.monotonic()
+        send(sock, "GET", "slow")
+        status, headers = head(incoming)
+        assert status == 200 and headers["Transfer-Encoding"] == "chunked", dict(headers)
+        assert read_chunked(incoming) == (UNMEASURED, True)
+        assert time.monotonic() - began > HANDLER_MS / 1000
+        send(sock, "GET", "chunked")
+        assert head(incoming)[0] == 200
+        assert read_chunked(incoming) == (UNMEASURED, True)
 
 def source(ip):
     return f"Host: front.example\r\nCF-Connecting-IP: {ip}\r\n".encode()
@@ -491,7 +523,7 @@ def leases(origin):
         live.callback(sock.close)
         live.callback(incoming.close)
         held.append((sock, incoming))
-        # A reply relayed as a stream returns its lease when the stream ends.
+        # A relayed reply returns its lease when its body ends.
         streamed, streamed_reading = held.pop(0)
         streamed.sendall(b"s")
         assert read_full(streamed_reading)[::2] == (200, b"ok")

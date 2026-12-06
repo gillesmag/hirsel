@@ -68,14 +68,10 @@ pub fn find(
 
 const BLOCK_BYTES: u64 = 8192
 
-const PRODUCER_BYTES: u64 = 32768
-
+/// The bound on each upstream read of a relayed body; the route deadline lowers it.
 const IDLE_MS: u64 = 5000
 
-/// Upper bound for std.stream's relayed group, with a producer and one output block.
-pub const STREAM_GROUP_BYTES: u64 = 131072
-
-/// std owns the upstream framing, upload race, response decoder and stream credit.
+/// std owns the upstream framing, upload race, response decoder and relayed body.
 /// Front binds the endpoint and applies the selected header and failure policy.
 pub fn relay(
     req: std.http.Request,
@@ -215,48 +211,17 @@ fn finish(
             return compress(body, tasks, take upstream, status, n, take fields, gzip, failure)
         }
     }
-    if head || frame == Empty || frame == ContentLength(0) {
-        // A HEAD sends the GET's framing: its length when advertised, else chunked on 1.1.
-        let mut response = if std.http.method(req) == b"HEAD" {
-            match advertised {
-                Some(n) => std.http.response_measured(status, n, no_body)?,
-                None => std.http.response_unmeasured(status, no_body)?,
-            }
-        } else {
-            std.http.response(status, list.new(), false)?
-        }
-        for (name, value) in fields {
-            std.http.header(mut response, std.http.copy_bytes(name), std.http.copy_bytes(value))?
-        }
-        return Ok(Reply(take response))
+    // std frames the reply from the upstream decoder: its length, chunked or close-delimited
+    // when unknown, and on HEAD the GET's framing with no body (HTTP-10).
+    let mut response = std.http.response_relayed(
+        status,
+        take upstream,
+        order.min(route.deadline_ms, IDLE_MS),
+    )?
+    for (name, value) in fields {
+        std.http.header(mut response, std.http.copy_bytes(name), std.http.copy_bytes(value))?
     }
-    let bounds = std.stream.Bounds(
-        event_max: BLOCK_BYTES,
-        producer_bytes: PRODUCER_BYTES,
-        producer_steps: 1000000,
-    )
-    let offer = match frame {
-        ContentLength(
-            length,
-        ) => std.stream.spec_relay_fixed(
-            req,
-            status,
-            length,
-            bounds,
-            take fields,
-            take upstream,
-            order.min(route.deadline_ms, IDLE_MS),
-        )?,
-        _ => std.stream.spec_relay(
-            req,
-            status,
-            bounds,
-            take fields,
-            take upstream,
-            order.min(route.deadline_ms, IDLE_MS),
-        )?,
-    }
-    Ok(Stream(take offer))
+    Ok(Reply(take response))
 }
 
 /// One flate stream holds a 32 KiB block, its 36 KiB staging buffer, the u32 hash heads,
