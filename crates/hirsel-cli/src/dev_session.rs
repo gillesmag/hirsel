@@ -23,6 +23,9 @@ pub(super) type Current = Arc<Mutex<Releases>>;
 #[derive(Default)]
 pub(super) struct Releases {
     active: Option<Arc<Release>>,
+    // A stage in the serving Place is under way: a session it closes waits for the
+    // release it leads to instead of rejoining the head it replaces.
+    switching: bool,
     sessions: Vec<Weak<Bell>>,
     key: Option<String>,
 }
@@ -42,7 +45,17 @@ impl Releases {
 
     pub(super) fn publish(&mut self, release: Option<Release>) {
         self.active = release.map(Arc::new);
+        self.switching = false;
         self.wake_sessions();
+    }
+
+    /// Marks a stage in the serving Place as under way, or as ended with the release
+    /// unchanged; a `publish` also ends it.
+    pub(super) fn switching(&mut self, under_way: bool) {
+        self.switching = under_way;
+        if !under_way {
+            self.wake_sessions();
+        }
     }
 
     pub(super) fn wake_sessions(&mut self) {
@@ -373,7 +386,7 @@ fn serve_request(
     current: Current,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
-    let (mut observed, manifest) = {
+    let (mut joined, manifest) = {
         let releases = current.lock().unwrap();
         (
             releases.active.clone(),
@@ -383,7 +396,7 @@ fn serve_request(
     if let Some(head_only) = manifest {
         return incoming.serve_manifest(
             head_only,
-            observed.as_deref().and_then(|release| match release {
+            joined.as_deref().and_then(|release| match release {
                 Release::Place(describe) => Some(describe.as_ref()),
                 Release::Plain => None,
             }),
@@ -403,37 +416,40 @@ fn serve_request(
     let mut session = Session::default();
     let mut upstream = Some(upstream);
     loop {
-        let release = {
+        let (release, switching) = {
             // The proxy holds this lock when it wakes sessions after setting STOP.
             let current = current.lock().unwrap();
             if stopped() {
                 return Ok(());
             }
-            current.active.clone()
+            (current.active.clone(), current.switching)
         };
+        // A resident switch rebinds a session it can serve as at Hello, so a live upstream
+        // stays through a release change. One the Place closed (1012 at a switch, or a
+        // stopped process) rejoins once a release other than the one it joined serves.
         // A restarted image has the same digest and a new serving process.
-        if observed.as_ref().map(Arc::as_ptr) != release.as_ref().map(Arc::as_ptr) {
-            drop(upstream.take());
-            session.interrupted(&codec, &client)?;
-            observed = release;
-            if let Some(Release::Place(describe)) = observed.as_deref() {
-                let is_stopped = || {
-                    // Check under the same lock used to ring the stop bell.
-                    let _releases = current.lock().unwrap();
-                    stopped()
-                };
-                let rejoin = Rejoin::new(&wait, &is_stopped);
-                let mut restore = || {
-                    let installed = Socket::open(backend, &request, Arc::clone(&bell), &rejoin)?;
-                    session.rejoin(&codec, &installed, &client, describe, &rejoin)?;
-                    Ok::<_, Error>(installed)
-                };
-                match restore() {
-                    Ok(installed) => upstream = Some(installed),
-                    Err(_) if stopped() => return Ok(()),
-                    Err(error) => return Err(error),
-                }
+        if upstream.is_none()
+            && !switching
+            && joined.as_ref().map(Arc::as_ptr) != release.as_ref().map(Arc::as_ptr)
+            && let Some(Release::Place(describe)) = release.as_deref()
+        {
+            let is_stopped = || {
+                // Check under the same lock used to ring the stop bell.
+                let _releases = current.lock().unwrap();
+                stopped()
+            };
+            let rejoin = Rejoin::new(&wait, &is_stopped);
+            let mut restore = || {
+                let installed = Socket::open(backend, &request, Arc::clone(&bell), &rejoin)?;
+                session.rejoin(&codec, &installed, &client, describe, &rejoin)?;
+                Ok::<_, Error>(installed)
+            };
+            match restore() {
+                Ok(installed) => upstream = Some(installed),
+                Err(_) if stopped() => return Ok(()),
+                Err(error) => return Err(error),
             }
+            joined = release;
         }
         let mut idle = true;
         if let Some(connected) = &upstream {

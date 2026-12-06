@@ -263,6 +263,7 @@ impl Supervisor<'_> {
         let digest = stageable.digest;
         self.locator.pending = Some(pending);
         self.directory.save(&self.locator)?;
+        self.current.lock().unwrap().switching(true);
         let packed = self.packed.as_mut().expect("a packed Place serves");
         let staged = packed.stage(host, facts, (store, proof.version, old.identity), stopped);
         let staged = staged.unwrap_or_else(|error| Packing::Unproved(error.to_string()));
@@ -301,6 +302,7 @@ impl Supervisor<'_> {
                 self.serve(candidate, None, Some(ready))
             }
             Packing::Refused(reply) => {
+                self.current.lock().unwrap().switching(false);
                 if let HostReply::InstallRefused(reason) = &reply {
                     self.control.failed(super::control::Cause::InstallRefused {
                         reason: reason.clone(),
