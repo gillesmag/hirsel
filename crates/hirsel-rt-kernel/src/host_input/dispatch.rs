@@ -65,7 +65,10 @@ impl Scheduler {
     }
 
     #[cfg(any(feature = "unit-check", feature = "testing"))]
-    #[expect(clippy::unwrap_used, reason = "a scripted key is live")]
+    #[cfg_attr(
+        feature = "record",
+        expect(clippy::unwrap_used, reason = "a scripted key is live")
+    )]
     fn scripted_task(
         &mut self,
         script: &crate::schedule_script::ScheduleScript,

@@ -72,7 +72,10 @@ impl ReceiveDeadline {
 
 /// # Safety
 /// A non-null source pins its Clock provider and local handle.
-#[expect(clippy::unreachable, reason = "untaped clocks have a provider")]
+#[cfg_attr(
+    not(feature = "record"),
+    expect(clippy::unreachable, reason = "untaped clocks have a provider")
+)]
 unsafe fn channel_deadline(
     source: Option<(crate::provider::Provider, u64)>,
     at: u64,
