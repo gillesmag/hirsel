@@ -241,7 +241,7 @@ fn stage_one_cranelift_objects(
 ) -> Result<Staged, NativeStop> {
     let options = configure(product, runs, options, test, false, false, false)?;
     TestProduct(product)
-        .stage_link_only_cranelift_objects(test, &options, objects)
+        .stage_link_only_objects(test, &options, objects)
         .map(|build| Staged(Artifact::Llvm(Box::new(build))))
 }
 
@@ -254,7 +254,7 @@ fn stage_one_llvm_objects(
 ) -> Result<Staged, NativeStop> {
     let options = configure(product, runs, options, test, false, false, false)?;
     TestProduct(product)
-        .stage_link_only_llvm_objects(test, &options, objects)
+        .stage_link_only_objects(test, &options, objects)
         .map(|build| Staged(Artifact::Llvm(Box::new(build))))
 }
 
