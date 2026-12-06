@@ -141,12 +141,17 @@ unsafe fn call(
         let (Some(root), Some(path)) = (str_operand(root), str_operand(path)) else {
             return DENIED;
         };
-        let description = UnixOperation::describe(operation).unwrap();
+        let Some(description) = UnixOperation::describe(operation) else {
+            return crate::provider::bounds(context, site);
+        };
         let target = description.fields.first();
         let (rules, provider, key, state_ok) = match target {
             Some(UnixField::Listener) => (0, net::socket_provider(context, handle), handle, true),
             Some(UnixField::Datagram) => {
-                let state = (*files).datagrams.get(&handle).unwrap();
+                // A closed datagram socket is withdrawn, as a closed grant is.
+                let Some(state) = (*files).datagrams.get(&handle) else {
+                    return crate::provider::withdrawn(context, site);
+                };
                 let state_ok = (operation != DATAGRAM_RECV || state.bound)
                     && (operation != DATAGRAM_SEND || state.connected);
                 (state.rules, state.provider, handle, state_ok)

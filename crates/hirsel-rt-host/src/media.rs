@@ -329,11 +329,17 @@ unsafe fn take<T: Resource>(handle: u64) -> T {
 #[cfg(feature = "record")]
 unsafe fn check_snapshot_type<T: Resource>(handle: u64) {
     if unsafe { (*(handle as *const Head)).tag } != T::TAG {
-        if let Some(group) = hirsel_rt_kernel::tasks::running::current_group() {
-            group.abort_corrupt();
-        }
-        hirsel_rt_kernel::run_stop::stop_static(b"MediaType");
+        corrupt(b"MediaType");
     }
+}
+
+/// A replay that the tape contradicts: the replay faults Corrupt and the run stops.
+fn corrupt(name: &'static [u8]) -> ! {
+    #[cfg(feature = "record")]
+    if let Some(group) = hirsel_rt_kernel::tasks::running::current_group() {
+        group.abort_corrupt();
+    }
+    hirsel_rt_kernel::run_stop::stop_static(name)
 }
 
 /// # Safety

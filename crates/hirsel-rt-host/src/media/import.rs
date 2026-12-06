@@ -153,7 +153,10 @@ unsafe fn import(
     }
     let (state, charge) = schedule.unwrap_or_else(|| {
         // Replay applies the recorded admission without reading the alias-shared mark.
-        let (shape, charge, entry) = prepare().expect("recorded import admission");
+        // The tape says the import succeeded, so a refusal here contradicts it.
+        let Ok((shape, charge, entry)) = prepare() else {
+            super::corrupt(b"ImportAdmission")
+        };
         // SAFETY: the successful recorded import consumed this holder.
         unsafe { secret::hirsel_core_secret_drop(context, key) };
         if let Some(entry) = entry {
@@ -162,7 +165,10 @@ unsafe fn import(
                 .send_keys
                 .replayed(paid);
         }
-        (shape.import(authority, None).unwrap(), charge)
+        let Ok(state) = shape.import(authority, None) else {
+            super::corrupt(b"ImportAdmission")
+        };
+        (state, charge)
     });
     let origin = answer.value;
     // SAFETY: this call still owns the admitted charge, tied to its running context.

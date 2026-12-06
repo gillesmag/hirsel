@@ -169,7 +169,9 @@ impl<'a> Plan<'a> {
             .try_reserve_exact(self.pins.len())
             .map_err(std::io::Error::other)?;
         for &pin in self.pins {
-            let pin = ForeignThread::from_byte(pin).expect("checked foreign thread pin");
+            let pin = ForeignThread::from_byte(pin).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "foreign thread pin")
+            })?;
             let lane = (pin != ForeignThread::Any)
                 .then(|| helpers::Helpers::start(1, self.stack, pin == ForeignThread::Initial))
                 .transpose()?;

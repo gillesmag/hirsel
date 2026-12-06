@@ -58,15 +58,17 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
 ) -> Outcome {
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
-        let name = std::str::from_utf8(crate::tls::bytes(&*name)).unwrap();
-        let parse = || Names::parse(std::str::from_utf8(crate::tls::bytes(&*argument)).unwrap());
+        let Ok(name) = std::str::from_utf8(crate::tls::bytes(&*name)) else {
+            return DENIED;
+        };
+        let parse = || Names::parse(std::str::from_utf8(crate::tls::bytes(&*argument)).ok()?);
         let rule = match case {
             0 => Names::parse(name).map(ExecRule::Programs),
             1 => form(&*argument).map(|form| ExecRule::Form(name.to_owned(), form)),
             2 => parse().map(|keys| ExecRule::EnvKeys(name.to_owned(), keys)),
             3 => parse().map(|labels| ExecRule::Dirs(name.to_owned(), labels)),
             4 => Some(ExecRule::NoTerminal(name.to_owned())),
-            _ => unreachable!(),
+            _ => return crate::provider::bounds(context, site),
         };
         let Some(rule) = rule else { return DENIED };
         let provider = *hirsel_core_capability_provider(context, exec);
