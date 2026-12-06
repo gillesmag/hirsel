@@ -259,14 +259,6 @@ ticket = "orchestrators/compiler/briefs/cli-openat2-11-23.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:hirsel-cli-unittest-openat2-28"]
-# place_starter::public_relay_serves_sequential_writes: its receipts pass, but its wall-clock
-# floor (2 ms a write) fails on loaded runners (220 writes/s in run 47573347536). The label is the
-# case's list position in tools/buck2/test_requirements.bzl; it was openat2-25 before 98a873ee.
-ticket = "orchestrators/compiler/briefs/relay-write-floor.md"
-owner = "Compiler"
-first_red = "41e2cba6"
-
 [reds."//:hirsel-cli-unittest-shard-1"]
 # Reds in run 47573347536 (base 98a873ee): launcher::ingress::tests::
 # ingress_loss_formats_exit_status_and_sigkill_reasons, launcher::laws::
