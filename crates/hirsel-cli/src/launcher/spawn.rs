@@ -166,7 +166,7 @@ impl RunningChild {
             group.reap_and_remove(Some(deadline))
         } else {
             self.signal(libc::SIGKILL)?;
-            self.wait_leader(None)
+            self.wait_leader(Some(deadline))
         }
     }
 
@@ -195,7 +195,7 @@ impl RunningChild {
 
     pub(super) fn finish(self) -> io::Result<Status> {
         if let Some(group) = self.group {
-            group.reap_and_remove(None)?;
+            group.reap_and_remove(Some(cgroup::drain_deadline()))?;
         }
         Ok(self.status.expect("leader reaped"))
     }
