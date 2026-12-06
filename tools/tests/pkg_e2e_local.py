@@ -12,18 +12,30 @@ caches) whose config routes every scope to that registry, trusting its keys and 
 Each step names the bug it catches:
 - A1 pack: the dry-run root differs from the root the registry accepts.
 - A2 publish: a second publish of the same version moves its release, a changed source under the
-  same version is accepted, or a key the scope never granted publishes into it.
+  same version is accepted, a key the scope never granted publishes into it, a granted key cannot,
+  or a revoked grant still publishes.
 - A3 cooldown: a floating `add` takes a release younger than the client's wait (the 72 h default,
   in human output naming the exact add that works, or `host.registry.min_age_s`), a refusal
   writes files, or the wait never ends against the real checkpoint's publication time.
-- A4 transitive: an exact add pins its dependency's dependency with a root other than the one
-  published.
+- A4 transitive and conflict: an exact add pins its dependency's dependency with a root other than
+  the one published, or an add whose closure binds one major to two roots is not refused by name, or
+  the refusal writes files.
+- A5 path and workspace: `--root` is taken on a registry release instead of its logged root, or a
+  workspace lock misses rows reached through a member path or a workspace-root (`Inherit`) binding.
+- A6 update: `update --plan` writes files, `update --locked` moves a root, or `update` does not move
+  an exact binding to the newest release of its major.
 - A7 remove: rows only the removed binding reached stay in the lock.
 - A8 fetch, offline and tamper: a cold store under --offline is not refused by name, `fetch` does not
   fill it from the registry, a byte flipped in a fetched archive passes, or an edited lock root is
   accepted.
-- A10 use: a resolved dependency does not check in its consumer.
+- A9 audit: an advisory, its withdrawal or a retirement signed into the registry does not change
+  `audit`'s exit and reason.
+- A10 use: a resolved dependency does not check, test or build in its consumer.
+- A11: the refusals and reports above are read in both the human and --json forms.
 Last, SIGTERM must stop the registry with exit 0, remove its state directory and close its port.
+
+Not reachable through the shipped CLI, so not here: a publish with a bad signature (the CLI always
+signs with the key it names); the registry's own laws own that refusal.
 """
 import argparse
 import json
@@ -47,6 +59,7 @@ AGE = 15
 BOOT_SECONDS = 120
 STEP_SECONDS = 180
 STOP_SECONDS = 30
+RATE_LIMIT_RETRIES = 30
 BOOT_KEYS = ("url", "ca", "release_key", "status_key", "legal_key", "state")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -109,12 +122,22 @@ class User:
         ssh.mkdir(mode=0o700)
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", ssh / "id_ed25519"],
                        check=True, timeout=STEP_SECONDS, stdin=subprocess.DEVNULL)
+        self.public_key = ssh / "id_ed25519.pub"
+        listed = subprocess.run(["ssh-keygen", "-l", "-f", self.public_key], check=True, timeout=STEP_SECONDS,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.split()
+        self.fingerprint = listed[1]
 
     def run(self, step, *argv, cwd=None, status=0):
-        """Run `hirsel ARGV`; the parsed JSON object with --json, else stdout and stderr together."""
-        result = subprocess.run([self.hirsel, *argv], cwd=cwd or self.dir, env=self.env, stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=STEP_SECONDS)
-        text = result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
+        """Run `hirsel ARGV`; the parsed JSON object with --json, else stdout and stderr together. The
+        registry rate-limits a scope's writes (exit 5, `registry rate limit`, retry after 1 s); such a
+        refusal is retried, never expected."""
+        for _ in range(RATE_LIMIT_RETRIES):
+            result = subprocess.run([self.hirsel, *argv], cwd=cwd or self.dir, env=self.env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=STEP_SECONDS)
+            text = result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
+            if not (result.returncode == 5 and "registry rate limit" in text):
+                break
+            time.sleep(1)
         require(result.returncode == status,
                 f"{step}: `hirsel {' '.join(map(str, argv))}` exited {result.returncode}, expected {status}\n{text}")
         print(f"ok {step}", flush=True)
@@ -145,10 +168,17 @@ def files(path):
     return {name: (path / name).read_bytes() for name in ("hirsel.hcfg", "hirsel.lock")}
 
 
-def published(report, package):
-    require(report.get("ok") is True and report.get("name") == package and report.get("version") == VERSION
+def published(report, package, version=VERSION):
+    require(report.get("ok") is True and report.get("name") == package and report.get("version") == version
             and DIGEST.fullmatch(report.get("root", "")), f"publish of {package} did not return a release: {report}")
     return report
+
+
+def set_version(path, version):
+    manifest = path / "hirsel.hcfg"
+    text, count = re.subn(r'version: "[0-9.]+"', f'version: "{version}"', manifest.read_text(), count=1)
+    require(count == 1, f"{manifest} names no version")
+    manifest.write_text(text)
 
 
 def flow(hirsel, work, registry):
@@ -175,17 +205,28 @@ def flow(hirsel, work, registry):
     require(conflict.get("code") == "label-conflict", f"changed content under {VERSION} was not a label conflict: {conflict}")
     source.write_bytes(kept)
 
-    mallory = User(hirsel, work, "mallory", registry)
-    mallory.library("evil", f"{scope}/evil")
-    foreign = mallory.run("A2 foreign key", "publish", "--json", cwd=mallory.dir / "evil", status=3)
-    require(foreign.get("code") == "role" and foreign.get("scope") == scope,
-            f"a key the scope never granted was not refused by role: {foreign}")
-
-    # A3 with a short client wait: refused now, admitted once alpha is AGE seconds old.
+    # A3 with a short client wait: refused while alpha is younger than AGE. This runs straight after
+    # the publish, so the margin is AGE less the steps above.
     carol = User(hirsel, work, "carol", registry, age=AGE)
     carol_app = carol.application("app")
     early = carol.run("A3 floating add inside min_age_s", "add", f"{alpha}@1", "--json", cwd=carol_app, status=75)
     require(early["error"]["code"] == "RegistryCooldown", f"early floating add was not a cooldown: {early}")
+
+    # A2 authority: a key the scope never granted is refused; granted, it publishes; revoked, it is
+    # refused again.
+    evil = f"{scope}/evil"
+    mallory = User(hirsel, work, "mallory", registry)
+    evil_dir = mallory.library("evil", evil)
+    foreign = mallory.run("A2 foreign key", "publish", "--json", cwd=evil_dir, status=3)
+    require(foreign.get("code") == "role" and foreign.get("scope") == scope,
+            f"a key the scope never granted was not refused by role: {foreign}")
+    alice.run("A2 grant", "registry", "grant", scope, mallory.public_key, "--role", "publisher", "--yes", "--json")
+    published(mallory.run("A2 granted key publishes", "publish", "--json", cwd=evil_dir), evil)
+    alice.run("A2 revoke", "registry", "revoke", scope, mallory.fingerprint, "--yes", "--json")
+    set_version(evil_dir, "1.1.0")
+    revoked = mallory.run("A2 revoked key", "publish", "--json", cwd=evil_dir, status=3)
+    require(revoked.get("code") == "role" and mallory.fingerprint in revoked.get("message", ""),
+            f"a revoked grant was not refused by role: {revoked}")
 
     # A4: beta depends on alpha.
     beta_dir = alice.library("beta", beta)
@@ -208,11 +249,15 @@ def flow(hirsel, work, registry):
     require(rows == {f"{alpha}@1": first["root"], f"{beta}@1": beta_release["root"]},
             f"the lock does not pin beta and its dependency alpha at their published roots: {rows}")
 
-    # A10: the consumer uses the dependency.
-    main = app / "main.hirsel"
-    plain = main.read_bytes()
+    # A10: the consumer uses the dependency; its test asserts the value that crossed both packages.
+    main, tests = app / "main.hirsel", app / "tests.hirsel"
+    plain, plain_tests = main.read_bytes(), tests.read_bytes()
     main.write_bytes(plain + b"\npub fn borrowed() -> u64 {\n    beta.lib.doubled()\n}\n")
+    tests.write_bytes(plain_tests + b"\n@test\nfn test_borrowed() -> Result[(), ()] {\n    assert(main.borrowed() == 84)\n    Ok(())\n}\n")
     bob.run("A10 check", "check", "--locked", cwd=app)
+    tested = bob.run("A10 test", "test", "--locked", cwd=app)
+    require("test_borrowed" in tested and "2 passed, 0 failed" in tested, f"the dependency's test did not pass:\n{tested}")
+    bob.run("A10 build", "build", "--locked", cwd=app)
 
     # A8 on a cold store: offline is refused by name, fetch fills it, a flipped byte and an edited lock
     # root are refused.
@@ -241,15 +286,82 @@ def flow(hirsel, work, registry):
 
     # A7: removing beta prunes alpha too.
     main.write_bytes(plain)
+    tests.write_bytes(plain_tests)
     bob.run("A7 remove", "remove", "beta", "--json", cwd=app)
     require(lock_rows(app) == {}, f"remove left published rows: {lock_rows(app)}")
     require(beta not in (app / "hirsel.hcfg").read_text(), "remove left beta in hirsel.hcfg")
     bob.run("A7 check", "check", "--locked", cwd=app)
 
-    # A3 once alpha is AGE seconds old.
+    # A3 once alpha is AGE seconds old. Alpha 1.0.0 is still the only release of its major.
     time.sleep(max(0.0, published_at + AGE + 2 - time.monotonic()))
     late = carol.run("A3 floating add past min_age_s", "add", f"{alpha}@1", "--json", cwd=carol_app)
     require(late["result"]["evidence"]["root"] == first["root"], f"the floating add resolved another root: {late}")
+
+    # A4 conflict and A6 update, for a client with no wait: delta needs alpha 1.1.0, and dave binds
+    # alpha 1.0.0 exactly.
+    set_version(alpha_dir, "1.1.0")
+    newer = published(alice.run("A6 publish alpha 1.1.0", "publish", "--json", cwd=alpha_dir), alpha, "1.1.0")
+    delta = f"{scope}/delta"
+    delta_dir = alice.library("delta", delta)
+    alice.run("A4 delta binds alpha 1.1.0", "add", f"{alpha}@1.1.0", "--json", cwd=delta_dir)
+    published(alice.run("A4 publish delta", "publish", "--json", cwd=delta_dir), delta)
+    dave = User(hirsel, work, "dave", registry, age=0)
+    dave_app = dave.application("app")
+    dave.run("A4 exact alpha 1.0.0", "add", f"{alpha}@{VERSION}", "--json", cwd=dave_app)
+    before = files(dave_app)
+    clash = dave.run("A4 two roots for one major", "add", f"{delta}@{VERSION}", cwd=dave_app, status=2)
+    require(f"{alpha}@1 is bound to more than one root" in clash and first["root"] in clash and newer["root"] in clash,
+            f"a closure binding alpha@1 to two roots was not refused by name:\n{clash}")
+    clash_json = dave.run("A4 two roots, --json", "add", f"{delta}@{VERSION}", "--json", cwd=dave_app, status=2)
+    require("is bound to more than one root" in clash_json["error"]["detail"], f"the JSON conflict lacks its reason: {clash_json}")
+    require(files(dave_app) == before, "a refused conflicting add changed hirsel.hcfg or hirsel.lock")
+    plan = dave.run("A6 update --plan", "update", "--plan", "--json", cwd=dave_app)
+    moves = [(change["before"]["root"], change["after"]["root"]) for change in plan["result"]["evidence"]["changed"]]
+    require(moves == [(first["root"], newer["root"])], f"update --plan did not plan alpha 1.0.0 to 1.1.0: {plan}")
+    planned = dave.run("A6 update --plan, human", "update", "--plan", cwd=dave_app)
+    require(newer["root"] in planned, f"the human plan does not name the new root:\n{planned}")
+    require(files(dave_app) == before, "update --plan changed hirsel.hcfg or hirsel.lock")
+    dave.run("A6 update --locked", "update", "--locked", cwd=dave_app, status=2)
+    require(files(dave_app) == before, "update --locked changed hirsel.hcfg or hirsel.lock")
+    dave.run("A6 update", "update", "--json", cwd=dave_app)
+    require(lock_rows(dave_app) == {f"{alpha}@1": newer["root"]}, f"update did not move alpha to 1.1.0: {lock_rows(dave_app)}")
+    dave.run("A4 delta after update", "add", f"{delta}@{VERSION}", "--json", cwd=dave_app)
+
+    # A5: a workspace whose member binds alpha by path and whose root binds beta for every member.
+    workspace = dave.dir / "ws"
+    workspace.mkdir()
+    (workspace / "hirsel.hcfg").write_text('pkg_v1.Workspace(members: ["app", "util"])\n')
+    dave.run("A5 new member app", "new", "ws/app")
+    util = dave.library("ws/util", "local/util")
+    rooted = dave.run("A5 --root on a release", "add", f"{alpha}@{VERSION}", "--root", newer["root"], "--json",
+                      cwd=util, status=2)
+    require("bound to its logged root" in rooted["error"]["detail"], f"--root on a registry release was not refused: {rooted}")
+    dave.run("A5 member binds alpha", "add", f"{alpha}@{VERSION}", "--json", cwd=util)
+    dave.run("A5 path to a member", "add", "../util", "--json", cwd=workspace / "app")
+    dave.run("A5 --workspace", "add", f"{beta}@1", "--workspace", "--json", cwd=workspace / "app")
+    require('("beta", Inherit)' in (workspace / "app/hirsel.hcfg").read_text(), "the member does not inherit beta")
+    rows = lock_rows(workspace)
+    require(rows == {f"{alpha}@1": first["root"], f"{beta}@1": beta_release["root"]},
+            f"the workspace lock does not pin the member's and the root's bindings: {rows}")
+    dave.run("A5 check", "check", "--locked", cwd=workspace / "app")
+
+    # A9: dave's app binds alpha 1.1.0; its owner advises, withdraws and retires it.
+    clean = dave.run("A9 audit clean", "audit", "--json", cwd=dave_app)
+    require(all(not package["registry"]["advisories"] for package in clean["packages"]), f"advisories before any: {clean}")
+    advisory = work / "advisory.json"
+    advisory.write_text(json.dumps({"id": "OSV-PKG-E2E", "modified": "2026-01-01T00:00:00Z", "summary": "pkg-e2e-local",
+                                    "affected": [{"package": {"name": alpha, "ecosystem": "Hirsel"}, "versions": ["1.1.0"]}]}))
+    alice.run("A9 advise", "registry", "advise", f"{alpha}@1.1.0", "--osv", advisory, "--json")
+    advised = dave.run("A9 audit advised", "audit", cwd=dave_app, status=2)
+    require(f"{alpha}@1: OSV-PKG-E2E" in advised, f"audit does not name the advisory:\n{advised}")
+    advised_json = dave.run("A9 audit advised, --json", "audit", "--json", cwd=dave_app, status=2)
+    require(any("OSV-PKG-E2E" in package["registry"]["advisories"] for package in advised_json["packages"]),
+            f"the JSON audit lacks the advisory: {advised_json}")
+    alice.run("A9 withdraw", "registry", "advise", f"{alpha}@1.1.0", "--withdraw", "OSV-PKG-E2E", "--json")
+    dave.run("A9 audit withdrawn", "audit", cwd=dave_app)
+    alice.run("A9 retire", "registry", "retire", f"{alpha}@1.1.0", "--reason", "security", "--json")
+    retired = dave.run("A9 audit retired", "audit", cwd=dave_app, status=2)
+    require(f"{alpha}@1: retired (security" in retired, f"audit does not name the retirement:\n{retired}")
 
 
 def port_closed(port):
