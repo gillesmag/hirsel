@@ -20,6 +20,9 @@ resource type RoomLease: send {
     gone: Option[RoomGoneToken]
 } drop(lease) {
     if let Some(token) = lease.gone {
+        // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
+        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
+        // returns one
         let _ = channel.try_send(lease.relay, RoomGone(lease.id, token))
     }
 }
@@ -122,6 +125,8 @@ fn room_owner(
     )
         ?=> |(cap, _)| cap
     let fills: List[Box[RoomLiveBuffer]] = list.with_capacity(2u64)
+    // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
+    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(link.relay, Desk(box.new(take desk)))
     Ok(RoomOwner(
         link: take link,
@@ -221,6 +226,8 @@ fn room_owner_join(
         freed: false,
     )
     let _ = list.set(mut owner.pens, available, Some(box.new(take pen)))
+    // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
+    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(owner.link.relay, Enter(owner.id, take room_seat))
     Ok(())
 }
@@ -250,6 +257,8 @@ fn room_post_pen(mut pen: RoomPen, id: RoomSession, relay: Sender[RoomRelayIn]) 
     pen.state_pending = false
     pen.lost = 0u32
     pen.dirty = false
+    // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
+    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(relay, RoomPost(id, take carrier))
 }
 
@@ -352,11 +361,16 @@ fn room_owner_drain(mut owner: RoomOwner) {
 }
 
 fn room_owner_ring(owner: RoomOwner, token: RoomBell) {
+    // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
+    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(owner.link.relay, Ring(owner.id, token))
 }
 
 fn room_owner_time_to_leave(mut owner: RoomOwner) {
     if let Some(token) = replace(mut owner.lease.gone, None) {
+        // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
+        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
+        // returns one
         let _ = channel.try_send(owner.link.relay, RoomGone(owner.id, token))
     }
 }
@@ -515,6 +529,8 @@ fn room_owner_relay(
     }
     list.clear(mut block.data)
     list.append(mut block.data, message)
+    // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the owner
+    // holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send returns one
     let _ = channel.try_send(owner.link.relay, RoomMessage(owner.id, take block))
     Ok(true)
 }
@@ -578,6 +594,9 @@ fn room_owner_live(mut owner: RoomOwner) -> Option[Box[RoomLiveBuffer]] {
                 return Some(take buffer)
             }
         }
+        // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
+        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
+        // returns one
         let _ = channel.try_send(owner.link.relay, Back(owner.id, take buffer))
     }
     None
@@ -796,6 +815,9 @@ fn wire_room_sent[C: send](mut st: WireRow[C], take buffer: Box[RoomLiveBuffer])
     st.transport.busy = false
     st.turn.output.room_pass = None
     if let Some(rooms) = st.work.state.retained.rooms {
+        // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
+        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
+        // returns one
         let _ = channel.try_send(rooms.link.relay, Back(rooms.id, take buffer))
     }
 }

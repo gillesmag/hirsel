@@ -76,6 +76,9 @@ fn run_connect_job(take job: ConnectJob) waits {
                 )
             },
             Error(take err) => {
+                // try_send-drop-ok: the 8-slot inbox holds every result; one attempt runs at a time
+                // and drain_completions empties it each turn, before which at most a cancelled
+                // attempt and its successor can send
                 let _ = channel.try_send(done, ConnectRouteErr(op_id, attempt_id, take err))
                 // wake-only: a pending wake already wakes the receiver
                 let _ = channel.try_send(wake, WAKE_COMPLETION)
@@ -85,12 +88,18 @@ fn run_connect_job(take job: ConnectJob) waits {
     }
     match wire_client.handshake_once(dest, keys, take token, within_ms, bookmark) {
         Ok(take handshaked) => {
+            // try_send-drop-ok: the 8-slot inbox holds every result; one attempt runs at a time and
+            // drain_completions empties it each turn, before which at most a cancelled attempt and
+            // its successor can send
             let _ = channel.try_send(
                 done,
                 ConnectOk(op_id, attempt_id, take handshaked, take resolved_route),
             )
         },
         Error((take err, code, welcomed)) => {
+            // try_send-drop-ok: the 8-slot inbox holds every result; one attempt runs at a time and
+            // drain_completions empties it each turn, before which at most a cancelled attempt and
+            // its successor can send
             let _ = channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))
         },
     }
@@ -150,6 +159,8 @@ type ActorState[B: shareable + send, P: send] {
     book: Arc[B],
     out_tx: Sender[Envelope[B, P]],
     pending_out: Deque[Envelope[B, P]],
+    // Pages in pending_out: held, but their guards are still in the actor.
+    queued_pages: u64,
     cmd_rx: Receiver[Command],
     cmd_done_tx: Sender[u64],
     release_tx: Sender[ReleaseCredit],
@@ -244,11 +255,29 @@ fn ring_ui[B: shareable + send, P: send](mut a: ActorState[B, P]) {
     }
 }
 
+// The release inbox holds one credit for every page that has left the actor: a page the reader
+// holds, a page in the output channel, or a released page whose credit the actor has not drained.
+fn release_slots(limits: Limits) -> u64 noalloc {
+    limits.page_slots + 8u64
+}
+
 fn flush_out[B: shareable + send, P: send](mut a: ActorState[B, P]) {
     while let Some(take env) = deque.pop_front(mut a.pending_out) {
+        let page = match view env {
+            EnvPage(_) => true,
+            _ => false,
+        }
+        // A page leaves only while its credit has a slot: a ReleaseGuard never meets a full inbox.
+        if page && map.len(a.held_pages) - a.queued_pages >= release_slots(a.limits) {
+            deque.push_front(mut a.pending_out, take env)
+            return
+        }
         match channel.try_send(a.out_tx, take env) {
             Ok(()) => {
                 a.output_published_this_round = true
+                if page {
+                    a.queued_pages -= 1u64
+                }
             },
             Error(Full(take held)) => {
                 deque.push_front(mut a.pending_out, take held)
@@ -436,6 +465,7 @@ fn publish_unit[B: shareable + send, P: send](
         guard: take guard,
     )
     deque.push_back(mut a.pending_out, EnvPage(take page))
+    a.queued_pages += 1u64
     flush_out(mut a)
     let _ = is_reserve
     Ok(())
@@ -1000,6 +1030,7 @@ fn actor_main[B: shareable + send, P: send](take seed: ActorSeed[B, P]) -> Close
         book: take initial_book,
         out_tx: take out_tx,
         pending_out: deque.new(),
+        queued_pages: 0u64,
         cmd_rx: take cmd_rx,
         cmd_done_tx: take cmd_done_tx,
         release_tx: take release_tx,
@@ -1159,7 +1190,7 @@ fn open_impl[B: shareable + send, P: send](
     let (
         take release_tx,
         take release_rx,
-    ): (Sender[ReleaseCredit], Receiver[ReleaseCredit]) = channel.new(limits.page_slots + 8u64)
+    ): (Sender[ReleaseCredit], Receiver[ReleaseCredit]) = channel.new(release_slots(limits))
     let (take stop_tx, take stop_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
     let (take actor_wake_tx, take actor_wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
     let (

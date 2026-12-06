@@ -72,6 +72,8 @@ fn grant_room_handles[G: send, H: shareable + inert + send](
     }
     let rooms = arc.new(take found)
     for _ in 0u64 .. c.local_members {
+        // try_send-drop-ok: caller-owned grant channel; a handle it has no room for is a membership
+        // never made, and carries no state
         let _ = channel.try_send(
             to,
             RoomHandle(
@@ -358,6 +360,9 @@ fn local_live(mut m: LocalMember, mut parts: List[Part]) -> bool {
                 told = true
             }
         }
+        // try_send-drop-ok: the relay inbox reserves relay_tokens per owner, one per token the
+        // owner holds (seats, carriers, blocks, desk, bell, gone, two buffers), and this send
+        // returns one
         let _ = channel.try_send(m.owner.link.relay, Back(m.owner.id, take filled))
     }
     told

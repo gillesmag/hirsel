@@ -1211,6 +1211,8 @@ fn room_drop_desk(mut relay: RoomRelay, id: RoomSession) {
     }
     if let Some(take removed) = map.remove(mut relay.desks, id) {
         let out = channel.sender(removed.out)
+        // try_send-drop-ok: the owner inbox reserves owner_tokens, one per token the relay may
+        // return (seats, carriers, blocks, two buffers, the desk)
         let _ = channel.try_send(out, ClosedDesk(take removed))
     }
 }

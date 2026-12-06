@@ -804,6 +804,8 @@ resource type SessionStreamOwner: send {
     armed: bool
 } drop(guard) {
     if guard.armed {
+        // try_send-drop-ok: session_inbox_capacity reserves a terminal observation per slot, and
+        // each seat sends this once
         let _ = channel.try_send(guard.to, SessionEnding(guard.id, Draining))
     }
 }

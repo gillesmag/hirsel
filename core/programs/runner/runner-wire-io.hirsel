@@ -365,6 +365,8 @@ fn port_try(port: WirePort, take sent: WireEvent) -> Result[(), SendError[WireEv
         },
         NotedInbox(to, note, value) => {
             let sent_event = channel.try_send(to, take sent)
+            // wake-only: the event is already in the waiter's inbox; the note only wakes it, and it
+            // drains the inbox on every wake
             let _ = channel.try_send(note, value)
             take sent_event
         },
@@ -381,6 +383,8 @@ fn port_send(port: WirePort, take sent: WireEvent) -> Result[(), Closed[WireEven
         },
         NotedInbox(to, note, value) => {
             let sent_event = channel.send(to, take sent)
+            // wake-only: the event is already in the waiter's inbox; the note only wakes it, and it
+            // drains the inbox on every wake
             let _ = channel.try_send(note, value)
             take sent_event
         },

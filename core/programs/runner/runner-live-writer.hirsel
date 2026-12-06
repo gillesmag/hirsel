@@ -56,6 +56,8 @@ fn publish_ready(
 ) -> Result[(), StartError] waits {
     if let Some(obs) = observer {
         if let Some(to) = obs.writer {
+            // try_send-drop-ok: fresh cap-1 slot per Place; Ready is published once, so this is its
+            // only send
             let _ = channel.try_send(to, LiveWriter(head: channel.sender(head_to)))
         }
     }

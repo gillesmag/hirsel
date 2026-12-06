@@ -1,11 +1,11 @@
-fn flight_law_empty(samples: Receiver[HostReply]) noalloc {
+fn flight_law_empty(samples: Receiver[HostOut]) noalloc {
     if let Error(Empty) = channel.try_receive(samples) {} else {
         fail("the lifecycle mailbox had an unexpected diagnostic")
     }
 }
 
 fn flight_law_recorder(
-    to: Sender[HostReply],
+    to: Sender[HostOut],
     clock: Clock,
     enabled: bool,
 ) -> Option[FlightRecorder] noalloc {
@@ -23,7 +23,7 @@ fn flight_law_recorder(
 fn flight_law_arm(random: Random, enabled: bool) -> (Bytes, Option[FlightSample]) waits {
     let (time, take control) = provide.clock(0, 100)
     let mut ticks = take control
-    let (diagnostics, samples): (Sender[HostReply], Receiver[HostReply]) = channel.new(2)
+    let (diagnostics, samples): (Sender[HostOut], Receiver[HostOut]) = channel.new(2)
     let recorder = result.unwrap(
         bound bytes 0u64 {
             flight_law_recorder(diagnostics, time, enabled)
@@ -112,7 +112,7 @@ fn flight_law_arm(random: Random, enabled: bool) -> (Bytes, Option[FlightSample]
         fail("the transaction did not return")
     }
     assert(result.unwrap(std.codec.decode(codec, body)) == Ok(7u64))
-    let report = if let Ok(PlaceFlight(sample)) = channel.try_receive(samples) {
+    let report = if let Ok(Reply(PlaceFlight(sample))) = channel.try_receive(samples) {
         Some(sample)
     } else {
         None
@@ -144,7 +144,7 @@ fn runner_flight_deadline_and_mailbox_loss() -> Result[(), String] {
     let mut ticks = take control
     let (to, samples) = result.unwrap(
         bound bytes 8192u64 {
-            let diagnostic: (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
+            let diagnostic: (Sender[HostOut], Receiver[HostOut]) = channel.new(2u64)
             take diagnostic
         },
     )
@@ -172,18 +172,18 @@ fn runner_flight_deadline_and_mailbox_loss() -> Result[(), String] {
         clock.advance_to(mut ticks, i * 60000000000 + 100000000)
         flight_complete(mut on, began, 100000000, false, true)
     }
-    let Ok(PlaceFlight(first)) = channel.try_receive(samples) else {
+    let Ok(Reply(PlaceFlight(first))) = channel.try_receive(samples) else {
         fail("the lifecycle mailbox lost the first diagnostic")
     }
     assert(first.deadline_miss && first.total_ns == 100000000)
     assert(first.worker_ns == None && first.store_reply_ns == None && first.lost == 0)
-    let Ok(PlaceFlight(second)) = channel.try_receive(samples) else {
+    let Ok(Reply(PlaceFlight(second))) = channel.try_receive(samples) else {
         fail("the lifecycle mailbox lost the second diagnostic")
     }
     assert(second.total_ns == 60100000000 && second.suppressed == 3 && second.observed == 4)
     flight_law_empty(samples)
     flight_complete(mut on, began, 100000000, false, true)
-    let Ok(PlaceFlight(next)) = channel.try_receive(samples) else {
+    let Ok(Reply(PlaceFlight(next))) = channel.try_receive(samples) else {
         fail("the next diagnostic did not carry the full-mailbox count")
     }
     assert(next.observed == 9 && next.lost == 8)

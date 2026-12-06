@@ -97,6 +97,7 @@ fn publish_phase(
         send_status(observe, current)?
     }
     if let Some(to) = watch {
+        // try_send-drop-ok: the watch has six slots and operate passes it to six phases only
         let _ = channel.try_send(to, phase)
     }
     Ok(())

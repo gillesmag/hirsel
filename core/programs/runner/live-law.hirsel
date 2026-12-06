@@ -762,3 +762,94 @@ pub fn live_stale_attempts_crash_durable_and_worker_admission(
     }
     Ok(())
 }
+
+/// bug: a reader that holds more pages than the release inbox holds and then drops them all loses
+/// the overflow `ReleaseCredit`s, so those pages stay charged and held for the session's life.
+/// oracle: every page is released before close, so `held_pages_at_close` is 0 (DESIGN: a page is
+/// held from publication until its `Held` is released).
+@test
+pub fn live_release_credits_survive_a_full_release_inbox(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+) -> Result[(), ()] waits {
+    let (dialer, _inbox) = result.unwrap(std.wsock.dials(1u64))
+    let (wake_tx, wake_rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let mut access = default_access(Dial(dialer), Anonymous)
+    access.auto_connect = false
+    let mut limits = default_limits(Anonymous)
+    // The release inbox holds page_slots + 8 = 10 credits.
+    limits.page_slots = 2u64
+    let mut s = result
+        .unwrap(open_notifying(
+        tasks,
+        clock,
+        random,
+        take access,
+        limits,
+        law_binding(),
+        wake_tx,
+        1u64,
+        posted_wake(),
+    ))
+    // Thirty offline calls with deadlines 20 ms apart: each expiry publishes its own fate page.
+    let calls = 30u64
+    let mut ms = 0u32
+    for _ in 0u64 .. calls {
+        ms += 20u32
+        let _ = result.unwrap(submit_call(mut s, 1u32, b"\x01", Some(ms), None))
+    }
+    let mut held: List[Held[LawPub]] = list.new()
+    let mut fates = 0u64
+    let hold_until = std.clock.deadline_after_ms(host.mono_ns(clock), 900u64)
+    while host.mono_ns(clock) < hold_until {
+        match pull(mut s, limits.hard) {
+            Page(take p) => {
+                if let UnitBatch(_, _, _, found) = publication(p).unit {
+                    fates += list.len(found)
+                }
+                list.push(mut held, take p)
+            },
+            Notice(_) => (),
+            NeedBudget(_) => fail("a fate page exceeded the hard budget"),
+            Empty => {
+                let _ = channel.receive_until(wake_rx, At(clock, hold_until))
+            },
+        }
+    }
+    // Drop every held page at once: more credits than the release inbox holds.
+    for take p in take held {
+        release(take p)
+    }
+    let until = std.clock.deadline_after_ms(host.mono_ns(clock), 5000u64)
+    while fates < calls {
+        match pull(mut s, limits.hard) {
+            Page(take p) => {
+                if let UnitBatch(_, _, _, found) = publication(p).unit {
+                    fates += list.len(found)
+                }
+                release(take p)
+            },
+            Notice(_) => (),
+            NeedBudget(_) => fail("a fate page exceeded the hard budget"),
+            Empty => {
+                if let Error(_) = channel.receive_until(wake_rx, At(clock, until)) {
+                    fail("timed out before every fate arrived")
+                }
+            },
+        }
+    }
+    // Let the actor take the last credits before it stops.
+    let settle = std.clock.deadline_after_ms(host.mono_ns(clock), 200u64)
+    while host.mono_ns(clock) < settle {
+        let _ = channel.receive_until(wake_rx, At(clock, settle))
+        if let Page(take p) = pull(mut s, limits.hard) {
+            release(take p)
+        }
+    }
+    let report = close(take s)
+    if report.held_pages_at_close != 0u64 {
+        fail("released pages stayed held: their credits were dropped")
+    }
+    Ok(())
+}

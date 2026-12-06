@@ -640,7 +640,7 @@ fn wire_row_turn[C: send](
                     Some(RoomUnit(take sent)) => wire_room_sent(mut row, take sent),
                     Some(Whole(take notify)) => {
                         if let Some(take report) = take notify {
-                            let _ = channel.try_send(
+                            let _ = channel.try_send( // try_send-drop-ok: requester-owned reply
                                 report,
                                 host.mono_ns(row.turn.turn_route.clock),
                             )
@@ -650,6 +650,7 @@ fn wire_row_turn[C: send](
                             wire_credit_sent(mut row, mut shared, take sent)
                         }
                         if let Some(relay) = row.work.state.writes.reader_relay {
+                            // try_send-drop-ok: the leg waits for one ack per frame on this cap-1 slot
                             let _ = channel.try_send(relay.sent, ())
                         }
                         if row.work.state.writes.sending_reader_reset {

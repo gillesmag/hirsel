@@ -90,14 +90,14 @@
     "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-wire-listener.hirsel": {
-    "lines": 2619,
-    "raise_revision": 5,
-    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
+    "lines": 2620,
+    "raise_revision": 6,
+    "reason": "30387 sweep B: a try_send drop marker that cannot share its statement's line"
   },
   "core/programs/runner/runner-wire-owner.hirsel": {
-    "lines": 2384,
-    "raise_revision": 2,
-    "reason": "runner-drain-cut-30338: drain ordered behind earlier Front closes"
+    "lines": 2385,
+    "raise_revision": 3,
+    "reason": "30387 sweep B: a try_send drop marker that cannot share its statement's line"
   },
   "core/programs/runner/runner-wire-service.hirsel": {
     "lines": 2315,

@@ -571,6 +571,8 @@ fn queue_usage_for_caller[B: shareable + send, P: send](a: ActorState[B, P]) -> 
 fn drain_commands[B: shareable + send, P: send](mut a: ActorState[B, P]) waits {
     while let Ok(take cmd) = channel.try_receive(a.cmd_rx) {
         let cmd_bytes = command_payload_bytes(cmd)
+        // try_send-drop-ok: capacity is command_slots, and the Session frees a slot only when it
+        // takes this release, so in-flight commands and untaken releases never exceed it
         let _ = channel.try_send(a.cmd_done_tx, cmd_bytes)
         if a.terminal {
             let ticket = command_ticket(cmd)

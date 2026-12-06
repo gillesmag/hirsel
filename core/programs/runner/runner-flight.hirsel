@@ -1,7 +1,7 @@
 // The recorder uses the existing serving lifecycle mailbox. The Head only offers
 // scalar timings, so a busy or closed diagnostic sink cannot delay a Store reply.
 type FlightRecorder: send {
-    to: Sender[HostReply],
+    to: Sender[HostOut],
     clock: Clock,
     config: FlightConfig,
     last: Option[u64],
@@ -78,7 +78,7 @@ fn flight_recorder(
 }
 
 fn flight_reports(
-    to: Sender[HostReply],
+    to: Sender[HostOut],
     clock: Clock,
     config: FlightConfig,
 ) -> FlightRecorder noalloc {
@@ -143,7 +143,7 @@ fn flight_complete(
             suppressed: active.suppressed,
             lost: active.lost,
         )
-        if let Ok(()) = channel.try_send(active.to, PlaceFlight(sample)) {
+        if let Ok(()) = channel.try_send(active.to, Reply(PlaceFlight(sample))) {
             active.last = Some(now)
             active.observed = 0
             active.suppressed = 0

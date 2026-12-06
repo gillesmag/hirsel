@@ -1,45 +1,5 @@
 # Unjustified sites known on main. Delete a row when its site is fixed or justified.
 # rule	path	call	owner: what a dropped send or an unbounded read loses
-try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send(done, ConnectRouteErr(op_id, attempt_id, take err))	S&R: Connect* completion: the actor never learns the connect finished
-try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send( done, ConnectOk(op_id, attempt_id, take handshaked, take resolved_route), )	S&R: Connect* completion: the actor never learns the connect finished
-try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))	S&R: Connect* completion: the actor never learns the connect finished
-try-send-drop	core/programs/runner/live-queue.hirsel	channel.try_send(a.cmd_done_tx, cmd_bytes)	S&R: command byte release: queue credit never returns
-try-send-drop	core/programs/runner/live-types.hirsel	channel.try_send(guard.to, ReleaseCredit(page_id: guard.page_id, cost: guard.cost))	S&R: ReleaseCredit: page credit never returns
-try-send-drop	core/programs/runner/runner-host-wire.hirsel	channel.try_send(sent, ())	S&R: sent ack: the sender never learns the frame went out
-try-send-drop	core/programs/runner/runner-lifecycle.hirsel	channel.try_send(guard.to, SessionEnding(guard.id, Draining))	S&R: SessionEnding: the session never learns it is draining
-try-send-drop	core/programs/runner/runner-live-writer.hirsel	channel.try_send(to, LiveWriter(head: channel.sender(head_to)))	S&R: LiveWriter handle: the requester never gets the writer
-try-send-drop	core/programs/runner/runner-local-status.hirsel	channel.try_send(to, phase)	S&R: phase: the status watcher misses a phase change
-try-send-drop	core/programs/runner/runner-mint.hirsel	channel.try_send(lease.returned, take job)	S&R: returned job: the mint lease pool loses a job
-try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( announce_probe, PlaceChargeProbe( serve: channel.sender(serve_to), publisher: share_post(pub_to), front: replace(mut front_control, None), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( app_to, order.min( std.clock.deadline_after_ms(started, bounds.grace_ms), std.clock.deadline_after_ms(started, app_drain_ms), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(done, ())	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-room-local.hirsel	channel.try_send( to, RoomHandle( link: copy_room_link(link), publisher: share_post(pub_to), config: clone(c), caller: clone(caller), rooms: arc.share(rooms), ), )	S&R: RoomHandle: the requester never gets the room handle
-try-send-drop	core/programs/runner/runner-room-local.hirsel	channel.try_send(m.owner.link.relay, Back(m.owner.id, take filled))	S&R: Back: the relay never gets its buffer back
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(lease.relay, RoomGone(lease.id, token))	S&R: RoomGone: the relay keeps a dead room lease
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(link.relay, Desk(box.new(take desk)))	S&R: Desk: the relay loses a desk
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, Enter(owner.id, take room_seat))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(relay, RoomPost(id, take carrier))	S&R: RoomPost: a posted room message is lost
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, Ring(owner.id, token))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, RoomGone(owner.id, token))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, RoomMessage(owner.id, take block))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, Back(owner.id, take buffer))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
-try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(rooms.link.relay, Back(rooms.id, take buffer))	S&R: Back: the relay never gets its buffer back
-try-send-drop	core/programs/runner/runner-room-relay.hirsel	channel.try_send(out, ClosedDesk(take removed))	S&R: ClosedDesk: the owner never learns a desk closed
-try-send-drop	core/programs/runner/runner-wire-io.hirsel	channel.try_send(note, value)	S&R: note value: the caller misses a wire note
-try-send-drop	core/programs/runner/runner-wire-io.hirsel	channel.try_send(note, value)	S&R: note value: the caller misses a wire note
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(taken, ())	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( control.head, HoldReaderCapture(box.new(ReaderHoldAdmission(request: take request))), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( reply, (place_charge_free(), table_charge, owner_count, quiet), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(applied, ())	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(reply, map.len(refusing) + map.len(site_workers))	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(front_taken, ())	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( leave, SessionPool(to: take regenerate_to, wake: channel.sender(to)), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( announce, PlaceChargeProbe( serve: channel.sender(to), publisher: share_post(to_publisher), front: None, ), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-wire-owner.hirsel	channel.try_send( report, host.mono_ns(row.turn.turn_route.clock), )	S&R: turn report: the owner misses a turn timing report
-try-send-drop	core/programs/runner/runner-wire-owner.hirsel	channel.try_send(relay.sent, ())	S&R: sent ack: the relay never learns the frame went out
-try-send-drop	core/programs/runner/runner.hirsel	channel.try_send(to, OwnerLeft(latest.read(lease.identity).number))	S&R: OwnerLeft: the lease holder never learns the owner left
-try-send-drop	core/programs/runner/wire_client.hirsel	channel.try_send(note.to, note.value)	S&R: note value: the caller misses a wire note
-try-send-drop	core/programs/runner/wire_client.hirsel	channel.try_send(shut, (high << 8u16) | low)	S&R: close code: the peer never gets the shutdown code
 try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(link.bell, link.slot)	S&R: bell slot/report: the stream slot or report is lost
 try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(link.reports, take report)	S&R: bell slot/report: the stream slot or report is lost
 try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(reports, take report)	S&R: bell slot/report: the stream slot or report is lost

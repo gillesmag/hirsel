@@ -194,6 +194,7 @@ resource type ReleaseGuard: send {
     to: Sender[ReleaseCredit],
     wake: Sender[u64],
 } drop(guard) {
+    // try_send-drop-ok: flush_out lets a page leave the actor only while its credit has a slot
     let _ = channel.try_send(guard.to, ReleaseCredit(page_id: guard.page_id, cost: guard.cost))
     // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(guard.wake, WAKE_RELEASE)

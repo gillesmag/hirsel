@@ -34,19 +34,18 @@ fn open_deposed(problem: StartError) -> Option[(store.Claim, Option[store.Origin
 
 fn depose(
     mut serving: Option[Task[()]],
-    hosting: Option[HostControl],
+    take hosting: Option[HostControl],
     actual: store.Claim,
     origin: Option[store.Origin],
 ) waits {
     if let Some(take handle) = replace(mut serving, None) {
         let _ = task.cancel_join(take handle)
     }
-    if let Some(host) = hosting {
-        let _ = channel.send(
-            host.answer,
+    if let Some(take host) = take hosting {
+        let _ = finish_control(
+            take host,
             PlaceDeposed(actual.epoch, clone(actual.holder), clone(origin)),
         )
-        if let Ok(()) = channel.receive(host.sent) {}
     }
 }
 
@@ -56,12 +55,12 @@ fn deposed_line(pair: store.Claim) -> String {
     line
 }
 
-fn forward_first_write(take notice: (Receiver[u64], Sender[HostReply])) -> () waits {
+fn forward_first_write(take notice: (Receiver[u64], Sender[HostOut])) -> () waits {
     let (take from, take answer) = take notice
     let first = channel.receive(from)
     let _ = take from
     if let Ok(at) = first {
-        let _ = channel.send(answer, PlaceWriteAck(at))
+        let _ = channel.send(answer, Reply(PlaceWriteAck(at)))
     }
 }
 
@@ -321,9 +320,12 @@ pub type KeepImport: send {
     answer: Sender[Result[Inline[u8, 32], store.DeployError]]
 }
 
+// What the host writer takes. `Last` is the control stream's final reply: the writer sends it
+// and ends, so a task that joins the writer knows that reply reached the socket.
+type HostOut: send = Reply(HostReply) | Last(HostReply)
+
 type HostControl {
-    answer: Sender[HostReply],
-    sent: Receiver[()],
+    answer: Sender[HostOut],
     reading: Task[()],
     writing: Task[bool],
     ack: Sender[u64],
@@ -335,7 +337,7 @@ type HostReader: send {
     read_control: HostControlRead,
     to_head: Sender[HeadInput],
     life: Sender[LifeEvent],
-    answer: Sender[HostReply],
+    answer: Sender[HostOut],
     scratch: Dir,
     clock: Clock,
     maximum: u64,
@@ -344,8 +346,7 @@ type HostReader: send {
 
 type HostWriter: send {
     output: WriteHalf,
-    responses: Receiver[HostReply],
-    sent: Sender[()]
+    responses: Receiver[HostOut],
 }
 
 pub type RowApplication: send {
@@ -520,7 +521,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 } else {
                     host_archive_policy(life, take proof)
                 }
-                if let Error(_) = channel.send(answer, PlaceArchivePolicy(take result)) {
+                if let Error(_) = channel.send(answer, Reply(PlaceArchivePolicy(take result))) {
                     return
                 }
                 continue
@@ -564,7 +565,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 ) => PlaceCutover(clone(a), CutRefused("Store acceptance required")),
                 _ => PlaceRefused("Store acceptance required"),
             }
-            let _ = channel.send(answer, take reply)
+            let _ = channel.send(answer, Reply(take reply))
             continue
         }
         let host_result: HostReply = match take request {
@@ -679,7 +680,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 PlaceAborted
             },
         }
-        if let Error(_) = channel.send(answer, take host_result) {
+        if let Error(_) = channel.send(answer, Reply(take host_result)) {
             return
         }
     }
@@ -710,7 +711,7 @@ fn host_archive_policy(
 
 fn finish_control(take host: HostControl, take report: HostReply) -> Result[(), StartError] waits {
     let HostControl(answer: take answer, writing: take writer, ..) = take host
-    if let Error(_) = channel.send(answer, take report) {
+    if let Error(_) = channel.send(answer, Last(take report)) {
         return Error(Missing("wake lifecycle"))
     }
     if let Ok(true) = task.join(take writer) {
@@ -721,26 +722,18 @@ fn finish_control(take host: HostControl, take report: HostReply) -> Result[(), 
 }
 
 fn host_writer(take writer: HostWriter) -> bool waits {
-    let HostWriter(output: take output, responses: take responses, sent: take sent) = take writer
+    let HostWriter(output: take output, responses: take responses) = take writer
     let mut socket = take output
-    while let Ok(take host_result) = channel.receive(responses) {
-        let diagnostic = match host_result {
-            PlaceFlight(_) => true,
-            _ => false,
-        }
-        let terminal = match host_result {
-            WakeReport(_) => true,
-            PlaceDrained => true,
-            _ => false
+    while let Ok(take next) = channel.receive(responses) {
+        let (host_result, last) = match take next {
+            Reply(take reply) => (take reply, false),
+            Last(take reply) => (take reply, true),
         }
         if !send_control(mut socket, host_result) {
             return false
         }
-        if terminal {
+        if last {
             return true
-        }
-        if !diagnostic {
-            let _ = channel.try_send(sent, ())
         }
     }
     false
@@ -762,12 +755,11 @@ fn start_host_control(
         return Ok(None)
     }
     let (take input, take output) = net.split(take control)
-    let (answer, responses): (Sender[HostReply], Receiver[HostReply]) = channel.new(2u64)
-    let (notice, sent): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (answer, responses): (Sender[HostOut], Receiver[HostOut]) = channel.new(2u64)
     let writer = task.spawn(
         tasks,
         bytes HOST_WRITER_BYTES,
-        HostWriter(output: take output, responses: take responses, sent: take notice),
+        HostWriter(output: take output, responses: take responses),
         host_writer,
     )
     let reader = task.spawn(
@@ -791,7 +783,6 @@ fn start_host_control(
     let acknowledging = task.spawn(tasks, bytes HOST_ACK_BYTES, take request, forward_first_write)
     Ok(Some(HostControl(
         answer: take answer,
-        sent: take sent,
         reading: take reader,
         writing: take writer,
         ack: take ack,

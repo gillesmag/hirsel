@@ -123,6 +123,8 @@ fn note_out(mut n: Noted) {
         }
     }
     if let Some(note) = n.note {
+        // wake-only: the frame is already queued; a full note channel already holds a wake, and the
+        // waiter drains the queue on every wake
         let _ = channel.try_send(note.to, note.value)
     }
 }
@@ -356,6 +358,7 @@ fn read_frames(take seed: Read, mut noted: Noted) -> () waits {
                     if p.len >= 2u64 {
                         let high: u16 = int.widen(p.data[0u64])
                         let low: u16 = int.widen(p.data[1u64])
+                        // try_send-drop-ok: fresh cap-1 slot; this is its only send
                         let _ = channel.try_send(shut, (high << 8u16) | low)
                     }
                     let _ = channel.send(control, Control(8u8, p))

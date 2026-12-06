@@ -280,7 +280,7 @@ fn serve_place_loop(
         head_to: take head_to,
         connected: take initial_connected,
         routes_to_readers,
-        hosting: take hosting,
+        hosting: take initial_hosting,
         orders: take orders,
         hint_to: take hint_to,
         archive_to: take archive_to,
@@ -297,6 +297,7 @@ fn serve_place_loop(
         probe: take probe,
     ) = take seed
     let mut current = take initial_current
+    let mut hosting = take initial_hosting
     let mut connected = take initial_connected
     let mut heading = take initial_heading
     let mut serving: Option[Task[()]] = None
@@ -385,7 +386,7 @@ fn serve_place_loop(
                     return Ok(Unstarted)
                 }
                 if (report_wake && fenced_drain) || host_drain {
-                    let Some(take control) = take hosting else {
+                    let Some(take control) = replace(mut hosting, None) else {
                         return Error(Missing("wake lifecycle"))
                     }
                     finish_control(
@@ -430,6 +431,8 @@ fn serve_place_loop(
                 if let Some((take listener, take pub_to)) = replace(mut ready, None) {
                     let measure_charge = option.is_some(charge_probe)
                     if let Some(take announce_probe) = replace(mut charge_probe, None) {
+                        // try_send-drop-ok: requester-owned probe reply, taken once; failure means
+                        // it gave up
                         let _ = channel.try_send(
                             announce_probe,
                             PlaceChargeProbe(
@@ -511,6 +514,8 @@ fn serve_place_loop(
                     }
                 }
                 if let Some(app_to) = app_stop {
+                    // try_send-drop-ok: the app's stop slot holds one deadline, and a Place starts
+                    // its drain once
                     let _ = channel.try_send(
                         app_to,
                         order.min(
@@ -567,7 +572,7 @@ fn serve_place_loop(
                             take reported,
                             take archive,
                         )
-                        if let Error(_) = channel.send(control.answer, take opened) {
+                        if let Error(_) = channel.send(control.answer, Reply(take opened)) {
                             return Error(Missing("host control"))
                         }
                     } else {
@@ -628,6 +633,7 @@ fn serve_place_loop(
                 order_head(orders, head_to, true, false, false)
                 wake_serve(serve_to)
                 if let Some(take done) = replace(mut accept_answer, None) {
+                    // try_send-drop-ok: fresh cap-1 slot; this is its only send
                     let _ = channel.try_send(done, ())
                 }
             },
@@ -738,8 +744,10 @@ fn serve_place_loop(
             Settled => if let WaitingToFinish = finishing {
                 finishing = SettledPlace
             },
+            // A cutover's pause and resume repeat for the Place's life, so they go to the status
+            // root only: the watch's six slots carry the four steps, Ready and Draining.
             WritesPaused => if !place_stopping(phase) {
-                publish_phase(status, watch, observer, mut current, Paused)?
+                publish_phase(status, None, observer, mut current, Paused)?
             },
             WritesResumed => match phase {
                 DeferredStop(was_online) => {
@@ -752,7 +760,7 @@ fn serve_place_loop(
                 },
                 DrainingPlace(_) => (),
                 ExpiredPlace(_) => (),
-                _ => publish_phase(status, watch, observer, mut current, Ready)?,
+                _ => publish_phase(status, None, observer, mut current, Ready)?,
             },
             RetirePlace => {
                 finishing = match finishing {
@@ -777,7 +785,7 @@ fn serve_place_loop(
                     },
                     Error(take problem) => {
                         if let Some((take actual, take origin)) = open_deposed(problem) {
-                            depose(mut serving, hosting, actual, origin)
+                            depose(mut serving, replace(mut hosting, None), actual, origin)
                             return Ok(Deposed(take actual, take origin))
                         }
                         if place_online(phase) {
@@ -787,10 +795,9 @@ fn serve_place_loop(
                             }
                             return Error(take problem)
                         }
-                        if let Some(host) = hosting {
-                            let response = place_open_refusal(problem)
-                            let _ = channel.send(host.answer, take response)
-                            if let Ok(()) = channel.receive(host.sent) {}
+                        // The refusal is the stream's last reply: the Place only ends after it.
+                        if let Some(take host) = replace(mut hosting, None) {
+                            let _ = finish_control(take host, place_open_refusal(problem))
                         }
                         if !place_stopping(phase) {
                             if let None = start_failure {

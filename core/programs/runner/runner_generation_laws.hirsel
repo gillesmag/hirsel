@@ -2007,7 +2007,6 @@ fn runner_host_writer_streams_large_describe(
     list.push(mut replies, PlaceWriteAck(77u64))
     let HostControl(
         answer: take answer,
-        sent: take sent,
         reading: take reading,
         writing: take writing,
         ack: take ack,
@@ -2015,12 +2014,11 @@ fn runner_host_writer_streams_large_describe(
     ) = take control
     for take reply in take replies {
         let expected: HostReply = clone(reply)
-        result.unwrap(channel.send(answer, take reply))
+        result.unwrap(channel.send(answer, Reply(take reply)))
         host_writer_expect_reply(mut host_in, take expected)?
-        let _ = channel.receive(sent)
     }
     let wake: HostReply = WakeReport(Some(12345u64))
-    result.unwrap(channel.send(answer, clone(wake)))
+    result.unwrap(channel.send(answer, Last(clone(wake))))
     host_writer_expect_reply(mut host_in, take wake)?
     let _ = take host_out_raw
     let _ = take ack

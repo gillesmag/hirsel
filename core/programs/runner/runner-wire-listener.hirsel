@@ -184,7 +184,7 @@ fn forward_front_admissions(
 
 fn take_front_traffic(take frame: Box[FrontIn], taken: Sender[()]) -> FrontIn {
     let traffic = box.unbox(take frame)
-    let _ = channel.try_send(taken, ())
+    let _ = channel.try_send(taken, ()) // try_send-drop-ok: one ack per payload in flight
     take traffic
 }
 
@@ -818,7 +818,7 @@ fn serve_rows_front_traffic(
         ReaderHoldFrom(caller, take request) => {
             if let ReaderRoute = caller.role {
                 if let Some(control) = lifecycle {
-                    let _ = channel.try_send(
+                    let _ = channel.try_send( // try_send-drop-ok: tail_release resends the hold
                         control.head,
                         HoldReaderCapture(box.new(ReaderHoldAdmission(request: take request))),
                     )
@@ -1411,7 +1411,7 @@ fn serve_rows_loop(
                         mut ready,
                     )?,
                 )
-                let _ = channel.try_send(
+                let _ = channel.try_send( // try_send-drop-ok: requester-owned reply
                     reply,
                     (place_charge_free(), table_charge, owner_count, quiet),
                 )
@@ -1448,7 +1448,7 @@ fn serve_rows_loop(
                 site_lookup = lookup
                 renewing = Some((retired, take holders))
                 renew_settle(mut renewing, None)
-                let _ = channel.try_send(applied, ())
+                let _ = channel.try_send(applied, ()) // try_send-drop-ok: requester-owned ack
             },
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),
             // The check before the next input settles the front.
@@ -1512,6 +1512,7 @@ fn serve_rows_loop(
                 }
             },
             OpeningWorkers(take reply) => {
+                // try_send-drop-ok: requester-owned reply
                 let _ = channel.try_send(reply, map.len(refusing) + map.len(site_workers))
             },
             ServeRetire => {
@@ -1746,7 +1747,7 @@ fn serve_rows_loop(
                 }
                 let arrival = box.unbox(take envelope)
                 if acknowledge {
-                    let _ = channel.try_send(front_taken, ())
+                    let _ = channel.try_send(front_taken, ()) // try_send-drop-ok: one ack in flight
                 }
                 if retiring || serve_closing(lifecycle, time) {
                     continue
@@ -2012,7 +2013,7 @@ fn serve_rows[C: send, S: send](
         regenerated,
     ): (Sender[SessionAllocator[C]], Receiver[SessionAllocator[C]]) = channel.new(1u64)
     if let Some(take leave) = take announce {
-        let _ = channel.try_send(
+        let _ = channel.try_send( // try_send-drop-ok: cap 1, announced once
             leave,
             SessionPool(to: take regenerate_to, wake: channel.sender(to)),
         )
@@ -2568,7 +2569,7 @@ fn serve_wire_until[C: send](
             Receiver[ServeInput],
         ) = channel.new(serve_inbox_capacity(max_sessions))
         if let Some(announce) = take probe {
-            let _ = channel.try_send(
+            let _ = channel.try_send( // try_send-drop-ok: requester-owned reply
                 announce,
                 PlaceChargeProbe(
                     serve: channel.sender(to),

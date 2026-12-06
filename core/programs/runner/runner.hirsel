@@ -1289,6 +1289,8 @@ resource type HeadLease: send {
     if latest.read(lease.identity).number != 0u64 {
         match lease.head {
             LifecycleHead(to) => {
+                // wake-only: the lease publishes dead to live first; note_port sweeps ports whose
+                // live is inactive and next_waiting skips inactive requests
                 let _ = channel.try_send(to, OwnerLeft(latest.read(lease.identity).number))
             },
             ReaderHead(_) => (),

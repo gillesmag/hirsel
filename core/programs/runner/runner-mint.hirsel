@@ -177,6 +177,8 @@ resource type BindReaderLease[G: send]: send {
     returned: Sender[BindReader[G]],
 } drop(lease) {
     if let Some(take job) = replace(mut lease.job, None) {
+        // try_send-drop-ok: one cap-1 slot per supervisor holds its only job, which the supervisor
+        // takes before it lends the next
         let _ = channel.try_send(lease.returned, take job)
     }
 }
