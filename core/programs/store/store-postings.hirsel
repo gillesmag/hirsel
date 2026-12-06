@@ -3,16 +3,15 @@
 pub opaque type Postings[J, K]: shareable + send {
     groups: GroupIndex,
     term: std.codec.Key[J],
-    primary: std.codec.Key[K],
-    dense: bool
+    primary: std.codec.Key[K]
 }
 
 pub fn posting_primary[J, K](p: Postings[J, K]) -> std.codec.Key[K] {
     p.primary
 }
 
-// The store and catalog id that prefix every group key `posting_keys` reads,
-// as `table_identity` names a table's.
+// The store and catalog id that prefix every group key of `p`, as
+// `table_identity` names a table's.
 pub fn posting_identity[J, K](p: Postings[J, K]) -> (StoreId, u32) {
     (p.groups.store, p.groups.id)
 }
@@ -55,24 +54,6 @@ fn posting_address(raw: Bytes, dense: bool) -> (Bytes, u64) {
         return (take base, 1u64 << int.widen(tail_byte & 63))
     }
     (take base, 1u64)
-}
-
-pub fn posting_base[J, K](p: Postings[J, K], raw: Bytes) -> Result[Bytes, Error] {
-    let _ = failure_result_from_rep(catalog.decoded(std.codec.decode_key(p.primary, raw)))?
-    let (take base, _) = posting_address(raw, p.dense)
-    Ok(take base)
-}
-
-fn check_posting_base(base: Bytes, dense: bool) -> Result[(), Error] {
-    if dense {
-        let Some(tail_byte) = list.last(base) else {
-            return Error(failure_from_rep(pages.malformed(0)))
-        }
-        if (tail_byte & 63) != 0 {
-            return Error(failure_from_rep(pages.malformed(list.len(base) - 1)))
-        }
-    }
-    Ok(())
 }
 
 fn member_key(base: Bytes, bit: u64) -> Bytes {
@@ -163,98 +144,7 @@ pub fn postings[J: key, K, V](
             )
         },
     )?
-    Ok(Postings(groups: take groups, term: term, primary: source_table.key, dense: dense))
-}
-
-// A projector mention is keyed by (generation, original key bytes). Qualify
-// its terms by generation and preserve the source key's ordered encoding.
-pub fn generation_postings[J: key, K, V](
-    mut d: Declare,
-    mut t: TableDecl[(u32, Bytes), V],
-    name: String,
-    primary: std.codec.Key[K],
-    by: StaticFn[fn(V) -> List[J]],
-) -> Result[Postings[(u32, J), K], Error] {
-    let source_table = declared_table(t)?
-    let dense = dense_posting_key(primary)
-    let term: std.codec.Key[(u32, J)] = std.codec.key_of()
-    let group: std.codec.Key[((u32, J), Bytes)] = std.codec.key_of()
-    let groups = declare_groups(
-        mut d,
-        t,
-        name,
-        by,
-        group,
-        posting_encoding(dense),
-        scoped fn(record: indexes.Catalog) -> indexes.IndexRegistration {
-            let id = record.id
-            let member_codec: std.codec.Key[K] = primary
-            let binding_table: Table[(u32, Bytes), V] = clone(source_table)
-            let extract: own[send] fn(
-                Bytes,
-                Bytes,
-            ) -> Result[
-                indexes.IndexValue,
-                types.Failure,
-            ] = fn(raw: Bytes, encoded: Bytes) -> Result[indexes.IndexValue, types.Failure] {
-                let (
-                    g,
-                    take member,
-                ) = catalog.decoded(std.codec.decode_key(binding_table.key, encoded))?
-                let v = failure_result_to_rep(row_value(
-                    binding_table.readers,
-                    binding_table.id,
-                    raw,
-                ))?
-                let mut terms: List[(u32, J)] = list.new()
-                let found = (code.callable(by))(v)
-                if list.len(found) != 0 {
-                    let _ = catalog.decoded(std.codec.decode_key(member_codec, member))?
-                }
-                for take word in take found {
-                    list.push(mut terms, (g, take word))
-                }
-                failure_result_to_rep(posting_values(id, terms, term, member, dense))
-            }
-            indexes.index_registration(
-                source_table.id,
-                source_table.readers.current,
-                record,
-                take extract,
-                indexes.entry_key_end(term),
-            )
-        },
-    )?
-    Ok(Postings(groups: take groups, term: term, primary: primary, dense: dense))
-}
-
-pub fn posting_keys[J, K](
-    tx: Tx,
-    p: Postings[J, K],
-    take term: J,
-    base: Bytes,
-) -> Result[List[Bytes], Error] {
-    check_posting_read(tx, p.groups)?
-    check_posting_base(base, p.dense)?
-    let mut group = failure_result_from_rep(catalog.prefix(p.groups.id))?
-    std.codec.encode_key(p.term, mut group, term)
-    list.append(mut group, base)
-    let (
-        members,
-        mask,
-    ) = failure_result_from_rep(txn.read_group(
-        tx.inner,
-        p.groups.encoding,
-        take group,
-        point_event,
-    ))?
-    let mut bits = mask
-    let mut keys: List[Bytes] = list.with_capacity(members)
-    while bits != 0 limit int.widen(int.count_ones(bits)) {
-        list.push(mut keys, member_key(base, int.widen(int.trailing_zeros(bits))))
-        bits = bits & (bits - 1)
-    }
-    Ok(take keys)
+    Ok(Postings(groups: take groups, term: term, primary: source_table.key))
 }
 
 pub opaque scoped type PostingEntries[J, K] {
@@ -310,7 +200,6 @@ pub fn next_posting[J, K](mut r: PostingEntries[J, K]) -> Result[Option[(J, K)],
     if r.bits == 0 {
         let term_codec = r.index.term
         let encoding = r.index.groups.encoding
-        let dense = r.index.dense
         let payload: Option[Arc[Readers[()]]] = None
         let stepped = step_entry(
             mut r.cursor,
@@ -330,7 +219,6 @@ pub fn next_posting[J, K](mut r: PostingEntries[J, K]) -> Result[Option[(J, K)],
                     .decoded(std.codec.take_key_with(key, mut at, term_codec)))?
                 let j: Bytes = clone(list.slice(key, 4, at))
                 let base: Bytes = clone(list.slice(key, at, list.len(key)))
-                check_posting_base(base, dense)?
                 let (_, bits) = group_totals(encoding, raw)?
                 Ok(((take j, take base), bits))
             },
