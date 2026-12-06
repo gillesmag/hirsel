@@ -50,6 +50,8 @@ const H2_STOP_PING_MAX_NS: u64 = 1000000000u64
 
 const H2_NEVER_NS: u64 = 0xffffffffffffffffu64
 
+const H2_RETRY_BACKOFF_NS: u64 = 1000000u64
+
 pub fn h2_front_defaults(max_concurrent_streams: u64) -> H2FrontConfig noalloc {
     let cap = if max_concurrent_streams == 0u64 {
         1u64
@@ -196,6 +198,7 @@ type H2StreamReceipt {
     body_end: u64,
     session: u64,
     count: u64,
+    own_target: bool,
     port: Sender[FrontEvent],
 }
 
@@ -203,6 +206,7 @@ type H2WriteReceipt {
     out_end: u64,
     session: u64,
     count: u64,
+    own_target: bool,
     port: Sender[FrontEvent],
 }
 
@@ -239,6 +243,7 @@ type H2Stream {
     resp_body_done: bool,
     gzip_wanted: bool,
     place_done: bool,
+    own_target: bool,
     // Place exchange identifiers.
     leg_id: LegId,
     session: Option[u64],
@@ -420,7 +425,9 @@ type H2FrontConn {
     tick_at: u64,
     settings_at: u64,
     idle_at: u64,
+    retry_at: u64,
     acked: bool,
+    req_flush_pending: bool,
     scan: H2HeadScan,
     stop_phase: H2StopPhase,
     eof: bool,
@@ -607,46 +614,208 @@ fn h2_send_direct_reply(
     }
 }
 
+type H2ReqFlush: key = ReqFlushDone | ReqFlushProgress | ReqFlushBlocked | ReqFlushClosed
+
+fn h2_arm_retry(mut conn: H2FrontConn, mut h2p: H2FrontPool, now: u64) noalloc {
+    let next = int.saturating_add(now, H2_RETRY_BACKOFF_NS)
+    conn.retry_at = order.min(conn.retry_at, next)
+    h2p.next_deadline = order.min(h2p.next_deadline, conn.retry_at)
+}
+
+fn h2_abort_closed_stream(
+    mut conn: H2FrontConn,
+    mut pool: h2.engine.StreamPool,
+    mut s: H2Stream,
+    req_unconsumed: u64,
+) {
+    if req_unconsumed > 0u64 {
+        h2.engine.consumed(mut conn.c, mut pool, s.id, req_unconsumed)
+    }
+    let _ = h2.engine.reset(mut conn.c, mut pool, s.id, Cancel, mut conn.out)
+    s.state = StreamAborted
+    s.req = None
+    s.resp_head = None
+    s.resp_decoder = None
+    h2_clear_stream_out(mut conn, mut s)
+}
+
 // Forward queued HTTP/1.1 request head and body bytes to the serving FrontGroup as
-// `ReadCredit` allows, crediting H2 receive windows only as body bytes are forwarded.
-fn h2_flush_req_bytes(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, mut s: H2Stream) {
+// `ReadCredit` allows. Checks delivery BEFORE mutating request buffers, `read_credit`,
+// or `h2.engine.consumed`; on `Full`, leaves all three untouched for retry.
+// OwnTarget dispatches locally into `group` so it never self-deadlocks on `group.events`.
+fn h2_flush_req_bytes(
+    mut conn: H2FrontConn,
+    mut pool: h2.engine.StreamPool,
+    mut s: H2Stream,
+    mut group: FrontGroup,
+    out: Option[Sender[FrontIn]],
+) -> H2ReqFlush {
     let Some(session) = s.session else {
-        return
+        return ReqFlushDone
     }
     let to = match view s.port {
         Some(port) => channel.sender(port),
-        None => return,
+        None => return ReqFlushDone,
     }
     let Some(take r_box) = replace(mut s.req, None) else {
-        return
+        return ReqFlushDone
     }
     let mut r = box.unbox(take r_box)
+    let mut progress = false
+    let mut blocked = false
+    let mut closed = false
     while s.read_credit > 0u64 {
-        if let Some((take part, _)) = front_mux_pop_req_slice(mut r.req_head, mut s.read_credit) {
-            let _ = channel.try_send(to, ReadPart(session, take part))
-            continue
-        }
-        if let Some(
-            (take part, take_n),
-        ) = front_mux_pop_req_slice(mut r.req_body, mut s.read_credit) {
-            if !s.chunked_req {
-                let credit = order.min(take_n, r.req_unconsumed)
-                if credit > 0u64 {
-                    r.req_unconsumed -= credit
-                    h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
+        let head_len = list.len(r.req_head)
+        if head_len > 0u64 {
+            let take_n = order.min(head_len, s.read_credit)
+            let part: Bytes = clone(list.slice(r.req_head, 0u64, take_n))
+            if s.own_target {
+                if let Some(place_out) = out {
+                    if front_backlogged(group) {
+                        blocked = true
+                        break
+                    }
+                    if !forward_front_part(mut group, session, take part, place_out) {
+                        closed = true
+                        break
+                    }
+                    front_mux_drop_buf(mut r.req_head, take_n)
+                    s.read_credit -= take_n
+                    progress = true
+                    continue
                 }
-            } else if list.len(r.req_body) == 0u64 && r.req_unconsumed > 0u64 {
-                let credit = r.req_unconsumed
-                r.req_unconsumed = 0u64
-                h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
             }
-            let _ = channel.try_send(to, ReadPart(session, take part))
-            continue
+            match channel.try_send(to, ReadPart(session, take part)) {
+                Ok(()) => {
+                    front_mux_drop_buf(mut r.req_head, take_n)
+                    s.read_credit -= take_n
+                    progress = true
+                    continue
+                },
+                Error(Full(_)) => {
+                    blocked = true
+                    break
+                },
+                Error(Closed(_)) => {
+                    closed = true
+                    break
+                },
+            }
+        }
+        let body_len = list.len(r.req_body)
+        if body_len > 0u64 {
+            let take_n = order.min(body_len, s.read_credit)
+            let part: Bytes = clone(list.slice(r.req_body, 0u64, take_n))
+            if s.own_target {
+                if let Some(place_out) = out {
+                    if front_backlogged(group) {
+                        blocked = true
+                        break
+                    }
+                    if !forward_front_part(mut group, session, take part, place_out) {
+                        closed = true
+                        break
+                    }
+                    front_mux_drop_buf(mut r.req_body, take_n)
+                    s.read_credit -= take_n
+                    if !s.chunked_req {
+                        let credit = order.min(take_n, r.req_unconsumed)
+                        if credit > 0u64 {
+                            r.req_unconsumed -= credit
+                            h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
+                        }
+                    } else if list.len(r.req_body) == 0u64 && r.req_unconsumed > 0u64 {
+                        let credit = r.req_unconsumed
+                        r.req_unconsumed = 0u64
+                        h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
+                    }
+                    progress = true
+                    continue
+                }
+            }
+            match channel.try_send(to, ReadPart(session, take part)) {
+                Ok(()) => {
+                    front_mux_drop_buf(mut r.req_body, take_n)
+                    s.read_credit -= take_n
+                    if !s.chunked_req {
+                        let credit = order.min(take_n, r.req_unconsumed)
+                        if credit > 0u64 {
+                            r.req_unconsumed -= credit
+                            h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
+                        }
+                    } else if list.len(r.req_body) == 0u64 && r.req_unconsumed > 0u64 {
+                        let credit = r.req_unconsumed
+                        r.req_unconsumed = 0u64
+                        h2.engine.consumed(mut conn.c, mut pool, s.id, credit)
+                    }
+                    progress = true
+                    continue
+                },
+                Error(Full(_)) => {
+                    blocked = true
+                    break
+                },
+                Error(Closed(_)) => {
+                    closed = true
+                    break
+                },
+            }
         }
         break
     }
+    if closed {
+        let unconsumed = r.req_unconsumed
+        drop(take r)
+        h2_abort_closed_stream(mut conn, mut pool, mut s, unconsumed)
+        return ReqFlushClosed
+    }
     s.req = Some(box.new(take r))
     h2_stream_gc_req(mut s)
+    if blocked {
+        ReqFlushBlocked
+    } else if progress {
+        ReqFlushProgress
+    } else {
+        ReqFlushDone
+    }
+}
+
+fn h2_flush_pending_reqs(
+    mut conn: H2FrontConn,
+    mut pool: h2.engine.StreamPool,
+    mut group: FrontGroup,
+    out: Option[Sender[FrontIn]],
+) -> (bool, bool) {
+    if !conn.req_flush_pending {
+        return (false, false)
+    }
+    let mut any_progress = false
+    let mut any_blocked = false
+    let order: List[u32] = clone(conn.stream_order)
+    for sid in order {
+        let Some(take held) = map.remove(mut conn.streams, sid) else {
+            continue
+        }
+        let mut s = box.unbox(take held)
+        if s.state == StreamActive && s.read_credit > 0u64 && option.is_some(s.req) {
+            match h2_flush_req_bytes(mut conn, mut pool, mut s, mut group, out) {
+                ReqFlushClosed => {
+                    h2_drop_stream(mut conn, mut pool, take s)
+                    continue
+                },
+                ReqFlushBlocked => {
+                    any_blocked = true
+                },
+                ReqFlushProgress => {
+                    any_progress = true
+                },
+                ReqFlushDone => {},
+            }
+        }
+        map.insert(mut conn.streams, sid, box.new(take s))
+    }
+    conn.req_flush_pending = any_blocked
+    (any_progress, any_blocked)
 }
 
 fn h2_new_stream(
@@ -690,6 +859,7 @@ fn h2_new_stream(
         resp_body_done: false,
         gzip_wanted,
         place_done,
+        own_target: false,
         leg_id,
         session: None,
         read_credit: 0u64,
@@ -859,7 +1029,7 @@ fn h2_open_stream(
         OwnTarget => {
             let leg_id: LegId = (0u64, conn.connection_id, serial)
             let opening = front_mux_opening(source_peer, take method, take path, accepted, trace)
-            let s = h2_new_stream(
+            let mut s = h2_new_stream(
                 take policy,
                 stream_id,
                 StreamActive,
@@ -873,6 +1043,7 @@ fn h2_open_stream(
                 gzip,
                 false,
             )
+            s.own_target = true
             h2_insert_stream(mut conn, take s)
             let leg = MuxRouteLeg(
                 id: leg_id,
@@ -1038,13 +1209,15 @@ fn h2_on_engine_event(
     mut conn: H2FrontConn,
     mut pool: h2.engine.StreamPool,
     mut scratch: h2.engine.Scratch,
-    group_events: Sender[FrontEvent],
-    routing: Option[FrontRouting],
-    clock: Clock,
-    tasks: Tasks,
+    mut group: FrontGroup,
+    out: Option[Sender[FrontIn]],
     ev: h2.engine.Event,
     chunk: Bytes,
 ) waits {
+    let group_events = channel.sender(group.events)
+    let routing = share_front_routing(group.routing)
+    let clock = group.clock
+    let tasks = group.tasks
     match ev {
         Head(
             stream,
@@ -1118,8 +1291,16 @@ fn h2_on_engine_event(
                 s.req_ended = true
             }
             s.req = Some(box.new(take r))
-            h2_flush_req_bytes(mut conn, mut pool, mut s)
-            map.insert(mut conn.streams, stream, box.new(take s))
+            match h2_flush_req_bytes(mut conn, mut pool, mut s, mut group, out) {
+                ReqFlushClosed => h2_drop_stream(mut conn, mut pool, take s),
+                ReqFlushBlocked => {
+                    conn.req_flush_pending = true
+                    map.insert(mut conn.streams, stream, box.new(take s))
+                },
+                _ => {
+                    map.insert(mut conn.streams, stream, box.new(take s))
+                },
+            }
         },
         Trailers(stream) => {
             let Some(take held) = map.remove(mut conn.streams, stream) else {
@@ -1144,7 +1325,16 @@ fn h2_on_engine_event(
                     s.req = Some(box.new(take r))
                 }
                 s.req_ended = true
-                h2_flush_req_bytes(mut conn, mut pool, mut s)
+                match h2_flush_req_bytes(mut conn, mut pool, mut s, mut group, out) {
+                    ReqFlushClosed => {
+                        h2_drop_stream(mut conn, mut pool, take s)
+                        return
+                    },
+                    ReqFlushBlocked => {
+                        conn.req_flush_pending = true
+                    },
+                    _ => {},
+                }
             }
             map.insert(mut conn.streams, stream, box.new(take s))
         },
@@ -1169,10 +1359,8 @@ fn h2_feed_chunk(
     mut conn: H2FrontConn,
     mut pool: h2.engine.StreamPool,
     mut scratch: h2.engine.Scratch,
-    group_events: Sender[FrontEvent],
-    routing: Option[FrontRouting],
-    clock: Clock,
-    tasks: Tasks,
+    mut group: FrontGroup,
+    out: Option[Sender[FrontIn]],
     chunk: Bytes,
 ) -> bool waits {
     let mut at = 0u64
@@ -1181,17 +1369,7 @@ fn h2_feed_chunk(
             Ok(NeedMore) => return true,
             Ok(
                 ev,
-            ) => h2_on_engine_event(
-                mut conn,
-                mut pool,
-                mut scratch,
-                group_events,
-                routing,
-                clock,
-                tasks,
-                ev,
-                chunk,
-            ),
+            ) => h2_on_engine_event(mut conn, mut pool, mut scratch, mut group, out, ev, chunk),
             Error(_) => return false,
         }
     }
@@ -1327,10 +1505,10 @@ fn h2_transfer_stream_receipts(mut conn: H2FrontConn, mut s: H2Stream, mut o: H2
             break
         }
         if let Some(take r) = deque.pop_front(mut o.receipts) {
-            let H2StreamReceipt(body_end: _, session, count, port: take port) = take r
+            let H2StreamReceipt(body_end: _, session, count, own_target, port: take port) = take r
             deque.push_back(
                 mut conn.receipts,
-                H2WriteReceipt(out_end, session, count, port: take port),
+                H2WriteReceipt(out_end, session, count, own_target, port: take port),
             )
         }
     }
@@ -1339,22 +1517,59 @@ fn h2_transfer_stream_receipts(mut conn: H2FrontConn, mut s: H2Stream, mut o: H2
     }
 }
 
-fn h2_emit_committed_receipts(mut conn: H2FrontConn) {
+// Peek before popping: pop only once emitted (or target Closed). On Full, leave
+// the receipt at the front of `conn.receipts` and return false so the caller arms retry.
+fn h2_emit_committed_receipts(
+    mut conn: H2FrontConn,
+    mut group: FrontGroup,
+    out: Option[Sender[FrontIn]],
+) -> bool {
+    let mut blocked = false
     loop {
-        let ready = match deque.front(conn.receipts) {
-            Some(r) => r.out_end <= conn.out_written,
-            None => false,
+        let next = match deque.front(conn.receipts) {
+            Some(
+                r,
+            ) if r.out_end
+                <= conn
+                    .out_written => Some((
+                r.session,
+                r.count,
+                r.own_target,
+                channel.sender(r.port),
+            )),
+            _ => None,
         }
-        if !ready {
+        let Some((session, count, own_target, take port)) = take next else {
             break
         }
-        if let Some(take r) = deque.pop_front(mut conn.receipts) {
-            let _ = channel.try_send(r.port, ToPlace(Written(r.session, r.count)))
+        if own_target {
+            if let Some(place_out) = out {
+                if front_backlogged(group) {
+                    blocked = true
+                    break
+                }
+                let _ = deque.pop_front(mut conn.receipts)
+                let _ = front_send(mut group, place_out, Written(session, count))
+                continue
+            }
+        }
+        match channel.try_send(port, ToPlace(Written(session, count))) {
+            Ok(()) => {
+                let _ = deque.pop_front(mut conn.receipts)
+            },
+            Error(Closed(_)) => {
+                let _ = deque.pop_front(mut conn.receipts)
+            },
+            Error(Full(_)) => {
+                blocked = true
+                break
+            },
         }
     }
     if deque.len(conn.receipts) == 0u64 {
         conn.receipts = deque.new()
     }
+    !blocked
 }
 
 // Pump control credit and one RFC 9218 scheduled DATA turn into `conn.out`.
@@ -1505,6 +1720,8 @@ fn h2_settled(conn: H2FrontConn) -> bool {
         && h2.engine.quiescent(conn.c)
         && map.len(conn.streams) == 0u64
         && h2.engine.live_work(conn.c) == 0u64
+        && deque.len(conn.receipts) == 0u64
+        && !conn.req_flush_pending
 }
 
 /// No stream, handler work or open header block, after our SETTINGS were acknowledged.
@@ -1515,6 +1732,8 @@ fn h2_conn_idle(conn: H2FrontConn) -> bool {
         && map.len(conn.streams) == 0u64
         && h2.engine.live_streams(conn.c) == 0u64
         && h2.engine.live_work(conn.c) == 0u64
+        && deque.len(conn.receipts) == 0u64
+        && !conn.req_flush_pending
 }
 
 /// Arms the idle deadline when `conn` became idle and clears it when it is not; true when armed.
@@ -1563,7 +1782,7 @@ fn h2_conn_next_wake(conn: H2FrontConn, now: u64) -> u64 noalloc {
     if conn.settings_at < w {
         w = conn.settings_at
     }
-    w = order.min(w, order.min(conn.scan.deadline, conn.idle_at))
+    w = order.min(w, order.min(conn.scan.deadline, order.min(conn.idle_at, conn.retry_at)))
     let has_stop = match view conn.edge {
         Some(edge) => option.is_some(edge.stop),
         None => false,
@@ -1614,18 +1833,24 @@ fn h2_close_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id:
     h2.engine.discard_streams(mut conn.c, mut h2p.pool)
 }
 
-fn h2_flush_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id: u64) -> bool {
+fn h2_flush_conn_in(
+    mut h2p: H2FrontPool,
+    mut group: FrontGroup,
+    out: Option[Sender[FrontIn]],
+    id: u64,
+) -> bool {
     let Some(take held) = map.remove(mut h2p.conns, id) else {
         return true
     }
     let mut conn = box.unbox(take held)
     let mut alive = true
+    let mut receipts_blocked = false
     if !conn.write_blocked && list.len(conn.out) > 0u64 {
         let key = h2_shared_key(id)
         let n = order.min(list.len(conn.out), H2_COMMIT_MAX)
         let mut use_send = conn.plain_writer
         if !use_send {
-            let committed = match shared {
+            let committed = match group.shared {
                 Some(mut s) => host.shared_commit(mut s, key, list.slice(conn.out, 0u64, n), b""),
                 None => Error(Denied),
             }
@@ -1633,7 +1858,9 @@ fn h2_flush_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id:
                 Ok(()) => {
                     list.drop_prefix(mut conn.out, n)
                     conn.out_written += n
-                    h2_emit_committed_receipts(mut conn)
+                    if !h2_emit_committed_receipts(mut conn, mut group, out) {
+                        receipts_blocked = true
+                    }
                     if list.len(conn.out) == 0u64 {
                         conn.out = list.new()
                         h2.engine.drained(mut conn.c)
@@ -1652,7 +1879,7 @@ fn h2_flush_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id:
             }
         }
         if use_send {
-            let sent = match shared {
+            let sent = match group.shared {
                 Some(mut s) => host.shared_send(mut s, key, list.slice(conn.out, 0u64, n), b""),
                 None => Error(Denied),
             }
@@ -1661,7 +1888,9 @@ fn h2_flush_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id:
                     if wrote > 0u64 {
                         list.drop_prefix(mut conn.out, wrote)
                         conn.out_written += wrote
-                        h2_emit_committed_receipts(mut conn)
+                        if !h2_emit_committed_receipts(mut conn, mut group, out) {
+                            receipts_blocked = true
+                        }
                         if list.len(conn.out) == 0u64 {
                             conn.out = list.new()
                             h2.engine.drained(mut conn.c)
@@ -1679,17 +1908,41 @@ fn h2_flush_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id:
             }
         }
     }
-    if deque.len(conn.receipts) > 0u64 {
-        h2_emit_committed_receipts(mut conn)
+    if !receipts_blocked && deque.len(conn.receipts) > 0u64 {
+        if !h2_emit_committed_receipts(mut conn, mut group, out) {
+            receipts_blocked = true
+        }
+    }
+    if receipts_blocked {
+        h2_arm_retry(mut conn, mut h2p, host.mono_ns(group.clock))
     }
     map.insert(mut h2p.conns, id, box.new(take conn))
     if !alive {
-        h2_close_conn_in(mut h2p, mut shared, id)
+        h2_close_conn_in(mut h2p, mut group.shared, id)
     }
     alive
 }
 
-fn h2_group_pump(mut group: FrontGroup) {
+fn h2_wake_retrying(mut group: FrontGroup) {
+    let Some(take h2_box) = replace(mut group.h2, None) else {
+        return
+    }
+    let mut h2p = box.unbox(take h2_box)
+    let mut ids: List[u64] = list.new()
+    for (id, conn) in h2p.conns {
+        if conn.retry_at != H2_NEVER_NS
+            || conn.req_flush_pending
+            || deque.len(conn.receipts) > 0u64 {
+            list.push(mut ids, id)
+        }
+    }
+    for id in ids {
+        h2_enqueue_ready(mut h2p, id)
+    }
+    group.h2 = Some(box.new(take h2p))
+}
+
+fn h2_group_pump(mut group: FrontGroup, out: Option[Sender[FrontIn]]) {
     let Some(take h2_box) = replace(mut group.h2, None) else {
         return
     }
@@ -1709,6 +1962,10 @@ fn h2_group_pump(mut group: FrontGroup) {
         let mut conn = box.unbox(take held)
         conn.queued = false
         h2_check_stop(mut conn, group.clock)
+        let (_, req_blocked) = h2_flush_pending_reqs(mut conn, mut h2p.pool, mut group, out)
+        if req_blocked {
+            h2_arm_retry(mut conn, mut h2p, now)
+        }
         let more_data = match conn.stop_phase {
             FlushingGoaway(_) => false,
             _ => h2_pump_conn(mut conn, mut h2p.pool, h2p.cfg.out_max),
@@ -1717,7 +1974,7 @@ fn h2_group_pump(mut group: FrontGroup) {
             h2p.next_deadline = order.min(h2p.next_deadline, conn.idle_at)
         }
         map.insert(mut h2p.conns, id, box.new(take conn))
-        if !h2_flush_conn_in(mut h2p, mut group.shared, id) {
+        if !h2_flush_conn_in(mut h2p, mut group, out, id) {
             continue
         }
         let should_close = match map.get(h2p.conns, id) {
@@ -1744,6 +2001,7 @@ fn h2_group_pump(mut group: FrontGroup) {
         }
     }
     if deque.len(h2p.ready) > 0u64 {
+        // Wake-only notice: `h2p.ready` still has connections to pump; a full inbox already wakes the loop.
         let _ = channel.try_send(group.events, SharedReady)
     } else {
         h2p.ready = deque.new()
@@ -1751,36 +2009,46 @@ fn h2_group_pump(mut group: FrontGroup) {
     group.h2 = Some(box.new(take h2p))
 }
 
-fn h2_shared_writable(mut group: FrontGroup, id: u64, committed: u64) {
+fn h2_shared_writable(
+    mut group: FrontGroup,
+    id: u64,
+    committed: u64,
+    out: Option[Sender[FrontIn]],
+) {
     let Some(take h2_box) = replace(mut group.h2, None) else {
         return
     }
     let mut h2p = box.unbox(take h2_box)
-    let woke = map.update(
-        mut h2p.conns,
-        id,
-        scoped fn(mut conn: Box[H2FrontConn]) -> bool {
-            if committed > 0u64 {
-                let drop_n = order.min(committed, list.len(conn.out))
-                list.drop_prefix(mut conn.out, drop_n)
-                conn.out_written += drop_n
-                h2_emit_committed_receipts(mut conn)
-                if list.len(conn.out) == 0u64 {
-                    conn.out = list.new()
-                    h2.engine.drained(mut conn.c)
-                }
-            }
-            conn.write_blocked = false
-            true
-        },
-    )
-    if woke == Some(true) {
-        h2_enqueue_ready(mut h2p, id)
+    let Some(take held) = map.remove(mut h2p.conns, id) else {
+        group.h2 = Some(box.new(take h2p))
+        return
     }
+    let mut conn = box.unbox(take held)
+    if committed > 0u64 {
+        let drop_n = order.min(committed, list.len(conn.out))
+        list.drop_prefix(mut conn.out, drop_n)
+        conn.out_written += drop_n
+        if !h2_emit_committed_receipts(mut conn, mut group, out) {
+            h2_arm_retry(mut conn, mut h2p, host.mono_ns(group.clock))
+        }
+        if list.len(conn.out) == 0u64 {
+            conn.out = list.new()
+            h2.engine.drained(mut conn.c)
+        }
+    }
+    conn.write_blocked = false
+    map.insert(mut h2p.conns, id, box.new(take conn))
+    h2_enqueue_ready(mut h2p, id)
     group.h2 = Some(box.new(take h2p))
 }
 
-fn h2_shared_read(mut group: FrontGroup, id: u64, chunk: Bytes, eof: bool) waits {
+fn h2_shared_read(
+    mut group: FrontGroup,
+    id: u64,
+    chunk: Bytes,
+    eof: bool,
+    out: Option[Sender[FrontIn]],
+) waits {
     let Some(take h2_box) = replace(mut group.h2, None) else {
         return
     }
@@ -1807,18 +2075,10 @@ fn h2_shared_read(mut group: FrontGroup, id: u64, chunk: Bytes, eof: bool) waits
         group.h2 = Some(box.new(take h2p))
         return
     }
-    let events = channel.sender(group.events)
-    let routing = share_front_routing(group.routing)
-    let ok = h2_feed_chunk(
-        mut conn,
-        mut h2p.pool,
-        mut h2p.scratch,
-        take events,
-        take routing,
-        group.clock,
-        group.tasks,
-        chunk,
-    )
+    let ok = h2_feed_chunk(mut conn, mut h2p.pool, mut h2p.scratch, mut group, out, chunk)
+    if conn.req_flush_pending {
+        h2_arm_retry(mut conn, mut h2p, now)
+    }
     if h2_scan_heads(mut conn.scan, chunk, std.clock.deadline_after_ms(now, group.cfg.head_ms)) {
         conn.idle_at = H2_NEVER_NS
     }
@@ -1829,7 +2089,7 @@ fn h2_shared_read(mut group: FrontGroup, id: u64, chunk: Bytes, eof: bool) waits
         h2p.next_deadline = 0u64
     }
     if !ok {
-        let _ = h2_flush_conn_in(mut h2p, mut group.shared, id)
+        let _ = h2_flush_conn_in(mut h2p, mut group, out, id)
         h2_close_conn_in(mut h2p, mut group.shared, id)
         group.h2 = Some(box.new(take h2p))
         return
@@ -1838,7 +2098,7 @@ fn h2_shared_read(mut group: FrontGroup, id: u64, chunk: Bytes, eof: bool) waits
     group.h2 = Some(box.new(take h2p))
 }
 
-fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
+fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd, out: Option[Sender[FrontIn]]) {
     let Some(take h2_box) = replace(mut group.h2, None) else {
         return
     }
@@ -1927,6 +2187,7 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
         H2ReadOrder(sid, take ord) => {
             if let Some(take s_held) = map.remove(mut conn.streams, sid) {
                 let mut s = box.unbox(take s_held)
+                let mut dropped = false
                 if s.state == StreamActive {
                     match take ord {
                         Assigned(session) => {
@@ -1934,12 +2195,31 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
                         },
                         ReadCredit(grant) => {
                             s.read_credit = int.saturating_add(s.read_credit, grant)
-                            h2_flush_req_bytes(mut conn, mut h2p.pool, mut s)
+                            match h2_flush_req_bytes(
+                                mut conn,
+                                mut h2p.pool,
+                                mut s,
+                                mut group,
+                                out,
+                            ) {
+                                ReqFlushClosed => {
+                                    dropped = true
+                                },
+                                ReqFlushBlocked => {
+                                    conn.req_flush_pending = true
+                                    h2_arm_retry(mut conn, mut h2p, host.mono_ns(group.clock))
+                                },
+                                _ => {},
+                            }
                         },
                         _ => {},
                     }
                 }
-                map.insert(mut conn.streams, sid, box.new(take s))
+                if dropped {
+                    h2_drop_stream(mut conn, mut h2p.pool, take s)
+                } else {
+                    map.insert(mut conn.streams, sid, box.new(take s))
+                }
             }
         },
         H2WriteOrder(sid, take ord) => {
@@ -2026,6 +2306,7 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
                                                 out_end,
                                                 session,
                                                 count,
+                                                own_target: s.own_target,
                                                 port: take port,
                                             ),
                                         )
@@ -2037,6 +2318,7 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
                                                 body_end: s.body_queued,
                                                 session,
                                                 count,
+                                                own_target: s.own_target,
                                                 port: take port,
                                             ),
                                         )
@@ -2085,7 +2367,7 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd) {
     group.h2 = Some(box.new(take h2p))
 }
 
-fn h2_deadlines(mut group: FrontGroup) -> u64 {
+fn h2_deadlines(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> u64 {
     let Some(take h2_box) = replace(mut group.h2, None) else {
         return H2_NEVER_NS
     }
@@ -2119,6 +2401,7 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
             || now >= conn.settings_at
             || now >= conn.scan.deadline
             || now >= conn.idle_at
+            || now >= conn.retry_at
             || conn.stop_phase != NotStopping
             || map.len(conn.streams) > 0u64
         if needs_work {
@@ -2145,6 +2428,28 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
             }
         } else {
             h2_check_stop(mut conn, group.clock)
+        }
+        if now >= conn.retry_at {
+            conn.retry_at = H2_NEVER_NS
+            let (
+                req_progress,
+                req_blocked,
+            ) = h2_flush_pending_reqs(mut conn, mut h2p.pool, mut group, out)
+            if req_progress {
+                let credit_room = h2_out_room(conn, h2p.cfg.out_max)
+                if credit_room >= h2.frame.HEADER_LEN + 4u64 {
+                    let _ = h2.engine.write_credit(
+                        mut conn.c,
+                        mut h2p.pool,
+                        credit_room,
+                        mut conn.out,
+                    )
+                }
+            }
+            let receipts_ok = h2_emit_committed_receipts(mut conn, mut group, out)
+            if req_blocked || !receipts_ok {
+                conn.retry_at = int.saturating_add(now, H2_RETRY_BACKOFF_NS)
+            }
         }
         let mut expired: List[u32] = list.new()
         for (sid, s) in conn.streams {
@@ -2214,10 +2519,10 @@ fn h2_deadlines(mut group: FrontGroup) -> u64 {
         }
         map.insert(mut h2p.conns, id, box.new(take conn))
         if !keep {
-            let _ = h2_flush_conn_in(mut h2p, mut group.shared, id)
+            let _ = h2_flush_conn_in(mut h2p, mut group, out, id)
             h2_close_conn_in(mut h2p, mut group.shared, id)
         } else if has_out {
-            let _ = h2_flush_conn_in(mut h2p, mut group.shared, id)
+            let _ = h2_flush_conn_in(mut h2p, mut group, out, id)
             h2_enqueue_ready(mut h2p, id)
         }
     }

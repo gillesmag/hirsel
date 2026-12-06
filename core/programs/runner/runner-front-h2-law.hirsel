@@ -606,7 +606,13 @@ fn front_h2_stream_pool_shrinks_and_receipt_waits_for_commit() -> Result[(), Str
     let mut receipts: Deque[H2WriteReceipt] = deque.new()
     deque.push_back(
         mut receipts,
-        H2WriteReceipt(out_end: list.len(out), session: 1u64, count: 64u64, port: take tx),
+        H2WriteReceipt(
+            out_end: list.len(out),
+            session: 1u64,
+            count: 64u64,
+            own_target: false,
+            port: take tx,
+        ),
     )
     // out_written is 0 < out_end: no receipt may fire before transport commit advances out_written.
     if let Ok(_) = channel.try_receive(rx) {
@@ -2572,4 +2578,603 @@ fn front_gzip_law_h2(
         return Error("h2 gzip reply metadata")
     }
     front_gzip_law_check(body, compressed, out)
+}
+
+fn h2_backpressure_pattern(n: u64, salt: u64) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for i in 0u64 .. n {
+        list.push(mut out, int.narrow((i * 13u64 + (i >> 7u64) + salt) & 0xffu64))
+    }
+    take out
+}
+
+fn h2_backpressure_post_block(path: Bytes, authority: Bytes, content_len: u64) -> Bytes {
+    // Indexed :method POST (0x83), :scheme https (0x87), literal :path, :authority, content-length.
+    let mut b: Bytes = list.with_capacity(64u64 + list.len(path))
+    list.push(mut b, 0x83u8)
+    list.push(mut b, 0x87u8)
+    list.push(mut b, 0x04u8)
+    list.push(mut b, int.narrow(list.len(path)))
+    list.append(mut b, path)
+    list.push(mut b, 0x01u8)
+    list.push(mut b, int.narrow(list.len(authority)))
+    list.append(mut b, authority)
+    let mut cl = string.with_capacity(20u64)
+    string.push_u64(mut cl, content_len)
+    let cl_b = string.as_bytes(cl)
+    list.push(mut b, 0x0fu8)
+    list.push(mut b, 0x0du8)
+    list.push(mut b, int.narrow(list.len(cl_b)))
+    list.append(mut b, cl_b)
+    take b
+}
+
+fn h2_find_header_end(buf: Bytes) -> Option[u64] {
+    let n = list.len(buf)
+    if n < 4u64 {
+        return None
+    }
+    for i in 0u64 .. (n - 3u64) {
+        if buf[i] == b'\r'
+            && buf[i + 1u64] == b'\n'
+            && buf[i + 2u64] == b'\r'
+            && buf[i + 3u64] == b'\n' {
+            return Some(i + 4u64)
+        }
+    }
+    None
+}
+
+type H2BpOwnPlaceJob: send {
+    input: FrontInput,
+    output: FrontOutput,
+    expected_body: Bytes,
+    resp_chunks: u64,
+    resp_chunk_len: u64,
+}
+
+type H2BpOwnPlaceReport: send {
+    body_ok: bool,
+    got_body_len: u64,
+    written_sum: u64,
+    expected_written: u64,
+}
+
+fn run_h2_bp_own_place(take job: H2BpOwnPlaceJob) -> H2BpOwnPlaceReport waits {
+    let H2BpOwnPlaceJob(
+        input: take source,
+        output: take sink,
+        expected_body: take expected_body,
+        resp_chunks,
+        resp_chunk_len,
+    ) = take job
+    let mut input = take source
+    let mut output = take sink
+    let mut table: List[(String, String)] = list.new()
+    list.push(mut table, ("POST", "/upload"))
+    let _ = write_front_frame(
+        mut output,
+        option.unwrap(encode_front_output(Routes(take table))),
+        16384u64,
+    )
+    let mut session: u64 = 0u64
+    let mut raw_req: Bytes = list.new()
+    let mut replied = false
+    let mut body_ok = false
+    let mut got_body_len = 0u64
+    let mut written_sum = 0u64
+    let mut expected_written = 0u64
+    while let Some(take frame) = next_front_frame(mut input, 16384u64) {
+        let Some(take msg) = decode_front_input(frame) else {
+            break
+        }
+        match take msg {
+            Open(session: s, ..) => {
+                session = s
+                let _ = write_front_frame(
+                    mut output,
+                    option.unwrap(encode_front_output(Credit(s, 8192u64))),
+                    16384u64,
+                )
+            },
+            Chunk(_, take data) => {
+                list.append(mut raw_req, data)
+                if !replied {
+                    if let Some(body_at) = h2_find_header_end(raw_req) {
+                        got_body_len = list.len(raw_req) - body_at
+                        if got_body_len >= list.len(expected_body) {
+                            body_ok = list.slice(raw_req, body_at, list.len(raw_req))
+                                == expected_body
+                            replied = true
+                            let resp_body = h2_backpressure_pattern(
+                                resp_chunks * resp_chunk_len,
+                                99u64,
+                            )
+                            let mut head: Bytes = clone(b"HTTP/1.1 200 OK\r\nContent-Length: ")
+                            let mut d = string.with_capacity(20u64)
+                            string.push_u64(mut d, list.len(resp_body))
+                            list.append(mut head, string.as_bytes(d))
+                            list.append(mut head, b"\r\n\r\n")
+                            expected_written = list.len(head) + list.len(resp_body)
+                            let mut hspans: List[(u64, u64)] = list.new()
+                            list.push(mut hspans, (session, list.len(head)))
+                            let _ = write_front_frame(
+                                mut output,
+                                option.unwrap(encode_front_output(Frames(take hspans, take head))),
+                                16384u64,
+                            )
+                            for i in 0u64 .. resp_chunks {
+                                let lo = i * resp_chunk_len
+                                let piece: Bytes = clone(list.slice(
+                                    resp_body,
+                                    lo,
+                                    lo + resp_chunk_len,
+                                ))
+                                let mut spans: List[(u64, u64)] = list.new()
+                                list.push(mut spans, (session, resp_chunk_len))
+                                let _ = write_front_frame(
+                                    mut output,
+                                    option
+                                        .unwrap(encode_front_output(Frames(
+                                        take spans,
+                                        take piece,
+                                    ))),
+                                    16384u64,
+                                )
+                            }
+                            let _ = write_front_frame(
+                                mut output,
+                                option.unwrap(encode_front_output(Reusable(session))),
+                                16384u64,
+                            )
+                        }
+                    }
+                }
+            },
+            Written(_, count) => {
+                written_sum += count
+                if replied && written_sum >= expected_written {
+                    break
+                }
+            },
+            _ => {},
+        }
+    }
+    H2BpOwnPlaceReport(body_ok, got_body_len, written_sum, expected_written)
+}
+
+/// bug: V-B1 — `h2_flush_req_bytes` and `h2_emit_committed_receipts` silently drop `ReadPart`
+/// and `Written` when the target FrontEvent inbox is full, mutating buffers/credit/window first.
+/// oracle: With a capacity-1 remote PlaceTarget inbox held full while 40,000 bytes of DATA arrive,
+/// zero bytes and zero H2 credit are lost, no premature WINDOW_UPDATE fires, the stream completes
+/// an 80,000-byte upload (> 65,535 initial window) byte-identically once drained, and committed
+/// `Written` receipts held back by a full inbox arrive with exact byte total once drained.
+@test
+fn front_h2_full_inbox_preserves_read_part_and_written_receipts(
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let world = h2_sim_world(tasks, 30380u64, false)
+    let (take dir, take dir_task) = result.unwrap(front_directory(tasks, None))
+    let (target_tx, target_rx): (Sender[FrontEvent], Receiver[FrontEvent]) = channel.new(1u64)
+    let target_routing = option
+        .unwrap(front_routing(dir, 1u64, Some(clone(b"target")), HolderRoute))
+    register_front_place(Some(target_routing), channel.sender(target_tx))
+    let front_routing_opt = front_routing(dir, 2u64, Some(clone(b"front")), HolderRoute)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_in, take place_out) = split_front_link(take place_link)
+    let (take control, take commands) = front_group_control(64u64)
+    let place = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        A4PlaceJob(
+            input: take place_in,
+            output: take place_out,
+            clock: world.clock,
+            tasks,
+            seed: 30380u64,
+            cap: 4u64,
+        ),
+        run_a4_mock_place,
+    )
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take host_link, take commands, tasks, world.clock, take front_routing_opt),
+        fn(take job) -> Result[(), NetError] waits {
+            let (take link, take inbox, t, c, take rt) = take job
+            let mut cfg = std.http.defaults()
+            cfg.sockets_max = 4u64
+            run_front_group(
+                RoutedOnly,
+                take link,
+                t,
+                c,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 16384u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 16384u64,
+                ),
+                Some(take inbox),
+                take rt,
+            )
+        },
+    )
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 2000000u64))
+    let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
+    let client_sock = result.unwrap(host.connect(world.net, addr, Never))
+    let mut listen = take listener
+    let (take server_sock, peer) = result.unwrap(host.accept(mut listen, Never))
+    let (take srv_r, take srv_w) = net.split(take server_sock)
+    if !hand_front_h2_client(
+        control,
+        take srv_r,
+        take srv_w,
+        peer,
+        host.mono_ns(world.clock),
+        None,
+        None,
+        None,
+    ) {
+        return Error("h2 handoff refused")
+    }
+    let (take cli_r_init, take cli_w_init) = net.split(take client_sock)
+    let mut cli_r = take cli_r_init
+    let mut cli_w = take cli_w_init
+    let mut init_bytes: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut init_bytes, h2_law_raw_frame(0x4u8, 0x0u8, 0u32, b""))
+    if !h2_law_send(mut cli_w, init_bytes) {
+        return Error("client preface write failed")
+    }
+    let until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000000u64))
+    let mut got_srv_settings = false
+    let mut got_cli_settings_ack = false
+    while !got_srv_settings || !got_cli_settings_ack {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("missing server SETTINGS or SETTINGS ACK")
+        }
+        if f.kind == 0x4u8 && (f.flags & 0x1u8) == 0u8 {
+            got_srv_settings = true
+            let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x4u8, 0x1u8, 0u32, b""))
+        } else if f.kind == 0x4u8 && (f.flags & 0x1u8) != 0u8 {
+            got_cli_settings_ack = true
+        }
+    }
+    let total_body: u64 = 80000u64
+    let half_body: u64 = 40000u64
+    let expected_body = h2_backpressure_pattern(total_body, 17u64)
+    let hdr_block = h2_backpressure_post_block(b"/place/target/upload", b"localhost", total_body)
+    let mut open_flight: Bytes = list.new()
+    h2_law_headers(mut open_flight, 1u32, false, hdr_block)
+    if !h2_law_send(mut cli_w, open_flight) {
+        return Error("could not send POST HEADERS")
+    }
+    let Ok(
+        MuxLegOpen(MuxRouteLeg(peer: MuxH2Peer(conn_id, sid, take owner), ..)),
+    ) = channel.receive_until(target_rx, until) else {
+        return Error("target inbox did not receive MuxLegOpen")
+    }
+    if let Error(_) = channel.send(owner, H2Cmd(conn_id, H2ReadOrder(sid, Assigned(1u64)))) {
+        return Error("could not send Assigned")
+    }
+    if let Error(_) = channel.send(owner, H2Cmd(conn_id, H2ReadOrder(sid, ReadCredit(16384u64)))) {
+        return Error("could not send initial ReadCredit")
+    }
+    // Wait for Assigned + initial ReadCredit to drain the synthesized request head into target_rx.
+    let mut got_raw: Bytes = list.new()
+    let mut head_end: Option[u64] = None
+    while option.is_none(head_end) {
+        let Ok(ReadPart(1u64, take part)) = channel.receive_until(target_rx, until) else {
+            return Error("did not receive request head ReadPart")
+        }
+        list.append(mut got_raw, part)
+        head_end = h2_find_header_end(got_raw)
+    }
+    let body_offset = option.unwrap(head_end)
+    // Grant enough ReadCredit to cover the first 40,000 bytes, then plug target_tx (cap 1) FULL.
+    if let Error(_) = channel.send(owner, H2Cmd(conn_id, H2ReadOrder(sid, ReadCredit(40000u64)))) {
+        return Error("could not send 40000 ReadCredit")
+    }
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 2000000u64))
+    if let Error(_) = channel.try_send(target_tx, LinkRoom) {
+        return Error("could not pre-fill capacity-1 target_tx")
+    }
+    // Send the first 40,000 bytes (> 32,768 half-window) in 5 DATA frames while target_tx is FULL.
+    let mut first_half: Bytes = list.new()
+    for i in 0u64 .. 5u64 {
+        let lo = i * 8000u64
+        list.append(
+            mut first_half,
+            h2_law_raw_frame(0x0u8, 0x0u8, 1u32, list.slice(expected_body, lo, lo + 8000u64)),
+        )
+    }
+    if !h2_law_send(mut cli_w, first_half) {
+        return Error("could not send first 40,000 DATA bytes")
+    }
+    // Let FrontGroup read the socket and hit Full; no WINDOW_UPDATE may arrive while target_tx is full.
+    let no_wu_until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 10000000u64))
+    loop {
+        match h2_law_read_frame(mut cli_r, no_wu_until) {
+            Ok(f) if f.kind == 0x8u8 => {
+                return Error("premature WINDOW_UPDATE while target inbox was full")
+            },
+            Ok(_) => {},
+            Error(TimedOut) => break,
+            Error(_) => return Error("connection closed while target inbox was full"),
+        }
+    }
+    // Unblock target_rx (remove sentinel) and drain the first 40,000 bytes.
+    let Ok(LinkRoom) = channel.receive_until(target_rx, until) else {
+        return Error("missing sentinel in target_rx")
+    }
+    while list.len(got_raw) - body_offset < half_body {
+        let Ok(ev) = channel.receive_until(target_rx, until) else {
+            return Error("ReadPart bytes lost after full target inbox drained")
+        }
+        if let ReadPart(1u64, take part) = take ev {
+            list.append(mut got_raw, part)
+        }
+    }
+    // Stream credit must now be restored via WINDOW_UPDATE so the remaining 40,000 bytes fit (> 65,535).
+    let mut stream_wu: u64 = 0u64
+    let wu_until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 500000000u64))
+    while stream_wu < half_body {
+        let Ok(f) = h2_law_read_frame(mut cli_r, wu_until) else {
+            return Error("missing stream WINDOW_UPDATE after target inbox drained")
+        }
+        if f.kind == 0x8u8 && f.stream == 1u32 && list.len(f.payload) == 4u64 {
+            stream_wu += int.widen(h2_law_get_u32(f.payload, 0u64) & 0x7fffffffu32)
+        }
+    }
+    if let Error(_) = channel.send(owner, H2Cmd(conn_id, H2ReadOrder(sid, ReadCredit(40000u64)))) {
+        return Error("could not send second 40000 ReadCredit")
+    }
+    let mut second_half: Bytes = list.new()
+    for i in 0u64 .. 5u64 {
+        let lo = half_body + i * 8000u64
+        let flags = if i == 4u64 {
+            0x1u8
+        } else {
+            0x0u8
+        }
+        list.append(
+            mut second_half,
+            h2_law_raw_frame(0x0u8, flags, 1u32, list.slice(expected_body, lo, lo + 8000u64)),
+        )
+    }
+    if !h2_law_send(mut cli_w, second_half) {
+        return Error("could not send second 40,000 DATA bytes")
+    }
+    while list.len(got_raw) - body_offset < total_body {
+        let Ok(ev) = channel.receive_until(target_rx, until) else {
+            return Error("second half ReadPart timed out")
+        }
+        if let ReadPart(1u64, take part) = take ev {
+            list.append(mut got_raw, part)
+        }
+    }
+    if list.slice(got_raw, body_offset, list.len(got_raw)) != expected_body {
+        return Error("received 80,000-byte request body was corrupted")
+    }
+    // Now plug target_tx FULL again and commit a 4-chunk response; Written receipts must survive.
+    if let Error(_) = channel.try_send(target_tx, LinkRoom) {
+        return Error("could not pre-fill target_tx for Written receipt test")
+    }
+    let r0 = b"HTTP/1.1 200 OK\r\nContent-Length: 48\r\n\r\n"
+    let r1 = b"0123456789abcdef"
+    let r2 = b"fedcba9876543210"
+    let r3 = b"ABCDEF0123456789"
+    let expected_written = list.len(r0) + list.len(r1) + list.len(r2) + list.len(r3)
+    for piece in [r0, r1, r2, r3] {
+        let _ = channel.send(
+            owner,
+            H2Cmd(conn_id, H2WriteOrder(sid, WriteFrame(1u64, clone(piece)))),
+        )
+    }
+    let _ = channel.send(owner, H2Cmd(conn_id, H2WriteOrder(sid, LegDone)))
+    let mut cli_resp: Bytes = list.new()
+    loop {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("client did not receive complete response")
+        }
+        if f.stream == 1u32 && f.kind == 0x0u8 {
+            list.append(mut cli_resp, f.payload)
+            if (f.flags & 0x1u8) != 0u8 {
+                break
+            }
+        }
+    }
+    if cli_resp != b"0123456789abcdeffedcba9876543210ABCDEF0123456789" {
+        return Error("client response body mismatch")
+    }
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 10000000u64))
+    let Ok(LinkRoom) = channel.receive_until(target_rx, until) else {
+        return Error("missing second sentinel in target_rx")
+    }
+    let mut written_total: u64 = 0u64
+    let wr_until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 500000000u64))
+    while written_total < expected_written {
+        let Ok(ev) = channel.receive_until(target_rx, wr_until) else {
+            return Error("Written receipts lost when target inbox was full")
+        }
+        if let ToPlace(Written(1u64, count)) = take ev {
+            written_total += count
+        }
+    }
+    if written_total != expected_written {
+        return Error("Written receipt sum mismatch")
+    }
+    let _ = take cli_w
+    let _ = take cli_r
+    let _ = task.cancel_join(take group)
+    let _ = task.cancel_join(take place)
+    let _ = take dir
+    let _ = task.cancel_join(take dir_task)
+    let H2SimWorld(ticker: take ticker, link: take link, ..) = take world
+    let _ = task.cancel_join(take link)
+    let _ = task.cancel_join(take ticker)
+    Ok(())
+}
+
+/// bug: V-B1 OwnTarget — `OwnTarget` sets `s.port = group.events`; a burst of DATA frames or
+/// committed response frames when `group.events` is full either drops bytes/receipts (`try_send`)
+/// or self-deadlocks (blocking `send`).
+/// oracle: With `front_group_control(8u64)` plugged full before a 24-frame DATA burst and a
+/// 20-chunk response, `OwnTarget` neither deadlocks nor drops any `ReadPart` byte or `Written`
+/// receipt, completing with byte-identical request/response bodies and exact credit.
+@test
+fn front_h2_own_target_full_inbox_no_deadlock_or_loss(tasks: Tasks) -> Result[(), String] waits {
+    let world = h2_sim_world(tasks, 30381u64, false)
+    let (take host_link, take place_link) = local_front_link()
+    let (take place_in, take place_out) = split_front_link(take place_link)
+    let (take control, take commands) = front_group_control(8u64)
+    let body_frames: u64 = 24u64
+    let frame_len: u64 = 64u64
+    let expected_body = h2_backpressure_pattern(body_frames * frame_len, 42u64)
+    let resp_chunks: u64 = 20u64
+    let resp_chunk_len: u64 = 32u64
+    let expected_resp = h2_backpressure_pattern(resp_chunks * resp_chunk_len, 99u64)
+    let place = task.spawn(
+        tasks,
+        bytes 2097152u64,
+        H2BpOwnPlaceJob(
+            input: take place_in,
+            output: take place_out,
+            expected_body: clone(expected_body),
+            resp_chunks,
+            resp_chunk_len,
+        ),
+        run_h2_bp_own_place,
+    )
+    let group = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        (take host_link, take commands, tasks, world.clock),
+        fn(take job) -> Result[(), NetError] waits {
+            let (take link, take inbox, t, c) = take job
+            let mut cfg = std.http.defaults()
+            cfg.sockets_max = 4u64
+            cfg.inbox_cap = 8u64
+            run_front_group(
+                RoutedOnly,
+                take link,
+                t,
+                c,
+                take cfg,
+                GroupLimits(
+                    generation: 1u64,
+                    frame: 16384u64,
+                    reader_bytes: 262144u64,
+                    writer_bytes: 131072u64,
+                    scratch: 16384u64,
+                ),
+                Some(take inbox),
+                None,
+            )
+        },
+    )
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 2000000u64))
+    let (take listener, addr) = result.unwrap(host.listen(world.net, std.net.localhost(0u16), 4u16))
+    let client_sock = result.unwrap(host.connect(world.net, addr, Never))
+    let mut listen = take listener
+    let (take server_sock, peer) = result.unwrap(host.accept(mut listen, Never))
+    let (take srv_r, take srv_w) = net.split(take server_sock)
+    if !hand_front_h2_client(
+        control,
+        take srv_r,
+        take srv_w,
+        peer,
+        host.mono_ns(world.clock),
+        None,
+        None,
+        None,
+    ) {
+        return Error("h2 handoff refused")
+    }
+    let (take cli_r_init, take cli_w_init) = net.split(take client_sock)
+    let mut cli_r = take cli_r_init
+    let mut cli_w = take cli_w_init
+    let mut init_bytes: Bytes = clone(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    list.append(mut init_bytes, h2_law_raw_frame(0x4u8, 0x0u8, 0u32, b""))
+    if !h2_law_send(mut cli_w, init_bytes) {
+        return Error("client preface write failed")
+    }
+    let until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000000u64))
+    let mut got_srv_settings = false
+    let mut got_cli_settings_ack = false
+    while !got_srv_settings || !got_cli_settings_ack {
+        let Ok(f) = h2_law_read_frame(mut cli_r, until) else {
+            return Error("missing server SETTINGS or SETTINGS ACK")
+        }
+        if f.kind == 0x4u8 && (f.flags & 0x1u8) == 0u8 {
+            got_srv_settings = true
+            let _ = h2_law_send(mut cli_w, h2_law_raw_frame(0x4u8, 0x1u8, 0u32, b""))
+        } else if f.kind == 0x4u8 && (f.flags & 0x1u8) != 0u8 {
+            got_cli_settings_ack = true
+        }
+    }
+    let hdr_block = h2_backpressure_post_block(b"/upload", b"localhost", list.len(expected_body))
+    let mut open_flight: Bytes = list.new()
+    h2_law_headers(mut open_flight, 1u32, false, hdr_block)
+    if !h2_law_send(mut cli_w, open_flight) {
+        return Error("could not send OwnTarget POST HEADERS")
+    }
+    // Wait so OwnTarget opens the session and receives ReadCredit(16384) before the DATA burst.
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 5000000u64))
+    // Plug control.events (cap 8) full and blast 24 DATA frames in one TCP flight.
+    for _ in 0u64 .. 8u64 {
+        let _ = channel.try_send(control.events, LinkRoom)
+    }
+    let mut burst: Bytes = list.new()
+    for i in 0u64 .. body_frames {
+        let lo = i * frame_len
+        let flags = if i == body_frames - 1u64 {
+            0x1u8
+        } else {
+            0x0u8
+        }
+        list.append(
+            mut burst,
+            h2_law_raw_frame(0x0u8, flags, 1u32, list.slice(expected_body, lo, lo + frame_len)),
+        )
+    }
+    if !h2_law_send(mut cli_w, burst) {
+        return Error("could not send 24-frame DATA burst")
+    }
+    let mut got_resp: Bytes = list.new()
+    let resp_until = At(world.clock, int.saturating_add(host.mono_ns(world.clock), 2000000000u64))
+    loop {
+        let Ok(f) = h2_law_read_frame(mut cli_r, resp_until) else {
+            return Error("OwnTarget response timed out (dropped ReadPart or deadlocked)")
+        }
+        if f.stream == 1u32 && f.kind == 0x0u8 {
+            list.append(mut got_resp, f.payload)
+            if (f.flags & 0x1u8) != 0u8 {
+                break
+            }
+        }
+    }
+    if got_resp != expected_resp {
+        return Error("OwnTarget response body mismatch")
+    }
+    // Wait briefly so the Place finishes reading all Written receipts before joining.
+    host.sleep_until(world.clock, int.saturating_add(host.mono_ns(world.clock), 100000000u64))
+    let _ = take cli_w
+    let _ = take cli_r
+    let _ = task.cancel_join(take group)
+    let Ok(report) = task.join(take place) else {
+        return Error("OwnTarget mock place task failed")
+    }
+    let H2SimWorld(ticker: take ticker, link: take link, ..) = take world
+    let _ = task.cancel_join(take link)
+    let _ = task.cancel_join(take ticker)
+    if !report.body_ok || report.got_body_len != list.len(expected_body) {
+        return Error("OwnTarget request body lost bytes or corrupted")
+    }
+    if report.written_sum != report.expected_written {
+        return Error("OwnTarget Written receipts lost under full inbox")
+    }
+    Ok(())
 }

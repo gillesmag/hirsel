@@ -60,14 +60,14 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-front-h2-law.hirsel": {
-    "lines": 2581,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 3180,
+    "raise_revision": 4,
+    "reason": "30380: V-B1 H2 full-inbox ReadPart/Written/OwnTarget backpressure laws"
   },
   "core/programs/runner/runner-front-h2.hirsel": {
-    "lines": 2241,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2546,
+    "raise_revision": 4,
+    "reason": "30380: V-B1 H2 full-inbox backpressure and local OwnTarget dispatch"
   },
   "core/programs/runner/runner-front-h3-law.hirsel": {
     "lines": 2919,

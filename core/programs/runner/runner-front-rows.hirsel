@@ -435,7 +435,7 @@ fn front_on_writable(
     out: Option[Sender[FrontIn]],
 ) -> bool waits {
     if h2_is_shared_key(key) {
-        h2_shared_writable(mut group, h2_conn_id_from_key(key), committed)
+        h2_shared_writable(mut group, h2_conn_id_from_key(key), committed, out)
     } else if (key & FRONT_LOCAL_WRITE_BIT) != 0u64 {
         return front_writer_local_writable(mut group, key & (FRONT_LOCAL_WRITE_BIT - 1u64), out)
     } else if h1_is_shared_key(key) {
@@ -508,7 +508,7 @@ fn front_shared_ready(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> bo
         let piece = replace(mut group.piece, list.new())
         let healthy = match key {
             _ if h2_is_shared_key(key) => {
-                h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64)
+                h2_shared_read(mut group, h2_conn_id_from_key(key), piece, n == 0u64, out)
                 true
             },
             _ if h1_is_shared_key(key) => {
@@ -902,7 +902,7 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
         earliest = order.min(earliest, writer_due)
     }
     if option.is_some(group.h2) {
-        earliest = order.min(earliest, h2_deadlines(mut group))
+        earliest = order.min(earliest, h2_deadlines(mut group, Some(channel.sender(out))))
     }
     if map.len(group.h1_readers) != 0u64 {
         earliest = order.min(earliest, h1_deadlines(mut group, Some(channel.sender(out))))

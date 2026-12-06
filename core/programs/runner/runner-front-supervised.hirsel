@@ -464,7 +464,7 @@ fn on_ingress_h2(mut edge: IngressH2, take ev: FrontEvent) waits {
         SharedReady => {
             let _ = front_shared_ready(mut edge.group, None)
         },
-        H2Cmd(id, take cmd) => h2_on_cmd(mut edge.group, id, take cmd),
+        H2Cmd(id, take cmd) => h2_on_cmd(mut edge.group, id, take cmd, None),
         H1Order(id, serial, take ord) => {
             let _ = h1_on_order(mut edge.group, id, serial, take ord, None)
         },
@@ -492,13 +492,16 @@ fn on_ingress_h2(mut edge: IngressH2, take ev: FrontEvent) waits {
 }
 
 fn ingress_h2_deadline(mut edge: IngressH2) -> u64 waits {
-    h2_group_pump(mut edge.group)
+    h2_group_pump(mut edge.group, None)
     let _ = front_writer_pump(mut edge.group, None)
     let w_dead = match front_writer_deadlines(mut edge.group, None) {
         Some(at) => at,
         None => H2_NEVER_NS,
     }
-    order.min(order.min(h2_deadlines(mut edge.group), h1_deadlines(mut edge.group, None)), w_dead)
+    order.min(
+        order.min(h2_deadlines(mut edge.group, None), h1_deadlines(mut edge.group, None)),
+        w_dead,
+    )
 }
 
 fn drain_ingress_h2(take edge: IngressH2, from: Receiver[IngressEvent], deadline: u64) waits {

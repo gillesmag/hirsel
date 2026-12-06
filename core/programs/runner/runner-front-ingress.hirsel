@@ -647,7 +647,9 @@ fn start_front_h2_client(
         tick_at: int.saturating_add(start_ns, H2_TICK_NS),
         settings_at: int.saturating_add(start_ns, H2_SETTINGS_TIMEOUT_NS),
         idle_at: H2_NEVER_NS,
+        retry_at: H2_NEVER_NS,
         acked: false,
+        req_flush_pending: false,
         scan: h2_head_scan_new(),
         stop_phase: NotStopping,
         eof: false,
@@ -1500,7 +1502,7 @@ fn run_front_group(
             deadline = next
             pending = true
         }
-        h2_group_pump(mut group)
+        h2_group_pump(mut group, Some(channel.sender(out)))
         if !front_writer_pump(mut group, Some(channel.sender(out))) {
             break
         }
@@ -1538,7 +1540,10 @@ fn run_front_group(
         }
         let healthy = match take item {
             SharedReady => front_shared_ready(mut group, Some(channel.sender(out))),
-            LinkRoom => true,
+            LinkRoom => {
+                h2_wake_retrying(mut group)
+                true
+            },
             H1Order(
                 id,
                 serial,
@@ -1673,7 +1678,7 @@ fn run_front_group(
                 take mux_peer,
             ) => abort_front_mux_leg(mut group, leg, take mux_peer, out),
             H2Cmd(id, take cmd) => {
-                h2_on_cmd(mut group, id, take cmd)
+                h2_on_cmd(mut group, id, take cmd, Some(channel.sender(out)))
                 true
             },
             MeasureFront(take reply) => {
