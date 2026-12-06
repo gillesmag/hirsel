@@ -232,13 +232,12 @@ pub(in crate::native) fn std_sources(
 pub(super) fn projected_sources(
     bound: &BTreeMap<Identity, Arc<Bound>>,
     files: &[SourceRow],
-    keep: impl Fn(&DefPath) -> bool,
 ) -> Result<SourceMap, NativeStop> {
     let points = bound
         .values()
         .flat_map(|row| row.points.iter())
         .map(|(file, line, column)| (file.as_str(), *line, *column));
-    Ok(source_plan(points, files, bound, &BTreeMap::new(), &BTreeMap::new())?.finish(keep))
+    Ok(source_plan(points, files, bound, &BTreeMap::new(), &BTreeMap::new())?.finish(|_| true))
 }
 
 /// The map of `bound`'s sites, for their positions only: an annex resolved
@@ -259,7 +258,7 @@ pub(super) fn projected_positions(
             digest: ContentHash::default(),
         })
         .collect();
-    projected_sources(bound, &rows, |_| true)
+    projected_sources(bound, &rows)
 }
 
 /// A program's bound source map, and its key when it is remembered

@@ -110,8 +110,17 @@ impl AdmittedModule {
 pub(crate) struct AdmittedAnnex(Arc<AnnexCell>);
 
 struct AnnexCell {
-    stored: Option<(Arc<BodySource>, BodyRef, usize)>,
+    stored: Option<Stored>,
     decoded: std::sync::OnceLock<Arc<Annex>>,
+}
+
+/// A lazy annex's source, and the export declaration admission verified in
+/// it, so a caller that needs only the declaration does not decode the annex.
+struct Stored {
+    source: Arc<BodySource>,
+    code: BodyRef,
+    functions: usize,
+    declaration: Option<hirsel_core_ir::normal::ExportDeclaration>,
 }
 
 impl AdmittedAnnex {
@@ -122,9 +131,19 @@ impl AdmittedAnnex {
         }))
     }
 
-    fn stored(source: Arc<BodySource>, code: BodyRef, functions: usize) -> Self {
+    fn stored(
+        source: Arc<BodySource>,
+        code: BodyRef,
+        functions: usize,
+        declaration: Option<hirsel_core_ir::normal::ExportDeclaration>,
+    ) -> Self {
         Self(Arc::new(AnnexCell {
-            stored: Some((source, code, functions)),
+            stored: Some(Stored {
+                source,
+                code,
+                functions,
+                declaration,
+            }),
             decoded: std::sync::OnceLock::new(),
         }))
     }
@@ -150,9 +169,17 @@ impl AdmittedAnnex {
 
     pub(crate) fn shared(&self) -> &Arc<Annex> {
         self.0.decoded.get_or_init(|| {
-            let (source, code, functions) = self.0.stored.as_ref().expect("stored annex");
-            Self::decode(source, code, *functions)
+            let stored = self.0.stored.as_ref().expect("stored annex");
+            Self::decode(&stored.source, &stored.code, stored.functions)
         })
+    }
+
+    /// The member's export declaration, without decoding a stored annex.
+    pub(crate) fn declaration(&self) -> Option<&hirsel_core_ir::normal::ExportDeclaration> {
+        match &self.0.stored {
+            Some(stored) => stored.declaration.as_ref(),
+            None => self.shared().3.as_ref(),
+        }
     }
 }
 
@@ -294,6 +321,7 @@ impl VerifiedRelease {
                 constant_slots,
                 function_count,
                 values,
+                export_decl,
                 ..
             } = body;
             addresses.insert(
@@ -313,7 +341,7 @@ impl VerifiedRelease {
             let annex = if serve_id.as_ref() == Some(&identity) {
                 AdmittedAnnex::decoded(Arc::clone(&self.serve_entry.1))
             } else if lazy {
-                AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count)
+                AdmittedAnnex::stored(Arc::clone(&self.source), code, function_count, export_decl)
             } else {
                 AdmittedAnnex::read(&self.source, &code, function_count)
             };

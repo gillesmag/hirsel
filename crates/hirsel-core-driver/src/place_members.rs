@@ -122,6 +122,23 @@ pub struct PlaceLink {
     pub(super) layout: Layout,
     /// The class helper projections of the last build (`class_install::project`).
     pub(super) helpers: super::place_image::Helpers,
+    /// What the Place link roots read from their bodies, by root key.
+    pub(super) roots: Option<Arc<Roots>>,
+}
+
+/// The entry ABIs, descriptors and activation registration a Place link's
+/// roots read from the factory, private Serves, server adapter and binder
+/// bodies: a function of those bodies, their identities, the entry
+/// declaration and the toolchain, so an unchanged set decodes no root body.
+pub(super) struct Roots {
+    pub(super) key: ContentHash,
+    pub(super) factory: crate::native::entry_binding::EntryAbi,
+    pub(super) install: crate::native::entry_binding::EntryAbi,
+    pub(super) prepare: crate::native::entry_binding::EntryAbi,
+    pub(super) server_descriptor: String,
+    pub(super) activation_symbol: String,
+    pub(super) activation_descriptor: String,
+    pub(super) activation_signature: ContentHash,
 }
 
 /// Source ordinals depend on the bound identity and sites of every member.
@@ -132,8 +149,6 @@ pub(super) struct ProjectionSources {
     /// The table's files, in row order, and each one's digest.
     files: Vec<String>,
     digests: Vec<ContentHash>,
-    /// Which site definitions the native objects can resolve in this table.
-    names: Option<std::collections::HashSet<Vec<u8>>>,
     /// Absolute site words in the program's complete coordinate table.
     pub(super) table: Member,
     pub(super) encoded: Vec<u8>,
@@ -145,12 +160,10 @@ impl ProjectionSources {
         target: hirsel_core_layout::Target,
         bound: BTreeMap<Identity, Arc<binding::Bound>>,
         files: &[wire::SourceRow],
-        names: Option<std::collections::HashSet<Vec<u8>>>,
         reads: &Reads,
     ) -> Result<Self, NativeStop> {
         if let Some(mut previous) = previous
             && previous.target == target
-            && previous.names == names
             && let Some(digests) = previous.redigested(&bound, files)
         {
             for (file, digest) in digests {
@@ -163,11 +176,7 @@ impl ProjectionSources {
             }
             return Ok(Self { bound, ..previous });
         }
-        let map = binding::projected_sources(&bound, files, |item| {
-            names.as_ref().is_none_or(|names| {
-                names.contains(hirsel_core_ir::source::site_symbol(item).as_bytes())
-            })
-        })?;
+        let map = binding::projected_sources(&bound, files)?;
         let encoded = crate::native_entry::encode_module_sources(&map)
             .map_err(|e| NativeStop::Module(e.to_string()))?;
         let symbols = crate::native_entry::emit_site_symbols(target, &map)
@@ -176,7 +185,6 @@ impl ProjectionSources {
         Ok(Self {
             target,
             bound,
-            names,
             digests: map.files.iter().map(|file| file.digest).collect(),
             files: map.files.into_iter().map(|file| file.path).collect(),
             table,

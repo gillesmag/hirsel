@@ -19,6 +19,9 @@ use runtime::launch_plan;
 pub use runtime::{read_packed_launch, read_serve_bindings, read_serve_services};
 #[path = "place_image/describe.rs"]
 mod describe;
+#[path = "place_image/roots.rs"]
+mod roots;
+use roots::read_roots;
 
 impl CheckProduct {
     pub fn has_placement(&self) -> bool {
@@ -338,42 +341,50 @@ fn assemble_place_closure(
     let factory_unit = &export.units[entry];
     let declaration = factory_unit
         .annex
-        .3
-        .as_ref()
+        .declaration()
         .expect("admitted factory declaration");
-    let factory = factory_unit.module.module();
-    let (abi, cleanup) = super::super::bound_entry_abi(decl, &entry.definition, factory, FuncId(0))
-        .map_err(NativeStop::Entry)?;
-    if !decl.exit || cleanup.is_some() {
-        return Err(NativeStop::Entry(
-            "serving factory must return Result[(), Exit]".into(),
-        ));
+    let server_adapter_id = crate::program_exports::adapter_identity(entry);
+    let root_ids = [
+        entry,
+        install,
+        prepare,
+        &server_adapter_id,
+        &placement.activation.identity,
+    ];
+    let roots_key = key(
+        "hirsel.place-roots.v1",
+        &(
+            decl,
+            toolchain,
+            root_ids.map(|id| (id, export.units[id].code.body.hash)),
+        ),
+    )?;
+    let roots = match retained
+        .as_deref()
+        .and_then(|link| link.roots.clone())
+        .filter(|roots| roots.key == roots_key)
+    {
+        Some(roots) => roots,
+        None => Arc::new(read_roots(roots_key, decl, toolchain, &export, root_ids)?),
+    };
+    if let Some(link) = retained.as_deref_mut() {
+        link.roots = Some(Arc::clone(&roots));
     }
-    let launch =
-        crate::native_entry::launch_plan(&entry.definition.to_string(), &abi.parameters, &options)?;
+    let launch = crate::native_entry::launch_plan(
+        &entry.definition.to_string(),
+        &roots.factory.parameters,
+        &options,
+    )?;
     let plan = crate::native_entry::Plan::new(
         entry.symbol(),
         entry.definition.to_string(),
-        &abi,
+        &roots.factory,
         None,
         false,
         &launch,
         &options,
     )?;
     let error = |msg: String| NativeStop::Link(format!("Place module: {msg}"));
-    let private_abi = |id: &Identity| {
-        let module = export.units[id].module.module();
-        let (abi, cleanup) = super::super::bound_entry_abi(decl, &id.definition, module, FuncId(0))
-            .map_err(NativeStop::Entry)?;
-        if cleanup.is_some() {
-            return Err(NativeStop::Entry(
-                "private Serve must return Result[(), Exit]".into(),
-            ));
-        }
-        Ok(abi)
-    };
-    let install_abi = private_abi(install)?;
-    let prepare_abi = private_abi(prepare)?;
     let private_plan = |id: &Identity, abi| {
         crate::native_entry::Plan::new(
             id.symbol(),
@@ -385,8 +396,8 @@ fn assemble_place_closure(
             &options,
         )
     };
-    let install_plan = private_plan(install, &install_abi)?;
-    let prepare_plan = private_plan(prepare, &prepare_abi)?;
+    let install_plan = private_plan(install, &roots.install)?;
+    let prepare_plan = private_plan(prepare, &roots.prepare)?;
     let prepare_recipe = serving_recipe.prepare_recipe();
     let wrapper = members.support(
         retained.as_deref(),
@@ -405,37 +416,20 @@ fn assemble_place_closure(
                 .map_err(|e| e.to_string())
         },
     )?;
-    let server_adapter_id = crate::program_exports::adapter_identity(entry);
-    let server_adapter = export.units[&server_adapter_id].module.module();
-    let server_descriptor =
-        server_adapter.descriptor_symbol(FuncId(0), &server_adapter.link_symbols()[0]);
-    let binder = export.units[&placement.activation.identity].module.module();
-    let registration = crate::placement::activation_registration(
-        binder,
-        |p| toolchain.binary_search(p).is_ok(),
-        &crate::code_admission::limits::local_budget().debit(),
-    )
-    .map_err(AdmissionError::from)?
-    .expect("verified activation");
-    let symbols = binder.link_symbols();
-    let descriptor = binder.descriptor_symbol(
-        registration.function,
-        &symbols[registration.function.index()],
-    );
-    let roots = [
+    let link_roots = [
         module_link::Root {
             role: EntryRole::Activation,
             identity: Some(placement.registration.identity.digest()),
-            symbol: &symbols[0],
-            descriptor: Some(&descriptor),
-            signature: normal::signature(binder, registration.function),
+            symbol: &roots.activation_symbol,
+            descriptor: Some(&roots.activation_descriptor),
+            signature: roots.activation_signature,
             waits: false,
         },
         module_link::Root {
             role: EntryRole::ServingFactory,
             identity: Some(entry.digest()),
             symbol: hirsel_mod::SERVING_FACTORY,
-            descriptor: Some(&server_descriptor),
+            descriptor: Some(&roots.server_descriptor),
             signature: declaration.adapter,
             waits: declaration.waits,
         },
@@ -677,29 +671,11 @@ fn assemble_place_closure(
         }
         drop(phase);
         let phase = crate::meter::trace::span("Place carriers and sites");
-        // Preserve the full file/coordinate table. Only native inputs can name
-        // its absolute symbols; the revision carriers define data words alone.
-        let names = if retained.is_some() {
-            let inputs = objects.iter().chain(members.glue.values()).map(|member| {
-                member
-                    .as_loaded()
-                    .expect("retained Place member")
-                    .raw_bytes()
-            });
-            Some(crate::native_entry::place_site_symbols(
-                inputs
-                    .chain(std::iter::once(wrapper.raw_bytes()))
-                    .chain(baseline_fma(target).map(Arc::from)),
-            )?)
-        } else {
-            None
-        };
         let sources = place_members::ProjectionSources::for_members(
             retained.as_deref_mut().and_then(|link| link.sources.take()),
             target,
             bound,
             files,
-            names,
             &members.reads,
         )?;
         let symbols = sources.table.clone();
@@ -788,7 +764,7 @@ fn assemble_place_closure(
         let linked = module_link::link_members(
             header,
             &inputs,
-            &roots,
+            &link_roots,
             sites,
             Some(table),
             retained.as_deref_mut().map(|r| &mut r.layout),
@@ -863,7 +839,7 @@ fn assemble_place_closure(
                 }
                 Ok(raw)
             },
-            &roots,
+            &link_roots,
             sites,
             Some(table),
         )

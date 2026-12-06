@@ -424,28 +424,6 @@ fn referenced(input: &[u8]) -> std::io::Result<Referenced> {
     })
 }
 
-/// Site names visible to a retained Place link. Include every symbol table
-/// entry so references and duplicate definitions see the same absolute names
-/// as in the complete source support object.
-pub(crate) fn place_site_symbols(
-    members: impl Iterator<Item = std::sync::Arc<[u8]>>,
-) -> std::io::Result<HashSet<Vec<u8>>> {
-    let mut names = HashSet::new();
-    for bytes in members {
-        let object = object::File::parse(&*bytes).map_err(std::io::Error::other)?;
-        let format = hirsel_native_link::native_debug::object_format(object.format())?;
-        for symbol in object.symbols() {
-            let name = symbol.name_bytes().map_err(std::io::Error::other)?;
-            if let Some(item) = site_item_symbol(link_name(format, name))
-                && !names.contains(item)
-            {
-                names.insert(item.to_vec());
-            }
-        }
-    }
-    Ok(names)
-}
-
 /// Site relocations in a GC link with `--emit-relocs`. Absolute symbols
 /// themselves survive GC even when the last reference to one was discarded.
 pub(crate) fn live_site_words(path: &std::path::Path) -> Result<BTreeSet<u64>> {
