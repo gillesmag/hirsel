@@ -2922,8 +2922,8 @@ pub opaque type Scrub
 pub type ScrubMode: key + send = Device | Buffered
 pub type ScrubRead: codec + key + shareable + send = Direct | BufferedFallback | Buffered
 pub type ScrubReport: send { generation: u64, checked: u64, next: Option[u64], provenance: Option[ScrubRead], faults: List[Fault] }
-pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error] waits
-pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error] waits
+pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error]
+pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error]
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits
 pub type RepairSource: send = Image(Dir) | Archive
 pub type RepairStatus: send { damaged: u64, repaired: u64, unrepaired: u64, bytes_left: u64, ops_left: u64, ms_left: u64 }

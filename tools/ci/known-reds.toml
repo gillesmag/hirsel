@@ -316,11 +316,6 @@ ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:hirsel-core-program-tests-unittest-shard-1"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#store-and-runner-reds"
-owner = "S&R"
-first_red = "934f8518"
-
 [reds."//:core-store-s1-llvm-14"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#store-and-runner-reds"
 owner = "S&R"
