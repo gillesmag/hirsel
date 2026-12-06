@@ -219,7 +219,8 @@ the compiler and uses the same ring Ed25519 verifier as `hirsel-core-net`.
 ## Qualification
 
 A prerelease allows zero waivers. On the exact tagged checkout, the signing host runs
-the release gates, requires a passing execution for every selected Linux test leaf,
+the release gates, requires the main sentinel's finished test cycle at that commit to hold a
+passing execution for every Linux test leaf of the whole universe (it does not run them again),
 and runs the workspace law board to completion. A missing, skipped or failed result
 blocks signing. The host then installs and smokes the sealed candidate on both Linux hosts.
 

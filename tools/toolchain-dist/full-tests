@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Run the Linux cut's Rust tests and Hirsel laws with the prepared Buck graph.
+"""Run one shard or exact leaves of the Buck test universe and qualify their verdicts.
 
-When `--shard I/N` (1-based, 1 <= I <= N) is supplied, run only the deterministic
-sorted target partition `targets[I - 1 :: N]` and skip the unsharded workspace law
-board. The union of shards 1/N .. N/N equals the exact unsharded Buck test target set.
-
-An unsharded run executes the same partitions as `qualification.CHUNKS` sequential Buck
-commands (the sentinel's chunks), qualifies each against its own selection and writes one
-receipt for the whole universe. No single command then outlives the Buck daemon's idle
-timeout, which only a starting command resets. It then runs the workspace law board even when a
-leaf is red, so a prerelease can judge every red (`--law-labels` keeps the board's red labels).
+`--shard I/N` (1-based, 1 <= I <= N) runs the deterministic sorted target partition
+`targets[I - 1 :: N]`; the union of shards 1/N .. N/N is the exact Buck test target set.
+`--target LABEL` runs exact leaves of it. `--list` prints the selection without running it.
+One Buck command runs the selection, so a shard must stay far under the Buck daemon's idle
+timeout, which only a starting command resets. The workspace law board is not part of it.
 
 `--primary` (the main sentinel) selects the universe without the leaves labelled `nightly`; tier N
-and release prepare run the whole universe, so those leaves still run every night and every cut.
+runs the whole universe, so those leaves still run every night. A prerelease judges the sentinel's
+finished cycle (tools/toolchain-dist/pre_evidence.py) instead of running any of them again.
 
 Every selected body runs: no `_rust_test` leaf opts into Buck's test-result cache, and
 qualification refuses a cached pass. Builds read and write the configured remote action cache,
@@ -31,7 +28,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 BUCK = ROOT / ".buck2/bin/buck2"
-TOOLCHAIN = "root//:hirsel-toolchain"
 # Select the runnable leaves, including native/host shards and the script gates
 # for std, core, program, package and SDK laws. Inventory targets only list
 # cases. The reporter fixture contains an intentional failing test.
@@ -146,13 +142,11 @@ def parse_args(argv=None):
                         help="pass --keep-going to buck2 test")
     parser.add_argument("--verdict-report", type=Path, default=None, metavar="PATH",
                         help="write per-target JSON verdicts using --build-report and --event-log")
-    parser.add_argument("--law-labels", type=Path, default=None, metavar="PATH",
-                        help="unsharded: write the workspace law board's red labels here as a JSON list")
     parser.add_argument("--list", action="store_true",
                         help="print the selected Buck test targets and exit without running tests")
     args = parser.parse_args(argv)
-    if args.law_labels is not None and (args.shard is not None or args.target is not None):
-        parser.error("--law-labels requires the unsharded run")
+    if not args.list and args.shard is None and args.target is None:
+        parser.error("a run requires --shard I/N or --target LABEL")
     return args
 
 
@@ -179,7 +173,7 @@ def wall_times(configured, sha, verdicts, event_records, invocation):
 
 
 def run_chunk(command, sha, targets):
-    """Run one Buck test command over `targets` and qualify it on its own."""
+    """Run one Buck test command over `targets` and qualify it."""
     configured = qualification.configured_targets(ROOT, BUCK, targets)
     invocation = {}
     with tempfile.TemporaryDirectory(prefix="full-tests-") as scratch:
@@ -231,7 +225,6 @@ def main(argv=None):
     threads = str(args.jobs) if args.jobs is not None else default_threads()
     shard_label = f"{args.shard[0]}/{args.shard[1]}" if args.shard else None
     universe = [qualification.canonical_label(target) for target in all_targets]
-    partial = args.shard is not None or args.target is not None
 
     if not targets:
         raise SystemExit(f"full-tests: shard {shard_label} selected 0 of {len(all_targets)} Buck test targets")
@@ -247,42 +240,26 @@ def main(argv=None):
         command.append("--keep-going")
 
     sha = qualification.checkout_sha(ROOT)
-    chunks = [targets] if partial else [chunk for index in range(1, qualification.CHUNKS + 1)
-                                        if (chunk := select_shard(targets, (index, qualification.CHUNKS)))]
-    configured, verdicts, executions, wall, errors = {}, {}, {}, {}, []
-    buck_exit_code, local_changes = 0, False
-    for number, chunk in enumerate(chunks, 1):
-        if not partial:
-            print(f"full-tests: chunk {number}/{len(chunks)} ({len(chunk)} targets)", flush=True)
-        run = run_chunk(command, sha, chunk)
-        configured.update(run["configured"])
-        verdicts.update(run["verdicts"])
-        executions.update(run["executions"])
-        wall.update(run["wall_time"])
-        errors.extend(run["errors"])
-        buck_exit_code = buck_exit_code or run["buck_exit_code"]
-        if local_changes is not True and run["local_changes"] is not False:
-            local_changes = run["local_changes"]
-    if not partial and local_changes is not False:
-        errors.append("complete qualification requires a clean checkout")
+    run = run_chunk(command, sha, targets)
+    verdicts, executions, errors = run["verdicts"], run["executions"], run["errors"]
+    buck_exit_code = run["buck_exit_code"]
     if args.verdict_report is not None:
         write_json(args.verdict_report, {
             "version": qualification.VERSION,
             "sha": sha,
-            "local_changes": local_changes,
-            "partial": partial,
+            "local_changes": run["local_changes"],
+            "partial": True,
             "shard": shard_label,
             "total_targets": len(all_targets),
             "selected_targets": len(targets),
             "universe": universe,
             "buck_exit_code": buck_exit_code,
-            "configured": configured,
+            "configured": run["configured"],
             "verdicts": verdicts,
             "executions": executions,
-            "wall_time": wall,
+            "wall_time": run["wall_time"],
             "errors": errors,
         })
-    laws = 0 if partial else law_board(threads, args.law_labels)
     if buck_exit_code:
         return buck_exit_code
     incomplete = [name for name, result in verdicts.items() if result != "pass"]
@@ -291,22 +268,7 @@ def main(argv=None):
             errors + (["no passing execution for " + ", ".join(incomplete)] if incomplete else [])))
     fresh = sum(source == "fresh" for source in executions.values())
     print(f"full-tests: verified {len(targets)} passes ({fresh} fresh, {len(targets) - fresh} cached)", flush=True)
-    return laws
-
-
-def law_board(threads, labels):
-    """Run the workspace law board; return its exit status."""
-    built = subprocess.check_output([BUCK, "build", "-j", threads, "--show-full-json-output", TOOLCHAIN],
-                                    cwd=ROOT, text=True)
-    compiler = Path(json.loads(built)[TOOLCHAIN]) / "hirsel"
-    with tempfile.TemporaryDirectory(prefix="release-laws-", dir=ROOT / "buck-out") as directory:
-        work = Path(directory)
-        env = dict(os.environ, HIRSEL_JOBS=threads,
-                   HIRSEL_LAWS_SCRATCH_DIR=os.environ.get("TMPDIR", "/dev/shm"))
-        return subprocess.run([sys.executable, "core/tools/law_board.py", "workspace", "--compiler", compiler,
-                               "--logs", work / "logs", "--compiler-scratch", work, "--test-cache", work / "cache",
-                               *(["--labels", labels.absolute()] if labels else [])],
-                              cwd=ROOT, env=env).returncode
+    return 0
 
 
 if __name__ == "__main__":

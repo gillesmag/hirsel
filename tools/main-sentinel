@@ -23,15 +23,19 @@ its bound or returns no receipt is a named error, so the run is incomplete, neve
 always run (no universe leaf opts into the test-result cache) while their builds use the remote
 action cache. The raw verdict is green when the chunk receipts
 partition one universe at that SHA exactly once and every leaf passes, red when any leaf fails
-or exceeds its wall budget (a `timeout`) there, otherwise unknown. The workspace law board is not part of it (full-tests runs it only
-unsharded).
+or exceeds its wall budget (a `timeout`) there, otherwise unknown. The workspace law board is not part of it
+(`cut pre` runs it).
 
 `ci/sentinel` follows ci/main's and ci/nightly's known-reds rule (tools/ci/tiers.py), with the
 baseline read from tools/ci/known-reds.toml at that SHA: failure when a failing leaf is outside
 the baseline, even if the run is incomplete; success when the run is complete and every failing
 leaf is a known red; nothing otherwise, nor when the baseline does not load. state.json["tests"]
 holds the raw verdict, every red with its first red SHA, the new reds, the posted status, the
-timestamps, queue lag, wall time and superseded count.
+timestamps, queue lag, wall time and superseded count, and the cycle's configuration: its full-tests
+`selection` (SELECTION) and `chunks`. `complete` says whether the receipts partition that selection's
+universe exactly once with a definite verdict for every leaf. state.json["tests_finished"] keeps the
+newest finished cycle's record while a newer one runs: `cut pre` judges it instead of running the
+tests again (tools/toolchain-dist/pre_evidence.py).
 
 All workers use separate checkouts and update their own fields in state.json. A failed
 build action or newly failing test writes a fix-forward alert. Preparation and pool
@@ -66,9 +70,11 @@ WORKERS = (*CHECK_WORKERS, "tests")
 # leaf-seconds, SENTINEL-LEVERS-5372), and every chunk must stay far under the daemon's 3-hour
 # idle timeout. The runner (a 32-thread Kiln box whose executor slice is capped at 28 CPUs) gives
 # the leaves, about 0.55 CPU each, a 16-CPU quota at low weight, so its executor keeps priority.
-# Release prepare runs at -j 4 and so keeps its own test_qualification.CHUNKS.
 TEST_CHUNKS = 4
 TEST_JOBS = 16
+# The full-tests universe a cycle runs, recorded in its state, and the full-tests flags that select it.
+SELECTION = "primary"
+SELECTIONS = {"primary": "--primary ", "universe": ""}
 # The test runner: this host's ssh alias for a Kiln box provisioned like tier N's hosted runner
 # (lld, cc, docker, a real /bin/cat, perf_event_paranoid -1, Chrome for Testing, the Kiln RE hook
 # with the box's own client identity) and holding a clone of the public repository.
@@ -173,7 +179,7 @@ def base_state(before):
         for field, default in (("green_sha", None), ("red_sha", None), ("errors", [])):
             key = f"{worker}_{field}"
             state[key] = before.get(key, default)
-    for key in ("tests", "tests_green_sha"):
+    for key in ("tests", "tests_finished", "tests_green_sha"):
         if key in before:
             state[key] = before[key]
     return state
@@ -449,7 +455,7 @@ class Runner:
             # A Buck daemon started outside the unit (by preparation) would run the leaves outside it.
             ".buck2/bin/buck2 kill > /dev/null 2>&1",
             self.unit(RUNNER_UNIT, CHUNK_BOUND)
-            + f'python3 -B tools/toolchain-dist/full-tests --primary --shard {index}/{total} --keep-going '
+            + f'python3 -B tools/toolchain-dist/full-tests {SELECTIONS[SELECTION]}--shard {index}/{total} --keep-going '
             f'--jobs {TEST_JOBS} --verdict-report "$report" >> "$log" 2>&1',
             "status=$?",
             'tail -c 8000 "$log" >&2',
@@ -553,7 +559,7 @@ def judge_tests(checkout, share, runner):
         if previous.get("verdict") == "running":
             log(f"tests run at {str(previous.get('sha'))[:12]} ended without a verdict")
         state["tests"] = {
-            "sha": sha, "verdict": "running", "chunks": TEST_CHUNKS,
+            "sha": sha, "verdict": "running", "selection": SELECTION, "chunks": TEST_CHUNKS,
             "committed_at": datetime.fromtimestamp(int(committed), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "accepted_at": accepted, "queue_lag_s": int(stamp_seconds(accepted)) - int(committed),
             "previous_sha": previous.get("sha"), "superseded": superseded(checkout, previous.get("sha"), sha),
@@ -606,10 +612,12 @@ def judge_tests(checkout, share, runner):
         previous_reds = record["reds"]
         reds = {label: previous_reds.get(label, sha) for label in failing}
         alerted.extend(label for label in new_reds or [] if label not in previous_reds)
-        record.update(verdict=verdict, gate=gate, new_reds=new_reds, prepared_at=prepared, finished_at=finished,
+        record.update(verdict=verdict, complete=complete, gate=gate, new_reds=new_reds,
+                      prepared_at=prepared, finished_at=finished,
                       wall_s=int(stamp_seconds(finished) - stamp_seconds(accepted)), universe=universe,
                       reds=reds if failing else ({} if complete else previous_reds),
                       errors=errors, status=status, **counts)
+        state["tests_finished"] = record
         if gate == "success":
             state["tests_green_sha"] = sha
     state = update_tests(share, finish)

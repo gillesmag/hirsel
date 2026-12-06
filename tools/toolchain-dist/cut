@@ -2,9 +2,9 @@
 """Prepare exact Linux candidates and promote them manually from the signing host.
 
 `cut pre TAG --commit SHA` is the one prerelease path. It prepares and qualifies SHA before any
-tag exists (release gates, every selected test leaf, the law board and the known-reds judgement,
-then both host builds and installer smokes), and only a green verdict pushes the annotated TAG
-through tools/ci-dispatch. The tag is the record of a passed gate. With `--key` it also publishes.
+tag exists (the main sentinel's finished test cycle at SHA, which it does not run again, release
+gates, the law board and the known-reds judgement, then both host builds and installer smokes), and
+only a green verdict pushes the annotated TAG through tools/ci-dispatch. The tag is the record of a passed gate. With `--key` it also publishes.
 """
 import argparse
 import json

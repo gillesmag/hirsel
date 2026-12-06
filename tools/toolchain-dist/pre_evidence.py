@@ -1,4 +1,9 @@
-"""Judge a prerelease's selected tests and workspace laws under ci/sentinel's known-reds rule.
+"""Judge a prerelease's main-sentinel test cycle and workspace laws under ci/sentinel's known-reds rule.
+
+The Buck test verdicts come from the finished main-sentinel cycle at the candidate's commit
+(state.json["tests_finished"], written by tools/main-sentinel); `cut pre` never runs them again.
+That cycle must have run the selection a release requires (SELECTION: the whole full-tests universe,
+the `nightly` leaves included) with every chunk's receipt and a definite verdict for every leaf.
 
 A `-pre` tag passes when every red is a ticketed entry in the candidate's `tools/ci/known-reds.toml`,
 matched by tools/ci/tiers.py as ci/main, ci/nightly and ci/sentinel match it; each allowed red is
@@ -7,43 +12,39 @@ listed in the pre-release notes. Any other tag is strict: every red fails.
 from pathlib import Path
 import sys
 
-from release_record import check, decode, tag_class
+from release_record import check, tag_class
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools/ci"), str(ROOT / "tools/buck2")]
-from test_qualification import REDS  # noqa: E402
 from tiers import BOARD_INFRA, evaluate, load_baseline, read_law_labels  # noqa: E402
 
 KNOWN_REDS = Path("tools/ci/known-reds.toml")
+# The full-tests universe a release judges: every leaf, the `nightly` ones included.
+SELECTION = "universe"
 
 
-def selected_reds(body, commit):
-    """The red leaves of a complete, fresh, unsharded selected-test report at commit.
-
-    Every universe leaf is a fresh pass or a definite red. Buck's exit code and reported errors are
-    tolerated only when a leaf is red, as ci/sentinel tolerates them.
-    """
-    report = decode(body)
-    targets = report.get("universe", [])
-    verdicts = report.get("verdicts", {})
-    executions = report.get("executions", {})
-    configured = report.get("configured", {})
-    check(report.get("version") == 1 and report.get("sha") == commit
-          and report.get("local_changes") is False and report.get("partial") is False
-          and isinstance(targets, list) and targets and all(isinstance(target, str) for target in targets)
-          and len(set(targets)) == len(targets)
-          and report.get("shard") is None
-          and report.get("total_targets") == report.get("selected_targets") == len(targets)
-          and isinstance(configured, dict) and configured.keys() == set(targets)
-          and all(isinstance(name, str) and name for name in configured.values())
-          and isinstance(verdicts, dict) and verdicts.keys() == set(targets)
-          and all(verdict in ("pass", *REDS) for verdict in verdicts.values())
-          and executions == {label: "fresh" for label, verdict in verdicts.items() if verdict == "pass"},
-          "prerelease requires a fresh verdict for every selected target")
-    reds = sorted(label for label, verdict in verdicts.items() if verdict != "pass")
-    check(reds or (report.get("buck_exit_code") == 0 and report.get("errors") == []),
-          "prerelease test run failed with no red leaf: " + "; ".join(report.get("errors") or ["buck2 test failed"]))
-    return reds
+def sentinel_reds(state, commit):
+    """The red leaves of the finished main-sentinel test cycle at commit, refusing any other cycle."""
+    finished, current = state.get("tests_finished") or {}, state.get("tests") or {}
+    if finished.get("sha") != commit:
+        check(current.get("sha") != commit, f"the sentinel test cycle at {commit} has not finished")
+        check(current.get("previous_sha") != commit,
+              f"the sentinel test cycle at {commit} was superseded by the one at {current.get('sha')}")
+        check(False, f"no finished sentinel test cycle at {commit}; "
+                     f"the latest finished cycle is at {finished.get('sha') or 'no commit'}")
+    check(finished.get("selection") == SELECTION,
+          f"the sentinel test cycle at {commit} ran the {finished.get('selection') or 'unrecorded'} selection; "
+          f"a release requires the {SELECTION} selection")
+    chunks, runs = finished.get("chunks"), finished.get("chunk_runs")
+    check(isinstance(chunks, int) and chunks > 0 and isinstance(runs, list)
+          and [run.get("chunk") for run in runs] == [f"{index}/{chunks}" for index in range(1, chunks + 1)],
+          f"the sentinel test cycle at {commit} did not run each of its chunks once")
+    reds = finished.get("reds")
+    check(finished.get("complete") is True and finished.get("verdict") in ("green", "red")
+          and isinstance(reds, dict) and (finished["verdict"] == "red") == bool(reds),
+          f"the sentinel test cycle at {commit} has no verdict for every leaf: "
+          + "; ".join(finished.get("errors") or [finished.get("verdict") or "no verdict"]))
+    return sorted(reds)
 
 
 def allowed_reds(failing, tag, checkout):
@@ -59,11 +60,11 @@ def allowed_reds(failing, tag, checkout):
             for label in sorted(failing)]
 
 
-def judge(report, law_labels, tag, commit, checkout):
-    """Allowed reds of one prerelease run: the report's red leaves and the law board's red labels."""
+def judge(state, law_labels, tag, commit, checkout):
+    """Allowed reds of one prerelease: the sentinel cycle's red leaves and the law board's red labels."""
     laws = read_law_labels(law_labels)
-    return allowed_reds([*selected_reds(Path(report).read_bytes(), commit),
-                         *({BOARD_INFRA} if laws is None else laws)], tag, checkout)
+    return allowed_reds([*sentinel_reds(state, commit), *({BOARD_INFRA} if laws is None else laws)],
+                        tag, checkout)
 
 
 def release_notes(notes, known_reds):

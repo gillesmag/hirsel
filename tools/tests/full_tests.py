@@ -73,7 +73,6 @@ class FullTestsCliTest(unittest.TestCase):
         (self.root / "buck-out").mkdir()
         (self.root / "tools/toolchain-dist").mkdir(parents=True)
         (self.root / "tools/buck2").mkdir(parents=True)
-        (self.root / "core/tools").mkdir(parents=True)
         shutil.copyfile(SCRIPT, self.root / "tools/toolchain-dist/full-tests")
         (self.root / "tools/toolchain-dist/full-tests").chmod(0o755)
         shutil.copyfile(EVENT_LOGS, self.root / "tools/buck2/event_logs.py")
@@ -81,16 +80,7 @@ class FullTestsCliTest(unittest.TestCase):
         shutil.copyfile(SUPERVISOR, self.root / "tools/buck2/test_supervisor.py")
         self.calls = Path(scratch.name) / "calls.jsonl"
         self.targets = [f"root//:suite-{i:02d}" for i in range(19)]
-        self.write_fake_law_board()
         self.write_fake_buck()
-
-    def write_fake_law_board(self):
-        script = self.root / "core/tools/law_board.py"
-        script.write_text(dedent(f"""\
-            import json, pathlib, sys
-            with pathlib.Path({str(self.calls)!r}).open("a") as out:
-                out.write(json.dumps({{"tool": "law_board", "argv": sys.argv[1:]}}) + "\\n")
-            """))
 
     def write_fake_buck(self, statuses=None, build_failures=None, infra_targets=None, cached=(),
                         *, observed_sha=SHA, observed_config=CONFIG, duplicate=False, command_exit=0):
@@ -220,43 +210,7 @@ class FullTestsCliTest(unittest.TestCase):
         self.assertEqual(len(combined), len(set(combined)))
         self.assertEqual(sorted(combined), full_targets)
 
-    def test_unsharded_run_partitions_the_universe_into_chunks_with_one_receipt(self):
-        # One Buck command over the whole universe outlives the daemon's 3-hour idle timeout.
-        chunks = entry.qualification.CHUNKS
-        ordered = sorted(self.targets)
-        receipt = self.root / "selected-tests.json"
-        done = self.run_cli("--verdict-report", str(receipt))
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        calls = self.read_calls()
-        self.assertEqual([call["tool"] for call in calls], ["buck"] * (chunks + 1) + ["law_board"])
-        tests = [call["argv"] for call in calls[:chunks]]
-        self.assertTrue(all(argv[0] == "test" and "--ignore-tests-attribute" in argv for argv in tests))
-        self.assertEqual([[item for item in argv if item.startswith("root//:")] for argv in tests],
-                         [ordered[index::chunks] for index in range(chunks)])
-        self.assertEqual(calls[chunks]["argv"][0], "build")
-        report = json.loads(receipt.read_text())
-        universe = [target.removeprefix("root") for target in ordered]
-        self.assertEqual((report["partial"], report["shard"], report["local_changes"]), (False, None, False))
-        self.assertEqual((report["total_targets"], report["selected_targets"]), (19, 19))
-        self.assertEqual((report["buck_exit_code"], report["errors"]), (0, []))
-        self.assertEqual(report["configured"], dict.fromkeys(universe, CONFIG))
-        self.assertEqual(report["verdicts"], dict.fromkeys(universe, "pass"))
-        self.assertEqual(report["executions"], dict.fromkeys(universe, "fresh"))
-
-    def test_a_failing_chunk_runs_the_rest_and_keeps_its_failure(self):
-        chunks = entry.qualification.CHUNKS
-        self.write_fake_buck(statuses={"root//:suite-00": 2})
-        receipt = self.root / "selected-tests.json"
-        done = self.run_cli("--verdict-report", str(receipt))
-        self.assertNotEqual(done.returncode, 0)
-        # The board still runs after a red leaf, after the toolchain build, so a prerelease judges every red.
-        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"] * (chunks + 1) + ["law_board"])
-        report = json.loads(receipt.read_text())
-        self.assertEqual(report["buck_exit_code"], 32)
-        self.assertEqual(report["verdicts"], {target.removeprefix("root"): "fail" if target == "root//:suite-00"
-                                              else "pass" for target in self.targets})
-
-    def test_sharded_run_with_verdict_report_skips_laws_and_classifies_outcomes(self):
+    def test_sharded_run_with_verdict_report_classifies_outcomes(self):
         shard1 = entry.select_shard(self.targets, (1, 8))
         # shard1 has 3 targets: suite-00, suite-08, suite-16
         self.assertEqual(shard1, ["root//:suite-00", "root//:suite-08", "root//:suite-16"])
@@ -285,14 +239,11 @@ class FullTestsCliTest(unittest.TestCase):
             "//:suite-16": "fail",
         })
 
-    def test_unsharded_report_refuses_an_omitted_leaf_even_on_buck_success(self):
-        self.write_fake_buck(statuses={"root//:suite-03": entry.event_logs.OMITTED},
-                             cached=("root//:suite-04",))
-        done = self.run_cli()
+    def test_a_run_refuses_an_omitted_leaf_even_on_buck_success(self):
+        self.write_fake_buck(statuses={"root//:suite-03": entry.event_logs.OMITTED})
+        done = self.run_cli("--target", "//:suite-03")
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("no passing execution for //:suite-03", done.stderr)
-        self.assertEqual([call["tool"] for call in self.read_calls()],
-                         ["buck"] * (entry.qualification.CHUNKS + 1) + ["law_board"])
 
     def test_untrusted_cache_hit_stays_incomplete_with_or_without_receipt(self):
         self.write_fake_buck(cached=("root//:suite-04",))

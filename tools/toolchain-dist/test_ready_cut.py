@@ -10,6 +10,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -24,6 +25,23 @@ from release_queue import CANARY_EVIDENCE, Queue, channel_floor, read_json, writ
 from release_record import sha
 
 HERE = Path(__file__).resolve().parent
+
+
+def sentinel_cycle(commit, reds, **changes):
+    """A finished main-sentinel tests record at commit over the release selection (tools/main-sentinel)."""
+    return dict(dict(sha=commit, selection="universe", chunks=2, chunk_runs=[{"chunk": "1/2"}, {"chunk": "2/2"}],
+                     complete=True, verdict="red" if reds else "green", reds=dict.fromkeys(reds, commit),
+                     errors=[], previous_sha=None, finished_at="2026-12-06T12:00:00Z"), **changes)
+
+
+def passing_command(args, laws=()):
+    """The release builder's commands at the subprocess edge: Buck builds the toolchain and the law board
+    writes its red labels."""
+    if args[0] == release_prepare.BUCK and args[1] == "build":
+        return SimpleNamespace(stdout=json.dumps({release_prepare.TOOLCHAIN: "toolchain"}))
+    if "--labels" in args:
+        Path(args[args.index("--labels") + 1]).write_text(json.dumps(laws))
+    return SimpleNamespace(stdout="")
 
 
 class ReadyCutTest(unittest.TestCase):
@@ -202,28 +220,22 @@ class ReadyCutTest(unittest.TestCase):
         self.assertEqual(progress["received_at"], start)
         self.assertEqual(progress["request_to_install_seconds"], 10)
 
-    def test_only_a_green_prerelease_verdict_pushes_its_tag(self):
+    def test_a_prerelease_tag_follows_only_a_finished_clean_sentinel_cycle_at_its_commit(self):
         tag = "v0.4.5-pre"
         self.git("branch", "release/0.4.5", self.first)
         checkout = self.root / "checkout"
         (checkout / "tools/ci").mkdir(parents=True)
+        (checkout / "buck-out").mkdir()
         (checkout / "tools/ci/known-reds.toml").write_text(PrereleaseRedsTest.BASELINE)
-        leaves = {}
+        state = self.root / "sentinel.json"
+        other = "f" * 40
 
         def run(where, lock, *args, **kwargs):
-            if args[0] == release_prepare.DIST / "full-tests":
-                reds = [label for label, verdict in leaves.items() if verdict != "pass"]
-                report = dict(version=1, sha=self.first, local_changes=False, partial=False, shard=None,
-                              universe=sorted(leaves), total_targets=len(leaves), selected_targets=len(leaves),
-                              configured=dict.fromkeys(leaves, "test-floor#42"), verdicts=leaves,
-                              executions={label: "fresh" for label, verdict in leaves.items() if verdict == "pass"},
-                              buck_exit_code=32, errors=["Action failed"] if reds else [])
-                Path(args[args.index("--verdict-report") + 1]).write_text(json.dumps(report))
-                Path(args[args.index("--law-labels") + 1]).write_text("[]")
-            elif args[0] == "tools/ci-dispatch":
+            if args[0] == "tools/ci-dispatch":
                 self.assertEqual(args[1:], ("release.yml", tag, "--push-tag"))
                 self.assertEqual(self.git("-C", where, "rev-parse", "HEAD"), self.first)
                 self.git("tag", "-a", tag, "-m", tag, self.first)
+            return passing_command(args)
 
         def build(queue, directory, request, lock):
             gates = release_prepare.gates(directory, request, checkout, lock)
@@ -236,15 +248,37 @@ class ReadyCutTest(unittest.TestCase):
             write_json(candidate / "candidate.json", record)
             return {"candidate": record, "gates": gates}
 
+        finished = sentinel_cycle(self.first, ["//:core-listed"])
+        refused = {
+            "no cycle": ({}, "no finished sentinel test cycle"),
+            "a cycle at another commit": ({"tests_finished": sentinel_cycle(other, [])},
+                                          f"the latest finished cycle is at {other}"),
+            "an unfinished cycle": ({"tests": dict(finished, verdict="running"),
+                                     "tests_finished": sentinel_cycle(other, [])}, "has not finished"),
+            "a superseded cycle": ({"tests": dict(sentinel_cycle(other, []), verdict="running",
+                                                  previous_sha=self.first)}, "was superseded"),
+            "the primary selection": ({"tests_finished": dict(finished, selection="primary")},
+                                      "requires the universe selection"),
+            "an incomplete cycle": ({"tests_finished": dict(finished, complete=False, errors=["chunk 2/2 did not run"])},
+                                    "chunk 2/2 did not run"),
+            "a red outside known-reds": ({"tests_finished": sentinel_cycle(self.first, ["//:core-unlisted"])},
+                                         r"not in tools/ci/known-reds.toml: //:core-unlisted$"),
+        }
         with patch.object(release_queue, "QUALIFICATION", self.first), \
+             patch.object(release_prepare, "SENTINEL", state), \
              patch.object(release_prepare, "run_in", run), patch.object(release_prepare, "build_candidate", build):
-            leaves.update({"//:core-listed": "fail", "//:core-unlisted": "fail", "//:core-ok": "pass"})
-            with self.assertRaisesRegex(ValueError, r"not in tools/ci/known-reds.toml: //:core-unlisted$"):
-                self.main("pre", tag, "--commit", self.first)
-            self.assertEqual(self.git("ls-remote", "--tags", "origin", f"refs/tags/{tag}*"), "")
-            leaves["//:core-unlisted"] = "pass"
+            for case, (record, reason) in refused.items():
+                with self.subTest(case):
+                    write_json(state, record)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        self.main("pre", tag, "--commit", self.first)
+                    self.assertEqual(self.git("ls-remote", "--tags", "origin", f"refs/tags/{tag}*"), "")
+            write_json(state, {"tests": sentinel_cycle(other, [], verdict="running"), "tests_finished": finished})
             self.main("pre", tag, "--commit", self.first)
         self.assertEqual(self.git("ls-remote", "--tags", "origin", f"refs/tags/{tag}^{{}}").split()[0], self.first)
+        gates = read_json(self.queue.candidates / tag / "ready.json")["gates"]
+        self.assertEqual(gates["known_reds"], [
+            {"label": "//:core-listed", "ticket": "lane-1/TICKET.md#listed", "owner": "Compiler"}])
 
     def test_changed_inventory_blocks_promotion_before_signing(self):
         directory, request = self.ready()
@@ -392,26 +426,6 @@ class EvidenceTest(unittest.TestCase):
             self.assertIn(f"{name} differs from SHA256SUMS", refused.exception.stderr)
             self.assertFalse((work / "qualified.json").exists())
 
-    def test_prerelease_requires_a_fresh_verdict_for_every_unsharded_leaf(self):
-        commit = "a" * 40
-        result = dict(version=1, sha=commit, local_changes=False, partial=False,
-                      configured={"a": "test-floor#42", "b": "test-floor#42"},
-                      universe=["a", "b"], total_targets=2, selected_targets=2, shard=None,
-                      buck_exit_code=0, errors=[], verdicts={"a": "pass", "b": "pass"},
-                      executions={"a": "fresh", "b": "fresh"})
-        self.assertEqual(pre_evidence.selected_reds(json.dumps(result), commit), [])
-        red = dict(result, verdicts={"a": "pass", "b": "timeout"}, executions={"a": "fresh"},
-                   buck_exit_code=32, errors=["Action failed: b"])
-        self.assertEqual(pre_evidence.selected_reds(json.dumps(red), commit), ["b"])
-        for change in ({"executions": {"a": "fresh"}}, {"executions": {"a": "fresh", "b": "remote_cache"}},
-                       {"sha": "b" * 40}, {"local_changes": True}, {"configured": {"a": "test-floor#42"}},
-                       {"verdicts": {"a": "pass"}}, {"verdicts": {"a": "pass", "b": "unknown"}},
-                       {"shard": "1/2"}, {"errors": ["missing producer"]}, {"buck_exit_code": 3}):
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                pre_evidence.selected_reds(json.dumps(dict(result, **change)), commit)
-        with self.assertRaises(ValueError):
-            pre_evidence.selected_reds(json.dumps(result)[:-5], commit)
-
     def test_streaming_and_system_tar_see_every_fragment_and_reuse_only_identical_inputs(self):
         with TemporaryDirectory() as raw:
             root = Path(raw)
@@ -472,36 +486,30 @@ first_red = "bbbb"
 """
     COMMIT = "c" * 40
 
-    def gates(self, tag, leaves, laws):
+    def gates(self, tag, reds, laws):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         checkout, directory = root / "checkout", root / "candidate"
         (checkout / "tools/ci").mkdir(parents=True)
+        (checkout / "buck-out").mkdir()
         (checkout / "tools/ci/known-reds.toml").write_text(self.BASELINE)
         directory.mkdir()
-        reds = [label for label, verdict in leaves.items() if verdict != "pass"]
-        report = dict(version=1, sha=self.COMMIT, local_changes=False, partial=False, shard=None,
-                      universe=sorted(leaves), total_targets=len(leaves), selected_targets=len(leaves),
-                      configured=dict.fromkeys(leaves, "test-floor#42"), verdicts=leaves,
-                      executions={label: "fresh" for label, verdict in leaves.items() if verdict == "pass"},
-                      buck_exit_code=32 if reds else 0, errors=["Action failed"] if reds else [])
+        write_json(root / "sentinel.json", {"tests_finished": sentinel_cycle(self.COMMIT, reds)})
 
         def run(where, lock, *args, **kwargs):
-            if args[0] == release_prepare.DIST / "full-tests":
-                self.assertIs(kwargs["check"], False)
-                Path(args[args.index("--verdict-report") + 1]).write_text(json.dumps(report))
-                Path(args[args.index("--law-labels") + 1]).write_text(json.dumps(laws))
+            return passing_command(args, laws)
 
-        with patch.object(release_prepare, "run_in", run):
+        with patch.object(release_prepare, "run_in", run), \
+             patch.object(release_prepare, "SENTINEL", root / "sentinel.json"):
             return release_prepare.gates(directory, dict(kind="pre", tag=tag, commit=self.COMMIT), checkout, 0)
 
     def test_an_unlisted_red_fails_a_prerelease_beside_a_listed_one(self):
         with self.assertRaisesRegex(ValueError, r"not in tools/ci/known-reds.toml: //:core-unlisted$"):
-            self.gates("v0.4.5-pre", {"//:core-listed": "fail", "//:core-unlisted": "fail", "//:core-ok": "pass"}, [])
+            self.gates("v0.4.5-pre", ["//:core-listed", "//:core-unlisted"], [])
 
     def test_only_listed_reds_pass_a_prerelease_and_the_notes_name_each(self):
-        proof = self.gates("v0.4.5-pre", {"//:core-listed": "timeout", "//:core-ok": "pass"},
+        proof = self.gates("v0.4.5-pre", ["//:core-listed"],
                            ["law:runner@1/runner/listed_law"])
         self.assertEqual(proof["known_reds"], [
             {"label": "//:core-listed", "ticket": "lane-1/TICKET.md#listed", "owner": "Compiler"},
@@ -513,11 +521,11 @@ first_red = "bbbb"
 
     def test_a_board_that_wrote_no_labels_is_an_unlisted_red(self):
         with self.assertRaisesRegex(ValueError, r"law:board:infra$"):
-            self.gates("v0.4.5-pre", {"//:core-ok": "pass"}, "not a list")
+            self.gates("v0.4.5-pre", [], "not a list")
 
     def test_a_listed_red_fails_a_stable_release(self):
         with self.assertRaisesRegex(ValueError, r"not in tools/ci/known-reds.toml: //:core-listed$"):
-            self.gates("v0.4.5", {"//:core-listed": "fail", "//:core-ok": "pass"}, [])
+            self.gates("v0.4.5", ["//:core-listed"], [])
 
 
 if __name__ == "__main__":

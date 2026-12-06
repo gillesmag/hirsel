@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
+import json
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,9 @@ DIST = Path("tools/toolchain-dist")
 BUCK = Path(".buck2/bin/buck2")
 X86, ARM = linux_cut.TARGETS
 MEMORY_FLOOR = 25 * 10**9
+# tools/main-sentinel's state: a prerelease judges its finished test cycle at the candidate's commit.
+SENTINEL = Path.home() / ".local/share/hirsel-main-sentinel/state.json"
+TOOLCHAIN = "root//:hirsel-toolchain"
 
 
 def available_memory():
@@ -52,9 +56,9 @@ def checkout_at(queue, name, commit):
 
 @contextmanager
 def disk_tests(run):
-    """Give the full test run a Buck2 daemon whose TMPDIR is on disk, and stop it after.
+    """Give the workspace law board a Buck2 daemon whose TMPDIR is on disk, and stop it after.
 
-    The tests' scratch reached 12 GiB in /dev/shm in the 0.4.5-pre prepare, and a daemon keeps
+    Test scratch reached 12 GiB in /dev/shm in the 0.4.5-pre prepare, and a daemon keeps
     the TMPDIR it started with. Keep the path no longer than the sentinel's /var/tmp/hirsel-sentinel:
     tests bind AF_UNIX sockets under it, and sun_path holds 107 bytes.
     """
@@ -66,6 +70,21 @@ def disk_tests(run):
             run(BUCK, "kill")
 
 
+def law_board(run, checkout, labels):
+    """Run the workspace law board, writing its red labels to `labels` whatever its exit status."""
+    with disk_tests(run) as env:
+        jobs = "2" if os.getloadavg()[0] > 24 else "4"
+        built = run(BUCK, "build", "-j", jobs, "--show-full-json-output", TOOLCHAIN,
+                    env=env, stdout=subprocess.PIPE, text=True)
+        compiler = checkout / json.loads(built.stdout)[TOOLCHAIN] / "hirsel"
+        with TemporaryDirectory(prefix="release-laws-", dir=checkout / "buck-out") as raw:
+            work = Path(raw)
+            run(sys.executable, "core/tools/law_board.py", "workspace", "--compiler", compiler,
+                "--logs", work / "logs", "--compiler-scratch", work, "--test-cache", work / "cache",
+                "--labels", labels, env=dict(env, HIRSEL_JOBS=jobs, HIRSEL_LAWS_SCRATCH_DIR=env["TMPDIR"]),
+                check=False)
+
+
 def gates(directory, request, checkout, lock):
     gate_path = directory / "gates.json"
     if result := read_json(gate_path):
@@ -73,6 +92,10 @@ def gates(directory, request, checkout, lock):
     started = time.monotonic()
     run = partial(run_in, checkout, lock)
     failure = directory / "gate-failure.json"
+    if request["kind"] == "pre":
+        # The Buck test verdicts are the sentinel's finished cycle at this commit; refuse before any gate runs.
+        sentinel = read_json(SENTINEL) or {}
+        pre_evidence.sentinel_reds(sentinel, request["commit"])
     try:
         run(DIST / "release-gates", "--tag", request["tag"], "--work", directory, "--failure", failure)
     except subprocess.CalledProcessError as error:
@@ -82,15 +105,14 @@ def gates(directory, request, checkout, lock):
         raise
     result = {"release_gates": "passed"}
     if request["kind"] == "pre":
-        # Every leaf and law runs; the report and the board's labels decide, not the exit status.
-        verdict, laws = directory / "selected-tests.json", directory / "law-labels.json"
-        verdict.unlink(missing_ok=True)
+        # Every law runs; the board's labels decide, not its exit status.
+        laws = directory / "law-labels.json"
         laws.unlink(missing_ok=True)
-        with disk_tests(run) as env:
-            run(DIST / "full-tests", "--keep-going", "--verdict-report", verdict, "--law-labels", laws,
-                env=env, check=False)
-        known = pre_evidence.judge(verdict, laws, request["tag"], request["commit"], checkout)
-        result.update(selected_tests="passed", workspace_laws="passed", known_reds=known)
+        law_board(run, checkout, laws)
+        known = pre_evidence.judge(sentinel, laws, request["tag"], request["commit"], checkout)
+        cycle = sentinel["tests_finished"]
+        result.update(selected_tests="passed", workspace_laws="passed", known_reds=known,
+                      sentinel={key: cycle[key] for key in ("sha", "selection", "chunks", "finished_at")})
     result["seconds"] = round(time.monotonic() - started, 3)
     write_json(gate_path, result)
     return result
