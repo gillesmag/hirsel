@@ -896,6 +896,68 @@ fn deferred_retry_failing_for_good_leaves_no_past_deadline(
     Ok(())
 }
 
+// A launch retry on `tick()` that fails for good leaves no past retry deadline: another
+// group's backoff alarm still fires.
+@test
+fn launch_retry_failing_for_good_leaves_no_past_deadline(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take base, limit) = tight_journal_rig(d, c, rnd, tasks, "launch-gone")
+    let mut r = take base
+    add(mut r, "g", "t")
+    add(mut r, "k", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    op_wake(mut r, "k")
+    answer_opened(mut r, "k", 1u64)
+    let claim = exhaust_catalog_journal(mut r.h.db, limit)
+    let g1 = last(r, "g")
+    finish(mut r, g1, Code(1i32), None)
+    let Some(retry) = timers(r.h).mono_ns else {
+        fail("launch: a Store-refused relaunch left no tick() retry timer")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim, b"done"))
+    // The row is no longer Dirty, so the retried launch is refused for good.
+    let made = {
+        let t = view r.h.t
+        store.run(
+            mut r.h.db,
+            None,
+            store.copy_env(t),
+            fn(mut tx, tables) -> Result[(), Refused] {
+                let w = st(store.fetch(tx, tables.wake, "g"))? ?=> |_| Missing("wake")
+                st(store.put(mut tx, tables.wake, "g", WakeRow(wake: Clean(None), gen: w.gen)))
+            },
+        )
+    }
+    must(decided(mut r.h, take made), "launch: mark the row Clean elsewhere")
+    at_mono(mut r, retry)
+    expect(
+        !retry_deadline_passed(r),
+        "launch: a launch retry that failed for good left a past retry deadline",
+    )
+    // Another group's crash backoff still arms the host's alarm and fires.
+    let k1 = last(r, "k")
+    finish(mut r, k1, Code(1i32), None)
+    let k2 = last(r, "k")
+    finish(mut r, k2, Code(1i32), None)
+    let Some(backoff) = timers(r.h).mono_ns else {
+        fail("launch: the other group's crash backoff armed no alarm")
+    }
+    expect(backoff > r.now.mono_ns, "launch: the host's alarm names a past deadline")
+    at_mono(mut r, backoff)
+    expect(
+        list.len(gens(r, "k")) == 3u64,
+        "launch: the other group's backoff alarm did not relaunch it",
+    )
+    let Rig(h: take host, ..) = take r
+    result.unwrap(store.close(close(take host)))
+    Ok(())
+}
+
 // A drift answer whose Store write was refused re-prepares the deploy on `tick()`.
 @test
 fn deferred_drift_reprepares_on_tick(

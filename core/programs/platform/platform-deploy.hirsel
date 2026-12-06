@@ -63,6 +63,16 @@ fn schedule_launch_retry(mut h: Host, name: String, now_ns: u64) {
     vol_put(mut h, name, take v)
 }
 
+// A due launch retry. As for a deferred cut, the deadline is cleared before the attempt:
+// a launch that fails for good leaves no past retry deadline, and a Store refusal schedules
+// the next one.
+fn retry_launch(mut h: Host, name: String, now_ns: u64, mut out: List[launcher.Request]) waits {
+    let mut v = vol_read(h, name)
+    v.retry_at = None
+    vol_put(mut h, name, take v)
+    launch_or_retry(mut h, name, false, now_ns, mut out)
+}
+
 // A launch that failed on a Store refusal is retried; any other failure is left as it is.
 fn launch_or_retry(
     mut h: Host,

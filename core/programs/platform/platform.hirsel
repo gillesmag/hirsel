@@ -1519,7 +1519,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         }
     }
     for name in retry {
-        launch_or_retry(mut h, name, false, now.mono_ns, mut out)
+        retry_launch(mut h, name, now.mono_ns, mut out)
     }
     link_due(mut h, now.mono_ns, mut out)
     expire_archive_selections(mut h, now, mut out)
