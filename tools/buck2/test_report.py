@@ -230,6 +230,9 @@ def supervise(command, *, raw_json=False):
                 reap_owned_children(child)
                 child.stdout.close()
                 child.stderr.close()
+                # A killed launcher never ran its exit trap. Its scratch shares
+                # our parent; reclaim whatever no live process owns any more.
+                subprocess.run([*owner, 'sweep', parent], check=False)
         finally:
             if phases is not None:
                 subprocess.run([*owner, 'release', phases, '', str(os.getpid()), ''], check=False)

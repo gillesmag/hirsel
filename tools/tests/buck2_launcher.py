@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import time
 import unittest
 import sys
 from types import SimpleNamespace
@@ -334,24 +333,18 @@ class ScratchOwnership(LauncherFixture):
                 dead = parent / f'{prefix}dead'
                 reused = parent / f'{prefix}reused'
                 retained = parent / f'{prefix}retained'
-                recent = parent / f'{prefix}recent'
                 foreign = parent / f'{prefix}unregistered'
                 unregistered = parent / f'{prefix}4294967295-0-interrupted'
                 for path, identity in ((live, owner), (dead, '4294967295-0'),
-                                       (reused, f'{os.getpid()}-0'), (retained, '4294967295-0'),
-                                       (recent, '4294967295-0')):
+                                       (reused, f'{os.getpid()}-0'), (retained, '4294967295-0')):
                     (path / '.hirsel-owners').mkdir(parents=True)
                     (path / '.hirsel-owners' / identity).touch()
                 (retained / '.hirsel-keep').touch()
                 unregistered.mkdir()
                 foreign.mkdir()
-                stale = time.time() - 2 * helper['STALE_SECONDS']
-                for path in (live, dead, reused, retained, unregistered, foreign):
-                    os.utime(path, (stale, stale))
                 helper['sweep'](parent, prefix)
                 self.assertTrue(live.is_dir())
                 self.assertTrue(retained.is_dir())
-                self.assertTrue(recent.is_dir())
                 self.assertTrue(foreign.is_dir())
                 self.assertFalse(dead.exists())
                 self.assertFalse(reused.exists())
@@ -556,6 +549,8 @@ print(json.dumps(dict(type='test', event='ok', name='orphan')), flush=True)
                 replay = next(row for row in records if row['phase'] == 'replay')
                 self.assertEqual(replay['detail'], 'fixture/main')
                 self.assertGreater(replay['elapsed_seconds'], 0)
+                # The killed launcher never ran its exit trap.
+                self.assertEqual(list((self.root / 'scratch').glob('hirsel-action-*')), [])
 
             finally:
                 if run.poll() is None:

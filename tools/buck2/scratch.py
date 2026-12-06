@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Own launcher scratch, including shared compile-time CARGO_TARGET_TMPDIR.
 
+A directory lives while one of its registered owners (pid and start time) does,
+so a killed launcher's scratch is reclaimed as soon as its process is gone.
 Directory flock serializes registration/removal without leaving lock files.
 """
 import fcntl
@@ -9,10 +11,8 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-import time
 
 PREFIXES = ('hirsel-action-', 'hirsel-cache-', 'hirsel-native-inputs-', 'hirsel-report-', 'hirsel-test-')
-STALE_SECONDS = 24 * 60 * 60
 
 
 def start_time(pid):
@@ -45,15 +45,12 @@ def unused(path):
         return False
 
 
-def sweep(parent, prefix):
-    cutoff = time.time() - STALE_SECONDS
+def sweep(parent, prefixes):
     try:
         for path in parent.iterdir():
             try:
-                if not path.name.startswith(prefix) or path.is_symlink() or not path.is_dir():
-                    continue
-                info = path.stat()
-                if info.st_uid == os.geteuid() and info.st_mtime < cutoff and unused(path):
+                if (path.name.startswith(prefixes) and not path.is_symlink() and path.is_dir()
+                        and path.stat().st_uid == os.geteuid() and unused(path)):
                     shutil.rmtree(path)
             except OSError:
                 pass
@@ -61,7 +58,23 @@ def sweep(parent, prefix):
         pass
 
 
+def locked(directory):
+    # This directory itself is the lock, so no persistent lock inode is needed.
+    lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
 def main():
+    if sys.argv[1] == 'sweep':
+        # After an interrupted run: reclaim what its killed processes owned.
+        parent = Path(sys.argv[2]).absolute()
+        lock = locked(parent)
+        try:
+            sweep(parent, PREFIXES)
+        finally:
+            os.close(lock)
+        return
     operation, location, prefix, pid, keep = sys.argv[1:6]
     group = sys.argv[6] if len(sys.argv) > 6 else ''
     location = Path(location).absolute()
@@ -69,10 +82,8 @@ def main():
     owner = f'{pid}-{start_time(int(pid))}'
     if operation == 'create':
         parent.mkdir(parents=True, exist_ok=True)
-    # This directory itself is the lock, so no persistent lock inode is needed.
-    lock = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    lock = locked(parent)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
         if operation == 'create':
             sweep(parent, prefix)
             shared = parent / f'{prefix}{group}' if group else None
