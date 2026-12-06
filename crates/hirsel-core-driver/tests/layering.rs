@@ -354,8 +354,13 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
         _ if to == "hirsel-distribution" => {
             from == "hirsel-core-driver" && kind == Kind::Production
         }
+        // `durable_publish` (invariant D) lives in hirsel-host-tools: the profiler's
+        // reports and the SDK's published trees go through it.
         _ if to == "hirsel-host-tools" => {
-            matches!(from, "hirsel-core-driver" | "hirsel-llvm-lazy") && kind == Kind::Production
+            matches!(
+                from,
+                "hirsel-core-driver" | "hirsel-llvm-lazy" | "hirsel-prof" | "hirsel-sdk"
+            ) && kind == Kind::Production
         }
         _ if to == "hirsel-pkg" => {
             matches!(from, "hirsel-core-driver" | "hirsel-core-program-tests")
