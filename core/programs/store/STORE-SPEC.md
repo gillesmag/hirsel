@@ -1195,14 +1195,14 @@ A **duty** is background work that the store must eventually do and that no appl
 | `Reclaim` | a Bucket reclaim pass on the journal task (§12.6) | a pass that completes | dead packs and entries stay in the bucket |
 | `Cut` | a due cut that no caller asked for: a `tend` cut quantum (TEND-1), a commit's backpressure (TEND-6), or the open-time forced cut (§12.11.5 step 7) | a cut publishes or installs, by any route, including `checkpoint` and the other cut-made operations | the journal grows towards `Full(Journal)` |
 | `Archive` | an archiver step (§15.7) | a step that returns | the recovery point falls behind |
-| `HeadPoll` | the idle head poll (§12, "The idle head poll") | a poll that answers, or a head advance, which confirms the head as a poll does | a fenced holder can serve stale reads |
+| `HeadPoll` | the idle head poll (§12, "The idle head poll") | a poll that answers, a `fresh_snapshot` probe that answers, or a head advance, which confirms the head as a poll does | a fenced holder can serve stale reads |
 
 **Rules.**
 - **O1 Record.** When an attempt at a duty fails or is refused and the store keeps working, the duty's owner records `Owed`. There is at most one entry per duty. A later failure replaces only `cause`.
 - **O2 Clear.** Only the duty's next success removes its entry. No timer and no operator command clears it. A new open starts with an empty list and finds the condition again by attempting.
 - **O3 Not health, not durable.** `Health` stays `Ok`, and commits, reads and acks are unchanged. The list is writer memory: no object, frame, register field or setting holds it. A failure that ends the store (a fence, poison, `Undecided`, a latch) goes to `Health` as before and records nothing.
 - **O4 No threshold, no clock.** The store states the fact. How long the duty has been owed is for the observer to measure, and when that warrants action is operator policy. `Owed` carries no time.
-- **O5 Mark.** `attention_mark` is a pair. Its first part moves on every schema commit, on every drift or demotion counted, and on every archive status change. Its second part counts owed edges: it moves on every record, clear and change of cause, and on nothing else. Equal marks give equal answers, so a repeated failure with the same cause publishes nothing. `owed` lists its entries in `Duty` declaration order.
+- **O5 Mark.** `attention_mark` is a pair. Its first part moves on every schema commit, on every drift or demotion counted, on every archiver step and on every change of the observed archive positions. Its second part counts owed edges: it moves on every record, clear and change of cause, and on nothing else. Equal marks give equal answers, and a repeated failure with the same cause leaves the second part unchanged. `owed` lists its entries in `Duty` declaration order.
 
 **Cause.** Each recorder derives `cause` from the attempt's error by one total table:
 
@@ -3545,7 +3545,7 @@ At most one head write is outstanding, and entry p + 2 is created only after p +
 **The idle head poll (Q3).** While the holder is healthy and no head write is outstanding, the journal task GETs `head` with `If-None-Match: <own last tag>` once every `o.head_poll_ms` (0 is `Missing("head_poll_ms")` at open) on the local monotonic clock:
 - 304, or 200 with this holder's own (epoch, holder), changes nothing;
 - 200 with another (epoch, holder) makes the holder `Fenced(e)`, sticky, and publishes it as health;
-- a failed poll changes nothing else and is retried at the next tick. It is a read, so it never poisons. It records `Owed(HeadPoll)` (§1.16), so an operator can see a partitioned holder; the next poll that answers, or the next head advance, clears it.
+- a failed poll changes nothing else and is retried at the next tick. It is a read, so it never poisons. It records `Owed(HeadPoll)` (§1.16), so an operator can see a partitioned holder; the next poll or `fresh_snapshot` probe that answers, or the next head advance, clears it.
 
 The poll runs only while the Db is open: a runner that unloads the place (`idle_ms`, RUNNER §14.4) closes it, and the poll stops. It does not run during a cut's uploads, because a head write is then imminent and decides the same question.
 
