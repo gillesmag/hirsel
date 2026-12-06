@@ -26,10 +26,11 @@ This reads the `full-tests` universe with one `buck2 uquery` and the workflow te
   has needs the compiler, so a law entry is checked for its form only.
 
 A filtered run (`tools/test-filter`, or `buck2 test //:x -- <args>`) does not reach its target: it
-runs a subset. `full-tests` with no `--target` reaches the whole universe; a literal `--shard I/N`
-reaches nothing (a matrix expression is taken as the full union). A run fed an expanded argument
-list (tier M's planned leaves) reaches nothing: tier M runs a capped subset, and tier N's matrix
-`--shard` is what reaches the universe.
+runs a subset. `full-tests` runs only `--shard I/N` or `--target LABEL`: a `--target` run reaches its
+targets, a matrix `--shard` expression is taken as the full union and reaches the universe, and a
+literal `--shard I/N` reaches nothing. Any other `full-tests` command (bare, or fed an expanded
+argument list like tier M's planned leaves) reaches nothing: tier M runs a capped subset, and tier N's
+matrix `--shard` is what reaches the universe.
 
 The census is hermetic: a ticket is checked for its form only, the same on the host and on a hosted
 runner. A known red that keeps passing is rot that tier N's run summary reports (`known-reds:rot`,
@@ -366,8 +367,8 @@ def canonical(target):
 def invocations(run):
     """Yield (targets, whole, universal) for each test command in a shell `run:` body.
 
-    `whole` False means a filtered subset. `universal` means the default full-tests universe: bare
-    `full-tests` or a matrix `--shard`. An expanded argument list reaches nothing.
+    `whole` False means a filtered subset. `universal` means the default full-tests universe: a matrix
+    `--shard`. A bare `full-tests`, a literal shard or an expanded argument list reaches nothing.
     """
     text = re.sub(r'\\\n', ' ', run)
     for command in re.split(r'\n|;|&&|\|\||\|', text):
@@ -401,10 +402,8 @@ def invocations(run):
                 yield targets, True, False
             elif shards and all('${{' in s for s in shards):
                 yield [], True, True
-            elif shards or any('$' in w and '${{' not in w for w in words[1:]):
-                yield [], False, False
             else:
-                yield [], True, True
+                yield [], False, False
 
 
 # ---- the census ----
@@ -459,7 +458,7 @@ def label_filters(root):
 def census(universe, workflows, reach, query, filters, suites=None, default=None):
     """Return the census problems for a universe, parsed workflows, reach.toml data, the universe query
     text and the label filters in use ({label: where}), the test suites ({suite: members}) and the
-    default universe that bare full-tests runs (the universe less its label-filtered targets). Pure."""
+    default universe that a matrix `full-tests --shard` runs (the universe less its label-filtered targets). Pure."""
     suites = suites or {}
     problems = []
     reached, used, pr_steps, landed_steps, landed_gates = set(), {}, {}, set(), {}

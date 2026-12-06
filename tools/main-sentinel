@@ -35,7 +35,7 @@ timestamps, queue lag, wall time and superseded count, and the cycle's configura
 `selection` (SELECTION) and `chunks`. `complete` says whether the receipts partition that selection's
 universe exactly once with a definite verdict for every leaf. state.json["tests_finished"] keeps the
 newest finished cycle's record while a newer one runs: `cut pre` judges it instead of running the
-tests again (tools/toolchain-dist/pre_evidence.py).
+primary tests again, and runs only the rest of the universe (tools/toolchain-dist/pre_evidence.py).
 
 All workers use separate checkouts and update their own fields in state.json. A failed
 build action or newly failing test writes a fix-forward alert. Preparation and pool

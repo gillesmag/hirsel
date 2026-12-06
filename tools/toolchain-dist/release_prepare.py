@@ -56,7 +56,7 @@ def checkout_at(queue, name, commit):
 
 @contextmanager
 def disk_tests(run):
-    """Give the workspace law board a Buck2 daemon whose TMPDIR is on disk, and stop it after.
+    """Give the nightly delta and the workspace law board a Buck2 daemon whose TMPDIR is on disk, and stop it after.
 
     Test scratch reached 12 GiB in /dev/shm in the 0.4.5-pre prepare, and a daemon keeps
     the TMPDIR it started with. Keep the path no longer than the sentinel's /var/tmp/hirsel-sentinel:
@@ -70,10 +70,20 @@ def disk_tests(run):
             run(BUCK, "kill")
 
 
-def law_board(run, checkout, labels):
-    """Run the workspace law board, writing its red labels to `labels` whatever its exit status."""
+def listed(run, *flags):
+    """The canonical labels `full-tests --list` selects in the checkout."""
+    out = run(sys.executable, DIST / "full-tests", "--list", *flags, stdout=subprocess.PIPE, text=True).stdout
+    return [label.removeprefix("root") for label in out.split()]
+
+
+def workspace_tests(run, checkout, delta, report, labels):
+    """Run the nightly delta's leaves, writing their verdicts to `report`, and the workspace law board,
+    writing its red labels to `labels`, whatever either's exit status."""
     with disk_tests(run) as env:
         jobs = "2" if os.getloadavg()[0] > 24 else "4"
+        if delta:
+            run(sys.executable, DIST / "full-tests", "-j", jobs, "--keep-going", "--verdict-report", report,
+                *(word for label in delta for word in ("--target", label)), env=env, check=False)
         built = run(BUCK, "build", "-j", jobs, "--show-full-json-output", TOOLCHAIN,
                     env=env, stdout=subprocess.PIPE, text=True)
         compiler = checkout / json.loads(built.stdout)[TOOLCHAIN] / "hirsel"
@@ -93,9 +103,12 @@ def gates(directory, request, checkout, lock):
     run = partial(run_in, checkout, lock)
     failure = directory / "gate-failure.json"
     if request["kind"] == "pre":
-        # The Buck test verdicts are the sentinel's finished cycle at this commit; refuse before any gate runs.
+        # The primary Buck test verdicts are the sentinel's finished cycle at this commit, and the cut runs
+        # the rest of the universe; refuse before any gate runs.
         sentinel = read_json(SENTINEL) or {}
         pre_evidence.sentinel_reds(sentinel, request["commit"])
+        universe, primary = listed(run), listed(run, "--primary")
+        delta = pre_evidence.nightly_delta(sentinel, request["commit"], universe, primary)
     try:
         run(DIST / "release-gates", "--tag", request["tag"], "--work", directory, "--failure", failure)
     except subprocess.CalledProcessError as error:
@@ -105,14 +118,17 @@ def gates(directory, request, checkout, lock):
         raise
     result = {"release_gates": "passed"}
     if request["kind"] == "pre":
-        # Every law runs; the board's labels decide, not its exit status.
-        laws = directory / "law-labels.json"
+        # Every delta leaf and law runs; their verdicts and labels decide, not the exit statuses.
+        laws, report = directory / "law-labels.json", directory / "nightly-delta.json"
         laws.unlink(missing_ok=True)
-        law_board(run, checkout, laws)
-        known = pre_evidence.judge(sentinel, laws, request["tag"], request["commit"], checkout)
+        report.unlink(missing_ok=True)
+        workspace_tests(run, checkout, delta, report, laws)
+        reds = pre_evidence.delta_reds(read_json(report) or {}, request["commit"], universe, primary)
+        known = pre_evidence.judge(sentinel, reds, laws, request["tag"], request["commit"], checkout)
         cycle = sentinel["tests_finished"]
         result.update(selected_tests="passed", workspace_laws="passed", known_reds=known,
-                      sentinel={key: cycle[key] for key in ("sha", "selection", "chunks", "finished_at")})
+                      sentinel={key: cycle[key] for key in ("sha", "selection", "chunks", "finished_at")},
+                      nightly_delta=delta)
     result["seconds"] = round(time.monotonic() - started, 3)
     write_json(gate_path, result)
     return result

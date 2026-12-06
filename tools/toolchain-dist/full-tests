@@ -9,7 +9,8 @@ timeout, which only a starting command resets. The workspace law board is not pa
 
 `--primary` (the main sentinel) selects the universe without the leaves labelled `nightly`; tier N
 runs the whole universe, so those leaves still run every night. A prerelease judges the sentinel's
-finished cycle (tools/toolchain-dist/pre_evidence.py) instead of running any of them again.
+finished primary cycle and runs only the rest, the universe less `--primary`, with `--target`
+(tools/toolchain-dist/pre_evidence.py).
 
 Every selected body runs: no `_rust_test` leaf opts into Buck's test-result cache, and
 qualification refuses a cached pass. Builds read and write the configured remote action cache,

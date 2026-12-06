@@ -123,7 +123,7 @@ jobs:
         run: tools/test-filter //:law-d -- tests::one
       - name: Everything, on a cut only
         if: ${{ inputs.release_cut }}
-        run: tools/toolchain-dist/full-tests
+        run: tools/toolchain-dist/full-tests --shard ${{ matrix.shard }}/16
 """
 REACH_UNIVERSE = {'//:law-a', '//:law-b', '//:law-c', '//:law-d'}
 REACH_SUITES = {'//:suite': ['//:law-c']}
@@ -174,16 +174,18 @@ class CiReachCensusTests(unittest.TestCase):
         always = REACH_WORKFLOW.replace('if: ${{ inputs.release_cut }}', "if: github.event_name == 'schedule'")
         self.assertEqual(reach_census({'pr_only': [PR_ENTRY]}, always), [])
         # A label filter in full-tests drops law-d from its default universe: tier N's shards miss it.
-        shard = always.replace('run: tools/toolchain-dist/full-tests',
-                               'run: tools/toolchain-dist/full-tests --shard ${{ matrix.shard }}/16')
-        problems = reach_census({'pr_only': [PR_ENTRY]}, shard, default=REACH_UNIVERSE - {'//:law-d'})
+        problems = reach_census({'pr_only': [PR_ENTRY]}, always, default=REACH_UNIVERSE - {'//:law-d'})
         self.assertEqual([p.split(': ')[0] for p in problems], ['//:law-d'], problems)
-        # Tier M's planned leaves are a capped subset: they reach nothing whole.
-        planned = always.replace('run: tools/toolchain-dist/full-tests', 'run: |\n'
+        # full-tests refuses a run with no --shard or --target, and tier M's planned leaves are a capped
+        # subset: neither reaches anything whole.
+        sharded = 'run: tools/toolchain-dist/full-tests --shard ${{ matrix.shard }}/16'
+        bare = always.replace(sharded, 'run: tools/toolchain-dist/full-tests')
+        planned = always.replace(sharded, 'run: |\n'
                                  '          mapfile -t leaves < <(python3 tools/ci/tiers.py shard plan.json 1/6)\n'
                                  '          tools/toolchain-dist/full-tests "${args[@]}"')
-        problems = reach_census({'pr_only': [PR_ENTRY]}, planned)
-        self.assertEqual(sorted(p.split(': ')[0] for p in problems), ['//:law-b', '//:law-d'], problems)
+        for workflow in (bare, planned):
+            problems = reach_census({'pr_only': [PR_ENTRY]}, workflow)
+            self.assertEqual(sorted(p.split(': ')[0] for p in problems), ['//:law-b', '//:law-d'], problems)
 
     def test_known_reds_rot(self):
         data = {'areas': {'//:law-': 'V'},

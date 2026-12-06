@@ -1,9 +1,11 @@
 """Judge a prerelease's main-sentinel test cycle and workspace laws under ci/sentinel's known-reds rule.
 
-The Buck test verdicts come from the finished main-sentinel cycle at the candidate's commit
-(state.json["tests_finished"], written by tools/main-sentinel); `cut pre` never runs them again.
-That cycle must have run the selection a release requires (SELECTION: the whole full-tests universe,
-the `nightly` leaves included) with every chunk's receipt and a definite verdict for every leaf.
+A release judges the whole full-tests universe at the candidate's commit in two disjoint parts
+(SELECTION). The main sentinel's finished cycle there (state.json["tests_finished"], written by
+tools/main-sentinel) gives the primary part, `full-tests --primary`: it must have run that selection
+with every chunk's receipt and a definite verdict for every leaf, and `cut pre` never runs it again.
+`cut pre` runs the rest itself, the nightly delta (the universe less primary, today the `nightly`
+leaves), and refuses unless the two parts partition the universe that full-tests lists at the commit.
 
 A `-pre` tag passes when every red is a ticketed entry in the candidate's `tools/ci/known-reds.toml`,
 matched by tools/ci/tiers.py as ci/main, ci/nightly and ci/sentinel match it; each allowed red is
@@ -16,11 +18,13 @@ from release_record import check, tag_class
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools/ci"), str(ROOT / "tools/buck2")]
+from test_qualification import REDS  # noqa: E402
 from tiers import BOARD_INFRA, evaluate, load_baseline, read_law_labels  # noqa: E402
 
 KNOWN_REDS = Path("tools/ci/known-reds.toml")
-# The full-tests universe a release judges: every leaf, the `nightly` ones included.
-SELECTION = "universe"
+# Who runs which part of the full-tests universe a release judges: the sentinel's cycle runs its
+# `primary` selection, and `cut pre` runs the `delta`, every universe leaf outside primary.
+SELECTION = {"sentinel": "primary", "cut": "delta"}
 
 
 def sentinel_reds(state, commit):
@@ -32,9 +36,9 @@ def sentinel_reds(state, commit):
               f"the sentinel test cycle at {commit} was superseded by the one at {current.get('sha')}")
         check(False, f"no finished sentinel test cycle at {commit}; "
                      f"the latest finished cycle is at {finished.get('sha') or 'no commit'}")
-    check(finished.get("selection") == SELECTION,
+    check(finished.get("selection") == SELECTION["sentinel"],
           f"the sentinel test cycle at {commit} ran the {finished.get('selection') or 'unrecorded'} selection; "
-          f"a release requires the {SELECTION} selection")
+          f"a release requires the {SELECTION['sentinel']} selection")
     chunks, runs = finished.get("chunks"), finished.get("chunk_runs")
     check(isinstance(chunks, int) and chunks > 0 and isinstance(runs, list)
           and [run.get("chunk") for run in runs] == [f"{index}/{chunks}" for index in range(1, chunks + 1)],
@@ -45,6 +49,38 @@ def sentinel_reds(state, commit):
           f"the sentinel test cycle at {commit} has no verdict for every leaf: "
           + "; ".join(finished.get("errors") or [finished.get("verdict") or "no verdict"]))
     return sorted(reds)
+
+
+def nightly_delta(state, commit, universe, primary):
+    """The universe leaves outside primary, both as `full-tests --list` gives them at commit, refusing a
+    primary selection that is not inside the universe or is not the one the sentinel's cycle judged."""
+    check(primary and len(set(primary)) == len(primary) and set(primary) <= set(universe),
+          f"full-tests at {commit} lists a primary selection that is not inside its universe")
+    judged = state["tests_finished"].get("universe")
+    check(judged == len(primary),
+          f"the sentinel test cycle at {commit} judged {judged} leaves; its primary selection has {len(primary)}")
+    return sorted(set(universe) - set(primary))
+
+
+def delta_reds(report, commit, universe, primary):
+    """The red leaves of cut pre's nightly delta run (a full-tests verdict report), refusing a run that is
+    not at commit, overlaps primary, leaves the two parts short of the universe, or lacks a verdict."""
+    verdicts = report.get("verdicts") or {}
+    ran, primary = set(verdicts), set(primary)
+    check(not verdicts or report.get("sha") == commit,
+          f"the nightly delta run tested {report.get('sha')}, not {commit}")
+    check(not ran & primary, f"the nightly delta run at {commit} overlaps the sentinel's primary cycle: "
+                             + ", ".join(sorted(ran & primary)))
+    check(ran | primary == set(universe), f"the sentinel's primary cycle and the nightly delta run at {commit} "
+                                          f"do not cover the universe exactly: "
+                                          + ", ".join(sorted(set(universe) ^ (ran | primary))))
+    unknown = sorted(label for label, outcome in verdicts.items() if outcome not in ("pass", *REDS))
+    reds = sorted(label for label, outcome in verdicts.items() if outcome in REDS)
+    check(not unknown, f"the nightly delta run at {commit} has no verdict for {', '.join(unknown)}")
+    check(reds or not (report.get("buck_exit_code") or report.get("errors")),
+          f"the nightly delta run at {commit} failed with no red leaf: "
+          + "; ".join(report.get("errors") or ["buck2 test failed"]))
+    return reds
 
 
 def allowed_reds(failing, tag, checkout):
@@ -60,10 +96,11 @@ def allowed_reds(failing, tag, checkout):
             for label in sorted(failing)]
 
 
-def judge(state, law_labels, tag, commit, checkout):
-    """Allowed reds of one prerelease: the sentinel cycle's red leaves and the law board's red labels."""
+def judge(state, delta, law_labels, tag, commit, checkout):
+    """Allowed reds of one prerelease: the sentinel cycle's red leaves, the nightly delta run's (`delta`)
+    and the law board's red labels."""
     laws = read_law_labels(law_labels)
-    return allowed_reds([*sentinel_reds(state, commit), *({BOARD_INFRA} if laws is None else laws)],
+    return allowed_reds([*sentinel_reds(state, commit), *delta, *({BOARD_INFRA} if laws is None else laws)],
                         tag, checkout)
 
 
