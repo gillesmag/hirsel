@@ -738,9 +738,9 @@ fn session_admission() {
     use std::sync::Arc;
     let mut rig = rig(&[SLEEP]);
     rig.bind();
-    let state = rig.work().join("state");
+    let state = rig.dir.path().join("state");
     // Not the rig's `objects`: the rig's image sweep owns that directory.
-    let records = rig.work().join("records");
+    let records = rig.dir.path().join("records");
     fs::create_dir_all(&records).unwrap();
     let records = Arc::new(super::objects::Records::open(&records).unwrap());
     let admission = super::Admission::open(
@@ -923,7 +923,7 @@ mod cutover_law;
 
 /// Run `script` as the platform host with an operator listener and published bounds.
 fn hosted(rig: &mut Rig, script: &str) -> PathBuf {
-    let work = rig.work();
+    let work = rig.dir.path().to_owned();
     let program = work.join("host");
     fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -947,7 +947,7 @@ fn hosted(rig: &mut Rig, script: &str) -> PathBuf {
 #[test]
 fn control_peer_is_the_host() {
     let mut rig = rig(&[]);
-    let socket = rig.work().join("launcher.sock");
+    let socket = rig.dir.path().join("launcher.sock");
     rig.launcher
         .listen(super::bind_control(&socket).unwrap())
         .unwrap();

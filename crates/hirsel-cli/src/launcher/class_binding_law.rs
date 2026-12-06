@@ -12,7 +12,7 @@ fn fixed_class_projects_the_verified_secret_slots() {
 
     let mut rig = rig(&[SLEEP]);
     rig.bind();
-    let work = rig.work();
+    let work = rig.dir.path().to_owned();
     let state = work.join("state");
     let code = CodeStore::new(state.join("code"));
     let records = Arc::new(super::objects::Records::open(&work.join("objects")).unwrap());

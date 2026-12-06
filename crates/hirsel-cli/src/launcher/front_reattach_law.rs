@@ -3,7 +3,10 @@
 #[test]
 fn certs_child_keeps_its_store_across_ingress_restarts() {
     let mut rig = rig(&["exec python3 child.py"]);
-    let work = rig.work();
+    // Group `certs@1`'s directory, spelled out from launch.md's leaf encoding: its child
+    // runs there.
+    let work = rig.dir.path().join("state/groups/certs=401");
+    fs::create_dir_all(&work).unwrap();
     let group = Group {
         name: "certs@1".into(),
         incarnation: 1,

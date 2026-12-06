@@ -299,6 +299,12 @@ first_red = "41e2cba6"
 # Reds in run 47573347536 (base 98a873ee): launcher::ingress::tests::
 # ingress_loss_formats_exit_status_and_sigkill_reasons and
 # launcher::laws::end_samples_listener_before_watch.
+# 9395b: cf382dc4 moved Rig::work() to STATE/groups/g, which broke six launcher laws; the
+# launcher state and the certs@1 group directory were corrected but not rerun:
+# control_peer_is_the_host, host_restart_wired, session_admission,
+# fixed_class_projects_the_verified_secret_slots, certs_child_keeps_its_store_across_
+# ingress_restarts, telemetry_exit_64_reaches_the_operator_socket. Shard-1 also runs about
+# 420 s (cause not found). Owned by orchestrators/runtime/briefs/9395b-group-store-path-split.md.
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"

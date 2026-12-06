@@ -7,7 +7,7 @@ fn telemetry_exit_64_reaches_the_operator_socket() {
         "for output do :; done\ncp ../image-1 \"$output\"",
         "touch refused\nexit 64",
     ]);
-    let work = rig.work();
+    let work = rig.dir.path().to_owned();
     let state = work.join("state");
     let settings = TelemetrySettings {
         endpoint: Some("http://127.0.0.1:4318".into()),
