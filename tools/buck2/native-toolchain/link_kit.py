@@ -372,7 +372,7 @@ def tbd_exports(text, platform):
 
 
 def sdk_exports(sdk, install_name, pending, seen=None):
-    """Public symbols from this install name and its private reexports."""
+    """Public symbols from this install name, its subframeworks and its private reexports."""
     seen = set() if seen is None else seen
     if install_name in seen:
         return set()
@@ -386,10 +386,13 @@ def sdk_exports(sdk, install_name, pending, seen=None):
     if not pending:
         return exports
     reexports = text.partition("\nreexported-libraries:")[2].split("\nexports:", 1)[0]
+    # An umbrella framework's subframeworks cannot be linked by name, so the umbrella owns
+    # their symbols as it owns those of a private framework.
+    subframeworks = install_name.rsplit("/", 1)[0] + "/Frameworks/"
     for names in re.findall(r"libraries:\s*\[([^\]]*)\]", reexports):
         for name in names.split(","):
             name = name.strip().strip("'\"")
-            if name.startswith("/System/Library/PrivateFrameworks/"):
+            if name.startswith(("/System/Library/PrivateFrameworks/", subframeworks)):
                 exports.update(sdk_exports(sdk, name, pending, seen))
                 pending -= exports
                 if not pending:
