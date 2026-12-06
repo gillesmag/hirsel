@@ -1,4 +1,10 @@
 //! TLS schedule transitions and Finished use already admitted schedule storage.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{
     loan, loan_mut,
     schedule::{Schedule, refusal},
@@ -143,7 +149,10 @@ pub unsafe extern "C" fn hirsel_core_schedule_sframe_ratchet(
         }
     }
     let _ = (context, site);
-    super::release_retired(schedule.state.sframe_mut().unwrap().advance(steps));
+    let Ok(sframe) = schedule.state.sframe_mut() else {
+        return refusal(IssueError::Invalid);
+    };
+    super::release_retired(sframe.advance(steps));
     #[cfg(feature = "record")]
     schedule.advance_generation(schedule.side == 2, steps);
     Outcome::default()
@@ -336,7 +345,9 @@ pub unsafe extern "C" fn hirsel_core_tls_resumption_master(
     if let Err(error) = schedule.state.check_resumption(hash) {
         return refusal(error);
     }
-    let size = SecretGrant::logical_size(0, hash.len() as u64).unwrap();
+    let Some(size) = SecretGrant::logical_size(0, hash.len() as u64) else {
+        return refusal(IssueError::Invalid);
+    };
     let charge = match super::schedule::admit(unsafe { &*context }, size) {
         Ok(charge) => charge,
         Err(available) => {
@@ -384,6 +395,8 @@ pub unsafe extern "C" fn hirsel_core_tls_resumption_master(
         origin
     };
     let _ = site;
+    #[expect(clippy::unwrap_used, reason = "\"kdf\" is a fixed policy that parses")]
+    let policy = SecretPolicy::parse("kdf").unwrap();
     let bytes = schedule
         .state
         .take_resumption_master(hash)
@@ -391,7 +404,7 @@ pub unsafe extern "C" fn hirsel_core_tls_resumption_master(
     unsafe {
         store_sealed(
             context,
-            SecretPolicy::parse("kdf").unwrap(),
+            policy,
             bytes,
             charge,
             origin,

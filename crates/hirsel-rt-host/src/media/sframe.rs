@@ -1,4 +1,10 @@
 //! TLS-8 SFrame schedules: per-KID sealers and openers of an imported base key.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{
     Origin, loan, loan_mut,
     schedule::{Opener, Paid, Schedule, Sealer, admit, owned, refusal, track},
@@ -18,7 +24,7 @@ const ALGORITHM: Algorithm = Algorithm::Aead(AeadAlg::Aes128Gcm);
 type Cipher = packet_protection::Cipher<crate::os_tls::packet_cipher::PacketCipher>;
 
 fn cipher(keys: Option<Tls13PacketKeys>) -> Option<Cipher> {
-    keys.map(|keys| Cipher::new(ALGORITHM, Key::Aead(keys.payload())).unwrap())
+    keys.and_then(|keys| Cipher::new(ALGORITHM, Key::Aead(keys.payload())).ok())
 }
 
 /// # Safety

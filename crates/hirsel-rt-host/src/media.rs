@@ -1,4 +1,10 @@
 //! Owned media state is pinned independently of the one-word resource carrier.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::host_file;
 pub mod agreement;
 use hirsel_rt_kernel::{Context, funding::Payer};
@@ -107,7 +113,7 @@ impl Charges {
         };
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(Arc::as_ptr(&cell) as usize, Arc::downgrade(&cell));
         Payment {
             tracked: Some((self.clone(), cell)),
@@ -117,7 +123,7 @@ impl Charges {
     fn hand_over(&self, payer: Payer) -> (HandedOver, Vec<Charge>) {
         let mut handed = Vec::new();
         let mut refunds = Vec::new();
-        for weak in self.0.lock().unwrap().values() {
+        for weak in self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values() {
             if let Some(cell) = weak.upgrade()
                 && let Some(charge) = cell.take_charge(payer)
             {
@@ -151,7 +157,7 @@ impl Drop for Payment {
             charges
                 .0
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&(Arc::as_ptr(cell) as usize));
         }
     }
@@ -334,7 +340,7 @@ unsafe fn check_snapshot_type<T: Resource>(handle: u64) {
 }
 
 /// A replay that the tape contradicts: the replay faults Corrupt and the run stops.
-fn corrupt(name: &'static [u8]) -> ! {
+pub(crate) fn corrupt(name: &'static [u8]) -> ! {
     #[cfg(feature = "record")]
     if let Some(group) = hirsel_rt_kernel::tasks::running::current_group() {
         group.abort_corrupt();

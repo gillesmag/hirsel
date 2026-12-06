@@ -1,4 +1,10 @@
 //! Registry verdicts are host inputs even if the agreement uses virtual keys.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::MAC_PROVIDER;
 use crate::provider::*;
 use hirsel_core_net::{
@@ -94,7 +100,7 @@ pub unsafe fn decide<C>(
             INVALID => return (result, None),
             ACCEPTED => RegistryVerdict::Accepted,
             ISSUED => RegistryVerdict::Issued,
-            _ => unreachable!("the tape decoder validates the verdict"),
+            _ => crate::media::corrupt(b"AgreementVerdict"),
         };
         ticket.admit_replayed(side, verdict, charge);
     }

@@ -1,4 +1,10 @@
 //! TLS agreement constructors consume a share only after admitting both charges.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{
     schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as},
     take,
@@ -87,6 +93,9 @@ unsafe fn tls13(
     let Some((format, algorithm)) = traffic_profile(profile, suite) else {
         return before_issue(IssueError::Invalid);
     };
+    let Some(labels) = tls13_labels(format) else {
+        return before_issue(IssueError::Invalid);
+    };
     let hash = TlsHash::for_aead(algorithm);
     if hello_hash.len() != hash.output_len() {
         return before_issue(IssueError::Invalid);
@@ -132,7 +141,6 @@ unsafe fn tls13(
     // SAFETY: the call pins the public inputs and owns its KeyShare.
     unsafe {
         request.issue([profile as u8, suite as u8], fields, |side, shared| {
-            let labels = tls13_labels(format).unwrap();
             let handshake = shared.and_then(|shared| match &early {
                 Some(e) => Tls13Handshake::with_early(
                     hash,
@@ -202,8 +210,8 @@ pub unsafe extern "C" fn hirsel_core_schedule_dtls12(
                 session.unwrap_or(&[]),
             ],
             |side, shared| {
-                let keys = shared.map(|shared| {
-                    Dtls12Keys::new(algorithm, shared, *client, *server, session).unwrap()
+                let keys = shared.and_then(|shared| {
+                    Dtls12Keys::new(algorithm, shared, *client, *server, session)
                 });
                 packet_schedule::Schedule::dtls12(epoch, algorithm, side, keys)
             },
@@ -312,7 +320,7 @@ impl Constructor<'_> {
             agreement::INVALID => return refusal(IssueError::Invalid),
             agreement::ISSUED => return refusal(IssueError::Issued),
             agreement::ACCEPTED => {}
-            _ => unreachable!("validated agreement verdict"),
+            _ => super::corrupt(b"AgreementVerdict"),
         }
         // On virtual replay the registry is skipped, and only the agreement and
         // its deterministic derivations run again.
@@ -370,10 +378,13 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
     let group = held.group;
     // Only a replay holds a share without its key.
     #[cfg(not(feature = "record"))]
-    let group = held.key.as_ref().unwrap().group();
+    let Some(group) = held.key.as_ref().map(|key| key.group()) else {
+        return key_error(KEY_INVALID);
+    };
     if !unsafe { hirsel_rt_kernel::steps::take_work(context, group.agree_work(), &[0], site) } {
         return Outcome::CANCELLED;
     }
+    #[expect(clippy::unwrap_used, reason = "0 + 32 + 39 is far below u64::MAX")]
     let size = SecretGrant::logical_size(0, 32).unwrap();
     let requested = size + REGISTRY_CHARGE;
     let mut charge = match admit(unsafe { &*context }, requested) {
@@ -435,7 +446,7 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
         agreement::INVALID => return key_error(KEY_INVALID),
         agreement::ISSUED => return key_error(KEY_DENIED),
         agreement::ACCEPTED => {}
-        _ => unreachable!("validated agreement verdict"),
+        _ => super::corrupt(b"AgreementVerdict"),
     }
     // A virtual share agrees again on replay, as `sign_key` generates again.
     if let Some(key) = key {

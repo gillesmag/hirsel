@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Origin, PairMember, Resource};
 use crate::{host_file, media};
 use hirsel_core_net::{
@@ -160,9 +166,14 @@ pub unsafe extern "C" fn hirsel_core_schedule_quic_initial(
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
         let dcid = crate::tls::bytes(&*dcid);
-        if dcid.len() > 20 {
+        let side = if side == 0 {
+            Side::Client
+        } else {
+            Side::Server
+        };
+        let Some(initial) = Epoch::quic_initial(side, dcid) else {
             return refusal(IssueError::Invalid);
-        }
+        };
         let charge = match admit(&*context, SCHEDULE_CHARGE) {
             Ok(charge) => track(&*context, charge),
             Err(available) => {
@@ -172,12 +183,6 @@ pub unsafe extern "C" fn hirsel_core_schedule_quic_initial(
                 });
             }
         };
-        let side = if side == 0 {
-            Side::Client
-        } else {
-            Side::Server
-        };
-        let initial = Epoch::quic_initial(side, dcid).unwrap();
         owned(Schedule::new(
             packet_schedule::Schedule::single(Space::Initial, initial),
             0,
@@ -233,7 +238,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_sealer(
                 algorithm: issued.algorithm,
                 cipher: issued
                     .key
-                    .map(|key| Cipher::new(issued.algorithm, key).unwrap()),
+                    .and_then(|key| Cipher::new(issued.algorithm, key).ok()),
                 origin: Origin::new(origin, true, &issued.charge),
                 #[cfg(feature = "record")]
                 space,
@@ -334,7 +339,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_sealer_pair(
             algorithm: issued.algorithm,
             cipher: issued
                 .key
-                .map(|key| Cipher::new(issued.algorithm, key).unwrap()),
+                .and_then(|key| Cipher::new(issued.algorithm, key).ok()),
             origin: Origin::new(origin, true, &issued.charge).member(member),
             #[cfg(feature = "record")]
             space: _space,
@@ -450,7 +455,7 @@ unsafe fn hold_opener(
         algorithm: issued.algorithm,
         cipher: issued
             .key
-            .map(|key| Cipher::new(issued.algorithm, key).unwrap()),
+            .and_then(|key| Cipher::new(issued.algorithm, key).ok()),
         origin: Origin::new(origin, true, &issued.charge),
         #[cfg(feature = "record")]
         space: _space,

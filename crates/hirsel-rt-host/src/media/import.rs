@@ -1,4 +1,10 @@
 //! Import a traffic direction, an SRTP master or an SFrame base key from Secret storage.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::schedule::{Schedule, admit, before_issue, owned, refusal, track, track_as};
 use crate::{host_file, secret};
 use hirsel_core_net::{
@@ -99,7 +105,12 @@ unsafe fn import(
             hirsel_core_net::Spending<'_>,
         ) = match issued {
             Ok(prepared) => prepared,
-            Err(ImportRefusal::Denied) => unreachable!("local use was checked before issue"),
+            Err(ImportRefusal::Denied) => {
+                return Outcome {
+                    error: IoError { tag: 1, code: 1 },
+                    ..Outcome::default()
+                };
+            }
             Err(ImportRefusal::Spent) => return before_issue(IssueError::Spent),
             Err(ImportRefusal::BeforeIssue(error)) => return before_issue(error),
         };
@@ -108,7 +119,7 @@ unsafe fn import(
         consumed = true;
         spending.bytes(|bytes| {
             let Some(bytes) = bytes else {
-                unreachable!("a replay must supply the import delivery")
+                return refusal(IssueError::Invalid);
             };
             let Ok(state) = shape.import(authority, Some(bytes)) else {
                 return refusal(IssueError::Invalid);
