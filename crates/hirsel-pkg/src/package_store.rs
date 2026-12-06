@@ -51,9 +51,9 @@ impl PackageStore {
     ) -> Result<Self, &'static str> {
         let path = match path {
             Some(path) => path,
-            None => crate::user_config::cache_root()
-                .map_err(|_| "package store needs an absolute XDG_CACHE_HOME or HOME, or pass --package-store DIR")?
-                .join("packages"),
+            None => crate::user_config::CacheDir::Packages
+                .path()
+                .map_err(|_| "package store needs an absolute XDG_CACHE_HOME or HOME, or pass --package-store DIR")?,
         };
         Ok(Self {
             read_only_cache: None,

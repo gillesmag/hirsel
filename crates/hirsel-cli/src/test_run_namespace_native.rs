@@ -239,11 +239,11 @@ fn portable_cache_restores_only_signed_compilation_work() {
             .starts_with(info["restore_prefix"].as_str().unwrap())
     );
     let stats = || json(&["cache", "stats", "--json"]);
-    assert!(stats()["pack_count"].as_u64().unwrap() > 0);
+    assert!(stats()["store"]["pack_count"].as_u64().unwrap() > 0);
     PackageLaw::pass(run(&builder, &["cache", "gc"]));
-    assert!(stats()["pack_count"].as_u64().unwrap() > 0);
+    assert!(stats()["store"]["pack_count"].as_u64().unwrap() > 0);
     PackageLaw::pass(run(&builder, &["cache", "gc", "--max-bytes", "1"]));
-    assert_eq!(stats()["pack_count"], 0);
+    assert_eq!(stats()["store"]["pack_count"], 0);
     PackageLaw::pass(run(&builder, &["cache", "clean"]));
     assert!(!builder.path("cache/hirsel/store").exists());
     fn tree_bytes(dir: &std::path::Path) -> u64 {

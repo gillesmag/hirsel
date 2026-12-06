@@ -96,11 +96,14 @@ fn cached_archive(
     encoded: &Encoded,
     libraries: &Libraries,
 ) -> Result<PackageArchive, Failure> {
-    let directory = crate::user_config::cache_root()?.join("guest-archives");
+    let directory = crate::user_config::CacheDir::GuestArchives.path()?;
     let path = directory.join(hirsel_core_ids::ContentHash(head.0).to_string());
     if let Ok(archive) = PackageArchive::open(&path, false)
         && archive.head == head
     {
+        // `cache gc` evicts the least recently used archives first.
+        let _ = std::fs::File::open(&path)
+            .and_then(|file| file.set_modified(std::time::SystemTime::now()));
         return Ok(archive);
     }
     let entries = archive_entries(&BTreeMap::new(), encoded, libraries, head)?;

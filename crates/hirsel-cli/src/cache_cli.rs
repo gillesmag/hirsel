@@ -139,6 +139,7 @@ pub(crate) fn run(
     request: Request<CacheOption>,
 ) -> Result<i32, Error> {
     use hirsel_core_driver::store::collect;
+    use hirsel_pkg::user_config::CacheDir;
     use std::{path::Path, time::Duration};
     let root = collect::user()?;
     let json = request
@@ -155,22 +156,38 @@ pub(crate) fn run(
         .transpose()?;
     match request.command.name {
         "cache stats" => {
-            let stats = collect::stats(&root)?;
+            let mut stats = serde_json::Map::new();
+            for class in CacheDir::ALL {
+                let value = match class {
+                    CacheDir::Store => serde_json::to_value(collect::stats(&root)?)?,
+                    CacheDir::Packages | CacheDir::GuestArchives => {
+                        serde_json::to_value(collect::usage(&class.path()?)?)?
+                    }
+                };
+                stats.insert(class.name().into(), value);
+            }
             if json {
                 println!("{}", serde_json::to_string(&stats)?);
             } else {
                 println!("{}", serde_json::to_string_pretty(&stats)?);
             }
         }
-        "cache gc" => println!(
-            "{} bytes freed",
-            collect::gc(
-                &root,
-                max.unwrap_or(collect::capacity()?),
-                max.unwrap_or(collect::image_capacity()?),
-            )?
-        ),
-        "cache clean" => collect::clean(&root)?,
+        "cache gc" => {
+            let images = max.unwrap_or(collect::image_capacity()?);
+            let mut freed = 0;
+            for class in CacheDir::ALL {
+                freed += match class {
+                    CacheDir::Store => {
+                        collect::gc(&root, max.unwrap_or(collect::capacity()?), images)?
+                    }
+                    // A lockfile may pin any fetched package: none is collected.
+                    CacheDir::Packages => 0,
+                    CacheDir::GuestArchives => collect::gc_archives(&class.path()?, images)?,
+                };
+            }
+            println!("{freed} bytes freed");
+        }
+        "cache clean" => collect::clean_cache()?,
         "cache export" => {
             let dest = request.positional.ok_or("cache export requires DIR")?;
             let age = request

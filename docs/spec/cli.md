@@ -1082,26 +1082,39 @@ catalogs, the trusted builder IDs, trusted checker IDs, the signer ID and the
 transfer limits. It includes the compiler store path, capacity, and an
 `export_key` and `restore_prefix` for CI.
 
-`hirsel cache stats [--json]` reads pack indexes and reports allocated bytes,
-pack counts and stored bytes and entries by kind and origin per generation,
-and the count and bytes of the store's package images.
-`hirsel cache gc [--max-bytes N]` rotates the generations synchronously,
-then evicts package images, least recently used first, until they fit their
-capacity, and prints bytes freed. It never evicts an image a running Hirsel
-process has open; an evicted image is checked again when next used.
+The user cache keeps three directories, and `cache stats`, `gc` and `clean`
+cover each: the compiler store with its package images (`store`, or
+`HIRSEL_CACHE_DIR`), fetched packages and each registry's verified state
+(`packages`), and guest archives assembled from package sources
+(`guest-archives`). Nothing else under the cache is Hirsel's.
+
+`hirsel cache stats [--json]` reports, under `store`, the packs' allocated
+bytes, counts, and stored bytes and entries by kind and origin per
+generation, and the count and bytes of the package images; under
+`packages` and `guest-archives`, each directory's files and bytes.
+`hirsel cache gc [--max-bytes N]` rotates the pack generations
+synchronously, then evicts package images and guest archives, least
+recently used first, until each fits its capacity, and prints bytes freed.
+It never evicts an image a running Hirsel process has open; an evicted
+image is checked and an evicted archive assembled again when next used.
+It collects no fetched package, which a lockfile may pin.
 `store_capacity_bytes` in the user configuration sets the packs' capacity
-and `image_capacity_bytes` the images' (10 GiB unless set). A command-line
-override applies to both for this invocation. `gc` collects only a
-directory `clean` would accept as a compiler store, and refuses any other.
-`hirsel cache clean` renames the compiler store aside and removes it. It
+and `image_capacity_bytes` that of the images and of the archives (10 GiB
+unless set). A command-line override applies to all of them for this
+invocation. `gc` collects only a directory `clean` would accept as a
+compiler store, and refuses any other.
+`hirsel cache clean` checks every directory before it removes anything,
+and refuses, naming the first offending path and changing nothing, unless
+each is Hirsel's. It renames the compiler store aside and removes it. It
 cleans only a directory that is, in full, a compiler store: the root is a
 directory, not a symlink; `FORMAT` in it is a regular file, not a symlink,
 holding exactly `hirsel store 1` and a newline; and every other entry in the
 root is one the store writes (`packs`, `tmp`, `links`, `slab`, `support`,
-`code-store`, `products`, `images`, `locks`, `disputes`, `tapes`). Otherwise
-it exits nonzero, names the first offending path, and changes nothing. A
+`code-store`, `products`, `images`, `locks`, `disputes`, `tapes`). A
 store directory claimed while empty and later given the user's own files is
-therefore never removed.
+therefore never removed. It refuses while another Hirsel process has the
+store open. It removes every fetched package and guest archive, and keeps
+each registry's verified state: the checkpoints the package store trusts.
 `cache export DIR [--max-bytes N] [--older-than D]` selects signed packs in
 most-recently-used order from the configured file depot. The byte limit
 includes catalogs. D takes a duration in seconds, minutes, hours or days

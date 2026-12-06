@@ -2,7 +2,7 @@
 use hirsel_config_schema::{Config, Limits, user_v1};
 use std::fs::File;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn absolute(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
@@ -40,25 +40,81 @@ pub fn load() -> Result<Option<user_v1::Config>, String> {
     }
 }
 
-pub fn cache_root() -> io::Result<PathBuf> {
-    absolute("XDG_CACHE_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
-        .map(|base| base.join("hirsel"))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Hirsel's user cache needs an absolute XDG_CACHE_HOME or HOME",
-            )
-        })
+/// Hirsel's user cache. It names no directory to write in: every writer's
+/// directory is a `CacheDir`, the one list `hirsel cache stats`, `gc` and
+/// `clean` cover, so nothing under the cache escapes collection.
+pub struct CacheRoot(PathBuf);
+
+impl CacheRoot {
+    pub fn get() -> io::Result<Self> {
+        absolute("XDG_CACHE_HOME")
+            .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+            .map(|base| Self(base.join("hirsel")))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Hirsel's user cache needs an absolute XDG_CACHE_HOME or HOME",
+                )
+            })
+    }
+    /// Whether `path` lies inside the cache, as named or as resolved.
+    pub fn contains(&self, path: &Path) -> bool {
+        path.starts_with(&self.0)
+            || self
+                .0
+                .canonicalize()
+                .is_ok_and(|root| path.starts_with(root))
+    }
+}
+
+impl std::fmt::Display for CacheRoot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.display().fmt(f)
+    }
+}
+
+/// The directories Hirsel keeps in its user cache, each with its own
+/// lifecycle in `hirsel cache stats`, `gc` and `clean`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CacheDir {
+    /// The compiler's content store and its package images; `HIRSEL_CACHE_DIR`
+    /// moves it.
+    Store,
+    /// Fetched package sources, which lockfiles pin, and each registry's
+    /// verified state.
+    Packages,
+    /// Guest archives assembled from package sources, rebuilt on a miss.
+    GuestArchives,
+}
+
+impl CacheDir {
+    pub const ALL: [Self; 3] = [Self::Store, Self::Packages, Self::GuestArchives];
+
+    /// The name `hirsel cache stats` reports it under.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Store => "store",
+            Self::Packages => "packages",
+            Self::GuestArchives => "guest-archives",
+        }
+    }
+
+    pub fn path(self) -> io::Result<PathBuf> {
+        if self == Self::Store
+            && let Some(path) = std::env::var_os("HIRSEL_CACHE_DIR")
+        {
+            return match PathBuf::from(path) {
+                path if path.is_absolute() => Ok(path),
+                _ => Err(io::Error::other("HIRSEL_CACHE_DIR must be absolute")),
+            };
+        }
+        Ok(CacheRoot::get()?.0.join(self.name()))
+    }
 }
 
 /// The compiler's store. A package store has its own verification and lifecycle.
 pub fn compiler_store() -> io::Result<PathBuf> {
-    match std::env::var_os("HIRSEL_CACHE_DIR") {
-        Some(path) if PathBuf::from(&path).is_absolute() => Ok(path.into()),
-        Some(_) => Err(io::Error::other("HIRSEL_CACHE_DIR must be absolute")),
-        None => Ok(cache_root()?.join("store")),
-    }
+    CacheDir::Store.path()
 }
 
 #[cfg(test)]

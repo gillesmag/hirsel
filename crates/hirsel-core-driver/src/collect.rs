@@ -212,28 +212,60 @@ fn keyed(directory: &Path) -> io::Result<Vec<PathBuf>> {
     let mut keyed = Vec::new();
     for entry in entries {
         let entry = entry?;
-        if entry.file_name().to_str().is_some_and(|name| {
-            name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        }) {
+        if entry.file_name().to_str().is_some_and(|name| hex(name, 64)) {
             keyed.push(entry.path());
         }
     }
     Ok(keyed)
 }
 
+/// Whether `name` is `len` lowercase hex digits.
+fn hex(name: &str, len: usize) -> bool {
+    name.len() == len && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Evict the images of the store at `root`, least recently used first,
 /// until they hold at most `budget` bytes; an image an open store holds
 /// stays and counts. Each is rebuilt on a miss.
 fn evict_images(root: &Path, budget: u64) -> io::Result<u64> {
-    let mut images = images(root)?;
-    images.sort();
-    let mut total: u64 = images.iter().map(|(_, _, bytes)| bytes).sum();
+    lru(images(root)?, budget, |path| evict(root, path))
+}
+
+/// Evict guest archives (`CacheDir::GuestArchives`) from `directory` past
+/// `budget` bytes, least recently used first, and return the bytes freed. A
+/// reader holds an archive's bytes once it has opened it, and a miss
+/// rebuilds it, so each goes without a lock.
+pub fn gc_archives(directory: &Path, budget: u64) -> io::Result<u64> {
+    let mut archives = Vec::new();
+    for path in keyed(directory)? {
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => archives.push((meta.modified()?, path, meta.len())),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    lru(archives, budget, |path| match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        removed => removed.map(|()| true),
+    })
+}
+
+/// Evict `entries` (when each was last used, its path, its bytes), least
+/// recently used first, until they hold at most `budget` bytes, and return
+/// the bytes freed; an entry `evict` declines stays and counts.
+fn lru(
+    mut entries: Vec<(std::time::SystemTime, PathBuf, u64)>,
+    budget: u64,
+    mut evict: impl FnMut(&Path) -> io::Result<bool>,
+) -> io::Result<u64> {
+    entries.sort();
+    let mut total: u64 = entries.iter().map(|(_, _, bytes)| bytes).sum();
     let mut freed = 0;
-    for (_, path, bytes) in images {
+    for (_, path, bytes) in entries {
         if total <= budget {
             break;
         }
-        if evict(root, &path)? {
+        if evict(&path)? {
             total -= bytes;
             freed += bytes;
         }
@@ -456,14 +488,24 @@ fn owned(root: &Path) -> io::Result<Owned> {
 /// the trash and deletes it there, `FORMAT` last, so the trash is a store
 /// at every point a kill can leave it and the next clean removes it.
 pub fn clean(root: &Path) -> io::Result<()> {
+    match retire(root)? {
+        Some(lock) => finish(root, lock),
+        None => Ok(()),
+    }
+}
+
+/// Check the store at `root` and, when it or a killed clean's trash is
+/// there to remove, take its identity lock exclusive; refuse while any
+/// process holds it open. Nothing is touched before the check, the lock
+/// file included.
+fn retire(root: &Path) -> io::Result<Option<fs::File>> {
     let trash = beside(root, TRASH)?;
-    // Refuse before touching the tree, lock file included.
     let (root_ours, trash_ours) = (
         owned(root)?.ours(root, "clean")?,
         owned(&trash)?.ours(&trash, "clean")?,
     );
     if !root_ours && !trash_ours {
-        return Ok(());
+        return Ok(None);
     }
     let lock = identity(&beside(root, LOCK)?)?;
     if !super::lock(&lock, libc::LOCK_EX | libc::LOCK_NB)? {
@@ -473,6 +515,13 @@ pub fn clean(root: &Path) -> io::Result<()> {
             root.display()
         )));
     }
+    Ok(Some(lock))
+}
+
+/// Under the identity lock (`retire`), finish a killed clean's trash, then
+/// rename the root to the trash and delete it there.
+fn finish(root: &Path, _lock: fs::File) -> io::Result<()> {
+    let trash = beside(root, TRASH)?;
     // No store is open, so neither name can change under us.
     if owned(&trash)?.ours(&trash, "clean")? {
         discard(&trash)?;
@@ -484,6 +533,162 @@ pub fn clean(root: &Path) -> io::Result<()> {
         discard(&trash)?;
     }
     Ok(())
+}
+
+/// `hirsel cache clean` over every directory of the user cache
+/// (`CacheDir`). Each is checked before any is touched, so a refusal
+/// changes nothing anywhere. Then the store goes (`clean`), and every
+/// fetched package and guest archive; each registry's verified state stays,
+/// as what the package store trusts, and is bounded (`registry_fetch`).
+pub fn clean_cache() -> io::Result<()> {
+    use hirsel_pkg::user_config::CacheDir;
+    let mut store = None;
+    let mut removals = Vec::new();
+    for class in CacheDir::ALL {
+        let directory = class.path()?;
+        match class {
+            CacheDir::Store => store = Some(directory),
+            CacheDir::Packages => {
+                let entries = removable(&directory, package_entry)?;
+                removals.push((directory, entries));
+            }
+            CacheDir::GuestArchives => {
+                let entries = removable(&directory, archive_entry)?;
+                removals.push((directory, entries));
+            }
+        }
+    }
+    let store = store.expect("the cache has a store");
+    let lock = retire(&store)?;
+    if let Some(lock) = lock {
+        finish(&store, lock)?;
+    }
+    for (directory, entries) in removals {
+        remove(&directory, entries)?;
+    }
+    Ok(())
+}
+
+/// What `clean` does with an entry of a cache directory.
+enum Entry {
+    Remove,
+    Keep,
+    /// Not an entry Hirsel writes there: this path.
+    Foreign(PathBuf),
+}
+
+/// A package store entry: sources (`<2 hex>/<62 hex>`), git commit records
+/// (`git/<64 hex>`) and archives (`<64 hex>`) go, as does a write a killed
+/// process left (`.tmp*`); each registry's state (`registry`) stays.
+fn package_entry(path: &Path, name: &str, meta: &fs::Metadata) -> io::Result<Entry> {
+    Ok(match name {
+        "registry" if meta.is_dir() => Entry::Keep,
+        "git" if meta.is_dir() => files_only(path, |name| hex(name, 64))?,
+        name if hex(name, 2) && meta.is_dir() => files_only(path, |name| hex(name, 62))?,
+        name if (hex(name, 64) || temporary(name)) && meta.is_file() => Entry::Remove,
+        _ => Entry::Foreign(path.to_owned()),
+    })
+}
+
+/// A guest archive (`<64 hex>`) or a write a killed process left.
+fn archive_entry(path: &Path, name: &str, meta: &fs::Metadata) -> io::Result<Entry> {
+    Ok(match (hex(name, 64) || temporary(name)) && meta.is_file() {
+        true => Entry::Remove,
+        false => Entry::Foreign(path.to_owned()),
+    })
+}
+
+/// A file an atomic write staged beside its target (`tempfile`'s name).
+fn temporary(name: &str) -> bool {
+    name.starts_with(".tmp")
+}
+
+/// `Remove` when `directory` holds only regular files that are `named` or
+/// temporaries, else the first that is not.
+fn files_only(directory: &Path, named: impl Fn(&str) -> bool) -> io::Result<Entry> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !(name
+            .to_str()
+            .is_some_and(|name| named(name) || temporary(name))
+            && entry.file_type()?.is_file())
+        {
+            return Ok(Entry::Foreign(entry.path()));
+        }
+    }
+    Ok(Entry::Remove)
+}
+
+/// The entries `clean` removes from the cache directory `directory`, or a
+/// refusal naming the first that is not an entry Hirsel writes there.
+fn removable(
+    directory: &Path,
+    entry: fn(&Path, &str, &fs::Metadata) -> io::Result<Entry>,
+) -> io::Result<Vec<PathBuf>> {
+    let refuse =
+        |why: String| io::Error::other(format!("refusing to clean {}: {why}", directory.display()));
+    match fs::symlink_metadata(directory) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_dir() => return Err(refuse("it is not a directory".into())),
+        Ok(_) => {}
+    }
+    let mut paths = fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    paths.sort();
+    let mut removable = Vec::new();
+    for path in paths {
+        let meta = fs::symlink_metadata(&path)?;
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        match entry(&path, name, &meta)? {
+            Entry::Remove => removable.push(path),
+            Entry::Keep => {}
+            Entry::Foreign(path) => {
+                return Err(refuse(format!(
+                    "{} is not an entry Hirsel writes there",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(removable)
+}
+
+/// Remove `entries` of `directory`, then `directory` once nothing it keeps
+/// is left. Each file in them is whole (written aside and renamed into
+/// place), so a clean killed part way leaves fewer files, never a damaged
+/// one, and a file a concurrent write adds stays.
+fn remove(directory: &Path, entries: Vec<PathBuf>) -> io::Result<()> {
+    let tolerated = |result: io::Result<()>| match result {
+        Err(e)
+            if !matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Err(e)
+        }
+        _ => Ok(()),
+    };
+    for path in entries {
+        let files = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => fs::read_dir(&path),
+            _ => {
+                tolerated(fs::remove_file(&path))?;
+                continue;
+            }
+        };
+        for file in files? {
+            tolerated(fs::remove_file(file?.path()))?;
+        }
+        tolerated(fs::remove_dir(&path))?;
+    }
+    tolerated(fs::remove_dir(directory))
 }
 
 /// Delete the trash `owned` accepted: every entry, then `FORMAT`, then the
@@ -514,17 +719,31 @@ fn discard(trash: &Path) -> io::Result<()> {
     fs::remove_dir(trash)
 }
 
-/// The bytes of the files under `path`, which `stats` reports; none when
-/// it is absent.
+/// The bytes of the files under `path`; none when it is absent.
 fn bytes(path: &Path) -> io::Result<u64> {
+    Ok(usage(path)?.bytes)
+}
+
+/// The files under `path` and their bytes, which `stats` reports for a
+/// cache directory; none when it is absent.
+pub fn usage(path: &Path) -> io::Result<Usage> {
     let meta = match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Usage::default()),
         meta => meta?,
     };
     if !meta.is_dir() {
-        return Ok(meta.len());
+        return Ok(Usage {
+            entries: 1,
+            bytes: meta.len(),
+        });
     }
-    fs::read_dir(path)?.try_fold(0, |sum, entry| Ok(sum + bytes(&entry?.path())?))
+    fs::read_dir(path)?.try_fold(Usage::default(), |sum, entry| {
+        let usage = usage(&entry?.path())?;
+        Ok(Usage {
+            entries: sum.entries + usage.entries,
+            bytes: sum.bytes + usage.bytes,
+        })
+    })
 }
 
 #[cfg(test)]

@@ -219,3 +219,90 @@ fn cache_commands_leave_a_hostile_store_directory_untouched() {
 
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+/// Law (V-06): `cache stats`, `gc` and `clean` cover every directory of the
+/// user cache: the store with its package images, the package store and
+/// the guest archives. `stats` reports each one's files and bytes; `gc`
+/// evicts images and guest archives, least recently used first, and never
+/// a fetched package, which a lockfile may pin; `clean` checks every
+/// directory before it removes anything, refuses a directory holding a
+/// file Hirsel never writes there, and keeps each registry's verified
+/// state. Bug: all three saw only the store, while package images, guest
+/// archives and packages grew without bound beside it.
+#[test]
+fn cache_commands_cover_every_cache_directory() {
+    let home = Home::new();
+    let cache = home.path("cache/hirsel");
+    let root = cache.join("store");
+    let hex = |n: u8, len: usize| format!("{n:02x}").repeat(32)[..len].to_owned();
+    let write = |path: &Path, bytes: usize, at: u64| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![b'x'; bytes]).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+            .unwrap();
+    };
+    store(&root, &[]);
+    write(
+        &root.join("images").join(hex(1, 64)).join("pages"),
+        3000,
+        50,
+    );
+    let archives = cache.join("guest-archives");
+    let (older, newer) = (archives.join(hex(2, 64)), archives.join(hex(3, 64)));
+    write(&older, 100, 100);
+    write(&newer, 200, 200);
+    let packages = cache.join("packages");
+    write(&packages.join("ab").join(hex(4, 62)), 50, 1);
+    write(&packages.join("git").join(hex(5, 64)), 70, 1);
+    let verified = packages.join("registry").join(hex(6, 64)).join("verified");
+    write(&verified, 30, 1);
+    let run = |args: &[&str]| home.hirsel(root.to_str().unwrap(), args);
+
+    let stats = run(&["cache", "stats", "--json"]);
+    assert!(stats.status.success(), "{}", stderr(&stats));
+    let stats: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    let usage = |value: &Value| (value["entries"].as_u64(), value["bytes"].as_u64());
+    assert_eq!(usage(&stats["store"]["images"]), (Some(1), Some(3000)));
+    assert_eq!(usage(&stats["packages"]), (Some(3), Some(150)));
+    assert_eq!(usage(&stats["guest-archives"]), (Some(2), Some(300)));
+
+    // A 200-byte budget: the image goes, the older archive goes and the
+    // newer one fits; packages stay whatever their size.
+    let before = tree(&packages);
+    let gc = run(&["cache", "gc", "--max-bytes", "200"]);
+    assert!(gc.status.success(), "{}", stderr(&gc));
+    assert_eq!(
+        String::from_utf8_lossy(&gc.stdout).trim(),
+        "3100 bytes freed"
+    );
+    assert!(!root.join("images").join(hex(1, 64)).exists());
+    assert!(!older.exists() && newer.is_file());
+    assert_eq!(tree(&packages), before);
+
+    // A stray file in the package store: `clean` names it and removes
+    // nothing anywhere, the store included.
+    let stray = packages.join("notes.txt");
+    write(&stray, 5, 1);
+    let before = tree(home.0.path());
+    let refused = run(&["cache", "clean"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains(&stray.display().to_string()),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(tree(home.0.path()), before);
+
+    fs::remove_file(&stray).unwrap();
+    let clean = run(&["cache", "clean"]);
+    assert!(clean.status.success(), "{}", stderr(&clean));
+    assert!(!root.exists() && !archives.exists());
+    let left: Vec<_> = fs::read_dir(&packages)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["registry"]);
+    assert_eq!(fs::read(&verified).unwrap(), vec![b'x'; 30]);
+}
