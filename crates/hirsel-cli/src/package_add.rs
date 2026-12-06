@@ -201,13 +201,12 @@ fn publish(
     path: PathBuf,
     report: &mut Report,
 ) -> Result<File, Failure> {
-    let file = temp.persist(fd_path(directory)?.join(name))?;
+    // A failed publication may already have renamed: report the path as written.
     report.pending.retain(|pending| *pending != path);
     if !report.committed.contains(&path) {
         report.committed.push(path);
     }
-    paths::sync_publication(directory, name)?;
-    Ok(file)
+    Ok(paths::publish_staged(temp, directory, name)?)
 }
 
 pub(crate) fn current_scope(cwd: &Path, scope: &File, command: &str) -> Result<Workspace, Failure> {

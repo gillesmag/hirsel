@@ -5,6 +5,7 @@
 //! caller to exclude writers.
 use hirsel_core_driver::AssemblyRecord;
 use hirsel_core_ids::ContentHash;
+use hirsel_host_tools::{durable_publish, sync_dir};
 use hirsel_pkg::package_content::Sha256Writer;
 use std::collections::BTreeSet;
 use std::fs::{self, File, Permissions};
@@ -293,15 +294,17 @@ impl Records {
 
 fn write_record(path: &Path, bytes: &[u8], mode: u32, immutable: bool) -> io::Result<()> {
     let parent = path.parent().unwrap();
-    if !immutable || !record_matches(path, bytes)? {
-        let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        file.write_all(bytes)?;
-        file.as_file()
-            .set_permissions(Permissions::from_mode(mode))?;
-        file.as_file().sync_all()?;
-        file.persist(path)?;
+    if immutable && record_matches(path, bytes)? {
+        return sync_dir(parent);
     }
-    sync_dir(parent)
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file()
+        .set_permissions(Permissions::from_mode(mode))?;
+    let (_, staged) = file.into_parts();
+    durable_publish(&staged, path)?;
+    staged.keep()?;
+    Ok(())
 }
 
 fn record_matches(path: &Path, bytes: &[u8]) -> io::Result<bool> {
@@ -322,8 +325,4 @@ fn record_matches(path: &Path, bytes: &[u8]) -> io::Result<bool> {
         }
     }
     Ok(existing.read(&mut buffer[..1])? == 0)
-}
-
-fn sync_dir(path: &Path) -> io::Result<()> {
-    File::open(path)?.sync_all()
 }

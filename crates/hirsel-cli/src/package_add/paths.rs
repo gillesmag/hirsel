@@ -42,15 +42,22 @@ pub(crate) fn stage(
     Ok(temp)
 }
 
-/// Sync a directory after publishing one of its entries.
-pub(crate) fn sync_publication(directory: &File, name: &str) -> io::Result<()> {
-    directory.sync_all()?;
+/// Publish a file `stage` wrote as `name` in `directory` (invariant D), answering its
+/// open handle.
+pub(crate) fn publish_staged(
+    temp: tempfile::NamedTempFile,
+    directory: &File,
+    name: &str,
+) -> io::Result<File> {
+    let (file, staged) = temp.into_parts();
+    hirsel_host_tools::durable_publish(&staged, &fd_path(directory)?.join(name))?;
+    staged.keep()?;
     if name == hirsel_pkg::package_lock::NAME {
         hirsel_pkg::package_store::trace_work(
             || serde_json::json!({"lock_replacements": 1, "lock_directory_syncs": 1}),
         );
     }
-    Ok(())
+    Ok(file)
 }
 
 /// `to` spelled relative to `from`; both are workspace-relative directories.

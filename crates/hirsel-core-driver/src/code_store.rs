@@ -11,6 +11,7 @@
 use crate::store::{hpack, packs};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::ObjectRef;
+use hirsel_host_tools::{durable_publish_new, sync_dir};
 use hirsel_pkg::package_content::Sha256Writer;
 use sha2::{Digest, Sha256};
 use std::{
@@ -494,20 +495,17 @@ impl CodeStore {
         staged
             .as_file()
             .set_permissions(Permissions::from_mode(0o444))?;
-        staged.as_file().sync_all()?;
-        match staged.persist_noclobber(&path) {
-            Ok(_) => {}
-            Err(staged) if staged.error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(staged) => return Err(staged.error),
+        let (_, staged) = staged.into_parts();
+        match durable_publish_new(&staged, &path) {
+            Ok(()) => {
+                staged.keep()?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => sync_dir(parent)?,
+            Err(error) => return Err(error),
         }
-        sync_dir(parent)?;
         sync_dir(&self.root)?;
         Ok(object)
     }
-}
-
-fn sync_dir(path: &Path) -> io::Result<()> {
-    File::open(path)?.sync_all()
 }
 
 #[cfg(test)]

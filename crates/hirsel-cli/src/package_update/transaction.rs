@@ -1,5 +1,5 @@
 use super::*;
-use crate::package_add::{paths::sync_publication, stage};
+use crate::package_add::{paths::publish_staged, stage};
 use hirsel_pkg::package_lock::NAME as LOCK;
 use std::io;
 use tempfile::NamedTempFile;
@@ -108,20 +108,19 @@ pub(crate) fn commit<'a>(
         path,
     } in staged
     {
-        let result = match after.persist(&path) {
-            Ok(_) => {
-                published.push((dir, name, before, path));
-                sync_publication(dir, name)
-            }
-            Err(error) => Err(error.error),
-        };
+        // A failed publication may already have renamed: roll it back as published.
+        published.push((dir, name, before, path));
+        let result = publish_staged(after, dir, name).map(drop);
         if let Err(error) = result {
             let mut failed = Vec::new();
             let mut committed = Vec::new();
             for (dir, name, before, path) in published.into_iter().rev() {
                 let restored = match before {
                     Some(before) => before.persist(&path).map(|_| ()).map_err(|e| e.error),
-                    None => std::fs::remove_file(&path),
+                    None => match std::fs::remove_file(&path) {
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                        removed => removed,
+                    },
                 };
                 if restored.is_err() {
                     committed.push(relative(&path));
