@@ -276,6 +276,50 @@ class LawBoardEnvironmentTest(unittest.TestCase):
             Path("/home/alice/.cache/hirsel/store"),
         )
 
+    def test_default_stores_stay_on_disk_and_each_member_store_is_removed(self):
+        # S&R 12-06: a law-board Store grew to 9.1 GiB in /dev/shm. Host rules put Stores in
+        # $HOME/.cache/hirsel-scratch; only a law's TMPDIR is tmpfs.
+        import external_pins
+        with tempfile.TemporaryDirectory() as tmp:
+            home, shm = Path(tmp) / "home", Path(tmp) / "shm"
+            shm.mkdir()
+            members = [external_pins.Member("cohort", alias, "p", ".", "u", "r", ".") for alias in ("a", "b")]
+            stores, seen = [], []
+
+            def materialize(_compiler, _members, _scratch, package_store, _env, _cohorts):
+                package_store.mkdir(parents=True)
+                (package_store / "segment").write_text("x")
+                stores.append(package_store)
+                return [(member, Path(tmp)) for member in members]
+
+            def run_tests(_label, command, env, _logs):
+                store = Path(command[command.index("--store") + 1])
+                store.mkdir(parents=True)
+                (store / "segment").write_text("x")
+                seen.append([path.exists() for path in stores])
+                stores.append(store)
+                self.assertTrue(Path(env["TMPDIR"]).is_relative_to(shm))
+                return 0
+
+            argv = ["law_board.py", "nightly", "--compiler", "/bin/true", "--logs", str(Path(tmp) / "logs"),
+                    "--pinset", "cohort"]
+            environment = {"PATH": os.environ.get("PATH", ""), "HOME": str(home),
+                           "HIRSEL_LAWS_SCRATCH_DIR": str(shm)}
+            with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", argv), \
+                 patch.object(external_pins, "pinned_members", lambda *_: members), \
+                 patch.object(external_pins, "materialize", materialize), \
+                 patch.object(law_board, "run_tests", run_tests):
+                self.assertEqual(law_board.main(), 0)
+
+            scratch = home / ".cache/hirsel-scratch"
+            self.assertEqual(len(stores), 3)
+            for store in stores:
+                self.assertTrue(store.is_relative_to(scratch), store)
+            # The shared package store lives through the cohort; a member's build store does not.
+            self.assertEqual(seen, [[True], [True, False]])
+            self.assertEqual(list(scratch.iterdir()), [])
+            self.assertEqual(list(shm.iterdir()), [])
+
 
 class PreparePhase0aTest(unittest.TestCase):
     def test_prepare_phase0a_passes_port_4110_and_generates_ts_bindings(self):

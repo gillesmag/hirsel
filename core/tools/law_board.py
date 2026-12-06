@@ -19,12 +19,13 @@ members that declare no tests, so tier N (tools/ci/tiers.py) checks the union of
 external_pins.COHORTS. `s4` collects the S4 counts."""
 
 import argparse
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import date
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -81,6 +82,15 @@ def temporary_scratch(prefix, parent):
                 signal.pthread_sigmask(signal.SIG_BLOCK, SHUTDOWN_SIGNALS)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+@contextmanager
+def removed(path):
+    """A Store deleted once its member finishes. Stores reach many GiB."""
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def default_compiler_store(env=None):
@@ -166,17 +176,17 @@ def run_package(args, member, env, compiler_scratch):
     logs.mkdir(parents=True, exist_ok=True)
     command = [str(args.compiler), "test", *inputs,
                "--laws", "--json", "--test-timeout", "300",
-               "--test-cache", str(args.test_cache)]
-    if compiler_scratch is not None:
-        command.extend(["--store", str(compiler_scratch / member)])
+               "--test-cache", str(args.test_cache), "--store", str(compiler_scratch / member)]
     manifest = hcfg.read(package / "hirsel.hcfg", "pkg_v1.Package", args.compiler)
     if hcfg.option(manifest["tests"]) is None:
         command += ['--set', 'tests.root_limit=67108864']
     for grant in FOREIGN_GRANTS.get(member, ()):
         command += ["--grant", grant]
-    if args.mode != "workspace":
-        return run_tests(member, command, env, logs)
-    status, report = run_test_report(command + ["--rerun"], env, logs / "tests.jsonl", logs / "stderr.log")
+    with removed(compiler_scratch / member):
+        if args.mode != "workspace":
+            return run_tests(member, command, env, logs)
+        status, report = run_test_report(command + ["--rerun"], env, logs / "tests.jsonl",
+                                         logs / "stderr.log")
     labels = law_labels(package_id(manifest), status, report)
     print(f"{member}: {'no tests' if status == 2 and not labels else f'exit {status}'}", flush=True)
     for label in labels:
@@ -207,16 +217,15 @@ def run_pins(args, compiler_scratch, cohorts=external_pins.COHORTS, pinset=None)
 
     Each member runs from its pinned commit under frozen resolution: its package lock
     must be current."""
-    with package_environment("pins", compiler_scratch) as env:
-        scratch = compiler_scratch or Path(env["TMPDIR"])
-        store = scratch / "pins-packages"
+    with package_environment("pins", compiler_scratch) as env, \
+            removed(compiler_scratch / "pins-packages") as store, removed(compiler_scratch / "pins") as checkouts:
         try:
             members = external_pins.pinned_members(args.compiler, cohorts)
             if pinset is not None:
                 members = [member for member in members if member.pinset == pinset]
                 if not members:
                     raise ValueError(f"no external members in {pinset}")
-            located = external_pins.materialize(args.compiler, members, scratch / "pins", store, env, cohorts)
+            located = external_pins.materialize(args.compiler, members, checkouts, store, env, cohorts)
         except (external_pins.PinError, OSError, subprocess.SubprocessError, ValueError) as problem:
             print(f"pins: {problem}", flush=True)
             return 1
@@ -227,9 +236,8 @@ def run_pins(args, compiler_scratch, cohorts=external_pins.COHORTS, pinset=None)
             frozen = ["--frozen", "--package-store", str(store)]
             command = [str(args.compiler), "test", str(directory), *frozen,
                        "--laws", "--json", "--test-timeout", "300", "--test-cache", str(args.test_cache)]
-            if compiler_scratch is not None:
-                command.extend(["--store", str(compiler_scratch / "pins-builds" / member.label)])
-            tested = run_tests(member.label, command, env, logs)
+            with removed(compiler_scratch / "pins-builds" / member.label) as build:
+                tested = run_tests(member.label, command + ["--store", str(build)], env, logs)
             (logs / "exit.json").write_text(json.dumps(tested))
             status |= int(tested != 0)
     return status
@@ -264,8 +272,7 @@ def run_sdk_counts(compiler, logs, env, compiler_scratch, artifacts=None):
             outputs = json.loads(targets)
             artifacts = [ROOT / outputs["root" + target] for target in SDK_INPUTS]
         runtime, node, *tarballs = artifacts
-        with output.open("w") as stdout:
-            store = compiler_scratch / "sdk" if compiler_scratch is not None else None
+        with output.open("w") as stdout, removed(compiler_scratch / "sdk") as store:
             sdk_package.check(ROOT, compiler, runtime, node, tarballs, packed_stdout=stdout,
                               env=env, store=store)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as problem:
@@ -280,11 +287,11 @@ def run_durable_counts(compiler, logs, compiler_scratch):
     for package, expected in S4_DURABLE.items():
         output = logs / f"durable-{package}.json"
         try:
-            with package_environment(package, compiler_scratch) as env:
+            with package_environment(package, compiler_scratch) as env, \
+                    removed(compiler_scratch / package) as store:
                 command = [compiler, "test", WORKSPACE / package, "--libraries", ROOT / "core",
-                           "--backend", "cranelift", "--json", "--rerun", "--test-timeout", "300"]
-                if compiler_scratch is not None:
-                    command += ["--store", compiler_scratch / package]
+                           "--backend", "cranelift", "--json", "--rerun", "--test-timeout", "300",
+                           "--store", store]
                 for case in expected:
                     command += ["--exact", case]
                 with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
@@ -360,7 +367,8 @@ def run_transfer_counts(compiler, logs, env, scratch, fixture=None):
                    "--node-types", fixture / "node-types.tgz", "--undici-types", fixture / "undici-types.tgz",
                    "--out", Path(env["TMPDIR"]) / "transfer-producer",
                    "--compile-store", scratch / "transfer-compile-store"]
-        with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr:
+        with output.open("w") as stdout, output.with_suffix(".stderr").open("w") as stderr, \
+                removed(scratch / "transfer-compile-store"):
             status = subprocess.run(command, cwd=ROOT, stdout=stdout, stderr=stderr, env=env).returncode
         if status:
             error = f"fixed transfer producer exit {status}. See the nightly log."
@@ -377,8 +385,7 @@ def collect_s4(compiler, logs, compiler_scratch, *, sdk=None, transfer=None, sub
     rows = {}
     if "transfer/body" in subjects:
         with package_environment("transfer", compiler_scratch) as env:
-            rows["transfer/body"] = run_transfer_counts(
-                compiler, logs, env, compiler_scratch or Path(env["TMPDIR"]), transfer)
+            rows["transfer/body"] = run_transfer_counts(compiler, logs, env, compiler_scratch, transfer)
     if "sdk/steady/one" in subjects:
         with package_environment("sdk", compiler_scratch) as env:
             rows["sdk/steady/one"] = run_sdk_counts(compiler, logs, env, compiler_scratch, sdk)
@@ -395,9 +402,9 @@ def main():
     parser.add_argument("--test-cache", type=Path,
                         default=default_compiler_store())
     parser.add_argument("--labels", type=Path, help="workspace: write the red labels here as a JSON list")
-    parser.add_argument("--compiler-scratch", type=Path,
-                        help="Parent directory for per-package --store directories. Law scratch "
-                             "uses HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
+    parser.add_argument("--compiler-scratch", type=Path, default=Path.home() / ".cache/hirsel-scratch",
+                        help="Disk directory for the run's Stores, each deleted when its member "
+                             "finishes. A law's TMPDIR uses HIRSEL_LAWS_SCRATCH_DIR or /dev/shm.")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--packages", nargs="+", help="Run these nightly members alone")
     selection.add_argument("--pinset", help="Run only this nightly external cohort")
@@ -419,11 +426,12 @@ def main():
     args.compiler = args.compiler.absolute()
     args.test_cache = args.test_cache.absolute()
     args.logs = args.logs.absolute()
-    builds = nullcontext()
-    if args.compiler_scratch is not None:
-        builds = temporary_scratch("hirsel-law-builds-", args.compiler_scratch.absolute())
+    # Stores grow to many GiB, so they stay on disk, never in the tmpfs TMPDIR.
+    parent = args.compiler_scratch.absolute()
+    parent.mkdir(parents=True, exist_ok=True)
+    scratch_owner.sweep_orphaned("law-board-", parent)
     status = 0
-    with builds as compiler_scratch:
+    with temporary_scratch(scratch_owner.owner_prefix("law-board-"), parent) as compiler_scratch:
         if args.mode == "s4":
             rows = collect_s4(args.compiler, args.logs, compiler_scratch)
             args.logs.mkdir(parents=True, exist_ok=True)
