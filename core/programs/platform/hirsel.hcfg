@@ -454,6 +454,12 @@ pkg_v1.Package(
                 ),
             ),
             (
+                "platform@1/platform/stack_pitr_policy_signing_retries_after_failed_install",
+                TestRun(
+                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
+                ),
+            ),
+            (
                 "platform@1/platform/stack_pitr_old_ends_before_selection_signature",
                 TestRun(
                     sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),

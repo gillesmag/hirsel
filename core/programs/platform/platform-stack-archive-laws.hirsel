@@ -1467,6 +1467,102 @@ fn stack_pitr_policy_candidate_opens_before_commit(
     Ok(())
 }
 
+// The signing asks for request `id` among the placement calls queued so far.
+fn signing_asks(inbox: Receiver[PlacementCall], id: Bytes) -> u64 {
+    let mut n = 0u64
+    while true {
+        match channel.try_receive(inbox) {
+            Ok(ArchiveSignCall(request)) => if request == id {
+                n += 1u64
+            },
+            Ok(_) => (),
+            Error(_) => break,
+        }
+    }
+    n
+}
+
+// 9403b: a committed policy cutover has no abort. When the Place fails to install the
+// signed revision 2 decision on its head, the Catalog arms its retry, asks Fleet to sign
+// again when it fires, and keeps the request Opening with the candidate neither accepted
+// nor routed; only a later receipt installs the request.
+@test
+fn stack_pitr_policy_signing_retries_after_failed_install(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: _,
+        installed: _,
+    ) = stack_archive_single_root(rnd, tasks, credential, 5u64)
+    let mut fx = take init_fx
+    let id = request_id(780u64)
+    let ask = stack_archive_single_begin(fx, 780u64, Some(7u32))
+    let old = last(fx, "control")
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64, image_three())
+    pump(mut fx, take go)
+    let plan = stack_archive_select(mut fx, rnd, "control", 490u64)
+    let candidate = last(fx, "control")
+    answer(mut fx, old, CutInstalled(2u64, true))
+    finish(mut fx, old, Code(0i32), None)
+    let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    let (take to, inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
+    attach_placement(mut fx.h, take to)
+    old_says(
+        mut fx,
+        candidate,
+        stack_archive_opened(
+            image_three(),
+            stack_archive_store(0u64),
+            2u64,
+            plan.opening.binding,
+            image_three(),
+        ),
+    )
+    if signing_asks(inbox, id) != 1u64 {
+        fail("the revision 2 decision was not sent to Fleet for signing once")
+    }
+    let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
+    let decision = stack_archive_prove(mut fx, rnd, intent.opening, 491u64)
+    old_says(mut fx, candidate, PlaceArchivePolicy(Error("the head refused the install")))
+    let (accepted, selected) = candidate_admitted(fx, candidate)
+    if accepted || selected || !awaits_receipt(fx, id) || was_killed(fx.asked, candidate) {
+        fail("a failed head install admitted the candidate, killed it or settled the request")
+    }
+    let Some(retry) = timers(fx.h).mono_ns else {
+        fail("a failed head install armed no signing retry")
+    }
+    if signing_asks(inbox, id) != 0u64 {
+        fail("a failed head install asked Fleet to sign before the retry fired")
+    }
+    at_mono(mut fx, retry)
+    if signing_asks(inbox, id) != 1u64 {
+        fail("the retry did not ask Fleet to sign the revision 2 decision again")
+    }
+    let (accepted_retry, selected_retry) = candidate_admitted(fx, candidate)
+    if accepted_retry || selected_retry || !awaits_receipt(fx, id) {
+        fail("the signing retry admitted the candidate or settled the request")
+    }
+    let receipt = stack_archive_receipt(mut fx, candidate, decision)
+    let (accepted_done, selected_done) = candidate_admitted(fx, candidate)
+    if !accepted_done || !selected_done || !installed_with(fx, id, clone(receipt)) {
+        fail("the receipt after the retry did not admit the candidate and install the request")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
 // 9382 (2b): OLD ending before Fleet signs the candidate's archive selection aborts the
 // cutover without starting the candidate or telling OLD to cut over; OLD's restart takes
 // its own selection (gen 3), replacing the candidate's plan, and a late signature for the
