@@ -175,59 +175,69 @@ fn group_merge_refuses_overlapping_posting_parts() -> Result[(), String] {
     }
     // merged_groups orders keys by unsigned byte, a proper prefix first,
     // including keys that tie on their leading bytes, end inside them, or
-    // carry zero bytes there; the expected order is laid out by hand.
-    let mut scrambled: List[indexes.GroupPart] = list.new()
-    for key in [
-        b"ab\x00\x00\x00\x00\x01",
-        b"ab",
-        b"\xff",
-        b"ab\x00",
-        b"abcdefg",
-        b"abcdefa",
-        b"",
-        b"abcdef",
-    ] {
-        list.push(mut scrambled, indexes.GroupPart(key: clone(key), value: 1))
-    }
-    list.push(mut scrambled, indexes.GroupPart(key: clone(b"ab"), value: 2))
-    let mut want: List[(Bytes, u64, u64)] = list.new()
-    for (
-        key,
-        members,
-        sum,
-    ) in [
-        (b"", 1u64, 1u64),
-        (b"ab", 2u64, 3u64),
-        (b"ab\x00", 1u64, 1u64),
-        (b"ab\x00\x00\x00\x00\x01", 1u64, 1u64),
-        (b"abcdef", 1u64, 1u64),
-        (b"abcdefa", 1u64, 1u64),
-        (b"abcdefg", 1u64, 1u64),
-        (b"\xff", 1u64, 1u64),
-    ] {
-        list.push(mut want, (clone(key), members, sum))
-    }
-    match indexes.merged_groups(take scrambled) {
-        Ok((keys, counts, sums)) => {
-            let mut got: List[(Bytes, u64, u64)] = list.new()
-            for i in 0u64 .. list.len(keys) {
-                list.push(mut got, (clone(keys[i]), counts[i], sums[i]))
-            }
-            if got != want {
-                group_failed(
-                    mut failures,
-                    string.from("group order"),
-                    string.from("keys out of byte order or merged wrongly"),
-                )
-            }
-        },
-        Error(
-            _,
-        ) => group_failed(
-            mut failures,
-            string.from("group order"),
-            string.from("merged_groups refused"),
-        ),
+    // carry zero bytes there; the expected order is laid out by hand. The
+    // second pass puts a prefix every key shares in front, as an index's
+    // catalog prefix is, so the order must come from the bytes after it.
+    for prefix in [b"", b"pp"] {
+        let mut scrambled: List[indexes.GroupPart] = list.new()
+        for key in [
+            b"ab\x00\x00\x00\x00\x01",
+            b"ab",
+            b"\xff",
+            b"ab\x00",
+            b"abcdefg",
+            b"abcdefa",
+            b"",
+            b"abcdef",
+        ] {
+            let mut k = clone(prefix)
+            list.append(mut k, key)
+            list.push(mut scrambled, indexes.GroupPart(key: take k, value: 1))
+        }
+        let mut twice = clone(prefix)
+        list.append(mut twice, b"ab")
+        list.push(mut scrambled, indexes.GroupPart(key: take twice, value: 2))
+        let mut want: List[(Bytes, u64, u64)] = list.new()
+        for (
+            key,
+            members,
+            sum,
+        ) in [
+            (b"", 1u64, 1u64),
+            (b"ab", 2u64, 3u64),
+            (b"ab\x00", 1u64, 1u64),
+            (b"ab\x00\x00\x00\x00\x01", 1u64, 1u64),
+            (b"abcdef", 1u64, 1u64),
+            (b"abcdefa", 1u64, 1u64),
+            (b"abcdefg", 1u64, 1u64),
+            (b"\xff", 1u64, 1u64),
+        ] {
+            let mut k = clone(prefix)
+            list.append(mut k, key)
+            list.push(mut want, (take k, members, sum))
+        }
+        match indexes.merged_groups(take scrambled) {
+            Ok((keys, counts, sums)) => {
+                let mut got: List[(Bytes, u64, u64)] = list.new()
+                for i in 0u64 .. list.len(keys) {
+                    list.push(mut got, (clone(keys[i]), counts[i], sums[i]))
+                }
+                if got != want {
+                    group_failed(
+                        mut failures,
+                        string.from("group order"),
+                        string.from("keys out of byte order or merged wrongly"),
+                    )
+                }
+            },
+            Error(
+                _,
+            ) => group_failed(
+                mut failures,
+                string.from("group order"),
+                string.from("merged_groups refused"),
+            ),
+        }
     }
     if string.byte_len(failures) != 0 {
         return Error(take failures)

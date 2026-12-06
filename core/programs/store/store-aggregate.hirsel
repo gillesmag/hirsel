@@ -8,12 +8,13 @@ fn by_group(a: GroupPart, b: GroupPart) -> Order {
     list.compare_bytes(a.key, b.key)
 }
 
-// The first `width` bytes of `key` big-endian, zero past its end, above the
-// low `shift` bits. Two keys whose words differ order as their words do; equal
-// words leave the order to the whole keys.
-fn key_word(key: Bytes, width: u64, shift: u64) -> u64 {
+// The `width` bytes of `key` from `from` big-endian, zero past its end, above
+// the low `shift` bits. Two keys sharing their first `from` bytes whose words
+// differ order as their words do; equal words leave the order to the whole
+// keys.
+fn key_word(key: Bytes, from: u64, width: u64, shift: u64) -> u64 {
     let mut word = 0u64
-    for i in 0u64 .. width {
+    for i in from .. from + width {
         let byte: u64 = if i < list.len(key) {
             int.widen(key[i])
         } else {
@@ -26,23 +27,43 @@ fn key_word(key: Bytes, width: u64, shift: u64) -> u64 {
 
 // Sorts parts by group and merges each group's parts: the distinct keys,
 // how many parts each had, and the sum of their values, by position. Each
-// part sorts as one word, its key's leading bytes over its position, by the
-// integer sort; only parts whose leading bytes tie are compared whole. A
-// position fits 32 bits: a list of 2^32 parts would hold 96 GiB of them.
+// part sorts as one word, its key's bytes past the prefix every key shares
+// over its position, by the integer sort; only parts whose words tie are
+// compared whole. The keys of one index share its catalog prefix, which would
+// otherwise fill the word. A position fits 32 bits: a list of 2^32 parts
+// would hold 96 GiB of them.
 pub fn merged_groups(
     take parts: List[GroupPart],
 ) -> Result[(List[Bytes], List[u64], List[u64]), types.Failure] {
     let n = list.len(parts)
-    let shift: u64 = if n <= 65536 {
+    let shift: u64 = if n <= 256 {
+        8
+    } else if n <= 65536 {
         16
+    } else if n <= 16777216 {
+        24
     } else {
         32
     }
     let width = (64 - shift) / 8
     let low = (1u64 << shift) - 1
+    let mut shared = 0u64
+    if n > 0 {
+        shared = list.len(parts[0].key)
+        for i in 1u64 .. n {
+            let key = view parts[i].key
+            let mut same = 0u64
+            while same < shared
+                && same < list.len(key)
+                && key[same] == parts[0].key[same] limit shared {
+                same += 1
+            }
+            shared = same
+        }
+    }
     let mut words: List[u64] = list.with_capacity(n)
     for i in 0u64 .. n {
-        list.push(mut words, key_word(parts[i].key, width, shift) | i)
+        list.push(mut words, key_word(parts[i].key, shared, width, shift) | i)
     }
     list.sort_ordered(mut words)
     let mut sorted: List[GroupPart] = list.with_capacity(n)
