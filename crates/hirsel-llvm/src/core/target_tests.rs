@@ -400,16 +400,10 @@ fn wasm_target_features(object: &[u8]) -> Vec<String> {
 
 #[test]
 fn wasm32_object_requires_exactly_the_compute_features() {
-    // A vector add needs simd128 and a guaranteed tail call needs tail-call;
-    // without them LLVM scalarises the add or refuses the call.
+    // A vector add needs simd128; without it LLVM scalarises the add.
     let ir = "define <4 x i32> @add(<4 x i32> %a, <4 x i32> %b) {
   %sum = add <4 x i32> %a, %b
   ret <4 x i32> %sum
-}
-declare i32 @land(i32)
-define i32 @hop(i32 %x) {
-  %r = musttail call i32 @land(i32 %x)
-  ret i32 %r
 }
 ";
     let machine = TargetMachine::core(hirsel_core_layout::BuildTarget::Wasm32, true).unwrap();
@@ -418,7 +412,7 @@ define i32 @hop(i32 %x) {
     llvm.set_target(&machine);
     llvm.verify().unwrap();
     let object = llvm.emit_object(&machine).unwrap();
-    // W12's five features; LLVM 23 implies bulk-memory-opt from bulk-memory.
+    // W12's four features; LLVM 23 implies bulk-memory-opt from bulk-memory.
     assert_eq!(
         wasm_target_features(&object),
         [
@@ -427,7 +421,6 @@ define i32 @hop(i32 %x) {
             "+nontrapping-fptoint",
             "+sign-ext",
             "+simd128",
-            "+tail-call",
         ]
     );
 }

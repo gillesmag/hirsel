@@ -125,9 +125,7 @@ impl BuildTarget {
     pub fn llvm_features(self) -> String {
         match self {
             Self::Native(target) => target.llvm_features(),
-            Self::Wasm32 => {
-                "+sign-ext,+bulk-memory,+nontrapping-fptoint,+simd128,+tail-call".into()
-            }
+            Self::Wasm32 => "+sign-ext,+bulk-memory,+nontrapping-fptoint,+simd128".into(),
         }
     }
 
