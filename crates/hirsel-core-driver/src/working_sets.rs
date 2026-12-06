@@ -713,6 +713,9 @@ pub(crate) fn source_hash(path: &Path, bytes: &bytes::Bytes) -> ContentHash {
     hash
 }
 
+/// Each Source-mode text's dev `Unchanged` layout, by the text's digest.
+pub(crate) static SOURCE_LAYOUTS: Memo<ContentHash, ContentHash> = Memo::for_dev();
+
 static PARSED: Memo<ContentHash, Arc<Mutex<crate::parse_cache::LocalParse>>> = Memo::new();
 
 pub(crate) fn parse_file(
@@ -761,6 +764,7 @@ fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     DEBUG_POSITIONS.release(drop);
     RUNTIME_SOURCES.release(drop);
     SOURCE_HASHES.release(drop);
+    SOURCE_LAYOUTS.release(drop);
     PARSED.release(drop);
     RESOLVED.release(drop);
     crate::resident_link::RESIDENT.0.release(drop);

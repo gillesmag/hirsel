@@ -46,10 +46,23 @@ pub(crate) fn source_layout(
     bytes: &[u8],
     digest: ContentHash,
 ) -> ContentHash {
-    use hirsel_core_syntax::{ParseMode, Symbols, TokenKind};
-    let text = match std::str::from_utf8(bytes) {
-        Ok(text) if mode == ParseMode::Source => text,
-        _ => return digest,
+    use hirsel_core_syntax::ParseMode;
+    if mode != ParseMode::Source {
+        return digest;
+    }
+    // `digest` is the bytes' own hash, so a resident worker lexes each
+    // source text once rather than on every request.
+    crate::working_sets::SOURCE_LAYOUTS
+        .get_or(Some(digest), || {
+            Ok::<_, std::convert::Infallible>(lexed_layout(bytes, digest))
+        })
+        .unwrap_or_else(|never| match never {})
+}
+
+fn lexed_layout(bytes: &[u8], digest: ContentHash) -> ContentHash {
+    use hirsel_core_syntax::{Symbols, TokenKind};
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return digest;
     };
     let lexed = hirsel_core_syntax::lex(text, &mut Symbols::default());
     if !lexed.diagnostics.is_empty() {
