@@ -859,7 +859,7 @@ fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
             || end != file_end(db)
             || seq != file_seq(db)
             || resident != db.accounting.resident
-            || raw != disk_read_synced(d, path, end + 65536)? {
+            || !journal_unchanged_to(raw, disk_read_synced(d, path, end + 65536)?, end) {
             fail("a refused terminal draft changed the head or journal bytes")
         }
         let Ok(
@@ -881,6 +881,21 @@ fn refuse_stream_drafts(mut db: Db, d: Dir) -> Result[(), Error] waits {
         }
     }
     Ok(())
+}
+
+// The segment `after` holds `before`'s bytes up to `end` and nothing past
+// it. Past the acknowledged end only the journal worker's window grows, by
+// zeros, when it is idle after an ack.
+fn journal_unchanged_to(before: Bytes, after: Bytes, end: u64) -> bool {
+    if list.len(after) < end || list.slice(after, 0, end) != list.slice(before, 0, end) {
+        return false
+    }
+    for at in end .. list.len(after) {
+        if after[at] != 0u8 {
+            return false
+        }
+    }
+    true
 }
 
 pub fn law_refused_reply(d: Dir, c: Clock, r: Random, tasks: Tasks) -> bool waits {

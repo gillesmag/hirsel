@@ -903,25 +903,21 @@ fn test_migration_preview_conflict(
 ) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
-    let mut db = open_funded(tasks, directory, c, r, options)?
+    let mut db = open_funded(tasks, directory, c, r, clone(options))?
     let mut initial = declare(db, Migrate)?
     let declared = declare_table(mut initial, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = finish(mut initial, take declared)?
     let _ = seal(mut db, take initial)?
-    let saved = run(
-        mut db,
-        None,
-        rows,
-        fn(mut tx, t) -> Result[(), Error] {
-            put(mut tx, t, 9u64, 22u64)?
-            put(mut tx, t, 3u64, 22u64)?
-            put(mut tx, t, 5u64, 17u64)
-        },
-    )?
-    let Committed(done) = saved else {
+    if !typed_put(mut db, rows, 9, 22)
+        || !typed_put(mut db, rows, 3, 22)
+        || !typed_put(mut db, rows, 5, 17) {
         return Error(MigrationFault)
     }
-    durable(mut db, done.ticket)?
+    // After it acks a group the journal worker names its end and grows its
+    // window when idle, on its own time. A reopened Store's worker has no
+    // group, so the files hold still for the comparison.
+    close(take db)?
+    db = open_funded(tasks, directory, c, r, options)?
     let before = refusal_directory(directory)
     let head = version(snapshot(db))
     let plan = plan_evolution(db, code.describe(preview_law_schema))?
