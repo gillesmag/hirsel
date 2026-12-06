@@ -1178,3 +1178,219 @@ fn hosted_row_refusal_releases_pause(
     result.unwrap(store.close(take reopened))
     Ok(())
 }
+
+// The idle interval of the deploy hold law, short enough for several rounds per case.
+const HELD_IDLE_MS: u64 = 100u64
+
+// The next idle round frame the Place sends its Front (ParkAccept, ResumeAccept or
+// CutSessions), or None when none comes within `ms`.
+fn held_front_next(mut input: ReadHalf, c: Clock, ms: u64) -> Option[FrontOut] waits {
+    let limit = std.clock.deadline_after_ms(host.mono_ns(c), ms)
+    loop {
+        let decoded = decode_front_output(read_frame(mut input, 16777216u64, At(c, limit))?)
+        match decoded {
+            Some(ParkAccept(g)) => return Some(ParkAccept(g)),
+            Some(ResumeAccept(g)) => return Some(ResumeAccept(g)),
+            Some(CutSessions(g)) => return Some(CutSessions(g)),
+            Some(_) => (),
+            None => fail("held deploy: the Place sent its Front a malformed frame"),
+        }
+    }
+}
+
+fn held_front_send(mut output: WriteHalf, take message: FrontIn) waits {
+    let codec: std.codec.Codec[FrontIn] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, message))
+    assert(send_frame(mut output, take raw, 16777216u64, Never))
+}
+
+// Waits for the Place's next park and answers that its Front holds nothing.
+fn held_park(mut input: ReadHalf, mut output: WriteHalf, c: Clock, stage: String) -> u64 waits {
+    let Some(ParkAccept(g)) = held_front_next(mut input, c, 8000u64) else {
+        fail("held deploy: \(stage): no idle round parked the Front")
+    }
+    held_front_send(mut output, AcceptParked(g, 0u64, 0u64))
+    g
+}
+
+fn held_hold(mut out: WriteHalf, mut input: ReadHalf, c: Clock, attempt: Bytes) -> bool waits {
+    deploy_law_send(mut out, HostHold(clone(attempt)))
+    match deploy_law_receive(mut input, c) {
+        Some(PlaceHeld(held)) => held,
+        _ => fail("held deploy: HostHold was not answered PlaceHeld"),
+    }
+}
+
+// One hosted OLD with idle `HELD_IDLE_MS`. With `late`, HostHold arrives after the idle
+// vote is confirmed; otherwise it arrives while the first idle round is parked.
+fn held_deploy_case(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+    late: bool,
+) -> () waits {
+    let dir = triggers.law_directory(d)
+    let mut options = triggers.law_options()
+    options.settings.resident_limit = Some(4194304u64)
+    let n_place = 1048576u64
+    let mut db = result.unwrap(store.open(tasks, dir, c, r, clone(options)))
+    let _ = result
+        .unwrap(head_prepare(
+        mut db,
+        Install(fate.none()),
+        true,
+        code.describe(generation_law_old),
+        code.describe(trigger_law_schema),
+        n_place,
+        tasks,
+    ))
+    let activation = result.unwrap(activation_version(db))
+    let mut fields = standalone_fields(launch_env())
+    fields.store_id = Some(store.identity_words(db))
+    fields.n_place = n_place
+    fields.n_place_explicit = true
+    result.unwrap(store.close(take db))
+    let (take front, take front_peer) = cold_control_pair(n)
+    let (take peer_read, take peer_write) = net.split(take front_peer)
+    let mut front_in = take peer_read
+    let mut front_out = take peer_write
+    let (take stream, take private) = cold_control_pair(n)
+    let (take old_read, take old_write) = net.split(take private)
+    let mut old_in = take old_read
+    let mut old_out = take old_write
+    let startup = ServingStartup(
+        front: take front,
+        lifecycle: LifecycleStartup(
+            stream: take stream,
+            scratch: d,
+            read_control: code.describe(read_control),
+        ),
+        fields: take fields,
+    )
+    let mut wire_config = wire_defaults(65536u64, std.http_origin.native_origin())
+    wire_config.n_pool = 4194304u64
+    let config: PlaceConfig[
+        TriggerContext,
+        TriggerLawTables,
+        (),
+        (),
+    ] = PlaceConfig(
+        startup: Some(take startup),
+        backing: disk_backing(dir),
+        sizes: clone(options.settings),
+        selection: Current(activation),
+        place: code.describe(generation_law_old),
+        n_place: n_place,
+        schema: code.describe(trigger_law_schema),
+        session: take wire_config,
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(std.net.localhost(0u16)),
+        net: n,
+        tasks: tasks,
+        clock: c,
+        random: r,
+        telemetry: tel,
+        // The law withholds SessionsCut while it asks; the grace outlasts that.
+        stop: Stop(lag_ms: 0u64, grace_ms: 60000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: Some(HELD_IDLE_MS),
+        http: None,
+        members: None,
+    )
+    let (stop, from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let budget = result.unwrap(operate_task_bytes(config))
+    let serving = task.spawn(
+        tasks,
+        bytes budget,
+        ColdServing(config: take config, stop: take from),
+        cold_serving_run,
+    )
+    let Some(PlaceOpened(_)) = deploy_law_receive(mut old_in, c) else {
+        if let Ok(Error(problem)) = task.join(take serving) {
+            fail(start_text(problem))
+        }
+        fail("held deploy: OLD closed its lifecycle stream before opening")
+    }
+    deploy_law_send(mut old_out, HostStoreAccepted)
+    let attempt = trigger_scan_law_bytes(16u64, 61u8)
+    let cut = if late {
+        let _ = held_park(mut front_in, mut front_out, c, "late")
+        let Some(CutSessions(g)) = held_front_next(mut front_in, c, 8000u64) else {
+            fail("held deploy: an idle round with nothing held did not stop the place")
+        }
+        if held_hold(mut old_out, mut old_in, c, attempt) {
+            fail("held deploy: a head whose idle vote was confirmed took a hold")
+        }
+        g
+    } else {
+        let g = match held_front_next(mut front_in, c, 8000u64) {
+            Some(ParkAccept(g)) => g,
+            _ => fail("held deploy: no idle round parked the Front"),
+        }
+        // The hold is granted while the Front is parked, before the head is asked.
+        if !held_hold(mut old_out, mut old_in, c, attempt) {
+            fail("held deploy: an open head refused the hold")
+        }
+        held_front_send(mut front_out, AcceptParked(g, 0u64, 0u64))
+        match held_front_next(mut front_in, c, 8000u64) {
+            Some(ResumeAccept(resumed)) if resumed == g => (),
+            Some(CutSessions(_)) => fail("held deploy: the idle stop cut a held deploy"),
+            _ => fail("held deploy: the parked Front was not resumed"),
+        }
+        // A held head reports busy, so no idle round starts across several intervals.
+        if let Some(_) = held_front_next(mut front_in, c, 5u64 * HELD_IDLE_MS) {
+            fail("held deploy: a held head started another idle round")
+        }
+        deploy_law_send(mut old_out, HostAbort(clone(attempt), None))
+        let Some(PlaceAborted) = deploy_law_receive(mut old_in, c) else {
+            fail("held deploy: HostAbort was not answered PlaceAborted")
+        }
+        // The first idle round after the abort stops the place: no resume in between.
+        let _ = held_park(mut front_in, mut front_out, c, "released")
+        match held_front_next(mut front_in, c, 8000u64) {
+            Some(CutSessions(released)) => released,
+            _ => fail("held deploy: the released place did not stop on its next idle round"),
+        }
+    }
+    held_front_send(mut front_out, SessionsCut(cut))
+    match task.join(take serving) {
+        Ok(Ok(Stopped(None))) => (),
+        Ok(Error(problem)) => fail(start_text(problem)),
+        _ => fail("held deploy: the place did not end with a clean stop"),
+    }
+    let _ = take stop
+    let _ = take old_in
+    let _ = take old_out
+    let _ = take front_in
+    let _ = take front_out
+}
+
+// RUNNER-SPEC §14.4 "The deploy hold" (30409 law 3): a held head stays up past the idle
+// deadline and stops on the first idle round after HostAbort; a HostHold after a confirmed
+// idle vote is answered PlaceHeld(false) and the place ends cleanly.
+pub fn law_idle_keeps_held_deploy(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    n: Net,
+    tel: Telemetry,
+) -> bool waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let held = result.unwrap(host.mkdtemp(d, mut name))
+    held_deploy_case(held, c, r, tasks, n, tel, false)
+    result.unwrap(std.dir.remove_all(d, name))
+    let mut late_name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let late = result.unwrap(host.mkdtemp(d, mut late_name))
+    held_deploy_case(late, c, r, tasks, n, tel, true)
+    result.unwrap(std.dir.remove_all(d, late_name))
+    true
+}

@@ -10,7 +10,11 @@ pub type HeadInput: send =
     | TriggerMessage(Box[TriggerInput])
     | TriggerDone(triggers.Attempt, Option[Outcome])
     | StartCutover(Box[CutoverWork])
-    | AbortCutover(Bytes, Option[Bytes], Sender[()])
+    // The attempt, the attempt it retries, and whether the attempt ends (a host abort)
+    // rather than restarting a row round; only an ending attempt releases its deploy hold.
+    | AbortCutover(Bytes, Option[Bytes], bool, Sender[()])
+    // A hot deploy's hold (RUNNER-SPEC §14.4): true when held, false once the stop is decided.
+    | HoldDeploy(Bytes, Sender[bool])
     | PauseDeadline(u64)
     | ExportCommand(Box[ExportCommand])
     | ReserveImport(Box[ReserveImport])
@@ -48,6 +52,8 @@ type HeadLoop {
     settled: bool,
     live_sessions: u64,
     pause: Option[WritePause],
+    // The deploy attempt that keeps this head up (RUNNER-SPEC §14.4 "The deploy hold").
+    hold: Option[Bytes],
     held_write: bool,
     resuming: bool,
     idle: bool,
@@ -110,6 +116,7 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
         settled: false,
         live_sessions: 0u64,
         pause: None,
+        hold: None,
         held_write: false,
         resuming: false,
         idle: false,
@@ -223,7 +230,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     tables = Some(stop_triggers(take scheduled))
                 }
             } else if let Some(ms) = control.idle {
-                let eligible = option.is_none(state.pause) && head_is_idle(head, ms)?
+                let eligible = option.is_none(state.pause) && head_is_idle(head, state.hold, ms)?
                 if eligible != state.idle {
                     state.idle = eligible
                     let _ = channel.send(control.events, HeadIdle(state.idle))
@@ -434,7 +441,17 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 }
                 continue
             },
-            Some(AbortCutover(attempt, retry_of, done)) => {
+            Some(AbortCutover(attempt, retry_of, ends, done)) => {
+                let releasing = ends
+                    && (
+                        match state.hold {
+                            Some(held) => abort_matches(held, attempt, retry_of),
+                            None => false,
+                        }
+                    )
+                if releasing {
+                    state.hold = None
+                }
                 store.release_export(mut head.db, attempt)
                 if let Some(previous) = retry_of {
                     store.release_export(mut head.db, previous)
@@ -452,6 +469,19 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 }
                 // try_send-drop-ok: requester-owned ack; failure means it gave up
                 let _ = channel.try_send(done, ())
+                continue
+            },
+            Some(HoldDeploy(attempt, done)) => {
+                let stopping = match drain {
+                    Some(control) => option.is_some(drain_window(latest.read(control.window))),
+                    None => true,
+                }
+                let open = !state.closed && !stopping
+                if open {
+                    state.hold = Some(clone(attempt))
+                }
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
+                let _ = channel.try_send(done, open)
                 continue
             },
             Some(ExportCommand(take command)) => {
@@ -707,7 +737,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                             ms,
                         ) => !state.closed
                             && option.is_none(state.pause)
-                            && head_is_idle(head, ms)?,
+                            && head_is_idle(head, state.hold, ms)?,
                         None => false,
                     }
                     idle_vote(control.events, true, eligible)
@@ -883,9 +913,11 @@ fn copy_status(value: Status) -> Status {
 
 fn head_is_idle[G: send, H: shareable + inert + send](
     head: Head[G, H],
+    hold: Option[Bytes],
     idle: u64,
 ) -> Result[bool, store.Error] waits {
-    if map.len(head.busy) != 0u64
+    if option.is_some(hold)
+        || map.len(head.busy) != 0u64
         || list.len(head.waiting) != 0u64
         || list.len(head.parked) != 0u64
         || keyed_work_pending(head)

@@ -337,6 +337,23 @@ fn test_idle_keeps_runs(
     Ok(())
 }
 
+// RUNNER-SPEC §14.4 "The deploy hold", beside L44: a hot deploy's hold keeps an idle place up.
+@test
+fn test_idle_keeps_held_deploy(
+    parent: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    net: Net,
+    trace_sink: Telemetry,
+) -> Result[(), ()] waits {
+    if runner.law_idle_keeps_held_deploy(parent, clock, random, tasks, net, trace_sink) {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
 fn small_granted_entry(
     _grant: IdleGrant,
     _author: runner.Caller,

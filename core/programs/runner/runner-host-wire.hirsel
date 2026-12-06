@@ -447,7 +447,7 @@ fn host_rows(
                 let stopped = host_head(
                     head,
                     scoped fn(take done: Sender[()]) -> Result[HeadInput, Capacity] {
-                        Ok(AbortCutover(clone(attempt), None, take done))
+                        Ok(AbortCutover(clone(attempt), None, false, take done))
                     },
                 )
                 if option.is_none(stopped) {
@@ -609,6 +609,15 @@ fn host_reader(take reader: HostReader) -> () waits {
             HostDrain => continue,
             HostArchivePolicy(_) => continue,
             HostBackup(attempt) => host_backup(head, scratch, attempt),
+            HostHold(attempt) => {
+                let held = host_head(
+                    head,
+                    scoped fn(take done: Sender[bool]) -> Result[HeadInput, Capacity] {
+                        Ok(HoldDeploy(clone(attempt), take done))
+                    },
+                )
+                PlaceHeld(held == Some(true))
+            },
             HostSnapshot => host_snapshot(head),
             HostDesk(ask, asker, pin, frame) => host_desk(head, ask, asker, pin, frame),
             HostDeskTimeline(budget) => {
@@ -671,7 +680,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 let aborted = host_head(
                     head,
                     scoped fn(take done: Sender[()]) -> Result[HeadInput, Capacity] {
-                        Ok(AbortCutover(clone(attempt), clone(retry_of), take done))
+                        Ok(AbortCutover(clone(attempt), clone(retry_of), true, take done))
                     },
                 )
                 if let None = aborted {
@@ -921,6 +930,8 @@ pub type HostCommand: codec + send =
     | HostStoreAcceptedFront
     | HostRows(Bytes)
     | HostArchivePolicy(store.ArchivePolicyDecisionProof)
+    // Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
+    | HostHold(Bytes)
 
 // The host relays these messages between its prepare child and the serving head.
 // The launcher routes them by Child, including its incarnation and attempt.
@@ -1081,3 +1092,5 @@ pub type HostReply: codec + send =
     | PlaceDrained
     | PlaceArchivePolicy(Result[store.ArchivePolicyReceipt, String])
     | PlacePublished
+    // The answer to HostHold: true when held, false when the stop is decided and the End follows.
+    | PlaceHeld(bool)

@@ -661,7 +661,7 @@ def runner_idle_stop(args, work, engines, row, base, native_run, dir_for, includ
             continue
         store = work / f'idle-stop-store-{engine}'
         if include_core:
-            for law in ('idle_keeps_runs', 'stop_unstarted'):
+            for law in ('idle_keeps_runs', 'idle_keeps_held_deploy', 'stop_unstarted'):
                 definition = f'runner@1/runner_calls/test_{law}'
                 code, report = native_run(args, engine, base, store, definition)
                 tests = report.get('tests', [])

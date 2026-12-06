@@ -131,6 +131,8 @@ pub(crate) enum HostCommand {
     StoreAcceptedFront,
     Rows(Vec<u8>),
     ArchivePolicy(crate::operator::ArchivePolicyDecisionProof),
+    /// Keep the serving head up for this deploy attempt (RUNNER-SPEC §14.4 "The deploy hold").
+    Hold(Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +192,8 @@ pub(crate) enum HostReply {
     Drained,
     ArchivePolicy(Result<crate::operator::ArchivePolicyReceipt, String>),
     Published,
+    /// The answer to `Hold`: true when held, false when the stop is decided and the End follows.
+    Held(bool),
 }
 
 pub(crate) use super::places::InstallRefusal;
