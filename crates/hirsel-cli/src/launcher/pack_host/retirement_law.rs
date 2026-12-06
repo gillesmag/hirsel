@@ -1,5 +1,5 @@
 use super::super::session::{HostCommand, HostReply, InstallRefusal, Role, tests::serve_fixture};
-use super::open_place_law::{check_status, status_route};
+use super::open_place_law::{answer_cut, check_status, status_route};
 use super::*;
 use std::fs;
 use std::net::Shutdown;
@@ -323,6 +323,7 @@ fn switch(install: &Path, work: &Path) {
                 };
                 assert!(!retired(held));
                 send(&mut head, HostCommand::Published);
+                answer_cut(&mut ingress);
                 assert_eq!(reply(&mut head), HostReply::Published);
                 let deadline = Instant::now() + wait;
                 while !retired(&host.places[&child]) {

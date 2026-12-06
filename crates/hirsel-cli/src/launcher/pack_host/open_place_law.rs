@@ -394,6 +394,33 @@ pub(super) fn status_route(front: &mut UnixStream) -> u64 {
     status_route.expect("published status route")
 }
 
+/// Answer the Place's `CutSessions` as a launcher Front does: `SessionsCut` for the same
+/// generation, behind every `Closed` sent before it. A resident switch renews its rows,
+/// and so lets the head answer `Published`, only after that answer (RUNNER-SPEC §6
+/// "Resident switch").
+pub(super) fn answer_cut(front: &mut UnixStream) {
+    loop {
+        let (payload, _) = read_message(front).unwrap();
+        let mut frame = Reader::new(&payload);
+        match frame.u32().unwrap() {
+            11 => {
+                // A Watermark advances the release fence; it carries no cut.
+                let _generation = frame.u64().unwrap();
+                let _position = frame.u64().unwrap();
+            }
+            20 => {
+                let generation = frame.u64().unwrap();
+                let mut cut = Writer::default();
+                cut.u32(7); // SessionsCut.
+                cut.u64(generation);
+                write_message(front, &cut.0, &[]).unwrap();
+                return;
+            }
+            other => panic!("unexpected Front output {other} before CutSessions"),
+        }
+    }
+}
+
 /// Send the exchange a launcher Front would send after parsing the HTTP head.
 pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, release: &[u8]) {
     let mut open = Writer::default();
