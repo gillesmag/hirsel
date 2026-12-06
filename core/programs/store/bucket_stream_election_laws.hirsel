@@ -357,7 +357,102 @@ fn bucket_stream_fence_probe(c: Clock, r: Random, tasks: Tasks) -> Result[(), Er
     stream_fence_probe_lag(c, tasks, 20, 21, false)?
     // The GET of seq 16 outlives op_ms after the CAS applied; the retry
     // resumes from the bracket (8, ∞) without a second register CAS.
-    stream_fence_probe_lag(c, tasks, 100, 0, true)
+    stream_fence_probe_lag(c, tasks, 100, 0, true)?
+    // A rival elects while that GET is lost: the retry's register GET shows
+    // another incarnation, so the bracket is dropped and nothing more is sent.
+    stream_fence_probe_moved(c, tasks)
+}
+
+type FenceProbeRival: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    after: String
+}
+
+// Elects once the sim has seen the GET of `after`.
+fn stream_fence_probe_rival(take job: FenceProbeRival) -> Result[Option[u64], Error] waits {
+    result.unwrap(s3.sim.requested(job.endpoint, "GET", job.after, 1))
+    let (
+        take made,
+        take lane_made,
+    ) = stream_law_lane(job.endpoint, job.clock, job.tasks, 63, StoreId(hi: 50, lo: 3))?
+    let mut client = take made
+    let mut lane = take lane_made
+    failure_result_from_rep(host_stream.stream_start_elect(mut lane, mut client, BUCKET_LAW_OP_MS))
+}
+
+fn stream_fence_probe_moved(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let lost = stream_fence_probe_key(16)
+    let mut holds: List[s3.sim.Hold] = list.new()
+    list.push(
+        mut holds,
+        s3.sim.Hold(method: "GET", key: clone(lost), from: 1, count: 1, until: Never, then: Drop),
+    )
+    let mut s_spec = s3.bucket.spec(259)
+    s_spec.holds = take holds
+    let s = s3.bucket.start(tasks, c, take s_spec)
+    let outcome = stream_fence_probe_moved_run(s, tasks, clone(lost))
+    let report = s3.bucket.finish(take s)
+    outcome?
+    // The lost GET is dropped before dispatch, so a recorded one is a resend.
+    for q in report.requests {
+        if q.method == "GET" && q.key == lost {
+            fail("L90-TP: a deposed election went on probing")
+        }
+    }
+    if map.contains(report.objects, stream_fence_probe_key(101)) {
+        fail("L90-TP: a deposed election fenced the old incarnation")
+    }
+    Ok(())
+}
+
+fn stream_fence_probe_moved_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    take lost: String,
+) -> Result[(), Error] waits {
+    let (
+        take made_a,
+        take lane_made_a,
+    ) = stream_law_lane(s.endpoint, s.time, tasks, 61, StoreId(hi: 50, lo: 1))?
+    let mut client_a = take made_a
+    let mut lane_a = take lane_made_a
+    failure_result_from_rep(host_stream.stream_start_fresh(
+        mut lane_a,
+        mut client_a,
+        stream_law_due(client_a),
+    ))?
+    for seq in 1u64 .. 101u64 {
+        stream_fence_probe_put(mut client_a, seq, false)?
+    }
+    let _ = take client_a
+    let _ = take lane_a
+    let rival = task.spawn(
+        tasks,
+        bytes 16777216,
+        FenceProbeRival(endpoint: s.endpoint, clock: s.time, tasks, after: take lost),
+        stream_fence_probe_rival,
+    )
+    let (
+        take made_b,
+        take lane_made_b,
+    ) = stream_law_lane(s.endpoint, s.time, tasks, 62, StoreId(hi: 50, lo: 2))?
+    let mut client_b = take made_b
+    let mut lane_b = take lane_made_b
+    let deposed = failure_result_from_rep(host_stream.stream_start_elect(
+        mut lane_b,
+        mut client_b,
+        BUCKET_LAW_OP_MS,
+    ))
+    // The rival's incarnation 3 fences incarnation 2, which wrote no batch.
+    if result.unwrap(task.join(take rival))? != Some(1) {
+        fail("L90-TP: the rival did not fence the deposed incarnation at its first seq")
+    }
+    match deposed {
+        Error(Latched(Superseded)) => Ok(()),
+        _ => fail("L90-TP: an election resumed against a moved register did not end Superseded"),
+    }
 }
 
 // 2⌈log₂(n + 1)⌉, or 1 when n is 0.
