@@ -289,12 +289,18 @@ pub fn lower_release<R: Send, E: Send>(
     })
 }
 
-/// The Wasm32 object of a closed compute module whose functions are all D
-/// (V2 W3, P5), or the lane that owns what it needs. Only the gate harnesses
-/// reach it until it replaces the C path.
+/// The Wasm32 objects of a closed compute module whose functions are all D
+/// (V2 W3, P1-P6), as `each` made them in link order, or the lane that owns
+/// what it needs. Only the gate harnesses reach it until it replaces the C
+/// path.
 #[doc(hidden)]
-pub fn lower_compute(input: &core::compute::Input<'_>) -> Result<Vec<u8>, core::compute::Lowering> {
-    core::compute::object(input)
+pub fn lower_compute<R: Send>(
+    input: &core::compute::Input<'_>,
+    bound: usize,
+    workers: usize,
+    each: &(dyn Fn(core::compute::ComputeVisit<'_>) -> Result<R, core::compute::Lowering> + Sync),
+) -> Result<Vec<R>, core::compute::Lowering> {
+    core::compute::emit_compute_unit(input, bound, workers, each)
 }
 
 /// Lower one whole std unit from its prepared body file.

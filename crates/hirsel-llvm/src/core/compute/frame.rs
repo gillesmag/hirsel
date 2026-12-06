@@ -1,7 +1,7 @@
 //! The frame form (W4–W7): F functions as step functions over `activations[]`,
 //! code pointers and descriptors, thunks into D functions, and hook drops.
 //!
-//! A step function `f{n}(i64 frame)` runs from its frame's `pc` until it
+//! A step function `<symbol>.f(i64 frame)` runs from its frame's `pc` until it
 //! transfers, returns or stops, and names the frame that runs next in
 //! `hirsel_next_frame` (W4.5): the callee's on a call, the parent's on a return
 //! or a failure, none on a stop. Its values live in entry allocas, as in a D
@@ -70,12 +70,19 @@ fn transfer_cells(module: &Module, f: FuncId) -> (Vec<u64>, Vec<u64>, u64) {
     (params, results, p.max(r))
 }
 
-/// What lowering a module reads from its classification (W2).
+/// What lowering a module reads from its classification (W2), and each
+/// function's names (P2, P4).
 pub(in crate::core::compute) struct Plan {
     pub classes: classify::Classification,
     /// The most a frame writes past its own end before a transfer (W4.7): any
     /// callee's header and cells, or the drop step's.
     pub max_transfer: u64,
+    /// Each function's link symbol: its D function's name, and the root of
+    /// its step entry's and descriptor's, so no edit elsewhere renames them.
+    pub symbols: Vec<String>,
+    /// Whether an object other than the function's own partition's names it;
+    /// none is until the cut is known.
+    pub shared: Vec<bool>,
 }
 
 impl Plan {
@@ -86,10 +93,30 @@ impl Plan {
             .filter(|&f| module.functions[f.index()].body.is_some())
             .map(|f| transfer_cells(module, f).2)
             .fold(DROP_TRANSFER, u64::max);
+        let symbols = hirsel_core_ir::capture::link_symbols(module);
         Self {
             classes,
             max_transfer,
+            shared: vec![false; symbols.len()],
+            symbols,
         }
+    }
+    /// D function `f`'s name.
+    pub fn name(&self, f: FuncId) -> String {
+        self.symbols[f.index()].clone()
+    }
+    /// The linkage of what `f`'s partition defines for it (P4): hidden when
+    /// another object names it, internal otherwise.
+    pub fn linkage(&self, f: FuncId) -> Linkage {
+        if self.shared[f.index()] {
+            Linkage::Hidden
+        } else {
+            Linkage::Internal
+        }
+    }
+    /// The descriptor of `f`, which the closing unit defines (PROG-9).
+    pub fn descriptor(&self, f: FuncId) -> String {
+        format!("{}.desc", self.symbols[f.index()])
     }
     pub fn is_f(&self, f: FuncId) -> bool {
         self.classes.form(f) == Some(classify::Form::F)
@@ -117,10 +144,11 @@ impl Plan {
     }
     /// The step function that enters `f` by transfer: its own, or its thunk.
     pub fn step_entry(&self, f: FuncId) -> String {
+        let symbol = &self.symbols[f.index()];
         if self.is_f(f) {
-            format!("f{}", f.0)
+            format!("{symbol}.f")
         } else {
-            format!("t{}", f.0)
+            format!("{symbol}.t")
         }
     }
     /// The function a code pointer to `f` names (W5.1).
@@ -128,7 +156,7 @@ impl Plan {
         if self.is_f(f) || self.in_frame_class(module, f) {
             self.step_entry(f)
         } else {
-            name(f)
+            self.name(f)
         }
     }
 }
@@ -653,10 +681,7 @@ impl Dfn<'_, '_> {
             );
         }
         let target = match *inst {
-            Inst::DescriptorRef { identity, .. } => {
-                self.code.unit.descriptors.insert(function, identity);
-                format!("desc{}", function.0)
-            }
+            Inst::DescriptorRef { .. } => self.plan.descriptor(function),
             _ => self.plan.code_name(module, function),
         };
         self.put_as(result, &Value::global(target), &Type::Ptr);
@@ -687,7 +712,7 @@ fn site_signature(module: &Module, sig: SigId) -> FnSig {
     FnSig::plain(result, params)
 }
 
-/// `t{n}(i64 frame)`: enters D function `f` by transfer, its arguments and
+/// `<symbol>.t(i64 frame)`: enters D function `f` by transfer, its arguments and
 /// results in the frame's cells (W5.2, W6.3).
 pub(super) fn thunk(
     input: &Input<'_>,
@@ -704,7 +729,7 @@ pub(super) fn thunk(
     let high = sig.results.first().and_then(|&t| wide(t));
     let (params, results, _) = transfer_cells(module, f);
     let attrs = FnAttrs {
-        linkage: Linkage::Internal,
+        linkage: plan.linkage(f),
         nounwind: true,
         ..FnAttrs::default()
     };
@@ -743,7 +768,7 @@ pub(super) fn thunk(
         let at = c.offset(&frame, compute_rt::FRAME_CALLER_SITE as i128);
         args.push(c.load(&Type::I64, &at, 8));
     }
-    let first = c.call_named(&name(f), callee, &args);
+    let first = c.call_named(&plan.name(f), callee, &args);
     let status_at = c.invocation(compute_rt::INVOCATION_STATUS);
     let status = c.load(&Type::I32, &status_at, 4);
     let stopped = c.cmp(

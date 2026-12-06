@@ -375,13 +375,48 @@ pub fn link_module(
     )
 }
 
-/// A module the D path linked and S1 and S2 admitted.
+/// How [`link_dform`] cuts a module and which objects it already holds.
+#[doc(hidden)]
+pub struct DformBuild<'a> {
+    /// The partition bound in Core instructions
+    /// ([`hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS`]).
+    pub bound: usize,
+    /// The partitions constructed and compiled at once
+    /// ([`DformBuild::new`] takes the build's jobs and memory).
+    pub workers: usize,
+    /// Objects by key: a held key is not compiled again (V2 P7).
+    pub cache: Option<&'a std::sync::Mutex<BTreeMap<hirsel_core_ids::ContentHash, Vec<u8>>>>,
+}
+
+impl DformBuild<'_> {
+    /// The release bound and worker count, with no cache.
+    pub fn new() -> Self {
+        Self {
+            bound: hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS,
+            workers: crate::native::release::compute_partition_workers(),
+            cache: None,
+        }
+    }
+}
+
+impl Default for DformBuild<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A module the D path linked and S1 and S2 admitted, and the objects it
+/// linked, in link order.
 #[doc(hidden)]
 pub struct DformLink {
     pub wasm: Vec<u8>,
     /// S4: each D function's proven engine depth beside the classifier's W2.3
     /// estimate, for the functions the classifier estimated.
     pub depths: Vec<EngineDepth>,
+    /// Each object's key; the closing unit's is last.
+    pub keys: Vec<hirsel_core_ids::ContentHash>,
+    /// The objects compiled rather than taken from the cache.
+    pub compiled: usize,
 }
 
 #[doc(hidden)]
@@ -391,16 +426,18 @@ pub struct EngineDepth {
     pub estimate: u64,
 }
 
-/// V2: lower a closed module whose functions are all D through LLVM (W3, P5)
-/// and link it with the V2 runtime archive. Only the gate harnesses reach it
-/// until it replaces [`link_module`]. A module the D path does not lower yet
-/// is refused whole: the error starts `refused L3x:`, naming the owning lane.
+/// V2: lower a closed module through LLVM, one object per partition and the
+/// closing unit last (W3, W4, P1-P6), and link them with the V2 runtime
+/// archive. Only the gate harnesses reach it until it replaces
+/// [`link_module`]. A module the D path does not lower yet is refused whole:
+/// the error starts `refused L3x:`, naming the owning lane.
 #[doc(hidden)]
 pub fn link_dform(
     module: &Module,
     exports: &[Identity],
     kit: &ComputeKit,
     profile: ComputeProfile,
+    build: &DformBuild<'_>,
 ) -> io::Result<DformLink> {
     use hirsel_llvm_lazy::core::compute;
     profile.admit(0)?;
@@ -437,12 +474,37 @@ pub fn link_dform(
             cleanup_bytes: profile.cleanup_bytes,
         },
     };
-    let object =
-        hirsel_llvm_lazy::lower_compute(&input).map_err(|e| io::Error::other(e.to_string()))?;
+    let engine = crate::tool_inputs::llvm_library()?;
     let dir = tempfile::tempdir()?;
-    let unit = dir.path().join("compute.o");
+    // Each object is written as it is made, so a build holds no more than
+    // its workers' objects (P3).
+    let objects = hirsel_llvm_lazy::lower_compute(
+        &input,
+        build.bound,
+        build.workers,
+        &|visit: hirsel_llvm_lazy::core::compute::ComputeVisit<'_>| {
+            let key = crate::native::key("hirsel.compute-partition.v1", &(engine, visit.key))?;
+            let held = build
+                .cache
+                .and_then(|cache| cache.lock().unwrap().get(&key).cloned());
+            let compiled = held.is_none();
+            let object = match held {
+                Some(object) => object,
+                None => {
+                    let object = (visit.compile)().map_err(compute::Lowering::Error)?;
+                    if let Some(cache) = build.cache {
+                        cache.lock().unwrap().insert(key, object.clone());
+                    }
+                    object
+                }
+            };
+            let path = dir.path().join(format!("p{}.o", visit.index));
+            std::fs::write(&path, object)?;
+            Ok((path, key, compiled))
+        },
+    )
+    .map_err(|e| io::Error::other(e.to_string()))?;
     let binary = dir.path().join("compute.wasm");
-    std::fs::write(&unit, object)?;
     let linker = kit.linker()?;
     let mut command = kit.command(&linker);
     command
@@ -460,7 +522,7 @@ pub fn link_dform(
         )
         .arg(format!("--initial-memory={bytes}"))
         .arg(format!("--max-memory={bytes}"))
-        .arg(unit)
+        .args(objects.iter().map(|(path, _, _)| path))
         .arg(kit.input("compute-rt.a")?)
         .arg("-o")
         .arg(&binary);
@@ -476,7 +538,16 @@ pub fn link_dform(
             "compute linker map differs from the linked code",
         ));
     }
-    let refused = |refusal| io::Error::other(stack_refusal(refusal, &names, module));
+    // A D function is its link symbol; its step entry or thunk adds a suffix
+    // (V2 P2), which `base` drops.
+    let symbols = hirsel_core_ir::capture::link_symbols(module);
+    let by_symbol: BTreeMap<&str, usize> = symbols
+        .iter()
+        .enumerate()
+        .map(|(i, symbol)| (symbol.as_str(), i))
+        .collect();
+    let function = |name: &str| by_symbol.get(name).copied();
+    let refused = |refusal| io::Error::other(stack_refusal(refusal, &names, module, &function));
     // S1 on the machine stack, then S2 on the engine's.
     graph.deepest(abort(&names)).map_err(refused)?;
     let engine = graph.engine(abort(&names)).map_err(refused)?;
@@ -485,7 +556,7 @@ pub fn link_dform(
         .iter()
         .zip(engine.depth)
         .filter_map(|(name, proven)| {
-            let function = hirsel_core_ir::FuncId(attribution::function(base(name))? as u32);
+            let function = hirsel_core_ir::FuncId(function(name)? as u32);
             Some(EngineDepth {
                 function,
                 proven,
@@ -493,7 +564,12 @@ pub fn link_dform(
             })
         })
         .collect();
-    Ok(DformLink { wasm, depths })
+    Ok(DformLink {
+        wasm,
+        depths,
+        keys: objects.iter().map(|(_, key, _)| *key).collect(),
+        compiled: objects.iter().filter(|(_, _, compiled)| *compiled).count(),
+    })
 }
 
 /// Whether any function of `module` is F (W2): G1 gates the D path on the
@@ -592,9 +668,14 @@ pub(super) fn link(
             "compute linker map differs from the linked code",
         ));
     }
-    graph
-        .deepest(abort(&names))
-        .map_err(|refusal| io::Error::other(stack_refusal(refusal, &names, module)))?;
+    graph.deepest(abort(&names)).map_err(|refusal| {
+        io::Error::other(stack_refusal(
+            refusal,
+            &names,
+            module,
+            &attribution::function,
+        ))
+    })?;
     if let Some(symbols) = symbols {
         *symbols = attribution::symbols(&map, module, wasm.len())?;
     }
@@ -618,15 +699,20 @@ fn base(name: &str) -> &str {
 }
 
 /// Name a refused stack path in the words of the program that grew it.
+/// `function` gives the module function a linked name lowers.
 fn stack_refusal(
     refusal: hirsel_core_contained::compile::StackRefusal,
     names: &[String],
     module: &Module,
+    function: &dyn Fn(&str) -> Option<usize>,
 ) -> String {
     use hirsel_core_contained::compile::{ENGINE_STACK_BUDGET, StackRefusal};
     let name = |f: u32| {
         let base = base(&names[f as usize]);
-        match attribution::definition(base, module) {
+        let definition = function(base)
+            .and_then(|index| module.functions.get(index))
+            .map(|f| module.instances[f.instance.index()].definition.to_string());
+        match definition {
             Some(definition) => definition,
             None if base == "drop_step" => "the drop glue".into(),
             None => format!("runtime {base}"),

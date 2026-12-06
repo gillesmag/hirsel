@@ -17,6 +17,7 @@ mod partitioning;
 mod parts;
 use super::{recipe_build::Unit, std_release::StdSide};
 use hirsel_core_ir::{Callee, FuncId, RtOp};
+pub(crate) use partitioning::compute_partition_workers;
 #[cfg(test)]
 pub(crate) use partitioning::{
     PARTITION_PEAK, RELEASE_BUDGET, RELEASE_JOBS, RELEASE_LOWERED, RELEASE_PARTITION, RELEASE_PEAK,

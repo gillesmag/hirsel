@@ -15,7 +15,8 @@ mod descriptor;
 mod frame;
 mod raw;
 pub use raw::{
-    ComputeKit, ComputeProfile, DformLink, EngineDepth, dform_has_f, link_dform, link_module,
+    ComputeKit, ComputeProfile, DformBuild, DformLink, EngineDepth, dform_has_f, link_dform,
+    link_module,
 };
 mod handles;
 mod operations;

@@ -35,7 +35,7 @@ pub mod recipe_grants;
 #[path = "recipe_groups.rs"]
 pub(crate) mod recipe_groups;
 #[path = "release_native.rs"]
-mod release;
+pub(crate) mod release;
 #[path = "slab.rs"]
 mod slab;
 #[path = "std_release.rs"]

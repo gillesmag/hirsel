@@ -39,10 +39,6 @@ pub(super) fn wsize(t: Ty) -> u64 {
     }
 }
 
-pub(super) fn name(f: FuncId) -> String {
-    format!("d{}", f.0)
-}
-
 pub(super) fn inherits(module: &Module, f: FuncId) -> bool {
     let function = &module.functions[f.index()];
     hirsel_core_ir::source::inherits_site(&module.instances[function.instance.index()])
@@ -308,10 +304,11 @@ pub(super) fn function(
         if site {
             locals.push(Local::CALLER_SITE);
         }
-        (name(f), signature(module, f, site), locals)
+        (plan.name(f), signature(module, f, site), locals)
     };
+    // A function another object names is hidden; the rest stay internal (P4).
     let attrs = FnAttrs {
-        linkage: Linkage::Internal,
+        linkage: plan.linkage(f),
         nounwind: true,
         ..FnAttrs::default()
     };
@@ -335,26 +332,67 @@ pub(super) fn function(
         params,
     };
     let lowered = if step {
-        d.layout().map(|layout| {
-            d.code.unit.frame_bytes += layout.stride;
-            d.frame = Some(layout);
-        })
+        d.layout().map(|layout| d.frame = Some(layout))
     } else {
         Ok(())
     };
-    let lowered = lowered.and_then(|()| d.lower()).map_err(|e| match e {
-        Lowering::Refused { owner, reason } => Lowering::Refused {
-            owner,
-            reason: format!("{}: {reason}", module.render_instance(function.instance)),
-        },
-        e => e,
-    });
+    let lowered = lowered
+        .and_then(|()| d.lower())
+        .map_err(|e| located(module, f, e));
     d.code.sink.end_function();
     lowered?;
     if plan.thunked(module, f) {
         frame::thunk(input, plan, f, d.code.sink, d.code.unit);
     }
     Ok(())
+}
+
+/// A refusal in `f`, naming it.
+fn located(module: &Module, f: FuncId, e: Lowering) -> Lowering {
+    match e {
+        Lowering::Refused { owner, reason } => Lowering::Refused {
+            owner,
+            reason: format!(
+                "{}: {reason}",
+                module.render_instance(module.functions[f.index()].instance)
+            ),
+        },
+        e => e,
+    }
+}
+
+/// The frame strides of the live F functions, summed: what `activations[]`
+/// holds of them (W4.7). The closing unit reads it from the module, since
+/// the frames are laid out in other objects (P5).
+pub(super) fn frame_bytes(input: &Input<'_>, plan: &Plan, live: &BTreeSet<FuncId>) -> Lower<u64> {
+    let module = input.module;
+    let mut sink = sink::TextSink::default();
+    let mut unit = Unit::default();
+    let sites = BTreeMap::new();
+    let mut bytes = 0;
+    for &f in live.iter().filter(|&&f| plan.is_f(f)) {
+        let function = &module.functions[f.index()];
+        let d = Dfn {
+            input,
+            plan,
+            frame: None,
+            at: 0,
+            sites: &sites,
+            f,
+            body: function.body.as_ref().unwrap(),
+            code: Code {
+                sink: &mut sink,
+                unit: &mut unit,
+                next: 0,
+            },
+            site: int(0),
+            inherits: false,
+            result: Type::Void,
+            params: 0,
+        };
+        bytes += d.layout().map_err(|e| located(module, f, e))?.stride;
+    }
+    Ok(bytes)
 }
 
 impl Dfn<'_, '_> {
@@ -581,7 +619,7 @@ impl Dfn<'_, '_> {
                 self.put_as(result, &p, &Type::I64);
             }
             Inst::ReadStatic { result, data } => {
-                let p = Value::global(format!("data{}", data.0));
+                let p = Value::global(self.code.unit.data(data));
                 self.put_as(result, &p, &Type::Ptr);
             }
             Inst::Address { address, fail } => self.address(address, fail)?,

@@ -6,7 +6,7 @@ use hirsel_core_contained::wasmtime::{
     Engine, Instance, Memory, Module as WasmModule, Store, TypedFunc,
 };
 use hirsel_core_driver::compute::{
-    ComputeKit, ComputeProfile, EngineDepth, dform_has_f, link_dform,
+    ComputeKit, ComputeProfile, DformBuild, EngineDepth, dform_has_f, link_dform,
 };
 use hirsel_core_eval as eval;
 use hirsel_core_ir::{Callee, Identity, Inst, Module as IrModule, Terminator, Ty};
@@ -276,10 +276,44 @@ fn run_lowered(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> Result<Vec<Outcome>, Box<dyn Error>> {
-    let link = link_dform(module, exports, kit, profile)?;
-    engine_census(module, &link.depths);
-    let wasm = link.wasm;
-    let mut hc = Hc::new(&wasm)?;
+    // The release build, whose partitions hold many bodies (P1), and every
+    // body in its own object, so each call between bodies crosses objects
+    // (P2, P4); built on one worker and on four, the bytes are the same (P6,
+    // G6), and both builds reach the same outcomes.
+    let release = link_dform(module, exports, kit, profile, &DformBuild::new())?;
+    engine_census(module, &release.depths);
+    let split = |workers| DformBuild {
+        bound: 1,
+        workers,
+        cache: None,
+    };
+    let wasm = link_dform(module, exports, kit, profile, &split(4))?.wasm;
+    if link_dform(module, exports, kit, profile, &split(1))?.wasm != wasm {
+        return Err("the module links to different bytes on 1 and 4 workers".into());
+    }
+    let out = run_calls(module, exports, calls, &release.wasm)?;
+    let apart = run_calls(module, exports, calls, &wasm)?;
+    // A trap's message names code offsets, which differ between the builds.
+    let kind = |o: &Outcome| match o {
+        Outcome::Stopped(stop) => Outcome::Stopped(variant(stop.clone())),
+        o => o.clone(),
+    };
+    if !out.iter().map(kind).eq(apart.iter().map(kind)) {
+        return Err(format!(
+            "the release build reached {out:?}, the build of one body per object {apart:?}"
+        )
+        .into());
+    }
+    Ok(out)
+}
+
+fn run_calls(
+    module: &IrModule,
+    exports: &[Identity],
+    calls: &[CallSpec],
+    wasm: &[u8],
+) -> Result<Vec<Outcome>, Box<dyn Error>> {
+    let mut hc = Hc::new(wasm)?;
     let export_ids: BTreeMap<Identity, u32> = exports.iter().cloned().zip(0..).collect();
     let mut out = Vec::with_capacity(calls.len());
     for call in calls {
@@ -288,7 +322,7 @@ fn run_lowered(
         let id = export_ids[&module.identity(f.instance)];
         let outcome = hc.invoke(id, &call.args, &s.results, call.limit)?;
         if matches!(outcome, Outcome::Stopped(_)) {
-            hc = Hc::new(&wasm)?;
+            hc = Hc::new(wasm)?;
         }
         out.push(outcome);
     }

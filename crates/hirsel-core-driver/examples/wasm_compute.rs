@@ -60,10 +60,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return exercise(&checkout, &kit, "status", &STATUS_ROOTS);
     }
     if let [mode, units] = selector
-        && mode == "scale"
+        && (mode == "scale" || mode == "scale-dform")
     {
         let units = units.to_str().ok_or("UNITS")?.parse()?;
-        return scale::measure(&checkout, &kit, units);
+        return scale::measure(&checkout, &kit, units, mode == "scale-dform");
     }
     if selector == ["simd"] {
         return simd::check(&checkout, &kit);
@@ -89,7 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if !selector.is_empty() {
         return Err(
-            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
+            "expected abi NATIVE_FINGERPRINT_EXECUTABLE, simd, digests, matrix-eval, matrix-doc-eval LIBRARIES, status, scale UNITS, scale-dform UNITS, matrix ARTIFACT FIXTURES, or payer-scopes OUTPUT"
                 .into(),
         );
     }

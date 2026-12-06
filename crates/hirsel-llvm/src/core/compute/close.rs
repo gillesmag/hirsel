@@ -6,24 +6,35 @@
 //! words; `hirsel_drop_dispatch` calls the module's drop functions (D1,
 //! `drop.rs`). Each descriptor a module takes is defined here (PROG-9).
 
-use super::dform::{Code, ENTRY_STRIDE, OUTS, Plan, name, signature};
+use super::dform::{Code, ENTRY_STRIDE, OUTS, Plan, signature};
 use super::*;
 use hirsel_core_layout::compute_rt;
 
-/// What the module's D functions leave for the closing unit.
+/// What one object's code names beside its functions: what it calls, and
+/// the statics and unwrap programs it reads, each private to it (P2, P4).
 #[derive(Default)]
 pub(super) struct Unit {
-    /// The functions the module calls but does not define.
+    /// The functions the object calls, defined in it or not.
     pub declared: BTreeMap<String, FnSig>,
-    /// The unwrap programs (W3.4), `u{n}` by position.
+    /// The unwrap programs (W3.4), `u{n}` by first use in the object.
     unwraps: Vec<Vec<u8>>,
-    /// The F functions' frame strides, summed.
-    pub frame_bytes: u64,
-    /// The descriptors taken, `desc{n}` by function, with their identities.
-    pub descriptors: BTreeMap<FuncId, StaticId>,
+    /// The module statics the object reads, `data{n}` by first use.
+    statics: Vec<StaticId>,
 }
 
 impl Unit {
+    /// The global that holds static `id`.
+    pub fn data(&mut self, id: StaticId) -> String {
+        let n = match self.statics.iter().position(|&s| s == id) {
+            Some(n) => n,
+            None => {
+                self.statics.push(id);
+                self.statics.len() - 1
+            }
+        };
+        format!("data{n}")
+    }
+
     /// The global that holds `program`.
     pub fn unwrap_program(&mut self, program: Vec<u8>) -> String {
         let n = match self.unwraps.iter().position(|p| *p == program) {
@@ -72,28 +83,43 @@ fn private_bytes(name: String, mut bytes: Vec<u8>, align: u32) -> Global {
     }
 }
 
-/// The module's read-only statics, `data{i}`, and the runtime's fixed words.
-pub(super) fn statics(input: &Input<'_>, sink: &mut dyn Sink) -> Lower<()> {
-    let module = input.module;
-    for (i, data) in module.statics.iter().enumerate() {
-        if let Static::Computed { constant, .. } = data {
-            return Err(Lowering::Error(format!(
-                "unbound compute constant {constant}"
-            )));
-        }
-        let (align, bytes) = data.physical(PHYSICAL, &module.types, input.recipes);
-        sink.global(&private_bytes(
-            format!("data{i}"),
-            bytes.into_owned(),
-            align,
-        ));
-    }
+/// The runtime's fixed words, which every object declares.
+pub(super) fn runtime_words(sink: &mut dyn Sink) {
     sink.global(&external(
         compute_rt::INVOCATION,
         Type::bytes(compute_rt::INVOCATION_BYTES),
     ));
     sink.global(&external(compute_rt::STEPS_NOW, Type::I64));
     sink.global(&external(compute_rt::NEXT_FRAME, Type::I32));
+}
+
+/// The read-only statics and unwrap programs `unit`'s code read, each
+/// private to its object.
+pub(super) fn statics(input: &Input<'_>, sink: &mut dyn Sink, unit: &Unit) {
+    let module = input.module;
+    for (n, id) in unit.statics.iter().enumerate() {
+        let (align, bytes) =
+            module.statics[id.index()].physical(PHYSICAL, &module.types, input.recipes);
+        sink.global(&private_bytes(
+            format!("data{n}"),
+            bytes.into_owned(),
+            align,
+        ));
+    }
+    for (n, program) in unit.unwraps.iter().enumerate() {
+        sink.global(&private_bytes(format!("u{n}"), program.clone(), 1));
+    }
+}
+
+/// A static no compute build can hold: one bound only when its program runs.
+pub(super) fn unbound(input: &Input<'_>) -> Lower<()> {
+    for data in &input.module.statics {
+        if let Static::Computed { constant, .. } = data {
+            return Err(Lowering::Error(format!(
+                "unbound compute constant {constant}"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -126,11 +152,12 @@ fn exported(input: &Input<'_>, f: FuncId) -> Lower<(usize, usize)> {
 /// `activations[]` (W4.7): the root and entry frames, then the stack and its
 /// cleanup reserve, one frame of each F function past them, the drop step's
 /// frame, and the largest transfer.
-fn activations_bytes(input: &Input<'_>, plan: &Plan, unit: &Unit) -> Lower<u64> {
-    if !plan.any_f() {
+fn activations_bytes(input: &Input<'_>, plan: &ModulePlan) -> Lower<u64> {
+    let frame = &plan.frame;
+    if !frame.any_f() {
         return Ok(ENTRY_BYTES);
     }
-    let drops = if plan.classes.hook_drops.is_empty() {
+    let drops = if frame.classes.hook_drops.is_empty() {
         0
     } else {
         compute_rt::DROP_FRAME_STRIDE
@@ -138,18 +165,19 @@ fn activations_bytes(input: &Input<'_>, plan: &Plan, unit: &Unit) -> Lower<u64> 
     let bytes = ENTRY_BYTES
         + u64::from(input.profile.stack_bytes)
         + u64::from(input.profile.cleanup_bytes)
-        + unit.frame_bytes
+        + plan.frame_bytes
         + drops
-        + plan.max_transfer;
+        + frame.max_transfer;
     if bytes > u64::from(u32::MAX) {
         return Err(Lowering::Error(format!("{bytes} bytes of activations")));
     }
     Ok(bytes.next_multiple_of(compute_rt::FRAME_ALIGN))
 }
 
-/// `desc{n}`: the code word, its padding, the identity's length and the
+/// Each descriptor taken (`<symbol>.desc`, hidden, as the partitions take
+/// it): the code word, its padding, the identity's length and the
 /// carrier's distance, the identity, then the revision carrier (PROG-9).
-fn descriptors(input: &Input<'_>, plan: &Plan, sink: &mut dyn Sink, unit: &Unit) -> Lower<()> {
+fn descriptors(input: &Input<'_>, plan: &ModulePlan, sink: &mut dyn Sink) -> Lower<()> {
     let module = input.module;
     // An item's revision is the code identity of the first function taken
     // with that root, as every engine computes it.
@@ -165,7 +193,7 @@ fn descriptors(input: &Input<'_>, plan: &Plan, sink: &mut dyn Sink, unit: &Unit)
             }
         }
     }
-    for (&function, &identity) in &unit.descriptors {
+    for (&function, &identity) in &plan.descriptors {
         let bytes = module.statics[identity.index()]
             .literal_bytes()
             .ok_or_else(|| Lowering::Error("a code identity without literal bytes".into()))?;
@@ -181,7 +209,10 @@ fn descriptors(input: &Input<'_>, plan: &Plan, sink: &mut dyn Sink, unit: &Unit)
         identity.resize(length as usize, 0);
         let revision_ty = Type::Struct(vec![Type::I64, Type::bytes(32)], false);
         let fields = vec![
-            (Type::Ptr, Value::global(plan.code_name(module, function))),
+            (
+                Type::Ptr,
+                Value::global(plan.frame.code_name(module, function)),
+            ),
             (Type::I32, int(0)),
             (Type::I64, int(bytes.len() as u64)),
             (Type::I64, int(carrier)),
@@ -198,8 +229,8 @@ fn descriptors(input: &Input<'_>, plan: &Plan, sink: &mut dyn Sink, unit: &Unit)
             ),
         ];
         sink.global(&Global {
-            name: format!("desc{}", function.0).into(),
-            linkage: Linkage::Private,
+            name: plan.frame.descriptor(function).into(),
+            linkage: Linkage::Hidden,
             constant: true,
             externally_initialized: false,
             ty: Type::Struct(fields.iter().map(|(t, _)| t.clone()).collect(), false),
@@ -217,7 +248,7 @@ fn descriptors(input: &Input<'_>, plan: &Plan, sink: &mut dyn Sink, unit: &Unit)
 
 pub(super) fn close(
     input: &Input<'_>,
-    plan: &Plan,
+    plan: &ModulePlan,
     sink: &mut dyn Sink,
     unit: &mut Unit,
 ) -> Lower<()> {
@@ -229,11 +260,8 @@ pub(super) fn close(
     let max_args = shapes.iter().map(|s| s.0).max().unwrap_or(0) as u64;
     let max_results = shapes.iter().map(|s| s.1).max().unwrap_or(0) as u64;
 
-    for (n, program) in unit.unwraps.iter().enumerate() {
-        sink.global(&private_bytes(format!("u{n}"), program.clone(), 1));
-    }
-    descriptors(input, plan, sink, unit)?;
-    let activations = activations_bytes(input, plan, unit)?;
+    descriptors(input, plan, sink)?;
+    let activations = activations_bytes(input, plan)?;
     let internal = |name: &'static str, ty: Type, constant: bool, align: u32| Global {
         name: name.into(),
         linkage: Linkage::Internal,
@@ -245,12 +273,11 @@ pub(super) fn close(
         absolute_symbol: false,
         section: None,
     };
-    sink.global(&internal(
-        "activations",
-        Type::bytes(activations),
-        false,
-        16,
-    ));
+    // The step functions of every partition run on it (P4).
+    sink.global(&Global {
+        linkage: Linkage::Hidden,
+        ..internal("activations", Type::bytes(activations), false, 16)
+    });
     // Every entry is a call (role 0): no state, packets or steps.
     sink.global(&internal(
         "entry_roles",
@@ -294,9 +321,9 @@ pub(super) fn close(
         section: None,
     });
 
-    entry_run(input, plan, sink, unit, &shapes, max_results)?;
+    entry_run(input, &plan.frame, sink, unit, &shapes, max_results)?;
 
-    super::drop::dispatch(input, plan, sink, unit)
+    super::drop::dispatch(input, &plan.frame, sink, unit)
 }
 
 /// Whether the module hashes map keys, so the runtime keys `hirsel_invocation`
@@ -446,7 +473,7 @@ fn entry_run(
             if site {
                 args.push(int(0));
             }
-            first = c.call_named(&name(f), callee, &args);
+            first = c.call_named(&plan.name(f), callee, &args);
         }
         // A stop or a failure is the runtime's to publish.
         let status_at = c.invocation(compute_rt::INVOCATION_STATUS);

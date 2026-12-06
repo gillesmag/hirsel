@@ -197,7 +197,9 @@ impl Dfn<'_, '_> {
         if site {
             values.push(self.site.clone());
         }
-        let r = self.code.call_named(&name(g), sig.clone(), &values);
+        let r = self
+            .code
+            .call_named(&self.plan.name(g), sig.clone(), &values);
         self.stop_test();
         if !self.input.failures.call_is_infallible(Callee::Direct(g)) {
             let p = self.code.invocation(compute_rt::INVOCATION_FAILED);

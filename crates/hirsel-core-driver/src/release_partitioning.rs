@@ -24,11 +24,26 @@ std::thread_local! {
 /// own workers hold far less (64 MiB each in `parts.cpp`).
 pub(crate) const PARTITION_PEAK: u64 = 450 << 20;
 
+/// The memory one compute partition takes at its peak, from construction
+/// through `default<O2>` and object emission, at the bound
+/// ([`hirsel_llvm_lazy::core::compute::COMPUTE_PARTITION_INSTRUCTIONS`]) (V2 P3).
+pub(crate) const COMPUTE_PARTITION_PEAK: u64 = 192 << 20;
+
 /// How many partitions lower and optimise at once: the build's jobs, and no
 /// more than the memory the limit leaves holds at [`PARTITION_PEAK`] each,
 /// so a wide machine stays within the limit. Always at least one, which is
 /// the serial build.
 pub(super) fn partition_workers() -> usize {
+    workers(PARTITION_PEAK)
+}
+
+/// [`partition_workers`] for a compute module's partitions, at
+/// [`COMPUTE_PARTITION_PEAK`] each.
+pub(crate) fn compute_partition_workers() -> usize {
+    workers(COMPUTE_PARTITION_PEAK)
+}
+
+fn workers(peak: u64) -> usize {
     let jobs = hirsel_guard::jobs();
     let left = hirsel_guard::limit()
         .map(|limit| limit.saturating_sub(hirsel_guard::data_used().unwrap_or(0)));
@@ -38,7 +53,7 @@ pub(super) fn partition_workers() -> usize {
         RELEASE_BUDGET.get().or(left),
     );
     let held = left.map_or(usize::MAX, |left| {
-        usize::try_from(left / PARTITION_PEAK).unwrap_or(usize::MAX)
+        usize::try_from(left / peak).unwrap_or(usize::MAX)
     });
     jobs.min(held).max(1)
 }

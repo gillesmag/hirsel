@@ -505,12 +505,21 @@ fn partitions(
     bound: usize,
 ) -> Option<Vec<Vec<FuncId>>> {
     let total: usize = bodies(module, None).map(|(_, body)| body.insts.len()).sum();
-    if total <= bound {
-        return None;
-    }
-    let owned = owned(module, own);
+    (total > bound).then(|| cut(module, symbols, &owned(module, own), None, bound))
+}
+
+/// The cut of [`partitions`] over the bodies of `members` (all when absent),
+/// with `owned` the bodies grouped as the unit's own package's.
+#[cfg(hirsel_lazy_core)]
+fn cut(
+    module: &Module,
+    symbols: &[String],
+    owned: &[bool],
+    members: Option<&[bool]>,
+    bound: usize,
+) -> Vec<Vec<FuncId>> {
     let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
-    for (i, _) in bodies(module, None) {
+    for (i, _) in bodies(module, members) {
         let definition = &module.instances[module.functions[i].instance.index()].definition;
         let package = (!owned[i]).then(|| &definition.0.package);
         groups
@@ -551,7 +560,7 @@ fn partitions(
         }
         plan.push(partition);
     }
-    Some(plan)
+    plan
 }
 
 /// The functions of `own`'s package, or instantiated at its rows or
@@ -614,6 +623,8 @@ fn owned(module: &Module, own: &hirsel_core_ids::PackageId) -> Vec<bool> {
 
 #[cfg(hirsel_lazy_core)]
 pub(super) mod bodies;
+#[cfg(hirsel_lazy_core)]
+pub(super) mod compute_unit;
 #[cfg(hirsel_lazy_core)]
 mod project;
 #[cfg(hirsel_lazy_core)]
