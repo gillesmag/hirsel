@@ -314,11 +314,6 @@ ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."//:operator-remote"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#store-and-runner-reds"
-owner = "S&R"
-first_red = "681e0fd9"
-
 [reds."law:platform@1:infra"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
 owner = "Runtime"

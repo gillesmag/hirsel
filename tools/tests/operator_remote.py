@@ -15,6 +15,9 @@ from urllib.request import urlopen
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from scratch_xdg import scratch_xdg
 
+# The ledger fixture's releases, built by `//:operator-remote-releases`.
+RELEASES = Path(os.environ["HIRSEL_OPERATOR_RELEASES"])
+
 
 @contextmanager
 def running(args, log, cwd, env):
@@ -44,6 +47,11 @@ def law(driver, root):
         )
         return ["deploy", directory, "--set", "deploy.trusted=true", "--recipe", recipe,
                 "--code-store", code_store, "--plan", "--json"]
+    # Start from the compiler store the release build left, so assembling a
+    # ledger release at `op decide` links objects that are already compiled.
+    for built, scratch in (("cache", "ops-cache"), ("state", "ops")):
+        shutil.copytree(RELEASES / built, root / scratch)
+        subprocess.run(["chmod", "-R", "u+w", root / scratch], check=True)
     local = dict(os.environ, XDG_CONFIG_HOME=str(root / "local"), **scratch_xdg(root / "ops-cache", root / "ops"))
     remote = dict(local, XDG_CONFIG_HOME=str(root / "remote"))
     unaffiliated = dict(local, XDG_CONFIG_HOME=str(root / "unaffiliated"))
@@ -171,9 +179,7 @@ def lifecycle(root, local, remote, run, host):
     manifest = app / "hirsel.hcfg"
     shutil.copyfile(fixture / "place.hcfg", manifest)
     source = app / "main.hirsel"
-    v1 = (fixture / "place.hirsel").read_text()
-    assert v1.count("key + 100u32") == 1
-    source.write_text(v1)
+    source.write_text((fixture / "place.hirsel").read_text())
     (app / "live").mkdir()
     run(local, "lock", app)
     with socket.socket() as reservation:
@@ -186,14 +192,11 @@ def lifecycle(root, local, remote, run, host):
         "--set", f"deploy.workdir={app}",
         "--set", f"deploy.store={app / 'live'}",
     ]
-    recipes = {}
+    recipes = {int(v): recipe for v, recipe in json.loads((RELEASES / "recipes.json").read_text()).items()}
     stores = {}
-    for version, text in [(1, v1), (2, v1.replace("key + 100u32", "key + 200u32"))]:
-        source.write_text(text)
-        store = stores[version] = root / f"ledger-code-{version}"
-        recipes[version] = run(local, "build", app, "--backend", "cranelift",
-                               "--emit", "recipe", "--code-store", store, timeout=120)
-    assert recipes[1] != recipes[2]
+    for version in recipes:
+        stores[version] = root / f"ledger-code-{version}"
+        shutil.copytree(RELEASES / f"code-{version}", stores[version])
     trace = []
     store_id = None
     # An activation is the Store version an install commits at (`v = head + 1`), so writes

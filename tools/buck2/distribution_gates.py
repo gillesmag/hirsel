@@ -405,12 +405,20 @@ def distribution_gates(out, call, Raw, reads, slots):
                             expected_wall_time=(187, "sr-handoff-5340/REPORT.md")))
     out.append("\n" + call("hirsel_script_test", name="operator-ingress", script="tools/tests/operator_ingress.py",
                             host=True, data=[], files_env={"HIRSEL_PLACE_TEST_HOST": "//:toolchain-helpers[platform_main]"}))
+    # The ledger fixture's two releases and the compiler store they assemble from
+    # are build work: the test's `op decide` links them warm.
+    lifecycle = "tools/tests/fixtures/operator-lifecycle"
+    release_build = "tools/tests/operator_remote_release.py"
+    out.append("\n" + call(
+        "genrule", name="operator-remote-releases", out="releases", remote=True,
+        srcs=[release_build, f"{lifecycle}/place.hcfg", f"{lifecycle}/place.hirsel"],
+        cmd=f'HIRSEL_JOBS=1 HIRSEL_MEMORY_LIMIT=2G python3 "$SRCDIR/{release_build}" '
+            '"$(location //:hirsel-toolchain)" "$OUT"'))
     out.append("\n" + call("hirsel_script_test", name="operator-remote", script="tools/tests/operator_remote.py",
-                            host=True, data=["tools/tests/fixtures/operator-lifecycle/hirsel.hcfg",
-                                             "tools/tests/fixtures/operator-lifecycle/main.hirsel",
-                                             "tools/tests/fixtures/operator-lifecycle/place.hcfg",
-                                             "tools/tests/fixtures/operator-lifecycle/place.hirsel"],
-                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
+                            host=True, data=[f"{lifecycle}/hirsel.hcfg", f"{lifecycle}/main.hirsel",
+                                             f"{lifecycle}/place.hcfg", f"{lifecycle}/place.hirsel"],
+                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
+                                       "HIRSEL_OPERATOR_RELEASES": ":operator-remote-releases"}))
     # The installed Store helpers open Directory grants with openat2.
     out.append("\n" + call("hirsel_script_test", name="store-restore-directory", script="tools/tests/store_restore.py", host=True,
                             data=Raw('glob(["core/programs/store/corpus/format-21/directory/*"]) + ["core/tools/operator_fixture.py"]'),
