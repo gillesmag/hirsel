@@ -175,9 +175,9 @@
     "reason": "9370: check_tasks carries a send + plain context into Case so a Fleet law can pass Telemetry to its scripted cases"
   },
   "core/std/stream.hirsel": {
-    "lines": 2159,
-    "raise_revision": 4,
-    "reason": "lane 30307: relays carry an absolute lifetime from the complete request head"
+    "lines": 2165,
+    "raise_revision": 5,
+    "reason": "bugclass-trysend-reads-5382: one marked unit send helper for the busy-gated cap-1 units queue"
   },
   "core/std/string.hirsel": {
     "lines": 2005,

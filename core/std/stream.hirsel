@@ -539,7 +539,7 @@ pub opaque type StopHandle: send {
 }
 
 pub fn signal_stop(handle: StopHandle) noalloc {
-    let _ = channel.try_send(handle.inbox, Stop)
+    let _ = channel.try_send(handle.inbox, Stop) // wake-only: stop_deadline is set first
 }
 
 pub type SentUnit: key = HeadSent | ItemSent | ControlSent | EndSent
@@ -1583,6 +1583,12 @@ fn managed_connection[E: send](
     take result
 }
 
+// One unit in flight: each sender holds `busy` until the writer's Sent or UnitExpired, so the
+// cap-1 queue is empty here.
+fn put(units: Sender[Unit], take unit: Unit) {
+    let _ = channel.try_send(units, take unit) // try_send-drop-ok: Closed means the writer ended
+}
+
 pub fn managed_offer(
     active: ManagedWriter,
     take event: MeasuredEvent,
@@ -1597,11 +1603,11 @@ pub fn managed_offer(
 }
 
 pub fn managed_expired(active: ManagedWriter, take event: MeasuredEvent, until: u64) {
-    let _ = channel.try_send(active.wire.units, AuthTerminal(take event, until))
+    put(active.wire.units, AuthTerminal(take event, until))
 }
 
 pub fn managed_auth_refusal(active: ManagedWriter) {
-    let _ = channel.try_send(active.wire.units, AuthRefusal)
+    put(active.wire.units, AuthRefusal)
 }
 
 pub fn managed_failure(
@@ -1609,19 +1615,19 @@ pub fn managed_failure(
     take response: http.Response,
     take gate: Option[http.ReleaseGate],
 ) {
-    let _ = channel.try_send(active.wire.units, FirstFailure(take response, take gate))
+    put(active.wire.units, FirstFailure(take response, take gate))
 }
 
 pub fn managed_deadline(active: ManagedWriter) {
-    let _ = channel.try_send(active.wire.units, Refusal)
+    put(active.wire.units, Refusal)
 }
 
 pub fn managed_heartbeat(active: ManagedWriter) {
-    let _ = channel.try_send(active.wire.units, Heartbeat)
+    put(active.wire.units, Heartbeat)
 }
 
 pub fn managed_terminal(active: ManagedWriter, deadline: u64) {
-    let _ = channel.try_send(active.wire.units, Terminal(deadline))
+    put(active.wire.units, Terminal(deadline))
 }
 
 pub fn managed_stop(active: ManagedWriter) -> Option[u64] {
@@ -1969,7 +1975,7 @@ fn drive_stream[P: send](
             if !head_started {
                 head_started = true
                 busy = true
-                let _ = channel.try_send(units, AuthRefusal)
+                put(units, AuthRefusal)
             }
         }
         if let Some(expires) = lease_end {
@@ -1988,14 +1994,14 @@ fn drive_stream[P: send](
                     busy = true
                     if now >= pre_head {
                         discard(take packet)
-                        let _ = channel.try_send(units, Refusal)
+                        put(units, Refusal)
                     } else {
                         if suppress {
                             discard(take packet)
                         } else {
                             pending = Some(take packet)
                         }
-                        let _ = channel.try_send(units, Head)
+                        put(units, Head)
                     }
                 }
             },
@@ -2099,7 +2105,7 @@ fn drive_stream[P: send](
                 if !head_started && now >= pre_head {
                     head_started = true
                     busy = true
-                    let _ = channel.try_send(units, Refusal)
+                    put(units, Refusal)
                 }
                 heartbeat_ready = heartbeat && committed
             },
@@ -2120,17 +2126,17 @@ fn drive_stream[P: send](
                 Some(deadline) => deadline,
                 None => 18446744073709551615,
             }
-            let _ = channel.try_send(units, Data(take item, order.min(cap, transfer_end), relay))
+            put(units, Data(take item, order.min(cap, transfer_end), relay))
             busy = true
         } else if let Some(deadline) = end {
             idle_until = Never
             if !whole {
                 break
             }
-            let _ = channel.try_send(units, Terminal(order.min(deadline, transfer_end)))
+            put(units, Terminal(order.min(deadline, transfer_end)))
             busy = true
         } else if heartbeat_ready {
-            let _ = channel.try_send(units, Heartbeat)
+            put(units, Heartbeat)
             busy = true
         }
     }

@@ -43,6 +43,7 @@ resource type Lease: send {
     back: Sender[Back],
     wake: Sender[Ask]
 } drop(lease) {
+    // try_send-drop-ok: `back` holds `conns` returns, one per held slot
     let _ = channel.try_send(lease.back, Retire)
     // A full queue already holds an event that drains the returns.
     // wake-only: a pending wake already wakes the receiver
@@ -815,6 +816,7 @@ fn open(
 
 fn dial_task(take job: DialJob) -> Result[http_client.Connection, http_client.FetchError] waits {
     let opened = open(job.net, job.clock, job.trust, job.presenting, job.site, job.deadline)
+    // try_send-drop-ok: `back` holds `conns` returns, one per held slot
     let _ = channel.try_send(job.back, Dialed(job.id))
     // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(job.wake, Wake)

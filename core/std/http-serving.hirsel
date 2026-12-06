@@ -516,6 +516,7 @@ resource type Promoted[P: shareable + send, C: send]: send {
 } drop(handed) {
     if let Some(take own) = replace(mut handed.connection, None) {
         if let Some(to) = handed.home {
+            // try_send-drop-ok: the context's one Home; a queued Handed is taken before its drop sends
             let _ = channel.try_send(to, Home(take own))
         }
     }
@@ -530,6 +531,7 @@ resource type BoundHead[P: shareable + send, S: shareable + send, C: send]: send
 } drop(head) {
     if let Some(take state) = replace(mut head.bound, None) {
         if let Some(to) = head.home {
+            // try_send-drop-ok: the context's one Home; a queued Handed is taken before its drop sends
             let _ = channel.try_send(to, Home(unbind_planned(take state)))
         }
     }
@@ -545,6 +547,7 @@ resource type HeadSlot[P: shareable + send, S: shareable + send, C: send]: send 
 } drop(slot) {
     if let Some(take back) = replace(mut slot.context, None) {
         if let Some(to) = slot.home {
+            // try_send-drop-ok: the context's one Home; a queued Handed is taken before its drop sends
             let _ = channel.try_send(to, Home(take back))
         }
     }

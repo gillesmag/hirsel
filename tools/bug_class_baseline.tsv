@@ -27,26 +27,6 @@ try-send-drop	core/std/http-body.hirsel	channel.try_send(credit.returned, ())	Ru
 try-send-drop	core/std/http-body.hirsel	channel.try_send(source.returned, take wire)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-try-send-drop	core/std/http-serving.hirsel	channel.try_send(to, Home(take own))	Compiler: Home: the owner never gets its connection state back
-try-send-drop	core/std/http-serving.hirsel	channel.try_send(to, Home(unbind_planned(take state)))	Compiler: Home: the owner never gets its connection state back
-try-send-drop	core/std/http-serving.hirsel	channel.try_send(to, Home(take back))	Compiler: Home: the owner never gets its connection state back
-try-send-drop	core/std/http_client-duplex.hirsel	channel.try_send(w.events, Wrote(take outcome))	Compiler: Wrote: the writer outcome is lost
-try-send-drop	core/std/http_fetch.hirsel	channel.try_send(lease.back, Retire)	Compiler: Retire: the pool never retires the lease
-try-send-drop	core/std/http_fetch.hirsel	channel.try_send(job.back, Dialed(job.id))	Compiler: Dialed: the pool never learns the dial finished
-try-send-drop	core/std/stream.hirsel	channel.try_send(handle.inbox, Stop)	Compiler: Stop: the stream never stops
-try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, AuthTerminal(take event, until))	Compiler: wire unit: the stream loses an auth or failure unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, AuthRefusal)	Compiler: wire unit: the stream loses an auth or failure unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, FirstFailure(take response, take gate))	Compiler: wire unit: the stream loses an auth or failure unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, Refusal)	Compiler: wire unit: the stream loses an auth or failure unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, Heartbeat)	Compiler: wire unit: the stream loses an auth or failure unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, Terminal(deadline))	Compiler: wire unit: the stream loses an auth or failure unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(units, AuthRefusal)	Compiler: wire unit: the stream loses an auth, head or refusal unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(units, Refusal)	Compiler: wire unit: the stream loses an auth, head or refusal unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(units, Head)	Compiler: wire unit: the stream loses an auth, head or refusal unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(units, Refusal)	Compiler: wire unit: the stream loses an auth, head or refusal unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(units, Data(take item, order.min(cap, transfer_end), relay))	Compiler: wire unit: the stream loses an auth, head or refusal unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(units, Terminal(order.min(deadline, transfer_end)))	Compiler: wire unit: the stream loses an auth, head or refusal unit
-try-send-drop	core/std/stream.hirsel	channel.try_send(units, Heartbeat)	Compiler: wire unit: the stream loses an auth, head or refusal unit
 unbounded-read	crates/hirsel-core-driver/src/foreign_archive.rs	let mut symbols = self.definitions(&Debit::unlimited())?;	Compiler: reads foreign archive symbols without a budget
 unbounded-read	crates/hirsel-core-driver/src/native_archive.rs	let mut symbols = foreign.definitions(&hirsel_core_ir::decode::Debit::unlimited())?;	Compiler: reads foreign archive symbols without a budget
 unbounded-read	crates/hirsel-core-driver/src/release_publication.rs	&Debit::unlimited(),	Compiler: decodes release groups without a budget

@@ -10,6 +10,7 @@ resource type UploadStatus: send {
     outcome: Result[(), RelayError]
 } drop(w) noalloc {
     let outcome = replace(mut w.outcome, Error(Upstream(Cancelled)))
+    // try_send-drop-ok: the only Wrote; `events` holds 2, this and at most one Readable
     let _ = channel.try_send(w.events, Wrote(take outcome))
 }
 
