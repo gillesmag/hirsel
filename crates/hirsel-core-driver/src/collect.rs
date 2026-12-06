@@ -479,29 +479,68 @@ fn identity(path: &Path) -> io::Result<fs::File> {
     .open(path)
 }
 
-/// Write `FORMAT` into the root of `store` when it has none and every
-/// entry it holds is a store entry (`ENTRIES`). That is what a store root
-/// is before its first open finishes, whether the open is running or was
-/// killed; an explicit `--store` naming a directory of the user's own files
-/// is never claimed, so `clean` never retires it.
+/// Claim the root of `store` when it is claimable (`Owned::Claimable`):
+/// discard every entry it holds but `tmp`, then write `FORMAT`. That is
+/// what a store root is before its first open finishes, whether the open is
+/// running or was killed, and what a crash leaves when it loses or tears
+/// `FORMAT`; an explicit `--store` naming a directory of the user's own
+/// files is never claimed, so `clean` never retires it.
+///
+/// `FORMAT` is a cache claim, not a durable name: nothing reader-trusted
+/// rests on it surviving a crash, since a lost or torn one re-claims the
+/// store, so it is written without a sync (docs/spec/launch.md "Durable
+/// publication": the driver's caches never sync). Openers claim under an
+/// exclusive lock on the root directory and look again under it, so a
+/// second claimer never discards what the first published. `FORMAT` goes
+/// last: an open killed while claiming leaves a claimable root.
 pub(super) fn claim(store: &Store) -> io::Result<()> {
     let root = store.root();
     if !matches!(owned(root)?, Owned::Claimable) {
         return Ok(());
     }
+    let directory = fs::File::open(root)?;
+    super::lock(&directory, libc::LOCK_EX)?;
+    if !matches!(owned(root)?, Owned::Claimable) {
+        return Ok(());
+    }
+    let mut names = fs::read_dir(root)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<Vec<_>>>()?;
+    names.sort();
+    for name in names {
+        // `tmp` holds this open's scratch and other openers' locked
+        // scratch; `sweep` owns it.
+        if name == "FORMAT" || name == super::TMP {
+            continue;
+        }
+        #[cfg(test)]
+        step()?;
+        let path = root.join(name);
+        let removed = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
+            Ok(_) => fs::remove_file(&path),
+            Err(e) => Err(e),
+        };
+        match removed {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
     // Staged in a locked scratch directory, which a later open sweeps if
     // this one is killed: the root never holds a name outside `ENTRIES`.
-    // Published with `durable_publish_new` (`renameat2(RENAME_NOREPLACE)` on
-    // Linux) so confined `check_library` workers need no `linkat` syscall.
+    // `rename` (`renameat`) replaces a torn `FORMAT` and needs no `linkat`
+    // syscall, which confined `check_library` workers lack.
     let scratch = store.scratch()?;
     let staged = scratch.path().join("FORMAT");
     fs::write(&staged, FORMAT)?;
     #[cfg(test)]
     step()?;
-    match hirsel_host_tools::durable_publish_new(&staged, &root.join("FORMAT")) {
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        result => result,
-    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a cache claim: a lost or torn FORMAT re-claims the store, so a reader trusts nothing it publishes after a crash"
+    )]
+    fs::rename(&staged, root.join("FORMAT"))?;
+    Ok(())
 }
 
 /// What a directory is to the store that names it.
@@ -509,11 +548,13 @@ enum Owned {
     Absent,
     /// A store root: `FORMAT` holds the store format.
     Claimed,
-    /// No `FORMAT` yet, and nothing but store entries.
+    /// Nothing but store entries, and no `FORMAT` or a regular-file
+    /// `FORMAT` that is empty, torn or not a store format at all: a cache
+    /// claim a crash lost, which the next open makes again (`claim`).
     Claimable,
     /// Not a store root, and why: not a directory, a symlink, a `FORMAT`
-    /// that is not a regular file holding the store format, or an entry
-    /// that is not a store entry.
+    /// that is not a regular file or names another store format
+    /// revision, or an entry that is not a store entry.
     Foreign(String),
 }
 
@@ -561,11 +602,13 @@ fn owned(root: &Path) -> io::Result<Owned> {
         Ok(meta) if meta.is_file() => {
             let mut held = Vec::new();
             io::Read::read_to_end(
-                &mut io::Read::take(fs::File::open(&format)?, FORMAT.len() as u64 + 1),
+                &mut io::Read::take(fs::File::open(&format)?, FORMAT_BOUND),
                 &mut held,
             )?;
-            if held == FORMAT {
-                return Ok(Owned::Claimed);
+            match parses(&held) {
+                true if held == FORMAT => return Ok(Owned::Claimed),
+                true => {}
+                false => return Ok(Owned::Claimable),
             }
         }
         _ => {}
@@ -576,10 +619,21 @@ fn owned(root: &Path) -> io::Result<Owned> {
     ))
 }
 
+/// How much of `FORMAT` the store reads: a longer one does not parse.
+const FORMAT_BOUND: u64 = 64;
+
+/// Whether `held` is a store `FORMAT` of some revision,
+/// `hirsel store <decimal>\n`.
+fn parses(held: &[u8]) -> bool {
+    held.strip_prefix(b"hirsel store ")
+        .and_then(|rest| rest.strip_suffix(b"\n"))
+        .is_some_and(|digits| !digits.is_empty() && digits.iter().all(u8::is_ascii_digit))
+}
+
 /// Remove the compiler store at `root`, only when `root` is, in full, a
 /// store: a directory, not a symlink, whose every entry is a store entry
-/// (`ENTRIES`) and whose `FORMAT`, if it has one yet, is a regular file with
-/// the store format. Otherwise refuse and leave the tree as it is.
+/// (`ENTRIES`) and whose `FORMAT`, if it has one, is a regular file that
+/// holds the store format or does not parse (`Owned::Claimable`). Otherwise refuse and leave the tree as it is.
 ///
 /// `clean` takes the store's identity lock exclusive and refuses while any
 /// process holds the store open, a resident compiler included. Under the

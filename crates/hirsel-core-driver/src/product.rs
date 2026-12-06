@@ -137,9 +137,11 @@ impl PackageProduct {
                 std::fs::create_dir_all(parent)?;
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
                 file.write_all(text.as_bytes())?;
-                let (_, staged) = file.into_parts();
-                hirsel_host_tools::durable_publish(&staged, &path)?;
-                staged.keep()?;
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a build-cache copy: the product compiles from the captured bytes and reopens without reading it, so a torn copy is trusted by no reader"
+                )]
+                file.persist(&path)?;
             }
             packages.push(Self::manifest(&sources, name, texts, dependencies));
         }

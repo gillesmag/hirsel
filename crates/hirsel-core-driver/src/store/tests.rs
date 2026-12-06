@@ -436,6 +436,47 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
     }
 }
 
+/// Law (compiler ruling 2026-12-06, `//:core-store-no-sync`): a cache
+/// store's `FORMAT` is a cache claim written without a sync, so a crash may
+/// leave it empty. The next open re-claims the store: it discards what the
+/// store held and writes `FORMAT` again, and an open killed at any step of
+/// that leaves a store the following open re-claims. Bug: an empty
+/// `FORMAT` was neither claimed nor claimable, so every open trusted the
+/// store's contents and every `clean` refused it. Buck target:
+/// hirsel-core-driver unittest.
+#[test]
+fn an_empty_format_re_claims_the_store() {
+    use super::collect::{self, KILL_AFTER};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    for n in 0.. {
+        drop(Store::cas(&root).unwrap());
+        fs::create_dir_all(root.join("images/a")).unwrap();
+        fs::write(root.join("images/a/image"), [7u8; 16]).unwrap();
+        fs::write(root.join("FORMAT"), b"").unwrap();
+        KILL_AFTER.set(Some(n));
+        let opened = Store::cas(&root);
+        KILL_AFTER.set(None);
+        let finished = opened.is_ok();
+        drop(opened);
+        drop(Store::cas(&root).unwrap());
+        assert_eq!(
+            fs::read(root.join("FORMAT")).unwrap(),
+            b"hirsel store 1\n",
+            "an open killed after {n} steps"
+        );
+        assert!(
+            !root.join("images").exists(),
+            "an open killed after {n} steps kept the store's contents"
+        );
+        collect::clean(&root).unwrap();
+        if finished {
+            break;
+        }
+    }
+}
+
 /// An entry of `bytes` bytes at `path` (`collect::Kind`): a directory
 /// holding them for an image or product, the file itself for a slab host;
 /// last used `at` seconds after the epoch.
