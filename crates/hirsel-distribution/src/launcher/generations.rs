@@ -539,6 +539,10 @@ fn publish(
     hooks
         .before(crate::Barrier::Publish)
         .map_err(fsx::io_failure("publish"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable_publish_new by hand between descriptors: the generation is synced when staged, both parents below"
+    )]
     renameat_with(
         state,
         stage,
@@ -732,6 +736,10 @@ pub(super) fn collect(locked: &Locked, dry: bool, quiesced: bool) -> Result<()> 
         // exclusive lease. A crash after rename leaves only private garbage.
         let trash = OsStr::new("collecting-generation");
         fsx::remove_tree(state, trash)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a withdrawal, not a publication: the generation moves to private trash; both parents are synced below"
+        )]
         renameat_with(
             &parent,
             receipt.archive_sha256.to_string().as_str(),

@@ -527,8 +527,17 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     // SAFETY: both pointers name NUL-terminated strings that outlive the call.
     let rc = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
     if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+        return Ok(());
     }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ENOTSUP) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "renamex_np(RENAME_EXCL) answered ENOTSUP: this filesystem has no no-replace rename, or the target lies inside the staged tree ({})",
+                to.to_string_lossy()
+            ),
+        ));
+    }
+    Err(error)
 }

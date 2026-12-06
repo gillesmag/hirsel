@@ -286,6 +286,10 @@ impl RecoveryOwner {
         if let Some(pending) = self.pending {
             let directory = File::open(self.final_path.parent().expect("scope key directory"))
                 .map_err(Refusal::internal)?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "durable_publish_new by hand: the link refuses an existing owner key and the directory is synced before the pending name goes"
+            )]
             std::fs::hard_link(&pending, &self.final_path).map_err(Refusal::internal)?;
             directory.sync_all().map_err(Refusal::internal)?;
             std::fs::remove_file(pending).map_err(Refusal::internal)?;

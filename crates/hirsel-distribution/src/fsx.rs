@@ -222,6 +222,10 @@ pub(crate) fn write_file<T>(
     let mut file = File::from(fd);
     let written = write(&mut file).and_then(|value| {
         sync(&file).map_err(fs("sync install record"))?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "durable publish by hand between descriptors: the record is synced above and the directory below"
+        )]
         renameat_with(dir, temp.as_str(), dir, name, RenameFlags::empty())
             .map_err(fs("publish install record"))?;
         sync(dir).map_err(fs("sync install directory"))?;

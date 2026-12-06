@@ -35,6 +35,10 @@ fn unix_connect_cannot_be_redirected_by_a_racing_rename() {
     let inside = UnixListener::bind(&slot).unwrap();
     inside.set_nonblocking(true).unwrap();
     let (spare, link) = (dir.join("spare"), dir.join("link"));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test rig: a second name for the race; publishes nothing a reader trusts after a crash"
+    )]
     fs::hard_link(&slot, &spare).unwrap();
     symlink(&outside_path, &link).unwrap();
     f.os.unix_roots
@@ -62,6 +66,7 @@ fn unix_connect_cannot_be_redirected_by_a_racing_rename() {
                 let _ = fs::rename(&link, &slot);
                 #[expect(clippy::disallowed_methods, reason = "test rig: races a rename; publishes nothing a reader trusts after a crash")]
                 let _ = fs::rename(&spare, &slot);
+                #[expect(clippy::disallowed_methods, reason = "test rig: a second name for the race; publishes nothing a reader trusts after a crash")]
                 let _ = fs::hard_link(&slot, &spare);
                 let _ = symlink(&outside_path, &link);
             }

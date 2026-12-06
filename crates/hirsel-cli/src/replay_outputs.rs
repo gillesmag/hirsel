@@ -123,7 +123,14 @@ pub(crate) fn execute_with(
             // directory, rename without replacing, then sync the parent.
             for entry in Dir::read_from(&files)? {
                 let entry = entry?;
-                if entry.file_type() == fs::FileType::RegularFile {
+                // A filesystem that leaves `d_type` unknown answers through `fstatat`.
+                let kind = match entry.file_type() {
+                    fs::FileType::Unknown => fs::FileType::from_raw_mode(
+                        fs::statat(&files, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW)?.st_mode,
+                    ),
+                    kind => kind,
+                };
+                if kind == fs::FileType::RegularFile {
                     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
                     File::from(fs::openat(
                         &files,

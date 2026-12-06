@@ -9,19 +9,37 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
-/// Publish `staged` at `target`, replacing whatever `target` names.
+/// Publish `staged` at `target`, replacing a file, symbolic link or empty directory
+/// there. A non-empty directory at `target` refuses (`DirectoryNotEmpty`, or
+/// `AlreadyExists` on some hosts) after `staged` is synced and leaves both names;
+/// a caller that replaces a tree exchanges the two by hand, syncs the parent, and
+/// only then deletes the old tree.
 pub fn durable_publish(staged: &Path, target: &Path) -> io::Result<()> {
     sync_tree(staged)?;
     fs::rename(staged, target)?;
     sync_parents(staged, target)
 }
 
-/// Publish `staged` at `target` only if `target` does not exist; an existing `target`
-/// answers `AlreadyExists` and leaves both names untouched.
+/// Publish `staged` at `target` only if `target` does not exist. An existing `target`
+/// answers `AlreadyExists` and leaves both names untouched, after its parent is synced:
+/// the loser of a creation race may then use `target`, which the winner may not have
+/// made durable yet.
+///
+/// A filesystem without a no-replace rename (Linux `renameat2(RENAME_NOREPLACE)`
+/// answering EINVAL, Darwin `renamex_np(RENAME_EXCL)` answering ENOTSUP) is refused with
+/// `Unsupported`, naming the missing operation. There is no `link` + `unlink` fallback:
+/// it would need `linkat`, which confined workers' syscall filters leave out, and it
+/// would be a second publication path with its own crash states.
 pub fn durable_publish_new(staged: &Path, target: &Path) -> io::Result<()> {
     sync_tree(staged)?;
-    crate::host::rename_noreplace(staged, target)?;
-    sync_parents(staged, target)
+    match crate::host::rename_noreplace(staged, target) {
+        Ok(()) => sync_parents(staged, target),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            sync_dir(parent(target))?;
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Fsync a directory, making the names in it durable.

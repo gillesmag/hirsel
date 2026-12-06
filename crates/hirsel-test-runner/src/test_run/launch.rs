@@ -284,6 +284,10 @@ impl LaunchSpec {
         }
         let (output, timed_out, wall_time) = execute(&mut command, self.timeout, budget)?;
         if let Some(writer) = sealed_writer {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the credential writer only feeds the child; the run's outcome comes from the child"
+            )]
             let _ = writer.join();
         }
         drop(process);

@@ -441,6 +441,10 @@ impl Execution {
             let mut file = tempfile::NamedTempFile::new_in(dir)?;
             file.write_all(&bytes)?;
             file.as_file().sync_all()?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "durable publish by hand: the record is synced above and its directory below"
+            )]
             file.persist(&path)?;
             File::open(dir)?.sync_all()?;
             return Ok(Some(Recorded {

@@ -97,6 +97,10 @@ pub(crate) fn publish(locked: &Locked, bytes: &[u8], digest: Digest, replace: bo
     } else {
         RenameFlags::NOREPLACE
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable publish by hand: a symbolic link holds no data to sync; the bin directory is synced below"
+    )]
     let result = renameat_with(&bin, tmp.as_str(), &bin, "hirsel", flags)
         .map_err(fsx::fs("publish launcher"));
     if result.is_err() {

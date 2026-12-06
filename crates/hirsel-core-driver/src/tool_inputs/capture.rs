@@ -317,9 +317,7 @@ fn link_recipe(
             std::io::Write::write_all(&mut staged, &bytes)?;
             match hirsel_host_tools::durable_publish_new(&staged.into_temp_path(), &kept) {
                 Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    hirsel_host_tools::sync_dir(&support)?;
-                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
         } else {

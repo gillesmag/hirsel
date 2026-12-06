@@ -70,17 +70,26 @@ fn move_or_copy_file(from: &Path, to: &File, name: &std::ffi::OsStr) -> io::Resu
     match renameat(CWD, from, to, name) {
         Ok(()) => {}
         Err(rustix::io::Errno::XDEV) => {
+            // Copied under a staging name, so `name` appears only with its whole content.
+            let mut staged = std::ffi::OsString::from(".");
+            staged.push(name);
+            staged.push(".partial");
             let mut source = File::open(from)?;
             let permissions = source.metadata()?.permissions();
             let mut target = File::from(openat(
                 to,
-                name,
-                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+                &staged,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::CLOEXEC,
                 Mode::RUSR | Mode::WUSR,
             )?);
             io::copy(&mut source, &mut target)?;
             target.set_permissions(permissions)?;
             target.sync_all()?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "durable publish by hand between descriptors: the copy is synced above and the caller syncs `to`"
+            )]
+            renameat(to, &staged, to, name)?;
             fs::remove_file(from)?;
         }
         Err(err) => return Err(err.into()),

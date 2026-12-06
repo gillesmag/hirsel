@@ -174,6 +174,10 @@ impl Corpus {
         let mut staged = tempfile::NamedTempFile::new_in(&self.root)?;
         staged.write_all(&bytes)?;
         staged.as_file().sync_all()?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "durable publish by hand: the entry is synced above and its directory, held as the lock, below"
+        )]
         staged.persist(self.path(test))?;
         self._lock.sync_all()
     }

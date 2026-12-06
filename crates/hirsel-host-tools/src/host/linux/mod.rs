@@ -501,8 +501,17 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
         )
     };
     if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+        return Ok(());
     }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::EINVAL) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "renameat2(RENAME_NOREPLACE) answered EINVAL: this filesystem has no no-replace rename, or the target lies inside the staged tree ({})",
+                to.to_string_lossy()
+            ),
+        ));
+    }
+    Err(error)
 }

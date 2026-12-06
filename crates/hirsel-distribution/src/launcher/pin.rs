@@ -114,6 +114,10 @@ impl Manifest {
                 "project manifest changed during pin resolution",
             ));
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "durable publish by hand: the pin is synced above and its directory below"
+        )]
         stage
             .persist(&self.path)
             .map_err(|e| Failure::filesystem("publish project pin", e.error))?;

@@ -312,6 +312,10 @@ impl PerfGroup {
         lock(&self.backlog.state).stop = true;
         self.backlog.room.notify_one();
         // The drain thread reports its failures through the backlog.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the drain thread reports its failures through the backlog; its join result carries nothing more"
+        )]
         let _ = thread.join();
     }
 

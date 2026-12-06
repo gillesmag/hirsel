@@ -341,6 +341,10 @@ impl CodeStore {
         let file = File::open(staged)?;
         file.set_permissions(Permissions::from_mode(0o400))?;
         file.sync_all()?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "durable_publish_new by hand: a hard link keeps the staged name for the caller; the file is synced above and both directories below"
+        )]
         match fs::hard_link(staged, &path) {
             Ok(()) => (),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -500,7 +504,7 @@ impl CodeStore {
             Ok(()) => {
                 staged.keep()?;
             }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => sync_dir(parent)?,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
         sync_dir(&self.root)?;

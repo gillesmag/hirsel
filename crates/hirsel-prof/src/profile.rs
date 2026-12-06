@@ -196,8 +196,7 @@ impl ProfileWriter {
              COMMIT;",
         )?;
         self.db.close().map_err(|(_, error)| error)?;
-        self.scratch.as_file().sync_all()?;
-        self.scratch.persist_noclobber(self.path)?;
+        hirsel_host_tools::durable_publish_new(&self.scratch.into_temp_path(), &self.path)?;
         Ok(())
     }
 }

@@ -272,6 +272,10 @@ fn replace(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     temp.as_file()
         .set_permissions(std::fs::Permissions::from_mode(mode))?;
     temp.as_file().sync_all()?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable publish by hand: the startup file is synced above and its directory below"
+    )]
     temp.persist(file).map_err(|error| error.error)?;
     File::open(parent)?.sync_all()
 }

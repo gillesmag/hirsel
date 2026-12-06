@@ -77,6 +77,10 @@ mod exec_slots_tests;
 #[cfg(test)]
 mod provider_s0_tests;
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test rig: the host-file cases make a second name of one file; nothing here publishes"
+)]
 mod provider_tests;
 #[cfg(test)]
 mod remove_tree_tests;

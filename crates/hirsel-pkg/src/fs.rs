@@ -32,6 +32,10 @@ pub(crate) fn atomic_write_with(
     file.as_file().sync_all()?;
     // A libc rename, not tempfile's raw syscall, so the dev law faults can cut here.
     let temp = file.into_temp_path();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable publish by hand through libc rename so dev law faults can cut it: synced above, parent synced below"
+    )]
     fs::rename(&temp, path)?;
     temp.keep()?;
     File::open(parent)?.sync_all()

@@ -17,8 +17,7 @@ pub fn export_pprof(input: &Path, output: &Path) -> Result<()> {
         encode(profile.connection(), &mut stream)?;
         stream.flush()?;
     }
-    scratch.as_file().sync_all()?;
-    scratch.persist_noclobber(output)?;
+    hirsel_host_tools::durable_publish_new(&scratch.into_temp_path(), output)?;
     Ok(())
 }
 
