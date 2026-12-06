@@ -68,6 +68,37 @@ pub(super) fn code_functions(map: &str) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
+/// The address of each named DATA symbol LLD lists, indented sixteen columns.
+pub(super) fn data_addresses(map: &str) -> io::Result<std::collections::BTreeMap<String, u32>> {
+    let bad_map = || io::Error::other("unexpected compute linker map format");
+    let mut lines = map.lines();
+    if lines.next() != Some(HEADER) {
+        return Err(bad_map());
+    }
+    let columns = HEADER.find(" Out ").unwrap();
+    let mut data = false;
+    let mut out = std::collections::BTreeMap::new();
+    for line in lines {
+        let (numbers, rest) = line.split_at_checked(columns).ok_or_else(bad_map)?;
+        let name = rest.trim_start();
+        match rest.len() - name.len() {
+            // A section row has no address; a segment row (`.bss`) does.
+            1 if numbers.starts_with("       -") => data = name == "DATA",
+            17 if data => {
+                let address = numbers
+                    .split_ascii_whitespace()
+                    .next()
+                    .ok_or_else(bad_map)?;
+                if let Ok(address) = u32::from_str_radix(address, 16) {
+                    out.insert(name.to_owned(), address);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 pub(super) fn symbols(
     map: &str,
     module: &Module,

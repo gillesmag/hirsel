@@ -261,8 +261,8 @@ pub fn run_core_ir(
             .iter()
             .map(|&f| module.identity(module.functions[f.index()].instance))
             .collect();
-        let eval_out = run_eval(&module, &calls);
         if env.dform {
+            let eval_out = super::dform::run_eval_observed(&module, &calls);
             let fails = match super::dform::run_dform_module(
                 &module,
                 &exports,
@@ -279,8 +279,8 @@ pub fn run_core_ir(
                         format!(
                             "{}: eval {}, dform {}",
                             call.label,
-                            describe_outcome(&e),
-                            describe_outcome(&d)
+                            e.describe(),
+                            d.describe()
                         )
                     })
                     .collect(),
@@ -292,6 +292,7 @@ pub fn run_core_ir(
             }
             continue;
         }
+        let eval_out = run_eval(&module, &calls);
         let native_res = run_native(&module, &calls, &env.runtime_archive, &env.cc);
         let wasm_res = run_wasm_module(&module, &exports, &calls, &env.kit, DEFAULT_PROFILE);
 

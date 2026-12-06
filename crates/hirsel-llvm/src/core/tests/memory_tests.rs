@@ -19,8 +19,8 @@ fn every_memory_sample_admission_refusal_matches_the_evaluator() {
         ),
         (
             include_str!("../../../../hirsel-core-ir/samples/counted.core"),
-            2,
-            4,
+            3,
+            6,
         ),
         (
             include_str!("../../../../hirsel-core-ir/samples/failure.core"),
@@ -56,6 +56,6 @@ fn every_memory_sample_admission_refusal_matches_the_evaluator() {
         executions += cases.len();
         agree_cases(&module, &cases, true);
     }
-    assert_eq!(executions, 182);
+    assert_eq!(executions, 187);
     println!("whole memory sample executions including every admission refusal: {executions}");
 }

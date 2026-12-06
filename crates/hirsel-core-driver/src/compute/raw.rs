@@ -410,6 +410,10 @@ impl Default for DformBuild<'_> {
 #[doc(hidden)]
 pub struct DformLink {
     pub wasm: Vec<u8>,
+    /// The functions lowered: those the exports reach.
+    pub lowered: std::collections::BTreeSet<hirsel_core_ir::FuncId>,
+    /// Where G1 reads what a call left in memory and its cleanup trace.
+    pub observe: Observe,
     /// S4: each D function's proven engine depth beside the classifier's W2.3
     /// estimate, for the functions the classifier estimated.
     pub depths: Vec<EngineDepth>,
@@ -417,6 +421,21 @@ pub struct DformLink {
     pub keys: Vec<hirsel_core_ids::ContentHash>,
     /// The objects compiled rather than taken from the cache.
     pub compiled: usize,
+}
+
+/// Addresses in a linked D-path module, from its linker map, of the runtime
+/// state G1 compares with Eval's `used` and `trace` after each call.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct Observe {
+    /// The root payer `{parent: u32, holds: u32, room: u64}`.
+    pub root_bytes: u32,
+    /// The result sequence `{data: u32, pad: u32, length: u64, capacity: u64}`.
+    pub result_bytes: u32,
+    /// `compute::TRACE_CAP` words and their count; `None` when no drop
+    /// function records one, so the linker kept neither.
+    pub trace: Option<(u32, u32)>,
+    pub trace_cap: u64,
 }
 
 #[doc(hidden)]
@@ -472,9 +491,11 @@ pub fn link_dform(
             memory_bytes: bytes,
             stack_bytes: profile.stack_bytes,
             cleanup_bytes: profile.cleanup_bytes,
+            trace: true,
         },
     };
     let engine = crate::tool_inputs::llvm_library()?;
+    let lowered = compute::lowered(&input);
     let dir = tempfile::tempdir()?;
     // Each object is written as it is made, so a build holds no more than
     // its workers' objects (P3).
@@ -532,7 +553,20 @@ pub fn link_dform(
     let wasm = std::fs::read(binary)?;
     let graph = hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
         .map_err(io::Error::other)?;
-    let names = attribution::code_functions(&std::fs::read_to_string(map)?)?;
+    let map = std::fs::read_to_string(map)?;
+    let names = attribution::code_functions(&map)?;
+    let data = attribution::data_addresses(&map)?;
+    let at = |name: &str| {
+        data.get(name)
+            .copied()
+            .ok_or_else(|| io::Error::other(format!("compute linker map has no {name}")))
+    };
+    let observe = Observe {
+        root_bytes: at("root_bytes")?,
+        result_bytes: at("result_bytes")?,
+        trace: at(compute::TRACE).ok().zip(at(compute::TRACE_COUNT).ok()),
+        trace_cap: compute::TRACE_CAP,
+    };
     if names.len() != graph.functions() {
         return Err(io::Error::other(
             "compute linker map differs from the linked code",
@@ -566,6 +600,8 @@ pub fn link_dform(
         .collect();
     Ok(DformLink {
         wasm,
+        lowered,
+        observe,
         depths,
         keys: objects.iter().map(|(_, key, _)| *key).collect(),
         compiled: objects.iter().filter(|(_, _, compiled)| *compiled).count(),

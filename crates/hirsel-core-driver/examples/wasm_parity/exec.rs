@@ -683,9 +683,9 @@ pub fn run_source_batch(
             native.push(spec(func_by_def.get(&c.export))?);
             counted.push(spec(in_module.get(&c.export))?);
         }
-        let baseline = run_eval(&ir_module, &native);
         let label = &calls[0].label;
         let Some(file) = &env.classify else {
+            let baseline = super::dform::run_eval_observed(&ir_module, &native);
             let exports: Vec<Identity> = roots.iter().cloned().map(Identity::plain).collect();
             let out =
                 super::dform::run_dform_module(&module, &exports, &counted, &env.kit, profile)?;
@@ -706,13 +706,17 @@ pub fn run_source_batch(
                     }
                     other => other.clone(),
                 });
-                if eval_out != d || expected.as_ref().is_some_and(|x| *x != eval_out || *x != d) {
+                if eval_out != d
+                    || expected
+                        .as_ref()
+                        .is_some_and(|x| *x != eval_out.outcome || *x != d.outcome)
+                {
                     failures.push(CallFailure {
                         label: call.label.clone(),
                         detail: format!(
                             "eval {}, dform {}{}",
-                            describe_outcome(&eval_out),
-                            describe_outcome(&d),
+                            eval_out.describe(),
+                            d.describe(),
                             expected
                                 .map(|e| format!(", expected {}", describe_outcome(&e)))
                                 .unwrap_or_default(),
@@ -722,6 +726,7 @@ pub fn run_source_batch(
             }
             return Ok(failures);
         };
+        let baseline = run_eval(&ir_module, &native);
         return Ok(
             super::classify::record(file, label, &module, &counted, Some(&baseline))?
                 .into_iter()

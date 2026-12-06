@@ -94,7 +94,7 @@ fn agree(seed: u64, kit: &ComputeKit, reached: &mut Reached) -> Result<(), Strin
     let actual = run_wasm_module(&program, &exports, &calls, kit, PROFILE)
         .map_err(|e| format!("wasm32: {e}"))?;
     let lowered = match dform::run_dform_module(&program, &exports, &calls, kit, PROFILE) {
-        Ok(outcomes) => Some(outcomes),
+        Ok(observed) => Some(observed.into_iter().map(|o| o.outcome).collect::<Vec<_>>()),
         // A lane's refusal leaves the module to the C leg alone.
         Err(e) if dform::refusal_owner(&e.to_string()).is_some() => None,
         Err(e) => return Err(format!("dform: {e}")),

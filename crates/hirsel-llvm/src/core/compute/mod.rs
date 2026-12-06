@@ -29,7 +29,16 @@ pub struct Profile {
     pub memory_bytes: u64,
     pub stack_bytes: u32,
     pub cleanup_bytes: u32,
+    /// G1's cleanup trace: each drop function of a resource with a `u64` field
+    /// appends that field to [`TRACE`], counting in [`TRACE_COUNT`], as Eval's
+    /// `Report::trace` names it. Only `link_dform`, the gate harnesses' link, sets it.
+    pub trace: bool,
 }
+
+/// The trace words, [`TRACE_CAP`] of them; a count past the cap is an overflow.
+pub const TRACE: &str = "hirsel_g1_trace";
+pub const TRACE_COUNT: &str = "hirsel_g1_trace_count";
+pub const TRACE_CAP: u64 = 4096;
 
 /// A closed compute module and what lowering it reads beside it.
 pub struct Input<'a> {
@@ -174,6 +183,11 @@ fn live(input: &Input<'_>, classes: &classify::Classification) -> BTreeSet<FuncI
         }
     }
     live
+}
+
+/// The functions [`lower`] emits for `input`, which the drop plan covers.
+pub fn lowered(input: &Input<'_>) -> BTreeSet<FuncId> {
+    live(input, &dform::Plan::new(input.module).classes)
 }
 
 /// Every non-core source site, numbered from 1 (W1.5: sites are words).

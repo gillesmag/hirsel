@@ -11,6 +11,7 @@
 ;       }
 ;       fn shared(x: u64) { let h1 = wrap_arc(x); let h2 = h1.share() }
 ;       fn wrap_arc(x: u64) -> Arc[Data] { Arc.new(Data { v: x, b: Box.new(Leaf { x }) }) }
+;       fn released(x: u64) -> u64 { let h = wrap(x); h.share(); release(h); release(h); x }
 ;
 ; A node is the count (u64, offset 0) then the payload (offset 8); `alloc for rc|arc`
 ; sets the count to 1 and the node is charged counted(16) = 24. `deref` of an rc or
@@ -26,6 +27,10 @@
 ; Behaviour, derived by hand:
 ; run: f1(5) -> true, false, true, 5 | used 0   ; same box; shared; alone; payload intact
 ; run: f2(5) -> | used 0                         ; the last release frees box and node
+; f4 releases one node twice through `release`: the first takes the count to 1 and
+; cleans nothing; the second cleans the payload (Leaf's box, 8), then frees the node
+; (24). Cleaning at the first release would free the node twice:
+; run: f4(5) -> 5 | used 0
 core v1
 item i0 = samples@0/counted/unwrap
 type t0 = own "Data" { v: u64, b: box t1 }
@@ -35,10 +40,12 @@ type t3 = own "HA" { r: arc t0 }
 sig g0 = (u64) -> (ptr, ptr)
 sig g1 = (u64) -> (bool, bool, bool, u64)
 sig g2 = (u64) -> ()
+sig g3 = (u64) -> (u64)
 inst n0 = samples@0/counted/wrap [] []
 inst n1 = samples@0/counted/unwrap [] []
 inst n2 = samples@0/counted/shared [] []
 inst n3 = samples@0/counted/wrap_arc [] []
+inst n4 = samples@0/counted/released [] []
 fn f0 = n0 g0 {
   slot s0 = t0                         ; the Data before wrapping
   slot s1 = t2                         ; the new holder
@@ -214,4 +221,12 @@ b4:
 b5:
   free v2 charge v1
   propagate
+}
+fn f4 = n4 g3 {
+b0(v0: u64):
+  v1: ptr, v2: ptr = call f0 g0 (v0)
+  share v1 rc
+  release v1 rc t0                     ; count 1: nothing is cleaned
+  release v1 rc t0                     ; count 0: Leaf's box, then the node
+  return v0
 }

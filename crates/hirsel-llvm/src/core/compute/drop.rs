@@ -413,6 +413,48 @@ impl Drops<'_> {
         Ok(())
     }
 
+    /// `Profile::trace`: appends the first `u64` field of resource `t`, whose
+    /// block is at `block`, to the trace as its cleanup starts, as Eval's
+    /// `Report::trace` records it.
+    fn trace(&self, c: &mut Code<'_>, t: TypeRef, block: &Value) {
+        let (module, recipes) = (self.input.module, self.input.recipes);
+        let hirsel_core_layout::Body::Record(row) = &module.types[t.index()].body else {
+            return;
+        };
+        let Some(i) = row
+            .iter()
+            .position(|f| f.ty == FieldTy::Scalar(Scalar::U64))
+        else {
+            return;
+        };
+        let Layout::Fixed(layout) = &recipes[t.index()].layout else {
+            return;
+        };
+        if !self.input.profile.trace {
+            return;
+        }
+        let p = Self::offset(c, block, layout.offsets[0][i]);
+        let id = self.load(c, &Type::I64, &p, 8);
+        let count = Value::global(super::TRACE_COUNT);
+        let n = c.load(&Type::I32, &count, 4);
+        let next = c.bin(Binary::Add, &Type::I32, &n, &int(1));
+        c.store(&Type::I32, &next, &count, 4);
+        let room = c.cmp(Predicate::Ult, &Type::I32, &n, &int(super::TRACE_CAP));
+        let k = c.counter();
+        let (record, after) = (Label::new("record", k), Label::new("recorded", k));
+        c.cond(&room, record, after);
+        c.block(record);
+        let n = c.coerce(&n, &Type::I32, &Type::I64);
+        let by = c.bin(Binary::Mul, &Type::I64, &n, &int(8));
+        let base = Value::global(super::TRACE);
+        let base = c.cast(Cast::PtrToInt, &Type::Ptr, &base, &Type::I64);
+        let at = c.bin(Binary::Add, &Type::I64, &base, &by);
+        let at = c.cast(Cast::IntToPtr, &Type::I64, &at, &Type::Ptr);
+        c.store(&Type::I64, &id, &at, 8);
+        c.br(after);
+        c.block(after);
+    }
+
     /// The body of drop function `number`, from its address parameter.
     fn body(&self, c: &mut Code<'_>, number: u64) -> Lower<()> {
         let module = self.input.module;
@@ -424,6 +466,7 @@ impl Drops<'_> {
             // A resource's value is its block; its fields are there.
             let value = if resource {
                 let block = self.load(c, &Type::I32, &at, 4);
+                self.trace(c, t, &block);
                 self.push(c, "FREE_RESOURCE", 0, &block, 0, 0);
                 block
             } else {
@@ -516,6 +559,24 @@ pub(super) fn dispatch(
         rows,
         fields,
     };
+    if input.profile.trace {
+        for (name, ty) in [
+            (super::TRACE, Type::bytes(8 * super::TRACE_CAP)),
+            (super::TRACE_COUNT, Type::I32),
+        ] {
+            sink.global(&Global {
+                name: name.into(),
+                linkage: Linkage::External,
+                constant: false,
+                externally_initialized: false,
+                ty,
+                init: Some(Value::Zero),
+                align: 8,
+                absolute_symbol: false,
+                section: None,
+            });
+        }
+    }
     let numbers = drops.numbers();
     let sig = drop_signature();
     let params: Vec<Local> = (0..4).map(Local::Param).collect();

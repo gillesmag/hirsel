@@ -1,16 +1,77 @@
 //! `--dform`: the V2 D path (W3, P5) against Eval through the compute ABI's
 //! `hc_*` exports. An entry takes its argument words as its wire input and
 //! returns its result words; a module the path refuses names its owning lane.
-use super::exec::{CallSpec, MAP_KEY_HI, MAP_KEY_LO, Outcome};
+//!
+//! Beside the outcome, each call compares what Eval's `Report` says about
+//! memory and cleanup: `used`, the root's live bytes once the call has
+//! returned or failed, less the result sequence the boundary holds; and
+//! `trace`, the ids of the resources whose cleanup started, in order. A skipped or leaked drop leaves bytes in `used`; a drop run twice
+//! repeats an id in `trace` (and refunds twice); a misordered one permutes it.
+use super::exec::{CallSpec, MAP_KEY_HI, MAP_KEY_LO, Outcome, describe_outcome};
 use hirsel_core_contained::wasmtime::{
     Engine, Instance, Memory, Module as WasmModule, Store, TypedFunc,
 };
 use hirsel_core_driver::compute::{
-    ComputeKit, ComputeProfile, DformBuild, EngineDepth, dform_has_f, link_dform,
+    ComputeKit, ComputeProfile, DformBuild, EngineDepth, Observe, dform_has_f, link_dform,
 };
 use hirsel_core_eval as eval;
-use hirsel_core_ir::{Callee, Identity, Inst, Module as IrModule, Terminator, Ty};
-use std::{collections::BTreeMap, error::Error, sync::Mutex};
+use hirsel_core_ir::{Callee, FuncId, Identity, Inst, Module as IrModule, Terminator, Ty};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    sync::Mutex,
+};
+
+/// One call as G1 compares it: its outcome, and unless it stopped, the bytes
+/// it left used and its cleanup trace.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Observed {
+    pub outcome: Outcome,
+    pub used: u64,
+    pub trace: Vec<u64>,
+}
+
+impl Observed {
+    /// A stop ends the run where it is, so only its kind is compared.
+    fn new(outcome: Outcome, used: u64, trace: Vec<u64>) -> Self {
+        match outcome {
+            Outcome::Stopped(_) => Self {
+                outcome,
+                used: 0,
+                trace: Vec::new(),
+            },
+            outcome => Self {
+                outcome,
+                used,
+                trace,
+            },
+        }
+    }
+
+    /// As a `; run` line writes it: `OUTCOME | used N | trace a, b`.
+    pub fn describe(&self) -> String {
+        let trace: Vec<String> = self.trace.iter().map(u64::to_string).collect();
+        format!(
+            "{} | used {} | trace {}",
+            describe_outcome(&self.outcome),
+            self.used,
+            trace.join(", ")
+        )
+    }
+}
+
+/// Each call's outcome, `used` and `trace` on Eval.
+pub fn run_eval_observed(module: &IrModule, calls: &[CallSpec]) -> Vec<Observed> {
+    calls
+        .iter()
+        .map(|call| {
+            let args = super::exec::eval_args(module, call);
+            let run = eval::run(module, call.func, &args, call.limit);
+            let outcome = super::exec::eval_outcome(module, call, run.outcome);
+            Observed::new(outcome, run.used, run.trace)
+        })
+        .collect()
+}
 
 /// What G1 exercised: the modules by whether they hold an F function and how
 /// the D path took them, and over the modules it lowered, the instructions,
@@ -29,10 +90,10 @@ pub struct Census {
 }
 
 /// Bucket each D function's S2 depth against the W2.3 estimate.
-fn engine_census(module: &IrModule, depths: &[EngineDepth]) {
+fn engine_census(module: &IrModule, lowered: &BTreeSet<FuncId>, depths: &[EngineDepth]) {
     let mut guard = CENSUS.lock().unwrap();
     let c = guard.get_or_insert_with(Census::default);
-    let bodies = module.functions.iter().filter(|f| f.body.is_some()).count();
+    let bodies = lowered.len();
     *c.engine
         .entry("no linked body or no estimate".to_owned())
         .or_default() += bodies - depths.len();
@@ -80,7 +141,13 @@ fn variant(debug: String) -> String {
         .to_owned()
 }
 
-fn census(module: &IrModule, result: &Result<Vec<Outcome>, String>, results: &[usize]) {
+/// Census of one module: over a lowered one, only the functions the exports
+/// reach, which are the ones `compute::lowered` emits.
+fn census(
+    module: &IrModule,
+    result: &Result<(Vec<Observed>, BTreeSet<FuncId>), String>,
+    results: &[usize],
+) {
     let mut guard = CENSUS.lock().unwrap();
     let c = guard.get_or_insert_with(Census::default);
     let f = if dform_has_f(module) { "F" } else { "no F" };
@@ -89,8 +156,13 @@ fn census(module: &IrModule, result: &Result<Vec<Outcome>, String>, results: &[u
         Err(e) => refusal_owner(e).map_or("error".to_owned(), |o| format!("refused {o}")),
     };
     tally(&mut c.modules, format!("{f}: {how}"));
-    let Ok(outcomes) = result else { return };
-    for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
+    let Ok((observed, lowered)) = result else {
+        return;
+    };
+    for body in lowered
+        .iter()
+        .filter_map(|f| module.functions[f.index()].body.as_ref())
+    {
         for inst in &body.insts {
             let name = match inst {
                 Inst::Call { call } => match body.calls[call.index()].callee {
@@ -110,8 +182,8 @@ fn census(module: &IrModule, result: &Result<Vec<Outcome>, String>, results: &[u
             }
         }
     }
-    for (o, &n) in outcomes.iter().zip(results) {
-        let kind = match o {
+    for (o, &n) in observed.iter().zip(results) {
+        let kind = match &o.outcome {
             Outcome::Returned(_) => format!("Returned, {n} results"),
             Outcome::Failed(k) => format!("Failed {k:?}"),
             Outcome::Stopped(s) => format!("Stopped {s}"),
@@ -135,6 +207,7 @@ struct Hc {
     store: Store<()>,
     memory: Memory,
     control: u32,
+    observe: Observe,
     begin: TypedFunc<(u32, u32, u64, u64, u64, u64), u32>,
     run: TypedFunc<(), u32>,
     detail: TypedFunc<u32, u32>,
@@ -142,7 +215,7 @@ struct Hc {
 }
 
 impl Hc {
-    fn new(bytes: &[u8]) -> Result<Self, Box<dyn Error>> {
+    fn new(bytes: &[u8], observe: Observe) -> Result<Self, Box<dyn Error>> {
         let mut store = Store::new(&Engine::default(), ());
         let module = WasmModule::new(store.engine(), bytes)?;
         let instance = Instance::new(&mut store, &module, &[])?;
@@ -159,7 +232,53 @@ impl Hc {
             store,
             memory,
             control,
+            observe,
         })
+    }
+
+    fn u32_at(&self, at: u32) -> Result<u32, Box<dyn Error>> {
+        let mut word = [0u8; 4];
+        self.memory.read(&self.store, at as usize, &mut word)?;
+        Ok(u32::from_le_bytes(word))
+    }
+
+    fn u64_at(&self, at: u32) -> Result<u64, Box<dyn Error>> {
+        let mut word = [0u8; 8];
+        self.memory.read(&self.store, at as usize, &mut word)?;
+        Ok(u64::from_le_bytes(word))
+    }
+
+    /// The charge of the heap block whose payload is at `payload`: a block
+    /// header `{extent, previous, payer, live: u32, charge: u64}` the payload's
+    /// preceding word names.
+    fn charge(&self, payload: u32) -> Result<u64, Box<dyn Error>> {
+        let block = self.u32_at(payload - 4)?;
+        self.u64_at(block + 16)
+    }
+
+    /// After `hc_run`: the root's bytes in use, less the charge of the result
+    /// sequence the boundary holds past the call (a failure chain's cells stay
+    /// the root's, as Eval counts them), and the cleanup trace.
+    fn observed(&self, limit: u64) -> Result<(u64, Vec<u64>), Box<dyn Error>> {
+        let o = &self.observe;
+        let mut used = limit.wrapping_sub(self.u64_at(o.root_bytes + 8)?);
+        let result = self.u32_at(o.result_bytes)?;
+        if result != 0 {
+            used = used.wrapping_sub(self.charge(result)?);
+        }
+        let Some((words, count)) = o.trace else {
+            return Ok((used, Vec::new()));
+        };
+        let count = u64::from(self.u32_at(count)?);
+        if count > o.trace_cap {
+            return Err(
+                format!("{count} trace words overflow the {} recorded", o.trace_cap).into(),
+            );
+        }
+        let trace = (0..count as u32)
+            .map(|i| self.u64_at(words + 8 * i))
+            .collect::<Result<_, _>>()?;
+        Ok((used, trace))
     }
 
     /// Word `i` of the control record.
@@ -176,7 +295,10 @@ impl Hc {
         args: &[u64],
         results: &[Ty],
         bytes_limit: u64,
-    ) -> Result<Outcome, Box<dyn Error>> {
+    ) -> Result<Observed, Box<dyn Error>> {
+        let stopped = |s: String| -> Result<Observed, Box<dyn Error>> {
+            Ok(Observed::new(Outcome::Stopped(s), 0, Vec::new()))
+        };
         let input: Vec<u8> = args.iter().flat_map(|a| a.to_le_bytes()).collect();
         let begun = self.begin.call(
             &mut self.store,
@@ -191,15 +313,23 @@ impl Hc {
         );
         match begun {
             Ok(OK) => {}
-            Ok(RUN_STOP) => return Ok(Outcome::Stopped("HostMemory".into())),
+            Ok(RUN_STOP) => return stopped("HostMemory".into()),
             Ok(other) => return Err(format!("hc_begin returned {other}").into()),
-            Err(trap) => return Ok(Outcome::Stopped(format!("WasmTrap({trap})"))),
+            Err(trap) => return stopped(format!("WasmTrap({trap})")),
         }
         let at = self.control(2)?;
         self.memory.write(&mut self.store, at as usize, &input)?;
+        if let Some((_, count)) = self.observe.trace {
+            self.memory
+                .write(&mut self.store, count as usize, &[0; 4])?;
+        }
         let status = match self.run.call(&mut self.store, ()) {
             Ok(status) => status,
-            Err(trap) => return Ok(Outcome::Stopped(format!("WasmTrap({trap})"))),
+            Err(trap) => return stopped(format!("WasmTrap({trap})")),
+        };
+        let (used, trace) = match status {
+            OK | GUEST_FAILURE => self.observed(bytes_limit)?,
+            _ => (0, Vec::new()),
         };
         let outcome = match status {
             OK => {
@@ -235,24 +365,24 @@ impl Hc {
                 }
                 Outcome::Failed(kinds)
             }
-            RUN_STOP => return Ok(Outcome::Stopped("HostMemory".into())),
+            RUN_STOP => return stopped("HostMemory".into()),
             other => return Err(format!("hc_run returned {other}").into()),
         };
         match self.release.call(&mut self.store, ())? {
-            OK => Ok(outcome),
+            OK => Ok(Observed::new(outcome, used, trace)),
             other => Err(format!("hc_release returned {other}").into()),
         }
     }
 }
 
-/// Each call's outcome on the D path, or the D path's refusal of the module.
+/// Each call as the D path observed it, or the D path's refusal of the module.
 pub fn run_dform_module(
     module: &IrModule,
     exports: &[Identity],
     calls: &[CallSpec],
     kit: &ComputeKit,
     profile: ComputeProfile,
-) -> Result<Vec<Outcome>, Box<dyn Error>> {
+) -> Result<Vec<Observed>, Box<dyn Error>> {
     let arity: Vec<usize> = calls
         .iter()
         .map(|c| {
@@ -263,10 +393,10 @@ pub fn run_dform_module(
     let result = run_lowered(module, exports, calls, kit, profile);
     census(
         module,
-        &result.as_ref().map(Vec::clone).map_err(|e| e.to_string()),
+        &result.as_ref().map(Clone::clone).map_err(|e| e.to_string()),
         &arity,
     );
-    result
+    result.map(|(observed, _)| observed)
 }
 
 fn run_lowered(
@@ -275,36 +405,37 @@ fn run_lowered(
     calls: &[CallSpec],
     kit: &ComputeKit,
     profile: ComputeProfile,
-) -> Result<Vec<Outcome>, Box<dyn Error>> {
+) -> Result<(Vec<Observed>, BTreeSet<FuncId>), Box<dyn Error>> {
     // The release build, whose partitions hold many bodies (P1), and every
     // body in its own object, so each call between bodies crosses objects
     // (P2, P4); built on one worker and on four, the bytes are the same (P6,
-    // G6), and both builds reach the same outcomes.
+    // G6), and both builds reach the same outcomes, `used` and trace.
     let release = link_dform(module, exports, kit, profile, &DformBuild::new())?;
-    engine_census(module, &release.depths);
+    engine_census(module, &release.lowered, &release.depths);
     let split = |workers| DformBuild {
         bound: 1,
         workers,
         cache: None,
     };
-    let wasm = link_dform(module, exports, kit, profile, &split(4))?.wasm;
-    if link_dform(module, exports, kit, profile, &split(1))?.wasm != wasm {
+    let apart = link_dform(module, exports, kit, profile, &split(4))?;
+    if link_dform(module, exports, kit, profile, &split(1))?.wasm != apart.wasm {
         return Err("the module links to different bytes on 1 and 4 workers".into());
     }
-    let out = run_calls(module, exports, calls, &release.wasm)?;
-    let apart = run_calls(module, exports, calls, &wasm)?;
+    let out = run_calls(module, exports, calls, &release.wasm, &release.observe)?;
+    let apart = run_calls(module, exports, calls, &apart.wasm, &apart.observe)?;
     // A trap's message names code offsets, which differ between the builds.
-    let kind = |o: &Outcome| match o {
+    let outcome = |o: &Observed| match &o.outcome {
         Outcome::Stopped(stop) => Outcome::Stopped(variant(stop.clone())),
-        o => o.clone(),
+        _ => o.outcome.clone(),
     };
+    let kind = |o: &Observed| (outcome(o), o.used, o.trace.clone());
     if !out.iter().map(kind).eq(apart.iter().map(kind)) {
         return Err(format!(
             "the release build reached {out:?}, the build of one body per object {apart:?}"
         )
         .into());
     }
-    Ok(out)
+    Ok((out, release.lowered))
 }
 
 fn run_calls(
@@ -312,8 +443,9 @@ fn run_calls(
     exports: &[Identity],
     calls: &[CallSpec],
     wasm: &[u8],
-) -> Result<Vec<Outcome>, Box<dyn Error>> {
-    let mut hc = Hc::new(wasm)?;
+    observe: &Observe,
+) -> Result<Vec<Observed>, Box<dyn Error>> {
+    let mut hc = Hc::new(wasm, observe.clone())?;
     let export_ids: BTreeMap<Identity, u32> = exports.iter().cloned().zip(0..).collect();
     let mut out = Vec::with_capacity(calls.len());
     for call in calls {
@@ -321,8 +453,8 @@ fn run_calls(
         let s = &module.signatures[f.signature.index()];
         let id = export_ids[&module.identity(f.instance)];
         let outcome = hc.invoke(id, &call.args, &s.results, call.limit)?;
-        if matches!(outcome, Outcome::Stopped(_)) {
-            hc = Hc::new(wasm)?;
+        if matches!(outcome.outcome, Outcome::Stopped(_)) {
+            hc = Hc::new(wasm, observe.clone())?;
         }
         out.push(outcome);
     }
