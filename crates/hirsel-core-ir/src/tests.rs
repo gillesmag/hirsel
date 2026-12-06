@@ -355,8 +355,19 @@ b4:
 
 #[test]
 fn well_formedness_rejects_producer_mistakes() {
-    let head = "core v1\nsig g0 = (i32, i32) -> (i32)\nsig g1 = (u64) -> (ptr)\nsig g2 = (u64) -> never\nsig g3 = () -> (ptr)\ninst n0 = p@0/m/f [] []\ninst n1 = p@0/m/stop [] []\nfn f0 = n0 g0 {\n";
-    let tail = "fn f1 = n1 g2 extern\n";
+    let head = "core v1\ntype t0 = own \"Chain\" | End { } | Link { next: box t0 }\ntype t1 = own \"Holder\" { root: box t0 }\nsig g0 = (i32, i32) -> (i32)\nsig g1 = (u64) -> (ptr)\nsig g2 = (u64) -> never\nsig g3 = () -> (ptr)\nsig g4 = (&mut t0, &mut t0) -> ()\ninst n0 = p@0/m/f [] []\ninst n1 = p@0/m/stop [] []\ninst n2 = p@0/m/both [] []\nfn f0 = n0 g0 {\n";
+    let tail = "fn f1 = n1 g2 extern\nfn f2 = n2 g4 extern\n";
+    // s0 holds a box of a one-word Chain, allocated `size` bytes; `then` runs
+    // while it is set.
+    let boxed = |size: u64, then: &str| {
+        format!(
+            "slot s0 = t1\naddr a0 = s0 field 0 : ptr\naddr a1 = s0 field 0 deref : t0\naddr a2 = s0 field 0 deref : t0\naddr a3 = s0 : t1\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  address a3\n  v2: u64 = const {size}\n  v7: u64 = const 16\n  v3: ptr, v4: u64 = alloc for box t0 v2 align 8 charge v7\n  v5: ptr = const 0x0\n  v6: bool = ne v3, v5\n  branch v6, b1, b2\nb1:\n  store a0, v3\n  address a1\n  address a2\n  set_case a1, 0\n{then}  drop a3 t1\n  dead s0\n  return v0\nb2:\n  dead s0\n  return v0\n}}\n"
+        )
+    };
+    wf::module(&parse(&format!("{head}{}{tail}", boxed(8, ""))).unwrap())
+        .expect("a box block the size of its payload is well formed");
+    let short_box = boxed(1, "");
+    let aliased_mut = boxed(8, "  call f2 g4 (&a1, &a2)\n");
     let ok =
         "b0(v0: i32, v1: i32):\n  v2: i32 = add v0, v1 fail b1\n  return v2\nb1:\n  propagate\n}\n";
     wf::module(&parse(&format!("{head}{ok}{tail}")).unwrap())
@@ -479,6 +490,25 @@ fn well_formedness_rejects_producer_mistakes() {
         (
             "slot s0 = i32\naddr a0 = s0 : i32\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: bool = lt v0, v1\n  branch v2, b1, b2\nb1:\n  dead s0\n  jump b2\nb2:\n  store a0, v1\n  v3: i32 = read a0\n  return v3\n}\n",
             "b2: s0 is used after its storage ends",
+        ),
+        // Bug (VCMP-01): an address states a type its place does not have, so an
+        // 8-byte store lands in a 1-byte slot
+        (
+            "slot s0 = u8\naddr a0 = s0 : u64\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u64 = const 7\n  store a0, v2\n  dead s0\n  return v0\n}\n",
+            "a0: the address states Value(Scalar(U64)) where its place is Value(Scalar(U8))",
+        ),
+        // Bug (VCMP-02): a box block smaller than its payload, which engines then
+        // write past
+        (short_box.as_str(), "does not cover its 8 bytes"),
+        // Bug (VCMP-04): `deref` of a u64 slot reads a stored integer as a pointer
+        (
+            "slot s0 = u64\naddr a0 = s0 : u64\naddr a1 = s0 deref : u64\nb0(v0: i32, v1: i32):\n  live s0\n  address a0\n  v2: u64 = const 7\n  store a0, v2\n  address a1\n  v3: u64 = read a1\n  dead s0\n  return v0\n}\n",
+            "a1: deref of a place that holds no pointer",
+        ),
+        // Bug (VCMP-05): two `mut` loans of one place behind a box
+        (
+            aliased_mut.as_str(),
+            "a mut place overlaps another argument",
         ),
     ];
     // An address evaluated on each arm before the join is defined on every path.

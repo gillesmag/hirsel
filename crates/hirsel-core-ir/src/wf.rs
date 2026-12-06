@@ -9,6 +9,7 @@
 use crate::decode::{Debit, DecodeBudget, DecodeLimit};
 use crate::*;
 
+mod alloc_size;
 mod available;
 mod columns;
 use columns::field_wf;
@@ -286,6 +287,9 @@ struct Ctx<'a> {
     views: Vec<(ValueId, Loan)>,
     /// The address each `pointer` instruction's result was taken from.
     pointers: std::collections::HashMap<ValueId, AddressId>,
+    /// By address: the place its typed walk reaches, when the stated type
+    /// disagrees with it (`places::agrees`), so no instruction may rely on it.
+    disagrees: Vec<Option<String>>,
 }
 
 impl Ctx<'_> {
@@ -395,21 +399,6 @@ impl Ctx<'_> {
             _ => self.writes(a),
         }
     }
-    /// Whether `a` and `b` provably share bytes: one is the other or lies
-    /// inside it (same root, one path a prefix of the other).
-    fn overlaps(&self, a: AddressId, b: AddressId) -> bool {
-        match (self.root(a), self.root(b)) {
-            (Some((x, p)), Some((y, q))) => x == y && (p.starts_with(&q) || q.starts_with(&p)),
-            _ => false,
-        }
-    }
-    fn place(&self, a: AddressId) -> Result<PlaceTy, String> {
-        self.b
-            .addresses
-            .get(a.index())
-            .map(|a| a.ty)
-            .ok_or_else(|| format!("a{} out of range", a.0))
-    }
 }
 
 pub fn body(m: &Module, sig: &Signature, b: &Body) -> R {
@@ -471,6 +460,7 @@ fn body_with_layouts(
         defined,
         views,
         pointers,
+        disagrees: Vec::new(),
     };
     need(!b.blocks.is_empty(), || "no entry block".into()).map_err(Error::Invalid)?;
     need(b.terminators.len() == b.blocks.len(), || {
@@ -527,6 +517,7 @@ fn body_with_layouts(
         }
         places::address(m, b, &mut ats, i, a, |_, _, _| {}).map_err(Error::Invalid)?;
     }
+    places::disagreements(m, b, &ats, &mut c.disagrees, &scratch)?;
     c.chains(&scratch)?;
     // Entry parameters follow the signature.
     let entry: Vec<Ty> = c
@@ -646,6 +637,7 @@ fn body_with_layouts(
         )));
     }
     drop((c, ats, scratch));
+    alloc_size::check(m, b, layouts.recipes()?, budget)?;
     no_catch(b, budget)?;
     available::check(b, budget)?;
     frame::obligations(m, b, budget)?;
@@ -1009,7 +1001,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
             need(kind && t == c.ty(result)?, || format!("{op:?} on {t:?}"))
         }
         Inst::Address { address, fail } => {
-            c.place(address)?;
+            c.range(address)?;
             c.fail(fail, inst.can_fail(c.b))
         }
         Inst::Read {
@@ -1179,8 +1171,8 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         }
         Inst::Copy { to, from, bytes } | Inst::Move { to, from, bytes } => {
             c.writes(to)?;
-            c.place(to)?;
-            c.place(from)?;
+            c.range(to)?;
+            c.range(from)?;
             c.is(bytes, Ty::Scalar(Scalar::U64))
         }
         Inst::Case { result, address } => {
@@ -1216,7 +1208,7 @@ fn inst_wf(c: &mut Ctx, inst: &Inst) -> R {
         Inst::Pointer { result, address } => {
             c.def(result)?;
             c.is(result, Ty::Ptr)?;
-            c.place(address).map(|_| ())
+            c.range(address).map(|_| ())
         }
         Inst::LimitEnter {
             admitted,

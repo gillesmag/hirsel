@@ -75,14 +75,22 @@ impl Derive<'_> {
         Ok(())
     }
     /// The code of function field `field` (0 encoder, 1 decoder, 2 describer) of the
-    /// codec at `at`: the field is a `StaticFn`, its descriptor's first word the code.
+    /// codec at `at`: the field is a `StaticFn` word (`u64` in the codec's row),
+    /// read through its own address as the descriptor pointer it holds; the
+    /// descriptor's first word is the code.
     fn field_fn(c: &mut Code, at: AddressId, field: u32) -> ValueId {
         let f = Self::address(
             c,
             AddressBase::Address(at),
             &[Step::Field(field)],
-            PlaceTy::Value(Ty::Ptr),
+            PlaceTy::Value(Ty::Scalar(Scalar::U64)),
         );
+        let word = c.value(Ty::Ptr);
+        c.inst(Inst::Pointer {
+            result: word,
+            address: f,
+        });
+        let f = Self::address(c, AddressBase::Value(word), &[], PlaceTy::Value(Ty::Ptr));
         let descriptor = c.read_at(f, Ty::Ptr);
         let code = Self::address(
             c,

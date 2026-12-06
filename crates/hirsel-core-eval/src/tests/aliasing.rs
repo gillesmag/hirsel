@@ -129,6 +129,14 @@ fn loans_stop_producer_aliasing() {
         let err = wf::module(&m).expect_err("a write into a view parameter");
         assert!(err.contains("writes a view parameter's place"), "got `{err}`");
     }
+    // Bug (VCMP-05): a write behind a box the view parameter holds, which the
+    // root walk used to give up on at the `deref`
+    let boxed = "core v1\ntype t0 = own \"Chain\" | End { } | Link { next: box t0 }\ntype t1 = own \"Holder\" { root: box t0 }\nsig g0 = (&view t1) -> ()\ninst n0 = p@0/m/f [] []\nfn f0 = n0 g0 {\n  addr a0 = v0 : t1\n  addr a1 = a0 field 0 deref : t0\nb0(v0: ptr):\n  address a0\n  address a1\n  set_case a1, 0\n  return\n}\n";
+    let err = wf::module(&parse(boxed).unwrap()).expect_err("a write behind a view's box");
+    assert!(
+        err.contains("writes a view parameter's place"),
+        "got `{err}`"
+    );
 }
 /// Storage roles (crate docs, "Roles"): the evaluator stops a run whose accesses
 /// break a role's claim, and the derivation claims nothing a valid body breaks.

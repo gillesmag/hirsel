@@ -591,7 +591,9 @@ impl Function<'_, '_, '_> {
                 } else {
                     let bytes = self.get(bytes);
                     if !self.small_copy(to, from, bytes) {
-                        self.c_call(native_import::memcpy, &[p, p, u], &[p], &[to, from, bytes])?;
+                        // The ranges may overlap (`Inst::Copy`); the piece and
+                        // small copies above load every byte before storing.
+                        self.c_call(native_import::memmove, &[p, p, u], &[p], &[to, from, bytes])?;
                     }
                 }
             }

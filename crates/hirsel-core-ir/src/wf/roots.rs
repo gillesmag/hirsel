@@ -1,6 +1,14 @@
 use super::*;
 
 impl Ctx<'_> {
+    /// Whether `a` and `b` provably share bytes: one is the other or lies
+    /// inside it (same root, one path a prefix of the other).
+    pub(super) fn overlaps(&self, a: AddressId, b: AddressId) -> bool {
+        match (self.root(a), self.root(b)) {
+            (Some((x, p)), Some((y, q))) => x == y && (p.starts_with(&q) || q.starts_with(&p)),
+            _ => false,
+        }
+    }
     /// The address `a`'s base resolves through: its base address, or the address
     /// a `pointer` result was taken from. `None` at a root (a slot, a `view` or
     /// `take` parameter, or a pointer of unknown origin). [`Self::chains`]
@@ -15,18 +23,17 @@ impl Ctx<'_> {
             _ => None,
         }
     }
-    /// The place `a` names within its allocation: the root (a slot or an
-    /// incoming pointer) and every step from it, following [`Self::up`]. `None`
-    /// past a `deref` step, which leaves for another allocation, or at an
-    /// address out of range.
+    /// The place `a` names: the root (a slot or an incoming pointer) and every
+    /// step from it, following [`Self::up`], `deref` steps included. A place
+    /// behind a pointer the root holds is still the root's: a write through a
+    /// `view` parameter's box writes the viewed value, and two places share
+    /// bytes when one path is a prefix of the other. `None` at an address out
+    /// of range.
     pub(super) fn root(&self, mut a: AddressId) -> Option<(AddressBase, Vec<Step>)> {
         let mut path = Vec::new();
         loop {
             let info = self.b.addresses.get(a.index())?;
             let steps = info.steps.get(&self.b.pools.steps).unwrap_or_default();
-            if steps.iter().any(|s| matches!(s, Step::Deref)) {
-                return None;
-            }
             path.extend(steps.iter().rev().copied());
             match self.up(a) {
                 Some(x) => a = x,

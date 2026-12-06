@@ -598,11 +598,9 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
                 self.touch(to, places[to.index()].0, n, true);
                 work_tally::bytes(n as u64);
                 let (f, t) = (places[from.index()].0, places[to.index()].0);
-                assert!(
-                    f == t || split(f).0 != split(t).0 || f + n as u64 <= t || t + n as u64 <= f,
-                    "copy of {n} bytes between overlapping ranges"
-                );
                 self.read_marked(f, n);
+                // The whole source is read before the target is written: the
+                // ranges may overlap.
                 let mut small = [0u8; 64];
                 if n <= small.len() {
                     small[..n].copy_from_slice(self.get(f, n));

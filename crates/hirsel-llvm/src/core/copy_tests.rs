@@ -437,8 +437,9 @@ int main(void) {
 }
 
 /// A view of a page's nonzero-offset row used to copy the entire row.
-/// Count the actual native memcpy traffic and check the address against the
-/// caller's page. Calling the ordinary destination entry calibrates each counter.
+/// Count the actual native memmove traffic (`copy` may overlap) and check the
+/// address against the caller's page. Calling the ordinary destination entry
+/// calibrates each counter.
 #[test]
 fn borrowed_page_row_copies_no_bytes() {
     use hirsel_core_ids::ContentHash;
@@ -498,10 +499,10 @@ b0(v0: ptr, v1: ptr):
 #include <stdio.h>
 #include <string.h>
 static uint64_t copy_bytes;
-extern void *__real_memcpy(void*, const void*, size_t);
-void *__wrap_memcpy(void *d, const void *s, size_t n) {{
+extern void *__real_memmove(void*, const void*, size_t);
+void *__wrap_memmove(void *d, const void *s, size_t n) {{
     copy_bytes += n;
-    return __real_memcpy(d, s, n);
+    return __real_memmove(d, s, n);
 }}
 int main(void) {{
     uint64_t page[1024] = {{0}};
@@ -533,7 +534,7 @@ int main(void) {{
                 .args([
                     "-std=c11",
                     "-no-pie",
-                    "-Wl,--wrap=memcpy",
+                    "-Wl,--wrap=memmove",
                     "row.c",
                     "row.o",
                     "-o",

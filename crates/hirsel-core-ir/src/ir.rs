@@ -337,9 +337,12 @@ pub enum Inst {
     FrameRefund {
         storage: AddressId,
     },
-    /// Copy `bytes` bytes from the place `from` to the place `to`. The two ranges
-    /// are the same or do not overlap (the evaluator stops the run otherwise). A move of a non-plain value is this copy; the source is then moved
-    /// out and its drop flag cleared by the producer. Growth copies the old storage.
+    /// Copy `bytes` bytes from the place `from` to the place `to` as if through a
+    /// temporary buffer: the two ranges may overlap, as no check of an admitted
+    /// body can prove two runtime places apart, so every engine reads the whole
+    /// source before it writes. A move of a non-plain value is this copy; the
+    /// source is then moved out and its drop flag cleared by the producer. Growth
+    /// copies the old storage.
     Copy {
         to: AddressId,
         from: AddressId,

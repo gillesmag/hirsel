@@ -607,18 +607,6 @@ fn slot_marks_stop_kernel_mistakes() {
     .unwrap();
     wf::module(&unit).unwrap();
     eval::run(&unit, FuncId(0), &[], u64::MAX);
-    // Bug: a run move within one block lowers to a copy whose ranges overlap, which
-    // a native memcpy may garble (FORM #90 refuses it). Bytes 0..16 onto 8..24.
-    let overlap = parse(
-        "core v1\nsig g0 = () -> ()\ninst n0 = core@1/m/k [] []\nfn f0 = n0 g0 {\n  addr a0 = v1 : u64\n  addr a1 = v1 byte v3 : u64\nb0:\n  v0: u64 = const 24\n  v1: ptr, v2: u64 = alloc for seq u64 v0 align 8 charge v0\n  v3: u64 = const 8\n  v4: u64 = const 16\n  address a0\n  address a1\n  copy a1, a0, v4\n  free v1 charge v0\n  return\n}\n",
-    )
-    .unwrap();
-    wf::module(&overlap).unwrap();
-    let stop = std::panic::catch_unwind(|| eval::run(&overlap, FuncId(0), &[], u64::MAX))
-        .err()
-        .and_then(|e| e.downcast::<String>().ok())
-        .expect("an overlapping copy stops the run");
-    assert!(stop.contains("overlapping"), "{stop}");
 }
 
 /// `grow` replaces a carrier's owned block (crate docs, "Growth"). A list of

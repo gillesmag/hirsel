@@ -997,10 +997,10 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
         let payload = self.layout_size(item, false, n)?;
         let u = Ty::Scalar(Scalar::U64);
         let size = if kind.is_some() {
-            let one = self.konst(u, 1, n)?;
+            // The count word, then the payload: a layout size, so the sum
+            // cannot wrap and admission evaluates it (`wf/alloc_size.rs`).
             let header = self.konst(u, 8, n)?;
-            // Physical exhaustion is a host stop after logical admission.
-            self.runtime_charge(payload, one, header, n)?
+            (self.list_arith(ArithOp::Add, ArithMode::Wrapping, payload, header, n)).0
         } else {
             payload
         };

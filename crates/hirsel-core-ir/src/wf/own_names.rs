@@ -485,11 +485,12 @@ pub(super) struct LayoutFact {
     pub(super) drops: bool,
 }
 
-/// Keep only the facts ownership needs from the module's checked layouts.
+/// The module's checked layouts, and the facts ownership needs from them.
 pub(super) struct Layouts<'s, 'b> {
     module: &'s Module,
     scratch: &'s Debit<'b>,
     rows: Option<Vec<LayoutFact>>,
+    recipes: Vec<hirsel_core_layout::RecipeRow>,
 }
 
 impl<'s, 'b> Layouts<'s, 'b> {
@@ -498,13 +499,13 @@ impl<'s, 'b> Layouts<'s, 'b> {
             module,
             scratch,
             rows: None,
+            recipes: Vec::new(),
         }
     }
 
     pub(super) fn rows(&mut self) -> Result<&[LayoutFact], Error> {
         if self.rows.is_none() {
-            let work = self.scratch.scratch();
-            let recipes = layouts(self.module, &work)?;
+            let recipes = layouts(self.module, self.scratch)?;
             let mut facts = Vec::new();
             self.scratch.reserve(&mut facts, recipes.len())?;
             facts.extend(recipes.iter().map(|recipe| LayoutFact {
@@ -516,8 +517,15 @@ impl<'s, 'b> Layouts<'s, 'b> {
                 drops: recipe.drop.is_some(),
             }));
             self.rows = Some(facts);
+            self.recipes = recipes;
         }
         Ok(self.rows.as_deref().expect("layout facts initialized"))
+    }
+
+    /// The module's checked layouts themselves.
+    pub(super) fn recipes(&mut self) -> Result<&[hirsel_core_layout::RecipeRow], Error> {
+        self.rows()?;
+        Ok(&self.recipes)
     }
 }
 

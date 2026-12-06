@@ -2,6 +2,8 @@
 use super::*;
 use hirsel_core_layout::{FieldTy, Layout, Repr, TypeRef, field_size};
 
+mod copy;
+
 /// A C argument the x86-64 ABI zero-extends.
 pub(super) fn zeroext(ty: Type, value: impl Into<Value>) -> CArg {
     (Parameter::extended(ty, Extension::Zero), value.into())
@@ -901,53 +903,7 @@ impl FunctionEmitter<'_> {
             Inst::FrameAdmit { .. } | Inst::FrameActive { .. } | Inst::FrameRefund { .. } => {
                 self.frame(inst);
             }
-            Inst::Copy { to, from, bytes } => {
-                let sig = self.function.map(|f| {
-                    &self.module.signatures[self.module.functions[f.index()].signature.index()]
-                });
-                let length = self.constants[bytes.index()];
-                let pieces = hirsel_core_ir::native_layout::copies::split(
-                    self.module,
-                    self.recipes,
-                    self.body,
-                    sig,
-                    to,
-                    from,
-                    length,
-                );
-                let scopes = self.access_facts(&[to, from]);
-                let to = self.address(to);
-                let from = self.address(from);
-                if let Some(split) = pieces {
-                    let align = split.align;
-                    for (at, width) in split.pieces {
-                        let ty = Type::Int(8 * width as u32);
-                        let memory = Memory {
-                            align: width.min(align) as u32,
-                            scopes: scopes.clone(),
-                            ..Memory::default()
-                        };
-                        let (src, dst) = (self.offset(&from, at), self.offset(&to, at));
-                        let value = self.load_with(&ty, &src, &memory);
-                        self.store_with(&ty, &value, &dst, &memory);
-                    }
-                    return Ok(());
-                }
-                // The inline intrinsic has the same nonoverlap contract but
-                // requires LLVM to emit the small copy without a library call.
-                let (name, n) = match self.constants[bytes.index()] {
-                    Some(n @ 1..=16) => ("llvm.memcpy.inline.p0.p0.i64", int(n)),
-                    _ => ("llvm.memcpy.p0.p0.i64", self.numeric(bytes)),
-                };
-                self.intrinsic_void_with_attrs(
-                    name,
-                    &[ptr(to), ptr(from), word(n), arg(Type::I1, FALSE)],
-                    &CallAttrs {
-                        scopes,
-                        ..CallAttrs::default()
-                    },
-                );
-            }
+            Inst::Copy { to, from, bytes } => self.copy_places(to, from, bytes),
             // No alias scopes: the two places may be the same storage.
             Inst::Move { to, from, bytes } => {
                 let (to, from) = (self.address(to), self.address(from));

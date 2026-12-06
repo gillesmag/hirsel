@@ -3,19 +3,41 @@
 //! knows, as both native engines walk it. A record field typed as a holder
 //! (`arc t`, a box) is a counted or boxed pointer, not `t`'s row: a field of
 //! the payload follows a `deref` step, or a place rooted at the payload itself.
+//! Only a place that holds a pointer is dereferenced.
+//!
+//! Where a walk from a slot knows the place it reaches, an instruction that
+//! relies on an address's stated type (a read, a store, a drop, a loan)
+//! requires the two to agree ([`agrees`]). That catches producer mistakes; it
+//! is not a boundary against a hostile producer. A `byte` or `index` step
+//! takes its place from the address's stated type, even on a walk from a slot
+//! (`slot s0 = u8`, `s0 index v : u64` stores 8 bytes into 1), and a walk from
+//! a pointer value knows nothing of its pointee, so both are the producer's
+//! word.
 
 use super::{Ctx, R, need};
+use crate::decode::Debit;
 use crate::*;
-use hirsel_core_layout::{FieldTy, Repr};
+use hirsel_core_layout::{Body as RowBody, Carried, FieldTy, Repr};
 
 /// What the walk knows about the place an address prefix names.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum At {
     Declared(TypeId),
     Pointer(TypeId),
     Counted(TypeId),
     Array(FieldTy, u64),
-    Other,
+    Value(Ty),
+    /// A field form with no row of its own (a carrier, a handle, a callable).
+    Field(FieldTy),
+    /// Behind a pointer value: the address's stated type is all there is.
+    Untyped,
+}
+
+/// An address's place and whether the walk to it is typed from its root.
+#[derive(Clone)]
+pub(super) struct Walked {
+    pub(super) at: At,
+    pub(super) typed: bool,
 }
 
 fn held(m: &Module, t: TypeId) -> At {
@@ -25,13 +47,113 @@ fn held(m: &Module, t: TypeId) -> At {
     }
 }
 
+fn stated(m: &Module, p: PlaceTy) -> At {
+    match p {
+        PlaceTy::Declared(t) => held(m, t),
+        PlaceTy::Value(v) => At::Value(v),
+    }
+}
+
 fn field_at(m: &Module, f: &FieldTy) -> At {
     match f.projection_type(&m.types) {
         FieldTy::Inline(t) => held(m, TypeId(t.0)),
         FieldTy::Box(t) => At::Pointer(TypeId(t.0)),
         FieldTy::Rc(t) | FieldTy::Arc(t) | FieldTy::Shared(t) => At::Counted(TypeId(t.0)),
         FieldTy::Array(e, n) => At::Array((**e).clone(), *n),
-        _ => At::Other,
+        FieldTy::Scalar(s) => At::Value(Ty::Scalar(*s)),
+        FieldTy::Vector(v) => At::Value(Ty::Vector(*v)),
+        FieldTy::Fn => At::Value(Ty::Ptr),
+        other => At::Field(other.clone()),
+    }
+}
+
+/// A place of a one-field own record is that field's place: the same bytes,
+/// read and dropped the same way (`Box[T]` over a `box T` field, `List[T]`
+/// over a `seq T`).
+fn unwrap(m: &Module, mut at: At) -> At {
+    for _ in 0..=m.types.len() {
+        let At::Declared(t) = at else { break };
+        match m.types.get(t.index()) {
+            Some(r) if matches!(r.repr, Repr::Own | Repr::Scoped) => match &r.body {
+                RowBody::Record(fields) if fields.len() == 1 => at = field_at(m, &fields[0].ty),
+                _ => break,
+            },
+            _ => break,
+        }
+    }
+    at
+}
+
+/// Whether a place the walk reached may be used as `ty`: the same place
+/// after [`unwrap`]; a holder's pointer word, or a callable's code word, as
+/// `ptr`; a handle's word (opaque to CoreIR) as `ptr` or `u64`; or a row carried as one scalar word (an
+/// enumeration's tag, FORM #78) as that word.
+pub(super) fn agrees(m: &Module, at: &At, ty: PlaceTy) -> bool {
+    let (walked, stated) = (unwrap(m, at.clone()), unwrap(m, stated(m, ty)));
+    match (&walked, &stated) {
+        (At::Untyped, _) => true,
+        _ if walked == stated => true,
+        (At::Pointer(_) | At::Counted(_), At::Value(Ty::Ptr)) => true,
+        (At::Field(FieldTy::Handle(_)), At::Value(Ty::Ptr | Ty::Scalar(Scalar::U64))) => true,
+        // A callable's first word is its code.
+        (At::Field(FieldTy::OwnFn | FieldTy::Borrow), At::Value(Ty::Ptr)) => true,
+        (At::Declared(t), At::Value(v)) => m
+            .types
+            .get(t.index())
+            .is_some_and(|r| r.carried == Carried::Value(*v)),
+        _ => false,
+    }
+}
+
+impl Ctx<'_> {
+    /// The type an instruction may rely on address `a` to name.
+    pub(super) fn place(&self, a: AddressId) -> Result<PlaceTy, String> {
+        let ty = self.range(a)?;
+        if let Some(Some(at)) = self.disagrees.get(a.index()) {
+            return Err(format!(
+                "a{}: the address states {ty:?} where its place is {at}",
+                a.0
+            ));
+        }
+        Ok(ty)
+    }
+    /// Address `a`'s stated type, for an instruction that takes only its bytes
+    /// (`address`, `pointer`, a `copy` of a stated length).
+    pub(super) fn range(&self, a: AddressId) -> Result<PlaceTy, String> {
+        self.b
+            .addresses
+            .get(a.index())
+            .map(|a| a.ty)
+            .ok_or_else(|| format!("a{} out of range", a.0))
+    }
+}
+
+/// Each address's [`describe`]d place where its walk is typed and its stated
+/// type disagrees ([`agrees`]), else `None`.
+pub(super) fn disagreements(
+    m: &Module,
+    b: &Body,
+    ats: &[Walked],
+    out: &mut Vec<Option<String>>,
+    scratch: &Debit<'_>,
+) -> Result<(), super::Error> {
+    scratch.reserve(out, ats.len())?;
+    out.extend(
+        ats.iter()
+            .zip(&b.addresses)
+            .map(|(w, a)| (w.typed && !agrees(m, &w.at, a.ty)).then(|| describe(m, &w.at))),
+    );
+    Ok(())
+}
+
+/// The place `at` names, for a refusal.
+pub(super) fn describe(m: &Module, at: &At) -> String {
+    let row = |t: &TypeId| m.types.get(t.index()).map_or("?", |r| r.name.as_str());
+    match at {
+        At::Declared(t) => format!("a {}", row(t)),
+        At::Pointer(t) => format!("a pointer to a {}", row(t)),
+        At::Counted(t) => format!("a counted pointer to a {}", row(t)),
+        other => format!("{other:?}"),
     }
 }
 
@@ -40,24 +162,22 @@ fn field_at(m: &Module, f: &FieldTy) -> At {
 pub(super) fn address(
     m: &Module,
     b: &Body,
-    ats: &mut Vec<At>,
+    ats: &mut Vec<Walked>,
     i: usize,
     a: &AddressInfo,
     mut element: impl FnMut(ValueId, u64, &FieldTy),
 ) -> R {
     let steps = a.steps.get(&b.pools.steps).ok_or("steps out of pool")?;
-    let declared = |p: PlaceTy| match p {
-        PlaceTy::Declared(t) => At::Declared(t),
-        _ => At::Other,
-    };
-    let mut at = match a.base {
-        AddressBase::Slot(s) => match b.slots[s.index()] {
-            PlaceTy::Declared(t) => held(m, t),
-            _ => At::Other,
+    let Walked { mut at, typed } = match a.base {
+        AddressBase::Slot(s) => Walked {
+            at: stated(m, b.slots[s.index()]),
+            typed: true,
         },
         AddressBase::Address(x) => ats[x.index()].clone(),
-        AddressBase::Value(_) if steps.is_empty() => declared(a.ty),
-        AddressBase::Value(_) => At::Other,
+        AddressBase::Value(_) => Walked {
+            at: At::Untyped,
+            typed: false,
+        },
     };
     for (k, s) in steps.iter().enumerate() {
         at = match *s {
@@ -70,11 +190,12 @@ pub(super) fn address(
                     format!("a{i}: index is not an integer")
                 })?;
                 match (*s, at) {
-                    (Step::Byte(_), _) => declared(a.ty),
-                    (Step::Index(_), _) => match a.ty {
-                        PlaceTy::Declared(t) => held(m, t),
-                        _ => At::Other,
-                    },
+                    // Raw storage the producer lays out: never a scalar or a
+                    // pointer word, whose bytes beyond would be another place.
+                    (Step::Byte(_), At::Value(_) | At::Pointer(_) | At::Counted(_)) => {
+                        return Err(format!("a{i}: byte step into a word"));
+                    }
+                    (Step::Byte(_) | Step::Index(_), _) => stated(m, a.ty),
                     (_, At::Array(e, len)) => {
                         element(v, len, &e);
                         field_at(m, &e)
@@ -85,15 +206,22 @@ pub(super) fn address(
             // FORM #113: a carrier word is a leaf of its word's type.
             Step::Seq(w) => {
                 need(
-                    k + 1 == steps.len() && a.ty == PlaceTy::Value(w.ty()),
-                    || format!("a{i}: a seq word must be the last step, typed as the word"),
+                    k + 1 == steps.len()
+                        && a.ty == PlaceTy::Value(w.ty())
+                        && matches!(unwrap(m, at), At::Untyped | At::Field(FieldTy::Seq(_))),
+                    || {
+                        format!(
+                            "a{i}: a seq word must be the last step of a carrier, typed as the word"
+                        )
+                    },
                 )?;
-                At::Other
+                At::Value(w.ty())
             }
             Step::Deref => match at {
                 At::Pointer(t) => At::Declared(t),
                 At::Counted(t) => held(m, t),
-                _ => At::Other,
+                At::Untyped => At::Untyped,
+                _ => return Err(format!("a{i}: deref of a place that holds no pointer")),
             },
             Step::Field(f) | Step::CaseField { field: f, .. } => {
                 let case = match *s {
@@ -113,7 +241,17 @@ pub(super) fn address(
             }
         };
     }
-    ats.push(at);
+    // Behind a pointer the stated type is the producer's; a field step of the
+    // next address continues from the row it names.
+    if at == At::Untyped {
+        at = match a.ty {
+            PlaceTy::Declared(t) => At::Declared(t),
+            PlaceTy::Value(v) => At::Value(v),
+        };
+        ats.push(Walked { at, typed: false });
+    } else {
+        ats.push(Walked { at, typed });
+    }
     Ok(())
 }
 
