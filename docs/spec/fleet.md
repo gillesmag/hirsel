@@ -1811,9 +1811,13 @@ that declares `recordings_days`.
    committed attachment and the Place's assignment, and signs it. The
    assignment holds when the stored order names the cut's Catalog incarnation,
    or names an earlier one and was answered `Taken`: a seat outlives a restart
-   of the host that took it, so a Catalog restart needs no new order. A cut
-   below the order's incarnation, or above an order not taken, is refused, and
-   the policy decision's cut is checked the same way.
+   of the host that took it, so a Catalog restart needs no new order. The
+   Place's kernel must also name the order's incarnation and generation: when
+   Fleet signs an unanswered order again for a host's later incarnation, it
+   moves the kernel to that incarnation and generation in the same commit. A
+   cut below the order's incarnation, above an order not taken, or under a
+   kernel at another incarnation is refused, and the policy decision's cut is
+   checked the same way.
 3. The Catalog checks the signature and inspects lifecycle again under the
    retention the plan records: the intent's, or the release's during a policy
    cutover. It never decodes the request's original ask.

@@ -318,9 +318,12 @@ fn assignment_rows(
 /// Repeat the order of every unanswered delivery to its host. When the host has since
 /// joined under a later incarnation, no order signed for the earlier one can be
 /// accepted, so the order is signed again for the roster's incarnation at the next
-/// generation and committed before it is sent.
+/// generation and committed before it is sent. A Place row whose kernel still seats the
+/// earlier order moves to the new incarnation and generation in the same transaction,
+/// so the seat the new order names is the one the kernel holds.
 pub fn delivery_pump(
     mut d: Deliveries,
+    mut c: Control,
     mut db: store.Db,
     mut hub: host_links.HostLinks,
     clock: Clock,
@@ -380,13 +383,56 @@ pub fn delivery_pump(
             let Some(take signature) = sign_bytes(d.signer, message) else {
                 return Error(Storage)
             }
+            let seat: Option[PlaceRow] = match map.get(c.rows, place) {
+                Some(
+                    held,
+                ) if held.kernel.incumbent_node == row.order.node
+                    && held.kernel.incumbent_incarnation == row.order.incarnation => {
+                    let mut kernel = clone(held.kernel)
+                    kernel.incumbent_incarnation = incarnation
+                    let (
+                        take edited,
+                        _,
+                    ) = fleet_kernel.move_kernel.step_with(
+                        c.policy,
+                        kernel,
+                        DesiredEdit(m.node, order.generation),
+                    )
+                    Some(PlaceRow(kernel: take edited, head_store: held.head_store))
+                },
+                _ => None,
+            }
             row = Delivery(
                 order: take order,
                 signature: take signature,
                 restored: clone(row.restored),
                 outcome: None,
             )
-            save_delivery(mut d, mut db, place, clone(row))?
+            let ran = store.run(
+                mut db,
+                None,
+                (
+                    store.copy_env(c.tables.places),
+                    store.copy_env(d.tables),
+                    store.copy_env(seat),
+                    store.copy_env(row),
+                ),
+                fn(mut tx, e) -> Result[(), store.Error] {
+                    if let Some(kept) = e.2 {
+                        store.put(mut tx, e.0, e.3.order.place, clone(kept))?
+                    }
+                    put_delivery(mut tx, e.1, e.3)
+                },
+            )
+                ?=> |_| Storage
+            let Committed(take done) = take ran else {
+                return Error(Storage)
+            }
+            let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+            if let Some(take kept) = take seat {
+                map.insert(mut c.rows, place, take kept)
+            }
+            map.insert(mut d.rows, place, clone(row))
             map.insert(mut d.sent_at, place, 0)
         }
         if incarnation != row.order.incarnation

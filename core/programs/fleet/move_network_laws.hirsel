@@ -263,7 +263,14 @@ fn seat_link_round(mut f: SeatFleet) waits {
             _ => (),
         }
     }
-    result.unwrap(live.delivery_pump(mut f.deliveries, mut f.catalog, mut f.root.hub, f.time))
+    result
+        .unwrap(live.delivery_pump(
+        mut f.deliveries,
+        mut f.control,
+        mut f.catalog,
+        mut f.root.hub,
+        f.time,
+    ))
     tick(mut f.a, f.time)
     if let Some(mut target) = f.b {
         tick(mut target, f.time)

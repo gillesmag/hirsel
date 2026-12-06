@@ -525,7 +525,7 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     }
     result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     result.unwrap(live.fence_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
-    result.unwrap(live.delivery_pump(mut cl.deliveries, mut cl.db, mut cl.root.hub, clock))
+    pump_deliveries(mut cl, clock)
     if !cl.offline1 {
         tick(mut cl.b, clock)
         for e in cl.b.incoming {

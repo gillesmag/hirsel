@@ -701,7 +701,9 @@ fn run_controller(
         if let Error(Storage) = live.erase_pump(mut control, deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the removal order table failed", 74u8))
         }
-        if let Error(Storage) = live.delivery_pump(mut deliveries, mut db, mut hub, c) {
+        if let Error(
+            Storage,
+        ) = live.delivery_pump(mut deliveries, mut control, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the delivery table failed", 74u8))
         }
         if let Error(Storage) = live.archive_pump(mut archive_schedule, deliveries, db, c) {
