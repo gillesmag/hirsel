@@ -122,9 +122,7 @@ def packed_deploy_cold_repeat_phase_budget(hirsel, recipe, code, pin, state, hos
     replies = []
     for group in ("first", "second"):
         addr = address()
-        store = work / group / "live"
-        store.mkdir(parents=True)
-        binding = deploy_fixture(work / f"{group}-manifest", group, addr, store, store.parent)
+        binding = deploy_fixture(work / f"{group}-manifest", group, addr)
         command = [str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                    "--context", str(pin), *binding, "--wait", "--json"]
         commands.append(command)
@@ -228,9 +226,7 @@ def measure(hirsel, idle_ms, work, *, wake_phases=False, json_out=None, cold_rep
             if json_out is not None:
                 json_out.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
             return
-        store = work / "web" / "live"
-        store.mkdir(parents=True)
-        binding = deploy_fixture(work / "web-manifest", "web", addr, store, store.parent)
+        binding = deploy_fixture(work / "web-manifest", "web", addr)
         deploy_start = time.monotonic()
         deployment = submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                                      "--context", str(pin), *binding,

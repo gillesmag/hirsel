@@ -178,10 +178,8 @@ def move(hirsel, work, receipt):
                 error.add_note(log.read_text())
                 raise
             enroll_host(state, redeemed)
-            cache = state / "web/live"
-            cache.mkdir(parents=True)
-            spec = state / "web"
-            binding = deploy_fixture(spec, "web", host.listen, cache, cache.parent)
+            spec = work / f"manifest-web-{node}"
+            binding = deploy_fixture(spec, "web", host.listen)
             # Neither host opens a Store before the controller places the group.
             submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                             "--context", str(host.context), *binding, "--wait", "--json"],

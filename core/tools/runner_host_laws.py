@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from case_progress import run_case
-from operator_fixture import check_deploy_plans, deploy_fixture, listening, pin_host, submit_fixture
+from operator_fixture import check_deploy_plans, deploy_fixture, group_dir, listening, pin_host, submit_fixture
 from runner_host import (
     BUCKET_HOST_LAWS,
     cold_wake_trigger,
@@ -42,10 +42,12 @@ def host_law(args, root, work, engine, name):
     if name in BUCKET_HOST_LAWS:
         return BUCKET_HOST_LAWS[name](work, engine, compiler, args.runtime, args.cc, manifest_path, 268435456)
     publish_store = work / 'published'
-    launch_store = work / 'place'
-    (launch_store / 'live').mkdir(parents=True)
     state = work / 'host-state'
     state.mkdir(mode=0o700)
+    # The launcher starts group `app` in its group directory; the recipe's `--dir live`
+    # resolves beneath it.
+    launch_store = group_dir(state, 'app')
+    (launch_store / 'live').mkdir(parents=True)
     operator = state / 'operator.sock'
 
     recovery_law = name == 'cutover_survives_host_loss'
@@ -89,8 +91,8 @@ def host_law(args, root, work, engine, name):
     context = work / 'job-context.hcfg'
     spec = work / 'deploy-package'
 
-    def create(store=work / 'group-store', recording=None):
-        binding = deploy_fixture(spec, 'app', address, store, launch_store, recording)
+    def create(recording=None):
+        binding = deploy_fixture(spec, 'app', address, recording)
         return [compiler, 'deploy', '--recipe', old_recipe, '--context', str(context), *binding, '--code-store', str(publish_store), '--wait', '--json']
 
     register = create()
@@ -160,7 +162,6 @@ def host_law(args, root, work, engine, name):
 
     if name == 'missing_store_mount':
         live = launch_store / 'live'
-        register = create(store=live)
 
         def store_id(directory):
             # STORE-SPEC §2.2: the store key of the MANIFEST slot the store selects.

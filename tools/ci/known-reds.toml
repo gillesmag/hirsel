@@ -269,19 +269,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "7a57467ded51"
 
-# pin_host's Identify on operator.sock is reset by the peer before it replies.
-[reds."//:fleet-host-move"]
-ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#fleet-host-move-identify-reset"
-owner = "Runtime"
-first_red = "579a16c64a1d"
-
-# deploy_fixture (core/tools/operator_fixture.py) still passes deploy.store and deploy.workdir,
-# which `hirsel deploy` refuses since cf382dc4 derived every group directory from its name.
-[reds."//:fleet-journal"]
-ticket = "orchestrators/runtime/briefs/9413b-fleet-control-settings-delivery.md"
-owner = "Runtime"
-first_red = "cf382dc4"
-
 # The index-repair drill copies core/programs/store alone, so its fixture cannot resolve
 # store's path dependency on ../claim_rule (added in 3473f9ba).
 [reds."//:store-archive-recovery"]

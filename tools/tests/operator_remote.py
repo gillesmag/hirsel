@@ -180,7 +180,6 @@ def lifecycle(root, local, remote, run, host):
     shutil.copyfile(fixture / "place.hcfg", manifest)
     source = app / "main.hirsel"
     source.write_text((fixture / "place.hirsel").read_text())
-    (app / "live").mkdir()
     run(local, "lock", app)
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
@@ -189,8 +188,6 @@ def lifecycle(root, local, remote, run, host):
     bindings = [
         "--set", "deploy.trusted=true",
         "--set", f"deploy.listen={address}",
-        "--set", f"deploy.workdir={app}",
-        "--set", f"deploy.store={app / 'live'}",
     ]
     recipes = {int(v): recipe for v, recipe in json.loads((RELEASES / "recipes.json").read_text()).items()}
     stores = {}

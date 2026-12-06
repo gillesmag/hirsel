@@ -519,7 +519,7 @@ class StoreNoSync(unittest.TestCase):
             env = dict(os.environ, LD_PRELOAD=str(shim), SYNC_LOG=str(host_log), **user)
             spec = scratch / "deploy-package"
             pin = scratch / "host.toml"
-            binding = deploy_fixture(spec, "app", "127.0.0.1:0", scratch / "group-store", scratch)
+            binding = deploy_fixture(spec, "app", "127.0.0.1:0")
             command = [installed, "deploy", "--recipe", recipe, *binding, "--context", pin,
                        "--code-store", code, "--json", "--wait"]
             with tempfile.TemporaryFile(mode="w+") as output, subprocess.Popen(
