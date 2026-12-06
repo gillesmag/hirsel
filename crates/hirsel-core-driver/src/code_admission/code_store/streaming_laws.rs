@@ -410,8 +410,9 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         (verdict, work)
     };
 
+    // The Serve entry's chunk replays too: the session kept the entry's decode.
     assert_eq!(resident(root), (Ok(40), [0, 4, 0]));
-    assert_eq!(resident(root), (Ok(40), [3, 1, 9]));
+    assert_eq!(resident(root), (Ok(40), [4, 0, 0]));
 
     // A member whose annex differs from the pack's row: the table differs, so
     // the pack decodes and refuses exactly as a cold verifier does. The failed
@@ -422,7 +423,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     let refusal = cold(tampered);
     assert!(refusal.is_err());
     assert_eq!(resident(tampered).0, refusal);
-    assert_eq!(resident(root), (Ok(40), [3, 1, 9]));
+    assert_eq!(resident(root), (Ok(40), [4, 0, 0]));
 
     let entry_pack = recipe
         .bodies
@@ -432,7 +433,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         .pack;
     // Edit a member of a chunk this session replayed whole, so repacking forces
     // exactly that chunk through decoding while its other nine members keep
-    // their verified pairs. The entry's chunk always decodes, and the leaf has
+    // their verified pairs. The entry's chunk is left alone, and the leaf has
     // no call row to edit.
     let index = items
         .iter()
@@ -462,9 +463,9 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     let refusal = cold(wrong_member);
     assert!(refusal.is_err());
     assert_eq!(resident(wrong_member).0, refusal);
-    // The decoded entry chunk and the decoded edited chunk each replay their
-    // nine reusable members; the two untouched chunks replay whole.
-    let work = [2, 2, 18];
+    // The decoded edited chunk replays its nine reusable members; the three
+    // untouched chunks replay whole.
+    let work = [3, 1, 9];
     edit.bodies[index].annex = annex_ref;
     let edited_root = put(&edit);
     assert_eq!(cold(edited_root), Ok(40));

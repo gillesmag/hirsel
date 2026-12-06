@@ -13,7 +13,7 @@ pub(super) fn activation(
     index: &GroupIndex,
     bodies: &[BodySummary],
     entry_candidate: Option<(usize, &DecodedBody)>,
-    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<std::sync::Arc<DecodedBody>, AdmissionError>,
     budget: &Debit<'_>,
 ) -> Result<Option<(MemberIndex, MemberIndex)>, AdmissionError> {
     let Role::Serve(variant) = &export.role else {
@@ -35,7 +35,7 @@ pub(super) fn activation(
         Some((_, decoded)) => decoded,
         None => {
             owned_main = load_body(main_idx, &main_scratch)?;
-            &owned_main
+            &*owned_main
         }
     };
     let descriptors =

@@ -188,7 +188,7 @@ pub(super) fn check_bindings(
     prepared: Option<&super::PreparedObjects>,
     entry_candidate: Option<(usize, &DecodedBody, &Annex)>,
     first_engine_err: Option<AdmissionError>,
-    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<std::sync::Arc<DecodedBody>, AdmissionError>,
 ) -> Result<CheckedGroups, AdmissionError> {
     let scratch = retained.scratch();
     let budget = &scratch;
@@ -362,7 +362,7 @@ pub(super) fn check_bindings(
                 binding.get_or_insert("group binding count differs from the body slots");
             }
 
-            let mut foreign_module: Option<(DecodedBody, Debit<'_>)> = None;
+            let mut foreign_module: Option<(std::sync::Arc<DecodedBody>, Debit<'_>)> = None;
             for (slot_index, target) in row.slots.iter().enumerate() {
                 budget.check()?;
                 let slot = decoded.slots.get(slot_index);
@@ -611,7 +611,7 @@ fn check_adapter(
     adapter_idx: usize,
     adapter: &BodySummary,
     export: &Export,
-    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<std::sync::Arc<DecodedBody>, AdmissionError>,
     budget: &Debit<'_>,
 ) -> Result<(), AdmissionError> {
     let body_scratch = budget.scratch();
@@ -643,7 +643,7 @@ fn check_export(
     export: &Export,
     body_idx: usize,
     body: &BodySummary,
-    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
+    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<std::sync::Arc<DecodedBody>, AdmissionError>,
     budget: &Debit<'_>,
 ) -> Result<(), AdmissionError> {
     let declaration = body.export_decl.as_ref();

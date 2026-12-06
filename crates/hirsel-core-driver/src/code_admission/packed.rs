@@ -339,6 +339,7 @@ pub(super) fn stream_verify_bodies(
                 prepared,
                 &mut seen_tags,
                 first_engine_err,
+                entry_candidate,
                 &mut slots,
                 &mut *load,
             )?

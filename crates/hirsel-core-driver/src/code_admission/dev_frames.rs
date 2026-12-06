@@ -1,11 +1,13 @@
 //! Compact verified body summaries retained by a dev worker for its last admitted recipe.
 //! Decoded `Module` and `Annex` allocations are streamed per body under `budget.scratch()`
-//! and dropped immediately after WF/slot/engine checks.
+//! and dropped after WF/slot/engine checks, except the decodes a next admission would
+//! otherwise read again: the Serve entry before its constants bind, and the bodies the
+//! binding checks open.
 use super::*;
 use hirsel_core_ir::release_recipe::BodyRef;
 use hirsel_core_ir::static_data::StaticValue;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 type Key = (ContentHash, u64);
@@ -38,8 +40,8 @@ struct CachedBody {
     coverage: Coverage,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Coverage {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Coverage {
     body: bool,
     pair: bool,
 }
@@ -74,6 +76,26 @@ pub struct DevFrames {
     values: BTreeMap<Key, (ContentHash, ContentHash, StaticValue)>,
     /// The exact recipe member table of each pack object whose chunk verified.
     packs: BTreeMap<Key, Arc<[PairKey]>>,
+    /// The Serve entry as it decoded, before its constants bound.
+    entry: Option<RetainedEntry>,
+    /// Bodies a binding check decoded, by body key, with the bytes each charged.
+    decoded: BTreeMap<Key, (Arc<DecodedBody>, usize)>,
+    /// Constant-slot pairs whose slots bound these (claim, value object) rows
+    /// and whose bound body passed WF under this coverage.
+    bound: BTreeSet<BoundFact>,
+}
+
+/// A constant-slot pair, the (claim, value object) each slot binds in slot
+/// order, and the coverage its bound body was checked under.
+pub(super) type BoundFact = (PairKey, Vec<(ContentHash, ContentHash)>, Coverage);
+
+#[derive(Clone)]
+struct RetainedEntry {
+    pair: PairKey,
+    body: Arc<DecodedBody>,
+    annex: Arc<Annex>,
+    /// Bytes the full path's decode left absorbed into the request.
+    bytes: usize,
 }
 
 pub(super) struct Frames<'a> {
@@ -103,6 +125,70 @@ impl<'a> Frames<'a> {
     pub(super) fn merge_bodies(&mut self, other: DevFrames) {
         self.next.bodies.extend(other.bodies);
         self.next.annexes.extend(other.annexes);
+        if self.next.entry.is_none() {
+            self.next.entry = other.entry;
+        }
+    }
+
+    /// A body a binding check opens: the previous frames' decode of the same
+    /// body, charged to `scratch` as its decode was, else `decode`'s, kept for
+    /// the next admission. A durable store's body is decoded again.
+    pub(super) fn binding_body(
+        &mut self,
+        pair: &BodyRef,
+        scratch: &Debit<'_>,
+        decode: impl FnOnce() -> Result<DecodedBody, AdmissionError>,
+    ) -> Result<Arc<DecodedBody>, AdmissionError> {
+        let k = key(&pair.body);
+        let retained = self
+            .previous
+            .filter(|_| !self.reread)
+            .and_then(|prior| prior.decoded.get(&k));
+        let (body, bytes) = match retained {
+            Some((body, bytes)) => {
+                scratch.charge_bytes(*bytes).map_err(AdmissionError::from)?;
+                (Arc::clone(body), *bytes)
+            }
+            None => {
+                let before = scratch.held_bytes();
+                let body = Arc::new(decode()?);
+                (body, scratch.held_bytes() - before)
+            }
+        };
+        if self.previous.is_some() {
+            self.next.decoded.insert(k, (Arc::clone(&body), bytes));
+        }
+        Ok(body)
+    }
+
+    /// The bound fact of a constant-slot pair, carried forward when the
+    /// previous frames hold it: its slots bind as before and need no decode.
+    pub(super) fn bound_before(&mut self, fact: &BoundFact) -> bool {
+        let hit = self
+            .previous
+            .is_some_and(|prior| prior.bound.contains(fact));
+        if hit {
+            self.next.bound.insert(fact.clone());
+        }
+        hit
+    }
+
+    pub(super) fn record_bound(&mut self, fact: BoundFact) {
+        if self.previous.is_some() {
+            self.next.bound.insert(fact);
+        }
+    }
+
+    pub(super) fn bound_fact(
+        pair: &BodyRef,
+        values: Vec<(ContentHash, ContentHash)>,
+        prepared: Option<&PreparedObjects>,
+    ) -> BoundFact {
+        (
+            (key(&pair.body), key(&pair.annex)),
+            values,
+            Coverage::of(pair, prepared),
+        )
     }
 
     pub(super) fn group(
@@ -157,6 +243,7 @@ impl<'a> Frames<'a> {
             }
             crate::meter::trace::count("admission pairs reused", 1);
             return self.replay(
+                idx,
                 pair,
                 cached,
                 annex,
@@ -165,6 +252,7 @@ impl<'a> Frames<'a> {
                 supports_tag,
                 seen_tags,
                 first_engine_err,
+                entry_candidate,
             );
         }
         crate::meter::trace::count("admission pairs decoded", 1);
@@ -231,6 +319,7 @@ impl<'a> Frames<'a> {
             drop((body_bytes, wire_scratch));
             self.replayed_packed_pairs += 1;
             return self.replay(
+                idx,
                 pair,
                 cached,
                 annex,
@@ -239,6 +328,7 @@ impl<'a> Frames<'a> {
                 supports_tag,
                 seen_tags,
                 first_engine_err,
+                entry_candidate,
             );
         }
         self.verify_body_payload(
@@ -408,8 +498,18 @@ impl<'a> Frames<'a> {
         }
 
         if has_entry_params && entry_candidate.is_none() {
+            let bytes = body_scratch.held_bytes();
             budget.absorb(body_scratch);
-            *entry_candidate = Some((idx, decoded, Arc::new(annex)));
+            let annex = Arc::new(annex);
+            if self.previous.is_some() {
+                self.next.entry = Some(RetainedEntry {
+                    pair: pair_key,
+                    body: Arc::new(decoded.clone()),
+                    annex: Arc::clone(&annex),
+                    bytes,
+                });
+            }
+            *entry_candidate = Some((idx, decoded, annex));
         } else {
             drop((decoded, annex, body_scratch));
         }
@@ -461,21 +561,21 @@ impl<'a> Frames<'a> {
 
     /// The previous facts for `pair` when they replay without decoding: an
     /// unchanged body and annex that passed WF under coverage that still
-    /// holds. The Serve entry and constant-slot bodies take the full path.
+    /// holds. A constant-slot body's facts precede its binding, which
+    /// [`Frames::bound_before`] replays. The Serve entry replays only from
+    /// its retained decode.
     fn reusable(
         &self,
         pair: &BodyRef,
         prepared: Option<&PreparedObjects>,
     ) -> Option<(&'a CachedBody, &'a AnnexSummary)> {
         let prior = self.previous?;
-        let core_key = key(&pair.body);
-        let cached = prior.bodies.get(&core_key)?;
-        let annex = prior.annexes.get(&(core_key, key(&pair.annex)))?;
-        (cached.constant_slots.is_empty()
-            && !annex.has_entry_params
-            && cached.wf_ok
-            && cached.holds(pair, prepared))
-        .then_some((cached, annex))
+        let pair_key = (key(&pair.body), key(&pair.annex));
+        let cached = prior.bodies.get(&pair_key.0)?;
+        let annex = prior.annexes.get(&pair_key)?;
+        let entry = || prior.entry.as_ref().is_some_and(|e| e.pair == pair_key);
+        (cached.wf_ok && cached.holds(pair, prepared) && (!annex.has_entry_params || entry()))
+            .then_some((cached, annex))
     }
 
     /// Ask the engine the remembered questions of `pair` in body order and
@@ -483,6 +583,7 @@ impl<'a> Frames<'a> {
     #[allow(clippy::too_many_arguments)]
     fn replay(
         &mut self,
+        idx: usize,
         pair: &BodyRef,
         cached: &CachedBody,
         annex: &AnnexSummary,
@@ -491,6 +592,7 @@ impl<'a> Frames<'a> {
         supports_tag: &mut impl FnMut(EngineTag) -> bool,
         seen_tags: &mut [u8; engine::ROW],
         first_engine_err: &mut Option<AdmissionError>,
+        entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
     ) -> Result<BodySummary, AdmissionError> {
         engine::visit_installed(&cached.engine_row, |req| {
             check_requirement(
@@ -503,6 +605,20 @@ impl<'a> Frames<'a> {
                 first_engine_err,
             )
         })?;
+        if annex.has_entry_params && entry_candidate.is_none() {
+            let entry = (self.previous.and_then(|prior| prior.entry.as_ref()))
+                .expect("a reusable entry pair has its retained decode");
+            // As the full path absorbs the entry's decode into the request.
+            budget.charge_bytes(entry.bytes).map_err(|e| {
+                AdmissionError::from(e).with_limit_context(
+                    None,
+                    Some(ObjectKind::Body),
+                    Some(pair.body.hash),
+                )
+            })?;
+            *entry_candidate = Some((idx, (*entry.body).clone(), Arc::clone(&entry.annex)));
+            self.next.entry = Some(entry.clone());
+        }
         let core_key = key(&pair.body);
         self.next.bodies.insert(core_key, cached.clone());
         self.next
@@ -557,6 +673,7 @@ impl<'a> Frames<'a> {
         prepared: Option<&PreparedObjects>,
         seen_tags: &mut [u8; engine::ROW],
         first_engine_err: &mut Option<AdmissionError>,
+        entry_candidate: &mut Option<(usize, DecodedBody, Arc<Annex>)>,
         slots: &mut [Option<BodySummary>],
         load: &mut impl FnMut(ObjectKind, &ObjectRef, &Debit<'_>) -> Result<Vec<u8>, AdmissionError>,
     ) -> Result<bool, AdmissionError> {
@@ -588,6 +705,7 @@ impl<'a> Frames<'a> {
                 .reusable(pair, prepared)
                 .expect("checked above against unchanged previous frames");
             slots[idx] = Some(self.replay(
+                idx,
                 pair,
                 cached,
                 annex,
@@ -596,6 +714,7 @@ impl<'a> Frames<'a> {
                 supports_tag,
                 seen_tags,
                 first_engine_err,
+                entry_candidate,
             )?);
         }
         self.record_pack(pack, table.clone());

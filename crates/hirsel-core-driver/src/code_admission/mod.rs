@@ -3,6 +3,7 @@
 mod archives;
 mod bundle;
 mod closure;
+mod constants;
 mod dev_frames;
 pub use dev_frames::DevFrames;
 pub(crate) mod engine;
@@ -437,15 +438,17 @@ fn verify_release<const ASSEMBLY: bool>(
         entry_ref,
         first_engine_err,
         &mut |body_idx, scratch| {
-            packed::decode_body_for(
-                root,
-                &recipe,
-                body_idx,
-                budget,
-                scratch,
-                &mut pack_cache,
-                &mut load,
-            )
+            frames.binding_body(&recipe.bodies[body_idx], scratch, || {
+                packed::decode_body_for(
+                    root,
+                    &recipe,
+                    body_idx,
+                    budget,
+                    scratch,
+                    &mut pack_cache,
+                    &mut load,
+                )
+            })
         },
     )
     .map_err(|e| e.with_limit_context(Some(root), None, None))?;
@@ -460,7 +463,7 @@ fn verify_release<const ASSEMBLY: bool>(
             })
     })
     .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Value), None))?;
-    bind_constant_slots(
+    constants::bind_constant_slots(
         root,
         &recipe,
         &groups,
@@ -472,6 +475,7 @@ fn verify_release<const ASSEMBLY: bool>(
         prepared,
         &mut first_wf_err,
         &mut entry_candidate,
+        &mut frames,
         &mut |body_idx, scratch| {
             packed::decode_body_for(
                 root,
@@ -533,136 +537,6 @@ fn require_object(
     closure
         .require(ObjectKey { kind, hash })
         .ok_or(AdmissionError::Missing(hash))
-}
-
-/// Bind every constant slot of the closure to its value (PROG-10), so no
-/// verified body holds an unbound computed constant: a member's group binds
-/// each slot `Value(h)`, and the value object whose claim is `h` must have the
-/// slot's type and hash to `h` under it.
-#[allow(clippy::too_many_arguments)]
-fn bind_constant_slots(
-    root: ContentHash,
-    recipe: &Recipe,
-    groups: &[Group],
-    bodies: &mut [BodySummary],
-    values: Vec<(ContentHash, ContentHash, hirsel_core_ir::StaticValue)>,
-    budget: &Debit<'_>,
-    closure: &mut ExactClosure<ObjectKey>,
-    verify_core: &VerifyCore<'_>,
-    prepared: Option<&PreparedObjects>,
-    first_wf_err: &mut Option<AdmissionError>,
-    entry_candidate: &mut Option<(usize, DecodedBody, std::sync::Arc<Annex>)>,
-    load_body: &mut impl FnMut(usize, &Debit<'_>) -> Result<DecodedBody, AdmissionError>,
-) -> Result<(), AdmissionError> {
-    use hirsel_core_ir::static_data::{fits, value_closure, value_hash};
-    use hirsel_core_ir::{Static, StaticValue};
-    use std::collections::BTreeMap;
-    let mut by_hash: BTreeMap<ContentHash, (ContentHash, std::sync::Arc<StaticValue>)> =
-        BTreeMap::new();
-    for (hash, object, value) in values {
-        if by_hash
-            .insert(hash, (object, std::sync::Arc::new(value)))
-            .is_some()
-        {
-            return Err(AdmissionError::Malformed(
-                "two value objects claim one value",
-            ));
-        }
-    }
-    let mut with_constants = Vec::new();
-    for member in groups.iter().flat_map(|group| &group.members) {
-        budget
-            .check()
-            .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
-        let at = recipe
-            .bodies
-            .binary_search_by_key(&member.body, |row| row.body.hash)
-            .map_err(|_| AdmissionError::Missing(member.body))?;
-        if !bodies[at].constant_slots.is_empty() {
-            with_constants.push((recipe.bodies[at].pack, at, member));
-        }
-    }
-    with_constants.sort_by_key(|&(pack, _, _)| pack);
-    for (_, at, member) in with_constants {
-        budget
-            .check()
-            .map_err(|e| AdmissionError::from(e).with_limit_context(Some(root), None, None))?;
-        let body = &mut bodies[at];
-        let body_scratch = budget.scratch();
-        let mut decoded = load_body(at, &body_scratch)?;
-        let function_slots = body.slots.len();
-        let module = &mut decoded.module;
-        let recipes = hirsel_core_layout::compute(&module.types)
-            .map_err(|_| AdmissionError::Malformed("a constant slot's type has no layout"))?;
-        for (path, binding) in body
-            .constant_slots
-            .iter()
-            .zip(member.slots.get(function_slots..).unwrap_or_default())
-        {
-            let hirsel_core_ir::address::Binding::Value(hash) = *binding else {
-                return Err(AdmissionError::Binding(
-                    "a value binds exactly the constant slots",
-                ));
-            };
-            let (object, value) = by_hash.get(&hash).ok_or(AdmissionError::Missing(hash))?;
-            require_object(closure, ObjectKind::Value, *object)?;
-            budget.reserve(&mut body.values, 1).map_err(|e| {
-                AdmissionError::from(e).with_limit_context(
-                    Some(root),
-                    Some(ObjectKind::Value),
-                    Some(*object),
-                )
-            })?;
-            body.values.push(value.clone());
-            for row in 0..module.statics.len() {
-                let Static::Computed { ty, constant } = &module.statics[row] else {
-                    continue;
-                };
-                if constant != path {
-                    continue;
-                }
-                let closure = value_closure(module, ty).ok_or(AdmissionError::Malformed(
-                    "a constant slot's type holds no value",
-                ))?;
-                if !fits(ty, value, &module.types, &recipes)
-                    || value_hash(closure, ty, value, &module.types, &recipes) != hash
-                {
-                    return Err(AdmissionError::Binding(
-                        "a value object differs from the value its slot binds",
-                    ));
-                }
-                module.statics[row] =
-                    hirsel_core_ir::static_data::bound_static(ty, value.as_ref().clone());
-            }
-        }
-        let pair = &recipe.bodies[at];
-        match verify_core.check(pair, &decoded, prepared, &budget.scratch()) {
-            Ok(()) => {}
-            Err(err @ AdmissionError::Limit(..)) => {
-                return Err(err.with_limit_context(
-                    Some(root),
-                    Some(ObjectKind::Body),
-                    Some(pair.body.hash),
-                ));
-            }
-            Err(err) => {
-                first_wf_err.get_or_insert(err);
-            }
-        }
-        if let Some((entry_idx, entry_decoded, _)) = entry_candidate.as_mut()
-            && *entry_idx == at
-        {
-            let pairs: Vec<_> = body
-                .constant_slots
-                .iter()
-                .cloned()
-                .zip(body.values.iter().cloned())
-                .collect();
-            bind_module_constants(&mut entry_decoded.module, &pairs);
-        }
-        drop((decoded, body_scratch));
-    }
-    Ok(())
 }
 
 fn listed_objects(
