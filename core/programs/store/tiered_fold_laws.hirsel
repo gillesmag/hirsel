@@ -792,54 +792,64 @@ fn l87_drain_skips_moved_row(
     older: page_layout.PagePtr,
     queued_blob: page_layout.BlobRef,
 ) -> Result[(), Error] waits {
-    let mut queue = manifest.TieredDeferredQueue(rows: std.omap.new(), issued: 0, next_seq: 0)
-    let seq = enqueue_tiered_free(
-        mut queue,
-        manifest.DeferredFree(branch_id: 0, target: TieredPage(parent)),
-    )?
-    let _ = enqueue_tiered_free(
-        mut queue,
-        manifest.DeferredFree(branch_id: 0, target: TieredPage(older)),
-    )?
-    let _ = enqueue_tiered_free(
-        mut queue,
+    let issued = cell.new(10000u64)
+    let mut root = arc.share(manifest.empty_paged_lists().deferred)
+    let mut seeded = manifest.no_cut_queue()
+    list.push(mut seeded.added, manifest.DeferredFree(branch_id: 0, target: TieredPage(parent)))
+    list.push(mut seeded.added, manifest.DeferredFree(branch_id: 0, target: TieredPage(older)))
+    list.push(
+        mut seeded.added,
         manifest.DeferredFree(branch_id: 0, target: TieredBlob(queued_blob)),
-    )?
-    let mut rewritten: Map[u64, ()] = map.new()
-    map.insert(mut rewritten, seq, ())
-    let first = drain_tiered_frees(source, mut queue, rewritten, 1)?
-    if list.len(first) != 1
-        || first[0u64].frame != manifest.replaced_page(older)
-        || std.omap.len(queue.rows) != 2
-        || queue.next_seq != 3 {
-        fail("L87(a): the drain must skip a rewritten row without spending a page read")
+    )
+    let queue_end = failure_result_from_rep(manifest.edit_deferred_list(
+        mut root,
+        0,
+        seeded,
+        issued,
+    ))?
+    // This cut's compaction moved the row at sequence 0 (the parent).
+    let mut moving: Map[u64, pager.TieredQueueMove] = map.new()
+    map.insert(mut moving, 0u64, tend2_moved(queued_blob))
+    // Two units: the moved row is visited and charged, then `older` drains.
+    let mut first = manifest.no_cut_queue()
+    failure_result_from_rep(pager.drain_cut_queue(
+        source,
+        arc.share(root),
+        queue_end,
+        mut first,
+        moving,
+        2,
+    ))?
+    if list.len(first.drained) != 1
+        || first.drained[0u64].0 != 1
+        || first.kills[0u64].frame != manifest.replaced_page(older)
+        || list.len(first.added) != 0 {
+        fail("L87(a): the drain must charge the moved row it skips and drain the next row")
     }
-    let (found_seq, kept) = {
-        let Some(held) = std.omap.get(queue.rows, seq) else {
-            fail("L87(a): a rewritten row must remain in the queue")
-        }
-        let page_layout.Entry(
-            key: order_key,
-            cell: InlineValue(contents),
-        ) = manifest.deferred_free_entry(seq, held) else {
-            fail("L87(a): a queue row must contain its own PAGE reference")
-        }
-        let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
-        page_record.deferred_next = queue.next_seq
-        let (
-            found_seq,
-            restored_free,
-        ) = failure_result_from_rep(manifest.decode_deferred_free(
-            "deferred_frees",
-            72,
-            order_key,
-            contents,
-            page_record,
-        ))?
-        let TieredPage(kept) = restored_free.target else {
-            fail("L87(a): a queued PAGE must round-trip as a PAGE")
-        }
-        (found_seq, kept)
+    let after_first = failure_result_from_rep(manifest.edit_deferred_list(
+        mut root,
+        queue_end,
+        first,
+        issued,
+    ))?
+    let mut page_record = manifest.page_manifest_empty(limits_to_rep(default_limits()), 0)
+    page_record.deferred_next = after_first
+    let mut rows = page_layout.cursor_open(arc.share(root), None, true, false)
+    let Some(held) = page_layout.cursor_next(mut rows) else {
+        fail("L87(a): a moved row must remain in the queue")
+    }
+    let (
+        found_seq,
+        restored_free,
+    ) = failure_result_from_rep(manifest.decode_deferred_free(
+        "deferred_frees",
+        72,
+        held.key,
+        held.value,
+        page_record,
+    ))?
+    let TieredPage(kept) = restored_free.target else {
+        fail("L87(a): a queued PAGE must round-trip as a PAGE")
     }
     let mut inventory: Map[u64, pages.PagePack] = map.new()
     let parent_pack = option.unwrap(std.omap.get(source.packs, parent.pack))
@@ -852,15 +862,32 @@ fn l87_drain_skips_moved_row(
         ),
         TieredPage(kept),
     ))?
-    if found_seq != seq || kept != parent {
-        fail("L87(a): T8 must write the retained queue value at its original sequence")
+    if found_seq != 0 || kept != parent || after_first != 3 {
+        fail("L87(a): T8 must keep the moved row at its original sequence")
     }
-    let second = drain_tiered_frees(source, mut queue, map.new(), 1)?
-    if list.len(second) != 1
-        || second[0u64].frame != manifest.replaced_page(parent)
-        || std.omap.len(queue.rows) != 3
-        || queue.next_seq != 5 {
-        fail("L87(a): a subsequent cut drains the prior rewrite and appends its two children")
+    let mut second = manifest.no_cut_queue()
+    failure_result_from_rep(pager.drain_cut_queue(
+        source,
+        arc.share(root),
+        after_first,
+        mut second,
+        map.new(),
+        1,
+    ))?
+    if list.len(second.drained) != 1
+        || second.drained[0u64].0 != 0
+        || second.kills[0u64].frame != manifest.replaced_page(parent)
+        || list.len(second.added) != 2 {
+        fail("L87(a): a subsequent cut drains the moved row and appends its two children")
+    }
+    let end = failure_result_from_rep(manifest.edit_deferred_list(
+        mut root,
+        after_first,
+        second,
+        issued,
+    ))?
+    if end != 5 {
+        fail("L87(a): the parent's two children join the queue at sequences 3 and 4")
     }
     Ok(())
 }

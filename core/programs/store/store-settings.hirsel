@@ -34,7 +34,7 @@ pub type Settings: cross {
     create: Option[bool],
     /// All writers. The default funds the registry handles and a head with one row per 1024 resident bytes, up to 16384 eligible rows. The grant must cover four registry handles. The writer also funds private preparation and the directory walk.
     head_directory_bytes: Option[u64],
-    /// Disk writers. Defaults to FREE_BUDGET deferred pages per cut. Requires a positive page count. Deferred pages remain held until checked and released.
+    /// Disk writers. Defaults to FREE_BUDGET deferred-queue rows visited per cut, at most the quantum's rows. Requires a positive row count. Deferred pages remain held until checked and released.
     free_budget: Option[u64],
     /// Disk writers. Defaults to PROBE_BUDGET index rows per cut. Requires a positive row count. Reading probes check these rows against the participating roots. An idle cut finishes each pack it starts.
     probe_budget: Option[u64],

@@ -378,7 +378,7 @@ Store binds this `u64` at open. All writers. The default funds the registry hand
 
 ## `store.free_budget`
 
-Store binds this `u64` at open. Disk writers. Defaults to 4096 deferred pages per cut. Requires a positive page count. Deferred pages remain held until checked and released.
+Store binds this `u64` at open. Disk writers. Defaults to 4096 deferred-queue rows visited per cut, at most the quantum's rows. Requires a positive row count. Deferred pages remain held until checked and released.
 
 <a id="store-probe-budget"></a>
 

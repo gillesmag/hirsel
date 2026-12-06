@@ -10,8 +10,10 @@ fn compact_cut(
     queued: List[manifest.DeferredFree],
     resident: Map[u64, ()],
     mut next_stamp: u64,
+    units: u64,
 ) -> Result[pager.TieredCompactStep, Error] waits {
     let installed = disk_state(db).packs
+    let idle_from = pager.disk_compaction(disk_state(db).tiered).idle_from
     let running: Map[
         u64,
         pager.TieredProbeCursor,
@@ -52,24 +54,27 @@ fn compact_cut(
         spent_bytes: 0,
         spent_ops: 0,
         spent_ms: 0,
+        idle_from: idle_from,
     )
     if budget == 0 {
         return Ok(take unchanged)
     }
     if pager.cut_tiered_idle(roots, manifest.pack_lists(installed).deferred, queued) {
         let idle_held = disk_allocation(
-            scoped fn() -> Result[(Map[u64, pager.TieredProbeCursor], List[u64]), Error] {
+            scoped fn() -> Result[(Map[u64, pager.TieredProbeCursor], List[u64], u64), Error] {
                 failure_result_from_rep(pager.compact_resident_probes(
                     manifest.pack_locations(installed),
                     running,
                     resident,
                     disk_state(db).options.compact_permille,
                     budget,
+                    idle_from,
+                    units,
                 ))
             },
         )
         return match take idle_held {
-            Ok((take probes, take retiring)) => {
+            Ok((take probes, take retiring, resume)) => {
                 let pager.TieredCompactStep(unrepaired: take kept, ..) = take unchanged
                 Ok(pager.TieredCompactStep(
                     probes: take probes,
@@ -80,6 +85,7 @@ fn compact_cut(
                     spent_bytes: 0,
                     spent_ops: 0,
                     spent_ms: 0,
+                    idle_from: resume,
                 ))
             },
             Error(Full(Allocation(_))) => Ok(take unchanged),
@@ -204,6 +210,7 @@ fn compact_cut(
                 spent_bytes: work.reads.spent_bytes,
                 spent_ops: work.reads.spent_ops,
                 spent_ms: work.reads.spent_ms,
+                idle_from: idle_from,
             ))
         },
         Error(Full(Allocation(_))) => {

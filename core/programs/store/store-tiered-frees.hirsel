@@ -83,12 +83,6 @@ pub fn validate_deferred_target(
     Ok(())
 }
 
-pub type TieredDeferredQueue {
-    rows: std.omap.OMap[u64, DeferredFree],
-    issued: u64,
-    next_seq: u64
-}
-
 pub type TieredDrainKill: send {
     branch_id: u32,
     frame: ReplacedFrame

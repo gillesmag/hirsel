@@ -399,6 +399,7 @@ fn plan_quantum(
                 promote,
                 flight.pack_bytes,
                 manifest.pack_allocation_next(disk_state(db).packs),
+                units,
             )?
             pages.set_next_node(mut db.holders, staged.stamp_end - 1)
             raise_materialized_pin(mut flight.delta, staged)

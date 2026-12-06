@@ -32,7 +32,10 @@ pub type TieredCompaction: send {
     // install charges it once.
     spent_bytes: u64,
     spent_ops: u64,
-    spent_ms: u64
+    spent_ms: u64,
+    // The pack sequence the next Tiered-idle cut's inventory scan starts at
+    // (§13.6 "Tiered-idle cuts", TEND-2). Memory only: an open starts at 0.
+    idle_from: u64
 }
 
 pub fn no_tiered_compaction() -> TieredCompaction {
@@ -43,6 +46,7 @@ pub fn no_tiered_compaction() -> TieredCompaction {
         spent_bytes: 0,
         spent_ops: 0,
         spent_ms: 0,
+        idle_from: 0,
     )
 }
 
@@ -274,7 +278,7 @@ pub fn lease_cut_inventories(
 
 // A queue row's value once this cut moved it: the copied page with its moved
 // path, or the copied BLOB with the reference it had.
-type TieredQueueValue: send =
+pub type TieredQueueValue: send =
     MovedQueuePage(page_layout.Slot)
     | MovedQueueBlob(page_layout.BlobRef, Arc[Bytes])
 
@@ -310,7 +314,8 @@ pub type TieredCompactStep {
     unrepaired: Map[u64, u64],
     spent_bytes: u64,
     spent_ops: u64,
-    spent_ms: u64
+    spent_ms: u64,
+    idle_from: u64
 }
 
 fn compact_load(
@@ -997,17 +1002,21 @@ pub fn cut_tiered_idle(
         && list.len(queued) == 0
 }
 
-// §13.6 "Tiered-idle cuts": a Tiered-idle cut reads nothing and needs no pager. It
-// takes every listed class-3/4 pack in sequence order, retires each whole at
+// §13.6 "Tiered-idle cuts": a Tiered-idle cut reads nothing and needs no pager.
+// It scans the pack inventory from `from` in sequence order, wrapping once to
+// the front, and visits at most `units` rows (TEND-2: each row scanned is one
+// unit, whatever its class). Each class-3/4 pack it reaches retires whole at
 // this cut (charging its rows left against `budget`, finishing the pack it
-// starts), removes the cursor of every pack it retires, and never installs or
-// moves a cursor.
+// starts); it removes the cursor of every pack it retires and never installs
+// or moves a cursor. It returns where the next idle cut's scan starts.
 pub fn compact_idle_probes(
     installed: manifest.PageLocations,
     running: Map[u64, TieredProbeCursor],
     budget: u64,
-) -> Result[(Map[u64, TieredProbeCursor], List[u64]), types.Failure] {
-    compact_resident_probes(installed, running, map.new(), 0, budget)
+    from: u64,
+    units: u64,
+) -> Result[(Map[u64, TieredProbeCursor], List[u64], u64), types.Failure] {
+    compact_resident_probes(installed, running, map.new(), 0, budget, from, units)
 }
 
 pub fn compact_resident_probes(
@@ -1016,34 +1025,76 @@ pub fn compact_resident_probes(
     reached: Map[u64, ()],
     permille: u64,
     budget: u64,
-) -> Result[(Map[u64, TieredProbeCursor], List[u64]), types.Failure] {
-    let mut probes: Map[u64, TieredProbeCursor] = clone(running)
-    let mut retiring: List[u64] = list.new()
-    let mut left = budget
-    let mut inventory = std.omap.range(installed.packs.values, Unbounded, Unbounded)
-    // Unbounded: spends a budget whose passes may spend nothing.
-    while left > 0 forever {
-        let Some((seq, pack)) = std.omap.next(mut inventory) else {
+    from: u64,
+    units: u64,
+) -> Result[(Map[u64, TieredProbeCursor], List[u64], u64), types.Failure] {
+    let mut scan = IdleScan(
+        probes: clone(running),
+        retiring: list.new(),
+        left: budget,
+        scanned: 0,
+        resume: from,
+    )
+    let mut tail = std.omap.range(installed.packs.values, Included(from), Unbounded)
+    while scan.left > 0 && scan.scanned < units limit units {
+        let Some((seq, pack)) = std.omap.next(mut tail) else {
             break
         }
-        if pack.class != 3 && pack.class != 4 {
-            continue
-        }
-        if map.contains(reached, seq)
-            && !map.contains(running, seq)
-            && !pack_selected_for_compaction(pack, permille) {
-            continue
-        }
-        let done = match map.get(running, seq) {
-            Some(cursor) => cursor.rows,
-            None => 0u64,
-        }
-        let frame_count: u64 = int.widen(pack.frames)
-        let rows_left = int.saturating_sub(frame_count, done)
-        left = int.saturating_sub(left, rows_left)
-        types.capacity(list.try_reserve(mut retiring, 1))?
-        list.push(mut retiring, seq)
-        let _ = map.remove(mut probes, seq)
+        idle_scan_pack(mut scan, seq, pack, running, reached, permille)?
     }
-    Ok((take probes, take retiring))
+    // The end of the inventory ends the round: the scan goes on at the front,
+    // short of `from`, and a scan that finishes there starts the next at 0.
+    if scan.left > 0 && scan.scanned < units {
+        scan.resume = 0
+        let mut front = std.omap.range(installed.packs.values, Unbounded, Excluded(from))
+        while scan.left > 0 && scan.scanned < units limit units {
+            let Some((seq, pack)) = std.omap.next(mut front) else {
+                break
+            }
+            idle_scan_pack(mut scan, seq, pack, running, reached, permille)?
+        }
+    }
+    let IdleScan(probes: take probes, retiring: take retiring, resume: resume, ..) = take scan
+    Ok((take probes, take retiring, resume))
+}
+
+type IdleScan {
+    probes: Map[u64, TieredProbeCursor],
+    retiring: List[u64],
+    left: u64,
+    scanned: u64,
+    resume: u64
+}
+
+// One inventory row of an idle scan: one unit, and a retirement for a
+// class-3/4 pack the cut takes.
+fn idle_scan_pack(
+    mut scan: IdleScan,
+    seq: u64,
+    pack: pages.PagePack,
+    running: Map[u64, TieredProbeCursor],
+    reached: Map[u64, ()],
+    permille: u64,
+) -> Result[(), types.Failure] {
+    scan.scanned += 1
+    scan.resume = int.saturating_add(seq, 1)
+    if pack.class != 3 && pack.class != 4 {
+        return Ok(())
+    }
+    if map.contains(reached, seq)
+        && !map.contains(running, seq)
+        && !pack_selected_for_compaction(pack, permille) {
+        return Ok(())
+    }
+    let done = match map.get(running, seq) {
+        Some(cursor) => cursor.rows,
+        None => 0u64,
+    }
+    let frame_count: u64 = int.widen(pack.frames)
+    let rows_left = int.saturating_sub(frame_count, done)
+    scan.left = int.saturating_sub(scan.left, rows_left)
+    types.capacity(list.try_reserve(mut scan.retiring, 1))?
+    list.push(mut scan.retiring, seq)
+    let _ = map.remove(mut scan.probes, seq)
+    Ok(())
 }

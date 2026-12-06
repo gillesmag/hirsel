@@ -706,8 +706,8 @@ fn test_l87_live_trims_queue_detached_subtrees(
 // L87 drain (§13.6 "Deferred frees", §13.6a T8 step 4). Each 1,100-byte body
 // is a class-4 BLOB. A whole-Log trim after a reopen loses the Cold root, every
 // leaf and every blob. The first cut drains one queued page and preserves the
-// pre-trim snapshot. Reopen allows two pages per cut. A drained leaf queues
-// its blobs at the end, and a blob row reads no frame. After every cut, each
+// pre-trim snapshot. Reopen allows two rows per cut. A drained leaf queues
+// its blobs at the end, and a blob row reads no frame but spends a unit. After every cut, each
 // pack's `live` is its laid-out payload less each lost frame that no queue row
 // still names. After the last drain the queue reopens empty.
 @test
@@ -873,8 +873,10 @@ fn test_l87_cuts_drain_queued_pages(
         if list.len(queued) == 0 {
             break
         }
-        if cuts > 2 * list.len(page_ptrs) {
-            fail("L87: the drain finishes")
+        // Every visited row is a unit (TEND-2): the first cut drains one row
+        // and each later cut two, PAGE or BLOB alike.
+        if cuts > 1 + (list.len(page_ptrs) + appended) / 2 {
+            fail("L87: each cut drains its budget of rows, PAGE or BLOB")
         }
     }
     close(take db)?

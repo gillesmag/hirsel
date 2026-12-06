@@ -1,0 +1,304 @@
+// TEND-2 (STORE-SPEC §11.12a): a cut quantum spends at most its units, and
+// a unit is any row the cut visits, whatever the row holds or whether the
+// cut acts on it. Each deferred-queue and pack-inventory shape a cut walks
+// is a case here: a BLOB-heavy and a moved-heavy queue for the drain, and
+// class-0, class-1 and class-2 heavy inventories for the Tiered-idle scan.
+// Each case runs the walk under the law's `rows` cap a quantum per cut, then
+// checks each quantum against the cap and the whole run against the
+// hand-derived result an uncapped walk reaches.
+
+// The TEND law's `rows` (TEND_LAW_LIMITS).
+const TEND2_UNITS: u64 = 128
+
+// The BLOB a queue row at `seq` names, and the frame its drain files.
+fn tend2_blob(seq: u64) -> page_layout.BlobRef {
+    page_layout.BlobRef(
+        stamp: 1000 + seq,
+        len: 32,
+        checksum: seq,
+        pack: 9,
+        offset: 72 + 48 * seq,
+        body: 0,
+    )
+}
+
+fn tend2_blob_frame(seq: u64) -> manifest.ReplacedFrame {
+    manifest.ReplacedFrame(pack: 9, len: 40, stamp: 1000 + seq)
+}
+
+// A queue row this cut's compaction moved: the drain only needs its sequence.
+fn tend2_moved(reference: page_layout.BlobRef) -> pager.TieredQueueMove {
+    pager.TieredQueueMove(
+        branch_id: 0,
+        collection: 0,
+        key: list.new(),
+        value: pager.MovedQueueBlob(reference, arc.new(list.new())),
+    )
+}
+
+// A deferred queue: `installed` BLOB rows already in the MANIFEST's list, then
+// `added` rows the first cut queues. At the first cut every row whose
+// sequence is not a multiple of `moved_every` was moved by that cut's
+// compaction (`moved_every` 0 moves none). `quanta` is the hand-derived cut
+// count under the cap.
+type Tend2Queue {
+    name: String,
+    installed: u64,
+    added: u64,
+    moved_every: u64,
+    quanta: u64
+}
+
+fn tend2_queue_cases() -> List[Tend2Queue] {
+    [
+        // 40 installed and 88 added rows drain at cut 1, which installs the
+        // other 172 added rows; 128 and 44 drain at cuts 2 and 3.
+        Tend2Queue(name: "blob-heavy", installed: 40, added: 260, moved_every: 0, quanta: 3),
+        // Cut 1 visits rows 0..127 and drains the 32 multiples of 4. The 96
+        // moved rows and rows 128..299 (268 rows) drain at cuts 2..4.
+        Tend2Queue(name: "moving-heavy", installed: 250, added: 50, moved_every: 4, quanta: 4),
+    ]
+}
+
+fn tend2_drain_case(case: Tend2Queue) -> Result[(), String] waits {
+    let source = pager.TieredPageSource(
+        pager: None,
+        direct: None,
+        packs: std.omap.new(),
+        next_stamp: 0,
+        deadline: 0,
+    )
+    let rows = case.installed + case.added
+    let issued = cell.new(10000u64)
+    let mut root = arc.share(manifest.empty_paged_lists().deferred)
+    let mut seeded = manifest.no_cut_queue()
+    for seq in 0u64 .. case.installed {
+        list.push(
+            mut seeded.added,
+            manifest.DeferredFree(branch_id: 0, target: TieredBlob(tend2_blob(seq))),
+        )
+    }
+    let mut queue_end = result.unwrap(manifest.edit_deferred_list(mut root, 0, seeded, issued))
+    let mut moved: Map[u64, pager.TieredQueueMove] = map.new()
+    if case.moved_every != 0 {
+        for seq in 0u64 .. rows {
+            if seq % case.moved_every != 0 {
+                map.insert(mut moved, seq, tend2_moved(tend2_blob(seq)))
+            }
+        }
+    }
+    let mut filed: Map[u64, manifest.ReplacedFrame] = map.new()
+    let mut quanta = 0u64
+    // Bounded: every cut after the first drains at least one row.
+    while page_layout.count(page_layout.image_of(root)) != 0 || quanta == 0 limit rows + 1 {
+        let mut queue = manifest.no_cut_queue()
+        let moving: Map[u64, pager.TieredQueueMove] = if quanta == 0 {
+            for seq in case.installed .. rows {
+                list.push(
+                    mut queue.added,
+                    manifest.DeferredFree(branch_id: 0, target: TieredBlob(tend2_blob(seq))),
+                )
+            }
+            clone(moved)
+        } else {
+            map.new()
+        }
+        if let Error(
+            _,
+        ) = pager.drain_cut_queue(
+            source,
+            arc.share(root),
+            queue_end,
+            mut queue,
+            moving,
+            TEND2_UNITS,
+        ) {
+            return Error(string.from("TEND-2 \(case.name): the drain at cut \(quanta) was refused"))
+        }
+        // The drain visits rows in sequence order, so it visited every row it
+        // drained and every moved row before the last one it drained.
+        let mut furthest = 0u64
+        for (seq, _) in queue.drained {
+            furthest = seq
+        }
+        let mut visited = list.len(queue.drained)
+        for (seq, _) in moving {
+            if seq < furthest {
+                visited += 1
+            }
+        }
+        if visited > TEND2_UNITS {
+            return Error(string.from(
+                "TEND-2 \(case.name): cut \(quanta) visited \(visited) rows, past \(TEND2_UNITS) units",
+            ))
+        }
+        for at in 0u64 .. list.len(queue.drained) {
+            let (seq, _) = queue.drained[at]
+            if map.contains(filed, seq) {
+                return Error(string.from("TEND-2 \(case.name): row \(seq) drained twice"))
+            }
+            map.insert(mut filed, seq, queue.kills[at].frame)
+        }
+        queue_end = result.unwrap(manifest.edit_deferred_list(mut root, queue_end, queue, issued))
+        quanta += 1
+    }
+    if quanta != case.quanta || map.len(filed) != rows {
+        return Error(string.from(
+            "TEND-2 \(case.name): \(quanta) cuts drained \(map.len(filed)) rows, not \(case.quanta) cuts and \(rows) rows",
+        ))
+    }
+    for seq in 0u64 .. rows {
+        let Some(frame) = map.get(filed, seq) else {
+            return Error(string.from("TEND-2 \(case.name): row \(seq) was never drained"))
+        }
+        if frame != tend2_blob_frame(seq) {
+            return Error(string.from("TEND-2 \(case.name): row \(seq) filed the wrong frame"))
+        }
+    }
+    Ok(())
+}
+
+// A pack inventory of TEND2_PACKS packs, each of class `heavy` but the
+// class-3/4 packs at TEND2_COLD, the last past two quanta of `heavy` packs.
+const TEND2_PACKS: u64 = 310
+
+fn tend2_cold(seq: u64) -> Option[u8] {
+    match seq {
+        5 => Some(3u8),
+        150 => Some(4u8),
+        305 => Some(3u8),
+        _ => None,
+    }
+}
+
+fn tend2_inventory(heavy: u8) -> manifest.PageLocations {
+    let mut installed = manifest.new_page_locations()
+    for seq in 0u64 .. TEND2_PACKS {
+        let (class, frames) = match tend2_cold(seq) {
+            Some(cold) => (cold, 2u32),
+            None => (heavy, 1u32),
+        }
+        let pack = pages.PagePack(
+            foreign: None,
+            class: class,
+            frames: frames,
+            live: 0,
+            payload_bytes: 100,
+            index: 0,
+        )
+        result
+            .unwrap(manifest.disk_index_put(
+            mut installed.packs,
+            seq,
+            pack,
+            manifest.pack_edge_charge,
+        ))
+    }
+    take installed
+}
+
+// The packs a scan from `from` to `resume` visited, in scan order: the scan
+// wrapped when `resume` is not past `from`.
+fn tend2_visited(installed: manifest.PageLocations, from: u64, resume: u64) -> List[u64] {
+    let mut seqs: List[u64] = list.new()
+    let wrapped = resume <= from
+    let top: std.omap.Bound[u64] = if wrapped {
+        Unbounded
+    } else {
+        Excluded(resume)
+    }
+    let mut tail = std.omap.range(installed.packs.values, Included(from), top)
+    while let Some((seq, _)) = std.omap.next(mut tail) limit TEND2_PACKS + 1 {
+        list.push(mut seqs, seq)
+    }
+    if wrapped {
+        let mut front = std.omap.range(installed.packs.values, Unbounded, Excluded(resume))
+        while let Some((seq, _)) = std.omap.next(mut front) limit TEND2_PACKS + 1 {
+            list.push(mut seqs, seq)
+        }
+    }
+    take seqs
+}
+
+fn tend2_scan_case(heavy: u8) -> Result[(), String] {
+    let budget = 1048576u64
+    // The uncapped oracle: one scan of the whole inventory retires every
+    // class-3/4 pack, the hand-derived 5, 150 and 305.
+    let (
+        _,
+        every,
+        _,
+    ) = result
+        .unwrap(pager.compact_idle_probes(
+        tend2_inventory(heavy),
+        map.new(),
+        budget,
+        0,
+        TEND2_PACKS,
+    ))
+    if every != [5u64, 150u64, 305u64] {
+        return Error(string.from(
+            "TEND-2 class-\(heavy): the uncapped scan retires the wrong packs",
+        ))
+    }
+    let mut installed = tend2_inventory(heavy)
+    let mut seen: Map[u64, ()] = map.new()
+    let mut retired: List[u64] = list.new()
+    let mut from = 0u64
+    let mut quanta = 0u64
+    // One round: cuts until every pack listed at the start was visited.
+    while map.len(seen) < TEND2_PACKS limit TEND2_PACKS {
+        let (
+            _,
+            taken,
+            resume,
+        ) = result
+            .unwrap(pager.compact_idle_probes(installed, map.new(), budget, from, TEND2_UNITS))
+        let visited = tend2_visited(installed, from, resume)
+        if list.len(visited) > TEND2_UNITS {
+            return Error(string.from(
+                "TEND-2 class-\(heavy): cut \(quanta) scanned \(list.len(visited)) rows, past \(TEND2_UNITS) units",
+            ))
+        }
+        for seq in visited {
+            if map.len(seen) == TEND2_PACKS {
+                break
+            }
+            if map.contains(seen, seq) {
+                return Error(string.from(
+                    "TEND-2 class-\(heavy): pack \(seq) scanned twice in one round",
+                ))
+            }
+            map.insert(mut seen, seq, ())
+        }
+        for seq in taken {
+            list.push(mut retired, seq)
+            let _ = result
+                .unwrap(manifest.disk_index_remove(
+                mut installed.packs,
+                seq,
+                manifest.pack_edge_charge,
+            ))
+        }
+        from = resume
+        quanta += 1
+    }
+    // ⌈310 / 128⌉ = 3 cuts make the round.
+    if quanta != 3 || retired != every {
+        return Error(string.from(
+            "TEND-2 class-\(heavy): the round took \(quanta) cuts and retired \(list.len(retired)) packs",
+        ))
+    }
+    Ok(())
+}
+
+@test
+fn test_tend2_cut_quantum_units() -> Result[(), String] waits {
+    for case in tend2_queue_cases() {
+        tend2_drain_case(case)?
+    }
+    for heavy in [0u8, 1u8, 2u8] {
+        tend2_scan_case(heavy)?
+    }
+    Ok(())
+}

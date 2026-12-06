@@ -1401,6 +1401,9 @@ fn object_cut_work(
             object_writer.cut_next_pack(lane),
             manifest.pack_allocation_next(disk_state(db).packs),
         ),
+        // An objects@1 cut runs from pin to publish as one quantum (TEND-6),
+        // with the units a waiting cut's quanta take.
+        db.limits.frame,
     )
     if let Error(Corrupt(fault)) = view staging {
         if let Absent = fault.why {

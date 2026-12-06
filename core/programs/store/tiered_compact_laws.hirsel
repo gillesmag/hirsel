@@ -667,7 +667,15 @@ fn test_l88_refused_probe_publishes_mandatory_steps(
             None => None,
         }
         let ran = bound bytes limit {
-            compact_cut(db, pager_link, mut roots, list.new(), map.new(), mut stamp)
+            compact_cut(
+                db,
+                pager_link,
+                mut roots,
+                list.new(),
+                map.new(),
+                mut stamp,
+                db.limits.frame,
+            )
         }
         let Ok(returned) = take ran else {
             fail("L88 (h): a refused probe returns its refusal rather than raising it")
@@ -1305,10 +1313,13 @@ fn test_l88_cohort_cursor_reset_and_idle_resume(d: Dir, tasks: Tasks) -> Result[
             let (
                 take kept,
                 take retired,
+                _,
             ) = failure_result_from_rep(pager.compact_idle_probes(
                 state.installed,
                 state.running,
                 1,
+                0,
+                128,
             ))?
             let after: pager.TieredProbeCursor = clone(option.unwrap(map.get(kept, 2u64)))
             if !cohort_only_pack(retired, 1) || !cohort_same_cursor(before, after) {
