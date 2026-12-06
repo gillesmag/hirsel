@@ -156,6 +156,42 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
+/// The root's shares come back to it twice and it releases them, so their 64
+/// bytes return to its limit with no take: a host share crosses out in a
+/// helper's entry and back in its result twice, then is dropped, and a
+/// virtual share crosses through the root's own connection twice, then
+/// agrees. A replay of the root holds each arriving share's charge again, the
+/// second arrival taking it from the first, or its `END` charge is 128 bytes
+/// over.
+const RL9_KEY_HOME: &str = r#"
+fn bounce(take k: secret.KeyShare) -> secret.KeyShare waits {
+    let (c, i): (Client[secret.KeyShare], Inbox[secret.KeyShare]) = result.unwrap(conn.new(1, bytes 0))
+    result.unwrap(conn.send(c, take k))
+    result.unwrap(conn.receive(i))
+}
+
+pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
+    let mut peer: Bytes = list.with_capacity(32)
+    let host = result.unwrap(secret.key_share(r, X25519, mut peer))
+    let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, take host, bounce))
+    let back = result.unwrap(task.join(take h))
+    let h2 = result.unwrap(task.spawn_unit(tasks, bytes 65536, take back, bounce))
+    let home = result.unwrap(task.join(take h2))
+    drop(take home)
+    let mut point: Bytes = list.with_capacity(32)
+    let made = result.unwrap(secret.key_share(provide.random(11), X25519, mut point))
+    let (c, i): (Client[secret.KeyShare], Inbox[secret.KeyShare]) = result.unwrap(conn.new(1, bytes 0))
+    result.unwrap(conn.send(c, take made))
+    let once = result.unwrap(conn.receive(i))
+    result.unwrap(conn.send(c, take once))
+    let again = result.unwrap(conn.receive(i))
+    let agreed = result.unwrap(secret.agree(take again, peer, "kdf"))
+    drop(take agreed)
+    result.unwrap(stdout.write(out, "home"))
+    Ok(())
+}
+"#;
+
 /// The root makes a virtual share before its helper makes one and agrees
 /// with it: the helper's `MEDIA_AGREEMENT` arguments name its share within
 /// its own unit (no count is run-wide), so the helper replays alone and in
@@ -361,7 +397,8 @@ fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path)
 /// whose seal the paying unit refunds at its own last drop or at the drain
 /// after a helper's, and `RL9_REGISTRY_RETIRED`, whose registry entry the
 /// paying unit refunds at the share drop that retires it, and
-/// `RL9_RUN_GRANT`, whose helper's run grant the owner's end take carries.
+/// `RL9_RUN_GRANT`, whose helper's run grant the owner's end take carries,
+/// and `RL9_KEY_HOME`, whose shares come back to the root that releases them.
 /// A helper's `END` carries its charge, so a unit replay
 /// that misses a refund ends `Diverged(Outcome)`. Corrupting the surviving connection's ordinal in
 /// `RL9_UNITS`'s `LastRelease` take ends replay `Diverged(Take)` at that
@@ -422,6 +459,12 @@ fn u5_survivors_and_refunds_replay() {
             "u5s-virtual-agree",
             "virtual",
             &["Tasks", "Stdout"][..],
+        ),
+        (
+            RL9_KEY_HOME,
+            "u5s-key-home",
+            "home",
+            &["Tasks", "Random", "Stdout"][..],
         ),
     ];
     for backend in [Backend::Cranelift, Backend::Llvm] {

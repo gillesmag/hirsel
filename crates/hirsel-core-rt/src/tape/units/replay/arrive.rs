@@ -3,7 +3,8 @@
 //! "Handle snapshots"). It takes the receiving unit's next object ordinal, as
 //! the recorder numbered it there. A `Secret` or `KeyShare` arrives with no
 //! bytes and no charge, as do the other media handles: replay takes their
-//! key-dependent operations from the tape. A
+//! key-dependent operations from the tape. A `KeyShare` back in the unit that
+//! paid it holds that unit's charge again. A
 //! granted capability arrives as a grant of the receiving unit's registry on
 //! its own cell, so its operations are that unit's.
 use super::super::super::*;
@@ -70,7 +71,7 @@ pub(in crate::tape) fn word(
                 .arrived(Origin { made, stream }, policy))
         }
         (CAPABILITY, 1) => capability(live, at, c),
-        (MEDIA, 1) => media(live, grants, c),
+        (MEDIA, 1) => media(live, at.stream, grants, c),
         (CLIENT, 1) => client(live, c),
         (SHARED, 1) => shared(live, at, c),
         (SOCKET, 1) => socket(live, c),
@@ -252,9 +253,11 @@ fn client(live: &mut Live, c: &mut format::Cursor<'_>) -> Result<u64, Unpacked> 
     Ok(word)
 }
 
-/// A keyless media slot, using its birth and its ordinal in the receiving stream.
+/// A keyless media slot, using its birth and its ordinal in the receiving
+/// stream. A share born in the receiving stream holds that unit's charge again.
 fn media(
     live: &mut Live,
+    receiving: u32,
     grants: Option<&RunGrants>,
     c: &mut format::Cursor<'_>,
 ) -> Result<u64, Unpacked> {
@@ -276,12 +279,15 @@ fn media(
     let ticket = hirsel_rt_host::media::run_state(grants)
         .agreements
         .arrived_share();
+    let charge = (stream == receiving)
+        .then(|| hirsel_rt_host::media::returned(grants, (stream, delivery, admission)))
+        .flatten();
     Ok(hirsel_rt_host::media::hold(
         hirsel_rt_host::secret::key_share::Share {
             key: None,
             ticket: hirsel_rt_host::secret::key_share::RegistryTicket::new(ticket),
             origin: (2, ordinal),
-            charge: None,
+            charge,
             tape: origin,
             group,
         },

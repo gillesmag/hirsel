@@ -17,7 +17,8 @@ pub struct Share {
     pub key: Option<KeyShare>,
     pub ticket: RegistryTicket,
     pub origin: (u8, u64),
-    /// None for a share that arrived in a replaying unit.
+    /// None for a share that arrived in a replaying unit other than the one
+    /// that paid for it.
     pub charge: Option<crate::media::Payment>,
     pub tape: crate::media::Origin,
     #[cfg(feature = "record")]

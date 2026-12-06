@@ -1302,7 +1302,11 @@ policy with no bytes behind it, as one holder with no charge: its charges stay w
 unit that paid them, and only that unit's refund takes return them. An arriving `KeyShare`
 replays as its snapshot, numbered where it arrives, with no key and no charge: its
 agreement takes the recorded verdict, and it takes no number among the run's shares, since
-the stream that made it counted it there. An arriving client replays as a stand-in: a connection of its own with the `cap`, room and item layout its snapshot carries, whose inbox no unit takes from. A send through it is checked against the stream and delivers nothing, and its drop's `CLOSE` is checked as any drop's is. A client that a replayed spawn or send hands to another unit is dropped where it leaves, so its connection's close reaches its owner, whose own `TAKE` of the close takes it. A `--diagnose` replay by a build of another revision refuses an arriving client, since the recorded layout need not be that build's. A failed or cancelled helper end delivers its recorded causes to
+the stream that made it counted it there. A replayed send or spawn delivers nothing, so the
+share that left still holds its 64 bytes in the unit that paid them. When the snapshot
+arrives back in that unit, the arriving share holds those bytes again, as the
+recording's share did throughout, and its drop or agreement there refunds them with no
+take, as the recording's did. An arriving client replays as a stand-in: a connection of its own with the `cap`, room and item layout its snapshot carries, whose inbox no unit takes from. A send through it is checked against the stream and delivers nothing, and its drop's `CLOSE` is checked as any drop's is. A client that a replayed spawn or send hands to another unit is dropped where it leaves, so its connection's close reaches its owner, whose own `TAKE` of the close takes it. A `--diagnose` replay by a build of another revision refuses an arriving client, since the recorded layout need not be that build's. A failed or cancelled helper end delivers its recorded causes to
 the join, and `UNIT_CANCEL` is checked against the owner's stream. A unit's own connections
 replay: `CONN_SEND` and `CONN_TRY_SEND` are checked with the item at issue and deliver
 nothing, the item reaches the inbox at its `TAKE`, and the drops of clients and inboxes are

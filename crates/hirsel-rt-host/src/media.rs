@@ -54,9 +54,32 @@ pub fn run_state(grants: &host_file::RunGrants) -> &RunState {
     host_file::run_part(&grants.media)
 }
 
-/// Tracks the charges that still belong to live media resources when a unit ends.
+/// The charge a replaying unit paid for a key object born as `birth`, when
+/// its snapshot arrives back in that unit: the recording's object held it
+/// throughout, so its release there refunds it as the recording's did
+/// (recording.md, "Snapshots"). None when no departed object holds it.
+#[cfg(feature = "record")]
+pub fn returned(grants: &host_file::RunGrants, birth: Birth) -> Option<Payment> {
+    run_state(grants).charges.returned(birth)
+}
+
+/// Tracks the charges that still belong to live media resources when a unit
+/// ends. Each also keeps the birth a key object's snapshot writes for it, so
+/// a replaying unit gives a key object that comes back to it its charge again
+/// (`returned`).
 #[derive(Default)]
-pub struct Charges(Mutex<BTreeMap<usize, Weak<ChargeCell>>>);
+pub struct Charges(Mutex<BTreeMap<usize, Tracking>>);
+
+struct Tracking {
+    cell: Weak<ChargeCell>,
+    #[cfg(feature = "record")]
+    birth: Option<Birth>,
+}
+
+/// A key object's birth as its snapshot writes it: its stream, its delivery,
+/// and, for a virtual one (delivery 0), its charge's admission number.
+#[cfg(feature = "record")]
+pub type Birth = (u32, u64, u64);
 
 pub struct Payment {
     tracked: Option<(Arc<Charges>, Arc<ChargeCell>)>,
@@ -114,22 +137,70 @@ impl Charges {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(Arc::as_ptr(&cell) as usize, Arc::downgrade(&cell));
+            .insert(
+                Arc::as_ptr(&cell) as usize,
+                Tracking {
+                    cell: Arc::downgrade(&cell),
+                    #[cfg(feature = "record")]
+                    birth: None,
+                },
+            );
         Payment {
             tracked: Some((self.clone(), cell)),
         }
     }
 
+    #[cfg(feature = "record")]
+    fn born(&self, cell: &Arc<ChargeCell>, birth: Birth) {
+        if let Some(tracking) = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(&(Arc::as_ptr(cell) as usize))
+        {
+            tracking.birth = Some(birth);
+        }
+    }
+
+    /// The charge of the key object born as `birth`, moved to a cell of its
+    /// own for the object's snapshot arriving back in the replaying unit that
+    /// paid it. The object that left still holds the charge: a replayed send
+    /// or spawn delivers nothing, so it never drops there.
+    #[cfg(feature = "record")]
+    fn returned(self: &Arc<Self>, birth: Birth) -> Option<Payment> {
+        let mut cells = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (&key, tracking) = cells
+            .iter()
+            .find(|(_, tracking)| tracking.birth == Some(birth))?;
+        let left = tracking.cell.upgrade()?;
+        let charge = left.take()?;
+        cells.remove(&key);
+        let cell = ChargeCell::named(charge, left.made);
+        cells.insert(
+            Arc::as_ptr(&cell) as usize,
+            Tracking {
+                cell: Arc::downgrade(&cell),
+                birth: Some(birth),
+            },
+        );
+        Some(Payment {
+            tracked: Some((self.clone(), cell)),
+        })
+    }
+
     fn hand_over(&self, payer: Payer) -> (HandedOver, Vec<Charge>) {
         let mut handed = Vec::new();
         let mut refunds = Vec::new();
-        for weak in self
+        for tracking in self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
         {
-            if let Some(cell) = weak.upgrade()
+            if let Some(cell) = tracking.cell.upgrade()
                 && let Some(charge) = cell.take_charge(payer)
             {
                 handed.push(HandedCharge::new(&cell, charge.bytes()));
@@ -235,6 +306,12 @@ impl Origin {
                 .as_ref()
                 .and_then(|(_, cell)| cell.made)
                 .map(|name| (name.stream, delivery, name.ordinal));
+            if let (Some((stream, delivery, admitted)), Some((charges, cell))) =
+                (birth, &payment.tracked)
+            {
+                let admitted = if delivery == 0 { admitted } else { 0 };
+                charges.born(cell, (stream, delivery, admitted));
+            }
             Self {
                 birth,
                 operand: Operand::Delivery(if opaque { delivery } else { 0 }),

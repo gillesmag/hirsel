@@ -213,18 +213,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
-[reds."//:core-driver-native-openat2.native.tests.u5_replays_at_another_worker_count"]
-# Replay's root END charge is 64 bytes above the recording's (320 -> 384).
-ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#u5-root-end-charge"
-owner = "Compiler"
-first_red = "579a16c64a1d"
-
-[reds."//:core-driver-record-native-openat2.units.helpers.u5_key_shares_cross_and_agree"]
-# Replay's root END charge is 64 bytes above the recording's (352 -> 416).
-ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#u5-root-end-charge"
-owner = "Compiler"
-first_red = "579a16c64a1d"
-
 [reds."//:core-library-modes"]
 ticket = "ci-b1-5336/CORE-LIBRARY-MODES-5383.md#remaining-reds"
 owner = "Compiler"
