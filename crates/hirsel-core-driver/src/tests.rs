@@ -1838,7 +1838,7 @@ fn legal() -> u64 {
     let peer = ("app@1/main", source, peer);
     let replace = ("core@1/core", prelude.as_str(), replace);
     let shadowed = ("app@1/main", source, shadowed);
-    for (function, name, marker, (cause_module, cause_source, cause)) in [
+    for (function, name, marker, (cmod, cause_source, cause)) in [
         ("local", "peer", "peer = 1u64", peer),
         ("parameter", "peer", "parameter(peer:", peer),
         ("prelude", "replace", "replace = 2u64", replace),
@@ -1851,7 +1851,7 @@ fn legal() -> u64 {
         let [causal] = diagnostic.causal.as_slice() else {
             panic!("{function} must name one conflicting binding");
         };
-        assert_eq!(causal.site.module, cause_module);
+        assert_eq!(causal.site.module, cmod);
         assert_eq!(causal.site.span, cause);
 
         let definition = path(&format!("main/{function}"));
@@ -1867,7 +1867,7 @@ fn legal() -> u64 {
         // What the name collides with is the corpus's to pin; here, the two sites.
         let (at, cause) = (terminal(source, at), terminal(cause_source, cause));
         let head = format!("app@1/main:{at}: LANG-7 `{name}` shadows a visible name: the ");
-        let tail = format!("\n  declared here: {cause_module}:{cause}");
+        let tail = format!("\n  declared here: {cmod}:{cause}\n  hint: hirsel explain LANG-7");
         assert!(message.starts_with(&head), "{message}");
         assert!(message.ends_with(&tail), "{message}");
     }
