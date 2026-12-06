@@ -268,6 +268,20 @@ fn exec_supervisor_law(image: &std::path::Path) {
         );
         assert!(supervisor.child_pids().is_empty());
     }
+    // Invariant B: when the supervisor thread exits, its pending spawn and
+    // every later spawn fail with ECHILD instead of waiting for it.
+    let stranded = Supervisor::start(hirsel_rt_host::exec::probe).unwrap();
+    for failure in [Some(SetupStep::Poller), None] {
+        let error = stranded
+            .spawn_with(make("hold", [false; 3]), failure)
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.step, error.error.raw_os_error()),
+            (None, Some(libc::ECHILD))
+        );
+    }
+    drop(stranded);
 
     fn byte(pipe: &mut File) -> u8 {
         let mut event = libc::pollfd {

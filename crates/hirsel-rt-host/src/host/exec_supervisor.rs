@@ -7,7 +7,7 @@ use std::{
     io,
     os::fd::OwnedFd,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -59,12 +59,22 @@ pub enum SetupStep {
     Terminal,
     #[cfg(feature = "unit-check")]
     Watch,
+    /// Fail the supervisor's next poller wait while the spawn is pending.
+    #[cfg(feature = "unit-check")]
+    Poller,
 }
 
 #[derive(Debug)]
 pub struct SpawnError {
     pub error: io::Error,
     pub step: Option<SetupStep>,
+}
+
+impl SpawnError {
+    /// The supervisor thread has exited and no longer launches or reaps.
+    fn gone() -> Self {
+        io::Error::from_raw_os_error(libc::ECHILD).into()
+    }
 }
 
 impl From<io::Error> for SpawnError {
@@ -150,6 +160,8 @@ struct Registry {
     spawn: Option<(SpawnInput, Option<SetupStep>)>,
     result: Option<Result<Spawned, SpawnError>>,
     stopping: bool,
+    /// Set by the supervisor thread on every exit, unwind included.
+    gone: bool,
     #[cfg(target_os = "linux")]
     adopted: super::linux::exec::Adopted,
 }
@@ -173,7 +185,12 @@ impl Registry {
     fn owned(&mut self, id: u64) -> io::Result<&mut Child> {
         self.children
             .iter_mut()
-            .find(|c| c.lease.id == id && matches!(c.phase, Phase::Owned(_)) && !self.stopping)
+            .find(|c| {
+                c.lease.id == id
+                    && matches!(c.phase, Phase::Owned(_))
+                    && !self.stopping
+                    && !self.gone
+            })
             .ok_or_else(|| io::Error::from_raw_os_error(libc::ECHILD))
     }
 }
@@ -234,17 +251,27 @@ impl Supervisor {
         failure: Option<SetupStep>,
     ) -> Result<Spawned, SpawnError> {
         hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::Bounded, || {
-            let _slot = self.spawn_slot.lock().unwrap();
-            let mut registry = self.shared.registry.lock().unwrap();
+            let _slot = self
+                .spawn_slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut registry = self
+                .shared
+                .registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if registry.gone {
+                return Err(SpawnError::gone());
+            }
             registry.spawn = Some((input, failure));
             self.shared.change.wake();
             self.shared
                 .completed
-                .wait_while(registry, |r| r.result.is_none())
-                .unwrap()
+                .wait_while(registry, |r| r.result.is_none() && !r.gone)
+                .unwrap_or_else(PoisonError::into_inner)
                 .result
                 .take()
-                .unwrap()
+                .unwrap_or_else(|| Err(SpawnError::gone()))
         })
     }
 
@@ -420,18 +447,55 @@ impl<I: ChildIdentity> Child<I> {
     }
 }
 
+/// Releases spawners and waiters on every exit of the supervisor thread,
+/// unwind included: a pending or later spawn fails, and a parked wait wakes
+/// to find its child out of custody.
+struct Gone<'a>(&'a Shared);
+
+impl Drop for Gone<'_> {
+    fn drop(&mut self) {
+        let mut registry = self
+            .0
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        registry.gone = true;
+        drop(registry.spawn.take());
+        let waiters: Vec<_> = registry
+            .children
+            .iter_mut()
+            .filter_map(|child| child.waiter.take())
+            .collect();
+        drop(registry);
+        self.0.completed.notify_all();
+        for (outside, token) in waiters {
+            outside.complete(token);
+        }
+    }
+}
+
 impl Shared {
     fn run(self: Arc<Self>) {
+        let _gone = Gone(&self);
         let mut timeout = None;
+        #[cfg(feature = "unit-check")]
+        let mut fail_wait = false;
         loop {
             let mut events = [Event::EMPTY; 16];
-            let count = match self.poller.wait(&mut events, timeout) {
+            #[cfg(feature = "unit-check")]
+            let waited = if fail_wait {
+                Err(io::Error::from_raw_os_error(libc::EIO))
+            } else {
+                self.poller.wait(&mut events, timeout)
+            };
+            #[cfg(not(feature = "unit-check"))]
+            let waited = self.poller.wait(&mut events, timeout);
+            let count = match waited {
                 Ok(count) => count,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => {
-                    run_stop::record(run_stop::Stop::from_static(b"ExecSupervisor"));
-                    return;
-                }
+                // `Gone` fails the pending and later spawns; a parked wait
+                // then stops its own run with `ExecObserve`.
+                Err(_) => return,
             };
             let mut registry = self.registry.lock().unwrap();
             for event in &events[..count] {
@@ -442,6 +506,12 @@ impl Shared {
                 }
             }
             if let Some((input, failure)) = registry.spawn.take() {
+                #[cfg(feature = "unit-check")]
+                if failure == Some(SetupStep::Poller) {
+                    registry.spawn = Some((input, failure));
+                    fail_wait = true;
+                    continue;
+                }
                 drop(registry);
                 let result = self.start_launch(input, failure);
                 registry = self.registry.lock().unwrap();
