@@ -263,7 +263,6 @@ impl Supervisor<'_> {
         child: Option<DevChild>,
         proof: Option<PlaceReady>,
     ) -> Result<(), Error> {
-        self.directory.sync_image(image.reference.number)?;
         self.locator.active = Some(image.reference);
         self.locator.pending = None;
         self.directory.save(&self.locator)?;

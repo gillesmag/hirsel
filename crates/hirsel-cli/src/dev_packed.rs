@@ -261,7 +261,6 @@ impl Supervisor<'_> {
         let stageable = candidate.packed.as_ref().expect("packed candidate");
         let facts = (stageable.revision.clone(), stageable.target.clone());
         let digest = stageable.digest;
-        self.directory.sync_image(candidate.reference.number)?;
         self.locator.pending = Some(pending);
         self.directory.save(&self.locator)?;
         let packed = self.packed.as_mut().expect("a packed Place serves");

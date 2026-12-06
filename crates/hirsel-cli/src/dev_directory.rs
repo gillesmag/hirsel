@@ -342,6 +342,8 @@ impl Directory {
         self.root.join("code")
     }
 
+    /// Persists a migrating generation's image and parent directories before
+    /// `state.json` records `pending` and `install` migrates the dev Store.
     pub(super) fn sync_image(&self, number: u64) -> io::Result<()> {
         let path = self.image(number);
         open_regular(&path, false)?.sync_all()?;
