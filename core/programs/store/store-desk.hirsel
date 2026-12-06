@@ -120,11 +120,14 @@ fn audited(name: String) -> Option[(u64, u64)] {
     None
 }
 
-// The host catalog's credential tables. Desk refuses their rows under every schema.
+// The credential tables: the host catalog's and a Hub's class registry. Desk refuses their
+// rows under every schema.
 fn desk_credentials(name: String) -> bool {
     name == "platform.classes"
         || name == "platform.class_children"
         || name == "platform.attestation"
+        || name == "hirsel.runner.place_classes"
+        || name == "hirsel.runner.place_children"
 }
 
 // Whether a `hirsel.` collection's stored schemas are the audited ones: its key schema and

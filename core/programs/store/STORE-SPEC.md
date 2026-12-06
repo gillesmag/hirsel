@@ -312,6 +312,8 @@ Renaming a sequence table preserves both IDs. Dropping it removes its rows, inde
 - **`Open`** checks without writing. An absent table or index is `Missing(name)`, a different key or payload schema is `Schema(0)`, a different kind, composite identity or projection revision is `Changed(name)`, a value schema the stored list lacks is `Missing("schema")` (only Migrate appends), and a catalog index or app table the declaration does not name is `Undeclared(name)`, reported by `seal`. So a release whose identity matches its store (RUNNER-SPEC §6) always opens.
 - **`Follower`** makes `Open`'s checks over a follower's applied catalog or a read-only capture. `seal_follower` and `seal_read_only` check completeness against the captured base. `bind_read_only` declares, applies the schema callback and seals against that base.
 - **Names.** A repeated table or index name within one `Declare` is `Exists(name)`. The reserved `hirsel.` namespace is the runner's, the projector's and the store's own (the index `hirsel.expiry` that `expire_rows` declares); an application name in it is `Missing(name)`. Reserved tables carry no indexes: each is created with none, and no declaration can add one, because `index` takes a `TableDecl` and no reserved table is handed out as one.
+- **A Hub's class registry.** `hirsel.runner.place_classes` maps a `Places` parameter position (`u32`) to its class record, which holds the 32-byte class secret, and `hirsel.runner.place_children` maps a PlaceKey (`String`) to its child record, which holds the child's seed. `stage_place_registry(mut staged, classes, children)` creates both in a staged activation and `place_registry(db, classes, children)` binds both on the writer's `Db`, as the session tables are created and bound. Store fixes the names and key codecs; the runner owns the record types (`runner/runner-place-registry.hirsel`). `declare_table` refuses both names in every mode, and no `declare_*` function hands either out, so their handles come only from a `Db`.
+  - **Fork and restore.** The two tables are collections like any other. A fork or a pin shares them on the same Store and writer. A backup, a writable restore and a Preview child carry them into the image under the child's StoreId, secret included. Their rows are read only by the runner: the desk refuses them in every source (§15.9 "Credential tables"), and a child that holds them has a `hirsel.runner.` catalog, so `plain_restore_release` refuses it and it serves only through the runner's restored-release check and adoption (RUNNER-SPEC "Adopting a restored child"). The Store has no Hub identity and does not restrict which group adopts such a child.
 
 An extractor or codec identity mismatch is `Changed(name)` under Open or Follower. The extractor identity includes the PROG-9 version byte, even for headers whose text is identical in both encodings. Migrate rebuilds the affected index, aggregate or expiry. Reads return `NotReady` until publication. Inspection prints the composite identity in hex. The rebuild report compares each of its five 32-byte fields.
 
@@ -6502,8 +6504,10 @@ source, Directory included.
   read when the table it indexes is.
 - **Credential tables.** `platform.classes` holds a tenant class's `secret` and
   `platform.class_children` a class child's `seed`. The catalog's Ed25519 attestation
-  seed is held in `platform.attestation`. Row reads of these tables and their indexes
-  are refused under every schema.
+  seed is held in `platform.attestation`. A Hub's `hirsel.runner.place_classes` holds its
+  class secrets and `hirsel.runner.place_children` its children's seeds (§1.2 "A Hub's
+  class registry"). Row reads of these tables and their indexes are refused under every
+  schema.
 
 A collection or index the rules refuse is listed with its form, rows and charge, with an
 empty key schema and no value schema, so no client can decode it and `inspect --schema`
@@ -6516,6 +6520,8 @@ prints nothing for it; `Get`, `Page`, `Count` and `ChangesPage` on it are refuse
 | `hirsel.runner.activation` | slot to the activation record | 15978576403564154462, 11228398953797547855 | none |
 | `hirsel.runner.sessions` | session id to the Caller (issuer and subject) that owes an `on_disconnect` | 11586722409825122054, 880289309909149726 | none: a Caller is an identity; no token or key is stored |
 | `hirsel.runner.session_contract` | the registered session contracts | 15978576403564154462, 14191852684681914926 | none |
+| `hirsel.runner.place_classes` | `Places` parameter position to its class record | never read | the class `secret` |
+| `hirsel.runner.place_children` | PlaceKey to its child record | never read | the child `seed` |
 | `hirsel.publications` | publication holds, members, object lengths and chunks of published release objects | 12343019717176883586, 8382837259998426510 | none |
 | `hirsel.projections` | projector name to its binding, image, generations and passes | 15181607972603128505, 1616418157130856839 | none |
 | `hirsel.expiry` | the expiry index: deadline and the key of the row it expires | no value schema | none |

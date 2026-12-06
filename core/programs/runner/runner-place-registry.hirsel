@@ -1,0 +1,44 @@
+// A Hub's class registry (STORE-SPEC §15.9 "Reserved collections"): the class secret and the
+// class children of each `Places` parameter live in the Hub's own Store, in two reserved
+// tables that application code can neither declare nor bind. Store fixes the names and keys.
+
+// One per `Places` parameter, keyed by its position: the 32-byte class secret and the number
+// of `Live` children.
+pub type ClassRecord: codec + send {
+    secret: Bytes,
+    live: u32
+}
+
+pub type ChildFate: codec + send = Live | Gone
+
+// One per class child, keyed by its PlaceKey. `handed` is the 16-byte instance of the Catalog
+// the child was handed to.
+pub type ChildRecord: codec + send {
+    class: u32,
+    key: Bytes,
+    seed: Bytes,
+    digest: Bytes,
+    template: Option[Bytes],
+    fate: ChildFate,
+    handed: Option[Bytes],
+    retired: bool
+}
+
+pub type PlaceRegistry = (store.Table[u32, ClassRecord], store.Table[String, ChildRecord])
+
+// Creates both tables in an activation that does not hold them yet.
+pub fn stage_place_registry(mut stage: store.StagedMigration) -> Result[(), store.Error] {
+    store.stage_place_registry(
+        mut stage,
+        (std.codec.of() : std.codec.Codec[ClassRecord]),
+        (std.codec.of() : std.codec.Codec[ChildRecord]),
+    )
+}
+
+pub fn place_registry(db: store.Db) -> Result[PlaceRegistry, store.Error] {
+    store.place_registry(
+        db,
+        (std.codec.of() : std.codec.Codec[ClassRecord]),
+        (std.codec.of() : std.codec.Codec[ChildRecord]),
+    )
+}

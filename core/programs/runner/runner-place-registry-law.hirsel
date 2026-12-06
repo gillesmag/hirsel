@@ -1,0 +1,116 @@
+// Law (9424 §11.3, STORE-SPEC §15.9 "Reserved collections"): a staged activation creates the
+// Hub's class registry, a committed record keeps every field across a reopen, and no Place
+// schema declares either table, before or after it exists.
+@test
+fn place_registry_round_trips_and_stays_reserved(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), store.Error] waits {
+    let dir = triggers.law_directory(d)
+    let options = store.writer_opening(Directory, 268435456u64, store.default_settings())
+    let mut db = store.open(tasks, dir, c, r, options)?
+    registry_declare_refused(db, "fresh")?
+    let declared = store.declare(db, Migrate)?
+    let mut stage = store.finish_migration(db, take declared)?
+    stage_place_registry(mut stage)?
+    store.install_activation(mut db, take stage)?
+    let (classes, children) = place_registry(db)?
+    let made = store.run(
+        mut db,
+        None,
+        (store.copy_env(classes), store.copy_env(children)),
+        fn(mut tx, env) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                env.0,
+                3u32,
+                ClassRecord(secret: registry_bytes(32u64, 7u8), live: 0u32),
+            )?
+            store.put(
+                mut tx,
+                env.1,
+                "cabcdefgh",
+                ChildRecord(
+                    class: 3u32,
+                    key: b"tenant-1",
+                    seed: registry_bytes(32u64, 11u8),
+                    digest: registry_bytes(32u64, 13u8),
+                    template: Some(b"template"),
+                    fate: Gone,
+                    handed: Some(registry_bytes(16u64, 17u8)),
+                    retired: true,
+                ),
+            )
+        },
+    )?
+    let Committed(done) = made else {
+        fail("registry rows did not commit")
+    }
+    store.durable(mut db, done.ticket)?
+    store.close(take db)?
+    let mut reopened = store.open(tasks, dir, c, r, options)?
+    let (stored_classes, stored_children) = place_registry(reopened)?
+    let snap = store.snapshot(reopened)
+    let read = store.reader(reopened)?
+    let Some(class) = store.get(read, snap, stored_classes, 3u32)? else {
+        fail("class record missing after reopen")
+    }
+    let Some(child) = store.get(read, snap, stored_children, "cabcdefgh")? else {
+        fail("child record missing after reopen")
+    }
+    if class.secret != registry_bytes(32u64, 7u8) || class.live != 0u32 {
+        fail("class record changed")
+    }
+    let Gone = child.fate else {
+        fail("child fate changed")
+    }
+    if child.class != 3u32
+        || child.key != b"tenant-1"
+        || child.seed != registry_bytes(32u64, 11u8)
+        || child.digest != registry_bytes(32u64, 13u8)
+        || child.template != Some(b"template")
+        || child.handed != Some(registry_bytes(16u64, 17u8))
+        || !child.retired {
+        fail("child record changed")
+    }
+    registry_declare_refused(reopened, "installed")?
+    store.close(take reopened)
+}
+
+// A Place schema's `declare_table` of either name is refused as reserved.
+fn registry_declare_refused(db: store.Db, stage: String) -> Result[(), store.Error] {
+    let mut declaration = store.declare(db, Migrate)?
+    let classes: std.codec.Codec[ClassRecord] = std.codec.of()
+    let children: std.codec.Codec[ChildRecord] = std.codec.of()
+    let Error(
+        Missing(_),
+    ) = store.declare_table(
+        mut declaration,
+        "hirsel.runner.place_classes",
+        std.codec.key_u32(),
+        classes,
+    ) else {
+        fail("\(stage): a Place schema declared hirsel.runner.place_classes")
+    }
+    let Error(
+        Missing(_),
+    ) = store.declare_table(
+        mut declaration,
+        "hirsel.runner.place_children",
+        std.codec.key_string(),
+        children,
+    ) else {
+        fail("\(stage): a Place schema declared hirsel.runner.place_children")
+    }
+    Ok(())
+}
+
+fn registry_bytes(n: u64, fill: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(n)
+    for _ in 0u64 .. n {
+        list.push(mut out, fill)
+    }
+    take out
+}

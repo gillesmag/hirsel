@@ -676,6 +676,39 @@ pub fn stage_session_obligations[K, V](
     Ok(())
 }
 
+const PLACE_CLASSES_TABLE: String = "hirsel.runner.place_classes"
+
+const PLACE_CHILDREN_TABLE: String = "hirsel.runner.place_children"
+
+// A Hub's class registry (§15.9 "Reserved collections"): its class records by `Places`
+// parameter position and its child records by PlaceKey. Like the session obligations, only
+// the Store writer or the owner of a staged activation creates them; Place schema callbacks
+// and Follower, Snapshot and read-only declarations receive neither capability.
+pub fn stage_place_registry[C, H](
+    mut staged: StagedMigration,
+    classes: std.codec.Codec[C],
+    children: std.codec.Codec[H],
+) -> Result[(), Error] {
+    let _ = stage_system_table(mut staged.plan, PLACE_CLASSES_TABLE, std.codec.key_u32(), classes)?
+    let _ = stage_system_table(
+        mut staged.plan,
+        PLACE_CHILDREN_TABLE,
+        std.codec.key_string(),
+        children,
+    )?
+    Ok(())
+}
+
+pub fn place_registry[C, H](
+    db: Db,
+    classes: std.codec.Codec[C],
+    children: std.codec.Codec[H],
+) -> Result[(Table[u32, C], Table[String, H]), Error] {
+    let class_table = system_table(db, PLACE_CLASSES_TABLE, std.codec.key_u32(), classes)?
+    let child_table = system_table(db, PLACE_CHILDREN_TABLE, std.codec.key_string(), children)?
+    Ok((class_table, child_table))
+}
+
 /// Replaces the active lifecycle hook declarations in the staged catalog.
 pub fn stage_session_contract[V](
     mut staged: StagedMigration,

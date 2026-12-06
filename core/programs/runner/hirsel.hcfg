@@ -5,6 +5,7 @@ pkg_v1.Package(
     sources: [
         ("runner-claim-origin.hirsel", "runner"),
         ("runner-restored-release.hirsel", "runner"),
+        ("runner-place-registry.hirsel", "runner"),
         ("runner.hirsel", "runner"),
         ("runner-serve.hirsel", "runner"),
         ("runner-cutover.hirsel", "runner"),
@@ -253,6 +254,7 @@ pkg_v1.Package(
             ("runner-stream-route-law.hirsel", "runner"),
             ("tests/proof-entry.hirsel", "proof_entry"),
             ("runner-restore-trigger-law.hirsel", "runner"),
+            ("runner-place-registry-law.hirsel", "runner"),
             ("runner-event-group-law.hirsel", "runner"),
             ("client-events-law.hirsel", "client"),
             ("client-budget-law.hirsel", "client"),
