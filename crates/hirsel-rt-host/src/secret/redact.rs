@@ -1,6 +1,12 @@
 //! `secret.redactor` (TLS-5, redaction): a held stream scrubber. Secret bytes
 //! are read only inside the sink's issue, so a replay holds no matcher and
 //! takes each call's output from its recording.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use hirsel_core_ids::work_steps::table;
 use hirsel_core_net::secret_redact::{self, Redactor};
@@ -48,13 +54,22 @@ pub(super) unsafe fn issue(request: &mut Request) -> Outcome {
         let state = &mut *args.state;
         let engine = state.engine.get_or_insert_default();
         if request.mode == REDACT_ADD {
-            let added = args.secret.unwrap();
-            let secret = added.bytes.as_deref().unwrap();
+            // Only a replaying unit holds a Secret without bytes, and its tape
+            // answers in place of this sink.
+            let Some((added, secret)) = args
+                .secret
+                .and_then(|added| Some((added, added.bytes.as_deref()?)))
+            else {
+                return key::key_error(key::KEY_INVALID);
+            };
             if !secret_redact::accepts(secret) {
                 return key::key_error(key::KEY_INVALID);
             }
+            let Some(class) = added.policy.redact() else {
+                return key::key_error(key::KEY_INVALID);
+            };
             // The limit admitted the class's matcher before this issue.
-            if engine.add(secret, added.policy.redact().unwrap()).is_err() {
+            if engine.add(secret, class).is_err() {
                 return hirsel_rt_kernel::run_stop::stop_static(b"HostMemory");
             }
             return Outcome::default();

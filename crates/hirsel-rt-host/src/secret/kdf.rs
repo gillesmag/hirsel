@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use hirsel_core_net::{argon2id::Error as Argon2Error, secret_kdf::Derivation};
 
@@ -25,12 +31,17 @@ pub const KDF_PROVIDER: Provider = Provider {
 unsafe extern "C" fn kdf_issue(_: *mut u8, request: *mut Request, _: u64) -> Step {
     // SAFETY: the adapter pins the exclusive request through delivery.
     let args = unsafe { &mut *(*request).path.cast_mut().cast::<KdfRequest<'_>>() };
-    let key = args.secret.bytes.as_deref().unwrap();
-    let derived =
-        args.derivation
-            .take()
-            .unwrap()
-            .derive(key, args.salt_or_prefix, args.info_or_data);
+    // Only a replaying unit holds a Secret without bytes, and its tape
+    // answers in place of this sink.
+    let (Some(key), Some(derivation)) = (args.secret.bytes.as_deref(), args.derivation.take())
+    else {
+        return Step {
+            kind: STEP_DONE,
+            outcome: INVALID,
+            deadline_ns: 0,
+        };
+    };
+    let derived = derivation.derive(key, args.salt_or_prefix, args.info_or_data);
     let outcome = match derived {
         Ok(bytes) => {
             args.output = Some(Arc::new(SecretBytes::new(bytes)));
@@ -210,7 +221,9 @@ unsafe fn derive(
         if steps != 0 && !hirsel_rt_kernel::steps::take_many(context, steps, site) {
             return hirsel_rt_kernel::provider::Outcome::CANCELLED;
         }
-        let child_size = SecretGrant::logical_size(child.pattern_bytes(), len).unwrap();
+        let Some(child_size) = SecretGrant::logical_size(child.pattern_bytes(), len) else {
+            return INVALID;
+        };
         let payer = (*context).current.payer();
         let mut charge = match admit_size(payer, child_size.checked_add(working)) {
             Ok(charge) => charge,

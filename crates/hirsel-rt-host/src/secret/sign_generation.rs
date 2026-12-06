@@ -1,6 +1,12 @@
 //! `secret.sign_key` and `secret.sign_key_from_seed`. The host provider
 //! publishes a designation and public half. Only the Secret table retains
 //! the private document, and the replay provider never creates one.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{key::*, *};
 use crate::provider::MEDIA_SIGN_KEY;
 use hirsel_core_net::{key_wrap::SignAlg, sign_key};
@@ -29,7 +35,12 @@ unsafe extern "C" fn issue(_: *mut u8, request: *mut Request, _: u64) -> Step {
     let request = unsafe { &mut *request };
     let call = unsafe { &mut *request.path.cast_mut().cast::<Generation>() };
     let generated = match &call.seed {
-        Some(seed) => sign_key::from_seed(call.alg, seed.bytes.as_deref().unwrap()),
+        // Only a replaying unit holds a Secret without bytes, and its tape
+        // answers in place of this sink.
+        Some(seed) => match seed.bytes.as_deref() {
+            Some(bytes) => sign_key::from_seed(call.alg, bytes),
+            None => Err(hirsel_core_net::key_wrap::KeyFailure::Invalid),
+        },
         None => sign_key::generate_host(call.alg),
     };
     let outcome = match generated {

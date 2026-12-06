@@ -1,6 +1,12 @@
 //! TLS-5. Secret storage is never a language carrier. Each `Secret` value is one
 //! holder of a designation slot; the last holder's drop releases the slot and its
 //! charge, and the last designation of sealed bytes refunds the seal.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     entry::{SecretOperations, hirsel_core_capability_handle},
     host_file::{self, DYNAMIC_GRANT},
@@ -389,7 +395,10 @@ pub struct Secrets {
 
 impl host_file::RunPart for Mutex<Secrets> {
     fn hand_over(&self, payer: Payer) -> HandedOver {
-        let (charges, refunds) = self.lock().unwrap().hand_over(payer);
+        let (charges, refunds) = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .hand_over(payer);
         drop(refunds);
         charges
     }
@@ -573,7 +582,11 @@ pub unsafe extern "C" fn hirsel_core_secret_drop(context: *mut Context, handle: 
     if let Some(group) = group.filter(|group| group.replaying()) {
         group.replay_counted();
     }
-    let result = run.secrets().lock().unwrap().try_release(handle);
+    let result = run
+        .secrets()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .try_release(handle);
     match result {
         Ok(Some(entry)) => {
             if let Some(cache) = crate::os_tls::Cache::existing(run) {
@@ -625,7 +638,7 @@ pub unsafe extern "C" fn hirsel_core_secret_share(context: *mut Context, handle:
                 .run_grants()
                 .secrets()
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
         match secrets.try_entry(handle) {
             Ok(entry) => {
@@ -650,7 +663,7 @@ pub unsafe fn resolve_designation(context: *const Context, handle: u64) -> (u64,
                 .run_grants()
                 .secrets()
                 .lock()
-                .unwrap();
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match secrets.try_entry(handle) {
                 Ok(entry) => (entry.designation, entry.secret.clone()),
                 Err(stop) => {
@@ -673,7 +686,7 @@ pub unsafe fn resolve_identity(context: *const Context, handle: u64) -> (u64, Se
                 .run_grants()
                 .secrets()
                 .lock()
-                .unwrap();
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match secrets.try_entry(handle) {
                 Ok(entry) => (entry.identity_id, entry.secret.clone()),
                 Err(stop) => {
@@ -705,7 +718,7 @@ pub unsafe fn designate(context: *mut Context, secret: Secret) -> Outcome {
             .run_grants()
             .secrets()
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(secret, Some(charge));
         Outcome {
             value,
@@ -733,6 +746,7 @@ pub(crate) fn admit(payer: Payer, pattern_bytes: u64, len: u64) -> Result<Charge
 
 fn admit_size(payer: Payer, size: Option<u64>) -> Result<Charge, Outcome> {
     match payer.admit(size) {
+        #[expect(clippy::unwrap_used, reason = "a limit admits only a sized request")]
         Ok(()) => Ok(Charge::new(payer, size.unwrap())),
         Err(c) => Err(Outcome {
             error: IoError { tag: 2, code: 0 },
@@ -764,7 +778,7 @@ pub unsafe fn store_sealed(
             .run_grants()
             .secrets()
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let value = secrets.push(
         Secret::new(origin, policy, bytes, Some(ChargeCell::counted(charge))),
@@ -842,7 +856,7 @@ pub unsafe extern "C" fn hirsel_core_secret_narrow(
             .run_grants()
             .secrets()
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(secret, Some(charge));
         Outcome {
             value,

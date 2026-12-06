@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Secret, key, resolve};
 use hirsel_core_net::{HmacAlgorithm, SecretUse};
 use hirsel_rt_kernel::{
@@ -20,6 +26,10 @@ enum MacProfile {
 }
 
 impl MacProfile {
+    #[expect(
+        clippy::unreachable,
+        reason = "a Jws profile comes only from HmacAlgorithm::from_jws_case, which yields no SHA-1"
+    )]
     fn mode(&self, verify: bool) -> u8 {
         let sign = match self {
             Self::Raw(HmacAlgorithm::Sha1) => 17,
@@ -76,8 +86,16 @@ unsafe extern "C" fn mac_issue(_: *mut u8, request: *mut Request, _: u64) -> Ste
             };
         }
         let args = &*request.path.cast::<MacRequest<'_>>();
-        let key = args.secret.bytes.as_deref().unwrap();
         let mut outcome = Outcome::default();
+        // Only a replaying unit holds a Secret without bytes, and its tape
+        // answers in place of this sink.
+        let Some(key) = args.secret.bytes.as_deref() else {
+            return Step {
+                kind: STEP_DONE,
+                outcome: super::INVALID,
+                deadline_ns: 0,
+            };
+        };
         if is_jws_mac_mode(request.mode) && key.len() < args.algorithm.tag_len() {
             outcome.error.tag = SHORT_JWS_KEY;
         } else if let Some(tag) = args.tag {
@@ -97,10 +115,18 @@ unsafe extern "C" fn mac_issue(_: *mut u8, request: *mut Request, _: u64) -> Ste
     }
 }
 
+#[expect(
+    clippy::unreachable,
+    reason = "every issue sharing these entries (MAC, KDF, agreement, capture, key share, signing key, SCRAM verify) answers STEP_DONE, so none is resumed"
+)]
 unsafe extern "C" fn mac_resume(_: *mut u8, _: *mut Request, _: u64) -> Step {
     unreachable!("Secret key sinks never wait")
 }
 
+#[expect(
+    clippy::unreachable,
+    reason = "every issue sharing these entries answers STEP_DONE, so no wait is left to abort"
+)]
 unsafe extern "C" fn mac_abort(_: *mut u8, _: *mut Request, _: u64, _: u8) -> Outcome {
     unreachable!("Secret key sinks never wait")
 }

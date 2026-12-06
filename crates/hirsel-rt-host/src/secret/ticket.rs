@@ -1,5 +1,11 @@
 //! TLS ticket operations expose a ciphertext or authenticated metadata. Secret
 //! outputs are designations, including when a recording supplies the delivery.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{
     key::{KEY_DENIED, KEY_INVALID, key_capacity, key_error},
     *,
@@ -26,8 +32,10 @@ enum Operation<'a> {
 
 impl Operation<'_> {
     fn live(&self, out: &mut Buffer, child: &mut Option<Arc<SecretBytes>>) -> Outcome {
-        fn bytes(s: &Secret) -> &[u8] {
-            s.bytes.as_ref().expect("live ticket operand")
+        // Only a replaying unit holds a Secret without bytes, and its tape
+        // answers in place of this sink.
+        fn bytes(s: &Secret) -> Option<&[u8]> {
+            s.bytes.as_deref().map(|bytes| bytes.as_slice())
         }
         match *self {
             Self::Mint(_) => {
@@ -40,12 +48,13 @@ impl Operation<'_> {
                 scope,
                 metadata,
             } => {
-                let psk = bytes(psk);
+                let (Some(key), Some(psk)) = (bytes(key), bytes(psk)) else {
+                    return key_error(KEY_INVALID);
+                };
                 if psk.len() != size {
                     return key_error(KEY_INVALID);
                 }
-                let Some(wire) = tls_ticket::seal(bytes(key), size as u8, scope, psk, metadata)
-                else {
+                let Some(wire) = tls_ticket::seal(key, size as u8, scope, psk, metadata) else {
                     return key_error(KEY_INVALID);
                 };
                 unsafe { super::sign_generation::append_public(out, &wire) };
@@ -60,7 +69,9 @@ impl Operation<'_> {
                 size,
                 scope,
             } => {
-                let key = bytes(key);
+                let Some(key) = bytes(key) else {
+                    return key_error(KEY_INVALID);
+                };
                 if key.len() != 32 {
                     return key_error(KEY_INVALID);
                 }
@@ -215,12 +226,17 @@ pub unsafe extern "C" fn hirsel_core_secret_ticket_key(
         } else {
             random
         };
+        #[expect(
+            clippy::unwrap_used,
+            reason = "\"tls_ticket\" is a fixed policy that parses"
+        )]
+        let policy = SecretPolicy::parse("tls_ticket").unwrap();
         Operation::Mint(random).issue(
             context,
             &mut crate::net::empty_buffer(),
             0,
             site,
-            Some((SecretPolicy::parse("tls_ticket").unwrap(), 32)),
+            Some((policy, 32)),
         )
     }
 }
@@ -297,7 +313,9 @@ pub unsafe extern "C" fn hirsel_core_secret_ticket_open(
         ) {
             return Outcome::CANCELLED;
         }
-        let Some((size, len)) = tls_ticket::parts(ticket) else {
+        let Some(((size, len), policy)) = tls_ticket::parts(ticket)
+            .and_then(|(size, len)| Some(((size, len), tls_ticket::psk_policy(size)?)))
+        else {
             return key_error(super::key::KEY_TAMPERED);
         };
         Operation::Open {
@@ -306,12 +324,6 @@ pub unsafe extern "C" fn hirsel_core_secret_ticket_open(
             size,
             scope,
         }
-        .issue(
-            context,
-            &mut *metadata,
-            len,
-            site,
-            Some((tls_ticket::psk_policy(size).unwrap(), size)),
-        )
+        .issue(context, &mut *metadata, len, site, Some((policy, size)))
     }
 }

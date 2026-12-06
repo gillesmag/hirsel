@@ -1,4 +1,10 @@
 //! Synchronous Secret key operations.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use super::*;
 use crate::host_file;
@@ -111,15 +117,24 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
         if ticket && !args.key.granted_wrap_only {
             return key_error(KEY_DENIED);
         }
-        let key = args.key.bytes.as_deref().unwrap();
+        // Only a replaying unit holds a Secret without bytes, and its tape
+        // answers in place of this sink.
+        let Some(key) = args.key.bytes.as_deref() else {
+            return key_error(KEY_INVALID);
+        };
         let produced = match &args.op {
-            KeyOp::Wrap(secret) => key_wrap::wrap_with_salt(
-                key,
-                &secret.policy.text(),
-                secret.bytes.as_deref().unwrap(),
-                secret.origin.opaque(),
-                key_wrap::salt(),
-            ),
+            KeyOp::Wrap(secret) => {
+                let Some(bytes) = secret.bytes.as_deref() else {
+                    return key_error(KEY_INVALID);
+                };
+                key_wrap::wrap_with_salt(
+                    key,
+                    &secret.policy.text(),
+                    bytes,
+                    secret.origin.opaque(),
+                    key_wrap::salt(),
+                )
+            }
             KeyOp::Sign {
                 alg,
                 source,
@@ -139,15 +154,19 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
                 bytes,
                 len,
             } => {
+                let nonce = match *nonce {
+                    AeadNonce::Public(bytes) => AeadNonce::Public(bytes),
+                    AeadNonce::Sealed(secret, seq) => {
+                        let Some(bytes) = secret.bytes.as_deref() else {
+                            return key_error(KEY_INVALID);
+                        };
+                        AeadNonce::Sealed(bytes.as_slice(), seq)
+                    }
+                };
                 let input = AeadInput {
                     alg: *alg,
                     mode: *mode,
-                    nonce: match *nonce {
-                        AeadNonce::Public(bytes) => AeadNonce::Public(bytes),
-                        AeadNonce::Sealed(secret, seq) => {
-                            AeadNonce::Sealed(secret.bytes.as_deref().unwrap(), seq)
-                        }
-                    },
+                    nonce,
                     aad,
                     bytes,
                 };
@@ -177,6 +196,7 @@ pub unsafe fn key_issue(request: &mut Request) -> Outcome {
                 uses,
                 plain,
             } => {
+                #[expect(clippy::unwrap_used, reason = "a SHA-256 digest is 32 bytes")]
                 let blob_sha256: [u8; 32] =
                     crate::os_tls::sha256(blob).as_ref().try_into().unwrap();
                 let uses_text = uses.text();
@@ -365,6 +385,10 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
         if outcome.error != IoError::OK || outcome.status != 0 {
             return outcome;
         }
+        #[expect(
+            clippy::unreachable,
+            reason = "args.op was built as KeyOp::Unwrap above"
+        )]
         let KeyOp::Unwrap { plain, .. } = args.op else {
             unreachable!()
         };
@@ -381,7 +405,10 @@ pub unsafe extern "C" fn hirsel_core_secret_unwrap(
             made: Made::Unwrapped { ordinal, opaque },
             stream,
         };
-        let mut secrets = run.secrets().lock().unwrap();
+        let mut secrets = run
+            .secrets()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let value = match plain {
             Some((bytes, identity_id)) => secrets.push_unwrapped(
                 Secret::new(

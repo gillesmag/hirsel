@@ -12,6 +12,10 @@ impl Secret {
         seal: Option<Arc<ChargeCell>>,
     ) -> Self {
         let (bytes, import) = if policy.import().is_some() {
+            #[expect(
+                clippy::unreachable,
+                reason = "unwrap refuses an import policy and every other maker passes fresh bytes, so no copy of an import secret survives"
+            )]
             let owned = bytes.map(|bytes| {
                 Arc::try_unwrap(bytes)
                     .unwrap_or_else(|_| unreachable!("an import secret is made from fresh bytes"))

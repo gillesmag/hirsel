@@ -253,8 +253,14 @@ impl SeatRights {
 
     /// Attach the connected journal slot pair received over the pack host order stream.
     pub fn attach_journal(&mut self, data: OwnedFd, control: OwnedFd) -> io::Result<()> {
-        let mut data_slot = self.journal_data.lock().unwrap();
-        let mut control_slot = self.journal_control.lock().unwrap();
+        let mut data_slot = self
+            .journal_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut control_slot = self
+            .journal_control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if data_slot.is_some() || control_slot.is_some() {
             return Err(refusal());
         }
@@ -265,8 +271,15 @@ impl SeatRights {
 
     /// Whether this seat carries a streamed Fleet journal slot pair.
     fn has_journal(&self) -> bool {
-        self.journal_data.lock().unwrap().is_some()
-            || self.journal_control.lock().unwrap().is_some()
+        self.journal_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+            || self
+                .journal_control
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some()
     }
 }
 
@@ -361,12 +374,16 @@ pub(crate) unsafe fn bootstrap(
     let mut rights = public_rights(public)?;
     // Only the corresponding typed entry can receive its binding. In particular,
     // a credential document cannot be enumerated through runner.secret_rights.
-    *ENTRIES.lock().unwrap() = rights
+    *ENTRIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = rights
         .extract_if(.., |(label, _)| {
             matches!((*label >> 32) as u32, ENTRY_SECRET | ENTRY_CRED)
         })
         .collect();
-    *RIGHTS.lock().unwrap() = rights;
+    *RIGHTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = rights;
     if seat.as_ref().is_some_and(|seat| {
         (wake && !seat.inspection_scope.is_empty()) || (!wake && seat.has_journal())
     }) {
@@ -392,7 +409,9 @@ pub fn take(rights: &[(u64, Secret)], secrets: &mut Secrets, index: u64, what: u
 /// # Safety
 /// The guest entry pins the context and its host files on this worker.
 pub unsafe fn right(context: *mut Context, index: u64, what: u64) -> u64 {
-    let rights = RIGHTS.lock().unwrap();
+    let rights = RIGHTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // SAFETY: the run's grants outlive its units.
     let mut secrets = unsafe {
         (*crate::host_file::files(context))
@@ -400,7 +419,7 @@ pub unsafe fn right(context: *mut Context, index: u64, what: u64) -> u64 {
             .run_grants()
             .secrets()
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     take(&rights, &mut secrets, index, what)
 }
@@ -484,15 +503,23 @@ pub unsafe fn take_seat_journal(context: *mut Context, control: bool) -> Option<
     let os = unsafe { &*provider.state.cast::<crate::os::OsProvider>() };
     let seat = os.seat.as_ref().map(|seat| &***seat)?;
     if control {
-        seat.journal_control.lock().unwrap().take()
+        seat.journal_control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     } else {
-        seat.journal_data.lock().unwrap().take()
+        seat.journal_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 }
 
 pub(crate) fn entry(set: u32, index: u64, policy: &str) -> Option<Arc<SecretBytes>> {
     let label = hirsel_core_net::secret_rights::label(set, u32::try_from(index).ok()?);
-    let mut rights = ENTRIES.lock().unwrap();
+    let mut rights = ENTRIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut matches = rights
         .iter()
         .enumerate()
@@ -517,6 +544,11 @@ pub unsafe fn inspect_archive_bootstrap_for_test(wake: bool) -> io::Result<Vec<u
     assert!(rights.archive[..3].iter().all(Option::is_none));
     assert!(rights.seat.is_none());
     assert!(rights.open.is_empty());
-    assert!(RIGHTS.lock().unwrap().is_empty());
+    assert!(
+        RIGHTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
     Ok(rights.inspection_scope.clone())
 }
