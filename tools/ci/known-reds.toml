@@ -192,13 +192,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "1b42855da54f"
 
-[reds."//:core-deploy-front"]
-# deploy/front/tests/native_reload.py:154 hits OSError: AF_UNIX path too long under the sentinel's
-# long TMPDIR (312b04b5 fixed leg 1; leg 2 fails on the sentinel).
-ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#core-deploy-front"
-owner = "Runtime"
-first_red = "dc06ab82"
-
 [reds."//:core-driver-native-openat2-10"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"

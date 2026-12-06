@@ -168,6 +168,12 @@ fn identity(path: &Path) -> (u64, u64) {
     (st.dev(), st.ino())
 }
 
+fn connect_unix(path: &Path) -> std::io::Result<UnixStream> {
+    let parent = fs::File::open(path.parent().expect("socket directory"))?;
+    let via = hirsel_host_tools::fd_path(&parent)?.join(path.file_name().expect("socket name"));
+    UnixStream::connect(via)
+}
+
 #[test]
 fn direct_front_coalesces_hup_and_retains_its_listeners() {
     let dir = tempfile::tempdir().unwrap();
@@ -223,7 +229,7 @@ fn direct_front_coalesces_hup_and_retains_its_listeners() {
         service.signal(libc::SIGHUP);
     }
     assert!(service.hup_pending());
-    drop(UnixStream::connect(&control_socket).unwrap());
+    drop(connect_unix(&control_socket).unwrap());
     assert_eq!(service.line(), "first");
     assert!(!service.hup_pending());
 
@@ -233,7 +239,7 @@ fn direct_front_coalesces_hup_and_retains_its_listeners() {
         service.signal(libc::SIGHUP);
     }
     assert!(service.hup_pending());
-    drop(UnixStream::connect(&public_socket).unwrap());
+    drop(connect_unix(&public_socket).unwrap());
     assert_eq!(service.line(), "second");
     assert!(!service.hup_pending());
     assert_eq!(ids(), bound);

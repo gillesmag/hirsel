@@ -22,11 +22,13 @@ import hashlib
 import http.client
 import http.server
 import json
+import os
 import random
 from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -156,11 +158,19 @@ def manifest(state, expected, digest="", rollback=False):
 def unix(address):
     sock = socket.socket(socket.AF_UNIX)
     sock.settimeout(4)
+    directory = None
     try:
-        sock.connect(str(address))
+        if sys.platform == "linux":
+            directory = os.open(address.parent, os.O_RDONLY | os.O_DIRECTORY)
+            sock.connect(f"/proc/self/fd/{directory}/{address.name}")
+        else:
+            sock.connect(str(address))
     except BaseException:
         sock.close()
         raise
+    finally:
+        if directory is not None:
+            os.close(directory)
     return sock
 
 

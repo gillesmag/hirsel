@@ -4,7 +4,7 @@
 //! so the test's blocking writer open returns exactly when one attempt is in
 //! progress and holds it there until the manifest is written. Policies, epochs,
 //! status codes and refusal lines all come from the inputs written here.
-use super::{hup_pending, identity, listeners, proc};
+use super::{connect_unix, hup_pending, identity, listeners, proc};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::CString,
@@ -106,7 +106,7 @@ struct Http<S> {
 
 impl Http<UnixStream> {
     fn unix(path: &Path) -> std::io::Result<Self> {
-        let stream = UnixStream::connect(path)?;
+        let stream = connect_unix(path)?;
         stream.set_read_timeout(Some(WAIT)).unwrap();
         Ok(Self {
             incoming: BufReader::new(stream.try_clone().unwrap()),
