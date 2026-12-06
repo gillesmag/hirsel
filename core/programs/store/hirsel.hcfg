@@ -462,6 +462,7 @@ pkg_v1.Package(
             ("store_fingerprint_laws.hirsel", "store"),
             ("store_projector_laws.hirsel", "store"),
             ("store_projector_pin_laws.hirsel", "store"),
+            ("projector_release_object_crash_laws.hirsel", "store"),
             ("store_changes_page_law.hirsel", "store"),
             ("store_fork_laws.hirsel", "store"),
             ("store_read_laws.hirsel", "store"),
@@ -1084,6 +1085,10 @@ pkg_v1.Package(
             (
                 "store@1/store/test_refused_release_cut_keeps_its_release",
                 TestRun(root_limit: Some(268435456)),
+            ),
+            (
+                "store@1/store/dropped_projector_release_survives_object_wire_cut",
+                TestRun(root_limit: Some(536870912)),
             ),
             ("store@1/store/test_tail_tiered", TestRun(root_limit: Some(268435456))),
             ("store@1/store/test_l104_mixed_tail", TestRun(root_limit: Some(268435456))),

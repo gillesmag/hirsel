@@ -1,0 +1,194 @@
+// O5 on objects@1 (STORE-SPEC §1.14 "Driving", TEND-5): the cut releasing a
+// dropped projector's pin on a Bucket writer, with the wire cut at each of
+// its requests, applied without a reply or dropped. On a Bucket `tend_cut`
+// releases through `cut_install` and the object cut, whose head advance is
+// the only publication. Recovery through the uncut address still holds the
+// pin until a head advance after the drop applied, and after the same
+// declaration every projector pin is a declared projector's image pin.
+
+const OBJECT_DROP_SEED: u64 = 3990
+const OBJECT_DROP_MARKER: String = "before-release"
+
+fn object_drop_steps(mut db: Db, s: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
+    let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
+    let fixture = projector_fixture(mut db, Migrate, Own, Cadence(tail: 1, ratio: 1))?
+    for key in 0u64 .. 6 {
+        bounded_put(mut db, fixture.source_table, key, key)?
+    }
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let Some(image) = read_projection(db, fixture.decl)?.image else {
+        fail("O5 object drop: the dropped projector's image did not publish")
+    }
+    if image.slot != 0 {
+        fail("O5 object drop: the first image did not use slot 0")
+    }
+    let _ = whole_only_projector(mut db)?
+    df_marker(s, tasks, "spare.test", string.from(OBJECT_DROP_MARKER))?
+    let _ = tend_until_idle(mut db)?
+    if !pins_are_images(db, fixture_owners(fixture, false))? {
+        fail("O5 object drop: the release left a pin no declared projector owns")
+    }
+    Ok(())
+}
+
+// The writer, through the cut address. Its run stops at the wire cut. Each
+// run draws from the same seed, so a cut run repeats the control's requests
+// up to its cut.
+fn object_drop_writer(tasks: Tasks, s: s3.bucket.Bucket) -> Result[(), Error] waits {
+    let r = provide.random(OBJECT_DROP_SEED)
+    let authority = bucket_law_authority(s, tasks, "s3.test", 1)?
+    // One commit per group, so each run makes the control's requests.
+    let mut options = bucket_law_options(true)
+    options.group_commits = 1
+    let mut db = open_authority_funded(tasks, take authority, s.time, r, take options)
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let ran = object_drop_steps(mut db, s, tasks)
+    let _ = close(take db)
+    ran
+}
+
+// The cut address's writes after the marker, as (method, key, nth): the nth
+// request with that method and key.
+fn object_drop_writes(report: s3.sim.Report) -> Result[List[(String, String, u64)], Error] {
+    let spare = bucket_law_wire_cut(0, false).spare
+    let mut writes: List[(String, String, u64)] = list.new()
+    let mut seen = false
+    let mut at = 0u64
+    for request in report.requests {
+        at += 1
+        if request.key == OBJECT_DROP_MARKER {
+            seen = true
+            continue
+        }
+        let (addr, _) = report.connects[request.request - 1]
+        if !seen || addr.ip == spare.ip
+            || request.method != "POST" && request.method != "PUT" && request.method != "DELETE" {
+            continue
+        }
+        let mut nth = 0u64
+        for i in 0u64 .. at {
+            let earlier = view report.requests[i]
+            if earlier.method == request.method && earlier.key == request.key {
+                nth += 1
+            }
+        }
+        list.push(mut writes, (clone(request.method), clone(request.key), nth))
+    }
+    if !seen {
+        return Error(Missing("O5 object drop marker"))
+    }
+    Ok(take writes)
+}
+
+// A head PUT from the cut address applied after the marker.
+fn object_drop_advanced(report: s3.sim.Report) -> bool {
+    let spare = bucket_law_wire_cut(0, false).spare
+    let mut seen = false
+    for request in report.requests {
+        if request.key == OBJECT_DROP_MARKER {
+            seen = true
+            continue
+        }
+        let (addr, _) = report.connects[request.request - 1]
+        if seen && addr.ip != spare.ip && request.key == "head" && request.method == "PUT"
+            && request.applied {
+            return true
+        }
+    }
+    false
+}
+
+// Recovers through the uncut address: whether the dropped pin was still held
+// at reopen.
+fn object_drop_recover(tasks: Tasks, s: s3.bucket.Bucket) -> Result[bool, Error] waits {
+    let r = provide.random(OBJECT_DROP_SEED + 7)
+    let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
+    let dropped = pages.projector_pin_name("fixture", 0)
+    let authority = bucket_law_authority(s, tasks, "spare.test", OBJECT_DROP_SEED + 7)?
+    let mut db = open_authority_funded(tasks, take authority, s.time, r, bucket_law_options(false))
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let held = option.is_some(owned_pin(db, ProjectorPin, dropped))
+    let whole = whole_only_projector(mut db)?
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let mut owners: List[ProjectionDecl] = list.new()
+    list.push(mut owners, take whole)
+    if !pins_are_images(db, owners)? {
+        fail("O5 object drop: a pin no declared projector owns remained after the wire cut")
+    }
+    close(take db)?
+    Ok(held)
+}
+
+@test
+fn dropped_projector_release_survives_object_wire_cut(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
+    let mut control_spec = s3.bucket.spec(OBJECT_DROP_SEED)
+    control_spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+    let control = s3.bucket.start(tasks, c, take control_spec)
+    let ran = object_drop_writer(tasks, control)
+    let trace = bucket_law_finish(take control)
+    ran?
+    if !object_drop_advanced(trace) {
+        fail("O5 object drop: the release cut made no head advance")
+    }
+    let writes = object_drop_writes(trace)?
+    if list.len(writes) == 0 {
+        fail("O5 object drop: the release cut wrote nothing")
+    }
+    let mut kept = 0u64
+    let mut released = 0u64
+    for (method, key, nth) in writes {
+        for apply in [false, true] {
+            let mut holds: List[s3.sim.Hold] = list.new()
+            list.push(
+                mut holds,
+                s3.sim.Hold(
+                    method: clone(method),
+                    key: clone(key),
+                    from: nth,
+                    count: 1,
+                    until: At(0),
+                    then: CutWire(apply),
+                ),
+            )
+            let mut spec = s3.bucket.spec(OBJECT_DROP_SEED)
+            spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+            spec.holds = take holds
+            let s = s3.bucket.start(tasks, c, take spec)
+            // A cut journal write the writer does not wait on lets it finish.
+            let _ = object_drop_writer(tasks, s)
+            let recovered = object_drop_recover(tasks, s)
+            let report = bucket_law_finish(take s)
+            let held = recovered?
+            let mut occurrences = 0u64
+            let mut reached = false
+            for witness in report.requests {
+                if witness.method == method && witness.key == key {
+                    occurrences += 1
+                    if occurrences == nth {
+                        reached = true
+                        if witness.applied != apply {
+                            fail("O5 object drop: the cut request crossed the wrong side of the cut")
+                        }
+                    }
+                }
+            }
+            if !reached {
+                fail("O5 object drop: the cut run never made \(method) \(key)")
+            }
+            if !held && !object_drop_advanced(report) {
+                fail("O5 object drop: the pin was released with no head advance after the drop")
+            }
+            if held {
+                kept += 1
+            } else {
+                released += 1
+            }
+        }
+    }
+    if kept == 0 || released == 0 {
+        fail("O5 object drop: the cuts did not fall on both sides of the release")
+    }
+    Ok(())
+}
