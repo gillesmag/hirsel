@@ -213,49 +213,27 @@ fn with_workers<R>(
     let start = (std::sync::Mutex::new(None), std::sync::Condvar::new());
     let p = &*p;
     let output = std::thread::scope(|scope| {
-        let (ready, changed) = &start;
-        let (started, workers) = std::sync::mpsc::channel();
-        let result = (0..w).try_for_each(|ix| {
-            let started = started.clone();
-            std::thread::Builder::new()
-                .name(format!("hirsel-w{ix}"))
-                .stack_size(p.plan.worker_stack_bytes)
-                .spawn_scoped(scope, move || {
-                    let alternate = crate::fiber::Alternate::install();
-                    let _ = started.send(
-                        alternate
-                            .as_ref()
-                            .map(|_| ())
-                            .map_err(|s| s.name().to_owned()),
-                    );
-                    let go = changed
-                        .wait_while(ready.lock().unwrap(), |go| go.is_none())
-                        .unwrap()
-                        .unwrap();
-                    if go {
-                        let _alternate = alternate.unwrap();
-                        worker_main(p, ix);
-                    }
-                })
-                .map(drop)
-                .map_err(|error| error.to_string())
-        });
-        drop(started);
-        let result = result.and_then(|()| workers.into_iter().take(w).collect::<Result<(), _>>());
-        // Start no program work until every worker exists.
-        if result.is_ok() {
-            // SAFETY: every required worker and the memory thread have started.
-            unsafe { crate::unit::enable_pool() };
-            if crate::wake_phases::enabled() {
-                crate::wake_phases::record_phase(None, "pool_adopted");
-            }
-            for (i, execution) in roots.iter().enumerate() {
-                create_unit(i as u32, execution);
-            }
-        }
-        *ready.lock().unwrap() = Some(result.is_ok());
-        changed.notify_all();
-        result.map(|()| body())
+        let prepare = || crate::fiber::Alternate::install().map_err(|s| s.name().to_owned());
+        let work = |ix, _alternate| worker_main(p, ix);
+        start_workers(
+            scope,
+            w,
+            p.plan.worker_stack_bytes,
+            prepare,
+            work,
+            &start,
+            || {
+                // SAFETY: every required worker and the memory thread have started.
+                unsafe { crate::unit::enable_pool() };
+                if crate::wake_phases::enabled() {
+                    crate::wake_phases::record_phase(None, "pool_adopted");
+                }
+                for (i, execution) in roots.iter().enumerate() {
+                    create_unit(i as u32, execution);
+                }
+            },
+        )
+        .map(|()| body())
     })
     .map_err(|error| format!("workers ({w} requested): {error}"))?;
     p.helpers.shutdown();
@@ -270,6 +248,74 @@ fn with_workers<R>(
         crate::wake_phases::flush_all();
     }
     Ok(output)
+}
+
+type StartGate = (std::sync::Mutex<Option<bool>>, std::sync::Condvar);
+
+/// Spawn `w` workers in `scope`. Each runs `prepare` and reports; `adopt`
+/// runs only once all `w` reported success, and no worker runs `work` before
+/// `adopt` returns. A worker that fails or panics before it reports fails the
+/// start, and every worker is released on every exit path.
+fn start_workers<'scope, P>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    w: usize,
+    stack_bytes: usize,
+    prepare: impl Fn() -> Result<P, String> + Send + Copy + 'scope,
+    work: impl Fn(usize, P) + Send + Copy + 'scope,
+    start: &'scope StartGate,
+    adopt: impl FnOnce(),
+) -> Result<(), String> {
+    /// Release every waiting worker, to work only if the start succeeded.
+    struct Release<'a>(&'a StartGate, bool);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            let (ready, changed) = self.0;
+            *ready
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(self.1);
+            changed.notify_all();
+        }
+    }
+    let mut release = Release(start, false);
+    let (ready, changed) = start;
+    let (started, workers) = std::sync::mpsc::channel();
+    for ix in 0..w {
+        let started = started.clone();
+        std::thread::Builder::new()
+            .name(format!("hirsel-w{ix}"))
+            .stack_size(stack_bytes)
+            .spawn_scoped(scope, move || {
+                let prepared = prepare();
+                let _ = started.send(prepared.as_ref().map(|_| ()).map_err(Clone::clone));
+                // A worker holds its sender only until it reports, so a peer
+                // that dies first ends the count short instead of hanging it.
+                drop(started);
+                let go = changed
+                    .wait_while(ready.lock().unwrap(), |go| go.is_none())
+                    .unwrap()
+                    .unwrap();
+                if go {
+                    work(ix, prepared.unwrap());
+                }
+            })
+            .map_err(|error| error.to_string())?;
+    }
+    drop(started);
+    let mut received = 0;
+    for report in workers {
+        report?;
+        received += 1;
+    }
+    if received != w {
+        return Err(format!(
+            "{} of {w} workers stopped before starting",
+            w - received
+        ));
+    }
+    // Start no program work until every worker exists.
+    adopt();
+    release.1 = true;
+    Ok(())
 }
 
 /// An independently supervised pack host owns one untied pool for its lifetime.
@@ -381,4 +427,51 @@ pub(super) fn worker_main(p: &Pool, ix: usize) {
     report::flush_worker();
     #[cfg(feature = "testing")]
     observe::flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StartGate, start_workers};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// A worker that panics before it reports fails the start: the
+    /// coordinator neither waits forever on the survivors (`w >= 2`) nor
+    /// adopts a pool short of workers (`w == 1`), and no worker runs.
+    #[test]
+    fn a_worker_panicking_before_it_reports_fails_the_start() {
+        for w in [2, 4, 1] {
+            let (done, outcome) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (prepared, adopted, worked) = (
+                    AtomicUsize::new(0),
+                    AtomicBool::new(false),
+                    AtomicBool::new(false),
+                );
+                let start: StartGate = Default::default();
+                let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    std::thread::scope(|scope| {
+                        let prepare = || {
+                            if prepared.fetch_add(1, Ordering::SeqCst) == 0 {
+                                panic!("worker setup failed");
+                            }
+                            Ok(())
+                        };
+                        let work = |_, ()| worked.store(true, Ordering::SeqCst);
+                        start_workers(scope, w, 1 << 20, prepare, work, &start, || {
+                            adopted.store(true, Ordering::SeqCst)
+                        })
+                    })
+                }));
+                let _ = done.send((
+                    started.is_ok_and(|result| result.is_ok()),
+                    adopted.into_inner(),
+                    worked.into_inner(),
+                ));
+            });
+            let outcome = outcome
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("start of {w} workers hung"));
+            assert_eq!(outcome, (false, false, false), "{w} workers");
+        }
+    }
 }
