@@ -537,7 +537,7 @@ fn observe_child(take input: u64) -> Result[(), String] {
     if std.prop.sometimes("t", true) { Ok(()) } else { Error(string.from("lost condition")) }
 }
 
-fn spawn_witness(take sample: std.prop.Case[u64]) -> Result[(), String] waits {
+fn spawn_witness(take sample: std.prop.Case[u64, ()]) -> Result[(), String] waits {
     let input = sample.value
     let child = task.spawn(sample.tasks, bytes 65536, take input, observe_child)
     match task.join(take child) {
@@ -550,7 +550,7 @@ fn spawn_witness(take sample: std.prop.Case[u64]) -> Result[(), String] waits {
 fn across_tasks(tasks: Tasks) -> Result[(), ()] waits {
     let mut c = std.prop.config()
     c.cases = 4
-    std.prop.check_tasks(tasks, c, std.prop.u64_in(0, 9), spawn_witness)
+    std.prop.check_tasks(tasks, (), c, std.prop.u64_in(0, 9), spawn_witness)
 }
 "#,
     );

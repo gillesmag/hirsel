@@ -130,7 +130,7 @@ fn property_simulation_keeps_world_and_data_seeds_separate() {
     law.write(
         "app/main.hirsel",
         r#"
-fn odd_world_counterexample(take sample: std.prop.Case[u64]) -> Result[(), String] {
+fn odd_world_counterexample(take sample: std.prop.Case[u64, ()]) -> Result[(), String] {
     if sample.world_seed % 2 == 1 && sample.value >= 3 {
         Error(string.from("odd world and value >= 3"))
     } else {
@@ -145,7 +145,7 @@ fn prop_seeds(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     c.cases = 1
     c.edge_cases = 0
     c.sim_seed = std.sim.world.test_seed(e)
-    std.prop.check_tasks(tasks, c, std.prop.u64_in(0, 9), odd_world_counterexample)
+    std.prop.check_tasks(tasks, (), c, std.prop.u64_in(0, 9), odd_world_counterexample)
 }
 "#,
     );
@@ -191,7 +191,7 @@ fn property_corpus_replays_minimized_case_before_search() {
 fn classify(message: String) -> u64 {
     if message == "original assertion" { 31 } else { 82 }
 }
-fn planted(take sample: std.prop.Case[u64]) -> Result[(), String] {
+fn planted(take sample: std.prop.Case[u64, ()]) -> Result[(), String] {
     if sample.world_seed == 6869612563719971519 && sample.value >= 3 {
         Error(string.from("original assertion"))
     } else if sample.world_seed == 6869612563719971519 && sample.value == 0 {
@@ -209,7 +209,7 @@ fn property(e: Env, tasks: Tasks) -> Result[(), ()] waits {
     c.edge_cases = 0
     c.sim_seed = Some(seed + 123)
     let key = std.prop.Corpus(generator: 17, label: Some(classify))
-    std.prop.check_tasks_corpus(e, tasks, key, c, std.prop.u64_in(0, 9), planted)
+    std.prop.check_tasks_corpus(e, tasks, (), key, c, std.prop.u64_in(0, 9), planted)
 }
 "#;
     let run = |seed: &str, code: i32| {
