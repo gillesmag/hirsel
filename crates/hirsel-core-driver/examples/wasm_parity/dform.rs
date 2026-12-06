@@ -5,10 +5,75 @@ use super::exec::{CallSpec, MAP_KEY_HI, MAP_KEY_LO, Outcome};
 use hirsel_core_contained::wasmtime::{
     Engine, Instance, Memory, Module as WasmModule, Store, TypedFunc,
 };
-use hirsel_core_driver::compute::{ComputeKit, ComputeProfile, link_dform};
+use hirsel_core_driver::compute::{ComputeKit, ComputeProfile, dform_has_f, link_dform};
 use hirsel_core_eval as eval;
-use hirsel_core_ir::{Identity, Module as IrModule, Ty};
-use std::{collections::BTreeMap, error::Error};
+use hirsel_core_ir::{Callee, Identity, Inst, Module as IrModule, Terminator, Ty};
+use std::{collections::BTreeMap, error::Error, sync::Mutex};
+
+/// What G1 exercised: the modules by whether they hold an F function and how
+/// the D path took them, and over the modules it lowered, the instructions,
+/// runtime operations, raises and outcomes their compared calls reached.
+#[derive(Default)]
+pub struct Census {
+    pub modules: BTreeMap<String, usize>,
+    pub insts: BTreeMap<String, usize>,
+    pub outcomes: BTreeMap<String, usize>,
+}
+
+pub static CENSUS: Mutex<Option<Census>> = Mutex::new(None);
+
+fn tally(map: &mut BTreeMap<String, usize>, key: String) {
+    *map.entry(key).or_default() += 1;
+}
+
+/// The variant name of a `Debug` rendering.
+fn variant(debug: String) -> String {
+    debug
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn census(module: &IrModule, result: &Result<Vec<Outcome>, String>, results: &[usize]) {
+    let mut guard = CENSUS.lock().unwrap();
+    let c = guard.get_or_insert_with(Census::default);
+    let f = if dform_has_f(module) { "F" } else { "no F" };
+    let how = match result {
+        Ok(_) => "lowered".to_owned(),
+        Err(e) => refusal_owner(e).map_or("error".to_owned(), |o| format!("refused {o}")),
+    };
+    tally(&mut c.modules, format!("{f}: {how}"));
+    let Ok(outcomes) = result else { return };
+    for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
+        for inst in &body.insts {
+            let name = match inst {
+                Inst::Call { call } => match body.calls[call.index()].callee {
+                    Callee::Runtime(op) => format!("Call Runtime {}", variant(format!("{op:?}"))),
+                    callee => format!("Call {}", variant(format!("{callee:?}"))),
+                },
+                inst => variant(format!("{inst:?}")),
+            };
+            tally(&mut c.insts, name);
+        }
+        for t in &body.terminators {
+            if let Terminator::Raise { cause, .. } = t {
+                tally(
+                    &mut c.insts,
+                    format!("Raise {}", variant(format!("{cause:?}"))),
+                );
+            }
+        }
+    }
+    for (o, &n) in outcomes.iter().zip(results) {
+        let kind = match o {
+            Outcome::Returned(_) => format!("Returned, {n} results"),
+            Outcome::Failed(k) => format!("Failed {k:?}"),
+            Outcome::Stopped(s) => format!("Stopped {s}"),
+        };
+        tally(&mut c.outcomes, kind);
+    }
+}
 
 /// The owner a refusal names, from the D path's `refused L3x:` error.
 pub fn refusal_owner(error: &str) -> Option<&str> {
@@ -137,6 +202,29 @@ impl Hc {
 
 /// Each call's outcome on the D path, or the D path's refusal of the module.
 pub fn run_dform_module(
+    module: &IrModule,
+    exports: &[Identity],
+    calls: &[CallSpec],
+    kit: &ComputeKit,
+    profile: ComputeProfile,
+) -> Result<Vec<Outcome>, Box<dyn Error>> {
+    let arity: Vec<usize> = calls
+        .iter()
+        .map(|c| {
+            let f = &module.functions[c.func.index()];
+            module.signatures[f.signature.index()].results.len()
+        })
+        .collect();
+    let result = run_lowered(module, exports, calls, kit, profile);
+    census(
+        module,
+        &result.as_ref().map(Vec::clone).map_err(|e| e.to_string()),
+        &arity,
+    );
+    result
+}
+
+fn run_lowered(
     module: &IrModule,
     exports: &[Identity],
     calls: &[CallSpec],

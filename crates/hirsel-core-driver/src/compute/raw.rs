@@ -454,6 +454,13 @@ pub fn link_dform(
     std::fs::read(binary)
 }
 
+/// Whether any function of `module` is F (W2): G1 gates the D path on the
+/// programs with none.
+#[doc(hidden)]
+pub fn dform_has_f(module: &Module) -> bool {
+    hirsel_llvm_lazy::core::compute::has_f(module)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     module: &Module,

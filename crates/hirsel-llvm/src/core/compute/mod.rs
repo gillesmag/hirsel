@@ -35,12 +35,13 @@ pub struct Input<'a> {
     pub profile: Profile,
 }
 
-/// The V2 lane that owns what a refused module needs.
+/// The V2 lane that owns what a refused module needs, in the order a module
+/// needing several is refused for: the last first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Owner {
     L3a,
-    L3b,
     L3c,
+    L3b,
     L3f,
 }
 
@@ -76,6 +77,13 @@ impl From<Error> for Lowering {
     fn from(e: Error) -> Self {
         Self::Error(e.to_string())
     }
+}
+
+/// Whether any function of `module` is F under G0's options: G1's eligible
+/// programs are those with none.
+pub fn has_f(module: &Module) -> bool {
+    let classes = classify::classify(module, g0_options());
+    (0..module.functions.len()).any(|i| classes.form(FuncId(i as u32)) == Some(classify::Form::F))
 }
 
 /// The classification the D path is gated on: G0's options.

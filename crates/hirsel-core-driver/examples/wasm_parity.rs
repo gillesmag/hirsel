@@ -173,6 +173,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         reports.push(rep);
     }
 
+    if let Some(census) = dform::CENSUS.lock().unwrap().as_ref() {
+        for (title, map) in [
+            ("modules", &census.modules),
+            ("lowered instructions", &census.insts),
+            ("compared outcomes", &census.outcomes),
+        ] {
+            println!("dform {title}:");
+            for (key, n) in map {
+                println!("  {n:6} {key}");
+            }
+        }
+    }
+
     if let Some(out_path) = summary_json {
         fs::write(&out_path, serde_json::to_string_pretty(&reports)?)?;
     }

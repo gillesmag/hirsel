@@ -14,7 +14,7 @@ mod calls;
 mod descriptor;
 mod frame;
 mod raw;
-pub use raw::{ComputeKit, ComputeProfile, link_dform, link_module};
+pub use raw::{ComputeKit, ComputeProfile, dform_has_f, link_dform, link_module};
 mod handles;
 mod operations;
 #[cfg(test)]
