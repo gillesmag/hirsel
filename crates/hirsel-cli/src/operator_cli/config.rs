@@ -171,7 +171,6 @@ fn group_name(id: &str, is_stack: bool) -> &str {
 
 #[derive(Default)]
 struct MemberSettings {
-    store: Option<String>,
     listen: Option<String>,
     arguments: Option<String>,
     recordings: Option<String>,
@@ -363,7 +362,6 @@ impl Declaration {
         let remaining_keys: Vec<String> = settings.keys().map(str::to_owned).collect();
         for key in remaining_keys {
             let scoped = [
-                "deploy.store.",
                 "deploy.listen.",
                 "deploy.arguments.",
                 "deploy.recordings.",
@@ -380,7 +378,6 @@ impl Declaration {
             let value = settings.take(&key).expect("present assignment");
             let entry = member_settings.entry(member.to_owned()).or_default();
             match prefix {
-                "deploy.store." => entry.store = Some(value),
                 "deploy.listen." => entry.listen = Some(value),
                 "deploy.arguments." => entry.arguments = Some(value),
                 "deploy.recordings." => entry.recordings = Some(value),
@@ -621,18 +618,12 @@ impl Declaration {
             return Err("pitr_days must be positive".into());
         }
         let member = self.member_settings.get(name);
-        // The launcher derives the group's directory from its name; a local Store is that
-        // directory (launch.md "Group directories").
+        // The launcher derives the group's directory from its name, and a local Store is that
+        // directory (launch.md "Group directories"); no setting moves it.
         let group_dir = state
             .join("groups")
             .join(crate::launcher::group_dir::leaf(name)?);
-        let global_store = settings.take("deploy.store");
-        let store = member
-            .and_then(|m| m.store.clone())
-            .or(global_store)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| group_dir.clone());
-        if !store.is_absolute() {
+        if !group_dir.is_absolute() {
             return Err("host binding paths must be absolute".into());
         }
         let global_listen = settings.take("deploy.listen");
@@ -787,7 +778,7 @@ impl Declaration {
                 name: name.into(),
                 tenant,
                 listen: listen.to_string(),
-                store: store.to_str().ok_or("non-UTF-8 store path")?.into(),
+                store: group_dir.to_str().ok_or("non-UTF-8 store path")?.into(),
                 trusted,
                 memory: deploy.memory_bytes,
                 args,

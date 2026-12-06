@@ -16,6 +16,19 @@ use std::sync::Arc;
 /// truncated.
 const NAME_MAX: usize = 255;
 
+/// Group `name`'s existing directory beneath `state/groups`, for an offline reader (a cold
+/// group's backup, a Fleet Bucket copy): the directory the launcher hands the group's children,
+/// opened the same way, never one a catalog string names. A link at the leaf is refused.
+pub(crate) fn open_existing(state: &Path, name: &str) -> io::Result<std::fs::File> {
+    let leaf = leaf(name)?;
+    let root = rustix::fs::open(
+        state.join("groups"),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(open_beneath(root.as_fd(), &leaf)?.into())
+}
+
 /// The open `STATE/groups` directory.
 #[derive(Clone)]
 pub(crate) struct GroupDirs {

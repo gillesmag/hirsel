@@ -292,13 +292,13 @@ fn matches_uri(dir: &Path, location: &Coordinates) -> Result<(), Error> {
 }
 
 fn tool(
-    source: &Path,
+    source: &File,
     work: &Path,
     p: &Plan,
     material: &PrivateBytes,
     verb: &str,
 ) -> Result<Command, Error> {
-    let mut c = store_process::command("bucket_tool", &File::open(source)?, &File::open(work)?)?;
+    let mut c = store_process::command("bucket_tool", source, &File::open(work)?)?;
     let cred = Credential::parse(material)?;
     p.coordinates.configure(&mut c, "HIRSEL_CHILD");
     c.env("HIRSEL_CHILD_SECRET", cred.key)
@@ -407,7 +407,9 @@ fn cutover(state: &Path, recovering: bool) -> Result<(), Error> {
         p.places = selected.into_iter().collect();
         put(&dir.join("plan"), &serde_json::to_vec(&p)?)?;
         for (i, (row, place)) in rows.iter().zip(&p.places).enumerate() {
-            let child = tool(Path::new(&row.directory), &dir, &p, &material, "fleet-copy")?
+            // A Directory group's Store is its group directory (launch.md "Group directories").
+            let source = crate::launcher::group_dir::open_existing(state, &row.group.name)?;
+            let child = tool(&source, &dir, &p, &material, "fleet-copy")?
                 .arg(i.to_string())
                 .arg(place.to_string())
                 .stdin(Stdio::piped())
@@ -425,7 +427,7 @@ fn cutover(state: &Path, recovering: bool) -> Result<(), Error> {
         if credential_path.try_exists()? && fs::read(credential_path)? != sealed {
             return Err("the sealed Fleet credential changed during cutover".into());
         }
-        if !tool(&catalog, &dir, &p, &material, "fleet-commit")?
+        if !tool(&File::open(&catalog)?, &dir, &p, &material, "fleet-commit")?
             .arg(&p.attachment)
             .status()?
             .success()

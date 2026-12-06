@@ -607,7 +607,9 @@ without following any link (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINK
 receives the opened directory as its working directory and, for a local Store, as its Store;
 a packed child's directory reaches the pack host as a right with `Order::Start`.
 `DeleteStore(name)` removes the leaf and everything beneath it relative to the open
-descriptors, unlinking a link rather than following it. A name is never reused while its
+descriptors, unlinking a link rather than following it. An offline reader of a group's local
+Store (the backup of a cold group, a Fleet Bucket copy) opens the same leaf the same way, by the
+group's name, never by a path the catalog names. A name is never reused while its
 deletion is owed, so a group's leaf never names another group's data.
 
 **Authority.** A host takes a recipe only when an authorised deploy request names its R. That

@@ -91,7 +91,6 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
         "deploy.listen.cenote-integrations=127.0.0.1:8401".into(),
         r#"deploy.arguments.cenote-hub=["--auth-listen","0.0.0.0:3044"]"#.into(),
         r#"deploy.arguments.cenote-integrations=["--worker"]"#.into(),
-        "deploy.store.cenote-hub=/srv/cenote/hub-store".into(),
         "deploy.recordings.cenote-hub=/srv/cenote/hub-tapes".into(),
         "deploy.trusted=true".into(),
     ];
@@ -103,7 +102,7 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     assert_eq!(hub.registration.tenant, "cenote");
     assert!(hub.registration.trusted);
     assert_eq!(hub.registration.listen, "127.0.0.1:8400");
-    assert_eq!(hub.registration.store, "/srv/cenote/hub-store");
+    assert_eq!(hub.registration.store, "/var/lib/hirsel/groups/cenote-hub");
     assert_eq!(
         hub.registration.record.as_ref().unwrap().dir,
         "/srv/cenote/hub-tapes"
@@ -152,6 +151,21 @@ fn multi_root_stack_supports_member_tenant_trusted_and_scoped_settings() {
     );
     let bad = config::Declaration::read(&manifest_path, &["deploy.bogus=1".into()]).unwrap();
     assert!(bad.group("cenote-hub", state).is_err());
+    // A group's local Store is its group directory, where the launcher serves it from: no
+    // setting moves it, globally or per member (launch.md "Group directories").
+    for moved in [
+        "deploy.store=/srv/cenote/store",
+        "deploy.store.cenote-hub=/srv/cenote/hub-store",
+    ] {
+        let decl = config::Declaration::read(&manifest_path, &[moved.into()]).unwrap();
+        let refused = decl.group("cenote-hub", state).err().map(|e| e.to_string());
+        let key = moved.split_once('=').unwrap().0;
+        assert_eq!(
+            refused.as_deref(),
+            Some(format!("unknown setting for this command: {key}").as_str()),
+            "{moved}"
+        );
+    }
 
     // Offline --plan --plan-out writes the lowered plan JSON file cleanly.
     let plan_out = root.join("out/plan.json");

@@ -228,8 +228,10 @@ fn online_backup(state: &Path, group_name: &str, to: &Path) -> Result<i32, Error
             println!("backup {store_hi:016x}{store_lo:016x} head {head}");
             Ok(0)
         }
-        Some(Answer::BackupOffline(store_path)) => {
-            let source = open_dir(store_path)?;
+        // A cold group's Store is its group directory, opened as the launcher opens it for the
+        // group's children (launch.md "Group directories"), whatever path the answer names.
+        Some(Answer::BackupOffline(_)) => {
+            let source = crate::launcher::group_dir::open_existing(state, group_name)?;
             store_tool("backup", source, target)
         }
         other => host_refused(other, "backup"),

@@ -470,9 +470,9 @@ For `hirsel deploy --wait`, the observer defaults to a ten-minute idle deadline.
 The host binds a loopback listener on an available port. Each group runs in, and keeps its
 local store in, its group directory `STATE/groups/LEAF`, which the launcher derives from the
 group's name ([launch.md "Group directories"](launch.md)); recordings default to its `recordings`.
-Operator settings `deploy.listen`, `deploy.store`, `deploy.arguments` and `deploy.recordings`
-select these local bindings globally or per member (`deploy.<field>.MEMBER`). No setting
-chooses a group's directory.
+Operator settings `deploy.listen`, `deploy.arguments` and `deploy.recordings` select these
+local bindings globally or per member (`deploy.<field>.MEMBER`). No setting chooses a group's
+directory or moves its local store out of it.
 Use `--set deploy.memory_bytes.MEMBER=BYTES` to set the release allowance for a stack member or a
 standalone package's full name. Dev uses the same setting and checked declaration. `deploy.target` selects an explicit
 target triple. `deploy.arguments` takes a JSON array of additional host-local arguments.
@@ -1555,7 +1555,10 @@ the selected host. A path prefixed with `@` names an archive descriptor or Bucke
 destination profile. Use the same context for `op get` and `op decide`.
 
 `hirsel host adopt @RESTORE.json --as MANIFEST.hcfg --assembly HEX --context NAME`
-proposes a standalone Bucket child with `--set deploy.store=@/absolute/bucket.json`. The profile must match the receipt and HEX
+proposes a restored child as a new group. A Directory child must have been restored into the
+new group's directory `STATE/groups/LEAF`; adoption refuses a receipt whose Directory is
+anywhere else. A standalone Bucket child names its profile with
+`--set deploy.store=@/absolute/bucket.json`. The profile must match the receipt and HEX
 must identify the retained assembly. Use `--plan` to review the proposal before
 approving it. See the [Store recovery runbook](../ops/store-recovery-runbook.md).
 

@@ -165,22 +165,36 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         .and_then(|p| p.strip_prefix('@'))
         .ok_or_else(|| Failure::input("receipt", "expected @RESTORE.json"))?;
     let mut proof = read(Path::new(path), assembly)?;
-    if proof.bucket.is_some() {
-        let binding = assignments
-            .iter_mut()
-            .find(|value| value.starts_with("deploy.store="))
-            .ok_or_else(|| {
-                Failure::input(
-                    "store",
-                    "expected --set deploy.store=@/absolute/bucket.json",
-                )
-            })?;
-        let profile = binding
-            .strip_prefix("deploy.store=@")
-            .filter(|value| Path::new(value).is_absolute())
-            .ok_or_else(|| Failure::input("store", "expected an absolute Bucket profile"))?;
-        *binding = format!("deploy.store={profile}");
-    }
+    // A standalone Bucket child names its Bucket profile with `deploy.store=@PROFILE`; this is
+    // adoption's own option, not a deploy setting, so it leaves the assignments here.
+    let profile = match assignments
+        .iter()
+        .position(|value| value.starts_with("deploy.store="))
+    {
+        Some(at) if proof.bucket.is_some() => {
+            let binding = assignments.remove(at);
+            Some(
+                binding
+                    .strip_prefix("deploy.store=@")
+                    .filter(|value| Path::new(value).is_absolute())
+                    .ok_or_else(|| Failure::input("store", "expected an absolute Bucket profile"))?
+                    .to_owned(),
+            )
+        }
+        Some(_) => {
+            return Err(Failure::input(
+                "store",
+                "a Directory child keeps its Store in its group directory; restore into it and drop deploy.store",
+            ));
+        }
+        None if proof.bucket.is_some() => {
+            return Err(Failure::input(
+                "store",
+                "expected --set deploy.store=@/absolute/bucket.json",
+            ));
+        }
+        None => None,
+    };
     let target = Target::resolve(context.as_deref())?;
     let authority = target.authority()?;
     let bounds = target.bounds(authority, wait.as_ref().map(Wait::observer))?;
@@ -191,25 +205,25 @@ fn propose(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
         &assignments,
     )?;
     let mut reg = declaration.registration;
-    if proof.bucket.is_some() {
+    if let Some(profile) = profile {
         if reg.record.is_some() || !reg.classes.is_empty() {
             return Err(Failure::input(
                 "as",
                 "a standalone Bucket Group requires no recording or child classes",
             ));
         }
-        reg.store.insert(0, '@');
+        reg.store = format!("@{profile}");
         proof.directory.clone_from(&reg.store);
-    } else {
-        if assignments.iter().any(|s| s.starts_with("deploy.store="))
-            && reg.store != proof.directory
-        {
-            return Err(Failure::input(
-                "store",
-                "binding differs from the restored Directory",
-            ));
-        }
-        reg.store.clone_from(&proof.directory);
+    } else if Path::new(&proof.directory) != Path::new(&reg.store) {
+        // The launcher serves a group from its group directory (launch.md "Group
+        // directories"), so a Directory restored anywhere else would never be served.
+        return Err(Failure::input(
+            "store",
+            format!(
+                "the restored Directory {} is not the group's directory {}; restore into the group's directory",
+                proof.directory, reg.store
+            ),
+        ));
     }
     let lines = declaration.approvals;
     let mut grants = hirsel_pkg::package_dir::Grants::default();

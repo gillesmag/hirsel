@@ -5,8 +5,10 @@
 /// content; a start over a link at the leaf is refused; every child of `g` holds `g`'s
 /// directory, by inode, as its cwd (and a Store-control child as its Store slot too); and
 /// `DeleteStore` answers `StoreDeleted` only once nothing is left at the leaf, also when it
-/// was gone already. The oracle is inode identity and tree content read through the file
-/// system at the spelled-out paths `STATE/groups/{g,b}`.
+/// was gone already. The offline reader that a cold group's backup and a Fleet Bucket copy use
+/// opens, by `g`'s name alone, the inode `g`'s children hold, and refuses a link at the leaf.
+/// The oracle is inode identity and tree content read through the file system at the
+/// spelled-out paths `STATE/groups/{g,b}`.
 #[test]
 fn group_requests_touch_only_their_own_directory() {
     use std::os::unix::fs::{MetadataExt, symlink};
@@ -60,6 +62,7 @@ fn group_requests_touch_only_their_own_directory() {
 
     let leaf = rig.group_dir();
     let groups = leaf.parent().unwrap().to_owned();
+    let state_dir = groups.parent().unwrap().to_owned();
     let other = groups.join("b");
     fs::create_dir_all(other.join("log")).unwrap();
     fs::write(other.join("log/0"), b"b's store").unwrap();
@@ -216,6 +219,17 @@ fn group_requests_touch_only_their_own_directory() {
                 sentinel_tree,
                 "the sentinel changed after op {op}"
             );
+            let offline = super::group_dir::open_existing(&state_dir, "g")
+                .map(|dir| (dir.metadata().unwrap().dev(), dir.metadata().unwrap().ino()));
+            match state {
+                Leaf::Dir => {
+                    let meta = fs::symlink_metadata(&leaf).unwrap();
+                    assert_eq!(offline.unwrap(), (meta.dev(), meta.ino()));
+                }
+                Leaf::Link | Leaf::Absent => {
+                    assert!(offline.is_err(), "{state:?} opened as {offline:?}");
+                }
+            }
         }
     }
 }
