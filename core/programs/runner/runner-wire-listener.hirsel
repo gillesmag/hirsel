@@ -1190,9 +1190,9 @@ fn serve_rows_loop(
     let mut drain_told = false
     let mut cut_asked = false
     let mut drain_cut = false
-    // The replaced generation's handle and the rows that may still hold it. The last
-    // one to end or to answer that it holds nothing releases the generation.
-    let mut renewing: Option[(u64, Map[u64, ()])] = None
+    // The replaced generations' handles and the rows that may still hold them. The last
+    // one to end or to answer that it holds nothing releases the generations.
+    let mut renewing: Option[Renewal] = None
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(Arrival, u64)] = None
     loop {
@@ -1446,8 +1446,7 @@ fn serve_rows_loop(
                     }
                 }
                 site_lookup = lookup
-                renewing = Some((retired, take holders))
-                renew_settle(mut renewing, None)
+                renew_begin(mut renewing, retired, take holders)
                 let _ = channel.try_send(applied, ()) // try_send-drop-ok: requester-owned ack
             },
             RowRenewed(id) => renew_settle(mut renewing, Some(id)),

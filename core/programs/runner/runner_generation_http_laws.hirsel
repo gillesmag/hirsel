@@ -993,3 +993,426 @@ fn switched_http_serves_subscription_from_early_connection_on_successor(
     }
     Ok(())
 }
+
+// The switch's session half, over the session task's own pool (RUNNER-SPEC §6 "Resident
+// switch"). The adopted table stands in for the replaced generation's registration, so the
+// job and the law see its release through the same handle. A quiet session whose Want the
+// activated registry answers alike is rebound and keeps serving; a session with a granted
+// job in flight, or whose Want changed, closes 1012 after its job's reply. Either way the
+// pool releases the replaced generation only once no session holds it.
+const REGEN_LAW_WAKE: u64 = 50000000u64
+
+const REGEN_LAW_ITEM: u64 = CALL_ITEM_HEADER_BYTES + 8u64
+
+fn regen_law_job(c: Clock, _author: Caller, take handle: u64) -> Result[u64, Capacity] waits {
+    host.sleep_until(c, REGEN_LAW_WAKE)
+    Ok(adopted_law_reply(handle, 0u64))
+}
+
+fn regen_law_place(mut reg: Registry[Clock, store.Table[u64, u32]]) -> Result[(), RegisterError] {
+    // The job's steps cover the probe's own compute budget.
+    granted(mut reg, code.describe(regen_law_job), 262144u64, 4u64 * DEFAULT_STEPS)
+}
+
+// A changed Want: the activated generation's job returns another type, so its entry key
+// differs ("Describe layout") and the session's Want is no longer registered.
+fn regen_law_changed(_c: Clock, _author: Caller, take handle: u64) -> Result[u32, Capacity] {
+    Ok(int.truncate(handle))
+}
+
+fn regen_law_changed_place(
+    mut reg: Registry[Clock, store.Table[u64, u32]],
+) -> Result[(), RegisterError] {
+    granted(mut reg, code.describe(regen_law_changed), 262144u64, 4u64 * DEFAULT_STEPS)
+}
+
+fn regen_law_mint(c: Clock, _h: (), _call: ()) -> Result[Clock, Capacity] {
+    Ok(c)
+}
+
+type RegenLawServe: send {
+    intake: FrontSource,
+    tasks: Tasks,
+    clock: Clock,
+    head: Sender[HeadInput],
+    post: PublisherPost,
+    config: WireConfig,
+    calls: Option[CallGrant[Clock]],
+    pool: Sender[SessionPool[WireSession[Clock]]],
+}
+
+fn regen_law_serve(take job: RegenLawServe) -> () waits {
+    let RegenLawServe(
+        intake: take intake,
+        tasks,
+        clock: time,
+        head: take head,
+        post: take pub_to,
+        config: take config,
+        calls: take calls,
+        pool: take announce,
+    ) = take job
+    let (
+        take place,
+        take _front_owner,
+    ) = result.unwrap(start_wire_front(take intake, 1u64, config, tasks, time))
+    let random = provide.random(1u64)
+    let make: scoped[view] fn(
+        bool,
+    ) -> Service[WireSession[Clock]] = fn(_ingress: bool) -> Service[WireSession[Clock]] {
+        let unbound: Option[BindGrant[Clock]] = None
+        wire_service_with_head(
+            random,
+            take unbound,
+            copy_call_grants(calls),
+            LifecycleHead(channel.sender(head)),
+            time,
+            tasks,
+            config,
+            string.new(),
+            arc.new(list.new()),
+        )
+    }
+    let (
+        to,
+        inbox,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(1u64))
+    let transport = ServeTransport(
+        listener: take place,
+        config: clone(config),
+        window: operator.Window(
+            calls: 1u64,
+            byte_count: REGEN_LAW_ITEM,
+            reclaim_ns: RECLAIM_LAW_DELAY,
+        ),
+        tasks,
+        clock: time,
+        limit: 1u64,
+        room_owner_bytes: 0u64,
+        bind_owner_bytes: 0u64,
+        proxies: list.new(),
+        publisher: take pub_to,
+        inbox: take inbox,
+        to: take to,
+        only: None,
+    )
+    let allocate = result.unwrap(wire_place_allocator(code.describe(regen_law_place), 1048576u64))
+    let _ = serve_sockets(take transport, None, make, take allocate, None, Some(take announce))
+}
+
+type RegenLawCase: send = JobInFlight | QuietRebind | ChangedWant | Overlapping
+
+type RegenLawDrive: send {
+    tasks: Tasks,
+    clock: Clock,
+    hand: ClockHand,
+    head: Sender[HeadInput],
+    publisher: PublisherPost,
+    case: RegenLawCase,
+}
+
+// The session's next frame past credit: the job's one returned u64, or the close code.
+fn regen_law_answer(mut peer: ReclaimLawPeer, clock: Clock) -> Result[u64, u16] waits {
+    if let Some(mut input) = peer.reader {
+        loop {
+            match wire_client.receive(mut input, mut peer.writer, mut peer.outgoing, clock, Never) {
+                Ok(Credit(_, _)) => (),
+                Ok(Batch(_, _, _, _, rows, _)) if list.len(rows) == 1u64 => {
+                    let row = view rows[0u64]
+                    let Returned(payload) = row.outcome else {
+                        fail("the granted job did not return")
+                    }
+                    return Ok(result.unwrap(std.codec.decode(std.codec.of_u64(), payload)))
+                },
+                Error(Protocol(code)) => return Error(code),
+                _ => fail("the session sent other than a reply or a close"),
+            }
+        }
+    }
+    fail("the session has no reader")
+}
+
+fn regen_law_arg(handle: u64) -> Bytes {
+    let mut arg: Bytes = list.new()
+    std.codec.put_u64(mut arg, handle)
+    arg
+}
+
+fn regen_law_drive(take job: RegenLawDrive) -> () waits {
+    let RegenLawDrive(
+        tasks,
+        clock: time,
+        hand: take clock_hand,
+        head: take head,
+        publisher: take pub_to,
+        case,
+    ) = take job
+    let mut timer = take clock_hand
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.socket.max_frame = 65536u64
+    config.socket.idle_ms = 60000u64
+    config.n_pool = 4194304u64
+    config.n_granted = 1048576u64
+    let mut entries = triggers.empty_entries()
+    result
+        .unwrap(triggers.allow(
+        mut entries,
+        result.unwrap(triggers.granted(code.describe(regen_law_job))),
+    ))
+    let mint = Mint(
+        seed: time,
+        mint: regen_law_mint,
+        mint_bytes: 65536u64,
+        mint_steps: DEFAULT_STEPS,
+    )
+    let given: Grants[
+        Clock,
+        (),
+        Clock,
+    ] = Grants(
+        attempt: None,
+        call: Some(CallMint(mint: take mint, entries: take entries)),
+        claim: None,
+        bind: None,
+    )
+    let grants = grant_task(tasks, (), take given)
+    let placed_rows = result.unwrap(placed(code.describe(regen_law_place), 1048576u64))
+    let mut keys: List[Bytes] = list.new()
+    list.push(mut keys, http_law_key(placed_rows.t.exported[0u64]))
+    let (link, take port) = provide.net(bytes 65536u64)
+    let network = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take port, time, tasks, link),
+        reclaim_law_net,
+    )
+    let (
+        take listener,
+        address,
+    ) = result.unwrap(host.listen(link, Addr(ip: RECLAIM_LAW_SERVER, port: 0u16), 2u16))
+    let (
+        pool_to,
+        pool_from,
+    ): (
+        Sender[SessionPool[WireSession[Clock]]],
+        Receiver[SessionPool[WireSession[Clock]]],
+    ) = channel.new(1u64)
+    let serving = task.spawn(
+        tasks,
+        bytes 12582912u64,
+        RegenLawServe(
+            intake: ProvidedBound(take listener),
+            tasks,
+            clock: time,
+            head: take head,
+            post: take pub_to,
+            config: clone(config),
+            calls: grant_calls_of(grants),
+            pool: take pool_to,
+        ),
+        regen_law_serve,
+    )
+    let law = ReclaimLaw(link, address, clock: time, config: clone(config))
+    let mut peer = reclaim_law_connect(law, V4(127, 0, 0, 2), 1u64, keys, REGEN_LAW_ITEM)
+    let Ok(take pool) = channel.receive(pool_from) else {
+        fail("the session task announced no pool")
+    }
+    let replaced = bound_place(code.describe(placing_law_single), 262144u64)
+    let handle = adopt_table(replaced)
+    let stream = store.StreamId(t: peer.birth, n: 1u64)
+    reclaim_law_send(
+        mut peer,
+        time,
+        single_call(stream, 0u64, 0u32, 10000u32, regen_law_arg(handle)),
+    )
+    let _ = clock.idle(mut timer)
+    let in_flight = match case {
+        JobInFlight | Overlapping => true,
+        _ => false,
+    }
+    if !in_flight {
+        // The job replies before the switch, so the session holds no call.
+        clock.advance_to(mut timer, REGEN_LAW_WAKE)
+        if let Ok(14u64) = regen_law_answer(mut peer, time) {} else {
+            fail("the granted job did not reply before the switch")
+        }
+    }
+    let activated = match case {
+        ChangedWant => placed(code.describe(regen_law_changed_place), 1048576u64),
+        _ => placed(code.describe(regen_law_place), 1048576u64),
+    }
+    let next = wire_allocator_at(result.unwrap(take activated), 1048576u64, 1u64, None)
+    let pool_again = copy_session_pool(pool)
+    let (ignored_ack, _): (Sender[()], Receiver[()]) = channel.new(1u64)
+    retire_generation(GenerationRetire(
+        handle: handle,
+        sessions: Some(SessionGeneration(
+            pool: take pool,
+            allocate: take next,
+            generation: 1u64,
+            site_lookup: None,
+        )),
+        applied: take ignored_ack,
+    ))
+    let _ = clock.idle(mut timer)
+    // A second switch while the first still waits on the session's job supersedes it.
+    let mut superseding: Option[(BoundTable[(), ()], u64)] = None
+    if let Overlapping = case {
+        let table = bound_place(code.describe(placing_law_single), 262144u64)
+        let second_handle = adopt_table(table)
+        superseding = Some((take table, second_handle))
+        let latest = placed(code.describe(regen_law_place), 1048576u64)
+        let last = wire_allocator_at(result.unwrap(take latest), 1048576u64, 2u64, None)
+        let (second_ack, _): (Sender[()], Receiver[()]) = channel.new(1u64)
+        retire_generation(GenerationRetire(
+            handle: second_handle,
+            sessions: Some(SessionGeneration(
+                pool: take pool_again,
+                allocate: take last,
+                generation: 2u64,
+                site_lookup: None,
+            )),
+            applied: take second_ack,
+        ))
+        let _ = clock.idle(mut timer)
+    }
+    match case {
+        JobInFlight | Overlapping => {
+            if adopted_law_reply(handle, 0u64) != 14u64 {
+                fail("the pool released the replaced generation while its granted job ran")
+            }
+            clock.advance_to(mut timer, REGEN_LAW_WAKE)
+            if let Ok(14u64) = regen_law_answer(mut peer, time) {} else {
+                fail("the granted job ran after its generation was released")
+            }
+            if let Error(1012u16) = regen_law_answer(mut peer, time) {} else {
+                fail("the session sent other than the job's reply, then a 1012 close")
+            }
+        },
+        ChangedWant => if let Error(1012u16) = regen_law_answer(mut peer, time) {} else {
+            fail("a session whose Want changed was not closed 1012")
+        },
+        QuietRebind => (),
+    }
+    let mut rounds = 0u64
+    loop {
+        let first_held = adopted_law_reply(handle, 0u64) != 0u64
+        let second_held = match superseding {
+            Some((_, h)) => adopted_law_reply(h, 0u64) != 0u64,
+            None => false,
+        }
+        if !first_held && !second_held {
+            break
+        }
+        rounds += 1u64
+        if rounds > 8u64 {
+            if first_held && option.is_some(superseding) && !second_held {
+                fail("the superseding switch never released the generation it superseded")
+            }
+            fail("the pool never released the replaced generation")
+        }
+        if let Some(at) = clock.idle(mut timer) {
+            clock.advance_to(mut timer, at)
+        }
+    }
+    if let QuietRebind = case {
+        // Only the activated allocator is left in the pool, and it closes a session bound
+        // to another generation with 1012, so this reply is the activated generation's.
+        let again = store.StreamId(t: peer.birth, n: 1u64)
+        let codec: std.codec.Codec[Frame] = std.codec.of()
+        let mut payload: Bytes = list.new()
+        let second = single_call(again, 1u64, 0u32, 10000u32, regen_law_arg(handle))
+        result.unwrap(std.codec.encode(codec, mut payload, second))
+        if let Error(_) = wire_client.send(mut peer.writer, mut peer.outgoing, 2u8, payload, time) {
+            fail("the switch closed a quiet session whose Wants it answers alike")
+        }
+        match regen_law_answer(mut peer, time) {
+            Ok(0u64) => (),
+            Ok(_) => fail("the rebound session's call saw the replaced generation's table"),
+            Error(_) => fail("the switch closed a quiet session whose Wants it answers alike"),
+        }
+    }
+    let _ = (take peer, take replaced, take superseding)
+    let _ = std.task.cancel_join(take serving)
+    let _ = std.task.cancel_join(take network)
+    stop_grants(Some(take grants))
+}
+
+fn regen_law_run(
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    case: RegenLawCase,
+) -> Result[(), String] waits {
+    let (time, take control) = provide.clock(0u64, 1369353600000u64)
+    let db = result
+        .unwrap(store.memory(
+        time,
+        provide.random(21u64),
+        store.writer_opening(Memory, 33554432u64, store.default_settings()),
+    ))
+    let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
+    let mail = result.unwrap(mailbox(16u64, RowsOnly))
+    let drive = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        RegenLawDrive(
+            tasks,
+            clock: time,
+            hand: take control,
+            head: take head,
+            publisher: post(mail),
+            case,
+        ),
+        regen_law_drive,
+    )
+    result
+        .unwrap(place_head(
+        take db,
+        code.describe(regen_law_place),
+        1048576u64,
+        code.describe(reclaim_law_table),
+        take inbox,
+        place_order(),
+        take mail,
+        tasks,
+        1048576u64,
+        HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)),
+    ))
+    match task.join(take drive) {
+        Ok(()) => Ok(()),
+        Error(Failed(causes)) => Error(http_law_cause(causes)),
+        Error(Cancelled(causes)) => Error(http_law_cause(causes)),
+    }
+}
+
+@test
+fn switch_rebinds_quiet_sessions(tasks: Tasks, trace_sink: Telemetry) -> Result[(), String] waits {
+    regen_law_run(tasks, trace_sink, QuietRebind)
+}
+
+@test
+fn switch_closes_old_sessions_after_their_jobs(
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    regen_law_run(tasks, trace_sink, JobInFlight)
+}
+
+// Two switches overlap: the second comes while the first waits on a session's granted job.
+// The second supersedes the first, and once the job's session closes both replaced
+// generations are released.
+@test
+fn overlapping_switches_release_the_superseded_generation(
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    regen_law_run(tasks, trace_sink, Overlapping)
+}
+
+@test
+fn switch_closes_sessions_whose_want_changed(
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    regen_law_run(tasks, trace_sink, ChangedWant)
+}

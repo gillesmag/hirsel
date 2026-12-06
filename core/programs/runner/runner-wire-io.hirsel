@@ -531,24 +531,49 @@ fn regenerate_sessions[C: send](
 // count up from zero, so none reaches it.
 const APP_HTTP_HOLDER: u64 = 18446744073709551615u64
 
-// Whether `row` still holds the replaced generation.
-fn renew_holds(renewing: Option[(u64, Map[u64, ()])], row: u64) -> bool {
+// The replaced generations of a switch and the rows that may still hold them. A switch
+// taken before the one it follows settles supersedes it: it takes over that switch's
+// handles and remaining holders, and releases every handle once no row holds any.
+type Renewal: send {
+    retired: List[u64],
+    holding: Map[u64, ()],
+}
+
+// Whether `row` still holds a replaced generation.
+fn renew_holds(renewing: Option[Renewal], row: u64) -> bool {
     match renewing {
-        Some((_, holding)) => map.contains(holding, row),
+        Some(r) => map.contains(r.holding, row),
         None => false,
     }
 }
 
-// Forgets a row of the replaced generation, and releases that generation once no
-// row holds it.
-fn renew_settle(mut renewing: Option[(u64, Map[u64, ()])], row: Option[u64]) {
-    let mut released = false
-    if let Some((retired, mut holding)) = renewing {
-        if let Some(id) = row {
-            let _ = map.remove(mut holding, id)
+// Starts renewing the rows in `holding` off `retired`, superseding a renewal still open.
+fn renew_begin(mut renewing: Option[Renewal], retired: u64, take holding: Map[u64, ()]) {
+    let mut handles: List[u64] = list.new()
+    let mut holders = take holding
+    if let Some(take superseded) = replace(mut renewing, None) {
+        let Renewal(retired: take earlier, holding: take kept) = take superseded
+        handles = take earlier
+        for (id, _) in kept {
+            map.insert(mut holders, id, ())
         }
-        if map.len(holding) == 0u64 {
-            release_bindings(retired)
+    }
+    list.push(mut handles, retired)
+    renewing = Some(Renewal(retired: take handles, holding: take holders))
+    renew_settle(mut renewing, None)
+}
+
+// Forgets a row of the replaced generations, and releases them once no row holds one.
+fn renew_settle(mut renewing: Option[Renewal], row: Option[u64]) {
+    let mut released = false
+    if let Some(mut r) = renewing {
+        if let Some(id) = row {
+            let _ = map.remove(mut r.holding, id)
+        }
+        if map.len(r.holding) == 0u64 {
+            for handle in r.retired {
+                release_bindings(handle)
+            }
             released = true
         }
     }
