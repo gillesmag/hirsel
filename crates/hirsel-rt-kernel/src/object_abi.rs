@@ -1,4 +1,10 @@
 //! Native entries for allocation, cause custody, and resumable object destruction.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     Context,
     block::{allocate, free},

@@ -1,5 +1,11 @@
 //! Allocation records for live frame storage lent to a call. Records live in
 //! the same stack slots as the elements and leave the list on spill or drop.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::limit::LimitRecord;
 use hirsel_core_layout::FRAME_LIST_LINK_BYTES;
 use std::{

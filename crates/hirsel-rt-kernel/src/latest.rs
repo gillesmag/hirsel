@@ -5,6 +5,12 @@
 //! The last handle's cleanup releases the root through the compiler's
 //! resumable cleanup of the `Arc[T]` place, stored at creation as a channel
 //! stores its item's, on the active drain; the record's refund follows.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     Context,
     block::Block,

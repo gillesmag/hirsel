@@ -1,4 +1,10 @@
 //! The seed-zero XXH3 short hash and the portable and vector stripe updates.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 type Accumulate = unsafe fn(&mut [u64; 8], &[[u8; 64]], &[u8]);
 

@@ -1,4 +1,10 @@
 //! Task cancellation observation and delivery.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use super::*;
 

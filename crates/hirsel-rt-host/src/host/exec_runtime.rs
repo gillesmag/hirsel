@@ -1,5 +1,11 @@
 //! Native Exec provider adapters. The logical launch is checked before issue;
 //! opening the working directory and creating the child are delivered effects.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::host::exec::{Signal, SpawnInput, Termination};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -28,6 +34,10 @@ pub const PROC_CLOSE: u8 = 0x80;
 const DENIED: Outcome = failure(1, 0);
 const TIMED_OUT: Outcome = failure(2, 0);
 const ABORTED: Outcome = failure(3, 0);
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const INVALID: Outcome = failure(4, libc::EINVAL as u32);
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const GONE: Outcome = failure(4, libc::ESRCH as u32);
 
 pub const fn failure(tag: u8, code: u32) -> Outcome {
     Outcome {
@@ -106,7 +116,7 @@ pub(crate) unsafe fn operations(r: *const Request) -> &'static Operations {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn cwd(base: &str, path: &str) -> io::Result<OwnedFd> {
-    let base = CString::new(base).unwrap();
+    let base = CString::new(base)?;
     // SAFETY: the configured label is a validated absolute host path.
     let root = unsafe {
         libc::open(
@@ -122,7 +132,7 @@ fn cwd(base: &str, path: &str) -> io::Result<OwnedFd> {
     if path.is_empty() {
         return Ok(root);
     }
-    let path = CString::new(path).unwrap();
+    let path = CString::new(path)?;
     hirsel_core_net::unix::open_beneath(root.as_fd(), &path, crate::host::path::DIRECTORY_HANDLE)
 }
 
@@ -138,16 +148,19 @@ unsafe extern "C" fn spawn_native(_: *mut u8, request: *mut Request) -> Outcome 
             custody, profiles, ..
         } = grant
         else {
-            unreachable!("native spawn requires a native grant");
+            return DENIED;
         };
         let profile = &profiles[launch.program];
         let Ok(cwd) = cwd(&profile.spec.dirs[launch.dir], launch.path) else {
             return DENIED;
         };
-        let argv = std::iter::once(profile.spec.argv0.as_bytes())
+        let Ok(argv) = std::iter::once(profile.spec.argv0.as_bytes())
             .chain(launch.args.iter().copied())
-            .map(|arg| CString::new(arg).unwrap())
-            .collect();
+            .map(CString::new)
+            .collect()
+        else {
+            return INVALID;
+        };
         let mut env: Vec<_> = profile
             .spec
             .fixed
@@ -156,15 +169,18 @@ unsafe extern "C" fn spawn_native(_: *mut u8, request: *mut Request) -> Outcome 
             .chain(launch.env.iter().copied())
             .collect();
         env.sort_unstable_by_key(|(key, _)| *key);
-        let envp = env
+        let Ok(envp) = env
             .into_iter()
             .map(|(key, value)| {
                 let mut bytes = key.as_bytes().to_vec();
                 bytes.push(b'=');
                 bytes.extend(value);
-                CString::new(bytes).unwrap()
+                CString::new(bytes)
             })
-            .collect();
+            .collect()
+        else {
+            return INVALID;
+        };
         let sockets = &mut (*call.files).sockets;
         let slots = match launch.io {
             ChildIo::Terminal { .. } => 1,
@@ -185,8 +201,11 @@ unsafe extern "C" fn spawn_native(_: *mut u8, request: *mut Request) -> Outcome 
             Ok(child) => {
                 match launch.io {
                     ChildIo::Terminal { .. } => {
-                        let (read, write, terminal) =
-                            sockets.insert_terminal(child.stdin.unwrap()).unwrap();
+                        let Some((read, write, terminal)) =
+                            child.stdin.and_then(|fd| sockets.insert_terminal(fd))
+                        else {
+                            return failure(4, libc::EMFILE as u32);
+                        };
                         call.pipes = [write, read, 0];
                         call.terminal = Some(terminal);
                     }
@@ -196,7 +215,16 @@ unsafe extern "C" fn spawn_native(_: *mut u8, request: *mut Request) -> Outcome 
                             .enumerate()
                         {
                             if let Some(fd) = fd {
-                                call.pipes[i] = sockets.insert_pipe(fd, i == 0).unwrap();
+                                let Some(key) = sockets.insert_pipe(fd, i == 0) else {
+                                    // The inserted halves close with the dropped child.
+                                    for key in std::mem::take(&mut call.pipes) {
+                                        if key != 0 {
+                                            let _ = sockets.release(key);
+                                        }
+                                    }
+                                    return failure(4, libc::EMFILE as u32);
+                                };
+                                call.pipes[i] = key;
                             }
                         }
                     }
@@ -250,20 +278,33 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
                 0 => Signal::Int,
                 1 => Signal::Term,
                 2 => Signal::Kill,
-                _ => unreachable!(),
+                _ => {
+                    return Step {
+                        outcome: INVALID,
+                        ..Step::default()
+                    };
+                }
             };
             // Inspect the cancellation flag under the queue lock. The provider
             // delivers this as an issued, aborted operation.
             let cancelled = || unsafe { hirsel_rt_kernel::provider::cancel_pending(call.context) };
-            match call.native.as_mut().unwrap().signal(signal, cancelled) {
-                Ok(true) => Outcome::default(),
-                Ok(false) => ABORTED,
-                Err(error) => other(error),
+            match call.native.as_mut().map(|p| p.signal(signal, cancelled)) {
+                Some(Ok(true)) => Outcome::default(),
+                Some(Ok(false)) => ABORTED,
+                Some(Err(error)) => other(error),
+                None => GONE,
             }
         }
         EXEC_WAIT => {
             use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due, retire_deadline};
-            let process = call.native.as_mut().unwrap();
+            let Some(process) = call.native.as_mut() else {
+                // SAFETY: the request pins the optional clock until this settles.
+                unsafe { retire_deadline(call.until, token) };
+                return Step {
+                    outcome: GONE,
+                    ..Step::default()
+                };
+            };
             // SAFETY: the caller pins that Clock and its designation.
             let due = unsafe { DeadlineSite::Provider.query(call.until, token) };
             let outcome = if due == Due::Passed {
@@ -292,7 +333,7 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
             unsafe { retire_deadline(call.until, token) };
             outcome
         }
-        _ => unreachable!(),
+        _ => INVALID,
     };
     Step {
         outcome,
@@ -304,7 +345,9 @@ unsafe fn process_native(r: &mut Request, token: u64) -> Step {
 unsafe fn abort_native(r: &mut Request, token: u64, why: u8) -> Outcome {
     // SAFETY: the pending wait owns its mutable borrow through abort.
     let call = unsafe { &mut (*r.path.cast_mut().cast::<Call<ProcCall>>()).data };
-    call.native.as_mut().unwrap().withdraw_wait();
+    if let Some(process) = call.native.as_mut() {
+        process.withdraw_wait();
+    }
     // SAFETY: the pending wait pins its optional clock.
     unsafe { hirsel_rt_kernel::provider::deadline::retire_deadline(call.until, token) };
     if why == ABORT_DEADLINE {
@@ -340,7 +383,7 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
 ) -> SpawnOutcome {
     unsafe {
         hirsel_rt_kernel::process::deny_describe_capability(context);
-        let text = |view: *const Buffer| std::str::from_utf8(crate::tls::bytes(&*view)).unwrap();
+        let text = |view: *const Buffer| std::str::from_utf8(crate::tls::bytes(&*view)).ok();
         let list = |view: *const Buffer| {
             let view = &*view;
             if view.len == 0 {
@@ -355,21 +398,30 @@ pub unsafe extern "C" fn hirsel_core_exec_spawn(
         } else {
             std::slice::from_raw_parts(env.data.cast::<[Buffer; 2]>(), env.len)
         };
-        let mut env: Vec<_> = pairs
-            .iter()
-            .map(|[key, value]| (text(key), crate::tls::bytes(value)))
-            .collect();
-        env.sort_unstable_by_key(|(key, _)| *key);
-        let launch = LogicalLaunch {
-            program: text(program),
-            args: list(args)
+        let launch = (|| {
+            let mut env: Vec<_> = pairs
                 .iter()
-                .map(|arg| crate::tls::bytes(arg))
-                .collect(),
-            env,
-            dir: text(dir),
-            path: text(path),
-            io: ChildIo::from_words([mode.into(), b.into(), c.into()]).unwrap(),
+                .map(|[key, value]| Some((text(key)?, crate::tls::bytes(value))))
+                .collect::<Option<_>>()?;
+            env.sort_unstable_by_key(|(key, _)| *key);
+            Some(LogicalLaunch {
+                program: text(program)?,
+                args: list(args)
+                    .iter()
+                    .map(|arg| crate::tls::bytes(arg))
+                    .collect(),
+                env,
+                dir: text(dir)?,
+                path: text(path)?,
+                io: ChildIo::from_words([mode.into(), b.into(), c.into()])?,
+            })
+        })();
+        let Some(launch) = launch else {
+            // The emitters check these carriers; a malformed one is refused.
+            return SpawnOutcome {
+                outcome: crate::net::DENIED,
+                pipes: [0; 3],
+            };
         };
         let provider = *hirsel_core_capability_provider(context, exec);
         let handle = hirsel_core_capability_handle(context, exec);

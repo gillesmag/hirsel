@@ -7,6 +7,12 @@
 //! observable (SEM-8). `HIRSEL_SHA256=portable` selects the portable code on
 //! any CPU, so the laws can run both paths on one host, as Go's
 //! `GODEBUG=cpu.sha=off` does.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use std::sync::OnceLock;
 

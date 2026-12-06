@@ -5,6 +5,12 @@
 //! constant stack on a value of any depth. The worklist is engine bookkeeping:
 //! it admits nothing and never fails; the host refusing to grow it is the run
 //! stop `HostMemory`.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::Context;
 
 /// The worklist depth: the mark a walk truncates back to.

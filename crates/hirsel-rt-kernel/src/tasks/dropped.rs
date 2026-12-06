@@ -4,6 +4,12 @@
 //! on; a failure that the drop's own cancel caused stays quiet. A replay
 //! re-runs the drop but the line was the recorded run's: its stderr carries
 //! only the replay's verdict.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::JOIN;
 use super::{State, Task, TaskHandle, before_commit, event, hirsel_core_cancel, park, retire};
 #[cfg(feature = "prof")]

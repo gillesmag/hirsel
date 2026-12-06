@@ -773,13 +773,13 @@ impl HmacAlgorithm {
         }
     }
 
-    /// The case of the guest's JwsMacAlg.
-    pub fn from_jws_case(case: u64) -> Self {
+    /// The case of the guest's JwsMacAlg, or None for a word outside it.
+    pub fn from_jws_case(case: u64) -> Option<Self> {
         match case {
-            0 => Self::Sha256,
-            1 => Self::Sha384,
-            2 => Self::Sha512,
-            _ => unreachable!("JwsMacAlg case"),
+            0 => Some(Self::Sha256),
+            1 => Some(Self::Sha384),
+            2 => Some(Self::Sha512),
+            _ => None,
         }
     }
 

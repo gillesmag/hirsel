@@ -1,4 +1,10 @@
 //! OS startup for a native run that reaches foreign code.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{
     Config, Entry, OsConfig, View, input_views, io, launch_options, native_metadata,
     report_startup, run_sourced_with_options,

@@ -1,5 +1,11 @@
 //! RFC 3174 SHA-1 over a span of complete blocks and its padding.
 //! The SHA instruction rounds adapt RustCrypto sha1 0.11.0.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 type Compress = unsafe fn(&mut [u32; 5], &[[u8; 64]]);
 

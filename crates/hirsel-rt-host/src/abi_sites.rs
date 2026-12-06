@@ -1,6 +1,12 @@
 //! FORM #91: late source binding for the existing Cause.site word at offset24.
 //! A linked site is its file's first site word plus a byte offset or an annex
 //! position ordinal. Failure reporting borrows the tables supplied by the driver.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::entry::OsProcess;
 use hirsel_core_layout::source_positions;
 use hirsel_rt_kernel::cause::Cause;

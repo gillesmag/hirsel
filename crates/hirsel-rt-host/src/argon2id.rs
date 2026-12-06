@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use hirsel_core_net::argon2id::{self, Error, Plan};
 use hirsel_rt_kernel::{Context, provider::Buffer, run_stop, unit::ledger::charge::Held, units};
 use std::mem::MaybeUninit;

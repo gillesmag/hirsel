@@ -1,4 +1,10 @@
 //! Socket calls whose waiting state outlives the worker turn.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use hirsel_rt_kernel::tasks::NetHome;
 

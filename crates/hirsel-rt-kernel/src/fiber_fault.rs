@@ -1,5 +1,11 @@
 //! Fault handler installation, per-worker alternate signal stacks, signal
 //! chaining with flags, and async-signal-safe `ucontext` redirection (EMB-3).
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{GROW, HEADER, Stack, commit_for_page, try_page};
 use crate::{
     run_stop::Stop,

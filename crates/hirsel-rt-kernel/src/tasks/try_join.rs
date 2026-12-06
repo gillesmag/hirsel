@@ -1,4 +1,10 @@
 //! `task.try_join` and the ended-child tail it shares with `join`.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use hirsel_core_layout::event::JOIN_RUNNING;
 

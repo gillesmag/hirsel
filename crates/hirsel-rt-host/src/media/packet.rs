@@ -1,4 +1,10 @@
 //! Synchronous packet operations over already expanded keys.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::media;
 use hirsel_core_net::{
     packet_aead::{self, PacketError, PacketLengths},
@@ -26,6 +32,15 @@ fn result(answer: Result<usize, PacketError>) -> Outcome {
         written,
         ..Outcome::default()
     }
+}
+
+/// Runs one cipher call. A key that a snapshot left unexpanded is out of
+/// Range, and a size the checks above admitted that the cipher refuses is TooLong.
+fn keyed<C, T, E>(
+    cipher: &Option<C>,
+    run: impl FnOnce(&C) -> Result<T, E>,
+) -> Result<T, PacketError> {
+    run(cipher.as_ref().ok_or(PacketError::Range)?).map_err(|_| PacketError::TooLong)
 }
 
 fn range(start: u64, end: u64, len: usize) -> Option<std::ops::Range<usize>> {
@@ -114,12 +129,10 @@ pub unsafe extern "C" fn hirsel_core_packet_seal(
                     &mut target,
                     |out| {
                         let body = slice::from_raw_parts_mut(out.data, body_len);
-                        let tag = sealer
-                            .cipher
-                            .as_ref()
-                            .expect("live packet key")
-                            .seal(nonce, aad, body)
-                            .expect("validated packet sizes");
+                        let tag = match keyed(&sealer.cipher, |c| c.seal(nonce, aad, body)) {
+                            Ok(tag) => tag,
+                            Err(error) => return result(Err(error)),
+                        };
                         out.len = body_len;
                         crate::secret::key_share::append(out, &tag[..tag_len]);
                         result(Ok(tag_len))
@@ -142,13 +155,9 @@ pub unsafe extern "C" fn hirsel_core_packet_seal(
         let (header, body) = initialized.split_at_mut(aad.end);
         let sealed = with_aad(&*context, sealer.algorithm, &header[aad], extra, |aad| {
             sealer.counter.commit(seq);
-            sealer
-                .cipher
-                .as_ref()
-                .expect("live packet key")
-                .seal(nonce, aad, body)
-                .expect("validated packet sizes")
-        });
+            keyed(&sealer.cipher, |c| c.seal(nonce, aad, body))
+        })
+        .and_then(std::convert::identity);
         match sealed {
             Ok(tag) => {
                 spare(buf, tag_len).write_copy_of_slice(&tag[..tag_len]);
@@ -239,12 +248,11 @@ pub unsafe extern "C" fn hirsel_core_packet_seal_into(
                     &mut target,
                     |out| {
                         let tail = spare(out, append);
-                        sealer
-                            .cipher
-                            .as_ref()
-                            .expect("live packet key")
-                            .seal_into(nonce, aad, plain, tail)
-                            .expect("validated packet sizes");
+                        if let Err(error) =
+                            keyed(&sealer.cipher, |c| c.seal_into(nonce, aad, plain, tail))
+                        {
+                            return result(Err(error));
+                        }
                         out.len = append;
                         result(Ok(append))
                     },
@@ -261,14 +269,9 @@ pub unsafe extern "C" fn hirsel_core_packet_seal_into(
         let tail = spare(dst, append);
         let sealed = with_aad(&*context, sealer.algorithm, header, extra, |aad| {
             sealer.counter.commit(seq);
-            sealer
-                .cipher
-                .as_ref()
-                .expect("live packet key")
-                .seal_into(nonce, aad, plain, tail)
-                .expect("validated packet sizes");
-            append
-        });
+            keyed(&sealer.cipher, |c| c.seal_into(nonce, aad, plain, tail)).map(|()| append)
+        })
+        .and_then(std::convert::identity);
         if sealed.is_ok() {
             dst.len += append;
         }
@@ -359,17 +362,12 @@ pub unsafe extern "C" fn hirsel_core_packet_open(
                             return tampered(reason);
                         }
                         let body = slice::from_raw_parts_mut(out.data, sealed_len);
-                        match opener
-                            .cipher
-                            .as_ref()
-                            .expect("live packet key")
-                            .open(nonce, aad, body)
-                        {
-                            Ok(_) => {
+                        match opener.cipher.as_ref().map(|c| c.open(nonce, aad, body)) {
+                            Some(Ok(_)) => {
                                 out.len = plain;
                                 result(Ok(plain))
                             }
-                            Err(_) => tampered(reason),
+                            _ => tampered(reason),
                         }
                     },
                     site,
@@ -395,7 +393,7 @@ pub unsafe extern "C" fn hirsel_core_packet_open(
             opener
                 .cipher
                 .as_ref()
-                .expect("live packet key")
+                .ok_or(PacketError::Tampered)?
                 .open(nonce, aad, body)
                 .map_err(|_| PacketError::Tampered)
         })
@@ -492,14 +490,13 @@ pub unsafe extern "C" fn hirsel_core_packet_open_into(
                         match opener
                             .cipher
                             .as_ref()
-                            .expect("live packet key")
-                            .open_into(nonce, aad, sealed, tail)
+                            .map(|c| c.open_into(nonce, aad, sealed, tail))
                         {
-                            Ok(()) => {
+                            Some(Ok(())) => {
                                 out.len = bytes;
                                 result(Ok(bytes))
                             }
-                            Err(_) => tampered(reason),
+                            _ => tampered(reason),
                         }
                     },
                     site,
@@ -516,7 +513,7 @@ pub unsafe extern "C" fn hirsel_core_packet_open_into(
             opener
                 .cipher
                 .as_ref()
-                .expect("live packet key")
+                .ok_or(PacketError::Tampered)?
                 .open_into(nonce, aad, sealed, tail)
                 .map(|()| bytes)
                 .map_err(|_| PacketError::Tampered)
@@ -611,14 +608,20 @@ pub unsafe extern "C" fn hirsel_core_packet_mask(
                 },
                 &mut target,
                 |out| {
-                    let bytes = mask.key.as_ref().expect("live header key").mask(sample);
+                    let Some(key) = mask.key.as_ref() else {
+                        return result(Err(PacketError::Range));
+                    };
+                    let bytes = key.mask(sample);
                     crate::secret::key_share::append(out, &bytes);
                     Outcome::default()
                 },
                 site,
             );
         }
-        out.write(mask.key.as_ref().expect("live header key").mask(sample));
+        let Some(key) = mask.key.as_ref() else {
+            return result(Err(PacketError::Range));
+        };
+        out.write(key.mask(sample));
         Outcome::default()
     }
 }

@@ -1,5 +1,11 @@
 //! A transfer's moved task input (`hirsel_core_transfer`): where a task's
 //! body reads its job once a transfer has handed the task to a new root.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use super::{Body, returnable_waits, zero_block};
 use crate::Context;

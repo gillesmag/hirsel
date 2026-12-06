@@ -515,7 +515,7 @@ impl Machine<'_> {
             HostOp::SecretHmacSha384 | HostOp::SecretVerifyHmacSha384 => HmacAlgorithm::Sha384,
             HostOp::SecretHmacSha512 | HostOp::SecretVerifyHmacSha512 => HmacAlgorithm::Sha512,
             HostOp::SecretJwsHmacSign | HostOp::SecretJwsHmacVerify => {
-                HmacAlgorithm::from_jws_case(a[3])
+                HmacAlgorithm::from_jws_case(a[3]).ok_or(Stop::Cause("Bounds"))?
             }
             _ => unreachable!(),
         };

@@ -1,5 +1,11 @@
 //! Terminal setup in a fresh session. The supervisor checks the suspended
 //! image before allowing it to run. Descriptor 3 is its private report socket.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::exec_custody;
 use crate::host::exec::{SetupStep, SpawnError};
 use std::ffi::{CStr, CString};
@@ -122,7 +128,14 @@ pub(crate) fn enter() -> ! {
             let ptr = *read;
             let name = CStr::from_ptr(ptr).to_bytes();
             if name.starts_with(ENV_SLOT) {
-                let split = name.iter().position(|&b| b == b'=').unwrap() + 1;
+                let Some(eq) = name.iter().position(|&b| b == b'=') else {
+                    failed(
+                        &mut socket,
+                        SetupStep::Exec,
+                        io::Error::from_raw_os_error(libc::EINVAL),
+                    );
+                };
+                let split = eq + 1;
                 let len = name.len() - split;
                 let value = ptr.add(split);
                 if let Err(e) = socket.read_exact(std::slice::from_raw_parts_mut(value.cast(), len))

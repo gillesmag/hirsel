@@ -359,7 +359,9 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_sign(
     alg: u64,
     site: u64,
 ) -> Outcome {
-    let algorithm = HmacAlgorithm::from_jws_case(alg);
+    let Some(algorithm) = HmacAlgorithm::from_jws_case(alg) else {
+        return crate::net::DENIED;
+    };
     unsafe {
         let outcome = mac(
             context,
@@ -389,6 +391,9 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_verify(
     alg: u64,
     site: u64,
 ) -> Outcome {
+    let Some(algorithm) = HmacAlgorithm::from_jws_case(alg) else {
+        return crate::net::DENIED;
+    };
     unsafe {
         mac(
             context,
@@ -397,7 +402,7 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_verify(
             Some(tag),
             std::ptr::null_mut(),
             site,
-            MacProfile::Jws(HmacAlgorithm::from_jws_case(alg)),
+            MacProfile::Jws(algorithm),
         )
     }
 }

@@ -1,4 +1,10 @@
 //! NET-11 adapter. Only the provider holding a checked request can issue DNS.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     net::{Address, NetworkRequest, Rules, deadline},

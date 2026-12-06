@@ -168,7 +168,14 @@ impl Stream {
         let chosen = self.tls.connection.alpn_protocol().unwrap_or_default();
         let len = chosen.len();
         protocol[..len].copy_from_slice(chosen);
-        let leaf = &self.tls.connection.peer_certificates().unwrap()[0];
+        let Some(leaf) = self
+            .tls
+            .connection
+            .peer_certificates()
+            .and_then(|chain| chain.first())
+        else {
+            return Err(tls_failure(4, 0));
+        };
         peer.copy_from_slice(sha256(leaf.as_ref()).as_ref());
         let binding = certificate_binding(leaf.as_ref()).unwrap_or_default();
         let stream: Box<dyn SecureStream> =
