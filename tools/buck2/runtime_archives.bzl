@@ -27,11 +27,14 @@ def _pic_staticlib_archive(library):
                 return linkable.archive.artifact
     fail("Rust native static_pic provider has no bundled archive")
 
-def runtime_without_debug(ctx, library, path):
+def runtime_without_debug(ctx, library, path, role):
+    """`role` is `runtime_parts.py`'s: "program" for an archive the program link
+    kit links into Hirsel images, "host" for a standalone host tool's main."""
     stripped = ctx.actions.declare_output(path)
     command = cmd_args(
         "python3", ctx.attrs._parts, "--llvm", ctx.attrs._llvm[DefaultInfo].default_outputs[0],
         "--archive", _pic_staticlib_archive(library), "--stripped", stripped.as_output(),
+        "--role", role,
     )
     # Buck separates native link dependencies from rustc's bundled staticlib.
     # Include their PIC objects so this archive links outside Buck, as Cargo's
@@ -63,7 +66,7 @@ def runtime_without_debug(ctx, library, path):
     return stripped
 
 def _pic_staticlib_impl(ctx):
-    archive = runtime_without_debug(ctx, ctx.attrs.library, "libhirsel_core_rt.a")
+    archive = runtime_without_debug(ctx, ctx.attrs.library, "libhirsel_core_rt.a", "program")
     return [DefaultInfo(default_output = archive)]
 
 _pic_staticlib = rule(
@@ -84,33 +87,39 @@ def hirsel_pic_staticlib(name, library):
     )
     _pic_staticlib(name = name, library = ":" + configured, visibility = ["PUBLIC"])
 
-def hirsel_core_runtime_archives(name, library, archive_name, shipped = True, embed = False, host_bundle = False, darwin_program = None):
+def hirsel_core_runtime_archives(name, library, archive_name, role, shipped = True, embed = False, host_bundle = False, darwin_program = None):
     """The Core runtime, in its own archive namespace on every runtime target.
+
+    `role` is "program" for a runtime the program link kit links into Hirsel
+    images, which may carry no Mach-O initializers, or "host" for the main of a
+    standalone host tool, which a host linker links and whose initializers run.
 
     Use the library's Cargo-resolved dependencies. A test fixture's archives
     (`shipped = False`) link only into tests, so the Darwin import law, which
     holds what a shipped program may import, does not cover them; the Darwin
     sync ban covers every archive.
 
-    For a host archive, `darwin_program` is the separately compiled program
+    A host archive names `darwin_program`, the separately compiled program
     side linked with the runtime. Only the host link uses the Mac SDK. The
     sync ban covers both link inputs.
     """
+    if (role == "host") != (darwin_program != None):
+        fail("a host runtime archive, and only one, names its darwin_program: " + name)
     platforms = EMBED_RUNTIME_TARGETS if embed else RUNTIME_TARGETS
     archives = {}
     for triple, platform in platforms.items():
         configured = name + "-" + runtime_target_key(triple)
         native.configured_alias(name = configured, actual = library, platform = platform)
         archives[triple] = ":" + configured
-    _core_runtime_archives(name = name, archives = archives, archive_name = archive_name,
+    _core_runtime_archives(name = name, archives = archives, archive_name = archive_name, role = role,
                            visibility = ["PUBLIC"])
     if host_bundle:
         # Selecting a subtarget of the full archive set still configures every runtime.
         _core_runtime_archives(name = name + "-host", archives = {BUCK_HOST: archives[BUCK_HOST]},
-                               archive_name = archive_name)
+                               archive_name = archive_name, role = role)
         _core_runtime_archives(name = name + "-linux", archives = {
             triple: archive for triple, archive in archives.items() if triple.endswith("-unknown-linux-gnu")
-        }, archive_name = archive_name)
+        }, archive_name = archive_name, role = role)
 
     darwin = [triple for triple in platforms if triple.endswith("-apple-darwin")]
     if darwin:
@@ -175,7 +184,7 @@ def _core_runtime_archives_impl(ctx):
     entries = {}
     views = {}
     for triple, dep in ctx.attrs.archives.items():
-        archive = runtime_without_debug(ctx, dep, triple + "/" + ctx.attrs.archive_name)
+        archive = runtime_without_debug(ctx, dep, triple + "/" + ctx.attrs.archive_name, ctx.attrs.role)
         entries[triple + "/" + ctx.attrs.archive_name] = archive
         views[runtime_target_key(triple)] = [DefaultInfo(default_output = archive)]
     return [DefaultInfo(default_output = ctx.actions.symlinked_dir(ctx.label.name, entries), sub_targets = views)]
@@ -185,6 +194,7 @@ _core_runtime_archives = rule(
     attrs = {
         "archives": attrs.dict(attrs.string(), attrs.dep()),
         "archive_name": attrs.string(),
+        "role": attrs.enum(["program", "host"]),
         "_parts": attrs.source(default = "//tools/buck2:runtime_parts.py"),
         "_llvm": attrs.dep(default = "toolchains//:clang"),
     },
@@ -195,7 +205,8 @@ def _exec_helpers_impl(ctx):
     views = {}
     kit = ctx.attrs._kit[DefaultInfo].default_outputs[0]
     for triple, dep in ctx.attrs.archives.items():
-        archive = runtime_without_debug(ctx, dep, triple + "/main.a")
+        # The Exec helper is a target runtime program: the link kit links it.
+        archive = runtime_without_debug(ctx, dep, triple + "/main.a", "program")
         name = triple + "/hirsel-exec-helper"
         binary = ctx.actions.declare_output(name)
         ctx.actions.run(

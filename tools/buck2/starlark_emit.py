@@ -107,9 +107,11 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
     name = package["name"]
     archive = f"lib{attrs['crate']}.a"
     if name != "hirsel-core-rt":
+        # The Store retain helper's main is a host tool; every other archive links into programs.
+        host = name == "hirsel-store-retain"
         return call("hirsel_core_runtime_archives", name=f"{name}-archives",
-                    library=f"//:{name}", archive_name=archive,
-                    darwin_program="//:store-retain-darwin-program" if name == "hirsel-store-retain" else None)
+                    library=f"//:{name}", archive_name=archive, role="host" if host else "program",
+                    darwin_program="//:store-retain-darwin-program" if host else None)
     # The embed slot uses the host allocator.
     deps = declared_deps(package, packages)
     rules = []
@@ -126,7 +128,7 @@ def static_archive_rule(package: dict, packages: dict, attrs: dict, fixture_deps
             rules.append(native_host_fn(call, Raw, library, slot["features"], fixture_deps))
             library += "-native-host"
         rules.append(call("hirsel_core_runtime_archives", name=f"{name}{suffix}-archives",
-                          library=f"//:{library}", archive_name=archive,
+                          library=f"//:{library}", archive_name=archive, role="program",
                           host_bundle=suffix not in tests, shipped=suffix not in tests))
     return "\n".join(rules)
 
@@ -199,7 +201,7 @@ def emit_native_driver_and_llvm_gates(out: list[str], std_schema_vectors: str) -
          data=Raw('glob(["crates/hirsel-core-rt/include/**"]) + ["crates/hirsel-llvm/Cargo.toml"]'),
          selection=["core::target_tests::checked_arithmetic_preserves_status_context_and_cause_copies", "--exact"])
     emit(out, "hirsel_core_runtime_archives", name="core-llvm-runtime-fixtures", library=":core-llvm-runtime-fixture",
-         archive_name="libcore_llvm_runtime_fixture.a", shipped=False)
+         archive_name="libcore_llvm_runtime_fixture.a", role="program", shipped=False)
     emit(out, "hirsel_core_llvm_native_test", name="core-llvm-aarch64-runtime",
          data=Raw('glob(["core/core/**", "core/front/cases/**", "crates/hirsel-core-rt/include/**", "crates/hirsel-core-ir/samples/**"]) + ["crates/hirsel-llvm/Cargo.toml"]'),
          selection=["core::tests::aarch64_memory_custody_and_calls_match_the_evaluator", "core::tests::aarch64_caller_sites_follow_core_generated_direct_and_indirect_inheritance", "core::tests::aarch64_consuming_growth_keeps_the_carrier_and_original_payer_on_refusal", "core::tests::aarch64_consuming_growth_host_memory_refusal_is_a_reported_run_stop", "core::tests::aarch64_carrier_twins_match_the_evaluator_in_program_builds", "core::tests::aarch64_cancelled_child_inside_isolate_passes_through_and_refunds_cell", "core::tests::host_abi::aarch64_c_boundary_poison_bits", "--exact", "--ignored", "--nocapture"],

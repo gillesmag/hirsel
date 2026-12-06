@@ -103,14 +103,22 @@ def macho_initializers(data):
     return found
 
 
+# An archive's role, declared by the Buck rule that builds it. A program
+# archive is linked into Hirsel images by the program link kit. A host archive
+# is the main of a standalone host tool (the Store retain helper): an ordinary
+# executable whose initializers its host linker and loader run, such as
+# mimalloc's `override` constructor under hirsel_guard.
+ROLES = ("program", "host")
+
+
 def refuse_macho_initializers(archive):
     # A Hirsel Mach-O image carries no initializers (docs/spec/foreign.md);
-    # a runtime member that brings one fails every Darwin link that keeps it.
+    # a program member that brings one fails every Darwin link that keeps it.
     found = [f"{name}: {section}"
              for name, body in archive_members(Path(archive).read_bytes())
              for section in macho_initializers(body)]
     if found:
-        raise SystemExit(f"{archive}: Mach-O initializers in runtime members: {found}")
+        raise SystemExit(f"{archive}: Mach-O initializers in program runtime members: {found}")
 
 
 def gate_aws_lc_lifecycle(tool, archive, environment, scratch):
@@ -150,6 +158,7 @@ def main():
     parser.add_argument("--llvm", required=True, help="the pinned LLVM tree")
     parser.add_argument("--archive", required=True)
     parser.add_argument("--stripped", required=True)
+    parser.add_argument("--role", required=True, choices=ROLES)
     parser.add_argument("--builtins")
     parser.add_argument("--native-archive", action="append", default=[])
     parser.add_argument("--native-object", action="append", default=[])
@@ -173,7 +182,8 @@ def main():
                         "--remove-section=.data.rel.ro.*8wasmtime7runtime2vm8libcalls3raw*9I_AM_USED",
                         source, args.stripped],
                        check=True, env=environment)
-        refuse_macho_initializers(args.stripped)
+        if args.role == "program":
+            refuse_macho_initializers(args.stripped)
         gate_aws_lc_lifecycle(tool, args.stripped, environment, Path(scratch))
     if args.builtins:
         members = subprocess.check_output([tool("llvm-ar"), "t", args.stripped], text=True, env=environment).split()

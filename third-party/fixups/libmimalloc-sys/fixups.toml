@@ -9,8 +9,12 @@
 # MI_MALLOC_OVERRIDE mirrors build.rs for the `override` feature, which the
 # driver enables: mimalloc then defines malloc, free and the C++ new and delete
 # operators, so the dlopened LLVM engine allocates from mimalloc too (rustc
-# does the same with jemalloc for LLVM). The runtime archive does not link
-# mimalloc, so images are unaffected. Reindeer fixups cannot test features.
+# does the same with jemalloc for LLVM). Program runtime archives do not link
+# mimalloc, so images are unaffected. The Store retain helper's host archive
+# does: hirsel_guard installs mimalloc, whose static.c brings a constructor
+# (.init_array, __mod_init_func) that the helper's host link runs; its archive
+# role is "host" (tools/buck2/runtime_parts.py). Reindeer fixups cannot test
+# features.
 buildscript.run = false
 
 [['cfg(not(target_os = "macos"))'.cxx_library]]

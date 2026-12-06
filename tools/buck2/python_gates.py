@@ -194,7 +194,7 @@ def python_gates(out, reads, root):
           *(tools_lib_map[f"tools/lib/{name}"] for name in ("__init__.py", "hashutil.py", "hcfg.py"))]),
         ("test-merging", "tools/tests/merging.py", ["//tools/buck2:merging.py"]),
         ("test-native-toolchain", "tools/tests/native_toolchain.py",
-         ["//tools/buck2/native-toolchain:unpack-source", "tools/native-toolchain/engine_llvm.py",
+         ["//tools/buck2/native-toolchain:unpack-source", "tools/native-toolchain/engine_llvm.py", "//tools/buck2:runtime_parts.py",
           "tools/native-toolchain/wasm32/runtime_archive.py", "tools/native-toolchain/wasm32/wasm_object.py",
           *(f"tools/native-toolchain/wasm32/rt/{name}" for name in (
               "abi.h", "causes.h", "compute-rt.json", "drop.h", "heap.h", "map.h", "packet.h", "packet_owner.h",

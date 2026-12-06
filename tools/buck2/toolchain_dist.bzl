@@ -569,7 +569,7 @@ def hirsel_toolchain_bundle(toolchain_packages, **kwargs):
                       toolchain_packages = _arm_cross_dep(toolchain_packages), commit = commit, **kwargs)
 
 def _store_retain_impl(ctx):
-    runner = _runtime_without_debug(ctx, ctx.attrs.receiver, "store-retain-main.a")
+    runner = _runtime_without_debug(ctx, ctx.attrs.receiver, "store-retain-main.a", "host")
     libraries = ctx.actions.symlinked_dir("retain-sources", {
         source.short_path.removeprefix("core/"): source
         for source in ctx.attrs.sources
@@ -629,7 +629,7 @@ def _store_retain_darwin_program_impl(ctx):
         cmd_args("/bin/sh", "-c", SCRATCH_SH +
                  'retain="$1"; compiler="$2"; product="$3"; libs="$4"; llvm="$5"; parts="$6"; runtime="$7"; out="$8"; target="$9"; ' +
                  'python3 "$retain" adapter "$compiler" "$product" "$libs" "$llvm/bin/llvm-ar" "$scratch" "$scratch/store.a" "$target" && ' +
-                 'exec python3 "$parts" --llvm "$llvm" --archive "$runtime" --native-archive "$scratch/store.a" --stripped "$out"', "sh",
+                 'exec python3 "$parts" --llvm "$llvm" --archive "$runtime" --native-archive "$scratch/store.a" --stripped "$out" --role program', "sh",
                  ctx.attrs._retain, ctx.attrs.hirsel[DefaultInfo].default_outputs[0], ctx.attrs._product,
                  libraries, llvm, ctx.attrs._parts, ctx.attrs.runtime[DefaultInfo].default_outputs[0],
                  output.as_output(), APPLE_TARGETS["macos"]["triple"],

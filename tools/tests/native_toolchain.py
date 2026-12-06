@@ -82,6 +82,34 @@ class ComputeArchive(unittest.TestCase):
         self.assertTrue(kits[0] == kits[1], 'relocated compute archives differ')
 
 
+class RuntimeArchiveRole(unittest.TestCase):
+    """A program runtime archive may hold no Mach-O initializer; a host tool's archive may."""
+
+    def run_parts(self, role):
+        tools = Path(__file__).resolve().parents[1]
+        llvm = Path(os.environ.get('LLVM_SYS_231_PREFIX', tools / 'buck2/toolchains/llvm-files')).resolve()
+        environment = {'LD_LIBRARY_PATH': str(llvm / 'lib'), 'PATH': '/usr/bin:/bin'}
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / 'init.c').write_text('int ready;\n__attribute__((constructor)) static void start(void) { ready = 1; }\n')
+            subprocess.run([llvm / 'bin/clang', '--target=arm64-apple-macos13', '-c', 'init.c', '-o', 'init.o'],
+                           check=True, cwd=root, env=environment)
+            subprocess.run([llvm / 'bin/llvm-ar', 'rcsD', '--format=darwin', 'input.a', 'init.o'],
+                           check=True, cwd=root, env=environment)
+            return subprocess.run([sys.executable, tools / 'buck2/runtime_parts.py', '--llvm', llvm,
+                                   '--archive', root / 'input.a', '--stripped', root / 'out.a', '--role', role],
+                                  capture_output=True, text=True, env=environment)
+
+    def test_program_archive_with_a_macho_initializer_is_refused(self):
+        result = self.run_parts('program')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('init.o: __DATA,__mod_init_func', result.stderr)
+
+    def test_host_archive_with_a_macho_initializer_passes(self):
+        result = self.run_parts('host')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class EngineMeasurement(unittest.TestCase):
     def test_warm_guard_uses_measured_band_for_both_baselines(self):
         script = Path(__file__).resolve().parents[1] / 'native-toolchain/engine_llvm.py'
