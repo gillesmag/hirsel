@@ -42,9 +42,9 @@ fn st_options(group_bytes: Option[u64]) -> OpenPlan {
     o.group_bytes = group_bytes
     o.pack_bytes = Some(65536)
     o.checkpoint_bytes = Some(1048576)
-    o.resident_limit = Some(182375272)
+    o.resident_limit = Some(200135528)
     o.writer_pin_bytes = Some(34471936)
-    o.cache_bytes = Some(52232192)
+    o.cache_bytes = Some(69992448)
     result.unwrap(bind_settings(Directory, 2147483648, o))
 }
 

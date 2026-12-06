@@ -29,7 +29,7 @@ fn restore_parallel_fixture(
     tasks: Tasks,
 ) -> Result[(RestorePoint, OpenPlan, List[String]), Error] waits {
     let src = disk_test_directory(d)
-    let opts = l96_tiered_options(182375272, 65536, 500)?
+    let opts = l96_tiered_options(200135528, 65536, 500)?
     let mut db = open_funded(
         tasks,
         src,

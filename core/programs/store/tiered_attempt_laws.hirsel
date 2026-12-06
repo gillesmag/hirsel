@@ -343,7 +343,7 @@ fn test_fetch_many_cold_keys_rerun_once(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     fetch_many_fixture(d, c, r, tasks, floor)?
     let expected = fetch_many_expected(fetch_many_keys())
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
@@ -409,7 +409,7 @@ fn test_tx_scan_sibling_window(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     fetch_many_fixture(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -494,7 +494,7 @@ fn test_tx_scan_window_stops_at_range_end(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     fetch_many_fixture(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
@@ -563,7 +563,7 @@ fn test_fetch_many_blob_values_rerun_once(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     blob_fixture(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut db, "blobs", std.codec.key_u64(), std.codec.of_bytes())?
@@ -636,7 +636,7 @@ fn test_index_walk_cold_primaries_rerun_once(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let dir = disk_test_directory(d)
     tx_read_fixture(dir, c, r, tasks, floor, true, false)?
     let mut db = open_funded(tasks, dir, c, r, l70_open_options(floor)?)?
@@ -706,7 +706,7 @@ fn test_snapshot_index_page_cold_primaries_rerun_once(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let dir = disk_test_directory(d)
     tx_read_fixture(dir, c, r, tasks, floor, true, false)?
     let mut db = open_funded(tasks, dir, c, r, l70_open_options(floor)?)?
@@ -782,7 +782,7 @@ fn seq_tiered_schema(
 }
 
 fn seq_tiered_case(tasks: Tasks, dir: Dir, c: Clock, r: Random) -> Result[(), Error] waits {
-    let options = l70_open_options(182375272 + 1048576)?
+    let options = l70_open_options(200135528 + 1048576)?
     let mut db = open_funded(tasks, dir, c, r, l70_source_plan(options, 4096))?
     let (seq, _, _) = seq_tiered_schema(mut db, Migrate)?
     let mut model = seq_model()

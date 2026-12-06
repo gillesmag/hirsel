@@ -314,7 +314,7 @@ fn test_blobs_tiered_resume_after_reopen_and_pinned_read(
 ) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let mut overrides = default_settings()
-    overrides.resident_limit = Some(182375272u64)
+    overrides.resident_limit = Some(200135528u64)
     let options = bind_settings(Directory, 2147483648u64, overrides)
         ?=> |_| Missing("tiered blobs sizing")
     let mut db = open_funded(tasks, dir, c, r, l70_source_plan(options, 512))?

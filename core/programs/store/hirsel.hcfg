@@ -6,9 +6,9 @@
 // FRAME_LIMIT + 4,096, its register buffers and slots: about 51 MiB) and a
 // streamed Place's plan.
 // As the genesis law, with B's 32 MiB task and C's Place.
-// The pager reserves C + K + P = 80,794,472 B at the Tiered floor,
+// The pager reserves C + K + P = 98,554,728 B at the Tiered floor,
 // plus the Task allocation and request channel.
-// A store open at the Tiered floor: r = 182,375,272 B resident (the pager's
+// A store open at the Tiered floor: r = 200,135,528 B resident (the pager's
 // C + K + P among it) plus the journal worker and timer tasks.
 // These fixtures hold the simulator or writer and one or more follower grants.
 // Launch ceiling for the fixture's derived two-slot reservation.
@@ -700,7 +700,7 @@ pkg_v1.Package(
             ),
             (
                 "store@1/store/test_l70_tiered_sizes_include_cut_quota",
-                TestRun(root_limit: Some(83886080)),
+                TestRun(root_limit: Some(101646336)),
             ),
             (
                 "store@1/store/test_directory_follower_after_demotion",

@@ -220,7 +220,7 @@ fn disk_test_scrub_pack_index_names_its_frames(
     tasks: Tasks,
 ) -> Result[(), Error] waits {
     let path = disk_test_directory(d)
-    let options = l96_tiered_options(182375272u64, 65536, 500)?
+    let options = l96_tiered_options(200135528u64, 65536, 500)?
     let mut db = open_funded(tasks, path, c, r, l70_source_plan(options, 260 + 32 + 2000 + 2 * 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -750,7 +750,7 @@ fn disk_test_scrub_paced_mixed_pack_bytes(
         fail("the largest legal rates still debit a full second for one byte below the rate")
     }
     let path = disk_test_directory(d)
-    let mut options = l96_tiered_options(182375272u64, 65536, 500)?
+    let mut options = l96_tiered_options(200135528u64, 65536, 500)?
     let mut db = open_funded(tasks, path, c, r, l70_source_plan(options, 260 + 32 + 2000 + 2 * 96))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -1595,7 +1595,7 @@ fn disk_test_scrub_repair_tiered_from_image(
 }
 
 fn tiered_repair_plan() -> Result[OpenPlan, Error] {
-    Ok(l70_source_plan(l96_tiered_options(182375272u64, 65536, 500)?, 260 + 32 + 2000 + 2 * 96))
+    Ok(l70_source_plan(l96_tiered_options(200135528u64, 65536, 500)?, 260 + 32 + 2000 + 2 * 96))
 }
 
 fn tiered_repair_fill(tasks: Tasks, path: Dir, c: Clock, r: Random) -> Result[Db, Error] waits {

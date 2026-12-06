@@ -210,7 +210,7 @@ fn test_directory_drain_to_baseline(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let count_rows = 120u64
     let directory = disk_test_directory(d)
     let twin = disk_test_directory(d)
@@ -440,7 +440,7 @@ fn test_l87_fold_cut_queues_detached_leaf(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
     let mut cold = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
     let (leaf, trim) = l87_first_leaf(d, cold, events.binding.id)?
@@ -489,7 +489,7 @@ fn test_l87_pin_materialization_adds_no_queue_row(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let appended = 120u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 48)?
     let mut cold = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
@@ -563,7 +563,7 @@ fn test_l87_live_trims_queue_detached_subtrees(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let appended = 400u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 48)?
     let mut db = open_funded(tasks, d, c, r, l87_options(floor, 0)?)?
@@ -717,7 +717,7 @@ fn test_l87_cuts_drain_queued_pages(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let appended = 400u64
     let events = l87_cold_log(d, c, r, tasks, floor, appended, 1100)?
     let mut settings = default_settings()
@@ -1061,7 +1061,7 @@ fn test_l87_each_promoted_holder_materializes_once(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, 160, 48)?
     let mut cold = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let original = l69_cold_root(cold, rows.id)?.pack

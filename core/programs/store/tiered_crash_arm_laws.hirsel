@@ -110,7 +110,7 @@ fn crash_arm(
     arm: CrashArm,
     relabelled: bool,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 160u64
     let width = crash_arm_width(arm)
     let rows = compact_cold_table_of(d, c, r, tasks, floor, row_count, width)?

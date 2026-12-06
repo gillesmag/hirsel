@@ -312,7 +312,7 @@ Store binds this `u64` at open. Directory. Defaults to zero milliseconds for one
 
 ## `store.cache_bytes`
 
-Store binds this `u64` at open. Tiered disk writers. The planner derives the cache from the funded resident share. The cache must cover writer pins and reader reservations, and fit after the dirty, cut-pin and pager reservations.
+Store binds this `u64` at open. Tiered disk writers. The planner derives the cache from the funded resident share. The cache must cover writer pins, reader reservations and a shared side of 16711680 + 1 MiB, and fit after the dirty, cut-pin and pager reservations.
 
 <a id="store-writer-pin-bytes"></a>
 

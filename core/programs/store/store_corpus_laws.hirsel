@@ -130,7 +130,7 @@ fn corpus_pattern(len: u64, seed: u8) -> Bytes {
 // its plan inside the freeze and test runs' 256 MiB.
 fn corpus_dir_options(create: bool) -> OpenPlan {
     let mut overrides = default_settings()
-    overrides.resident_limit = Some(182375272u64)
+    overrides.resident_limit = Some(200135528u64)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, overrides))
     options.pack_bytes = 4096u64
     options.create = create

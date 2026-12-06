@@ -253,9 +253,15 @@ type TieredSizes {
 
 const MIN_WRITER_PINS: u64 = 2 * VALUE_LIMIT + history.MIB
 
+// §1.1 S: the shared unpinned side keeps at least one frame of any size
+// beside the writer's and a Reader's partitions, so a cached frame survives
+// a call at every funded r.
+const MIN_SHARED_CACHE: u64 = VALUE_LIMIT + history.MIB
+
 fn tiered_sizes_at(q: u64, resident_limit: u64, o: Settings) -> Option[(TieredSizes, u64)] {
     let writer = history.size_or(o.writer_pin_bytes, q)
-    let minimum_cache = int.checked_add(writer, history.size_or(o.readers, READER_PIN_MIN))?
+    let partitions = int.checked_add(writer, history.size_or(o.readers, READER_PIN_MIN))?
+    let minimum_cache = int.checked_add(partitions, MIN_SHARED_CACHE)?
     let cache = history.size_or(o.cache_bytes, minimum_cache)
     let dirty = history.size_or(o.dirty_bytes, q)
     let pager_link = history.size_or(o.pager_task_bytes, (q + 3) / 4)

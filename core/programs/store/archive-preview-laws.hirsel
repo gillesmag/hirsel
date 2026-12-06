@@ -126,7 +126,7 @@ fn la14_directory(
 ) -> Result[(), DeployError] waits {
     let src = disk_test_directory(d)
     let dst = disk_test_directory(d)
-    let opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?
+    let opts = deploy_result(l96_tiered_options(200135528, 65536, 500))?
     let mut db = deploy_result(open_funded(tasks, src, sim.time, r, l70_source_plan(opts, 4096)))?
     let parent = db.store
     let mut schema = deploy_result(declare(db, Migrate))?

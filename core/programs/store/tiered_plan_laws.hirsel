@@ -201,7 +201,7 @@ fn test_tiered_plan_steps_grow_with_rows(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 20000u64
     let mut db = open_funded(
         tasks,

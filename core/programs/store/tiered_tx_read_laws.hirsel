@@ -414,7 +414,7 @@ fn test_l98_index_residency_pairs_read_the_model(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     for pair in 0u64 .. 4 {
         tx_read_pair(disk_test_directory(d), c, r, tasks, floor, pair % 2 == 1, pair >= 2)?
     }
@@ -513,7 +513,7 @@ fn test_l98_memory_index_cost(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272)?, 2048))?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(200135528)?, 2048))?
     let handles = tx_read_handles(mut db, Migrate)?
     let Committed(
         _,
@@ -609,7 +609,7 @@ fn test_l98_tiered_index_round_trip_keeps_account_and_refusal(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     tx_read_fixture(d, c, r, tasks, floor, false, false)?
     let mut db = open_funded(
         tasks,
@@ -673,7 +673,7 @@ fn tiered_posting_batch_progress(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272)?, 2048))?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(200135528)?, 2048))?
     let mut decl = declare(db, Migrate)?
     let mut source = declare_table(mut decl, "docs", std.codec.key_u64(), std.codec.of_bytes())?
     let ix = index(
@@ -764,9 +764,12 @@ fn tiered_posting_batch_progress(
 // branch holds their entries: height 2, a root and a leaf on every path, no
 // BLOB. After `set_residency(Tiered)`, its cut and a reopen, every page is
 // Cold (§13.7) and the pager's cache is empty. Key 1 and the last key sit in
-// the first and the last leaf. The reopen funds 256 MiB: at the sizing floor
-// a Reader's pins leave the pager's share of the cache (C - W) no room to
-// keep a frame, and every read would load its path again.
+// the first and the last leaf. The reopen is at the sizing floor (§1.1,
+// 200,135,528), where each look's Reader holds its U = V + 1 MiB of C - W:
+// the shared side keeps S = V + 1 MiB, so the frames a look loads survive it.
+// With C = W + U, as before S, the Reader's pins left that side no room and
+// every read loaded its path again. One byte below the floor no plan is
+// feasible.
 fn fault_value(key: u64) -> Bytes {
     let mut body: Bytes = list.with_capacity(48)
     list.fill(mut body, 48, int.truncate(key))
@@ -809,7 +812,7 @@ fn test_tiered_faults_count_the_cold_path(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 400u64
     let mut db = open_funded(
         tasks,
@@ -838,7 +841,11 @@ fn test_tiered_faults_count_the_cold_path(
     }
     set_residency(mut db, rows.id, Tiered)?
     close(take db)?
-    let reopened = open_funded(tasks, d, c, r, l70_open_options(268435456u64)?)?
+    let below = l70_open_options(floor - 1)?
+    if below.cache_bytes != 0 {
+        fail("faults: one byte below the floor no Tiered plan is feasible")
+    }
+    let reopened = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     if fault_look(reopened, rows, 1)? != 2 {
         fail("faults: a cold point read loads its root and its leaf")
     }

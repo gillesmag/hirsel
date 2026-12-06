@@ -798,7 +798,7 @@ fn restored_publisher_rows(
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
     let mut sizes = store.default_settings()
-    sizes.resident_limit = Some(182375272u64)
+    sizes.resident_limit = Some(200135528u64)
     sizes.pack_bytes = Some(65536u64)
     sizes.group_bytes = Some(65536u64)
     sizes.checkpoint_bytes = Some(65536u64)

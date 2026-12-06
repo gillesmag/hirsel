@@ -379,7 +379,7 @@ fn test_l88_pin_overlaid_empty_tiered_base(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?

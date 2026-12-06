@@ -105,7 +105,7 @@ fn test_l69_cut_files_replaced_cold_frames(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?

@@ -739,7 +739,7 @@ pkg_v1.Package(
                 "runner@1/runner/first_keyed_refusal_uses_reserved_reply",
                 TestRun(root_limit: Some(805306368)),
             ),
-            // L17: a store at the Tiered floor (r = 182,375,272 B, the pager's C + K + P
+            // L17: a store at the Tiered floor (r = 200,135,528 B, the pager's C + K + P
             // among it), the head, the HTTP listener, the relay and the client tasks.
             ("runner@1/runner/keyed_http_join_on_cold_read", TestRun(root_limit: Some(536870912))),
             (

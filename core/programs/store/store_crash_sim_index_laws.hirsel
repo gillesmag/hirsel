@@ -26,9 +26,9 @@ fn csim_index_options() -> OpenPlan {
     overrides.group_commits = Some(1)
     overrides.pack_bytes = Some(8192)
     overrides.checkpoint_bytes = Some(32768)
-    overrides.resident_limit = Some(182375272)
+    overrides.resident_limit = Some(200135528)
     overrides.writer_pin_bytes = Some(34471936)
-    overrides.cache_bytes = Some(52232192)
+    overrides.cache_bytes = Some(69992448)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     options.probe_budget = 65536
     options.compact_permille = 500

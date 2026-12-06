@@ -27,7 +27,7 @@ fn gate_l88_options(floor: u64) -> Result[OpenPlan, Error] {
 // root and every leaf in P, P the lowest listed Tiered pack, and A the
 // lowest data offset in P.
 fn gate_l88_fixture(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[GateFixture, Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, 160, 48)?
     let probing = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let (root, leaves) = gate_leaves(d, probing, 0, rows.id)?
@@ -739,7 +739,7 @@ fn gate_l88_hot_slots(
     tasks: Tasks,
     crash: GateCrash,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let options = gate_l88_options(floor)?
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(options, 260))?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes())?
@@ -952,7 +952,7 @@ fn idle_l100_five_leaf_fixture(
     tasks: Tasks,
     row_count: u64,
 ) -> Result[(Table[u64, Bytes], u64, u64), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, row_count, 48)?
     let probing = open_funded(tasks, d, c, r, l69_options(floor)?)?
     let (root, leaves) = gate_leaves(d, probing, 0, rows.id)?
@@ -1008,7 +1008,7 @@ fn test_l100_idle_retires_whole_pack_over_budget_then_pin(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 320u64
     let (rows, pack, frames) = idle_l100_five_leaf_fixture(d, c, r, tasks, row_count)?
     if frames <= 2 {
@@ -1076,7 +1076,7 @@ fn test_l100_idle_retire_lease_defers_remove_until_pin(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 320u64
     let (rows, pack, _) = idle_l100_five_leaf_fixture(d, c, r, tasks, row_count)?
     let mut options = l70_open_options(floor)?

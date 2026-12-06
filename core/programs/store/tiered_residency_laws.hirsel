@@ -129,7 +129,7 @@ fn test_set_residency_moves_a_table_to_tiered(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 200u64
     let mut db = open_funded(
         tasks,
@@ -224,7 +224,7 @@ fn test_set_residency_moves_a_table_back_to_memory(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 200u64
     let mut db = open_funded(
         tasks,
@@ -302,7 +302,7 @@ fn test_set_residency_empty_table_tiered_to_memory(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(floor)?, 260))?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
@@ -345,7 +345,7 @@ fn test_set_residency_restamps_hot_pages_back_to_memory(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 200u64
     let mut db = open_funded(
         tasks,
@@ -436,7 +436,7 @@ fn test_set_residency_refused_load_changes_nothing(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(182375272u64)?, 260))?
+    let mut db = open_funded(tasks, d, c, r, l70_source_plan(l70_open_options(200135528u64)?, 260))?
     let rows = residency_rows(mut db, 0)?
     set_residency(mut db, rows.id, Tiered)?
     for key in 0u64 .. 5 {
@@ -598,7 +598,7 @@ fn test_tiered_log_range_reads_cold_leaves_and_staged_tail(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let mut db = open_funded(
         tasks,
         d,

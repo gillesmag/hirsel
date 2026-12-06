@@ -723,7 +723,7 @@ fn resident_install_releases_cold_held_run(
 ) -> Result[(), ()] waits {
     let dir = triggers.law_directory(d)
     let mut sizes = store.default_settings()
-    sizes.resident_limit = Some(182375272u64)
+    sizes.resident_limit = Some(200135528u64)
     let options = store.writer_opening(Directory, 2147483648u64, sizes)
     let mut db = result.unwrap(store.open(tasks, dir, c, r, tiered_fixture_source(options)))
     let n_place = 1048576u64

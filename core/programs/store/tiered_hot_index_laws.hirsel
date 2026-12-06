@@ -752,7 +752,7 @@ fn tiered_l70_refusals(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), 
     }
     close(take memory_db)?
     {
-        let floor = 182375272u64
+        let floor = 200135528u64
         let mut at_floor = open_funded(
             tasks,
             disk_test_directory(d),

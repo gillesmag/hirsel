@@ -437,7 +437,7 @@ fn restore_tiered_bucket_law(
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
-    let local_opts = deploy_result(l96_tiered_options(182375272, 65536, 500))?
+    let local_opts = deploy_result(l96_tiered_options(200135528, 65536, 500))?
     let mut source_opts: OpenPlan = clone(local_opts)
     // The source installs its first pager with a catalog and an 8 KiB row.
     source_opts.resident_limit += 260 + 62 + 16 + 8200
@@ -768,7 +768,7 @@ fn restore_large_tiered_bucket(
     let source = disk_test_directory(d)
     let backup_dir = disk_test_directory(d)
     let work = disk_test_directory(d)
-    let mut options = deploy_result(l96_tiered_options(182375272, 65536, 500))?
+    let mut options = deploy_result(l96_tiered_options(200135528, 65536, 500))?
     options.pack_bytes = 262144
     let mut db = deploy_result(open_funded(
         tasks,

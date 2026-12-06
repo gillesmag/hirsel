@@ -794,7 +794,7 @@ fn archive_desk_law(
 }
 
 // A store whose 40-row table is Tiered and Cold on disk, written at the least share the Tiered
-// plan's floor funds (L70: r = 182,375,272, plus 1 MiB for the rows). Returns that share.
+// plan's floor funds (L70: r = 200,135,528, plus 1 MiB for the rows). Returns that share.
 fn desk_law_tiered_store(
     d: Dir,
     c: Clock,
@@ -805,7 +805,7 @@ fn desk_law_tiered_store(
     string.push(mut name, "desk-tiered-")
     let dir = result.unwrap(host.mkdtemp(d, mut name))
     let mut sizes = store.default_settings()
-    sizes.resident_limit = Some(182375272u64 + 1048576u64)
+    sizes.resident_limit = Some(200135528u64 + 1048576u64)
     let written = store.directory_writer_need(sizes)
     let mut db = store.open(tasks, dir, c, r, store.writer_opening(Directory, written, sizes))?
     let mut schema = store.declare(db, Migrate)?

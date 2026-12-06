@@ -1494,7 +1494,7 @@ fn keyed_http_join_on_cold_read(
     let definition: HttpOpPlace = code.describe(keyed_join_place)
     // The Tiered plan's floor at a 2 GiB share (STORE-SPEC §1.1, L70).
     let mut sizes = store.default_settings()
-    sizes.resident_limit = Some(182375272u64)
+    sizes.resident_limit = Some(200135528u64)
     let mut options = store.writer_opening(Directory, 2147483648u64, sizes)
     let mut seeding = result
         .unwrap(store.open(tasks, dir, clock, random, tiered_fixture_source(options)))

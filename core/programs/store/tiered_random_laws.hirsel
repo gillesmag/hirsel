@@ -1293,7 +1293,7 @@ fn test_l69_pin_after_its_pack_retires(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, RANDOM_ROWS, RANDOM_WIDTH)?
     let mut options = compact_crash_options(floor)?
     options.probe_budget = 4
@@ -1390,9 +1390,9 @@ fn swarm_draw(mut src: std.prop.Source) -> StoreSwarm {
     overrides.checkpoint_bytes = Some(checkpoint_bytes[std.prop.below(mut src, 3)])
     // Start at the Tiered L70 floor. Charge any additional cache and pin
     // space once in the resident budget. Writer pins are part of the cache.
-    overrides.resident_limit = Some(182375272 + pin_extra + cache_extra)
+    overrides.resident_limit = Some(200135528 + pin_extra + cache_extra)
     overrides.writer_pin_bytes = Some(34471936 + pin_extra)
-    overrides.cache_bytes = Some(52232192 + pin_extra + cache_extra)
+    overrides.cache_bytes = Some(69992448 + pin_extra + cache_extra)
     let mut options = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     options.probe_budget = 4
     options.compact_permille = 1001

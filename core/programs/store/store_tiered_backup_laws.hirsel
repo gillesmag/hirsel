@@ -164,7 +164,7 @@ fn test_l96_a_tiered_table_backup_restore_and_offline(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
     let restored = disk_test_directory(d)
@@ -346,7 +346,7 @@ fn test_l96_b_leased_tiered_pack_survives_retiring_cut(
     tasks: Tasks,
 ) -> Result[(), Error] waits {
     residency_export_law(d, c, r, tasks)?
-    let floor = 182375272u64
+    let floor = 200135528u64
     // Path 1: Tiered-idle retirement while export lease holds pack P.
     let s1 = disk_test_directory(d)
     let b1 = disk_test_directory(d)
@@ -466,7 +466,7 @@ fn test_l96_c_export_restore_crash_table(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let source = disk_test_directory(d)
     let target = disk_test_directory(d)
     let partial_copy = disk_test_directory(d)
@@ -657,7 +657,7 @@ fn test_l96_d_corrupt_incoming_cold_pointer_at_r4(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let source = disk_test_directory(d)
     let options = l96_tiered_options(floor, 65536, 500)?
     let mut db = open_funded(tasks, source, c, r, l70_source_plan(options, 260 + 40 + 96))?
@@ -794,7 +794,7 @@ fn test_l96_e_tiered_and_last_conversion_admission(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let source = disk_test_directory(d)
     let tiered_backup = disk_test_directory(d)
     let conv_backup = disk_test_directory(d)
@@ -915,7 +915,7 @@ fn test_l100_c_backup_restore_zero_live_pin_and_idle(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let v1 = compact_value(1, 0)
     let v2 = compact_value(2, 1)
     let zero_opts = l96_tiered_options(floor, 0, 500)?

@@ -525,7 +525,7 @@ fn inspect_catalog_reads_cold_tiered_roots(
 ) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let mut overrides = default_settings()
-    overrides.resident_limit = Some(182375272u64)
+    overrides.resident_limit = Some(200135528u64)
     let options = bind_settings(Directory, 2147483648u64, overrides)
         ?=> |_| Missing("tiered inspect sizing")
     let mut db = open_funded(
@@ -618,7 +618,7 @@ fn read_only_capture_reads_tiered_rows(
 ) -> Result[(), Error] waits {
     let dir = disk_test_directory(d)
     let mut overrides = default_settings()
-    overrides.resident_limit = Some(182375272u64)
+    overrides.resident_limit = Some(200135528u64)
     let options = bind_settings(Directory, 2147483648u64, overrides)
         ?=> |_| Missing("tiered capture sizing")
     let mut db = open_funded(

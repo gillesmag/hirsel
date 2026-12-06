@@ -176,9 +176,9 @@ fn csim_draw_with(
     overrides.pack_bytes = Some(pack_bytes[std.prop.below(mut src, 3)])
     overrides.checkpoint_bytes = Some(checkpoint_bytes[std.prop.below(mut src, 3)])
     // The Tiered L70 floor.
-    overrides.resident_limit = Some(182375272)
+    overrides.resident_limit = Some(200135528)
     overrides.writer_pin_bytes = Some(34471936)
-    overrides.cache_bytes = Some(52232192)
+    overrides.cache_bytes = Some(69992448)
     let floor = result.unwrap(bind_settings(Directory, 2147483648, overrides))
     // First live promotion also funds the schema and retained Memory edits. Each step
     // writes at most three rows, each below 2 KiB including its key and row charge.

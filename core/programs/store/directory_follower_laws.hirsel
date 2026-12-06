@@ -89,7 +89,7 @@ fn test_directory_follower_after_demotion(
 }
 
 fn directory_cold_follower_options() -> Result[OpenPlan, Error] {
-    let mut options = l70_open_options(182375272)?
+    let mut options = l70_open_options(200135528)?
     options.pack_bytes = 65536
     options.group_bytes = 65536
     options.checkpoint_bytes = 65536
@@ -161,10 +161,10 @@ fn test_directory_follower_cold_grant(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let options = l70_open_options(182375272)?
+    let options = l70_open_options(200135528)?
     let _ = follower_cold_fixture(d, c, r, tasks, options, b"committed")?
     // N = F - Q - 288 = 1 MiB. The child needs C + P + 288 =
-    // 52,232,192 + 8,617,984 + 288 = 60,850,464 before its first read.
+    // 69,992,448 + 8,617,984 + 288 = 78,610,720 before its first read.
     let plan = result
         .unwrap(follower_from_options(
         Directory,

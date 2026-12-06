@@ -165,7 +165,7 @@ fn test_l88_compaction_retires_a_cold_pack(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
     let mut settings = default_settings()
     settings.resident_limit = Some(floor)
@@ -354,7 +354,7 @@ fn test_l87_probe_across_a_fork(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
     let mut options = l70_open_options(floor)?
@@ -514,7 +514,7 @@ fn test_l88_compaction_relocates_blobs(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 160u64
     let width = 1100u64
     let rows = compact_cold_table_of(d, c, r, tasks, floor, row_count, width)?
@@ -641,7 +641,7 @@ fn test_l88_refused_probe_publishes_mandatory_steps(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
     let mut options = l70_open_options(floor)?
@@ -798,7 +798,7 @@ fn test_l88_crash_before_publication_keeps_the_probed_pack(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
     let mut db = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
@@ -853,7 +853,7 @@ fn test_l88_crash_after_publication_resumes_remove(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 160u64
     let rows = compact_cold_table(d, c, r, tasks, floor, row_count)?
     let mut db = open_funded(tasks, d, c, r, compact_crash_options(floor)?)?
@@ -957,7 +957,7 @@ fn l100_a_run(
     tasks: Tasks,
     demote_main: bool,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let v1 = compact_value(1, 0)
     let v2 = compact_value(2, 1)
     let (rows, leaf_a) = l100_one_row_tiered(d, c, r, tasks, floor, clone(v1))?
@@ -1120,7 +1120,7 @@ fn test_l100_tiered_idle_retires_without_pager(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let v1 = compact_value(1, 0)
     let (rows, pack_p) = l100_b_setup(d, c, r, tasks, floor, clone(v1))?
     let mut active = l70_open_options(floor)?
@@ -1171,7 +1171,7 @@ fn test_l100_tiered_idle_retires_without_pager_crash_after_rename(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let v1 = compact_value(1, 0)
     let (rows, pack_p) = l100_b_setup(d, c, r, tasks, floor, clone(v1))?
     let mut active = l70_open_options(floor)?
@@ -1423,7 +1423,7 @@ fn test_amp1_tiered_overwrite_write_budget(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let row_count = 64u64
     let width = 2000u64
     let pack_bytes = 32768u64

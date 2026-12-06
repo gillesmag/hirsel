@@ -1,6 +1,6 @@
 // L70: the public open of a Directory store with a Tiered collection (§1.1
 // "The Tiered plan", §13.8 resident account). At the default floor r =
-// 182,375,272 (W = D = 34,471,936, C = 52,232,192, K = 19,944,296,
+// 200,135,528 (W = D = 34,471,936, C = 69,992,448, K = 19,944,296,
 // P = 8,617,984, Memory 64 MiB) the open starts the pager and a body reads a
 // Cold row; one byte below, no q is feasible, `sized` sets the Tiered fields
 // to 0 and the open is `Missing("cache_bytes")`.
@@ -30,7 +30,7 @@ fn test_l70_tiered_open_at_floor(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
@@ -114,7 +114,7 @@ fn test_l68_cut_emits_hot_tiered_write(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
     let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u32())?
@@ -303,7 +303,7 @@ fn test_l68_served_write_to_cold_tiered(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     l68_write_rows(mut cold, 3u64, 33u32, Some(1u64))?
@@ -333,7 +333,7 @@ fn test_l68_refused_cut_keeps_acknowledged_write(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     l68_write_rows(mut db, 3u64, 31u32, None)?
@@ -388,7 +388,7 @@ fn test_l68_fold_cut_publishes_replayed_writes(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     l68_write_rows(mut cold, 3u64, 33u32, Some(1u64))?
@@ -428,7 +428,7 @@ fn test_l68_fold_cut_publishes_emptied_table(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let rows = table(mut cold, "rows", std.codec.key_u64(), std.codec.of_u32())?
@@ -481,7 +481,7 @@ fn test_f3_corrupt_fold_refuses_the_call(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     let events = l87_cold_log(d, c, r, tasks, floor, 120, 48)?
     let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let (leaf, _) = l87_first_leaf(d, cold, events.binding.id)?
@@ -541,7 +541,7 @@ fn test_l68_fold_cut_counts_pinned_cold_root(
     r: Random,
     tasks: Tasks,
 ) -> Result[(), Error] waits {
-    let floor = 182375272u64
+    let floor = 200135528u64
     l68_cold_rows(d, c, r, tasks, floor)?
     let mut cold = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
     let held = snapshot(cold)
