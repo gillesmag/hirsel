@@ -253,8 +253,9 @@ pub(super) fn spawn_store_control(
         unreachable!("Store control launch")
     };
     std::fs::create_dir_all(scratch)?;
-    // The group's directory is both the Store slot and the working directory.
-    let store = File::from(groups.create(&launch.group.name)?);
+    // The group's existing directory is both the Store slot and the working directory: a
+    // Store-control start never makes a Store directory.
+    let store = File::from(groups.existing(&launch.group.name)?);
     let scratch = File::open(scratch)?;
     let (ours, theirs) = UnixStream::pair()?;
     let null = File::options().write(true).open("/dev/null")?;

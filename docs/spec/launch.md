@@ -603,9 +603,13 @@ byte as `=` followed by its two lowercase hex digits. This is injective, never `
 holds a separator, and stays distinct on a case- or normalization-insensitive file system. A
 name whose leaf exceeds 255 bytes is refused. The leaf is opened beneath that descriptor
 without following any link (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` on Linux,
-`O_NOFOLLOW_ANY` on Darwin), so a start over a link planted at a leaf is refused. A child
-receives the opened directory as its working directory and, for a local Store, as its Store;
-a packed child's directory reaches the pack host as a right with `Order::Start`.
+`O_NOFOLLOW_ANY` on Darwin), so a start or an admission over a link planted at a leaf is
+refused. A child receives the opened directory as its working directory and, for a local Store,
+as its Store; a packed child's directory reaches the pack host as a right with `Order::Start`.
+A serving or other start makes a missing leaf; a Store-control start does not, and is refused.
+An admission reads each Exec policy file beneath the opened leaf; a group with no leaf yet has
+no policy file. Entry names beneath a leaf are bytes, so a child's file whose name is not UTF-8
+is deleted like any other.
 `DeleteStore(name)` removes the leaf and everything beneath it relative to the open
 descriptors, unlinking a link rather than following it. An offline reader of a group's local
 Store (the backup of a cold group, a Fleet Bucket copy) opens the same leaf the same way, by the

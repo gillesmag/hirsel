@@ -7,8 +7,10 @@
 //! deleting that leaf removes the link, never its target.
 use crate::host::spawn::open_beneath;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use std::ffi::OsStr;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -81,10 +83,26 @@ impl GroupDirs {
         })
     }
 
-    /// Where the group's directory is, for messages and for the one reader that takes a path
-    /// (the admission's Exec policy file): never opened to act on the group's data.
+    /// Where the group's directory is, for messages only: never opened.
     pub(crate) fn path(&self, name: &str) -> io::Result<PathBuf> {
         Ok(self.path.join(leaf(name)?))
+    }
+
+    /// The group's existing directory; a link at the leaf is refused.
+    pub(crate) fn existing(&self, name: &str) -> io::Result<OwnedFd> {
+        open_beneath(self.root.as_fd(), leaf(name)?)
+    }
+
+    /// The directory an admission reads the group's Exec policy files beneath, opened as a
+    /// start opens it but never made: `None` while the group has none, and its path for
+    /// refusals. A link at the leaf is refused.
+    pub(crate) fn policy_dir(&self, name: &str) -> Result<(Option<OwnedFd>, PathBuf), String> {
+        let path = self.path(name).map_err(|why| why.to_string())?;
+        match self.existing(name) {
+            Ok(dir) => Ok((Some(dir), path)),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok((None, path)),
+            Err(why) => Err(format!("the group's directory {}: {why}", path.display())),
+        }
     }
 
     /// The group's directory, made if it is missing.
@@ -109,13 +127,14 @@ impl GroupDirs {
     /// A link at the leaf is removed itself; a leaf already gone is removed.
     pub(crate) fn remove(&self, name: &str) -> io::Result<()> {
         let leaf = leaf(name)?;
-        remove_entry(self.root.as_fd(), &leaf)
+        remove_entry(self.root.as_fd(), OsStr::new(&leaf))
     }
 }
 
 /// Remove `name` beneath `dir` without following a link: a directory after its contents,
-/// anything else by unlinking it.
-fn remove_entry(dir: BorrowedFd<'_>, name: &str) -> io::Result<()> {
+/// anything else by unlinking it. Entry names are carried as raw bytes, so a name a child
+/// wrote that is not UTF-8 is removed like any other.
+fn remove_entry(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
     let stat = match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
         Err(rustix::io::Errno::NOENT) => return Ok(()),
@@ -133,10 +152,7 @@ fn remove_entry(dir: BorrowedFd<'_>, name: &str) -> io::Result<()> {
         let entry = entry?;
         let entry = entry.file_name().to_bytes();
         if entry != b"." && entry != b".." {
-            names.push(
-                String::from_utf8(entry.to_vec())
-                    .map_err(|_| io::Error::other("a non-UTF-8 name in a group directory"))?,
-            );
+            names.push(OsStr::from_bytes(entry).to_owned());
         }
     }
     for entry in &names {

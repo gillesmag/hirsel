@@ -257,6 +257,10 @@ struct NeedReader {
 /// Keys per `Need` event, well inside one session frame.
 const NEED_BATCH: usize = 1 << 16;
 
+/// The group's directory as the launcher opened it, `None` while the group has none, and its
+/// path for refusals: Exec policy files are read beneath the descriptor, never by the path.
+pub(super) type PolicyDir = (Option<std::os::fd::OwnedFd>, PathBuf);
+
 impl Worker {
     /// Begin admitting `attempt` on a new worker thread.
     #[expect(clippy::too_many_arguments, reason = "one worker's whole input")]
@@ -267,7 +271,7 @@ impl Worker {
         attempt: Attempt,
         source: Source,
         approvals: Approvals,
-        workdir: PathBuf,
+        policy_dir: PolicyDir,
         deadline: Instant,
         tell: impl Fn(Note) + Send + 'static,
     ) -> io::Result<Self> {
@@ -365,7 +369,10 @@ impl Worker {
                     recovered,
                     green,
                     &approvals,
-                    &workdir,
+                    hirsel_core_driver::exec_launch::PolicyDir {
+                        dir: policy_dir.0.as_ref().map(std::os::fd::AsFd::as_fd),
+                        display: &policy_dir.1,
+                    },
                     &gone,
                     hub,
                     deadline,
@@ -728,7 +735,7 @@ fn work(
     recovered: Option<super::recovery::Verified>,
     green: Option<Green>,
     approvals: &Approvals,
-    workdir: &Path,
+    policy_dir: hirsel_core_driver::exec_launch::PolicyDir<'_>,
     go: &mpsc::Receiver<()>,
     hub: Option<open_publish::Hub<'_>>,
     deadline: Instant,
@@ -759,7 +766,7 @@ fn work(
             &NativeSemantics,
             approvals.recording,
             Some(&foreign),
-            Some((&exec, workdir)),
+            Some((&exec, policy_dir)),
             attested,
             recovered.as_ref().map(|prior| prior.record.link_closure),
             &passes,

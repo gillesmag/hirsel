@@ -674,11 +674,10 @@ impl<I: Images> Launcher<I> {
         approvals: Approvals,
         deadline_ms: u64,
     ) {
-        // An Exec policy file is read in the group's directory, derived here from its name.
-        let workdir = match self.groups.path(&group.name) {
-            Ok(path) => path,
+        let policy_dir = match self.groups.policy_dir(&group.name) {
+            Ok(dir) => dir,
             Err(why) => {
-                self.emit(admitting::invalid(attempt, why.to_string()));
+                self.emit(admitting::invalid(attempt, why));
                 return;
             }
         };
@@ -693,7 +692,7 @@ impl<I: Images> Launcher<I> {
                 attempt,
                 input,
                 approvals,
-                workdir,
+                policy_dir,
                 deadline_ms,
             ),
         };

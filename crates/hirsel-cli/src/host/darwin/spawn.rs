@@ -285,8 +285,11 @@ pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
 }
 
 /// Open the directory `leaf` beneath `dir`, refusing any link on the way.
-pub(crate) fn open_beneath(dir: BorrowedFd<'_>, leaf: &str) -> io::Result<OwnedFd> {
-    let name = CString::new(leaf).map_err(io::Error::other)?;
+pub(crate) fn open_beneath(
+    dir: BorrowedFd<'_>,
+    leaf: impl AsRef<std::ffi::OsStr>,
+) -> io::Result<OwnedFd> {
+    let name = CString::new(leaf.as_ref().as_bytes()).map_err(io::Error::other)?;
     // SAFETY: `dir` is an open descriptor and `name` a NUL-terminated string.
     let fd = unsafe {
         libc::openat(

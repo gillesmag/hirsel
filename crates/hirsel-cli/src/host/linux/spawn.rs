@@ -511,11 +511,14 @@ pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
 }
 
 /// Open the directory `leaf` beneath `dir`, refusing any link on the way.
-pub(crate) fn open_beneath(dir: BorrowedFd<'_>, leaf: &str) -> io::Result<OwnedFd> {
+pub(crate) fn open_beneath(
+    dir: BorrowedFd<'_>,
+    leaf: impl AsRef<std::ffi::OsStr>,
+) -> io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags, ResolveFlags};
     Ok(rustix::fs::openat2(
         dir,
-        leaf,
+        leaf.as_ref(),
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,

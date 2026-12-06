@@ -464,7 +464,7 @@ impl AdmissionStore {
         semantics: &impl BackendSemantics,
         recording: bool,
         foreign: Option<&BTreeSet<String>>,
-        exec: Option<(&BTreeSet<String>, &Path)>,
+        exec: Option<(&BTreeSet<String>, crate::exec_launch::PolicyDir<'_>)>,
         attested: Option<ContentHash>,
         retained_link: Option<ContentHash>,
         passes: &Verdicts,

@@ -275,7 +275,10 @@ impl AdmissionStore {
         deadline: Instant,
         recording: bool,
         approved_foreign: Option<&std::collections::BTreeSet<String>>,
-        approved_exec: Option<(&std::collections::BTreeSet<String>, &Path)>,
+        approved_exec: Option<(
+            &std::collections::BTreeSet<String>,
+            crate::exec_launch::PolicyDir<'_>,
+        )>,
         attested: Option<ContentHash>,
         check_recipe: impl FnOnce(&Recipe) -> Result<(), AdmissionError>,
         verify: impl FnOnce(
@@ -315,11 +318,11 @@ impl AdmissionStore {
             return Err(AdmissionError::Refused(reason));
         }
         check_recipe(&recipe)?;
-        let exec_lines = if let Some((approved, workdir)) = approved_exec {
+        let exec_lines = if let Some((approved, at)) = approved_exec {
             if let Some(reason) = crate::exec_launch::refuse_missing(&recipe, approved) {
                 return Err(AdmissionError::Refused(reason));
             }
-            crate::exec_launch::approval_lines(&recipe, workdir).map_err(AdmissionError::Refused)?
+            crate::exec_launch::approval_lines(&recipe, at).map_err(AdmissionError::Refused)?
         } else {
             String::new()
         };
