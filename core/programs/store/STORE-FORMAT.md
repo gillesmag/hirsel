@@ -308,6 +308,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | `l-<position>-<epoch>-<digest>` | 8 | a locator chunk: HEADER(seq = the position of the CHECKPOINT entry that first wrote it) ‖ one LOCATE frame ("The pack locator") | create-only |
 | `i-<first>-<epoch>-<digest>` | 18 | a base-index chunk: HEADER(seq = the position of its first row) ‖ one BASES frame (STORE-SPEC §12.6 "The base index") | create-only |
 | `retired-<epoch>-<holder>` | 19 | a retirement receipt: HEADER(seq = the tombstone's epoch) ‖ one RETIRED frame; `<holder>` is 32 lower-case hex digits (STORE-SPEC §12.3 "Retiring a Place with a window") | the eraser, create-only, before the terminal CAS |
+| `code/<activation>/<kind>/<hash>`, `code/<activation>/r-<recipe>` | none | an activation's code closure: one object for each member, then the member list (STORE-SPEC §12.6 "Activation code"). `<activation>` is the activation commit version. Not AP1 format | the holder, create-only, before the activation cut publishes |
 | `warm` | none | the warm hint (below). Not AP1 format and not part of the history | the holder, by unconditional overwrite (STORE-SPEC §13.2 "Warm hints") |
 
 - **Create-only everywhere**. Every entry, MANIFEST, pack and chunk is written with `If-None-Match: *`, and a name is never written twice with different bytes:

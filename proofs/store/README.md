@@ -262,6 +262,29 @@ where two windows differ by two days or more (the bounds use 1 and 3). Signature
 accepting more. Residual merging at a ninth entry, the 254-chunk bound and activation codes are
 not modelled.
 
+**What rests on argument only (30441 attack).** TLC checks none of these, and L58h's cases are their
+only check once code exists:
+
+- *Names do not return* (§12.6): that the bases reaching one name are consecutive. Every by-name
+  delete under a horizon depends on it, and it is an obligation on every cut, supplied by the rules
+  §12.6 lists (rising frontiers, chunk reuse only from the superseded locator, direct packs at the
+  frontier, promotion copying a delisted frame).
+- *The two deciding bases* of an expired row are retained ones. The model's retained set is always a
+  suffix (`ret2` is the window, the newest `retain` and the new base), so it has no reader grant, no
+  base retained below reclaimed rows, and no lower neighbour.
+- *The debris sweep and the entries sweep* decide by the frontier of the base at the horizon.
+- *Code names* (`code/<activation>/…`) and their reclaim by activation range.
+- *The index below the chunk*: `Trim` drops whole chunks only, so the 16-row inline tail and a
+  rewritten chunk dropping rows below the horizon and `reclaimed` are unmodelled. `IndexComplete`
+  therefore says nothing about a row dropped from inside a chunk.
+- *Store's end.* `erase_store_end_only` shows Fleet's end is needed. No mutant drops Store's end,
+  and in the model Fleet's end alone is enough: Fleet knows every revision, and Store's end only
+  rounds up. `finish_erase` → `WindowOpen` is a second gate against a wrong designation, which the
+  model's controller never issues.
+- *A crash between the receipt and the terminal CAS* is an interleaving (a stored receipt whose
+  candidate never installs, superseded by a second candidate), not a crash action. The reverse
+  order is `cas_before_receipt`.
+
 ## The tail base (text only, not yet built)
 
 §13.3 "The captured read roots" lets a Snapshot whose primary is Memory read a Tiered projector image as a tail base, and §13.5 "Tail bases are protected too" extends the Snapshot's lease to it. `StoreRetention` models it under `WithTail` (bound `retention_tail`: one key, three stamps, two packs, one crash; three packs did not finish in 25 minutes):
