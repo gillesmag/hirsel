@@ -85,8 +85,8 @@ impl Machine<'_> {
                     parked(k) || matches!(tasks[k].state, State::Waiting(c) if c.is_receive())
                 });
                 wall_timers.retain(|&(_, k)| parked(k));
-                for (k, flag) in idle.iter_mut() {
-                    if !*flag && parked(*k) {
+                for (k, flag, armed) in idle.iter_mut() {
+                    if !*flag && parked(*k) && !(*armed && timers.is_empty()) {
                         *flag = true;
                         woken.push(*k);
                         advances |= !timers.is_empty();

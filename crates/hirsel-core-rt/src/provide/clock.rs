@@ -112,6 +112,31 @@ pub unsafe extern "C" fn hirsel_core_clock_idle(
     hand: u64,
     site: u64,
 ) -> Outcome {
+    // SAFETY: forwarded.
+    unsafe { idle(context, hand, site, 0) }
+}
+
+/// `CLOCK_IDLE`'s request mode for `clock.idle_armed`.
+pub(super) const IDLE_ARMED: u8 = 1;
+
+/// `clock.idle_armed(mut h) -> Option[u64] waits`: as `clock.idle`, but a
+/// quiescence wakes it only while a deadline is waited on on its clock. With
+/// none, it stays parked and the run decides as if it were not there.
+/// # Safety
+/// Context is running and `hand` is a live ClockHand.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hirsel_core_clock_idle_armed(
+    context: *mut Context,
+    hand: u64,
+    site: u64,
+) -> Outcome {
+    // SAFETY: forwarded.
+    unsafe { idle(context, hand, site, IDLE_ARMED) }
+}
+
+/// # Safety
+/// As `hirsel_core_clock_idle`.
+unsafe fn idle(context: *mut Context, hand: u64, site: u64, mode: u8) -> Outcome {
     // SAFETY: forwarded; the hand's provider is pinned for the run.
     unsafe {
         let (provider, handle) = files(context).registry.resolve(hand);
@@ -119,7 +144,7 @@ pub unsafe extern "C" fn hirsel_core_clock_idle(
         let (provider, handle) = crate::tape::clock_grants::idle_source(provider, handle);
         let mut request = Request {
             operation: CLOCK_IDLE,
-            mode: 0,
+            mode,
             handle,
             path: ptr::null(),
             path_len: 0,
@@ -146,8 +171,9 @@ pub(super) struct ClockCell {
     pub(super) registration: u64,
     /// Waits on this clock's wall time, as `timers`; `set_wall` readies them.
     pub(super) wall_timers: Vec<(u64, u64)>,
-    /// `clock.idle` waits: the token and whether quiescence has woken it.
-    pub(super) idle: Vec<(u64, bool)>,
+    /// `clock.idle` waits: the token, whether quiescence has woken it, and
+    /// whether it is an `idle_armed` wait, woken only while a deadline is waited on.
+    pub(super) idle: Vec<(u64, bool, bool)>,
 }
 
 impl ClockCell {

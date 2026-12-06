@@ -8,11 +8,6 @@ type AcceptFaultServer: send {
 /// Consecutive Exhausted replies before the accept that succeeds.
 const ACCEPT_EXHAUSTED_RUN: u64 = 3u64
 
-fn serve_accept_clock(take world: std.sim.world.World) waits {
-    let mut running = take world
-    std.sim.world.run(mut running)
-}
-
 fn serve_accept_faults(take job: AcceptFaultServer) waits {
     let AcceptFaultServer(port: take p, clock, wire: take wire, report: take report) = take job
     let mut port = take p
@@ -85,7 +80,7 @@ fn framed_fleet_time_ask() -> Bytes {
 @test
 fn accept_operators_survives_exhausted(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, clock) = std.sim.world.new(1u64, 0u64, 1700000000000u64)
-    let time = task.spawn(tasks, bytes 65536u64, take world, serve_accept_clock)
+    let time = task.spawn(tasks, bytes 65536u64, take world, std.sim.world.drive_until_cancelled)
     let (network, take port) = provide.net(bytes 65536u64)
     let (
         report_tx,

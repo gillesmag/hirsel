@@ -351,7 +351,7 @@ impl Cells {
                 slot.generation.store(0, Ordering::Relaxed);
                 tokens.extend(clock.timers.iter().map(|&(_, _, t)| t));
                 tokens.extend(clock.wall_timers.iter().map(|&(_, t)| t));
-                tokens.extend(clock.idle.iter().map(|&(t, _)| t));
+                tokens.extend(clock.idle.iter().map(|&(t, _, _)| t));
                 while clock.channel_timers.first().is_some() {
                     clock.channel_timers.fire_first();
                 }

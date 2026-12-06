@@ -81,6 +81,7 @@ pub(super) fn parameters(op: HostOp) -> &'static [&'static str] {
         | HostOp::EnvLen
         | HostOp::ProvideRandom
         | HostOp::ClockIdle
+        | HostOp::ClockIdleArmed
         | HostOp::ProcessTrigger => &["u64"],
         HostOp::ProvideProcess => &[],
         HostOp::ProvideRandomTape => &["ptr"],

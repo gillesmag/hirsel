@@ -44,7 +44,7 @@ fn h2_sim_world(tasks: Tasks, seed: u64, tls: bool) -> H2SimWorld {
     let (take initial, clock) = std.sim.world.new(seed, 1000000u64, 1700000000000u64)
     let mut world = take initial
     let plan = std.sim.world.detach(mut world)
-    let ticker = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let ticker = task.spawn(tasks, bytes 65536u64, take world, std.sim.world.drive_until_cancelled)
     let (n, take port) = provide.net(bytes 65536u64)
     let link = task.spawn(
         tasks,

@@ -46,6 +46,7 @@ macro_rules! native_imports {
             hirsel_core_clock_advance_to Provider,
             hirsel_core_clock_advance_to_with_boot Provider,
             hirsel_core_clock_idle Provider,
+            hirsel_core_clock_idle_armed Provider,
             hirsel_core_clock_set_wall Provider,
             hirsel_core_code_activate Metered,
             hirsel_core_code_bind Metered,

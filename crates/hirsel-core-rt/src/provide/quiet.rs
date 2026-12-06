@@ -32,16 +32,30 @@ pub(super) fn wake_quiescent(scope: Scope) -> bool {
         .map(|(&token, &(cell, _))| (token, cell))
         .collect();
     let mut advances = false; // a woken idle wait answers a deadline
-    for &(token, state) in &woken {
-        idle.remove(&token);
-        // SAFETY: a parked idle wait pins its run and so its cell.
-        if let Cell::Clock(clock) = unsafe { cell(state as *mut u8) } {
+    // An `idle_armed` wait on a clock with no deadline waited on stays parked
+    // and registered, and is not woken.
+    let woken: Vec<(u64, usize)> = woken
+        .into_iter()
+        .filter(|&(token, state)| {
+            // SAFETY: a parked idle wait pins its run and so its cell.
+            let Cell::Clock(clock) = (unsafe { cell(state as *mut u8) }) else {
+                return true;
+            };
             let mut clock = lock(clock);
-            advances |= clock.next_deadline().is_some();
-            if let Some(entry) = clock.idle.iter_mut().find(|(t, _)| *t == token) {
-                entry.1 = true;
+            let armed = clock.next_deadline().is_some();
+            let Some(entry) = clock.idle.iter_mut().find(|(t, _, _)| *t == token) else {
+                return true;
+            };
+            if entry.2 && !armed {
+                return false;
             }
-        }
+            entry.1 = true;
+            advances |= armed;
+            true
+        })
+        .collect();
+    for &(token, _) in &woken {
+        idle.remove(&token);
     }
     drop(idle);
     let servers: Vec<(u64, usize)> = lock(&SERVERS)
@@ -76,7 +90,7 @@ pub(super) fn forget_wait(cell: &Cell, token: u64) {
             let mut clock = lock(clock);
             clock.timers.retain(|&(_, _, t)| t != token);
             clock.wall_timers.retain(|&(_, t)| t != token);
-            clock.idle.retain(|&(t, _)| t != token);
+            clock.idle.retain(|&(t, _, _)| t != token);
             drop(clock);
             lock(&IDLE).remove(&token);
         }

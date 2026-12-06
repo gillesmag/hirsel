@@ -221,6 +221,8 @@ host_ops! {
     COMPILER_LIBRARY_PIPE = 216,
     COMPILER_CHECK_LIBRARY_INPUT = 217,
     NET_PERMITS_CONNECT = 218,
+    /// A `clock.idle` wait that quiescence wakes only while a deadline is waited on.
+    CLOCK_IDLE_ARMED = 219,
 }
 
 // OpenMode's appended case numbers. Existing cases and tape records keep

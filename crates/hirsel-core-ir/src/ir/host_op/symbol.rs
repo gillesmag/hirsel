@@ -180,6 +180,7 @@ impl HostOp {
             Self::ClockAdvanceBoot => native_import::hirsel_core_clock_advance_to_with_boot,
             Self::ClockSetWall => native_import::hirsel_core_clock_set_wall,
             Self::ClockIdle => native_import::hirsel_core_clock_idle,
+            Self::ClockIdleArmed => native_import::hirsel_core_clock_idle_armed,
             Self::ProcessTrigger => native_import::hirsel_core_process_trigger,
             Self::ProvideStdout => native_import::hirsel_core_provide_stdout,
             Self::ProvideStderr => native_import::hirsel_core_provide_stderr,

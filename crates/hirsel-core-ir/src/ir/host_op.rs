@@ -241,6 +241,7 @@ pub enum HostOp {
     RenameDir = hirsel_core_ids::host_op::RENAME_DIR as isize,
     DirWindowsBacked = hirsel_core_ids::host_op::DIR_WINDOWS_BACKED as isize,
     NetPermitsConnect = hirsel_core_ids::host_op::NET_PERMITS_CONNECT as isize,
+    ClockIdleArmed = hirsel_core_ids::host_op::CLOCK_IDLE_ARMED as isize,
 }
 
 mod authority;
@@ -490,6 +491,7 @@ impl HostOp {
         HostOp::ClockAdvanceBoot,
         HostOp::ClockSetWall,
         HostOp::ClockIdle,
+        HostOp::ClockIdleArmed,
         HostOp::ProcessTrigger,
         HostOp::ProvideStdout,
         HostOp::ProvideStderr,
@@ -760,6 +762,7 @@ impl HostOp {
             | HostOp::EnvLen
             | HostOp::ProvideRandom
             | HostOp::ClockIdle
+            | HostOp::ClockIdleArmed
             | HostOp::ProcessTrigger
             | HostOp::ProvideDir
             | HostOp::ProvideNet

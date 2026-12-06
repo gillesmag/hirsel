@@ -267,7 +267,9 @@ calls its own server, or two that wait on each other through ports, stop with `D
 A timer of a virtual `Clock` is pending only while some task waits in `clock.idle` on its
 hand. Before the run stops with `Deadlock`, each task waiting in `clock.idle` is woken with
 the earliest pending deadline of its clock, and if none of them advances time, each server
-waiting in `provide.next` with no queued call is woken with `None`.
+waiting in `provide.next` with no queued call is woken with `None`. A task waiting in
+`clock.idle_armed` is woken only when its clock has a pending deadline; otherwise it stays
+waiting, and if nothing else is woken the run stops with `Deadlock`.
 These wakes are the run's, across all its units ([CONC-15](tasks.md#conc-15-units)): they
 happen once every task in every unit waits on something inside the run, and a wait on a
 connection between its units counts as such. A run in which some task waits on a

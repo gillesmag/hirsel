@@ -526,6 +526,22 @@ pub fn step(mut w: World) -> bool waits noalloc {
     fail("sim.world: this world's clock is driven by sim.world.drive")
 }
 
+/// Drives virtual timers in the background until the task is cancelled. At
+/// each quiescence with a timer pending it advances the clock to the earliest
+/// one. While the run is quiescent with no timer, it stays parked without
+/// running, so a run with nothing else to do stops with Deadlock.
+pub fn drive_until_cancelled(take w: World) waits noalloc {
+    let mut world = take w
+    if let Some(mut hand) = world.hand {
+        loop {
+            if let Some(at) = clock.idle_armed(mut hand) {
+                clock.advance_to(mut hand, at)
+            }
+        }
+    }
+    fail("sim.world: this world's clock is driven by sim.world.drive")
+}
+
 /// True once `clocks` has taken the world's hand.
 pub fn driven(w: World) -> bool noalloc {
     option.is_none(w.hand)

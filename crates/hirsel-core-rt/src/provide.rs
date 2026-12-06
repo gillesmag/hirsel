@@ -35,7 +35,7 @@ pub(crate) mod udp;
 mod wake;
 #[cfg(all(test, feature = "record"))]
 pub(crate) use clock::next_call_id;
-use clock::{ClockCell, call_until, deadline};
+use clock::{ClockCell, IDLE_ARMED, call_until, deadline};
 #[cfg(test)]
 pub(crate) use clock::{
     first_channel_arm, hirsel_core_clock_advance_to, hirsel_core_clock_idle,
@@ -501,13 +501,13 @@ unsafe extern "C" fn wait(state: *mut u8, request: *mut Request, token: u64) -> 
             if !live(state, request.handle) {
                 return Wait::default();
             }
-            if let Some(i) = clock.idle.iter().position(|&(t, _)| t == token) {
+            if let Some(i) = clock.idle.iter().position(|&(t, _, _)| t == token) {
                 if clock.idle[i].1 {
                     clock.idle.remove(i);
                     return Wait::default();
                 }
             } else {
-                clock.idle.push((token, false));
+                clock.idle.push((token, false, request.mode == IDLE_ARMED));
                 register(&IDLE, token, state);
             }
             park()

@@ -178,6 +178,7 @@ impl HostOp {
             | Self::ClockAdvanceBoot
             | Self::ClockSetWall
             | Self::ClockIdle
+            | Self::ClockIdleArmed
             | Self::PortNext
             | Self::CallWord
             | Self::CallSecret

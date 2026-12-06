@@ -528,6 +528,7 @@ operations! {
     ("clock", "advance_to_with_boot", Lane::Runtime(Kernel::Provide(HostOp::ClockAdvanceBoot)), "B", "rt-boot-clock-3046", false),
     ("clock", "set_wall", Lane::Runtime(Kernel::Provide(HostOp::ClockSetWall)), "B", "provide-r8a-1533", false),
     ("clock", "idle", Lane::Runtime(Kernel::Provide(HostOp::ClockIdle)), "B", "provide-r8a-1533", false),
+    ("clock", "idle_armed", Lane::Runtime(Kernel::Provide(HostOp::ClockIdleArmed)), "B", "sim-drive-9407", false),
     ("process", "trigger", Lane::Runtime(Kernel::Provide(HostOp::ProcessTrigger)), "B", "provide-r8a-1533", false),
     ("provide", "stdout_port", Lane::Runtime(Kernel::Provide(HostOp::ProvideStdout)), "B", "provide-r8a-1533", false),
     ("provide", "stderr_port", Lane::Runtime(Kernel::Provide(HostOp::ProvideStderr)), "B", "provide-r8a-1533", false),

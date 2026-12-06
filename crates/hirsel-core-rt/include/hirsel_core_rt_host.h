@@ -426,6 +426,7 @@ HirselCoreHostOutcome hirsel_core_clock_set_wall(HirselCoreContext *, uint64_t h
 /* Suspends until every other task waits, then Outcome.value is the earliest
    waited deadline and written is 1 when there is one. */
 HirselCoreHostOutcome hirsel_core_clock_idle(HirselCoreContext *, uint64_t hand, uint64_t);
+HirselCoreHostOutcome hirsel_core_clock_idle_armed(HirselCoreContext *, uint64_t hand, uint64_t);
 HirselCoreHostOutcome hirsel_core_process_trigger(HirselCoreContext *, uint64_t trigger, uint64_t);
 /* served ports (core.md, Provide). The constructors answer value = the
  * capability's grant and written = the Served key; next answers written 1 with

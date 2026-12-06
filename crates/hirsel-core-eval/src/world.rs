@@ -256,8 +256,9 @@ pub(super) enum VirtualCell {
         timers: Vec<(u64, usize)>,
         /// Tasks waiting on this clock's wall time, as `timers`.
         wall_timers: Vec<(u64, usize)>,
-        /// Tasks in `clock.idle`, and whether quiescence has woken each.
-        idle: Vec<(usize, bool)>,
+        /// Tasks in `clock.idle`, whether quiescence has woken each, and
+        /// whether it is an `idle_armed` wait, woken only while a deadline is waited on.
+        idle: Vec<(usize, bool, bool)>,
     },
     Random(RandomStream),
     Process {

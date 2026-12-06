@@ -290,6 +290,7 @@ impl Machine<'_> {
             | HostOp::ClockAdvanceBoot
             | HostOp::ClockSetWall
             | HostOp::ClockIdle
+            | HostOp::ClockIdleArmed
             | HostOp::ProcessTrigger
             | HostOp::ProvideStdout
             | HostOp::ProvideStderr

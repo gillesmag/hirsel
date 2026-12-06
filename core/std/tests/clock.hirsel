@@ -110,3 +110,38 @@ fn suspended_node_boot_clock(tasks: Tasks) -> bool waits {
     result.unwrap(task.join(take driver))
     during && after && next
 }
+
+// A virtual sleep that starts after an idle gap still completes: at the gap's
+// quiescence no timer is pending, and drive_until_cancelled stays parked
+// rather than returning as run does. The sleep then wakes at exactly its
+// deadline, 1000000 + 5 ms, on the world clock.
+// expect: run sleep_after_idle_gap_completes(tasks) = true
+fn sleep_after_idle_gap_completes(tasks: Tasks) -> bool waits {
+    let (take world, time) = sim.world.new(30396, 1000000, 0)
+    let driver = task.spawn(tasks, bytes 65536, take world, sim.world.drive_until_cancelled)
+    let (_, take gap) = provide.clock(0, 0)
+    let mut hand = take gap
+    let quiet = clock.idle(mut hand) == None
+    host.sleep_until(time, 1005000000)
+    let woke = host.mono_ns(time) == 1005000000
+    let cancelled = match task.cancel_join(take driver) {
+        Error(_) => true,
+        Ok(()) => false
+    }
+    quiet && woke && cancelled
+}
+
+// A run whose only other task waits forever on its own channel is deadlocked.
+// drive_until_cancelled stays parked at its quiescence because no timer is
+// pending, so the run stops with Deadlock; a driver that loops on clock.idle
+// is woken with None at every quiescence and keeps the run spinning forever.
+// expect: run deadlocked_run_parks_the_driver(tasks) = stop Deadlock
+fn deadlocked_run_parks_the_driver(tasks: Tasks) -> bool waits {
+    let (take world, _) = sim.world.new(9407, 0, 0)
+    let driver = task.spawn(tasks, bytes 65536, take world, sim.world.drive_until_cancelled)
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let _ = channel.receive(rx)
+    let _ = take tx
+    let _ = task.cancel_join(take driver)
+    false
+}

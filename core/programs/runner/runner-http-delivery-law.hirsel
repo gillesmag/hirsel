@@ -2,7 +2,12 @@
 // are the relay's real ones; the test controls when the head's Told arrives.
 fn l15_timers(tasks: Tasks) waits {
     let (take world, time) = std.sim.world.new(15u64, 0u64, 0u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let clock_task = task.spawn(
+        tasks,
+        bytes 65536u64,
+        take world,
+        std.sim.world.drive_until_cancelled,
+    )
     let reg = result.unwrap(placed(code.describe(http_op_original), HTTP_LAW_PLACE_BYTES))
     let key = http_law_key(reg.t.exported[0u64])
     let cfg = RelayConfig(http_max: 2u64, sends_max: 2u64, positions_max: 6u64, arg_max: 1024u64)
@@ -256,7 +261,12 @@ fn http_caller_cap_structured(tasks: Tasks) -> Result[(), ()] waits {
         _ => fail("the Place admitted a zero relay Caller quota"),
     }
     let (take world, time) = std.sim.world.new(15u64, 0u64, 0u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let clock_task = task.spawn(
+        tasks,
+        bytes 65536u64,
+        take world,
+        std.sim.world.drive_until_cancelled,
+    )
     let reg = result.unwrap(placed(code.describe(http_op_original), HTTP_LAW_PLACE_BYTES))
     let key = http_law_key(reg.t.exported[0u64])
     let cfg = RelayConfig(http_max: 1u64, sends_max: 2u64, positions_max: 6u64, arg_max: 1024u64)
@@ -329,7 +339,12 @@ fn l15_over_capacity(mut state: RelayState, take attempt: Send, occupied: u64) w
 @test
 fn relay_handler_expiry_leaves_ask_queued(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, time) = std.sim.world.new(15u64, 0u64, 0u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let clock_task = task.spawn(
+        tasks,
+        bytes 65536u64,
+        take world,
+        std.sim.world.drive_until_cancelled,
+    )
     let reg = result.unwrap(placed(code.describe(http_op_original), HTTP_LAW_PLACE_BYTES))
     let key = http_law_key(reg.t.exported[0u64])
     let cfg = RelayConfig(http_max: 1u64, sends_max: 1u64, positions_max: 1u64, arg_max: 1024u64)
@@ -382,7 +397,12 @@ fn resume_failed_end(take pending_end: EndResume) waits {
 @test
 fn http_retire_end_credit_survives_owner_failure(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, time) = std.sim.world.new(16u64, 0u64, 0u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let clock_task = task.spawn(
+        tasks,
+        bytes 65536u64,
+        take world,
+        std.sim.world.drive_until_cancelled,
+    )
     let reg = result.unwrap(placed(code.describe(http_op_original), HTTP_LAW_PLACE_BYTES))
     let key = http_law_key(reg.t.exported[0u64])
     let cfg = RelayConfig(http_max: 1u64, sends_max: 1u64, positions_max: 1u64, arg_max: 1024u64)

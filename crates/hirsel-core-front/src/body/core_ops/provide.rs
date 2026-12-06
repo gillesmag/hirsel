@@ -29,6 +29,7 @@ impl Cx<'_, '_, '_> {
                 | HostOp::ClockAdvanceBoot
                 | HostOp::ClockSetWall
                 | HostOp::ClockIdle
+                | HostOp::ClockIdleArmed
                 | HostOp::ProcessTrigger
                 | HostOp::PortNext
                 | HostOp::PortReply
@@ -127,7 +128,7 @@ impl Cx<'_, '_, '_> {
                 self.drop_field(vals[0], self.p.fns[f].params[0].ty, n);
                 Some(value)
             }
-            HostOp::ClockIdle => {
+            HostOp::ClockIdle | HostOp::ClockIdleArmed => {
                 let zero = self.konst(u, 0, n)?;
                 let some = self.test(CompareOp::Ne, written, zero, n);
                 self.runtime_result(

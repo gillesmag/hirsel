@@ -214,6 +214,7 @@ impl HostOp {
             HostOp::ClockAdvanceBoot => "clock_advance_to_with_boot",
             HostOp::ClockSetWall => "clock_set_wall",
             HostOp::ClockIdle => "clock_idle",
+            HostOp::ClockIdleArmed => "clock_idle_armed",
             HostOp::ProcessTrigger => "process_trigger",
             HostOp::ProvideStdout => "provide_stdout",
             HostOp::ProvideStderr => "provide_stderr",

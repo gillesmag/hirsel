@@ -369,8 +369,8 @@ impl Machine<'_> {
                     (*mono, *boot, *wall) = (u64::MAX, u64::MAX, u64::MAX);
                     receivers.extend(timers.drain(..).map(|(_, k)| k));
                     ready.extend(wall_timers.drain(..).map(|(_, k)| k));
-                    idle.iter_mut().for_each(|(_, woken)| *woken = true);
-                    ready.extend(idle.iter().map(|&(k, _)| k));
+                    idle.iter_mut().for_each(|(_, woken, _)| *woken = true);
+                    ready.extend(idle.iter().map(|&(k, _, _)| k));
                 }
                 VirtualCell::Random(stream) => *stream = RandomStream::tape(Vec::new()),
                 VirtualCell::Process { stopped, waiters } => {
@@ -447,6 +447,7 @@ impl Machine<'_> {
                 | HostOp::ClockSetWall
                 | HostOp::ProcessTrigger
                 | HostOp::ClockIdle
+                | HostOp::ClockIdleArmed
                 | HostOp::WallMs
                 | HostOp::MonoNs
                 | HostOp::BootNs
@@ -685,30 +686,35 @@ impl Machine<'_> {
                 }
                 ok(0, 0)
             }
-            HostOp::ClockIdle => {
+            HostOp::ClockIdle | HostOp::ClockIdleArmed => {
                 let c = self.cell(a[0]).unwrap();
                 if let Err(cancelled) = self.check_cancel(t) {
                     return Some(Err(cancelled));
                 }
+                fn register(cell: &mut VirtualCell, k: usize, armed: bool) {
+                    if let VirtualCell::Clock { idle, .. } = cell
+                        && !idle.iter().any(|&(j, _, _)| j == k)
+                    {
+                        idle.push((k, false, armed));
+                    }
+                }
                 let waited = self.cell_wait(
                     t,
                     c,
-                    |cell, k| {
-                        if let VirtualCell::Clock { idle, .. } = cell
-                            && !idle.iter().any(|&(j, _)| j == k)
-                        {
-                            idle.push((k, false));
-                        }
+                    if op == HostOp::ClockIdleArmed {
+                        |cell, k| register(cell, k, true)
+                    } else {
+                        |cell, k| register(cell, k, false)
                     },
                     |cell, k| match cell {
                         VirtualCell::Clock { idle, .. } => {
-                            idle.iter().any(|&(j, woken)| j == k && woken)
+                            idle.iter().any(|&(j, woken, _)| j == k && woken)
                         }
                         _ => unreachable!(),
                     },
                 );
                 if let VirtualCell::Clock { idle, .. } = &mut self.host.world.cells[c] {
-                    idle.retain(|&(j, _)| j != t.k);
+                    idle.retain(|&(j, _, _)| j != t.k);
                 }
                 if let Err(cancelled) = waited {
                     return Some(Err(cancelled));

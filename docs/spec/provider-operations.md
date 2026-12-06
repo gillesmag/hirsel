@@ -49,10 +49,11 @@ pub fn advance_to(mut h: ClockHand, mono_ns: u64)
 pub fn advance_to_with_boot(mut h: ClockHand, mono_ns: u64, boot_ns: u64)
 pub fn set_wall(mut h: ClockHand, wall_ms: u64)
 pub fn idle(mut h: ClockHand) -> Option[u64] waits
+pub fn idle_armed(mut h: ClockHand) -> Option[u64] waits
 pub fn trigger(take t: StopTrigger)
 ```
 
-`advance_to`, `set_wall` and `idle` are in module `clock`, and `trigger` in module `process`.
+`advance_to`, `set_wall`, `idle` and `idle_armed` are in module `clock`, and `trigger` in module `process`.
 - **Served ports.** `provide.dir`, `net`, `stdout` and `stderr` admit the port's room of `n`
   bytes, with a cell's 32, from the current limit and raise `Capacity` when it is refused;
   the room is held until that limit ends, when the port is withdrawn (Cell lifetime,
@@ -132,7 +133,9 @@ pub fn trigger(take t: StopTrigger)
   This lets a simulated node's boot clock count time during a pause in its monotonic clock.
   A pending wall wait is no deadline of `clock.idle`'s. `clock.idle(mut h)` waits until every other task in every unit of the run
   waits on something inside the run (another task, a channel, a connection between its units, or a
-  virtual provider), then returns the earliest pending deadline on the clock, or `None` when there is none. `provide.random(seed)`
+  virtual provider), then returns the earliest pending deadline on the clock, or `None` when there is none. `clock.idle_armed(mut h)` waits likewise, but a
+  quiescence with no pending deadline on the clock leaves it waiting, as if it waited on nothing
+  of the run's. `provide.random(seed)`
   answers each draw with the next bytes of a SplitMix64 stream from `seed`, eight
   little-endian bytes per step, so the same seed gives the same bytes on every engine.
   `provide.random_tape(take b)` supplies successive whole draws from `b`, or raises

@@ -736,6 +736,7 @@ tags!(HostOp {
     241 => CompilerLibraryPipe,
     242 => CompilerCheckLibraryInput,
     243 => NetPermitsConnect,
+    244 => ClockIdleArmed,
 });
 
 tags!(RaiseCause {

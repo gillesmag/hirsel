@@ -5,6 +5,10 @@ Start `run` in a task that owns the world. At quiescence it advances the clock
 to the earliest pending timer. It returns when quiescence finds no timer.
 `step` makes one such advance and returns false when quiescence finds no
 timer, for a driver that must also stop on its own signal.
+`drive_until_cancelled` drives the clock in the background until its task is
+cancelled. While the run is quiescent with no timer it stays parked, so a
+sleep that starts after an idle gap still completes and a deadlocked run
+stops with `Deadlock`.
 
 `detach` transfers the world's plan, including its one-shot faults, to a
 provider. A plan belongs to one task. Choices within one provider therefore

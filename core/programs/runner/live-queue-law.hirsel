@@ -402,7 +402,12 @@ fn retained_failures_peer(take job: (Inbox[std.wsock.Dial], Clock)) waits {
 @test
 pub fn live_retained_failures_bounds_age_and_acknowledge(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, clock) = std.sim.world.new(4091u64, 0u64, 1000000u64)
-    let time_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let time_task = task.spawn(
+        tasks,
+        bytes 65536u64,
+        take world,
+        std.sim.world.drive_until_cancelled,
+    )
     let random = provide.random(4091u64)
     // Part 1: Returned(Error) + Refused(NotAllowed) + queue bounds + acknowledge.
     let (dialer, take inbox) = result.unwrap(std.wsock.dials(2u64))

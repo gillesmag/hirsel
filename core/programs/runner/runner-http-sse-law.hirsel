@@ -1211,7 +1211,7 @@ fn sse_law_sim_net(take job: SseLawProvider) waits {
 fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
     let (n, take port) = provide.net(bytes 65536u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let ticker = task.spawn(tasks, bytes 65536, take world, std.sim.world.drive_until_cancelled)
     let net_task = task.spawn(
         tasks,
         bytes 4194304u64,
@@ -1285,7 +1285,7 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
     result.unwrap(result.unwrap(task.join(take server)))
     let _ = std.task.cancel_join(take net_task)
-    let _ = std.task.cancel_join(take clock_task)
+    let _ = std.task.cancel_join(take ticker)
 }
 
 /// The reader stops with one delta in the writer and `staged` more queued. Two fill the
@@ -1293,7 +1293,7 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
 fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
     let (n, take port) = provide.net(bytes 65536u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
+    let ticker = task.spawn(tasks, bytes 65536, take world, std.sim.world.drive_until_cancelled)
     let net_task = task.spawn(
         tasks,
         bytes 4194304u64,
@@ -1363,7 +1363,7 @@ fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     result.unwrap(channel.send(stop, std.clock.deadline_after_ms(host.mono_ns(c), 1000u64)))
     result.unwrap(result.unwrap(task.join(take server)))
     let _ = std.task.cancel_join(take net_task)
-    let _ = std.task.cancel_join(take clock_task)
+    let _ = std.task.cancel_join(take ticker)
 }
 
 fn sse_law_reset_prefix(raw: Bytes) -> bool {
