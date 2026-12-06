@@ -17,36 +17,53 @@ fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] wai
     Ok(())
 }
 
+// Reads one slot's heads lane empty. False once the service latched.
+fn stream_slot_heads(mut s: StreamService, slot: u64) -> Result[bool, types.Failure] waits {
+    // Unbounded: drains the heads lane, which its Place may still add to.
+    loop forever {
+        let received = match s.slots[slot].heads {
+            Some(heads) => conn.try_receive(heads),
+            None => return Ok(true),
+        }
+        match take received {
+            Ok(take head) => if !stream_slot_report(mut s, slot, take head)? {
+                return Ok(false)
+            },
+            Error(Closed) => {
+                s.slots[slot].heads = None
+                return Ok(true)
+            },
+            Error(_) => return Ok(true),
+        }
+    }
+}
+
 // Reads one slot's lanes, its heads before each step, so a head its Place
 // made before a step is handled before it. A lane its Place has let go is
 // dropped once empty. False once the service latched.
 fn stream_slot_reports(mut s: StreamService, slot: u64) -> Result[bool, types.Failure] waits {
     // Unbounded: drains the slot's lanes, which its Place may still add to.
     loop forever {
-        // Unbounded: drains the heads lane, which its Place may still add to.
-        loop forever {
-            let received = match s.slots[slot].heads {
-                Some(heads) => conn.try_receive(heads),
-                None => break,
-            }
-            match take received {
-                Ok(take head) => if !stream_slot_report(mut s, slot, take head)? {
-                    return Ok(false)
-                },
-                Error(Closed) => {
-                    s.slots[slot].heads = None
-                    break
-                },
-                Error(_) => break,
-            }
+        if !stream_slot_heads(mut s, slot)? {
+            return Ok(false)
         }
         let received = match s.slots[slot].steps {
             Some(steps) => conn.try_receive(steps),
             None => return Ok(true),
         }
         match take received {
-            Ok(take step) => if !stream_slot_report(mut s, slot, take step)? {
-                return Ok(false)
+            Ok(take step) => {
+                // A head on the steps lane is the one a detach carried. Its
+                // reporter put every earlier head on the heads lane first, and
+                // one may have landed since the read above: it goes first.
+                if let ReportHead(..) = step {
+                    if !stream_slot_heads(mut s, slot)? {
+                        return Ok(false)
+                    }
+                }
+                if !stream_slot_report(mut s, slot, take step)? {
+                    return Ok(false)
+                }
             },
             Error(Closed) => {
                 s.slots[slot].steps = None

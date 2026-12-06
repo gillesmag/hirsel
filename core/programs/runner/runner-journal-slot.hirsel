@@ -330,6 +330,21 @@ type SendReports: send {
     heads: Inbox[store.host_stream.SlotReport]
 }
 
+// Writes what the Place's heads lane holds.
+fn write_heads(
+    mut w: WriteHalf,
+    co: std.codec.Codec[store.host_stream.SlotReport],
+    heads: Inbox[store.host_stream.SlotReport],
+) -> bool waits {
+    // Unbounded: drains the heads lane, which the Place may still add to.
+    while let Ok(take head) = conn.try_receive(heads) forever {
+        if !journal_write(mut w, co, head) {
+            return false
+        }
+    }
+    true
+}
+
 // Writes what the Place's report lanes hold, each head before the next step so
 // a head the Place made before a step stays before it on the socket.
 fn write_reports(
@@ -340,14 +355,19 @@ fn write_reports(
     let co: std.codec.Codec[store.host_stream.SlotReport] = std.codec.of()
     // Unbounded: drains the lanes, which the Place may still add to.
     loop forever {
-        // Unbounded: drains the heads lane, which the Place may still add to.
-        while let Ok(take head) = conn.try_receive(heads) forever {
-            if !journal_write(mut w, co, head) {
-                return false
-            }
+        if !write_heads(mut w, co, heads) {
+            return false
         }
         let Ok(take report) = conn.try_receive(steps) else {
             return true
+        }
+        // A head on the steps lane is the one a detach carried. Every earlier
+        // head went on the heads lane first, and one may have landed since the
+        // read above: it goes first.
+        if let ReportHead(..) = report {
+            if !write_heads(mut w, co, heads) {
+                return false
+            }
         }
         if !journal_write(mut w, co, report) {
             return false
