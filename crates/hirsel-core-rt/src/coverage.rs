@@ -407,6 +407,10 @@ mod warm {
     ///
     /// # Safety
     /// `start..start + length` is mapped and readable.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "section slices are bounds-checked to the array length"
+    )]
     unsafe fn records(start: *const u8, length: usize) -> Option<Vec<Record>> {
         // SAFETY: the caller's section.
         let section = unsafe { std::slice::from_raw_parts(start, length) };

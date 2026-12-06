@@ -7,6 +7,7 @@ pub(super) fn next_step(state: *mut u8, port: &Mutex<Port>, handle: u64, token: 
     take_next(state, lock(port), handle, token, |_| {})
 }
 
+#[expect(clippy::expect_used, reason = "a live call or handle is registered")]
 fn take_next(
     state: *mut u8,
     mut port: MutexGuard<'_, Port>,

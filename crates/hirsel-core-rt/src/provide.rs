@@ -892,11 +892,11 @@ pub unsafe extern "C" fn hirsel_core_provide_process(context: *mut Context, _sit
     cells.designate(files, provider, Some(CLOSE_CELL))
 }
 
-/// `process.trigger(take t)`: the process is stopped from now on, and every
-/// `stopped` wait on it is readied.
+/// `process.trigger(take t)`: the process stays stopped; every `stopped` wait on it is readied.
 /// # Safety
 /// Context is running and `trigger` is a live StopTrigger, consumed here.
 #[unsafe(no_mangle)]
+#[expect(clippy::unreachable, reason = "a StopTrigger is a process cell")]
 pub unsafe extern "C" fn hirsel_core_process_trigger(
     context: *mut Context,
     trigger: u64,

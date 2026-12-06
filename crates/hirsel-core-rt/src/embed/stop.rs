@@ -46,7 +46,9 @@ impl EmbedStopProvider {
 
 pub(super) fn notify_process_stop(state: &Mutex<StopState>, owner: &Execution) {
     let tokens = {
-        let mut state = state.lock().unwrap();
+        let mut state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.stopped = true;
         std::mem::take(&mut state.tokens)
     };
@@ -63,7 +65,7 @@ unsafe extern "C" fn embed_stop_issue(state: *mut u8, _: *mut Request, token: u6
     // SAFETY: `EmbedStopProvider` pins `Mutex<StopState>` for the whole generation.
     let mut g = unsafe { &*state.cast::<Mutex<StopState>>() }
         .lock()
-        .unwrap();
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if g.stopped {
         Step::default()
     } else {
@@ -84,7 +86,7 @@ unsafe extern "C" fn embed_stop_abort(
     // SAFETY: `EmbedStopProvider` pins `Mutex<StopState>` for the whole generation.
     unsafe { &*state.cast::<Mutex<StopState>>() }
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .tokens
         .remove(&token);
     Outcome::CANCELLED

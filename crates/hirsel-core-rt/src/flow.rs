@@ -51,6 +51,7 @@ impl<T> Fifo<T> for VecDeque<Slot<T>> {
     fn first(&self) -> Option<u64> {
         self.front().map(|slot| slot.key)
     }
+    #[expect(clippy::unwrap_used, reason = "a merge reads a nonempty queue")]
     fn value<R>(&self, read: impl FnOnce(&T) -> R) -> R {
         read(&self.front().unwrap().value)
     }
@@ -61,6 +62,7 @@ impl<T> Fifo<T> for VecDeque<Slot<T>> {
             value,
         });
     }
+    #[expect(clippy::expect_used, reason = "taking the merge selected item")]
     fn pop(&mut self) -> Slot<T> {
         self.pop_front().expect("taking the merge's selected item")
     }
@@ -436,6 +438,7 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
         self.stage_with_size(context, to, cap, charge, 0, || body)
     }
 
+    #[expect(clippy::unwrap_used, reason = "a stage runs under a step bound")]
     pub fn stage_with_size<F>(
         &mut self,
         context: &hirsel_rt_kernel::Context,
@@ -552,6 +555,11 @@ impl<T, Q: Fifo<T>> Reference<T, Q> {
         (entry == Entry::Item).then_some(port)
     }
 
+    #[expect(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "a completed step has prepared output"
+    )]
     fn publish_step(&mut self, stage: usize, head: Head) {
         let s = &mut self.stages[stage];
         let input = &self.merges[s.input];

@@ -49,7 +49,12 @@ pub(super) unsafe fn install(
         let scratch = register_dir(p, h);
         let control = match host {
             Some(host) => {
-                let fd = host.control.lock().unwrap().take().ok_or(Fault::Corrupt)?;
+                let fd = host
+                    .control
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .ok_or(Fault::Corrupt)?;
                 hirsel_rt_host::os_net::adopt_socket(&raw mut (*files).sockets, fd).map_err(
                     |error| {
                         Fault::Io(hirsel_rt_kernel::provider::IoError::from_errno(
@@ -64,7 +69,13 @@ pub(super) unsafe fn install(
         (*files).managed_startup = true;
         (*files).managed_control = (u64::from(handle as u32) << 2, scratch);
         let stream = host
-            .map(|host| host.front.lock().unwrap().take().ok_or(Fault::Corrupt))
+            .map(|host| {
+                host.front
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .ok_or(Fault::Corrupt)
+            })
             .transpose()?;
         (*files).managed_front = Some((tape.clone(), stream));
         Ok(())
@@ -73,6 +84,7 @@ pub(super) unsafe fn install(
 
 /// Record the socket grant at the private Runner call that takes it. A managed
 /// run that never takes its Front stream emits no grant frame for it.
+#[expect(clippy::unreachable, reason = "a managed Front holds its run tape")]
 pub(crate) unsafe fn take_front(context: *mut Context) -> u64 {
     // SAFETY: the active guest run owns Files and pins its provider.
     unsafe {

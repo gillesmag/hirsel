@@ -13,6 +13,11 @@ fn mix(mut x: u64, rounds: u64) -> u64 {
     x
 }
 
+#[expect(
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "a benchmark driver fails by panicking"
+)]
 fn pipeline(stages: usize, items: u64, rounds: u64) -> u64 {
     let context = context::new(1 << 30);
     let charge = || StageCharge {

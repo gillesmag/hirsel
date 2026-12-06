@@ -47,6 +47,7 @@ impl Calls {
     }
 
     /// Issue `call` under the new id `id`.
+    #[expect(clippy::expect_used, reason = "port calls fit u32 slots")]
     pub(super) fn insert(&mut self, id: u64, call: PortCall) {
         let slot = match self.free.pop() {
             Some(slot) => {
@@ -71,6 +72,7 @@ impl Calls {
     }
 
     /// Requeue call `id` as the newer call `to`, keeping its body.
+    #[expect(clippy::expect_used, reason = "a live call or handle is registered")]
     pub(super) fn reorder(&mut self, id: &u64, to: u64) {
         let slot = self.order.remove(id).expect("live call");
         let previous = self.order.insert(to, slot);
@@ -82,6 +84,7 @@ impl Calls {
     }
 
     /// Every call in id order.
+    #[expect(clippy::expect_used, reason = "a live call or handle is registered")]
     pub(super) fn iter(&self) -> impl Iterator<Item = (&u64, &PortCall)> {
         self.order.iter().map(|(id, &slot)| {
             (
@@ -94,6 +97,7 @@ impl Calls {
 
 impl std::ops::Index<&u64> for Calls {
     type Output = PortCall;
+    #[expect(clippy::expect_used, reason = "a live call or handle is registered")]
     fn index(&self, id: &u64) -> &PortCall {
         self.get(id).expect("live call")
     }
@@ -116,6 +120,7 @@ pub(super) unsafe fn collect(
 
 /// Outer None is a missing or pending call. An inner None means this
 /// collection withdrew the call before its server committed an answer.
+#[expect(clippy::expect_used, reason = "a live call or handle is registered")]
 pub(super) unsafe fn settle(
     port: &Mutex<Port>,
     request: &Request,

@@ -76,6 +76,10 @@ pub(super) fn replay_taken(
     })
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a taped call belongs to the running Unit"
+)]
 pub(crate) fn replay_provider() -> Provider {
     tasks::provider_group()
         .expect("a taped call belongs to the running Unit")
@@ -145,6 +149,10 @@ pub(crate) fn word(provider: &Provider, id: u64, index: u64) -> Option<Outcome> 
     )
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replayed call is held until its reply"
+)]
 pub(crate) fn payload(
     provider: &Provider,
     id: u64,
@@ -173,6 +181,10 @@ pub(crate) fn payload(
     Some(outcome.unwrap_or(REFUSED))
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replayed call is held until its reply"
+)]
 pub(crate) fn fill(
     provider: &Provider,
     id: u64,
@@ -243,6 +255,10 @@ pub(crate) fn reply_args(matching: bool, tag: u64, words: [u64; 6]) -> Args {
     Args::of(&bytes)
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replayed call is held until its reply"
+)]
 pub(crate) fn reply(
     provider: &Provider,
     id: u64,
@@ -309,6 +325,7 @@ fn capacity(requested: u64, available: u64) -> Outcome {
     }
 }
 
+#[expect(clippy::unreachable, reason = "the observation matched its variant")]
 fn observed(
     live: &mut Live,
     group: Group,

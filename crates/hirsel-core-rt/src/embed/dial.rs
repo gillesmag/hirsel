@@ -70,6 +70,7 @@ impl OwnedClient {
     pub fn new(client: Client) -> Self {
         Self(Some(client))
     }
+    #[expect(clippy::unwrap_used, reason = "a connected dial holds its client")]
     pub(super) fn client(&self) -> &Client {
         self.0.as_ref().unwrap()
     }
@@ -182,7 +183,10 @@ impl Transport {
     }
 
     pub(crate) fn send_cmd(&self, cmd: TransportCmd) -> bool {
-        let mut cmds = self.cmds.lock().unwrap();
+        let mut cmds = self
+            .cmds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.stopped.load(Ordering::Acquire) {
             return false;
         }
@@ -211,10 +215,18 @@ impl Transport {
 
     pub(crate) fn shutdown_and_join(&self) {
         if !self.stopped.swap(true, Ordering::AcqRel) {
-            self.cmds.lock().unwrap().push_back(TransportCmd::Shutdown);
+            self.cmds
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push_back(TransportCmd::Shutdown);
             self.wake();
         }
-        if let Some(join) = self.handle.lock().unwrap().take() {
+        if let Some(join) = self
+            .handle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "teardown: the worker's panic was already reported on its own thread"
@@ -252,6 +264,7 @@ fn wait_on_thread(unit: &mut UnitCtx, pending: &mut VecDeque<(Took, usize)>) -> 
     }
 }
 
+#[expect(clippy::unreachable, reason = "a non-blocking dial send never waits")]
 fn run_io_loop(
     mut unit: UnitCtx,
     dialer: OwnedClient,
@@ -275,7 +288,10 @@ fn run_io_loop(
     loop {
         // 1. Drain pending host commands.
         loop {
-            let cmd = cmds.lock().unwrap().pop_front();
+            let cmd = cmds
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_front();
             let Some(cmd) = cmd else { break };
             match cmd {
                 TransportCmd::Shutdown => {
@@ -491,7 +507,11 @@ fn run_io_loop(
             continue;
         }
         // Check if any command arrived while draining.
-        if !cmds.lock().unwrap().is_empty() {
+        if !cmds
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+        {
             continue;
         }
         let (took, ident) = wait_on_thread(&mut unit, &mut pending_takes);

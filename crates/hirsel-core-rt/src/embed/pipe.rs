@@ -91,7 +91,10 @@ impl Pipe {
     }
 
     pub fn send(&self, sid: u64, transport: &Transport, input: &[u8]) -> HirselStatus {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.end.is_some() || state.write_closed {
             return HIRSEL_ENDED;
         }
@@ -115,28 +118,40 @@ impl Pipe {
     }
 
     pub fn connected(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.connected = true;
         state.seq += 1;
         self.cv.notify_all();
     }
 
     pub fn sent(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.sending = false;
         state.seq += 1;
         self.cv.notify_all();
     }
 
     pub fn close_writer(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.write_closed = true;
         state.seq += 1;
         self.cv.notify_all();
     }
 
     pub fn stage(&self, bytes: Vec<u8>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.end.is_none() {
             debug_assert!(state.head.is_none());
             state.head = Some(bytes);
@@ -146,7 +161,10 @@ impl Pipe {
     }
 
     pub fn end(&self, end: End, discard: bool) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if discard {
             state.head = None;
         }
@@ -158,7 +176,10 @@ impl Pipe {
     }
 
     pub fn recv(&self, sid: u64, transport: &Transport, out: &mut Output<'_>) -> HirselStatus {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(head) = &state.head {
             let status = out.write(&[head], HIRSEL_OK);
             if status == HIRSEL_OK {
@@ -171,7 +192,11 @@ impl Pipe {
         #[cfg(feature = "embed-gate")]
         if status == HIRSEL_AGAIN && self.gate.take_pause() {
             let seq = state.seq;
-            drop(self.cv.wait_while(state, |s| s.seq == seq).unwrap());
+            drop(
+                self.cv
+                    .wait_while(state, |s| s.seq == seq)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
         }
         status
     }
@@ -188,14 +213,17 @@ impl Pipe {
     pub fn staged_capacity(&self) -> u64 {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .head
             .as_ref()
             .map_or(0, |h| h.capacity() as u64)
     }
 
     pub fn wait(&self, after: u64, interests: u32, ms: u32) -> (HirselStatus, u64, u32) {
-        let state = self.state.lock().unwrap();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (state, timeout) = self
             .cv
             .wait_timeout_while(state, Duration::from_millis(ms.into()), |s| {
@@ -203,7 +231,7 @@ impl Pipe {
                     && !(s.write_closed && interests & HIRSEL_READY_SEND != 0)
                     && s.ready() & (interests | HIRSEL_READY_END) == 0
             })
-            .unwrap();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let status =
             if state.end.is_some() || (state.write_closed && interests & HIRSEL_READY_SEND != 0) {
                 HIRSEL_ENDED

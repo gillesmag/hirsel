@@ -21,15 +21,23 @@ pub(super) struct AdmissionBarrier {
 
 impl AdmissionBarrier {
     fn enter(self: &Arc<Self>) -> AdmissionGuard {
-        *self.active.lock().unwrap() += 1;
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
         AdmissionGuard(self.clone())
     }
 
     pub(super) fn drain(&self) {
         drop(
             self.drained
-                .wait_while(self.active.lock().unwrap(), |count| *count != 0)
-                .unwrap(),
+                .wait_while(
+                    self.active
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    |count| *count != 0,
+                )
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
     }
 }
@@ -38,7 +46,11 @@ pub(super) struct AdmissionGuard(Arc<AdmissionBarrier>);
 
 impl Drop for AdmissionGuard {
     fn drop(&mut self) {
-        let mut active = self.0.active.lock().unwrap();
+        let mut active = self
+            .0
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *active -= 1;
         if *active == 0 {
             self.0.drained.notify_all();
@@ -65,7 +77,10 @@ pub(super) struct Generation {
 
 impl Generation {
     pub fn dial(&self, credential: Vec<u8>) -> Result<u64, HirselStatus> {
-        let mut table = self.sessions.lock().unwrap();
+        let mut table = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if table.end.is_some() {
             return Err(HIRSEL_ENDED);
         }
@@ -86,11 +101,19 @@ impl Generation {
     }
 
     pub fn pipe(&self, id: u64) -> Option<Arc<Pipe>> {
-        self.sessions.lock().unwrap().pipes.get(&id).cloned()
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pipes
+            .get(&id)
+            .cloned()
     }
 
     pub fn hangup(&self, sid: u64) -> HirselStatus {
-        let mut table = self.sessions.lock().unwrap();
+        let mut table = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(pipe) = table.pipes.remove(&sid) else {
             return HIRSEL_STOPPED;
         };
@@ -101,7 +124,10 @@ impl Generation {
     }
 
     pub fn ended(&self, end: End) {
-        let mut table = self.sessions.lock().unwrap();
+        let mut table = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if table.end.is_none() {
             for pipe in table.pipes.values() {
                 pipe.end(end.clone(), true);
@@ -132,7 +158,9 @@ fn registry() -> &'static Mutex<Registry> {
 }
 
 pub(super) fn reserve_start() -> Option<u64> {
-    let mut r = registry().lock().unwrap();
+    let mut r = registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if !matches!(r.slot, Slot::Stopped) {
         return None;
     }
@@ -142,14 +170,22 @@ pub(super) fn reserve_start() -> Option<u64> {
 }
 
 pub(super) fn stopped() {
-    registry().lock().unwrap().slot = Slot::Stopped;
+    registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .slot = Slot::Stopped;
 }
 pub(super) fn publish(g: Arc<Generation>) {
-    registry().lock().unwrap().slot = Slot::Running(g);
+    registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .slot = Slot::Running(g);
 }
 
 pub(super) fn admit(id: u64) -> Option<(Arc<Generation>, AdmissionGuard)> {
-    let r = registry().lock().unwrap();
+    let r = registry()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Slot::Running(g) = &r.slot else {
         return None;
     };
@@ -161,14 +197,19 @@ pub(super) fn admit(id: u64) -> Option<(Arc<Generation>, AdmissionGuard)> {
 
 pub(super) fn stop(id: u64, out: &mut Output<'_>) -> HirselStatus {
     let g = {
-        let mut r = registry().lock().unwrap();
+        let mut r = registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Slot::Running(g) = &r.slot else {
             return HIRSEL_STOPPED;
         };
         if g.id != id {
             return HIRSEL_STOPPED;
         }
-        let mut table = g.sessions.lock().unwrap();
+        let mut table = g
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let end = table
             .end
             .clone()

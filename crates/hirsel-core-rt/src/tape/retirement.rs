@@ -52,6 +52,7 @@ pub(crate) fn register_udp_retirements(
 
 /// A replayed served UDP pool closed.
 #[unsafe(export_name = "hirsel_rt_recording_close_udp_pool")]
+#[expect(clippy::unwrap_used, reason = "a replayed close names a recorded pool")]
 fn close_udp_pool(owner: Group, ordinal: u64) {
     owner.with(|live| live.close_udp_pool(ordinal).unwrap());
 }
@@ -137,6 +138,7 @@ impl Live {
         }
     }
 
+    #[expect(clippy::unwrap_used, reason = "a replayed close names a recorded pool")]
     pub(super) fn close_udp_pool(&mut self, ordinal: u64) -> Result<(), Fault> {
         let entry = self
             .udp_retirements
@@ -152,6 +154,7 @@ impl Live {
         Ok(())
     }
 
+    #[expect(clippy::unwrap_used, reason = "the peeked retirement frame is next")]
     pub(super) fn replay_retirements(&mut self, owner: u64, payer: Payer) -> Vec<(Payer, u64)> {
         self.fresh_takes();
         let own = units::stream(self);

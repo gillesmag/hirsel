@@ -66,7 +66,9 @@ impl Run {
         // SAFETY: caller starts observation at single-threaded process entry.
         unsafe { std::env::remove_var("HIRSEL_LAWS") };
         let path = path?;
-        *ACTIVE.lock().unwrap() = Some(Observation {
+        *ACTIVE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Observation {
             calls: BTreeMap::new(),
             rows: Vec::new(),
             witnesses: BTreeMap::new(),
@@ -138,7 +140,11 @@ fn write_hex(output: &mut impl Write, text: &str) -> std::io::Result<()> {
 
 impl Drop for Run {
     fn drop(&mut self) {
-        if let Some(observation) = ACTIVE.lock().unwrap().take() {
+        if let Some(observation) = ACTIVE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             let _ = self.write(&observation);
         }
     }
@@ -151,7 +157,9 @@ impl Drop for Run {
 /// `label` borrows an initialized String carrier and its UTF-8 bytes through the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_law_witness(label: *const u8, cond: u8) {
-    let mut active = ACTIVE.lock().unwrap();
+    let mut active = ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(observation) = active.as_mut() else {
         return;
     };
@@ -209,6 +217,11 @@ fn failure(read: &impl Fn(u64, u64) -> u64, base: u64, fields: &[u64]) -> (u64, 
 /// words, and each offset of the active variant points to initialized bytes in
 /// `value`. Both borrows end on return. The context pointer is an identity only.
 #[unsafe(no_mangle)]
+#[expect(
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "an observed call is registered at its start"
+)]
 pub unsafe extern "C" fn hirsel_core_law_observe(
     context: *const hirsel_rt_kernel::Context,
     operation: u64,
@@ -218,7 +231,9 @@ pub unsafe extern "C" fn hirsel_core_law_observe(
     words: *const u64,
     len: usize,
 ) {
-    let mut active = ACTIVE.lock().unwrap();
+    let mut active = ACTIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(observation) = active.as_mut() else {
         return;
     };

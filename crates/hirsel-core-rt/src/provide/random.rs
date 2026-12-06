@@ -13,6 +13,7 @@ use std::{slice, sync::Mutex};
 /// # Safety
 /// This provider is a run-pinned virtual Random cell.
 #[unsafe(export_name = "hirsel_rt_port_fill_random")]
+#[expect(clippy::unreachable, reason = "a Random cell")]
 unsafe fn fill_virtual(provider: &Provider, handle: u64, out: &mut [u8]) -> Result<(), ()> {
     let Cell::Random(random) = (unsafe { cell(provider.state) }) else {
         unreachable!("a Random cell");

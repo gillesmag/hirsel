@@ -67,7 +67,7 @@ pub(in crate::tape) fn word(
             Ok(grants
                 .secrets()
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .arrived(Origin { made, stream }, policy))
         }
         (CAPABILITY, 1) => capability(live, at, c),
@@ -117,7 +117,7 @@ fn capability(
             .run_grants()
             .unit_net_rules
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(rules);
     }
     // A read-only Dir keeps its restriction where it arrives: its word

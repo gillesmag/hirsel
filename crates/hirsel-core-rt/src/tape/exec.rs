@@ -33,6 +33,10 @@ pub(super) fn arguments(launch: &LogicalLaunch<'_>) -> Vec<u8> {
     out
 }
 
+#[expect(
+    clippy::unreachable,
+    reason = "the compiler emits only canonical exec values"
+)]
 pub(super) unsafe fn canonical(r: &Request) -> Args {
     match r.operation {
         EXEC_SPAWN => {
@@ -104,6 +108,7 @@ pub(super) fn snapshot(profiles: &BTreeMap<String, PinnedProfile>) -> Vec<u8> {
     out
 }
 
+#[expect(clippy::unwrap_used, reason = "counts fit the u32 wire field")]
 fn count(out: &mut Vec<u8>, n: usize) {
     out.extend_from_slice(&u32::try_from(n).unwrap().to_le_bytes());
 }

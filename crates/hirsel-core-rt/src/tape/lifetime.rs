@@ -53,6 +53,7 @@ impl Tape {
         Ok((tape, stored.arg))
     }
 
+    #[expect(clippy::expect_used, reason = "an indexed stream")]
     pub(super) unsafe fn open_with_startup(
         revision: [u8; 32],
         input: TapeInput<'_>,
@@ -246,6 +247,7 @@ impl Tape {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "an armed tape holds its live state")]
 pub(super) fn finish(
     cell: &'static Cell,
     expected_generation: u32,

@@ -142,6 +142,7 @@ pub(super) fn answer(p: &Port, call: &PortCall, tag: u64, w: [u64; 6]) -> Option
     Some(out)
 }
 
+#[expect(clippy::expect_used, reason = "a live call or handle is registered")]
 pub(super) fn reply(
     mut p: MutexGuard<'_, Port>,
     id: u64,
@@ -167,6 +168,10 @@ pub(super) fn reply(
 }
 
 /// True when the receive must wait again because ingress discarded its entire batch.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a delivered address was checked on receipt"
+)]
 fn deliver(
     p: &mut Port,
     id: u64,
@@ -203,6 +208,10 @@ fn deliver(
 }
 
 #[unsafe(export_name = "hirsel_rt_port_release_udp")]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a released UDP handle belongs to a net port"
+)]
 fn release_udp(provider: &Provider, key: u64, retirement: Retirement) {
     let port = net_port(provider).unwrap();
     let mut p = lock(port);
@@ -229,6 +238,7 @@ fn release_udp(provider: &Provider, key: u64, retirement: Retirement) {
 /// # Safety
 /// The server owns the typed port, call, and staged packet list.
 #[unsafe(no_mangle)]
+#[expect(clippy::unwrap_used, reason = "a live call or handle is registered")]
 pub unsafe extern "C" fn hirsel_core_udp_fill_packets(
     context: *mut Context,
     served_key: u64,

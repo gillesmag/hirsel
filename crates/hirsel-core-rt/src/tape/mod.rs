@@ -646,6 +646,7 @@ impl Tape {
         hirsel_rt_host::secret::sink::MacTape::new(self.cell.provider, handle(self.generation, 0))
     }
 
+    #[expect(clippy::unwrap_used, reason = "an armed tape holds its live state")]
     fn bind_replay_net_rules(&self, handle: u64, rules: u64) {
         let mut state = self.cell.lock();
         let live = state.live.as_mut().unwrap();
@@ -697,6 +698,10 @@ impl Tape {
         }
         Ok(out)
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     fn grant(
         &self,
         kind: u8,

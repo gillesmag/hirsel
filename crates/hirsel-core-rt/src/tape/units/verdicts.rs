@@ -27,12 +27,17 @@ static ENDED: Condvar = Condvar::new();
 
 /// A helper stream started replaying: the replay's end waits for its verdict.
 pub(crate) fn started() {
-    BOARD.lock().unwrap().running += 1;
+    BOARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .running += 1;
 }
 
 /// A started helper stream's verdict: its line, or None for `Sealed`.
 pub(crate) fn ended(unit: &str, line: Option<String>) {
-    let mut board = BOARD.lock().unwrap();
+    let mut board = BOARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     board.running = board.running.saturating_sub(1);
     board.lines.extend(line.map(|line| (unit.to_owned(), line)));
     if board.running == 0 {
@@ -48,11 +53,19 @@ pub(crate) fn ended(unit: &str, line: Option<String>) {
 
 /// The verdict of a unit no stream replays: a missing stream's.
 pub(crate) fn unstarted(unit: &str, line: String) {
-    BOARD.lock().unwrap().lines.push((unit.to_owned(), line));
+    BOARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .lines
+        .push((unit.to_owned(), line));
 }
 
 /// A helper's replay ended at its verdict. The pool can run another unit
 /// while this one stays parked until the process exits.
+#[expect(
+    clippy::unreachable,
+    reason = "a reply without a producer cannot complete"
+)]
 pub(crate) fn park() -> ! {
     if hirsel_rt_kernel::units::in_unit() {
         Reply::new().wait();
@@ -69,7 +82,9 @@ pub(crate) fn conclude(stderr: i32, root: Option<String>) -> bool {
     if hirsel_rt_kernel::units::in_unit() {
         let reply = Reply::new();
         let needs_wait = {
-            let mut board = BOARD.lock().unwrap();
+            let mut board = BOARD
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let running = board.running != 0;
             if running {
                 assert!(board.waiting.replace(Waiter(&reply)).is_none());
@@ -82,11 +97,18 @@ pub(crate) fn conclude(stderr: i32, root: Option<String>) -> bool {
     } else {
         drop(
             ENDED
-                .wait_while(BOARD.lock().unwrap(), |board| board.running != 0)
-                .unwrap(),
+                .wait_while(
+                    BOARD
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    |board| board.running != 0,
+                )
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
     }
-    let mut board = BOARD.lock().unwrap();
+    let mut board = BOARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut lines = std::mem::take(&mut board.lines);
     lines.extend(root.map(|line| ("root".to_owned(), line)));
     lines.sort_by_cached_key(|(unit, _)| order(unit));

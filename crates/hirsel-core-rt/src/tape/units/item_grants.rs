@@ -75,6 +75,7 @@ pub(in crate::tape) struct Designation {
 
 impl Designation {
     /// Designate the word on `provider`, the receiving unit's cell.
+    #[expect(clippy::expect_used, reason = "a recorded Cred grant parses")]
     pub(in crate::tape) fn apply(&self, provider: *const Provider, registry: &mut Registry) {
         let handle = match &self.cred {
             None => self.handle,
@@ -86,7 +87,12 @@ impl Designation {
                         .expect("a recorded Cred grant parses"),
                 );
                 let pointer = &*bound as *const hirsel_rt_host::cred::Granted as u64;
-                registry.run_grants().unit_creds.lock().unwrap().push(bound);
+                registry
+                    .run_grants()
+                    .unit_creds
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(bound);
                 pointer
             }
         };
@@ -214,7 +220,13 @@ unsafe fn grant(
                 dir_read_only: dir.read_only,
             });
         }
-        if let Some(&kind) = registry.run_grants().host_grants.lock().unwrap().get(&word) {
+        if let Some(&kind) = registry
+            .run_grants()
+            .host_grants
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&word)
+        {
             return host(provider, grant.handle, kind);
         }
         (provider, grant.handle)
@@ -297,6 +309,7 @@ unsafe fn grant(
 /// to that object, so it returns here like any bound Dir. Its run word is the
 /// host's, which replay mints where it first returns. Recorded and replayed
 /// alike.
+#[expect(clippy::expect_used, reason = "ordinals start at 1")]
 pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, created: usize) {
     if !matches!(op, MKDTEMP | OPEN_DIR) {
         return;

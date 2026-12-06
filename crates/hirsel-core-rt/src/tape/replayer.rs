@@ -1,6 +1,7 @@
 use super::*;
 
 impl Replayer {
+    #[expect(clippy::unwrap_used, reason = "the lookahead was just filled")]
     pub(super) fn peek(&mut self) -> Result<&Frame, Fault> {
         if self.lookahead.is_none() {
             self.lookahead = Some(self.next()?);

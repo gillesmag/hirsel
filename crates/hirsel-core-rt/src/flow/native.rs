@@ -185,6 +185,10 @@ fn wire(result: Result<Endpoint, WireError>) -> [u64; 4] {
 /// The current fiber exclusively owns `context` and `flow`. The compiler
 /// supplies the command's word arguments and four writable result words.
 #[unsafe(no_mangle)]
+#[expect(
+    clippy::unreachable,
+    reason = "New and Finish are answered before dispatch"
+)]
 pub unsafe extern "C" fn hirsel_core_flow(
     context: *mut Context,
     flow: *mut u8,
@@ -339,6 +343,7 @@ type FlowCases = unsafe extern "C" fn(*mut Context, *mut u8);
 /// # Safety
 /// The fixture pins its state through the synchronous callback.
 #[cfg(feature = "testing")]
+#[expect(clippy::unwrap_used, reason = "a flow case starts on a fresh context")]
 unsafe fn run_flow_cases(bytes: u64, state: *mut u8, body: FlowCases) {
     #[derive(Clone, Copy)]
     struct Call {

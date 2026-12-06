@@ -26,6 +26,10 @@ fn take_text(result: &mut MainResult) -> Option<Box<[u8]>> {
 /// `value` is the entry's live `Result`, `program` the `len` bytes the build
 /// encoded for its `E`, and `out` the run's MainResult.
 #[unsafe(no_mangle)]
+#[expect(
+    clippy::expect_used,
+    reason = "the build encodes the entry text program"
+)]
 pub unsafe extern "C" fn hirsel_core_main_error(
     _context: *mut Context,
     value: *const u8,
@@ -73,7 +77,12 @@ pub unsafe extern "C" fn hirsel_core_front_session(context: *mut Context) -> u64
     }
     let fd = hirsel_rt_kernel::run_stop::current_execution()
         .and_then(|e| e.serving_startup())
-        .and_then(|s| s.front.lock().unwrap().take());
+        .and_then(|s| {
+            s.front
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        });
     unsafe { adopt_startup_stream(context, fd) }
 }
 
@@ -531,6 +540,10 @@ unsafe fn run_pinned_root(
 pub extern "C" fn hirsel_core_test_io_sweep() {}
 
 #[cfg_attr(hirsel_runtime_size, optimize(size))]
+#[cfg_attr(
+    feature = "testing",
+    expect(clippy::expect_used, reason = "test metering is a test harness hook")
+)]
 unsafe fn run_prepared_config(
     config: &Config,
     entry: Entry,
@@ -841,7 +854,9 @@ static PIPE_STATE: std::sync::Mutex<PipeState> = std::sync::Mutex::new(PipeState
 struct PipePolicy;
 impl PipePolicy {
     fn enter() -> Self {
-        let mut state = PIPE_STATE.lock().unwrap();
+        let mut state = PIPE_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.users == 0 {
             // SAFETY: initialized actions, valid signal; kernel copies both structures.
             unsafe {
@@ -865,7 +880,9 @@ impl PipePolicy {
 }
 impl Drop for PipePolicy {
     fn drop(&mut self) {
-        let mut state = PIPE_STATE.lock().unwrap();
+        let mut state = PIPE_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.users -= 1;
         if state.users == 0 {
             // SAFETY: the final run restores exactly the host action saved at entry.

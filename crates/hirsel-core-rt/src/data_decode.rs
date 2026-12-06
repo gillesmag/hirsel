@@ -42,6 +42,10 @@ unsafe fn borrowed<'a>(header: *const hirsel_rt_kernel::provider::Buffer) -> &'a
 /// FORM supplies live borrowed Witness and Bytes headers, the exact writable
 /// result slot described by the witness, and the exclusively running context.
 #[unsafe(no_mangle)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a decode holds its journal until it settles"
+)]
 pub unsafe extern "C" fn hirsel_core_data_decode(
     cx: *mut Context,
     witness: *const hirsel_rt_kernel::provider::Buffer,
@@ -185,6 +189,7 @@ pub unsafe extern "C" fn hirsel_core_data_decode(
     0
 }
 
+#[expect(clippy::unreachable, reason = "document errors are guest values")]
 fn refusal(cx: &mut Context, kind: ErrorKind, site: u64) -> u8 {
     match kind {
         ErrorKind::HostMemory => hirsel_rt_kernel::run_stop::stop_static(b"HostMemory"),

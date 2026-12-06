@@ -26,7 +26,10 @@ impl Cell {
                 }),
                 _ => None,
             });
-        *self.panic_stream.lock().unwrap() = stream;
+        *self
+            .panic_stream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = stream;
     }
 }
 

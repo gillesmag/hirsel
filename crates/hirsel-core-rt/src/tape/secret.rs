@@ -130,6 +130,7 @@ pub(super) unsafe fn redact_args(r: &Request) -> Args {
 }
 
 /// A derivation records designations and public inputs only.
+#[expect(clippy::unwrap_used, reason = "a KDF secret records its derivation")]
 pub(super) unsafe fn kdf_args(r: &Request) -> Args {
     // SAFETY: the derivation adapter pins its request for issue.
     let kdf = unsafe { &*r.path.cast::<hirsel_rt_host::secret::kdf::KdfRequest<'_>>() };

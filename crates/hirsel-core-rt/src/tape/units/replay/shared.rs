@@ -28,6 +28,11 @@ pub(crate) fn taken(group: Option<Group>, set: u64, key: u64, taken: Taken<'_>) 
 }
 
 /// The next `TAKE`, when it is due at this point and `wanted`.
+#[expect(
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Option<Frame> {
     if !take_at(live, pump) {
         return None;
@@ -70,6 +75,7 @@ fn due(live: &mut Live, pump: bool, wanted: impl Fn(&Arrival<'_>) -> bool) -> Op
 /// The wake due at this scheduler pump, if the stream's next frame is one:
 /// the shared receive it wakes.
 #[unsafe(export_name = "hirsel_rt_recording_shared_ready_due")]
+#[expect(clippy::unreachable, reason = "due matched a shared-ready take")]
 pub(crate) fn ready_due(group: Group) -> Option<(u64, Frame)> {
     if !group.due_before_turn() {
         return None;
@@ -91,6 +97,7 @@ pub(crate) fn ready_due(group: Group) -> Option<(u64, Frame)> {
 /// is one of `set`: the socket's name and what it got. None is a take that
 /// found nothing, which the recording did not write.
 #[unsafe(export_name = "hirsel_rt_recording_shared_taken_due")]
+#[expect(clippy::unreachable, reason = "due matched a shared-taken take")]
 pub(crate) fn taken_due(group: Group, set: u64) -> Option<(u64, Piece, Frame)> {
     if !group.due_before_turn() {
         return None;
@@ -133,6 +140,7 @@ pub(crate) fn sent(group: Option<Group>, set: u64, key: u64, sent: Sent) {
 /// send that would block or a wake that was not there, which the recording
 /// did not write.
 #[unsafe(export_name = "hirsel_rt_recording_shared_sent_due")]
+#[expect(clippy::unreachable, reason = "due matched a shared-sent take")]
 pub(crate) fn sent_due(
     group: Group,
     set: u64,

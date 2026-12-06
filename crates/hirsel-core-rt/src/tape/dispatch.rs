@@ -101,6 +101,11 @@ pub(super) unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, tok
     unsafe { cell.hooks.issue(cell, request, token) }
 }
 
+#[expect(
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "a recording run holds its recorder"
+)]
 pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step {
     if r.operation == CLOSE_CALL {
         let Some(group) =
@@ -272,6 +277,10 @@ pub(super) unsafe fn issue_in(cell: &Cell, r: &mut Request, token: u64) -> Step 
 }
 
 /// Answer one issue from the next frame (section 4.2's issue check first).
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 unsafe fn replay(
     live: &mut Live,
     generation: u32,
@@ -419,6 +428,10 @@ pub(super) unsafe extern "C" fn abort(
     // SAFETY: scheduler pins the operation and calls outside any task.
     unsafe { complete(state, r, token, Some(why)).outcome }
 }
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 unsafe fn complete(state: *mut u8, r: *mut Request, token: u64, why: Option<u8>) -> Step {
     let cell = cell_of(state);
     let key = r as usize;

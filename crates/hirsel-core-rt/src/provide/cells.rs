@@ -214,6 +214,10 @@ pub(crate) fn dir_objects_of(provider: &Provider, root: u64) -> Option<Vec<DirOb
 }
 
 impl Cells {
+    #[expect(
+        clippy::expect_used,
+        reason = "the cell table is installed by its owner"
+    )]
     pub(super) fn for_run(run: &hirsel_rt_host::host_file::RunGrants) -> &Self {
         let state: &dyn std::any::Any = &**run.cells.get_or_init(|| Box::<Self>::default());
         state
@@ -478,6 +482,7 @@ pub(crate) fn retire_dir_next(provider: Provider, root: u64, token: u64) {
 }
 
 /// Reinitialize a withdrawn slot with a new cell of its kind.
+#[expect(clippy::unreachable, reason = "a free slot is reused by its own kind")]
 fn refill(slot: &Slot, cell: Cell, generation: u64) {
     match (&slot.cell, cell) {
         (Cell::Clock(old), Cell::Clock(new)) => {
@@ -572,6 +577,10 @@ mod port_slot_tests;
 /// `Served` key; a refusal answers as `Cells::add`.
 /// # Safety
 /// Context is running.
+#[cfg_attr(
+    feature = "record",
+    expect(clippy::unreachable, reason = "provide_port allocated a port")
+)]
 pub(super) unsafe fn provide_port(
     context: *mut Context,
     n: u64,

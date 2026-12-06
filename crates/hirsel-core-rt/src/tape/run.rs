@@ -340,6 +340,11 @@ impl Run {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a prepared run holds its tape and checked secret policies"
+)]
 unsafe extern "C" fn invoke(
     context: *mut Context,
     config: *const Config,
@@ -526,7 +531,7 @@ unsafe extern "C" fn invoke(
                                 .run_grants()
                                 .secrets()
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .register(secret)
                         } else if req.kind == entry::CRED && !run.launch.is_describe() {
                             let granted = if run.mode == 0 {

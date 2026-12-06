@@ -97,7 +97,9 @@ pub(super) unsafe fn delivered(live: &Live, r: &Request, object: u64, count: usi
         }
         _ => return,
     };
-    let mut capture = capture.lock().unwrap();
+    let mut capture = capture
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if capture.failed {
         return;
     }
@@ -126,7 +128,9 @@ pub(in crate::tape) fn finish(status: u8) -> u8 {
     if status == 0
         && let Some(capture) = CAPTURE.get()
     {
-        let capture = capture.lock().unwrap();
+        let capture = capture
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !capture.failed {
             let complete = capture
                 .files

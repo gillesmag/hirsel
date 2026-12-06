@@ -26,6 +26,10 @@ impl Live {
     }
 
     /// Whether this replay's next frame is a `TURN` at or after this event.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     fn turn_ahead(&self) -> bool {
         self.replaying()
             && matches!(
@@ -49,6 +53,10 @@ impl Live {
     /// stream. Until then `turn` returns its plain event, and no refund
     /// `TAKE` or `RETIRED` is due. Zero while the next frame is unread, so
     /// the first poll after a frame is taken reads the next one.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     fn slack(&self) -> u64 {
         if !self.replaying() {
             return u64::MAX;
@@ -137,7 +145,10 @@ impl Cell {
     }
 
     pub(super) fn lock(&self) -> Locked<'_> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let pace = Pace(self.pace.fetch_and(Pace::CLOSE, Ordering::Relaxed));
         if let Some(live) = state.live.as_mut() {
             live.fold(pace);

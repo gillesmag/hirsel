@@ -52,7 +52,10 @@ struct DialCapture {
 static DIALING: Mutex<Option<HashMap<usize, Arc<LifecycleBridge>>>> = Mutex::new(None);
 
 fn dialing<R>(f: impl FnOnce(&mut HashMap<usize, Arc<LifecycleBridge>>) -> R) -> R {
-    f(DIALING.lock().unwrap().get_or_insert_with(HashMap::new))
+    f(DIALING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_or_insert_with(HashMap::new))
 }
 
 pub fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Client) {
@@ -63,7 +66,10 @@ pub fn maybe_capture_dialer(client: &hirsel_rt_kernel::unit::ledger::conn::Clien
     let Some(bridge) = dialing(|d| d.get(&key).cloned()) else {
         return;
     };
-    let mut dial = bridge.dial.lock().unwrap();
+    let mut dial = bridge
+        .dial
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if dial.armed == Some(hirsel_rt_kernel::unit::current_key()) {
         dial.armed = None;
         if super::dial::is_dialer(client) {
@@ -85,7 +91,10 @@ impl Dialing {
 
     fn take(&self) -> Option<OwnedClient> {
         let bridge = dialing(|d| d.get(&self.0).cloned())?;
-        let mut dial = bridge.dial.lock().unwrap();
+        let mut dial = bridge
+            .dial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         dial.armed = None;
         dial.captured.take()
     }
@@ -132,29 +141,45 @@ impl LifecycleBridge {
     }
 
     pub(crate) fn set_spontaneous_end_hook(&self, hook: Box<dyn FnOnce(u32, Vec<u8>) + Send>) {
-        let state = self.state.lock().unwrap();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let LaunchStatus::Ended { code, reason } = &*state {
             let (code, reason) = (*code, reason.as_bytes().to_vec());
             drop(state);
             hook(code, reason);
         } else {
-            *self.on_spontaneous_end.lock().unwrap() = Some(hook);
+            *self
+                .on_spontaneous_end
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
         }
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a launch event has its fixed-width words"
+    )]
     fn on_emit(&self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
         match bytes[0] {
             1 => {
-                *self.dial.lock().unwrap() = DialCapture {
+                *self
+                    .dial
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = DialCapture {
                     armed: Some(hirsel_rt_kernel::unit::current_key()),
                     captured: None,
                 }
             }
             2 if bytes.len() == 9 => {
-                let mut g = self.state.lock().unwrap();
+                let mut g = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if matches!(*g, LaunchStatus::Starting) {
                     *g = LaunchStatus::Ready(u64::from_le_bytes(bytes[1..].try_into().unwrap()));
                     self.cv.notify_all();
@@ -162,7 +187,10 @@ impl LifecycleBridge {
             }
             3 => {
                 let text = String::from_utf8_lossy(&bytes[1..]).into_owned();
-                let mut g = self.state.lock().unwrap();
+                let mut g = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if matches!(*g, LaunchStatus::Starting) {
                     *g = LaunchStatus::Refused(text);
                     self.cv.notify_all();
@@ -174,7 +202,10 @@ impl LifecycleBridge {
                 let reason = format!(
                     "PlaceCapacity(Room {{ requested: {requested}, available: {available} }})"
                 );
-                let mut g = self.state.lock().unwrap();
+                let mut g = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if matches!(*g, LaunchStatus::Starting) {
                     *g = LaunchStatus::Refused(reason);
                     self.cv.notify_all();
@@ -216,7 +247,10 @@ impl LifecycleBridge {
         };
 
         let hook = {
-            let mut g = self.state.lock().unwrap();
+            let mut g = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match *g {
                 LaunchStatus::Starting => {
                     *g = LaunchStatus::Refused(if reason.is_empty() {
@@ -238,7 +272,10 @@ impl LifecycleBridge {
                     };
                     self.cv.notify_all();
                     if !host_stopping {
-                        self.on_spontaneous_end.lock().unwrap().take()
+                        self.on_spontaneous_end
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
                     } else {
                         None
                     }
@@ -252,7 +289,10 @@ impl LifecycleBridge {
     }
 
     fn append_diag(&self, bytes: &[u8]) {
-        let mut g = self.diag.lock().unwrap();
+        let mut g = self
+            .diag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if g.len() < super::account::TERMINAL_TEXT_BYTES {
             let take = bytes
                 .len()
@@ -262,7 +302,10 @@ impl LifecycleBridge {
     }
 
     fn diag_string(&self) -> String {
-        let diag = self.diag.lock().unwrap();
+        let diag = self
+            .diag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let text = String::from_utf8_lossy(&diag);
         let end = text.floor_char_boundary(super::account::TERMINAL_TEXT_BYTES.min(text.len()));
         text[..end].trim().to_owned()
@@ -331,6 +374,7 @@ unsafe extern "C" fn embed_emit(state: *mut u8, data: *const u8, len: usize) -> 
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "an embedded build holds its compiler")]
 fn build_embed_process(
     program: &EmbedProgram,
     digest: Option<[u8; 32]>,
@@ -541,6 +585,10 @@ impl LaunchedPlace {
     /// Step 4 of `start`: validate ISA, grants, descriptors, arm fault handler,
     /// spawn place worker, and wait up to `start_timeout_ms` for Ready + Dialer.
     #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::unwrap_used,
+        reason = "the worker and launcher channels outlive each other"
+    )]
     pub(crate) fn start(
         program: &EmbedProgram,
         parameter_names: &[&str],
@@ -649,7 +697,10 @@ impl LaunchedPlace {
                     )?
                 };
                 if let Err(reason) = run() {
-                    let mut state = bridge_for_worker.state.lock().unwrap();
+                    let mut state = bridge_for_worker
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     *state = LaunchStatus::Refused(reason);
                     bridge_for_worker.cv.notify_all();
                 }
@@ -667,7 +718,10 @@ impl LaunchedPlace {
         // Wait up to `start_timeout_ms` for Ready or Refused.
         let deadline = Instant::now() + Duration::from_millis(u64::from(start_timeout_ms));
         let status = {
-            let mut g = bridge.state.lock().unwrap();
+            let mut g = bridge
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             loop {
                 match &*g {
                     LaunchStatus::Ready(max_frame) => break Ok(*max_frame),
@@ -678,7 +732,10 @@ impl LaunchedPlace {
                         if now >= deadline {
                             break Err("PlaceTimedOut".to_owned());
                         }
-                        let (next, _) = bridge.cv.wait_timeout(g, deadline - now).unwrap();
+                        let (next, _) = bridge
+                            .cv
+                            .wait_timeout(g, deadline - now)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         g = next;
                     }
                 }
@@ -712,7 +769,12 @@ impl LaunchedPlace {
     pub(crate) fn stop_gracefully_and_join(&self) {
         self.bridge.host_stopping.store(true, Ordering::Release);
         notify_process_stop(&self.stop_trigger, &self.generation_end);
-        if let Some(join) = self.worker.lock().unwrap().take() {
+        if let Some(join) = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "teardown: the worker's panic was already reported on its own thread"
@@ -727,7 +789,12 @@ impl LaunchedPlace {
         self.bridge.host_stopping.store(true, Ordering::Release);
         self.generation_end.request_host_stop();
         notify_process_stop(&self.stop_trigger, &self.generation_end);
-        if let Some(join) = self.worker.lock().unwrap().take() {
+        if let Some(join) = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             #[expect(
                 clippy::disallowed_methods,
                 reason = "teardown: the worker's panic was already reported on its own thread"

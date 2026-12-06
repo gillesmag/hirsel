@@ -161,6 +161,10 @@ impl Closes {
         Ok(())
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replayed call is held until its reply"
+    )]
     pub(super) fn take(&mut self, key: CloseKey) -> Result<Option<Out>, Fault> {
         while !self.contains(key) {
             let Some((at, frame)) = self.scan_next()? else {
@@ -236,6 +240,10 @@ impl Closes {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(super) fn replay_close(
     live: &mut Live,
     generation: u32,

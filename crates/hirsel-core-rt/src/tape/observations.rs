@@ -91,6 +91,11 @@ fn observe_deadline(
 }
 
 impl Live {
+    #[expect(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     pub(super) fn observe(
         &mut self,
         task: u64,

@@ -79,6 +79,10 @@ pub(in crate::tape) fn derived(live: &mut Live, parent: usize, created: usize) {
 
 /// Activate each mount at the first successful check of its crossing frame,
 /// including a refused send. A receiver may replay with the home absent.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a taped run holds its recorder or replayer"
+)]
 pub(in crate::tape) fn crossed(
     group: Option<hirsel_rt_kernel::recording::group::Group>,
     mounts: &[dir_grants::Mount],
@@ -257,6 +261,7 @@ pub(in crate::tape) fn crossed(
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
 fn crossing_failed(group: hirsel_rt_kernel::recording::group::Group, reason: &'static str) {
     group.with(|live| {
         if live.mode == Mode::Record {

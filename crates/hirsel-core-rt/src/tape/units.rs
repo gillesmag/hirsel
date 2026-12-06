@@ -208,6 +208,7 @@ impl Live {
         self.objects.len() as u64
     }
 
+    #[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
     pub(in crate::tape) fn take(&mut self, point: TakePoint, body: TakeBody) {
         self.fresh_takes();
         let gap = self.schedule.events - self.schedule.last;
@@ -222,6 +223,7 @@ impl Live {
         });
     }
 
+    #[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
     fn cut(&mut self, why: &'static str) {
         self.recorder.as_mut().unwrap().cut(why);
     }
@@ -233,6 +235,7 @@ impl Live {
         self.schedule.last = position;
     }
 
+    #[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
     fn unit_op(&mut self, task: u64, op: u8, object: u64, args: Args, value: u64) {
         self.unit_commit(task);
         let out = Out {
@@ -361,6 +364,7 @@ pub(crate) fn client_new(group: Option<Group>, client: usize) {
 }
 
 /// A drop's `CLOSE`: written, or in a replay checked.
+#[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
 fn close_frame(live: &mut Live, object: u64) {
     let args = Args::Literal(Vec::new());
     if live.replaying() {
@@ -642,6 +646,7 @@ pub(super) fn arrive(
 /// A send, or why it is not recorded: `CONN_SEND` or `CONN_TRY_SEND` as an
 /// `OP` with its outcome, or a waiting `CONN_SEND`'s `ISSUE` (`waiting` its id).
 #[unsafe(export_name = "hirsel_rt_recording_send")]
+#[expect(clippy::unwrap_used, reason = "a recording run holds its recorder")]
 pub(crate) fn send(
     group: Option<Group>,
     op: u8,
@@ -722,6 +727,7 @@ fn cell_at(group: Option<Group>) -> usize {
 /// its `files` are null or the receiving unit's host files, reached only
 /// from that unit's thread.
 #[unsafe(export_name = "hirsel_rt_recording_take")]
+#[expect(clippy::expect_used, reason = "a recording run holds its recorder")]
 pub(crate) unsafe fn take(group: Option<Group>, pump: bool, arrival: Arrival<'_>) {
     let registry_of = |files: *mut hirsel_core_net::Sockets| {
         if files.is_null() {

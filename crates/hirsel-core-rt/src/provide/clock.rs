@@ -15,6 +15,7 @@ use hirsel_rt_kernel::tasks::channel_clock::{self, ChannelClock};
 /// # Safety
 /// The provider is live and belongs to a Clock capability.
 #[unsafe(export_name = "hirsel_rt_provider_retire_deadline")]
+#[expect(clippy::unreachable, reason = "a Clock designates a clock cell")]
 unsafe fn retire_deadline(provider: &Provider, token: u64) {
     if owns(provider) {
         // SAFETY: the provided Clock pins its cell.
@@ -209,6 +210,7 @@ fn clock_cell(clock: ChannelClock) -> *const Mutex<ClockCell> {
 /// # Safety
 /// The provider is live and belongs to a Clock capability.
 #[unsafe(export_name = "hirsel_rt_channel_clock_of")]
+#[expect(clippy::unreachable, reason = "a Clock designates a clock cell")]
 unsafe fn channel_clock_of(provider: &Provider, handle: u64) -> Option<ChannelClock> {
     if !owns(provider) {
         return None;

@@ -49,12 +49,16 @@ static PROGRAM: RwLock<Option<&'static EmbedProgram>> = RwLock::new(None);
 
 /// Register the compiled program served by `hirsel_embed_v3_*`.
 pub fn register_program(program: &'static EmbedProgram) {
-    *PROGRAM.write().unwrap() = Some(program);
+    *PROGRAM
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(program);
 }
 
 /// Look up the currently registered embedded program.
 pub(crate) fn current_program() -> Option<&'static EmbedProgram> {
-    *PROGRAM.read().unwrap()
+    *PROGRAM
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Called by `units_lang.rs::hirsel_core_conn_new` to capture the embedded place's

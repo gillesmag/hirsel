@@ -71,6 +71,10 @@ pub unsafe extern "C" fn hirsel_core_contain_leave(context: *mut Context, layers
 }
 
 #[inline(always)]
+#[expect(
+    clippy::panic,
+    reason = "the compiler emits only the layers it entered"
+)]
 unsafe fn leave_layers(context: *mut Context, mut layers: u64) {
     while layers != 0 {
         // SAFETY: each entry is called under the contract of its own row.

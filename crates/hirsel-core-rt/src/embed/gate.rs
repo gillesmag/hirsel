@@ -46,7 +46,10 @@ impl PipeGate {
 
     /// Records the I/O thread's holdings for one session after a step.
     pub fn observe(&self, held: u64) {
-        let mut bytes = self.bytes.lock().unwrap();
+        let mut bytes = self
+            .bytes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *bytes = (held, bytes.1.max(held));
     }
 }
@@ -112,7 +115,11 @@ pub unsafe extern "C" fn hirsel_embed_gate_bytes(
         return HIRSEL_ABI_MISMATCH;
     };
     with_pipe(generation, session, |g, pipe| {
-        let mut bytes = pipe.gate.bytes.lock().unwrap();
+        let mut bytes = pipe
+            .gate
+            .bytes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if reset != 0 {
             bytes.1 = bytes.0;
         }

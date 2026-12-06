@@ -5,6 +5,7 @@ use super::*;
 ///
 /// # Safety
 /// The port lock pins the unsettled request. Released has no request.
+#[expect(clippy::expect_used, reason = "a Dir call has a typed operation")]
 pub(super) unsafe fn dir_fields(call: &PortCall) -> [&[u8]; 2] {
     let empty: &[u8] = &[];
     // SAFETY: only operations with an input field access the caller.

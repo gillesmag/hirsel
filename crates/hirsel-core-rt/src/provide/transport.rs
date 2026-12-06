@@ -32,6 +32,7 @@ pub unsafe extern "C" fn hirsel_core_port_next(
 }
 
 /// The port, call id and port provider state a live `Call` key designates.
+#[expect(clippy::unreachable, reason = "a Call designates a port")]
 pub(super) unsafe fn call_of<'a>(
     context: *mut Context,
     call: u64,
@@ -154,6 +155,7 @@ pub unsafe extern "C" fn hirsel_core_port_fill(
     }
 }
 
+#[expect(clippy::expect_used, reason = "a live call or handle is registered")]
 fn fill_live(
     port: &Mutex<Port>,
     id: u64,
@@ -253,6 +255,12 @@ pub unsafe extern "C" fn hirsel_core_port_reply(
 }
 
 /// The Call's registry key was consumed before committing its live reply.
+#[expect(
+    clippy::expect_used,
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "a live call or handle is registered"
+)]
 unsafe fn reply_live(
     context: *mut Context,
     provider: Provider,

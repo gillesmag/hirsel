@@ -50,6 +50,10 @@ pub(super) fn replaying<R>(group: Option<Group>, f: impl FnOnce(&mut Live) -> R)
 impl Live {
     /// A drop's `CLOSE`, matched by its object wherever it fell among the
     /// stream's frames, as a provider close's is.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     pub(super) fn closed(&mut self, object: u64, args: &Args) {
         let rep = self.replayer.as_mut().unwrap();
         let closed = crate::tape::close_replay::CloseKey::new(op::CLOSE, object, args)
@@ -63,6 +67,11 @@ impl Live {
     /// A replayed unit operation, checked as a provider issue is: the
     /// stream's next frame is its `OP`, with this task, code, object and
     /// arguments. Its outcome value, or None once the replay has ended.
+    #[expect(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     pub(super) fn checked(&mut self, task: u64, op: u8, object: u64, args: &Args) -> Option<u64> {
         self.unit_commit(task);
         let rep = self.replayer.as_mut().unwrap();
@@ -120,6 +129,10 @@ impl Live {
     /// A replayed waiting send's `ISSUE`, checked as `checked` checks an `OP`:
     /// consumes 1 event (the issue commit, matching recording) and returns the
     /// `ISSUE`'s 1-based frame position, or None once the replay has ended.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     fn checked_issue(&mut self, task: u64, op: u8, object: u64, args: &Args) -> Option<u64> {
         self.unit_commit(task);
         let rep = self.replayer.as_mut().unwrap();
@@ -212,6 +225,10 @@ fn due_causes(causes: &[format::Cause<'_>]) -> Vec<DueCause> {
 }
 
 /// Validate the next TAKE's integrity and position before interpreting its arrival.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(super) fn take_at(live: &mut Live, pump: bool) -> bool {
     live.fresh_takes();
     let (events, last, count) = (live.schedule.events, live.schedule.last, live.takes.count);
@@ -301,6 +318,11 @@ pub(in crate::tape) unsafe fn install_arrived_sockets(
     }
 }
 
+#[expect(
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(in crate::tape) fn due(
     group: Option<Group>,
     pump: bool,
@@ -581,6 +603,10 @@ pub(in crate::tape) fn due(
 
 /// The unit's own connection with `ordinal`, as `then` delivers it; a take
 /// naming no connection of the unit ends the replay `Diverged(Take)`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 fn own_conn(
     live: &mut Live,
     frame: &Frame,
@@ -616,6 +642,10 @@ pub(crate) fn refuse_take(group: Option<Group>, why: &'static str) {
 
 /// End the replay `Diverged(Take)` at the take frame just consumed.
 #[unsafe(export_name = "hirsel_rt_replay_diverged_take")]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(crate) fn diverged_take(group: Option<Group>, why: &'static str) {
     replaying(group, |live| {
         let rep = live.replayer.as_mut().unwrap();
@@ -700,6 +730,10 @@ pub(crate) fn take_counted(
 /// Whether a replaying waiting send `id` settled `Withdrawn` at the next frame,
 /// so the cancelled sender observes cancellation before taking the settlement.
 #[unsafe(export_name = "hirsel_rt_replay_withdraw_wins")]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
     replaying(group, |live| {
         let Some((&pos, _)) = live
@@ -721,6 +755,11 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
 }
 
 /// The next refund `TAKE` due at this mailbox drain, if any, with its frame.
+#[expect(
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
     if !group.due_before_turn() {
         return None;
@@ -767,6 +806,10 @@ pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
 }
 
 /// End the replay `Diverged(Take)` for a refund `TAKE` that could not apply.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(crate) fn refund_mismatch(group: Group, frame: &Frame, why: &'static str) {
     replaying(Some(group), |live| {
         let rep = live.replayer.as_mut().unwrap();

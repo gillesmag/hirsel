@@ -10,6 +10,7 @@ pub(super) struct Binding {
     pub word: u64,
 }
 
+#[expect(clippy::expect_used, reason = "tape object ordinals fit u32")]
 pub(crate) fn created(registry: &mut Registry, word: u64, (provider, generation): (Provider, u64)) {
     let Some(group) = tasks::current_group() else {
         return;

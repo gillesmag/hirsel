@@ -216,6 +216,7 @@ unsafe fn open(
 
 /// A helper's `END`: the stream's next frame is `expected`, and nothing
 /// follows it.
+#[expect(clippy::unreachable, reason = "a helper END is matched before this")]
 pub(super) fn ended(rep: &mut Replayer, expected: &Frame) -> Result<(), Fault> {
     let Frame::HelperEnd {
         gap: at,
@@ -268,6 +269,7 @@ impl ReplayInput {
     /// The helper streams this replay starts, each as its own unit: every
     /// one the index holds, or the one `--unit` names. Each is read through
     /// its own file.
+    #[expect(clippy::expect_used, reason = "an indexed stream")]
     pub(super) fn helper_streams(&mut self) -> Result<Vec<Stream>, OpenError> {
         let (chosen, _) = self.chosen()?;
         let mut streams = Vec::new();

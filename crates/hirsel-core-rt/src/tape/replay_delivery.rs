@@ -48,6 +48,10 @@ impl ReadSpace {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a delivery payload starts with its flag"
+)]
 pub(super) unsafe fn replay_out(
     live: &mut Live,
     generation: u32,

@@ -105,6 +105,10 @@ impl Helper {
     /// # Safety
     /// `result` holds an initialized `R` of `bytes` bytes, with `owners`,
     /// when `failed` is false; `context` and its host files are live.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a taped run holds its recorder or replayer"
+    )]
     unsafe fn end(
         &self,
         failed: bool,
@@ -340,6 +344,11 @@ impl Recorder {
 /// # Safety
 /// `context` is the spawner's, and `input` holds its initialized input.
 #[unsafe(export_name = "hirsel_rt_helper_record")]
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a recording run holds its recorder"
+)]
 unsafe fn spawn(
     context: *const hirsel_rt_kernel::Context,
     n: u64,
@@ -515,6 +524,10 @@ fn unit_spawn_args(entry: &Entry) -> Vec<u8> {
     args
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "spawn arguments were checked when recorded"
+)]
 pub(super) fn spawn_mounts(args: &[u8]) -> Vec<format::DirMount> {
     let mut c = Cursor::new(args);
     c.bytes().expect("checked spawn descriptor");
@@ -530,6 +543,7 @@ pub(super) fn spawn_mounts(args: &[u8]) -> Vec<format::DirMount> {
 /// # Safety
 /// As for `spawn`.
 #[unsafe(export_name = "hirsel_rt_helper_replay_args")]
+#[expect(clippy::expect_used, reason = "a recorded entry is well formed")]
 unsafe fn replay_args(
     context: *const hirsel_rt_kernel::Context,
     n: u64,
@@ -684,6 +698,7 @@ const OTHER_ENTRY: &str =
 /// packed value (an item in a connection) passes `content`, its sequences'
 /// elements one after another in owner-row order; otherwise each sequence
 /// word points at them.
+#[expect(clippy::unwrap_used, reason = "a held word is 8 bytes")]
 pub(super) unsafe fn value(
     base: *const u8,
     x: &Cross,

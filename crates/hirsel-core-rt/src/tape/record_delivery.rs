@@ -3,6 +3,10 @@ use hirsel_rt_kernel::recording::TAPE_COUNTS;
 
 /// Normalize a provider outcome and assign newly created object ordinals at
 /// production, before another task can observe the completion.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a typed resource is registered before its delivery"
+)]
 pub(super) unsafe fn record_out(
     live: &mut Live,
     generation: u32,

@@ -22,6 +22,10 @@ pub(super) trait TapeState {
 }
 
 impl TapeState for Group {
+    #[expect(
+        clippy::expect_used,
+        reason = "a tape group came from a recording cell"
+    )]
     fn cell(self) -> &'static Cell {
         self.owner::<Cell>()
             .expect("tape group came from a recording cell")
@@ -155,6 +159,7 @@ impl Operations for Cell {
         }
     }
 
+    #[expect(clippy::unwrap_used, reason = "a deadlocked group is live")]
     fn seal_deadlock(&self, group: Group) -> Result<(), (String, Fault)> {
         let unit = self
             .with(group.generation, |live| live.unit().to_owned())
@@ -212,6 +217,10 @@ impl Operations for Cell {
     fn slice(&self, group: Group) {
         self.with(group.generation, |live| live.schedule.sliced = true);
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     fn take_turn(&self, group: Group, ready: bool, select: &mut dyn FnMut(u64) -> bool) -> bool {
         self.with(group.generation, |live| {
             if live.mode != Mode::Replay || live.fault.is_some() {
@@ -250,6 +259,10 @@ impl Operations for Cell {
             }
         });
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     fn wake_local(&self, group: Group, reason: format::WakeReason) {
         self.with(group.generation, |live| {
             if live.mode == Mode::Record {
@@ -283,6 +296,10 @@ impl Operations for Cell {
         })
         .unwrap_or(true)
     }
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     fn consume_input(&self, group: Group) {
         self.with(group.generation, |live| {
             let frame = live.replayer.as_mut().unwrap().next().unwrap();
@@ -304,6 +321,7 @@ impl Hooks for TapeHooks {
         Some((inner.provider, inner.handle))
     }
 
+    #[expect(clippy::unwrap_used, reason = "an armed tape holds its live state")]
     fn net_rules(&self, cell: &Cell, handle: u64) -> u64 {
         let state = cell.lock();
         let live = state.live.as_ref().unwrap();
@@ -331,6 +349,7 @@ impl Hooks for TapeHooks {
             .cloned()
     }
 
+    #[expect(clippy::unwrap_used, reason = "an armed tape holds its live state")]
     fn narrow_exec(
         &self,
         cell: &'static Cell,
@@ -363,6 +382,7 @@ impl Hooks for TapeHooks {
         handle(generation, ordinal)
     }
 
+    #[expect(clippy::unwrap_used, reason = "an armed tape holds its live state")]
     fn narrow_net(&self, cell: &'static Cell, parent: u64, rules: u64) -> (u64, Group) {
         hirsel_rt_kernel::tasks::before_commit();
         let mut state = cell.lock();
@@ -456,6 +476,10 @@ impl Live {
 
     /// The run is quiet with only connection waits and no take due: the
     /// next frame cannot be delivered (recording.md, "Replay verdicts").
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     pub(super) fn idle_fault(&mut self) {
         if self.mode != Mode::Replay || self.fault.is_some() {
             return;
@@ -558,6 +582,10 @@ impl Live {
 
     /// An ISSUE shares exactly the same committer identity as a language event.
     /// A synchronous outcome then consumes one more position in the same turn.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a replaying run holds its replayer and the peeked frame"
+    )]
     pub(super) fn commit(&mut self, task: u64, index: impl FnOnce() -> u64) {
         if self.fault.is_some() {
             return;
@@ -596,6 +624,11 @@ impl Live {
         self.schedule.previous = Some(task);
     }
 
+    #[expect(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "a recording run holds its recorder"
+    )]
     pub(super) fn write_input(&mut self, mut frame: Frame) {
         if self.fault.is_some() {
             return;
@@ -634,6 +667,10 @@ pub(super) fn member(cell: &Cell, generation: u32) -> bool {
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(super) unsafe extern "C" fn wait(state: *mut u8, r: *mut Request, token: u64) -> Wait {
     // TLS sinks have only immediate frames in both modes.
     if secret::inline_sink(unsafe { (*r).operation }).is_some() {

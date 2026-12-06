@@ -20,10 +20,12 @@ impl ProviderFile {
         }
     }
 
+    #[expect(clippy::unwrap_used, reason = "an open tape file holds its sink")]
     pub(super) fn handle(&self) -> u64 {
         self.0.unwrap().handle
     }
 
+    #[expect(clippy::unwrap_used, reason = "an open tape file holds its sink")]
     pub(super) fn write(&self, bytes: &[u8]) -> Result<(), IoError> {
         let mut r = request(
             WRITE,
@@ -42,6 +44,7 @@ impl ProviderFile {
         failed(&o).map_or(Ok(()), Err)
     }
 
+    #[expect(clippy::unwrap_used, reason = "an open tape file holds its sink")]
     pub(super) fn read_at(&self, offset: u64, bytes: &mut [u8]) -> Result<usize, IoError> {
         let offset = offset.to_le_bytes();
         let r = request(

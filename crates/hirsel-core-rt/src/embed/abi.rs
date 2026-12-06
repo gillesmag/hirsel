@@ -247,6 +247,7 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "a 32-byte slice converts to its array")]
 unsafe fn start(
     config: *const HirselEmbedConfig,
     out: *mut HirselRuntime,

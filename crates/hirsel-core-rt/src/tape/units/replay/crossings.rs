@@ -8,6 +8,10 @@ use hirsel_rt_kernel::recording::units::ReplayedSend;
 /// unit. A delivered stream the tape does not hold is that child's verdict
 /// `Truncated at 0`, unless the unit replays alone; the spawner goes on.
 #[unsafe(export_name = "hirsel_rt_replay_spawn")]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(crate) fn spawn(group: Option<Group>, key: usize, args: Result<Vec<u8>, &'static str>) {
     let mut mounts = Vec::new();
     replaying(group, |live| {
@@ -45,6 +49,10 @@ pub(crate) fn spawn(group: Option<Group>, key: usize, args: Result<Vec<u8>, &'st
 /// (`ISSUE`), or None once the replay has ended. The send delivers nothing;
 /// the receiving unit takes the item from its own `TAKE`.
 #[unsafe(export_name = "hirsel_rt_replay_send")]
+#[expect(
+    clippy::unwrap_used,
+    reason = "a replaying run holds its replayer and the peeked frame"
+)]
 pub(crate) fn send(
     group: Option<Group>,
     op: u8,

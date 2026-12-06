@@ -71,6 +71,10 @@ impl Decoder {
         self.message.capacity() + self.control.capacity()
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a WebSocket header slice has its length field width"
+    )]
     pub fn next(&mut self, input: &mut &[u8]) -> Result<Option<Event>, u16> {
         while !input.is_empty() {
             if self.remaining == 0 {

@@ -19,6 +19,10 @@ fn model_bound(index: usize, bounds: [u64; 4]) -> (&'static str, u64) {
 
 impl Verdict {
     /// `value` and `words` must describe the initialized return of `model.explore`.
+    #[expect(
+        clippy::unreachable,
+        reason = "the compiler emits only modelled layouts"
+    )]
     pub(super) unsafe fn read(
         value: *const u8,
         words: &[u64],
@@ -68,6 +72,10 @@ impl Verdict {
         }
     }
 
+    #[expect(
+        clippy::unreachable,
+        reason = "the compiler emits only modelled layouts"
+    )]
     pub(super) fn conformance(
         words: &[u64],
         bounds: [u64; 4],

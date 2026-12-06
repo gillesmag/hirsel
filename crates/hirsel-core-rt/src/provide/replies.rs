@@ -1,6 +1,7 @@
 use super::*;
 
 /// Whether a reply variant answers the call's operation (core.md, Handles).
+#[expect(clippy::unreachable, reason = "Exec replies use their own matrix")]
 pub(super) fn answers(vocab: Vocab, op: u64, reply: u64) -> bool {
     match vocab {
         Vocab::Exec => unreachable!("Exec replies use their own matrix"),

@@ -204,6 +204,7 @@ impl DialServer {
         }
     }
 
+    #[expect(clippy::unwrap_used, reason = "a disconnecting session is registered")]
     pub fn disconnect(&mut self, id: usize, final_bytes: &[u8]) {
         let (inbox, client) = self.sessions.remove(&id).unwrap();
         begin_seal(&mut self.unit, inbox, &mut self.sealing);
