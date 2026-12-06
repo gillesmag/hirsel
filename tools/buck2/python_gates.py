@@ -361,7 +361,6 @@ def python_gates(out, reads, root):
         ("test-check-bug-classes", "tools/test_check_bug_classes.py",
          ["tools/check_bug_classes.py", "tools/bug_class_baseline.tsv"]),
         ("test-check-boundaries", "tools/test_check_boundaries.py", ["tools/check_boundaries.py", *source_checks]),
-        ("test-check-bug-classes", "tools/test_check_bug_classes.py", ["tools/check_bug_classes.py"]),
         ("test-ignored-tests", "tools/tests/ignored_tests.py", ["tools/check_test_runners.py", event_log_source]),
         ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py", vopr),
         ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py", vopr),
