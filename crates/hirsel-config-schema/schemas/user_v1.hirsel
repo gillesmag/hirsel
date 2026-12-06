@@ -6,6 +6,8 @@ pub type Config {
     cache: Option[Remote],
     /// Target disk capacity of the compiler store, in bytes.
     store_capacity_bytes: Option[u64],
+    /// Target disk capacity of the compiler store's package images, in bytes.
+    image_capacity_bytes: Option[u64],
     foreign: Option[ForeignSettings],
 }
 

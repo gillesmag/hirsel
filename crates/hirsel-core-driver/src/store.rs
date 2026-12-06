@@ -319,9 +319,11 @@ pub struct Store {
     /// The principal whose mappings this store's entries carry: `LOCAL`, or
     /// the key id of the builder a std side was received from.
     origin: [u8; 32],
-    /// A content store's shared identity lock (`collect::hold`), which keeps
-    /// `cache clean` from renaming the root while this store is open. It is
-    /// the last field so it is released after `own`, whose last drop
+    /// The shared lock that keeps this store's root in place while it is
+    /// open: a content store's identity lock (`collect::hold`), which keeps
+    /// `cache clean` from renaming the root, or a package image's lock on its
+    /// own directory (`collect::pin`), which keeps `gc` from evicting it. It
+    /// is the last field so it is released after `own`, whose last drop
     /// commits packs into the root.
     lock: Option<Arc<File>>,
 }
@@ -523,8 +525,17 @@ impl Store {
         )
     }
     pub(crate) fn image(root: &Path) -> io::Result<Self> {
-        let mut store = Self::cas_artifact(root)?;
+        let mut store = Self::pinned(root)?;
         store.image = true;
+        Ok(store)
+    }
+    /// A package image's store at `root`, held open (`collect::pin`) so
+    /// `gc` never evicts it while this store or a clone of it lives; its
+    /// producer writes through one, its readers read through `image`.
+    pub(crate) fn pinned(root: &Path) -> io::Result<Self> {
+        let pin = collect::pin(root)?;
+        let mut store = Self::cas_artifact(root)?;
+        store.lock = Some(Arc::new(pin));
         Ok(store)
     }
     /// The `io::Error` for `error` on `path`, a file of this store: it names

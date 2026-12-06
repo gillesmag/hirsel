@@ -435,3 +435,56 @@ fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
         }
     }
 }
+
+/// Law (V-06): `gc` keeps a store's package images within their budget,
+/// least recently used first, and never evicts one an open image store
+/// holds; a held image stays and still counts. A gc killed while deleting
+/// leaves the image in `tmp`, which the next open of the store sweeps. Bug:
+/// `cache gc` and `stats` never looked at `images/`, which grew without
+/// bound (43 GiB on one host). Buck target: hirsel-core-driver unittest.
+#[test]
+fn gc_evicts_least_recently_used_images_and_never_an_open_one() {
+    use super::collect::{self, KILL_AFTER};
+    use std::{fs, path::Path, time::Duration, time::SystemTime};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    drop(Store::cas(&root).unwrap());
+    let key = |n: u8| format!("{n:02x}").repeat(32);
+    // An image of `bytes` bytes, last used `at` seconds after the epoch.
+    let image = |path: &Path, bytes: usize, at: u64| {
+        fs::create_dir_all(path).unwrap();
+        fs::write(path.join("pages"), vec![0u8; bytes]).unwrap();
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(at))
+            .unwrap();
+    };
+    let held = root.join("images").join(key(1));
+    let older = root.join("images").join(key(2));
+    let newer = root.join("images/received").join(key(9)).join(key(3));
+    image(&held, 4000, 100);
+    image(&older, 3000, 200);
+    image(&newer, 2000, 300);
+    let reader = Store::image(&held).unwrap();
+
+    // 9000 bytes against 6000: the oldest is held, so the next oldest goes,
+    // and the newest, within the budget once that one has, stays.
+    assert_eq!(collect::gc(&root, 1 << 30, 6000).unwrap(), 3000);
+    assert!(held.is_dir() && !older.exists() && newer.is_dir());
+    let images = collect::stats(&root).unwrap().images;
+    assert_eq!((images.entries, images.bytes), (2, 6000));
+
+    // Closed, the held image goes like any other.
+    drop(reader);
+    assert_eq!(collect::gc(&root, 1 << 30, 0).unwrap(), 6000);
+    assert!(!held.exists() && !newer.exists());
+
+    // Killed between moving an image aside and deleting it.
+    image(&older, 3000, 200);
+    KILL_AFTER.set(Some(0));
+    let killed = collect::gc(&root, 1 << 30, 0);
+    KILL_AFTER.set(None);
+    assert!(killed.is_err() && !older.exists());
+    drop(Store::cas(&root).unwrap());
+    assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+}

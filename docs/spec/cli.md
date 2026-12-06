@@ -1083,10 +1083,16 @@ transfer limits. It includes the compiler store path, capacity, and an
 `export_key` and `restore_prefix` for CI.
 
 `hirsel cache stats [--json]` reads pack indexes and reports allocated bytes,
-pack counts and stored bytes and entries by kind and origin per generation.
-`hirsel cache gc [--max-bytes N]` rotates the generations synchronously and
-prints bytes freed. `store_capacity_bytes` in the user configuration sets
-the capacity. A command-line override applies to this invocation.
+pack counts and stored bytes and entries by kind and origin per generation,
+and the count and bytes of the store's package images.
+`hirsel cache gc [--max-bytes N]` rotates the generations synchronously,
+then evicts package images, least recently used first, until they fit their
+capacity, and prints bytes freed. It never evicts an image a running Hirsel
+process has open; an evicted image is checked again when next used.
+`store_capacity_bytes` in the user configuration sets the packs' capacity
+and `image_capacity_bytes` the images' (10 GiB unless set). A command-line
+override applies to both for this invocation. `gc` collects only a
+directory `clean` would accept as a compiler store, and refuses any other.
 `hirsel cache clean` renames the compiler store aside and removes it. It
 cleans only a directory that is, in full, a compiler store: the root is a
 directory, not a symlink; `FORMAT` in it is a regular file, not a symlink,

@@ -164,7 +164,11 @@ pub(crate) fn run(
         }
         "cache gc" => println!(
             "{} bytes freed",
-            collect::gc(&root, max.unwrap_or(collect::capacity()?))?
+            collect::gc(
+                &root,
+                max.unwrap_or(collect::capacity()?),
+                max.unwrap_or(collect::image_capacity()?),
+            )?
         ),
         "cache clean" => collect::clean(&root)?,
         "cache export" => {

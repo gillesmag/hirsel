@@ -14,7 +14,7 @@ use super::{Store, hpack, packs};
 use hirsel_core_ids::ContentHash;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Link slots (`native_debug::detached::slots`): linked images, which are
 /// not entries of the store.
@@ -24,6 +24,15 @@ pub fn capacity() -> io::Result<u64> {
         .map_err(io::Error::other)?
         .and_then(|c| c.store_capacity_bytes)
         .unwrap_or(packs::CAPACITY))
+}
+/// The bytes of package images `gc` keeps when the user configuration sets
+/// no `image_capacity_bytes`. An evicted image costs only a later check.
+pub const IMAGE_CAPACITY: u64 = 10 << 30;
+pub fn image_capacity() -> io::Result<u64> {
+    Ok(hirsel_pkg::user_config::load()
+        .map_err(io::Error::other)?
+        .and_then(|c| c.image_capacity_bytes)
+        .unwrap_or(IMAGE_CAPACITY))
 }
 pub use hirsel_pkg::user_config::compiler_store as user;
 impl Store {
@@ -87,17 +96,30 @@ pub struct Stats {
     pub generations: std::collections::BTreeMap<u64, Generation>,
     /// What a killed `clean` left to delete; the next `clean` removes it.
     pub trash_bytes: u64,
+    /// The package images `gc` keeps within `image_capacity`.
+    pub image_capacity: u64,
+    /// The package images under `images`, one entry per image.
+    pub images: Usage,
 }
 
 pub fn stats(root: &Path) -> io::Result<Stats> {
     let capacity = capacity()?;
-    let trash_bytes = trash_bytes(root)?;
+    let trash_bytes = bytes(&beside(root, TRASH)?)?;
+    let image_capacity = image_capacity()?;
+    let images = images(root)?
+        .into_iter()
+        .fold(Usage::default(), |usage, (_, _, bytes)| Usage {
+            entries: usage.entries + 1,
+            bytes: usage.bytes + bytes,
+        });
     if !root.join(super::PACKS).try_exists()? {
         return Ok(Stats {
             capacity,
             pack_count: 0,
             generations: Default::default(),
             trash_bytes,
+            image_capacity,
+            images,
         });
     }
     let packs = packs::Packs::new(root.join(super::PACKS), hpack::Key::user()?, capacity);
@@ -110,10 +132,24 @@ pub fn stats(root: &Path) -> io::Result<Stats> {
         pack_count: generations.values().map(|g| g.packs).sum(),
         generations,
         trash_bytes,
+        image_capacity,
+        images,
     })
 }
 
-pub fn gc(root: &Path, capacity: u64) -> io::Result<u64> {
+/// Rotate the pack generations against `capacity`, then evict package
+/// images past `images` bytes, the least recently used first, and return
+/// the bytes freed. It collects only a store root (`owned`), and holds the
+/// store open while it runs, so a `clean` refuses beside it.
+pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<u64> {
+    if !owned(root)?.ours(root, "collect")? {
+        return Ok(0);
+    }
+    let _open = hold(root)?;
+    Ok(rotate(root, capacity)? + evict_images(root, images)?)
+}
+
+fn rotate(root: &Path, capacity: u64) -> io::Result<u64> {
     if !root.join(super::PACKS).try_exists()? {
         return Ok(0);
     }
@@ -135,6 +171,126 @@ pub fn gc(root: &Path, capacity: u64) -> io::Result<u64> {
         .into_iter()
         .try_fold(0, |sum, g| packs.allocated(g).map(|size| sum + size))?;
     Ok(before.saturating_sub(after))
+}
+
+/// Where a store keeps package images (PKG §10): `images/<key>` for those
+/// this host checked, and `images/received/<builders>/<key>` for those
+/// resting on received images. Each image is a directory named by 64 hex
+/// digits; no other name there is an image (a receive stages under its own
+/// name and renames into place).
+const IMAGES: &str = "images";
+const RECEIVED: &str = "received";
+
+/// Each package image in the store at `root`, with when it was last used
+/// (its directory's modification time) and its bytes.
+fn images(root: &Path) -> io::Result<Vec<(std::time::SystemTime, PathBuf, u64)>> {
+    let images = root.join(IMAGES);
+    let mut directories = vec![images.clone()];
+    directories.extend(keyed(&images.join(RECEIVED))?);
+    let mut found = Vec::new();
+    for directory in directories {
+        for path in keyed(&directory)? {
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => {
+                    found.push((meta.modified()?, path.clone(), bytes(&path)?))
+                }
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The entries of `directory` named by 64 lowercase hex digits; none when
+/// it is absent.
+fn keyed(directory: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(directory) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut keyed = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(|name| {
+            name.len() == 64 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        }) {
+            keyed.push(entry.path());
+        }
+    }
+    Ok(keyed)
+}
+
+/// Evict the images of the store at `root`, least recently used first,
+/// until they hold at most `budget` bytes; an image an open store holds
+/// stays and counts. Each is rebuilt on a miss.
+fn evict_images(root: &Path, budget: u64) -> io::Result<u64> {
+    let mut images = images(root)?;
+    images.sort();
+    let mut total: u64 = images.iter().map(|(_, _, bytes)| bytes).sum();
+    let mut freed = 0;
+    for (_, path, bytes) in images {
+        if total <= budget {
+            break;
+        }
+        if evict(root, &path)? {
+            total -= bytes;
+            freed += bytes;
+        }
+    }
+    Ok(freed)
+}
+
+/// Hold the image directory at `root` shared for as long as its `Store` is
+/// open, so `gc` never evicts an image a reader or its producer has open.
+/// Creates it when absent; when a `gc` moved it away before the lock held,
+/// the lock is taken again on the directory the name now holds.
+pub(super) fn pin(root: &Path) -> io::Result<fs::File> {
+    let at = |e| super::store_io::failed(root, root, e);
+    let mut directories = fs::DirBuilder::new();
+    std::os::unix::fs::DirBuilderExt::mode(directories.recursive(true), 0o700);
+    loop {
+        directories.create(root).map_err(at)?;
+        let directory = match fs::File::open(root) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            directory => directory.map_err(at)?,
+        };
+        super::lock(&directory, libc::LOCK_SH).map_err(at)?;
+        if super::still_named(root, &directory).map_err(at)? {
+            return Ok(directory);
+        }
+    }
+}
+
+/// Evict the image at `path` unless an open store holds it (`pin`): lock it
+/// exclusive without waiting, move it into the store's `tmp` and delete it
+/// there. A gc killed while deleting leaves it in `tmp`, which the next
+/// open of the store sweeps.
+fn evict(root: &Path, path: &Path) -> io::Result<bool> {
+    let directory = match fs::File::open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        directory => directory?,
+    };
+    if !super::lock(&directory, libc::LOCK_EX | libc::LOCK_NB)?
+        || !super::still_named(path, &directory)?
+    {
+        return Ok(false);
+    }
+    let tmp = root.join(super::TMP);
+    match fs::create_dir(&tmp) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let aside = tmp.join(format!(
+        "{}-evicted-{}",
+        std::process::id(),
+        super::NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    fs::rename(path, &aside)?;
+    #[cfg(test)]
+    step()?;
+    fs::remove_dir_all(&aside)?;
+    Ok(true)
 }
 
 /// The names a compiler store keeps in its root. Each is written by the
@@ -231,13 +387,14 @@ enum Owned {
 }
 
 impl Owned {
-    /// Whether `clean` removes it; a foreign tree is refused.
-    fn ours(self, root: &Path) -> io::Result<bool> {
+    /// Whether `clean` or `gc` (`verb`) acts on it; a foreign tree is
+    /// refused.
+    fn ours(self, root: &Path, verb: &str) -> io::Result<bool> {
         match self {
             Owned::Absent => Ok(false),
             Owned::Claimed | Owned::Claimable => Ok(true),
             Owned::Foreign(why) => Err(io::Error::other(format!(
-                "refusing to clean {}: {why}",
+                "refusing to {verb} {}: {why}",
                 root.display()
             ))),
         }
@@ -301,7 +458,10 @@ fn owned(root: &Path) -> io::Result<Owned> {
 pub fn clean(root: &Path) -> io::Result<()> {
     let trash = beside(root, TRASH)?;
     // Refuse before touching the tree, lock file included.
-    let (root_ours, trash_ours) = (owned(root)?.ours(root)?, owned(&trash)?.ours(&trash)?);
+    let (root_ours, trash_ours) = (
+        owned(root)?.ours(root, "clean")?,
+        owned(&trash)?.ours(&trash, "clean")?,
+    );
     if !root_ours && !trash_ours {
         return Ok(());
     }
@@ -314,10 +474,10 @@ pub fn clean(root: &Path) -> io::Result<()> {
         )));
     }
     // No store is open, so neither name can change under us.
-    if owned(&trash)?.ours(&trash)? {
+    if owned(&trash)?.ours(&trash, "clean")? {
         discard(&trash)?;
     }
-    if owned(root)?.ours(root)? {
+    if owned(root)?.ours(root, "clean")? {
         #[cfg(test)]
         step()?;
         fs::rename(root, &trash)?;
@@ -354,19 +514,17 @@ fn discard(trash: &Path) -> io::Result<()> {
     fs::remove_dir(trash)
 }
 
-/// The bytes a killed clean left in its trash, which `stats` reports.
-fn trash_bytes(root: &Path) -> io::Result<u64> {
-    fn walk(path: &Path) -> io::Result<u64> {
-        let meta = match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-            meta => meta?,
-        };
-        if !meta.is_dir() {
-            return Ok(meta.len());
-        }
-        fs::read_dir(path)?.try_fold(0, |sum, entry| Ok(sum + walk(&entry?.path())?))
+/// The bytes of the files under `path`, which `stats` reports; none when
+/// it is absent.
+fn bytes(path: &Path) -> io::Result<u64> {
+    let meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        meta => meta?,
+    };
+    if !meta.is_dir() {
+        return Ok(meta.len());
     }
-    walk(&beside(root, TRASH)?)
+    fs::read_dir(path)?.try_fold(0, |sum, entry| Ok(sum + bytes(&entry?.path())?))
 }
 
 #[cfg(test)]

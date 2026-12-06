@@ -572,7 +572,7 @@ impl Driver {
                 .collect::<io::Result<Vec<Option<u32>>>>()?
                 .into(),
         );
-        let store = Store::cas_artifact(&store_path)?;
+        let store = Store::pinned(&store_path)?;
         // Pages are named under the key, which names no path of the checking host.
         let namespace = key;
         let indexed = Arc::new(crate::image_index::DiskIndex::new(&store_path)?);
