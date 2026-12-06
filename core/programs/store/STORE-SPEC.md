@@ -785,7 +785,7 @@ pub fn published_log[V](l: Log[V], change: Change) -> Result[Option[Bytes], Erro
 **Keyset pages.** A page is a bounded read of a table or an index on a Snapshot, plus an opaque continuation that resumes it exactly.
 
 ```hirsel signatures store/store
-pub type Limits: shareable + send { rows: u64, byte_limit: u64 }   // gains `postings` (TEND-3)
+pub type Limits: shareable + send { rows: u64, byte_limit: u64, postings: u64 }   // `postings` bounds a merge page (TEND-3)
 pub opaque type Resume: send
 pub type Page[K, V]: send { rows: List[(K, V)], byte_count: u64, next: Option[Resume] }
 pub type Resumed[K, V]: send = Paged(Page[K, V]) | Moved(u64)
@@ -1087,8 +1087,6 @@ pub fn projection(mut d: Declare, name: String) -> Result[ProjectionDecl, Error]
 pub fn projector[K, V, E: inert + send](mut d: Declare, decl: ProjectionDecl, source: Table[K, V], take from: Source,
         fold: Fold[E, K, V, Error], c: Cadence, steps: u64) -> Result[(), Error]
 pub fn projector_names(db: Db) -> List[String]                                  // registration order
-pub fn project_step(mut db: Db, name: String, limits: Limits) -> Result[Stepped, ProjectError[Error]] waits   // deleted: `tend` (TEND-1)
-pub fn project_fold_step(mut db: Db, name: String, limits: Limits) -> Result[Stepped, ProjectError[Error]] waits   // deleted: `tend` (TEND-1)
 pub fn rebuild(mut db: Db, name: String) -> Result[Ticket, Error] waits
 pub type Tail[K, V] { rows: List[(K, Option[V])], next: Option[Bytes] }
 pub fn read_tail[K, V](tx: Tx, decl: ProjectionDecl, source: Table[K, V], resume: Option[Bytes], l: Limits) -> Result[Option[Tail[K, V]], Error]
@@ -2658,7 +2656,7 @@ Maintenance belongs to Store. It covers the cut (AP16) and projector work (§1.1
 
 The listing below replaced `Limits` (§1.5 "Keyset pages") and `Fold.apply` (§1.14), and deleted `project_step` and `project_fold_step`.
 
-```hirsel
+```hirsel signatures store/store
 pub type Limits: shareable + send { rows: u64, byte_limit: u64, postings: u64 }
 pub type Fold[E: inert + send, K, V, A]: send { env: E,
         apply: StaticFn[fn(mut Tx, E, mut FoldPage[K, V]) -> Result[(), A]],   // one page; reports its postings to `next_change`
@@ -2666,7 +2664,7 @@ pub type Fold[E: inert + send, K, V, A]: send { env: E,
         drop: StaticFn[fn(mut Tx, E, u32, Limits) -> Result[bool, A]] }
 pub type CutStage = Pin | Participants | Staging | Account | Lineage | Closure | Frames | Layout | Lists | Emit | Retire | Publish | Install | Remove
 pub type Tended = Cut(CutStage) | Removed(u64) | Projected(String, Stepped) | Idle   // what this call did
-pub type Debt: send { did: Tended, cut: Option[CutStage], journal: u64, tail: u64, merges: u64, retiring: u64, removals: u64 }
+pub type Debt { did: Tended, cut: Option[CutStage], journal: u64, tail: u64, merges: u64, retiring: u64, removals: u64 }
 pub fn tend(mut db: Db, limits: Limits) -> Result[Debt, ProjectError[Error]] waits
 pub fn idle(d: Debt) -> bool                                                     // every count 0 and `cut` None
 ```
@@ -2924,8 +2922,8 @@ pub opaque type Scrub
 pub type ScrubMode: key + send = Device | Buffered
 pub type ScrubRead: codec + key + shareable + send = Direct | BufferedFallback | Buffered
 pub type ScrubReport: send { generation: u64, checked: u64, next: Option[u64], provenance: Option[ScrubRead], faults: List[Fault] }
-pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error]
-pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error]
+pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error] waits
+pub fn begin_scrub(mut db: Db) -> Result[Scrub, Error] waits
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits
 pub type RepairSource: send = Image(Dir) | Archive
 pub type RepairStatus: send { damaged: u64, repaired: u64, unrepaired: u64, bytes_left: u64, ops_left: u64, ms_left: u64 }

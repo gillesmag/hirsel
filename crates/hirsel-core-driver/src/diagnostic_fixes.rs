@@ -164,9 +164,13 @@ fn unresolved_library_path_edits_name_existing_public_declarations() {
         assert_eq!(&fixed[start..start + replacement.len()], replacement);
     }
     assert!(fixes("time.unknown").is_empty());
+    // diagnostics.md: the qualifying member ranks before module-head corrections to a `len`.
     let alternatives = fixes("string.len");
     assert_eq!(alternatives.len(), 3);
-    assert!(alternatives.iter().any(|fix| fix.edits[0].text == "list"));
+    assert_eq!(alternatives[0].edits[0].text, "byte_len");
+    for fix in &alternatives[1..] {
+        assert!(fix.signature.as_deref().unwrap().starts_with("pub fn len"));
+    }
 }
 
 #[test]

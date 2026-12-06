@@ -89,7 +89,7 @@ fn a_note_survives_a_power_cut_then_expires(tasks: Tasks) -> Result[(), store.Er
     let mut after = take db
     assert(text(after, notes)? == Some("buy milk"))
     clock.set_wall(mut hand, 61000u64)
-    let swept = store.sweep_expired(mut after, store.Limits(rows: 10u64, byte_limit: 65536u64))?
+    let swept = store.sweep_expired(mut after, store.Limits(rows: 10u64, byte_limit: 65536u64, postings: 4096u64))?
     assert(swept.rows == 1u64)
     assert(text(after, notes)? == None)
     store.close(take after)
