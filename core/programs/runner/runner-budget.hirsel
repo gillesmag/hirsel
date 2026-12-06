@@ -966,7 +966,7 @@ fn reserve_store(
     let plan = match store.planned(kind, share, sizes) {
         Ok(take store_plan) => take store_plan,
         Error(short) => {
-            let cap: Capacity = if let Bucket(_) = kind {
+            let cap: Capacity = if option.is_some(store.bucket_lanes(kind)) {
                 Capacity(requested: int.saturating_add(required, short.need), available: limit)
             } else {
                 Capacity(requested: short.need, available: short.have)

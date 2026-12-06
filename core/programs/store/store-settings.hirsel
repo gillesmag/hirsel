@@ -493,7 +493,7 @@ fn invalid_store_setting(kind: Kind, o: Settings) -> Option[String] {
     } else if o.pack_bytes == Some(0u64) {
         return Some("store.pack_bytes")
     }
-    if let Bucket(_) = kind {
+    if option.is_some(bucket_lanes(kind)) {
         if o.lock_wait_ms != None {
             return Some("store.lock_wait_ms")
         }
@@ -924,7 +924,7 @@ fn resolve_opening(input: Opening, settings: Settings) -> Result[OpenPlan, Error
                         Ok(
                             total,
                         ) => Full(OpeningShare(Capacity(
-                            requested: if let Bucket(_) = input.kind {
+                            requested: if option.is_some(bucket_lanes(input.kind)) {
                                 total -
                                     option.unwrap(service_bytes(list.new())) -
                                     follower_starter_bytes()

@@ -704,16 +704,22 @@ fn open_bucket_request(
     authority_kind: u8,
     take preview: Option[pager.PreviewRead],
 ) -> Result[Db, Refusal] waits {
-    if let Bucket(lanes) = input.kind {
-        if !s3.matches_lanes(config.client, lanes) {
-            return Error(Refusal(
-                error: Missing("client_lanes"),
-                authority: wrap_object_authority(take config, authority_kind),
-            ))
-        }
-    } else {
+    // A streamed plan funds no per-Place frame journal (§12.11.12), so it
+    // opens only through a stream slot.
+    let planned_lanes = match input.kind {
+        Bucket(lanes) => Some(lanes),
+        StreamedBucket(lanes) if option.is_some(config.stream) => Some(lanes),
+        _ => None,
+    }
+    let Some(lanes) = planned_lanes else {
         return Error(Refusal(
             error: Unsupported(1),
+            authority: wrap_object_authority(take config, authority_kind),
+        ))
+    }
+    if !s3.matches_lanes(config.client, lanes) {
+        return Error(Refusal(
+            error: Missing("client_lanes"),
             authority: wrap_object_authority(take config, authority_kind),
         ))
     }

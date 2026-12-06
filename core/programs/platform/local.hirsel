@@ -147,7 +147,9 @@ type PlaceSizing: cross {
     need: u64,
 }
 
-fn place_sizing(backing: PlaceBacking, input: store.Opening) -> PlaceSizing {
+// A Place on a host with a journal service writes through its slot, so it is
+// quoted as streamed (STORE-SPEC §12.11.12).
+fn place_sizing(backing: PlaceBacking, streamed: bool, input: store.Opening) -> PlaceSizing {
     let options = result.unwrap(store.writer_sizes(input))
     let mut sizes: store.Settings = clone(input.settings)
     sizes.resident_limit = Some(options.resident_limit)
@@ -166,7 +168,11 @@ fn place_sizing(backing: PlaceBacking, input: store.Opening) -> PlaceSizing {
             if sizes.checkpoint_bytes == None {
                 sizes.checkpoint_bytes = Some(options.checkpoint_bytes)
             }
-            Bucket(bucket_lane_config(b))
+            if streamed {
+                StreamedBucket(bucket_lane_config(b))
+            } else {
+                Bucket(bucket_lane_config(b))
+            }
         },
     }
     let need = match store.place_need(kind, sizes) {
@@ -1337,7 +1343,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         fwd,
     )
     let timers = platform.driver(tasks, clock, take host_to)
-    let sizing = place_sizing(backing, options)
+    let sizing = place_sizing(backing, option.is_some(journal_service), options)
     let mut a = Actor(
         h: take opened_host,
         driving: take timers,

@@ -40,8 +40,15 @@ pub fn object_writer_entry_room(group: u64) -> u64 {
     order.max(group + 112, 152) + format.BINDING_BYTES
 }
 
-pub fn object_writer_journal_room(group: u64) -> u64 {
-    4 * group + 524288 + reclaim_page_bytes()
+// An attached Place's worker holds no group buffers: the host stream
+// carries its frames (§12.11.12).
+pub fn object_writer_journal_room(group: u64, attached: bool) -> u64 {
+    let groups = if attached {
+        0u64
+    } else {
+        4 * group
+    }
+    groups + 524288 + reclaim_page_bytes()
 }
 
 pub const OBJECT_TIMER_GRANT: u64 = 4096
@@ -77,14 +84,12 @@ pub fn prepare_worker(
         (take start, take starting),
         take health_state,
         (take health_tx, take health_rx),
-        (take idle_send, take idle_receive),
     ) = manifest.disk_allocation(
         scoped fn() -> Result[
             (
                 JournalChannels,
                 (Sender[ObjectJournalStart], Receiver[ObjectJournalStart]),
                 Latest[status.Health],
-                (Sender[()], Receiver[()]),
                 (Sender[()], Receiver[()]),
             ),
             types.Failure,
@@ -93,14 +98,7 @@ pub fn prepare_worker(
             let initial_health: status.Health = Ok
             let live_health = latest.new(arc.new(take initial_health))
             let signal: (Sender[()], Receiver[()]) = channel.new(1)
-            let idle: (Sender[()], Receiver[()]) = channel.new(1)
-            Ok((
-                journal_channels(group_commits),
-                take startup,
-                take live_health,
-                take signal,
-                take idle,
-            ))
+            Ok((journal_channels(group_commits), take startup, take live_health, take signal))
         },
     )?
     let owed_state = manifest.disk_allocation(
@@ -130,10 +128,19 @@ pub fn prepare_worker(
         None => None,
     }
     let attached = option.is_some(link)
-    // An attached Place has no idle head poll: the service's `reg` GET
-    // stands in for it (§12.11.13). Instead its timer slot holds the reply
-    // relay task started once open finishes.
-    let timer = if !attached {
+    // An attached Place has no idle head poll and no idle channel: the
+    // service's `reg` GET stands in for it (§12.11.13). Instead its timer
+    // slot holds the reply relay task started once open finishes.
+    let (take timer, take idle_requests) = if !attached {
+        let (
+            take idle_send,
+            take idle_receive,
+        ) = manifest.disk_allocation(
+            scoped fn() -> Result[(Sender[()], Receiver[()]), types.Failure] {
+                let idle: (Sender[()], Receiver[()]) = channel.new(1)
+                Ok(take idle)
+            },
+        )?
         let timer_input = JournalIdleTimer(
             clock: c,
             requests: take idle_receive,
@@ -146,16 +153,11 @@ pub fn prepare_worker(
             take timer_input,
             journal_idle_timer,
         ) {
-            Ok(take running) => Some(take running),
+            Ok(take running) => (Some(take running), Some(take idle_send)),
             Error((problem, _)) => return Error(Full(Allocation(problem))),
         }
     } else {
-        None
-    }
-    let idle_requests = if !attached {
-        Some(take idle_send)
-    } else {
-        None
+        (None, None)
     }
     let weak = match sim {
         Some((names, commands)) if list.len(names) != 0 => Some(weak_publisher(commands, names)?),
@@ -178,7 +180,7 @@ pub fn prepare_worker(
         archive_observed: Some(latest.handle(archive_observed_state)),
         clock: Some(c),
     )
-    let worker_room = object_writer_journal_room(group_room)
+    let worker_room = object_writer_journal_room(group_room, attached)
     let work = match task.try_spawn(tasks, bytes worker_room, take actor, object_journal_worker) {
         Ok(take running) => take running,
         Error((problem, _)) => return Error(Full(Allocation(problem))),

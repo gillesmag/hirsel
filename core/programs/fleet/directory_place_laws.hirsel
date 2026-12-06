@@ -84,6 +84,11 @@ fn directory_open(
             sizes.pack_bytes = Some(65536)
             sizes.head_poll_ms = Some(600000)
         },
+        StreamedBucket(_) => {
+            sizes.checkpoint_bytes = Some(65536)
+            sizes.pack_bytes = Some(65536)
+            sizes.head_poll_ms = Some(600000)
+        },
         Memory => {},
     }
     sizes.group_bytes = Some(65536)

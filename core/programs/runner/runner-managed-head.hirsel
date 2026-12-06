@@ -86,6 +86,7 @@ type OpenWith[
 
 type OpenSeat = fn(
     take SeatTuning,
+    take SeatJournal,
     store.Opening,
     Tasks,
     Clock,
@@ -94,8 +95,19 @@ type OpenSeat = fn(
     take Option[ArchiveWriterGrant],
 ) -> OpenedBacking waits
 
+// A pack-hosted seat's journal slot rights, taken when its backing is built so
+// that the Store plan (backing_kind) and the open see the same streamed fact.
+type SeatJournal: send {
+    frames: Option[store.SeatFrames],
+    control: Option[Socket]
+}
+
+fn seat_journal() -> SeatJournal {
+    SeatJournal(frames: seat_journal_frames(), control: seat_journal_control())
+}
+
 type SeatOpener: send =
-    Inherited(OpenSeat)
+    Inherited(OpenSeat, SeatJournal)
     | SimulatedSeat(
         Box[ServedSeat],
         fn(
@@ -191,7 +203,7 @@ pub fn streamed_bucket_backing(
 
 pub fn seat(take tuning: SeatTuning) -> Backing {
     Backing(
-        source: Seat(take tuning, Inherited(open_seat), false),
+        source: Seat(take tuning, Inherited(open_seat, seat_journal()), false),
         share: None,
         connect_archive: Some(connect_serving_archive),
         archive: None,
@@ -223,7 +235,7 @@ pub fn managed_backing(directory: Dir, take tuning: ManagedSeatTuning) -> Backin
         let ManagedSeatTuning(lanes, op_ms, cache: take cache) = take tuning
         Seat(
             SeatTuning(lanes, level: FLEET_BUCKET_LEVEL, op_ms, cache: take cache),
-            Inherited(open_seat),
+            Inherited(open_seat, seat_journal()),
             true,
         )
     }
@@ -269,7 +281,13 @@ pub fn backing_kind(backing: Backing) -> store.Kind {
         Disk(..) => Directory,
         Temp(..) => Directory,
         Bucket(b, _) => Bucket(b.lanes),
-        StreamedBucket(b, _, _) => Bucket(b.lanes),
+        StreamedBucket(b, _, _) => StreamedBucket(b.lanes),
+        Seat(
+            tuning,
+            Inherited(_, journal),
+            _,
+        ) if option.is_some(journal.frames)
+            && option.is_some(journal.control) => StreamedBucket(tuning.lanes),
         Seat(tuning, ..) => Bucket(tuning.lanes),
         Sim(b, _) => Bucket(s3.request_lanes(b.requests)),
     }
@@ -644,7 +662,17 @@ fn open_selected_for(
         Seat(take tuning, take opener, _) => return match take opener {
             Inherited(
                 open,
-            ) => open(take tuning, options, tasks, clock, random, managed_auth, take archive),
+                take journal,
+            ) => open(
+                take tuning,
+                take journal,
+                options,
+                tasks,
+                clock,
+                random,
+                managed_auth,
+                take archive,
+            ),
             SimulatedSeat(
                 take simulated,
                 open,
@@ -795,7 +823,7 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
             opening.expect = Some(store.StoreId(hi, lo))
         }
     }
-    if let Bucket(_) = opening.kind {
+    if option.is_some(store.bucket_lanes(opening.kind)) {
         if let Some((hi, lo)) = expected_store {
             opening.expect = Some(store.StoreId(hi, lo))
         }

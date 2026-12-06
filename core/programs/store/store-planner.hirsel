@@ -1,4 +1,15 @@
-pub type Kind: send = Memory | Directory | Bucket(s3.LaneConfig)
+// A StreamedBucket Place writes its frames through a host stream slot
+// (§12.11): its plan leaves out the per-Place frame journal (§12.11.12).
+pub type Kind: send = Memory | Directory | Bucket(s3.LaneConfig) | StreamedBucket(s3.LaneConfig)
+
+/// The request lanes of a Bucket Place, standalone or streamed.
+pub fn bucket_lanes(kind: Kind) -> Option[s3.LaneConfig] {
+    match kind {
+        Bucket(lanes) => Some(lanes),
+        StreamedBucket(lanes) => Some(lanes),
+        _ => None,
+    }
+}
 
 type OpenPlan: send {
     pager_queue: u64,
@@ -452,7 +463,7 @@ pub fn unbound_place_grant(
     sim: Option[u64],
 ) -> Result[(Opening, u64, u64), Capacity] {
     let available = order.min(share, head_room)
-    if let Bucket(lanes) = kind {
+    if let Some(lanes) = bucket_lanes(kind) {
         let (store_share, head_bytes) = if let Some(weak) = sim {
             let Some(transport) = s3.lane_reservation(lanes) else {
                 return Error(Capacity(requested: 18446744073709551615u64, available: share))
@@ -479,7 +490,7 @@ pub fn unbound_place_grant(
 }
 
 pub fn planned(kind: Kind, share: u64, o: Settings) -> Result[PlacePlan, Shortage] {
-    if let Bucket(lanes) = kind {
+    if let Some(lanes) = bucket_lanes(kind) {
         let service = option.unwrap(service_bytes(list.new()))
         let starter = follower_starter_bytes()
         let extra = service + starter
@@ -635,7 +646,7 @@ fn writer_settings(kind: Kind, o: OpenPlan) -> Settings {
         }
     }
     configured.limits = o.limits
-    if let Bucket(_) = kind {
+    if option.is_some(bucket_lanes(kind)) {
         configured.claim_ms = Some(o.claim_ms)
         configured.head_poll_ms = Some(o.head_poll_ms)
         configured.checkpoint_entries = Some(o.checkpoint_entries)
@@ -942,13 +953,19 @@ fn disk_reservation(
             history.size_or(charge.task(bytes[()], policy.task_bytes), unbounded),
         )
         writer_add(mut parts, "archive_control", archive_control_charge())
-        if let Bucket(_) = kind {
+        if option.is_some(bucket_lanes(kind)) {
             writer_add(mut parts, "archive_source_bridge", archive_bridge_charge())
         }
     }
     let mut cut_parts = writer_parts()
     let mut recovery = 2 * format.REPLAY_CHUNK_CHARGE + frame
-    if let Bucket(config) = kind {
+    if let Some(config) = bucket_lanes(kind) {
+        // §12.11.12: a streamed Place's worker holds no group buffers, and
+        // its timer slot is the slot relay, which needs no idle channel.
+        let attached = match kind {
+            StreamedBucket(_) => true,
+            _ => false,
+        }
         let lanes = s3.lane_reservation(config)
         valid = valid && lanes != None
         writer_add(mut parts, "client_lanes", history.size_or(lanes, unbounded))
@@ -965,15 +982,20 @@ fn disk_reservation(
             option
                 .unwrap(charge.task(
                 bytes[Result[(), types.Failure]],
-                object_writer.object_writer_journal_room(group_room),
+                object_writer.object_writer_journal_room(group_room, attached),
             )),
         )
-        writer_add(
-            mut parts,
-            "journal_timer",
-            option.unwrap(charge.task(bytes[()], object_writer.OBJECT_TIMER_GRANT)),
-        )
-        writer_add(mut parts, "journal_timer_channel", option.unwrap(charge.channel(bytes[()], 1)))
+        let timer = option.unwrap(charge.task(bytes[()], object_writer.OBJECT_TIMER_GRANT))
+        if attached {
+            writer_add(mut parts, "slot_relay", timer)
+        } else {
+            writer_add(mut parts, "journal_timer", timer)
+            writer_add(
+                mut parts,
+                "journal_timer_channel",
+                option.unwrap(charge.channel(bytes[()], 1)),
+            )
+        }
         // Recovery reads one object at a time. Replay can hold the fetched
         // entry beside its decoded frame. The checkpoint can hold its entry
         // beside a pack read. The growing suffix and location tables remain
@@ -999,7 +1021,7 @@ fn disk_reservation(
             history.size_or(charge.seq(bytes[u8], cut_output_bytes(pack, l)), unbounded),
         )
     }
-    let channels = if let Bucket(_) = kind {
+    let channels = if option.is_some(bucket_lanes(kind)) {
         journal_channel_charge(
             int.widen(commits),
             bytes[object_writer.JournalMsg],
@@ -1114,7 +1136,7 @@ fn follower_plan_funded(kind: Kind, o: OpenPlan) -> Result[FollowerPlan, Shortag
         effective.readers = Some(0)
     }
     let (take sized_options, writer) = writer_reservation(kind, 18446744073709551615u64, effective)?
-    let transport = if let Bucket(lanes) = kind {
+    let transport = if let Some(lanes) = bucket_lanes(kind) {
         option.unwrap(s3.lane_reservation(lanes))
     } else {
         0u64
@@ -1142,7 +1164,17 @@ fn follower_from_options(
         add_size(mut parts, "follower_task", task_bytes)
         return Error(shortage(envelope, take parts))
     }
-    Ok(FollowerPlan(kind, options: take options, envelope, root: envelope - overhead))
+    // A follower reads history and journals nothing, streamed or not.
+    let follower_kind: Kind = match kind {
+        StreamedBucket(lanes) => Bucket(lanes),
+        other => other,
+    }
+    Ok(FollowerPlan(
+        kind: follower_kind,
+        options: take options,
+        envelope,
+        root: envelope - overhead,
+    ))
 }
 
 pub fn plan_bytes(p: FollowerPlan) -> u64 {

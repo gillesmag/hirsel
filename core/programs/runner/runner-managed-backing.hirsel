@@ -128,6 +128,7 @@ fn open_bucket(
 
 fn open_seat(
     take tuning: SeatTuning,
+    take journal: SeatJournal,
     options: store.Opening,
     tasks: Tasks,
     clock: Clock,
@@ -147,7 +148,8 @@ fn open_seat(
         cache,
         claim_auth: None,
     )
-    match (seat_journal_frames(), seat_journal_control()) {
+    let SeatJournal(frames: take seat_frames, control: take seat_control) = take journal
+    match (take seat_frames, take seat_control) {
         (Some(take frames), Some(take control)) => {
             let (
                 take journal_slot,

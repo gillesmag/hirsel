@@ -139,3 +139,42 @@ fn derived_budgets() -> Result[(), String] {
     }
     Ok(())
 }
+
+fn shortage_part(kind: store.Kind, share: u64, o: store.Settings, name: String) -> u64 {
+    let Error(short) = store.planned(kind, share, o) else {
+        fail("L60: no shortage below the floor")
+    }
+    for part in short.parts {
+        if part.0 == name {
+            return part.1
+        }
+    }
+    fail("L60: missing shortage part")
+}
+
+// §12.11.12: a streamed seat's journal worker holds no group buffers and no idle
+// timer channel; the slot relay keeps the timer's grant. Oracle: 30434 DESIGN §4
+// at group_bytes 64 KiB: the worker drops 4 × 65,536 and the plan drops that
+// plus the 64-byte idle channel, keeping the 4,384-byte timer grant.
+@test
+fn streamed_seat_omits_group_buffers() -> Result[(), String] {
+    let mib = 1048576u64
+    let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: mib)
+    let mut o: store.Settings = store.default_settings()
+    o.group_bytes = Some(65536u64)
+    o.resident_limit = Some(mib)
+    o.pack_bytes = Some(8 * mib)
+    o.checkpoint_bytes = o.pack_bytes
+    let standalone = store.planned_bytes(fixed_bucket_plan(Bucket(lanes), o))
+    let streamed = store.planned_bytes(fixed_bucket_plan(StreamedBucket(lanes), o))
+    if standalone - streamed != 262208u64 {
+        fail("L60: a streamed seat still plans the frame journal")
+    }
+    let worker = shortage_part(Bucket(lanes), standalone - 1, o, "journal_worker")
+    let streamed_worker = shortage_part(StreamedBucket(lanes), streamed - 1, o, "journal_worker")
+    if worker - streamed_worker != 262144u64
+        || shortage_part(StreamedBucket(lanes), streamed - 1, o, "slot_relay") != 4384u64 {
+        fail("L60: a streamed worker keeps its group buffers or drops the relay")
+    }
+    Ok(())
+}
