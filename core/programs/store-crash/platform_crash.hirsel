@@ -31,7 +31,6 @@ fn group(name: String) -> platform.NewGroup {
     platform.NewGroup(
         name: string.from(name),
         tenant: "t",
-        workdir: string.from(name),
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),

@@ -137,7 +137,6 @@ fn prepare_seat_deploy(
     let registration = platform.operator.Registration(
         name: "moving",
         tenant: "t",
-        workdir: "moving",
         trusted: true,
         listen: "127.0.0.1:0",
         store: "",

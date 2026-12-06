@@ -383,7 +383,6 @@ fn fleet_host(
     let spec = platform.NewGroup(
         name: string.from(group),
         tenant: "t",
-        workdir: string.from(group),
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
