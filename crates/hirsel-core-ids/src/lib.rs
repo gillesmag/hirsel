@@ -14,6 +14,7 @@ pub mod foreign_settings;
 pub mod hex;
 pub mod hirsel_version;
 pub mod host_op;
+pub mod jcs;
 pub mod launch;
 #[cfg(unix)]
 pub mod law_report;

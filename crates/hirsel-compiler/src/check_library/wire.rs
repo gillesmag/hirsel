@@ -1,6 +1,6 @@
 //! HCL2 worker request framing and canonical library facts.
 use super::{CheckLibraryCaps, CheckLibraryRequest, HistoryRow};
-use hirsel_core_ids::ContentHash;
+use hirsel_core_ids::{ContentHash, jcs};
 use serde_json::Value;
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
@@ -378,15 +378,18 @@ fn write_canonical(value: &Value, out: &mut impl fmt::Write) -> fmt::Result {
         Value::Bool(true) => out.write_str("true"),
         Value::Bool(false) => out.write_str("false"),
         Value::Number(number) => {
+            // An integer prints exactly; within RFC 8785's 2^53 that is its
+            // ECMAScript spelling too. A float takes ECMAScript's spelling.
             if let Some(u) = number.as_u64() {
                 write!(out, "{u}")
             } else if let Some(i) = number.as_i64() {
                 write!(out, "{i}")
             } else {
-                out.write_str(&number.to_string())
+                let float = number.as_f64().ok_or(fmt::Error)?;
+                out.write_str(&jcs::number(float).ok_or(fmt::Error)?)
             }
         }
-        Value::String(text) => write_canonical_string(text, out),
+        Value::String(text) => jcs::write_string(text, out),
         Value::Array(items) => {
             out.write_char('[')?;
             for (index, item) in items.iter().enumerate() {
@@ -401,12 +404,12 @@ fn write_canonical(value: &Value, out: &mut impl fmt::Write) -> fmt::Result {
             out.write_char('{')?;
             let mut entries: Vec<(&str, &Value)> =
                 map.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            entries.sort_by(|(a, _), (b, _)| jcs::key_order(a, b));
             for (index, (key, val)) in entries.into_iter().enumerate() {
                 if index > 0 {
                     out.write_char(',')?;
                 }
-                write_canonical_string(key, out)?;
+                jcs::write_string(key, out)?;
                 out.write_char(':')?;
                 write_canonical(val, out)?;
             }
@@ -415,22 +418,32 @@ fn write_canonical(value: &Value, out: &mut impl fmt::Write) -> fmt::Result {
     }
 }
 
-fn write_canonical_string(text: &str, out: &mut impl fmt::Write) -> fmt::Result {
-    out.write_char('"')?;
-    for ch in text.chars() {
-        match ch {
-            '"' => out.write_str("\\\""),
-            '\\' => out.write_str("\\\\"),
-            '\u{08}' => out.write_str("\\b"),
-            '\u{09}' => out.write_str("\\t"),
-            '\u{0a}' => out.write_str("\\n"),
-            '\u{0c}' => out.write_str("\\f"),
-            '\u{0d}' => out.write_str("\\r"),
-            c if (c as u32) < 0x20 => {
-                write!(out, "\\u{:04x}", c as u32)
-            }
-            c => out.write_char(c),
-        }?;
+#[cfg(test)]
+mod jcs_laws {
+    use super::*;
+
+    /// Floats take ECMAScript's spelling and keys UTF-16 order (RFC 8785).
+    /// The expected bytes are an ECMAScript engine's `JSON.stringify` of
+    /// the same object with its keys sorted. `serde_json`'s own spelling
+    /// writes `1e21`, `-0.0` and `1e23` instead, and UTF-8 key order puts
+    /// U+FB33 before U+1F600.
+    #[test]
+    fn canonical_json_spells_floats_and_orders_keys_as_rfc_8785() {
+        let value = serde_json::json!({
+            "\u{fb33}": 1e21,
+            "\u{1f600}": -0.0,
+            "1": 1e-7,
+            "a": 333333333.33333325,
+            "b": [5e-324, 1e23, 4.5],
+        });
+        let expected = "{\"1\":1e-7,\"a\":333333333.33333325,\"b\":[5e-324,1e+23,4.5],\
+                        \"\u{1f600}\":0,\"\u{fb33}\":1e+21}";
+        assert_eq!(canonical_json(&value), expected);
+        assert_eq!(
+            bounded_canonical_json(&value, expected.len())
+                .ok()
+                .as_deref(),
+            Some(expected.as_bytes())
+        );
     }
-    out.write_char('"')
 }

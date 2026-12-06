@@ -3,6 +3,7 @@ use super::tiles::{self, Frontier, WIDTH};
 use super::{
     Error, Hash, Release, Root, Value, Version, decimal, entry_json, json_digest, valid_auth,
 };
+use hirsel_core_ids::jcs;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::borrow::Borrow;
@@ -463,7 +464,7 @@ fn canonical_json(input: &mut &[u8]) -> Option<()> {
                 let key = canonical_string(input)?;
                 if previous
                     .as_ref()
-                    .is_some_and(|p| !p.encode_utf16().cmp(key.encode_utf16()).is_lt())
+                    .is_some_and(|p| !jcs::key_order(p, &key).is_lt())
                 {
                     return None;
                 }
@@ -504,7 +505,7 @@ fn canonical_json(input: &mut &[u8]) -> Option<()> {
                 .position(|b| matches!(b, b',' | b']' | b'}'))
                 .unwrap_or(input.len());
             let text = std::str::from_utf8(&input[..end]).ok()?;
-            if text != jcs_number(text.parse().ok()?)? {
+            if text != jcs::number(text.parse().ok()?)? {
                 return None;
             }
             *input = &input[end..];
@@ -518,57 +519,11 @@ fn canonical_string(input: &mut &[u8]) -> Option<String> {
     let mut stream = serde_json::Deserializer::from_slice(input).into_iter::<String>();
     let value = stream.next()?.ok()?;
     let (encoded, rest) = input.split_at(stream.byte_offset());
-    if serde_json::to_vec(&value).ok()? != encoded {
+    let mut canonical = String::with_capacity(encoded.len());
+    jcs::write_string(&value, &mut canonical).ok()?;
+    if canonical.as_bytes() != encoded {
         return None;
     }
     *input = rest;
     Some(value)
-}
-
-fn jcs_number(value: f64) -> Option<String> {
-    if !value.is_finite() {
-        return None;
-    }
-    if value == 0.0 {
-        return Some("0".into());
-    }
-    let shortest = serde_json::to_string(&value.abs()).ok()?;
-    let (mantissa, exponent) = match shortest.split_once('e') {
-        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().ok()?),
-        None => (shortest.as_str(), 0),
-    };
-    let decimal = mantissa.find('.').unwrap_or(mantissa.len()) as i32;
-    let digits = mantissa.replace('.', "");
-    let significant = digits.trim_start_matches('0');
-    let point = decimal + exponent - (digits.len() - significant.len()) as i32;
-    let significant = significant.trim_end_matches('0');
-    let mut out = if value < 0.0 {
-        String::from("-")
-    } else {
-        String::new()
-    };
-    if point > 0 && point <= 21 {
-        let point = point as usize;
-        if point < significant.len() {
-            out.push_str(&significant[..point]);
-            out.push('.');
-            out.push_str(&significant[point..]);
-        } else {
-            out.push_str(significant);
-            out.extend(std::iter::repeat_n('0', point - significant.len()));
-        }
-    } else if point > -6 && point <= 0 {
-        out.push_str("0.");
-        out.extend(std::iter::repeat_n('0', (-point) as usize));
-        out.push_str(significant);
-    } else {
-        let (leading, rest) = significant.split_at(1);
-        out.push_str(leading);
-        if !rest.is_empty() {
-            out.push('.');
-            out.push_str(rest);
-        }
-        out.push_str(&format!("e{:+}", point - 1));
-    }
-    Some(out)
 }

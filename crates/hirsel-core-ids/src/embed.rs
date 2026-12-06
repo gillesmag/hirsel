@@ -430,28 +430,9 @@ fn write_canonical(value: &JsonValue, out: &mut Vec<u8>) {
 }
 
 fn write_json_string(s: &str, out: &mut Vec<u8>) {
-    out.push(b'"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.extend_from_slice(b"\\\""),
-            '\\' => out.extend_from_slice(b"\\\\"),
-            '\x08' => out.extend_from_slice(b"\\b"),
-            '\x0c' => out.extend_from_slice(b"\\f"),
-            '\n' => out.extend_from_slice(b"\\n"),
-            '\r' => out.extend_from_slice(b"\\r"),
-            '\t' => out.extend_from_slice(b"\\t"),
-            c if (c as u32) < 0x20 => {
-                let code = c as u32;
-                let hex = format!("\\u{code:04x}");
-                out.extend_from_slice(hex.as_bytes());
-            }
-            c => {
-                let mut buf = [0u8; 4];
-                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-            }
-        }
-    }
-    out.push(b'"');
+    let mut text = String::with_capacity(s.len() + 2);
+    crate::jcs::write_string(s, &mut text).expect("writing to a String");
+    out.extend_from_slice(text.as_bytes());
 }
 
 #[cfg(test)]
