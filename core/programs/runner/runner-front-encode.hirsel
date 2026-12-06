@@ -599,3 +599,27 @@ fn front_http1_transform_buf(
         },
     )
 }
+
+fn front_refusal_bytes(status: u16) -> Bytes {
+    let head = match status {
+        401u16 => b"HTTP/1.1 401 Unauthorized\r\n",
+        400u16 => b"HTTP/1.1 400 Bad Request\r\n",
+        404u16 => b"HTTP/1.1 404 Not Found\r\n",
+        405u16 => b"HTTP/1.1 405 Method Not Allowed\r\n",
+        421u16 => b"HTTP/1.1 421 Misdirected Request\r\n",
+        429u16 => b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\n",
+        408u16 => b"HTTP/1.1 408 Request Timeout\r\n",
+        413u16 => b"HTTP/1.1 413 Content Too Large\r\n",
+        414u16 => b"HTTP/1.1 414 URI Too Long\r\n",
+        417u16 => b"HTTP/1.1 417 Expectation Failed\r\n",
+        431u16 => b"HTTP/1.1 431 Request Header Fields Too Large\r\n",
+        501u16 => b"HTTP/1.1 501 Not Implemented\r\n",
+        503u16 => b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n",
+        _ => b"HTTP/1.1 500 Internal Server Error\r\n",
+    }
+    let tail = b"Connection: close\r\nContent-Length: 0\r\n\r\n"
+    let mut out: Bytes = list.with_capacity(list.len(head) + list.len(tail))
+    list.append(mut out, head)
+    list.append(mut out, tail)
+    take out
+}

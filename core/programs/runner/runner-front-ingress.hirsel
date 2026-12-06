@@ -460,7 +460,9 @@ type RowState: key = Live | Echoing | Dismissed
 // Place owes, and the Place's Close is the echo. A Dismissed row is ending and only
 // waits for the peer or its writer. Each row reports exactly one Closed: `told` when
 // it already has, else when it goes, with `cause` if the wait learned one. An Echoing
-// row that goes before the Place's Close reports Gone as well.
+// row that goes before the Place's Close reports Gone as well. A told row still reads
+// and discards the peer's input, so the socket is drained to the peer's end (`ended`)
+// before it closes.
 type FrontRow {
     connection: u64,
     decoder: std.websocket.Decoder,
@@ -478,6 +480,8 @@ type FrontRow {
     serial: u64,
     state: RowState,
     told: bool,
+    // The peer's end of input has arrived.
+    ended: bool,
     cause: Option[FrontCause],
     // Until the Place states a grant, a Call waits in the backlog unjudged (kind 0).
     stated: bool,

@@ -378,11 +378,9 @@ fn front_row_bytes(
     let id = row.connection
     let kept = front_row_decode(mut group, session, mut row, data, out)
     let key = row.shared_key
-    let credit = if row.state != Live && row.told {
-        0u64
-    } else {
-        std.wsock.RECEIVE_LOAN_BYTES
-    }
+    // A told row keeps reading and discards what it reads, so the socket reaches the
+    // peer's end before it closes (front_close_flushed).
+    let credit = std.wsock.RECEIVE_LOAN_BYTES
     map.insert(mut group.rows, session, box.new(take row))
     match kept {
         None => false,
@@ -411,6 +409,7 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
         return finish_front_client(mut group, id, out)
     }
     let mut row = box.unbox(take held)
+    row.ended = true
     let kept = match row.state {
         Echoing => Some(true),
         Dismissed => Some(front_drain(mut group, id)),
@@ -426,6 +425,49 @@ fn front_row_end(mut group: FrontGroup, session: u64, out: Sender[FrontIn]) -> b
         Some(true) => true,
         Some(false) => finish_front_client(mut group, id, out),
     }
+}
+
+// The writer wrote the session's last Close whole. A Dismissed row whose peer has not
+// ended keeps the socket's read half until that end or the row's close deadline, as
+// wsock.finish drains a socket: input still unread when close() runs makes Linux answer
+// with a reset, which discards the Close the peer has not read yet. The write half goes
+// now, so the peer reads its end right after the Close.
+fn front_close_flushed(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]]) -> bool waits {
+    let Some(_) = out else {
+        return h1_finish(mut group, id, out)
+    }
+    let session = match map.get(group.connections, id) {
+        Some(FrontConnection(session: Some(s), ..)) => s,
+        _ => return h1_finish(mut group, id, out),
+    }
+    let stream = match map.get(group.h1_writers, id) {
+        Some(w) => match w.sink {
+            SharedStreamWrite(_) => true,
+            _ => false,
+        },
+        None => false,
+    }
+    let draining = match map.get(group.rows, session) {
+        Some(row) => if stream && row.state == Dismissed && row.told && !row.ended && row.shared {
+            Some((row.shared_key, row.close_ms))
+        } else {
+            None
+        },
+        None => None,
+    }
+    let Some((key, close_ms)) = draining else {
+        return h1_finish(mut group, id, out)
+    }
+    front_writer_remove(mut group, id, true)
+    if let Some(mut shared) = group.shared {
+        let _ = std.net.shared_credit(mut shared, key, std.wsock.RECEIVE_LOAN_BYTES)
+    }
+    // An Echoing row's wait already stands; this bounds a row told without one.
+    deque.push_back(
+        mut group.closing,
+        (std.clock.deadline_after_ms(host.mono_ns(group.clock), close_ms), session),
+    )
+    true
 }
 
 fn front_on_writable(
@@ -640,6 +682,7 @@ fn front_framed(
             serial: 0u64,
             state: Live,
             told: false,
+            ended: false,
             cause: None,
             stated: false,
             hello: false,

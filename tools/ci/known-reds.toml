@@ -346,11 +346,6 @@ ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
 owner = "Runtime"
 first_red = "681e0fd9"
 
-[reds."//:core-wire-fixtures"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
-owner = "Runtime"
-first_red = "681e0fd9"
-
 [reds."//:core-checkbox-wire"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#network-reds"
 owner = "Network"

@@ -46,6 +46,9 @@ type FrontWriteActive {
     current: Option[FrontWriteTask],
     pending: Deque[ClientWriteOrder],
     draining: bool,
+    // The last Close is written whole: the connection ends by draining the peer
+    // (front_close_flushed), not by closing at once.
+    closed: bool,
 }
 
 type FrontConnWriter {
@@ -80,30 +83,6 @@ type WriteLegDialJob: send {
     events: Sender[FrontEvent],
 }
 
-fn front_refusal_bytes(status: u16) -> Bytes {
-    let head = match status {
-        401u16 => b"HTTP/1.1 401 Unauthorized\r\n",
-        400u16 => b"HTTP/1.1 400 Bad Request\r\n",
-        404u16 => b"HTTP/1.1 404 Not Found\r\n",
-        405u16 => b"HTTP/1.1 405 Method Not Allowed\r\n",
-        421u16 => b"HTTP/1.1 421 Misdirected Request\r\n",
-        429u16 => b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\n",
-        408u16 => b"HTTP/1.1 408 Request Timeout\r\n",
-        413u16 => b"HTTP/1.1 413 Content Too Large\r\n",
-        414u16 => b"HTTP/1.1 414 URI Too Long\r\n",
-        417u16 => b"HTTP/1.1 417 Expectation Failed\r\n",
-        431u16 => b"HTTP/1.1 431 Request Header Fields Too Large\r\n",
-        501u16 => b"HTTP/1.1 501 Not Implemented\r\n",
-        503u16 => b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n",
-        _ => b"HTTP/1.1 500 Internal Server Error\r\n",
-    }
-    let tail = b"Connection: close\r\nContent-Length: 0\r\n\r\n"
-    let mut out: Bytes = list.with_capacity(list.len(head) + list.len(tail))
-    list.append(mut out, head)
-    list.append(mut out, tail)
-    take out
-}
-
 fn front_writer_new_active() -> Box[FrontWriteActive] {
     box
         .new(FrontWriteActive(
@@ -112,6 +91,7 @@ fn front_writer_new_active() -> Box[FrontWriteActive] {
         current: None,
         pending: deque.new(),
         draining: false,
+        closed: false,
     ))
 }
 
@@ -1025,6 +1005,7 @@ fn front_writer_advance(
                 return Ok(true)
             }
             if last {
+                act.closed = true
                 front_writer_notify_leg_gone(mut group, act)
                 return Ok(false)
             }
@@ -1461,6 +1442,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
             None => {},
         }
     }
+    let closed = act.closed
     w.active = Some(box.new(take act))
     if !healthy {
         map.insert(mut group.h1_writers, id, take w)
@@ -1468,6 +1450,9 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
     }
     if !keep_open {
         map.insert(mut group.h1_writers, id, take w)
+        if closed {
+            return front_close_flushed(mut group, id, out)
+        }
         return h1_finish(mut group, id, out)
     }
     front_writer_maybe_idle(mut group, mut w)
@@ -1519,6 +1504,7 @@ fn front_writer_stream_writable(
     }
     let mut keep_open = true
     let mut healthy = true
+    let mut closed = false
     if committed > 0u64 {
         if let Some(take act_box) = replace(mut w.active, None) {
             let mut act = box.unbox(take act_box)
@@ -1530,6 +1516,7 @@ fn front_writer_stream_writable(
                     healthy = false
                 },
             }
+            closed = act.closed
             w.active = Some(box.new(take act))
         }
     }
@@ -1539,6 +1526,9 @@ fn front_writer_stream_writable(
     }
     if !keep_open {
         map.insert(mut group.h1_writers, id, take w)
+        if closed {
+            return front_close_flushed(mut group, id, out)
+        }
         return h1_finish(mut group, id, out)
     }
     front_writer_maybe_idle(mut group, mut w)
