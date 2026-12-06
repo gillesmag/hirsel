@@ -250,15 +250,7 @@ fn budget_network(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
 @test
 pub fn client_worker_budget(tasks: Tasks) -> Result[(), ()] waits {
     let (take world, c) = std.sim.world.new(3881u64, 0u64, 1000u64)
-    let time = task.spawn(
-        tasks,
-        bytes 65536u64,
-        take world,
-        fn(take seeded: std.sim.world.World) waits {
-            let mut running = take seeded
-            std.sim.world.run(mut running)
-        },
-    )
+    let time = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
     let random = provide.random(3881u64)
     let (net, take port) = provide.net(bytes 65536u64)
     let server = task.spawn(tasks, bytes 4194304u64, (take port, c, tasks, net), budget_network)

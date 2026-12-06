@@ -1,0 +1,46 @@
+// Drives a std.sim.world clock in the background until its owner cancels the task.
+// `std.sim.world.run` returns at the first quiescence with no pending timer, so a
+// law whose next step is a virtual sleep would then wait forever. step's
+// clock.idle wait is a cancellation point. While the run is idle with no timer,
+// each quiescence answers step at once with false; the loop asks again only
+// after the next quiescence, so it spins only when the whole run is deadlocked.
+// Hirsel gap: std.sim.world has no background driver that waits for the next timer.
+pub fn drive(take w: std.sim.world.World) waits {
+    let mut world = take w
+    loop {
+        let _ = std.sim.world.step(mut world)
+    }
+}
+
+fn hop(take tx: Sender[u64]) waits {
+    let _ = channel.send(tx, 1u64)
+}
+
+/// bug: the law clock driver returned at a quiescence with no pending timer, so a
+/// virtual sleep started after that idle gap never completed (test_l16 hung).
+/// oracle: the sleep wakes at exactly its deadline, start + 5 ms, on the world clock.
+@test
+fn sleep_after_idle_gap_completes(tasks: Tasks) -> Result[(), ()] waits {
+    let start = 1000000u64
+    let (take world, time) = std.sim.world.new(30396u64, start, 0u64)
+    let driver = task.spawn(tasks, bytes 65536u64, take world, drive)
+    // An idle gap: the run's next quiescence answers both this hand and the
+    // driver's with no pending deadline.
+    let (_, take gap) = provide.clock(0u64, 0u64)
+    let mut hand = take gap
+    if let Some(_) = clock.idle(mut hand) {
+        fail("the gap clock has no timer")
+    }
+    // Let the driver take its answer to that quiescence before the sleep arms a
+    // timer; an idle wait reads the earliest deadline when it resumes.
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    let helper = task.spawn(tasks, bytes 4096u64, take tx, hop)
+    let _ = channel.receive(rx)
+    let _ = task.join(take helper)
+    host.sleep_until(time, clock.deadline_after_ms(start, 5u64))
+    if host.mono_ns(time) != start + 5000000u64 {
+        fail("the sleep woke off its deadline")
+    }
+    let _ = std.task.cancel_join(take driver)
+    Ok(())
+}

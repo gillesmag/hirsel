@@ -1211,7 +1211,7 @@ fn sse_law_sim_net(take job: SseLawProvider) waits {
 fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
     let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
     let (n, take port) = provide.net(bytes 65536u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
+    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
     let net_task = task.spawn(
         tasks,
         bytes 4194304u64,
@@ -1293,7 +1293,7 @@ fn sse_law_partial_reset(random: Random, tasks: Tasks, empty: String) waits {
 fn sse_law_stalled(random: Random, tasks: Tasks, staged: u64) waits {
     let (take world, c) = std.sim.world.new(1u64, 0u64, 0u64)
     let (n, take port) = provide.net(bytes 65536u64)
-    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
+    let clock_task = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
     let net_task = task.spawn(
         tasks,
         bytes 4194304u64,

@@ -17,11 +17,6 @@ type H2SimLink: send {
     tls: bool,
 }
 
-fn h2_sim_clock(take initial: std.sim.world.World) waits {
-    let mut world = take initial
-    std.sim.world.run(mut world)
-}
-
 fn h2_sim_network(take link: H2SimLink) waits {
     let H2SimLink(port: take port, clock, plan: take initial, tasks, link: root, tls) = take link
     let mut plan = take initial
@@ -49,7 +44,7 @@ fn h2_sim_world(tasks: Tasks, seed: u64, tls: bool) -> H2SimWorld {
     let (take initial, clock) = std.sim.world.new(seed, 1000000u64, 1700000000000u64)
     let mut world = take initial
     let plan = std.sim.world.detach(mut world)
-    let ticker = task.spawn(tasks, bytes 65536u64, take world, h2_sim_clock)
+    let ticker = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
     let (n, take port) = provide.net(bytes 65536u64)
     let link = task.spawn(
         tasks,

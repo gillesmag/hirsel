@@ -84,11 +84,6 @@
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
-  "core/programs/runner/runner-http-sse-law.hirsel": {
-    "lines": 2001,
-    "raise_revision": 1,
-    "reason": "runner-rebind-30385: a publisher join records its HTTP plan, so a switch resets only replaced app HTTP reads"
-  },
   "core/programs/runner/runner-reader-relay-law.hirsel": {
     "lines": 2158,
     "raise_revision": 2,

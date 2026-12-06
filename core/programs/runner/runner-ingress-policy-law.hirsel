@@ -310,11 +310,11 @@ fn ingress_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
 fn http_ingress_keepalive_and_mapped_prefix(tasks: Tasks) -> Result[(), u64] waits {
     let (take world, time) = std.sim.world.new(1, 0, 0)
     let (n, take port) = provide.net(bytes 65536)
-    let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
+    let ticker = task.spawn(tasks, bytes 65536, take world, sim_clock.drive)
     let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
     let passed = ingress_keepalive_and_mapped_prefix(n, time, tasks)
     result.unwrap(task.join(take link))
-    result.unwrap(task.join(take ticker))
+    let _ = std.task.cancel_join(take ticker)
     assert(passed)
     Ok(())
 }
@@ -505,11 +505,11 @@ fn ingress_fly_listener(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn http_ingress_fly_client_ip(tasks: Tasks) -> Result[(), u64] waits {
     let (take world, time) = std.sim.world.new(1, 0, 0)
     let (n, take port) = provide.net(bytes 65536)
-    let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
+    let ticker = task.spawn(tasks, bytes 65536, take world, sim_clock.drive)
     let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
     let passed = ingress_fly_listener(n, time, tasks)
     result.unwrap(task.join(take link))
-    result.unwrap(task.join(take ticker))
+    let _ = std.task.cancel_join(take ticker)
     assert(passed)
     Ok(())
 }
@@ -582,11 +582,11 @@ fn ingress_pre_head(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn http_ingress_trusted_pre_head(tasks: Tasks) -> Result[(), u64] waits {
     let (take world, time) = std.sim.world.new(1, 0, 0)
     let (n, take port) = provide.net(bytes 65536)
-    let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
+    let ticker = task.spawn(tasks, bytes 65536, take world, sim_clock.drive)
     let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
     let passed = ingress_pre_head(n, time, tasks)
     result.unwrap(task.join(take link))
-    result.unwrap(task.join(take ticker))
+    let _ = std.task.cancel_join(take ticker)
     assert(passed)
     Ok(())
 }
@@ -721,11 +721,11 @@ fn ingress_upgrade_budgets(n: Net, c: Clock, tasks: Tasks) -> bool waits {
 fn http_ingress_upgrade_budgets(tasks: Tasks) -> Result[(), u64] waits {
     let (take world, time) = std.sim.world.new(1, 0, 0)
     let (n, take port) = provide.net(bytes 65536)
-    let ticker = task.spawn(tasks, bytes 65536, take world, h2_sim_clock)
+    let ticker = task.spawn(tasks, bytes 65536, take world, sim_clock.drive)
     let link = task.spawn(tasks, bytes 4194304, (take port, time, tasks, n), ingress_coalesced_net)
     let passed = ingress_upgrade_budgets(n, time, tasks)
     result.unwrap(task.join(take link))
-    result.unwrap(task.join(take ticker))
+    let _ = std.task.cancel_join(take ticker)
     assert(passed)
     Ok(())
 }

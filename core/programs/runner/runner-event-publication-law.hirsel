@@ -925,7 +925,7 @@ fn runner_event_sequence(
 
 pub fn runner_event_witness(tasks: Tasks, out: Stdout, err: Stderr) -> Result[(), Exit] waits {
     let (world, c) = std.sim.world.new(3791u64, 0u64, 1000u64)
-    let driving = task.spawn(tasks, bytes 65536u64, take world, sse_law_sim_clock)
+    let driving = task.spawn(tasks, bytes 65536u64, take world, sim_clock.drive)
     let (n, server_port) = provide.net(bytes 65536u64)
     let serving_net = task.spawn(
         tasks,
