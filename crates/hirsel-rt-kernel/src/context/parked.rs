@@ -18,25 +18,45 @@ pub struct HelperAbi {
     steps: Cell<i64>,
 }
 
-/// The custody bits of a parked ABI. The default value holds no custody.
-#[derive(Clone, Copy, Default)]
-pub struct AbiControl {
-    allocation_custody: u8,
-    flags: u8,
+/// Custody of a parked ABI. `HelperAbi::park` alone mints one, after it moves
+/// the funding into the helper's slot, and `mount` or `abandon` consumes it.
+/// Holding it is the proof that the slot holds funding no context owns, so it
+/// is neither `Copy`, `Clone` nor `Default`.
+#[must_use = "dropping parked custody leaks its funding"]
+pub struct ParkedControl {
+    allocation_custody: AllocationCustody,
+    record_on_current: bool,
+    cancel_requested: bool,
+    // Only a helper with outstanding scope or cleanup state retains this storage.
+    scopes: Option<Box<Scopes>>,
 }
 
-impl AbiControl {
-    const PARKED: u8 = 1;
-    const RECORD_ON_CURRENT: u8 = 2;
-    const CANCEL_REQUESTED: u8 = 4;
+/// Which entry carries a parked context's allocations. It returns to the
+/// context as the frozen `CONTEXT_ALLOCATION_CUSTODY` byte.
+#[derive(Clone, Copy)]
+enum AllocationCustody {
+    /// Allocations charge the payer directly.
+    Direct,
+    /// Contained allocations use the entry that carries their exact charge.
+    Contained,
+}
 
-    pub fn parked(self) -> bool {
-        self.flags & Self::PARKED != 0
+impl AllocationCustody {
+    fn of(byte: u8) -> Self {
+        if byte == 0 {
+            Self::Direct
+        } else {
+            Self::Contained
+        }
+    }
+
+    fn byte(self) -> u8 {
+        match self {
+            Self::Direct => 0,
+            Self::Contained => 1,
+        }
     }
 }
-
-/// Only a helper with outstanding scope or cleanup state retains this storage.
-pub struct AbiScopes(Scopes);
 
 impl HelperAbi {
     /// # Safety
@@ -52,24 +72,19 @@ impl HelperAbi {
 
     /// Return ABI custody to the worker that claimed this Unit.
     /// # Safety
-    /// `control` and `scopes` are the ones `park` last returned for this ABI,
-    /// and `launch` is the binding it was created with.
-    pub unsafe fn mount(
-        &self,
-        control: AbiControl,
-        scopes: Option<Box<AbiScopes>>,
-        launch: &HelperBindings,
-    ) -> Context {
-        debug_assert!(control.parked());
+    /// `control` is the one `park` last returned for this ABI, and `launch`
+    /// is the binding it was created with.
+    pub unsafe fn mount(&self, control: ParkedControl, launch: &HelperBindings) -> Context {
         let custody = Custody {
-            // SAFETY: park wrote this handle and the PARKED bit owns it.
+            // SAFETY: park wrote this handle when it minted `control`, and
+            // consuming `control` moves the handle out exactly once.
             current: unsafe { ptr::read(self.current.get().cast::<Funding>()) },
             steps: self.steps.get(),
-            record_on_current: control.flags & AbiControl::RECORD_ON_CURRENT != 0,
+            record_on_current: control.record_on_current,
             allocation_custody: control.allocation_custody,
-            cancel_requested: control.flags & AbiControl::CANCEL_REQUESTED != 0,
+            cancel_requested: control.cancel_requested,
             primary: self.primary.take(),
-            scopes,
+            scopes: control.scopes,
         };
         custody.mount(&self.files, launch)
     }
@@ -78,45 +93,26 @@ impl HelperAbi {
     /// The worker has detached its heap, and the helper pins every foreign
     /// binding and operation until the mounted context retires. The file slot
     /// also stays at its address through that context.
-    pub unsafe fn park(
-        &self,
-        context: Context,
-        launch: &HelperBindings,
-    ) -> (AbiControl, Option<Box<AbiScopes>>) {
+    pub unsafe fn park(&self, context: Context, launch: &HelperBindings) -> ParkedControl {
         let owner = unsafe { context.park(&self.files, launch) };
         // SAFETY: the claim owner holds no mounted custody, so this slot is vacant.
         unsafe { ptr::write(self.current.get().cast::<Funding>(), owner.current) };
         self.steps.set(owner.steps);
         self.primary.set(owner.primary);
-        let flags = AbiControl::PARKED
-            | if owner.record_on_current {
-                AbiControl::RECORD_ON_CURRENT
-            } else {
-                0
-            }
-            | if owner.cancel_requested {
-                AbiControl::CANCEL_REQUESTED
-            } else {
-                0
-            };
-        let control = AbiControl {
+        ParkedControl {
             allocation_custody: owner.allocation_custody,
-            flags,
-        };
-        (control, owner.scopes)
+            record_on_current: owner.record_on_current,
+            cancel_requested: owner.cancel_requested,
+            scopes: owner.scopes,
+        }
     }
 
     /// Settle an abandoned parked ABI: close its files while its grants and
     /// loaded code still pin every registry close callback.
     /// # Safety
     /// As for `mount`. The last owner is abandoning this Unit.
-    pub unsafe fn abandon(
-        &self,
-        control: AbiControl,
-        scopes: Option<Box<AbiScopes>>,
-        launch: &HelperBindings,
-    ) {
-        let mut context = unsafe { self.mount(control, scopes, launch) };
+    pub unsafe fn abandon(&self, control: ParkedControl, launch: &HelperBindings) {
+        let mut context = unsafe { self.mount(control, launch) };
         unsafe { self.files.close(&mut context) };
     }
 }
@@ -143,10 +139,11 @@ struct Custody {
     current: Funding,
     steps: i64,
     record_on_current: bool,
-    allocation_custody: u8,
+    allocation_custody: AllocationCustody,
     cancel_requested: bool,
     primary: Option<causes::OwnedCell>,
-    scopes: Option<Box<AbiScopes>>,
+    // Only a helper with outstanding scope or cleanup state retains this storage.
+    scopes: Option<Box<Scopes>>,
 }
 
 #[derive(Default)]
@@ -263,7 +260,7 @@ impl Context {
         #[cfg(feature = "testing")]
         let has_scopes = has_scopes || c.step_observation.is_some();
         let scopes = has_scopes.then(|| {
-            Box::new(AbiScopes(Scopes {
+            Box::new(Scopes {
                 record,
                 site_owner: c.site_owner,
                 host_files,
@@ -286,7 +283,7 @@ impl Context {
                 root_refusal: c.root_refusal,
                 glue: mem::take(&mut c.glue),
                 scratch: c.scratch.take(),
-            }))
+            })
         });
         // An emptied nested bounds vector can still own backing.
         drop(mem::take(&mut c.step_bounds));
@@ -296,7 +293,7 @@ impl Context {
             current: unsafe { ptr::read(&c.current) },
             steps: c.steps,
             record_on_current,
-            allocation_custody: c.allocation_custody,
+            allocation_custody: AllocationCustody::of(c.allocation_custody),
             cancel_requested: *c.cancel_requested.get_mut(),
             primary: c.primary.take(),
             scopes,
@@ -309,7 +306,7 @@ impl Custody {
         let bindings = self
             .scopes
             .as_ref()
-            .and_then(|s| s.0.bindings.as_deref())
+            .and_then(|s| s.bindings.as_deref())
             .unwrap_or(launch);
         let (map_hash_key, map_fast_salt, map_strong_key) = bindings.keys;
         let (execution, run, foreign, root_limit, make_heap) = (
@@ -319,7 +316,7 @@ impl Custody {
             bindings.root_limit,
             bindings.make_heap,
         );
-        let scopes = self.scopes.map(|s| s.0).unwrap_or_else(|| Scopes {
+        let scopes = self.scopes.map(|s| *s).unwrap_or_else(|| Scopes {
             // SAFETY: the Unit retains this generation through its last turn.
             frame_lists: crate::frame_list::FrameLists::new(
                 unsafe { execution.as_ref() }.and_then(crate::execution::Generation::frame_charges),
@@ -344,7 +341,7 @@ impl Custody {
             map_hash_key,
             map_strong_key,
             site_owner: scopes.site_owner,
-            allocation_custody: self.allocation_custody,
+            allocation_custody: self.allocation_custody.byte(),
             run,
             stack_floor: 0,
             cancel_requested: AtomicBool::new(self.cancel_requested),

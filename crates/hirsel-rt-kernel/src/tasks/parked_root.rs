@@ -15,7 +15,8 @@ pub(super) struct ParkedRoot {
     state: State,
     // The scheduler resets this to POLLS_PER_TURN (64).
     polls_left: u8,
-    pub(super) abi: crate::context::AbiControl,
+    // Only a helper root holds this, from its ABI park until the next mount.
+    pub(super) abi: Option<crate::context::ParkedControl>,
     arc_runtime: bool,
     arc_hooks: bool,
     #[cfg(feature = "record")]
@@ -91,7 +92,7 @@ impl ParkedRoot {
                 debug_assert!(running.polls_left <= POLLS_PER_TURN);
                 running.polls_left as u8
             },
-            abi: Default::default(),
+            abi: None,
             arc_runtime: running.arc_runtime,
             arc_hooks: running.arc_hooks,
             #[cfg(feature = "record")]

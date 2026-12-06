@@ -20,7 +20,6 @@ pub struct RunSpill {
     operations: Option<Box<RunOperations>>,
     parked: Option<Box<parked::Extensions>>,
     pub(crate) resources: Option<Box<crate::units_lang::HelperResources>>,
-    pub(crate) abi: Option<Box<crate::context::AbiScopes>>,
 }
 
 impl RunSpill {
@@ -31,9 +30,25 @@ impl RunSpill {
 }
 
 impl RootRun {
-    /// The parked ABI's custody bits. Only a parked root keeps them.
-    pub fn abi_control(&mut self) -> Option<&mut crate::context::AbiControl> {
-        self.root.as_mut().map(|root| &mut root.abi)
+    /// Take the parked ABI's custody, which only a parked root can hold.
+    pub fn take_abi(&mut self) -> Option<crate::context::ParkedControl> {
+        self.root.as_mut().and_then(|root| root.abi.take())
+    }
+
+    /// Hand the ABI's custody to the root this turn parked. A run that kept
+    /// no root returns it, so the caller still owns it.
+    pub fn keep_abi(
+        &mut self,
+        control: crate::context::ParkedControl,
+    ) -> Result<(), crate::context::ParkedControl> {
+        match self.root.as_mut() {
+            Some(root) => {
+                debug_assert!(root.abi.is_none());
+                root.abi = Some(control);
+                Ok(())
+            }
+            None => Err(control),
+        }
     }
 }
 

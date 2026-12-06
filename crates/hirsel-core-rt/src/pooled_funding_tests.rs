@@ -126,18 +126,14 @@ fn unit_take_releases_the_retired_payers_last_page() {
 #[test]
 fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
     use hirsel_rt_kernel::{
-        HelperAbi, HelperBindings,
-        cause_data::CauseData,
-        causes,
-        context::{AbiControl, AbiScopes},
+        HelperAbi, HelperBindings, cause_data::CauseData, causes, context::ParkedControl,
         unit::files::HostFiles,
     };
 
     struct Detached {
         abi: Box<HelperAbi>,
         launch: Arc<HelperBindings>,
-        control: AbiControl,
-        scopes: Option<Box<AbiScopes>>,
+        control: ParkedControl,
     }
     // SAFETY: the spawning worker detaches the heap and transfers sole custody.
     unsafe impl Send for Detached {}
@@ -148,14 +144,13 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
                 abi,
                 launch,
                 control,
-                scopes,
             } = self;
             if abandon {
                 // SAFETY: park returned these for this ABI and launch.
-                unsafe { abi.abandon(control, scopes, &launch) };
+                unsafe { abi.abandon(control, &launch) };
             } else {
                 // SAFETY: as above.
-                let mut context = unsafe { abi.mount(control, scopes, &launch) };
+                let mut context = unsafe { abi.mount(control, &launch) };
                 context.current.bind();
                 assert_eq!(context.site_owner.addr(), site);
                 if nested {
@@ -187,7 +182,7 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
             let abi = Box::new(unsafe { HelperAbi::new(&bindings) });
             context.host_files = HostFiles::Helper(&abi.files);
             // SAFETY: no guest runs and the file slot stays pinned in abi.
-            let (control, scopes) = unsafe {
+            let control = unsafe {
                 context.share_heap(hirsel_rt_kernel::task_heap::executing::new_heap());
                 context.detach_shared_heap();
                 abi.park(context, &bindings)
@@ -197,7 +192,6 @@ fn parked_abi_settles_the_startup_payer_on_remount_and_abandonment() {
                 abi,
                 launch: bindings,
                 control,
-                scopes,
             };
             std::thread::spawn(move || parked.finish(abandon, nested, site)).joined();
             original.bind();
