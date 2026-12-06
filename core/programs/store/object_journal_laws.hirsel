@@ -600,6 +600,34 @@ fn owed_law_entry(duty: Duty, seen: Owed) -> bool {
             (HeadPoll, Permanent) => true,
             _ => false,
         },
+        // A sweep LIST the bucket answered 403 (L-OW1).
+        StreamRetire => match (seen.duty, seen.cause) {
+            (StreamRetire, Permanent) => true,
+            _ => false,
+        },
+        // An `x-<k+1>` create the bucket answered 403.
+        StreamCheckpoint => match (seen.duty, seen.cause) {
+            (StreamCheckpoint, Permanent) => true,
+            _ => false,
+        },
+        // An idle register GET the bucket answered 403.
+        StreamRegister => match (seen.duty, seen.cause) {
+            (StreamRegister, Permanent) => true,
+            _ => false,
+        },
+        // A janitor's forced settle refused for room, on that Place only.
+        StreamSettle(store) => match (seen.duty, seen.cause) {
+            (StreamSettle(listed), Capacity) => listed == store,
+            _ => false,
+        },
+    }
+}
+
+// `seen` holds exactly `owes`, for the cause its case injected (O1, O2).
+fn owed_law_listed(seen: List[Owed], owes: Option[Duty]) -> bool {
+    match owes {
+        Some(duty) => list.len(seen) == 1 && owed_law_entry(duty, seen[0u64]),
+        None => list.len(seen) == 0,
     }
 }
 
@@ -607,12 +635,7 @@ fn owed_law_entry(duty: Duty, seen: Owed) -> bool {
 // and the owed mark moved from `before` exactly when `moved` (O5). Returns
 // the mark.
 fn owed_law_check(db: Db, owes: Option[Duty], before: u64, moved: bool) -> Result[u64, Error] {
-    let seen = attention(db)?.owed
-    let listed = match owes {
-        Some(duty) => list.len(seen) == 1 && owed_law_entry(duty, seen[0u64]),
-        None => list.len(seen) == 0,
-    }
-    if !listed {
+    if !owed_law_listed(attention(db)?.owed, owes) {
         fail("L-OW2: attention did not list exactly the duty the fault left owed")
     }
     let (_, mark) = attention_mark(db)
@@ -620,6 +643,15 @@ fn owed_law_check(db: Db, owes: Option[Duty], before: u64, moved: bool) -> Resul
         fail("L-OW2: the owed mark moved other than on a record or a clear")
     }
     Ok(mark)
+}
+
+// L-OW2 for a host stream's duties (§12.11.8 "Owed work"): the service owes
+// exactly `owes`. It has no mark, so the list is the whole answer.
+fn owed_law_stream(mut service: JournalService, owes: Option[Duty]) -> Result[(), Error] waits {
+    if !owed_law_listed(journal_owed(mut service)?, owes) {
+        fail("L-OW2: journal_owed did not list exactly the duty the fault left owed")
+    }
+    Ok(())
 }
 
 // The first held GET of `head` the witness meets; the writer's idle polls

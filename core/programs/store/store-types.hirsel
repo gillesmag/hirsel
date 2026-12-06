@@ -188,4 +188,46 @@ pub fn disk_identity(r: Random) -> Result[StoreKey, Capacity] {
     Ok(StoreKey(hi: list.word_le(raw, 0), lo: list.word_le(raw, 8)))
 }
 
+// STORE-SPEC §1.16 "Cause" over `types.Failure`. `store.error_owed_cause` is
+// the same table over the store's `Error`.
+pub fn owed_cause(problem: Failure) -> status.OwedCause {
+    match problem {
+        Remote(Fatal(_)) => Permanent,
+        Remote(TooLarge) => Permanent,
+        Remote(Retriable(_)) => Transient,
+        Remote(Uncertain(_)) => Transient,
+        Remote(Precondition) => Transient,
+        Remote(NotFound) => Corrupt,
+        Undecided => Transient,
+        Io(_) => Transient,
+        Full(_) => Capacity,
+        Limit(_) => Capacity,
+        Corrupt(_) => Corrupt,
+        Decode(_) => Corrupt,
+        Lost => Corrupt,
+        Diverged(_) => Corrupt,
+        _ => Refused,
+    }
+}
+
+fn owed_cause_code(cause: status.OwedCause) -> u8 {
+    match cause {
+        Permanent => 0,
+        Transient => 1,
+        Capacity => 2,
+        Corrupt => 3,
+        Refused => 4,
+    }
+}
+
+// Whether replacing `current` with `wanted` is an owed edge (O5): a record, a
+// clear or a change of cause. A repeat with the same cause is not.
+pub fn owed_moves(current: Option[status.OwedCause], wanted: Option[status.OwedCause]) -> bool {
+    match (current, wanted) {
+        (None, None) => false,
+        (Some(was), Some(now)) => owed_cause_code(was) != owed_cause_code(now),
+        _ => true,
+    }
+}
+
 pub const META_LIMIT: u64 = 16777216

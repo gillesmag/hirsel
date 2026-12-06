@@ -75,16 +75,34 @@ type DeleteCursor {
     index: u64
 }
 
+// A pinned Place whose forced settle failed (STORE-SPEC §12.11.8 "Owed work").
+pub type OwedSettle: send {
+    store: types.StoreKey,
+    cause: status.OwedCause
+}
+
+// The service's owed duties (§12.11.8 "Owed work"), each set by a failed
+// attempt and cleared by the duty's next success. `settles` holds at most one
+// entry per pinned Place, in the order of their first failure.
+pub type StreamOwed: send {
+    retire: Option[status.OwedCause],
+    checkpoint: Option[status.OwedCause],
+    register: Option[status.OwedCause],
+    settles: List[OwedSettle]
+}
+
 // The service's in-memory GC state: batch membership, active pins, observed
-// head summaries, known old-incarnation fences, and delete progress. `deleted`
-// is `None` until this incarnation's retirement sweep has listed below `low`.
+// head summaries, known old-incarnation fences, delete progress and owed work.
+// `deleted` is `None` until this incarnation's retirement sweep has listed
+// below `low`.
 type StreamGcState {
     entries: List[format.XIndexEntry],
     pins: List[format.StreamPin],
     heads: Map[types.StoreKey, HeadSummary],
     fences: List[(u64, u64)],
     deleted: Option[DeleteCursor],
-    batches_since_checkpoint: u64
+    batches_since_checkpoint: u64,
+    owed: StreamOwed
 }
 
 pub fn stream_gc_new() -> StreamGcState {
@@ -95,7 +113,56 @@ pub fn stream_gc_new() -> StreamGcState {
         fences: list.new(),
         deleted: None,
         batches_since_checkpoint: 0,
+        owed: StreamOwed(retire: None, checkpoint: None, register: None, settles: list.new()),
     )
+}
+
+// The class of a failed attempt, or `None` for a success (§1.16 "Cause").
+fn stream_owed_after(outcome: Result[(), types.Failure]) -> Option[status.OwedCause] {
+    match outcome {
+        Ok(()) => None,
+        Error(problem) => Some(types.owed_cause(problem)),
+    }
+}
+
+// Reserves room for one more pin and for the settle entry it may come to owe,
+// so recording a failed settle never allocates.
+fn stream_gc_reserve_pin(mut gc: StreamGcState) -> Result[(), types.Failure] {
+    types.capacity(list.try_reserve(mut gc.pins, 1))?
+    let wanted = int.saturating_sub(list.len(gc.pins) + 1, list.len(gc.owed.settles))
+    types.capacity(list.try_reserve(mut gc.owed.settles, wanted))
+}
+
+// Records (`Some`) or pays (`None`) a pinned Place's `StreamSettle`. A Place
+// whose pin is already gone owes nothing.
+pub fn stream_gc_owe_settle(
+    mut gc: StreamGcState,
+    store: types.StoreKey,
+    wanted: Option[status.OwedCause],
+) {
+    for i in 0u64 .. list.len(gc.owed.settles) {
+        if gc.owed.settles[i].store == store {
+            match wanted {
+                Some(cause) => {
+                    gc.owed.settles[i].cause = cause
+                },
+                None => {
+                    let _ = list.remove(mut gc.owed.settles, i)
+                },
+            }
+            return
+        }
+    }
+    let Some(cause) = wanted else {
+        return
+    }
+    for held in gc.pins {
+        if held.store == store {
+            // stream_gc_reserve_pin keeps room for one entry per pin.
+            list.push(mut gc.owed.settles, OwedSettle(store, cause))
+            return
+        }
+    }
 }
 
 // Whether a retirement pass has anything to delete (§12.11.8).
@@ -113,13 +180,15 @@ fn stream_gc_owed(gc: StreamGcState, reg: format.StreamRegister) -> bool {
 }
 
 // Idle retirement pass (§12.11.8): a Serving holder deletes what it owes at
-// its idle register poll; a failure is retried at the next one.
+// its idle register poll; a failure owes `StreamRetire` and is retried at the
+// next one.
 fn stream_gc_idle_delete(mut s: StreamService) waits {
     if stream_is_latched(s.lane) || !stream_gc_owed(s.gc, s.lane.reg) {
         return
     }
     let deadline = s3.deadline_after_ms(s.client, s.op_ms)
-    let _ = stream_gc_delete_below(mut s.gc, s.lane, mut s.client, deadline)
+    let deleted = stream_gc_delete_below(mut s.gc, s.lane, mut s.client, deadline)
+    s.gc.owed.retire = stream_owed_after(deleted)
 }
 
 // Fetches and validates `x-<k>`. A corrupt or missing XINDEX returns `Ok(None)`
@@ -225,7 +294,7 @@ fn stream_gc_ensure_pin(
         Some(found) => string.from(found),
         None => string.new(),
     }
-    types.capacity(list.try_reserve(mut gc.pins, 1))?
+    stream_gc_reserve_pin(mut gc)?
     list.push(
         mut gc.pins,
         format.StreamPin(
@@ -286,6 +355,8 @@ fn stream_gc_refresh_pins(
             }
         }
         let Some((bi, bs)) = earliest else {
+            // A released pin pays its settle (§12.11.8 "Owed work").
+            stream_gc_owe_settle(mut gc, store, None)
             let _ = list.remove(mut gc.pins, i)
             continue
         }
@@ -491,7 +562,7 @@ fn stream_gc_rebuild_step(
                     let _ = map.try_reserve(mut prefixes, 1)
                     map.insert(mut prefixes, p_store, string.from(p_prefix))
                 }
-                types.capacity(list.try_reserve(mut gc.pins, 1))?
+                stream_gc_reserve_pin(mut gc)?
                 list.push(
                     mut gc.pins,
                     format.StreamPin(
@@ -684,8 +755,15 @@ fn stream_gc_checkpoint(mut s: StreamService, deadline: u64) -> Result[(), types
             stream_service_latched(mut s, cause)
             Ok(())
         },
-        Error(Remote(_)) => Ok(()),
-        Error(Undecided) => Ok(()),
+        // Retried at the next `index_every` batches; owed until then.
+        Error(Remote(take why)) => {
+            s.gc.owed.checkpoint = Some(types.owed_cause(Remote(take why)))
+            Ok(())
+        },
+        Error(Undecided) => {
+            s.gc.owed.checkpoint = Some(types.owed_cause(Undecided))
+            Ok(())
+        },
         other => take other,
     }
 }
@@ -710,9 +788,11 @@ fn stream_checkpoint_publish(
         now,
         deadline,
     )?
-    s.last_reg_ns = host.mono_ns(s.clock)
+    stream_reg_answered(mut s)
     s.gc.batches_since_checkpoint = 0
-    let _ = stream_gc_delete_below(mut s.gc, s.lane, mut s.client, deadline)
+    s.gc.owed.checkpoint = None
+    let deleted = stream_gc_delete_below(mut s.gc, s.lane, mut s.client, deadline)
+    s.gc.owed.retire = stream_owed_after(deleted)
     Ok(())
 }
 

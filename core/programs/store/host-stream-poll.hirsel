@@ -5,6 +5,13 @@ fn stream_is_latched(lane: StreamLane) -> bool {
     option.is_some(lane.latched)
 }
 
+// A register exchange that answered: the idle read's next due time moves,
+// and an owed `StreamRegister` is paid (STORE-SPEC §12.11.8 "Owed work").
+fn stream_reg_answered(mut s: StreamService) {
+    s.last_reg_ns = host.mono_ns(s.clock)
+    s.gc.owed.register = None
+}
+
 // Reads every slot's report lanes (§12.11.12): settle completions (rule a),
 // fenced head observations (rule c and cutoff ticket verdicts), closes and
 // head summaries.
@@ -116,7 +123,7 @@ fn stream_slot_report(
             if !stream_is_latched(s.lane) {
                 match stream_reg_write(mut s.lane, mut s.client, Unhold(take tokens), deadline) {
                     Ok(Written) => {
-                        s.last_reg_ns = host.mono_ns(s.clock)
+                        stream_reg_answered(mut s)
                         stream_process_reg(mut s, deadline)?
                     },
                     Ok(Moved) => {
@@ -183,7 +190,7 @@ fn stream_slot_report(
                     deadline,
                 ) {
                     Ok(Written) => {
-                        s.last_reg_ns = host.mono_ns(s.clock)
+                        stream_reg_answered(mut s)
                         stream_sync_observed(mut s, host.mono_ns(s.clock))
                     },
                     Ok(Moved) => {
@@ -450,7 +457,7 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
             // Rule (b): every observed row is Abandoned -> remove the fixed set.
             match stream_reg_write(mut s.lane, mut s.client, Unhold(take tokens), deadline) {
                 Ok(Written) => {
-                    s.last_reg_ns = host.mono_ns(s.clock)
+                    stream_reg_answered(mut s)
                     stream_sync_observed(mut s, s.last_reg_ns)
                     match stream_ack_rule(s.lane.reg, s.lane.inc, s.lane.holder, store, epoch) {
                         Ack => {
@@ -623,7 +630,7 @@ fn stream_orphan_head_poll(
     if let Some(take action) = take intent {
         match stream_reg_write(mut s.lane, mut s.client, take action, deadline) {
             Ok(Written) => {
-                s.last_reg_ns = host.mono_ns(s.clock)
+                stream_reg_answered(mut s)
                 stream_sync_observed(mut s, s.last_reg_ns)
             },
             Ok(Moved) => {
@@ -708,7 +715,7 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
         let deadline = s3.deadline_after_ms(s.client, s.op_ms)
         match stream_reg_read(mut s.lane, mut s.client, deadline) {
             Ok(()) => {
-                s.last_reg_ns = host.mono_ns(s.clock)
+                stream_reg_answered(mut s)
                 stream_process_reg(mut s, deadline)?
                 stream_gc_poll_pins(mut s, deadline)?
                 stream_gc_idle_delete(mut s)
@@ -718,7 +725,8 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
                 stream_service_latched(mut s, Register)
                 return Ok(())
             },
-            Error(_) => {
+            Error(take problem) => {
+                s.gc.owed.register = Some(types.owed_cause(problem))
                 s.last_reg_ns = now
                 return Ok(())
             },

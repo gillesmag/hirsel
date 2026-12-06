@@ -226,7 +226,7 @@ fn archive_lane_step_once(
 }
 
 fn archive_owed(mut snap: ArchiveStatusSnapshot, wanted: Option[OwedCause]) {
-    if object_writer.owed_moves(snap.owed, wanted) {
+    if types.owed_moves(snap.owed, wanted) {
         snap.owed = wanted
         snap.owed_edges = int.saturating_add(snap.owed_edges, 1)
     }
@@ -263,7 +263,7 @@ fn archive_update_status(
             archive_owed(mut snap, None)
         },
         Error(problem) => {
-            archive_owed(mut snap, Some(object_writer.owed_cause(problem)))
+            archive_owed(mut snap, Some(types.owed_cause(problem)))
             snap.state = match problem {
                 Diverged(_) => ArchiveDiverged,
                 _ => ArchiveUnknown,

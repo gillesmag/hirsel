@@ -585,11 +585,13 @@ index_readable	store-handle-check.hirsel	catalog	catalog	L3
 readable	store-handle-check.hirsel	catalog	catalog	L3
 Health	store-health-types.hirsel	status	status	L0
 StreamLatch	store-health-types.hirsel	status	status	L0
-Duty	store-health-types.hirsel	status	status	L0
+Duty	store-attention.hirsel	store	store	-
 OwedCause	store-health-types.hirsel	status	status	L0
-Owed	store-health-types.hirsel	status	status	L0
+Owed	store-attention.hirsel	store	store	-
 JournalOwed	object-writer-health.hirsel	object_writer	object_writer	L9
-owed_cause	object-writer-health.hirsel	object_writer	object_writer	L9
+owed_cause	store-types.hirsel	types	types	L1
+owed_moves	store-types.hirsel	types	types	L1
+error_owed_cause	store-attention.hirsel	store	store	-
 ObjectHealthSignal	store-health.hirsel	object_writer	object_writer	L9
 health_failure	store-health.hirsel	object_writer	object_writer	L9
 health_is_working	store-health.hirsel	object_writer	object_writer	L9
@@ -1875,6 +1877,8 @@ XIndex	store-stream-gc.hirsel	format	format	L1
 HeadSummary	store-stream-gc.hirsel	host_stream	host_stream	L8
 StreamGcState	store-stream-gc.hirsel	host_stream	host_stream	L8
 stream_gc_new	store-stream-gc.hirsel	host_stream	host_stream	L8
+StreamOwed	store-stream-gc.hirsel	host_stream	host_stream	L8
+OwedSettle	store-stream-gc.hirsel	host_stream	host_stream	L8
 stream_xindex_encode	store-stream-gc.hirsel	format	format	L1
 stream_xindex_decode	store-manifest-support.hirsel	format	manifest	L4	push-up format -> manifest (refs at layer 3)
 stream_xindex_fetch	store-stream-gc.hirsel	host_stream	host_stream	L8

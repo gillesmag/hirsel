@@ -662,6 +662,10 @@ pkg_v1.Package(
             ("store@1/store/bucket_stream_retire_crash", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_rebuild_steps", TestRun(root_limit: Some(402653184))),
             ("store@1/store/bucket_stream_pin_limit", TestRun(root_limit: Some(402653184))),
+            ("store@1/store/stream_retire_owed", TestRun(root_limit: Some(402653184))),
+            ("store@1/store/stream_checkpoint_owed", TestRun(root_limit: Some(402653184))),
+            ("store@1/store/stream_register_owed", TestRun(root_limit: Some(402653184))),
+            ("store@1/store/stream_settle_owed", TestRun(root_limit: Some(402653184))),
             (
                 "store@1/store/bucket_stream_orphan_hold_no_head_task",
                 TestRun(root_limit: Some(402653184)),

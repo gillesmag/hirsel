@@ -324,6 +324,15 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
                 )
                 let _ = channel.send(answers, take found)
             },
+            Ok(SettleOwed(store, wanted)) => stream_gc_owe_settle(mut s.gc, store, wanted),
+            Ok(JournalOwed(take answers)) => {
+                let owed = manifest.disk_allocation(
+                    scoped fn() -> Result[StreamOwed, types.Failure] {
+                        Ok(clone(s.gc.owed))
+                    },
+                )
+                let _ = channel.send(answers, take owed)
+            },
             Ok(ResolvePrefix(store, take prefix, take answers)) => {
                 let mut result: Result[(), types.Failure] = Ok(())
                 for pin in s.gc.pins {
@@ -749,7 +758,7 @@ fn stream_service_batch(
     loop forever {
         match take outcome {
             Ok(take decided) => {
-                s.last_reg_ns = host.mono_ns(s.clock)
+                stream_reg_answered(mut s)
                 stream_gc_record_batch(
                     mut s.gc,
                     s.prefixes,

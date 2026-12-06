@@ -110,6 +110,25 @@ pub type ArchiveAttention: codec + shareable + send {
     observation_age_ms: Option[u64]
 }
 
+/// Background work the store owes while it keeps working (STORE-SPEC §1.16).
+/// A Place's `Attention.owed` holds the first four and lists its entries in
+/// this declaration order; `journal_owed` answers the host stream's four, the
+/// settles in the order their pins were made (§12.11.8 "Owed work").
+pub type Duty: codec + shareable + send =
+    Reclaim
+    | Cut
+    | Archive
+    | HeadPoll
+    | StreamRetire
+    | StreamCheckpoint
+    | StreamRegister
+    | StreamSettle(StoreId)
+
+pub type Owed: codec + shareable + send {
+    duty: Duty,
+    cause: OwedCause
+}
+
 /// Conditions a working store reports to its operator (STORE-SPEC §1.16),
 /// unlike `Health`, which signals once when the store stops working.
 ///
@@ -152,7 +171,7 @@ pub fn attention(db: Db) -> Result[Attention, Error] {
 fn push_owed(mut out: List[Owed], duty: Duty, cause: Option[OwedCause]) -> Result[(), Error] {
     if let Some(owed) = cause {
         failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
-        list.push(mut out, status.Owed(duty: duty, cause: owed))
+        list.push(mut out, Owed(duty: duty, cause: owed))
     }
     Ok(())
 }
@@ -235,4 +254,27 @@ fn count_demotions(mut db: Db, demoted: List[(u32, u32)]) -> Result[(), Error] {
     db.attention_seq = int.saturating_add(db.attention_seq, 1)
     indexes.count_demotions(mut db.indexes, demoted)
     Ok(())
+}
+
+// The §1.16 cause table over `Error`, read in place: a cut refused for room
+// runs inside the bound that refused it, so classifying it allocates nothing.
+// `types.owed_cause` is the same table over `types.Failure`.
+fn error_owed_cause(problem: Error) -> OwedCause {
+    match problem {
+        Remote(Fatal(_)) => Permanent,
+        Remote(TooLarge) => Permanent,
+        Remote(Retriable(_)) => Transient,
+        Remote(Uncertain(_)) => Transient,
+        Remote(Precondition) => Transient,
+        Remote(NotFound) => Corrupt,
+        Undecided => Transient,
+        Io(_) => Transient,
+        Full(_) => Capacity,
+        Limit(_) => Capacity,
+        Corrupt(_) => Corrupt,
+        Decode(_) => Corrupt,
+        Lost => Corrupt,
+        Diverged(_) => Corrupt,
+        _ => Refused,
+    }
 }

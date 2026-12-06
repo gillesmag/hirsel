@@ -330,7 +330,7 @@ fn object_journal_loop(
                                 Error(take problem) => {
                                     lane.reclaim = Some(take pending_reclaim)
                                     reclaim_due = false
-                                    owe_reclaim(input.owed, Some(owed_cause(problem)))
+                                    owe_reclaim(input.owed, Some(types.owed_cause(problem)))
                                 },
                             }
                             continue
@@ -724,7 +724,9 @@ fn object_journal_loop(
                 match take observed {
                     Ok(()) => owe_head_poll(input.owed, None),
                     Error(Fenced(e)) => return Error(Fenced(e)),
-                    Error(take problem) => owe_head_poll(input.owed, Some(owed_cause(problem))),
+                    Error(
+                        take problem,
+                    ) => owe_head_poll(input.owed, Some(types.owed_cause(problem))),
                 }
             },
             ObjectFresh(take destination, deadline) => {

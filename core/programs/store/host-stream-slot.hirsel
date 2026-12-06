@@ -59,6 +59,8 @@ type ServiceControl: send =
     | JanitorPoll(Sender[List[JanitorAsk]])
     | JanitorStill(JanitorAsk, Sender[bool])
     | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
+    | SettleOwed(types.StoreKey, Option[status.OwedCause])
+    | JournalOwed(Sender[Result[StreamOwed, types.Failure]])
     | ResolvePrefix(types.StoreKey, String, Sender[Result[(), types.Failure]])
     | ClearStream(DetachedStore, bool, Sender[Result[(u64, u64), types.Failure]])
     | RetireStream(
@@ -690,6 +692,44 @@ pub fn journal_janitor_asks(mut s: ServiceHandle) -> Result[List[JanitorAsk], ty
     }
     match channel.receive(reply_receive) {
         Ok(take asks) => Ok(take asks),
+        Error(_) => Error(Io(Closed)),
+    }
+}
+
+// Records (`Some`) or pays (`None`) the `StreamSettle` of a pinned Place whose
+// forced settle ended (STORE-SPEC §12.11.8 "Owed work"). The service applies it
+// before it answers this handle's next request.
+pub fn settle_owed(
+    mut s: ServiceHandle,
+    store: types.StoreKey,
+    wanted: Option[status.OwedCause],
+) -> Result[(), types.Failure] waits {
+    if let Error(_) = channel.send(s.control, SettleOwed(store, wanted)) {
+        return Error(Io(Closed))
+    }
+    if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
+        return Error(Io(Closed))
+    }
+    Ok(())
+}
+
+// The service's owed duties as it holds them now (§12.11.8 "Owed work").
+pub fn journal_owed(mut s: ServiceHandle) -> Result[StreamOwed, types.Failure] waits {
+    let (
+        to,
+        reply,
+    ): (
+        Sender[Result[StreamOwed, types.Failure]],
+        Receiver[Result[StreamOwed, types.Failure]],
+    ) = channel.new(1)
+    if let Error(_) = channel.send(s.control, JournalOwed(take to)) {
+        return Error(Io(Closed))
+    }
+    if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
+        return Error(Io(Closed))
+    }
+    match channel.receive(reply) {
+        Ok(take answer) => take answer,
         Error(_) => Error(Io(Closed)),
     }
 }

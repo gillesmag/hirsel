@@ -1179,11 +1179,13 @@ Each law identifies its independent oracle, counterexample and harness. Partial 
 `attention` answers what a working store reports to its operator. `Health` (§12, "Health") signals once, when the store stops working. `Attention` reports conditions while it keeps working.
 
 ```hirsel signatures store/store
-pub type Duty = status.Duty            // Reclaim | Cut | Archive | HeadPoll
+pub type Duty: codec + shareable + send =
+    Reclaim | Cut | Archive | HeadPoll | StreamRetire | StreamCheckpoint | StreamRegister | StreamSettle(StoreId)
 pub type OwedCause = status.OwedCause  // Permanent | Transient | Capacity | Corrupt | Refused
-pub type Owed = status.Owed            // { duty: Duty, cause: OwedCause }
+pub type Owed: codec + shareable + send { duty: Duty, cause: OwedCause }
 pub fn attention(db: Db) -> Result[Attention, Error]
 pub fn attention_mark(db: Db) -> (u64, u64)
+pub fn journal_owed(mut service: JournalService) -> Result[List[Owed], Error] waits
 ```
 
 `Attention` holds `indexes` (every index on main's head in catalog order, with its build state; §1.2), `drift` (§1.2 "Drift"), `archive` (§15.7) and `owed`.
@@ -1196,6 +1198,8 @@ A **duty** is background work that the store must eventually do and that no appl
 | `Cut` | a due cut that no caller asked for: a `tend` cut quantum (TEND-1), a commit's backpressure (TEND-6), or the open-time forced cut (§12.11.5 step 7) | a cut publishes or installs, by any route, including `checkpoint` and the other cut-made operations | the journal grows towards `Full(Journal)` |
 | `Archive` | an archiver step (§15.7) | a step that returns | the recovery point falls behind |
 | `HeadPoll` | the idle head poll (§12, "The idle head poll") | a poll that answers, a `fresh_snapshot` probe that answers, or a head advance, which confirms the head as a poll does | a fenced holder can serve stale reads |
+
+A Place's `owed` holds these four. A host stream's service owes `StreamRetire`, `StreamCheckpoint`, `StreamRegister` and `StreamSettle(StoreId)`, which `journal_owed` lists under the same rules (§12.11.8 "Owed work").
 
 **Rules.**
 - **O1 Record.** When an attempt at a duty fails or is refused and the store keeps working, the duty's owner records `Owed`. There is at most one entry per duty. A later failure replaces only `cause`.
@@ -4248,7 +4252,7 @@ prefix, or whose continuation does not advance, fails the pass as
 `Corrupt(Fault{.., Order})`. A key the LIST omits stays until a later
 incarnation's sweep. While the LIST fails the holder deletes nothing: a
 Collecting holder returns the failure to its caller, and a Serving holder
-retries at each pass and reports nothing. A Serving holder runs a pass after each
+retries at each pass and owes `StreamRetire` until one completes ("Owed work"). A Serving holder runs a pass after each
 checkpoint and at each idle register poll while deletion is owed; a Collecting
 holder runs one per sweep. A sweep sends no `b-` LIST while `low` is still the
 first batch, and no `x-` LIST while the published `k` is 1. Owed deletion is decided in memory, so a holder with nothing
@@ -4290,6 +4294,17 @@ the same terminal fence and release rule, including for Places sharing batches.
 The janitor reports retirement only after the drain specified by FLT-10.
 
 The Collecting incarnation fences, rebuilds pins, then raises `low` and deletes as the release rule allows. Once every batch is gone only `probe` and `reg` remain. Rule (d) makes the election safe. Its residual is availability only, and is stated: a Serving S′ that is alive but paused for `4 × hold_ms` with an unremoved row latches `Superseded` when it resumes; its outstanding tickets end `Undecided` and no acked commit is lost (§12.11.10). A Collecting incarnation that dies is replaced by the next janitor that needs its pins.
+
+**Owed work.** The service owes the duties of §1.16 that are its own. `journal_owed` lists them, on the control path that `journal_janitor_asks` uses:
+
+| Duty | Attempt | Success | Cost while owed |
+|---|---|---|---|
+| `StreamRetire` | a Serving holder's delete pass, after a checkpoint or at an idle register poll | a pass that completes | objects below `low` stay in the bucket |
+| `StreamCheckpoint` | an index checkpoint: the `x-<k+1>` create and its register CAS | a checkpoint that publishes | `low` cannot rise, so nothing retires |
+| `StreamRegister` | the idle register read | any register exchange that answers | a superseded holder goes unnoticed, and no idle pass runs |
+| `StreamSettle(store)` | the janitor's forced settle of a straggler pin on `store` (M9) | a later forced settle of `store` that ends `JanitorClosed` or `JanitorCleaned` | `low` is held at the pin; at `max_pins`, `Full(Pins(c))` |
+
+Rules O1 to O4 and the cause table of §1.16 apply. A `StreamSettle` entry also clears when the Place's pin is released, and only a store the service still pins can owe one; a settle refused because the Place moved (`Superseded`) is `Refused` until then. A register read that finds the register corrupt latches the stream (§12.11.10) and records nothing. The service has no mark: `journal_owed` lists `StreamRetire`, `StreamCheckpoint` and `StreamRegister` in that order, then one `StreamSettle` per store in the order of its first failure, and an observer compares lists. A new incarnation starts with an empty list. A Collecting holder returns its failures to its caller and owes nothing.
 
 #### 12.11.9 History order, recovery and readers
 
@@ -4365,6 +4380,7 @@ The L90 laws use `s3.sim`'s holds and request log (§12.10). The implemented cas
 | **L90-TP** (fence probe, A5) in `bucket_stream_election_laws.hirsel` | The old incarnation has N batches past `start` and no checkpoint covers them (N from 0 to 300, the high batch-lag case). The new incarnation's election puts TERM at `start + N`, as the linear probe would, with at most 2⌈log₂(N + 1)⌉ range GETs of old-incarnation batch keys (one when N is 0). A TERM an earlier fencer left inside the run is the fence, and no create is sent. An election whose probe GET outlives `op_ms` after its CAS applied ends `Retriable`; its retry on the same lane sends no second register CAS and probes no seq the first attempt already resolved. When a rival elects before that retry, the retry ends `Latched(Superseded)`, resends no probe and creates no TERM in the old incarnation. | a probe whose cost grows with the batch lag; a retry that restarts from `start` or re-elects; a deposed election that resumes its probe and serves |
 | **L90-GR** (rebuild steps) in `bucket_stream_gc_laws.hirsel` | The old incarnation has 240 batches past `low` and no checkpoint, each holding a different Place, and every request carries enough latency that reading their INDEX takes several `op_ms`. A new service on the same sid starts, and its pins are exactly those 240 Places. Variant: one rebuild GET is lost, and a rival elects while it is outstanding; the service's start ends `Latched(Superseded)` rather than reading on. | a rebuild under one `op_ms` that ends the service on every start; a resume that skips a batch or rebuilds over a winner |
 | **L90-G** (retirement sweep, crash) in `bucket_stream_gc_laws.hirsel` | Place X writes batches 1–3, cuts past them, and writes batch 4, whose checkpoint CASes `low` to (1, 4). The holder dies at each point between that CAS and its deletes: right after the CAS and after each DELETE. Its death is a cut of its node in the simulated network (`s3.sim_node.cut`) while its next DELETE is on the wire, which drops that request unapplied and resets every connection it has or opens. A new service elects on the same sid and fences at 5. After its idle polls no retired batch remains, and every DELETE of the dead holder's orphans came after its death. At the end the bucket holds no `b-` key below the final `low` and one `x-` key (the published k), and X reopens with all 3 acked rows. | a delete cursor seeded from `low` that strands what a dead holder had not deleted; a sweep that deletes a live batch |
+| **L-OW1** `stream_retire_owed` in `bucket_stream_gc_laws.hirsel` (§12.11.8 "Owed work") | L90-G's new holder owes the dead holder's deletion, and the bucket answers 403 to its sweep's LIST for three passes. After the first and the third denied pass `journal_owed` lists exactly `StreamRetire` as `Permanent`; a commit still acks; nothing under the stream root is deleted while denied. The next pass's LIST answers: the list is empty and the bucket holds exactly the live set. L-OW2's stream cases (`stream_checkpoint_owed`, `stream_register_owed`, `stream_settle_owed`) deny an `x-<k+1>` create, an idle register read and a forced settle's room the same way. | a failed pass, checkpoint, register read or settle that leaves no trace |
 | **L90-B4** (404 cases, A5) | **Retired, head unchanged:** batch 10 holds only Place Y's frames and batch 11 holds an acked X frame; B's claim of X scans from 10; B's GET of batch 10 is held until A has raised `low` from 10 to 11 and deleted 10. B gets 404, skips to `low`, and B's state holds X's acked frame from 11. **Head moved:** as above, but X has frames in 10 and a cut of X moves its head before the delete; B restarts the whole attempt from the new head. **Sealed range:** X's head carries a sealed entry whose range contains 10 while X is attached with `live.from` above 10; `low` never passes 10, so the 404 never occurs. **Racing create:** a reader's 404 for n, then n created and checkpointed with `low ≤ n`; the re-GET finds n and the read continues. None ends in `Corrupt` or an end of stream. | treating a 404 as an end of stream or corruption without the reread |
 | **L90-Z** (zombie election) | A's GET is held across A′'s election; A created batch m before it. A latches `Superseded`, m is never acked, A's outstanding tickets end `Undecided`, and the no-hold claim's history holds every frame A acked. | reauthorization by a dropped row or a stale GET; a `Fenced` outcome |
 | **L90-R** (register Q5) | B's and C's holds from one rev, B's reply lost. The resend gets 412, the GET shows its token with its stored `rev_hold`, and the write is done. Both rows stand, and each rev in the history is its predecessor + 1. | a non-idempotent resend; a merge that drops another row |

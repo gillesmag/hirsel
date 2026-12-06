@@ -872,6 +872,93 @@ fn stream_straggler_pin_run(
     close_journal_service(take svc)
 }
 
+// L-OW2 StreamSettle (§12.11.8 "Owed work"): p1's straggler pin is due for a
+// forced settle. The janitor's first two closes are refused for room (an
+// opening share below the Place's plan), so the service owes
+// `StreamSettle(p1)` as `Capacity` after each, and the third close settles
+// p1 and pays it. Red for a refused settle that leaves no trace.
+@test
+fn stream_settle_owed(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(147))
+    let outcome = stream_settle_owed_run(s, tasks, r)
+    let _ = s3.bucket.finish(take s)
+    outcome
+}
+
+fn stream_settle_opening(share: u64) -> Opening {
+    let mut supplied = default_settings()
+    supplied.group_bytes = Some(65536)
+    supplied.group_commits = Some(1)
+    supplied.head_poll_ms = Some(500)
+    supplied.claim_ms = Some(3500)
+    supplied.create = Some(false)
+    writer_opening(Bucket(bucket_law_lanes(0)), share, supplied)
+}
+
+fn stream_settle_owed_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let mut svc = stream_janitor_service(s, tasks, r, 84, stream_law_sid(), 2, 2, 1)?
+    stream_gc_make_place(s, tasks, r, 85, string.from("p1/"))?
+    let mut p1 = stream_janitor_open_attached(s, tasks, r, mut svc, 86, string.from("p1/"))?
+    bucket_law_commit(mut p1, 1)?
+    // Dropped without a close, p1 leaves a straggler pin.
+    let _ = take p1
+    let mut straggler: Option[JanitorAsk] = None
+    for _ in 0u64 .. 8u64 {
+        std.clock.sleep_ns(s.time, JANITOR_IDLE_MS * 1000000)
+        for take ask in journal_janitor_asks(mut svc)? {
+            if ask.cause == StragglerPin {
+                straggler = Some(take ask)
+            }
+        }
+        if let Some(_) = straggler {
+            break
+        }
+    }
+    let Some(take ask) = take straggler else {
+        let _ = close_journal_service(take svc)
+        fail("L-OW2: the janitor never asked to settle the straggler pin")
+    }
+    let store = janitor_ask_store(ask)
+    for attempt in 0u64 .. 3u64 {
+        let share = if attempt < 2 {
+            65536u64
+        } else {
+            2147483648u64
+        }
+        let client = stream_service_client(
+            s,
+            tasks,
+            270 + attempt,
+            janitor_ask_prefix(ask),
+            "us-east-1",
+        )?
+        let closed = janitor_close(
+            tasks,
+            mut svc,
+            object_authority(take client, "bucket", JANITOR_OP_MS),
+            s.time,
+            r,
+            stream_settle_opening(share),
+            claim_law_attempt(0x73),
+            ask,
+        )
+        let owes = match closed {
+            Error(Full(OpeningShare(_))) if attempt < 2 => Some(StreamSettle(store)),
+            Ok(JanitorClosed) if attempt == 2 => None,
+            Error(take other) => {
+                let _ = close_journal_service(take svc)
+                return Error(take other)
+            },
+            Ok(_) => {
+                let _ = close_journal_service(take svc)
+                fail("L-OW2: the janitor's close did not end as its share decides")
+            },
+        }
+        owed_law_stream(mut svc, owes)?
+    }
+    close_journal_service(take svc)
+}
+
 @test
 fn fleet_stream_retirement_requires_drain(
     c: Clock,

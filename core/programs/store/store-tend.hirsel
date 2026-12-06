@@ -105,7 +105,7 @@ fn tend_state() -> TendState {
 }
 
 fn set_cut_owed(mut db: Db, wanted: Option[OwedCause]) {
-    if object_writer.owed_moves(db.tend.cut_owed, wanted) {
+    if types.owed_moves(db.tend.cut_owed, wanted) {
         db.tend.cut_owed = wanted
         db.tend.cut_edges = int.saturating_add(db.tend.cut_edges, 1)
     }
@@ -126,30 +126,7 @@ fn cut_install_emitted(
 // that ended the store is health's and records nothing.
 fn owe_cut(mut db: Db, problem: Error) {
     if let Ok(()) = healthy(db) {
-        set_cut_owed(mut db, Some(cut_owed_cause(problem)))
-    }
-}
-
-// The §1.16 cause table over `Error`, read in place: a cut refused for room
-// runs inside the bound that refused it, so classifying it allocates nothing.
-// `object_writer.owed_cause` is the same table over `types.Failure`.
-fn cut_owed_cause(problem: Error) -> OwedCause {
-    match problem {
-        Remote(Fatal(_)) => Permanent,
-        Remote(TooLarge) => Permanent,
-        Remote(Retriable(_)) => Transient,
-        Remote(Uncertain(_)) => Transient,
-        Remote(Precondition) => Transient,
-        Remote(NotFound) => Corrupt,
-        Undecided => Transient,
-        Io(_) => Transient,
-        Full(_) => Capacity,
-        Limit(_) => Capacity,
-        Corrupt(_) => Corrupt,
-        Decode(_) => Corrupt,
-        Lost => Corrupt,
-        Diverged(_) => Corrupt,
-        _ => Refused,
+        set_cut_owed(mut db, Some(error_owed_cause(problem)))
     }
 }
 

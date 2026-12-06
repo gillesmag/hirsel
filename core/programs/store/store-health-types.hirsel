@@ -9,14 +9,5 @@ pub type Health: shareable + send =
 // Why a Place's host stream latched (STORE-SPEC §12.11.10).
 pub type StreamLatch: codec + shareable + cross = Superseded | Batch | Register | Unreachable
 
-// Background work the store owes while it keeps working (STORE-SPEC §1.16).
-// `Attention.owed` lists entries in this declaration order.
-pub type Duty: codec + shareable + send = Reclaim | Cut | Archive | HeadPoll
-
 // The class of the error that left a duty owed (STORE-SPEC §1.16 "Cause").
 pub type OwedCause: codec + shareable + send = Permanent | Transient | Capacity | Corrupt | Refused
-
-pub type Owed: codec + shareable + send {
-    duty: Duty,
-    cause: OwedCause
-}

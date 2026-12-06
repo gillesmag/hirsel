@@ -1,10 +1,6 @@
 pub type Health = status.Health
 
-pub type Duty = status.Duty
-
 pub type OwedCause = status.OwedCause
-
-pub type Owed = status.Owed
 
 // The object journal task's owed duties (§1.16); none off Bucket.
 fn journal_owed_state(db: Db) -> object_writer.JournalOwed {

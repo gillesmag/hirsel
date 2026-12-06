@@ -61,6 +61,34 @@ pub fn journal_missing_prefixes(mut service: JournalService) -> Result[List[Stor
     )
 }
 
+// The host stream's owed duties (STORE-SPEC §12.11.8 "Owed work"): its
+// `StreamRetire`, `StreamCheckpoint` and `StreamRegister`, then one
+// `StreamSettle` per pinned Place, in the order their settles first failed.
+pub fn journal_owed(mut service: JournalService) -> Result[List[Owed], Error] waits {
+    let owed = failure_result_from_rep(host_stream.journal_owed(mut service.inner))?
+    disk_allocation(
+        scoped fn() -> Result[List[Owed], Error] {
+            let mut listed: List[Owed] = list.with_capacity(3 + list.len(owed.settles))
+            if let Some(cause) = owed.retire {
+                list.push(mut listed, Owed(duty: StreamRetire, cause))
+            }
+            if let Some(cause) = owed.checkpoint {
+                list.push(mut listed, Owed(duty: StreamCheckpoint, cause))
+            }
+            if let Some(cause) = owed.register {
+                list.push(mut listed, Owed(duty: StreamRegister, cause))
+            }
+            for settle in owed.settles {
+                list.push(
+                    mut listed,
+                    Owed(duty: StreamSettle(store_key_from_rep(settle.store)), cause: settle.cause),
+                )
+            }
+            Ok(take listed)
+        },
+    )
+}
+
 pub fn journal_resolve_prefix(
     mut service: JournalService,
     store: StoreId,
@@ -101,6 +129,29 @@ fn janitor_claim(
 }
 
 fn stream_janitor_close_place(
+    tasks: Tasks,
+    mut service: JournalService,
+    take authority: Authority,
+    c: Clock,
+    r: Random,
+    options: OpenPlan,
+    take attempt: Bytes,
+    ask: host_stream.JanitorAsk,
+) -> Result[JanitorClose, Error] waits {
+    let closed = stream_janitor_close_funded(
+        tasks,
+        mut service,
+        take authority,
+        c,
+        r,
+        options,
+        take attempt,
+        ask,
+    )
+    janitor_settle_owed(mut service, ask, take closed)
+}
+
+fn stream_janitor_close_funded(
     tasks: Tasks,
     mut service: JournalService,
     take authority: Authority,
@@ -166,6 +217,52 @@ pub fn janitor_close_fleet(
 }
 
 fn close_janitor_opening(
+    tasks: Tasks,
+    mut service: JournalService,
+    take authority: Authority,
+    c: Clock,
+    r: Random,
+    input: Opening,
+    take attempt: Bytes,
+    ask: JanitorAsk,
+    predecessor: Option[host_stream.StreamPredecessor],
+) -> Result[JanitorClose, Error] waits {
+    let closed = close_janitor_attempt(
+        tasks,
+        mut service,
+        take authority,
+        c,
+        r,
+        input,
+        take attempt,
+        ask,
+        predecessor,
+    )
+    janitor_settle_owed(mut service, ask, take closed)
+}
+
+// A straggler pin's forced settle owes `StreamSettle` until a later close of
+// that Place ends, or the pin is released (§12.11.8 "Owed work").
+fn janitor_settle_owed(
+    mut service: JournalService,
+    ask: JanitorAsk,
+    take closed: Result[JanitorClose, Error],
+) -> Result[JanitorClose, Error] waits {
+    match ask.cause {
+        StragglerPin => {
+            let wanted = match closed {
+                Ok(_) => None,
+                Error(problem) => Some(error_owed_cause(problem)),
+            }
+            // A stopped service owes nothing.
+            let _ = host_stream.settle_owed(mut service.inner, ask.store, wanted)
+        },
+        OrphanHold => {},
+    }
+    take closed
+}
+
+fn close_janitor_attempt(
     tasks: Tasks,
     mut service: JournalService,
     take authority: Authority,
