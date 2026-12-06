@@ -1,6 +1,7 @@
 //! A GRANT frame's body: the grant's kind and the bytes its frame keeps.
 //! Every body encodes, and decodes back to itself; no other kind is taped.
-use super::{Corrupt, Cursor, GrantKind, PAYLOAD_CHUNK, put_bytes, put_payload, put_varint};
+use super::units::{carrier, put_carrier};
+use super::{Corrupt, Cursor, GrantKind, put_bytes};
 
 /// The grants whose GRANT frame keeps one terminal bit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,10 +149,7 @@ impl GrantBody {
         out.push(self.kind() as u8);
         match self {
             Self::Args(vector) => put_bytes(out, vector),
-            Self::Exec(snapshot) => {
-                put_varint(out, snapshot.len() as u64);
-                put_payload(out, snapshot, rest);
-            }
+            Self::Exec(snapshot) => put_carrier(out, snapshot, rest),
             Self::Dir { read_only: bit } | Self::Stream { terminal: bit, .. } => {
                 out.push(u8::from(*bit));
             }
@@ -172,12 +170,8 @@ impl GrantBody {
             GrantKind::Args => Self::Args(c.bytes()?.to_vec()),
             GrantKind::Dir => Self::Dir { read_only: bit(c)? },
             GrantKind::Exec => {
-                let total = usize::try_from(c.varint()?).map_err(|_| Corrupt)?;
-                let chunk = c.bytes()?;
-                if chunk.len() != total.min(PAYLOAD_CHUNK) {
-                    return Err(Corrupt);
-                }
-                return Ok((Self::Exec(chunk.to_vec()), total));
+                let (total, first) = carrier(c)?;
+                return Ok((Self::Exec(first.to_vec()), total));
             }
             _ => match StreamGrant::of(kind) {
                 Some(kind) => Self::Stream {

@@ -453,14 +453,16 @@ fn generated_opcodes_and_payload_boundaries_round_trip() {
 }
 
 /// Every taped grant body: each kind, a Dir and a stream both ways, and
-/// Args and Exec at `size`.
+/// Args and Exec at `size`. An Exec snapshot is never empty.
 fn grant_bodies(size: usize, entropy: &[u8]) -> Vec<GrantBody> {
     let mut bodies = vec![
         GrantBody::Args(entropy[..size.min(entropy.len())].to_vec()),
-        GrantBody::Exec(entropy[..size.min(entropy.len())].to_vec()),
         GrantBody::Dir { read_only: false },
         GrantBody::Dir { read_only: true },
     ];
+    if size > 0 {
+        bodies.push(GrantBody::Exec(entropy[..size.min(entropy.len())].to_vec()));
+    }
     for kind in [StreamGrant::Stdout, StreamGrant::Stderr, StreamGrant::Stdin] {
         for terminal in [false, true] {
             bodies.push(GrantBody::Stream { kind, terminal });
@@ -484,7 +486,9 @@ fn grant_bodies(size: usize, entropy: &[u8]) -> Vec<GrantBody> {
 
 /// Format 33 spells a read-only Dir as Dir's kind byte and a read-only bit.
 /// Before it, kind byte 17 meant read-only Dir, the byte `Places` is in the
-/// runtime ABI: a GRANT of 17 now names Places, which no tape grants.
+/// runtime ABI: a GRANT of 17 now names Places, which no tape grants. An
+/// Exec snapshot is a carrier: total T, then a first chunk of 1 to
+/// min(T, 64 KiB) bytes that DATA frames continue.
 #[test]
 fn read_only_dir_grant_keeps_its_kind_and_places_is_no_tape_grant() {
     let dir = |read_only| Frame::Grant {
@@ -499,6 +503,7 @@ fn read_only_dir_grant_keeps_its_kind_and_places_is_no_tape_grant() {
         vec![F_GRANT, 0, GrantKind::Places as u8, 1],
         vec![F_GRANT, 0, 0],
         vec![F_GRANT, 0, 0, 2],
+        vec![F_GRANT, 0, GrantKind::Exec as u8, 0, 0],
     ] {
         assert_eq!(
             Decoder::default().block(&refused, false),
@@ -506,6 +511,16 @@ fn read_only_dir_grant_keeps_its_kind_and_places_is_no_tape_grant() {
             "{refused:?}"
         );
     }
+    // T = 2 as a 1-byte first chunk, then one DATA frame of 1 byte.
+    let exec = [F_GRANT, 0, GrantKind::Exec as u8, 2, 1, b'a'];
+    let exec = [&exec[..], &[F_DATA, 1, b'b']].concat();
+    assert_eq!(
+        Decoder::default().block(&exec, false),
+        Ok(vec![Frame::Grant {
+            gap: 0,
+            body: GrantBody::Exec(b"ab".to_vec()),
+        }])
+    );
     // Every kind the runtime ABI names but no tape grants is refused.
     for kind in [
         GrantKind::Foreign,

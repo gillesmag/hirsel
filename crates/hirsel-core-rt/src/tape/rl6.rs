@@ -800,7 +800,7 @@ fn format_33_bytes_rl6() {
     root_end_kinds();
     header_kinds_and_choosers(&root[BLOCK_HEAD..root.len() - 8]);
 
-    for version in [20, 21, 24, 25, 26, 27, 28, 29, 30, 31] {
+    for version in [20, 21, 24, 25, 26, 27, 28, 29, 30, 31, 32] {
         let mut old = root[..root.len() - 8].to_vec();
         old[20] = version;
         assert!(matches!(
