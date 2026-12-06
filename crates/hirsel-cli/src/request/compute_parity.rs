@@ -210,7 +210,7 @@ pub(in super::super) fn parity(
         request.store.clone(),
     );
     use hirsel_core_ids::launch::GrantKind;
-    options.grant_mask = (1 << GrantKind::Stdin as u8) | (1 << GrantKind::Stdout as u8);
+    options.grant_mask = GrantKind::Stdin.bit() | GrantKind::Stdout.bit();
     let mut driver = Driver::new(compiler);
     let mut meter = Meter::new(false);
     let (descriptor, wasm) = build_wasm(

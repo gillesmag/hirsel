@@ -5,6 +5,7 @@ use hirsel_core_driver::{
     code_admission::{AdmissionLimits, NativeSemantics, VerifiedRelease, admit_local},
     code_store::CodeStore,
 };
+use hirsel_core_ids::launch::GrantKind;
 use std::{fs, process::Command};
 
 fn driver(dir: &Path) -> Command {
@@ -261,7 +262,7 @@ pub fn main(pool: Loader) -> Result[(), Exit] {{
             unsafe { std::mem::transmute(code.entry()) };
         let mut result = 0;
         let grant = hirsel_rt_kernel::entry::Grant {
-            kind: hirsel_rt_host::entry::LOADER,
+            kind: GrantKind::Loader as u8,
             provider: std::ptr::null(),
             handle,
             terminal: false,
@@ -271,7 +272,7 @@ pub fn main(pool: Loader) -> Result[(), Exit] {{
             unsafe {
                 let operand = hirsel_rt_host::entry::hirsel_core_entry_grant(
                     (*ctx).run,
-                    hirsel_rt_host::entry::LOADER,
+                    GrantKind::Loader as u8,
                     0,
                 );
                 call(ctx, &mut result, operand)

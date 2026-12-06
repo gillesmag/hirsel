@@ -1,4 +1,5 @@
 use crate::net_tests::fds;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::{entry::*, host_file::Files, net::*, provider::*};
 use hirsel_rt_kernel::{cause, context, object_abi, provider::*};
 use hirsel_test_platform::process as test_process;
@@ -22,7 +23,7 @@ fn connect_rule_query_has_no_provider_effects() {
     .map(|rule| hirsel_core_net::RuleView::address(hirsel_core_net::Rule::parse(rule).unwrap()));
     let config = OsConfig {
         root_limit: 1 << 20,
-        grant_mask: 1 << NET,
+        grant_mask: GrantKind::Net.bit(),
         stdout_fd: 1,
         stderr_fd: 2,
         net_rules: rules.as_ptr(),
@@ -38,7 +39,7 @@ fn connect_rule_query_has_no_provider_effects() {
         let mut files = Files::default();
         context.host_files = files.handle().into();
         context.run = run;
-        let net = hirsel_core_entry_grant(run, NET, 0);
+        let net = hirsel_core_entry_grant(run, GrantKind::Net as u8, 0);
         let builder = hirsel_core_net_narrow_begin(&mut context, net, 1);
         assert_eq!(builder.error, IoError::OK);
         let empty = hirsel_core_net_narrow_end(&mut context, builder.value, 1);

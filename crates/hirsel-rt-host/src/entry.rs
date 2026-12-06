@@ -5,10 +5,10 @@ use crate::host_file;
 #[path = "entry_config.rs"]
 mod config;
 pub use config::{
-    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, LOADER, LoaderGrants, NET, OsConfig,
-    PLACES, PROCESS, RANDOM, SECRET, SEED, STDERR, STDIN, STDOUT, SocketActivation, TASKS,
-    TELEMETRY, TELEMETRY_SOURCE, hirsel_core_entry_grant, hirsel_core_entry_grants_present,
+    LoaderGrants, OsConfig, SocketActivation, hirsel_core_entry_grant,
+    hirsel_core_entry_grants_present,
 };
+pub use hirsel_core_ids::launch::GrantKind;
 #[path = "entry_grants.rs"]
 pub mod grants;
 #[path = "entry_launch.rs"]
@@ -61,7 +61,7 @@ pub(crate) unsafe fn capability_provider_and_handle(
             (grant.provider, grant.handle)
         } else {
             let grant = &*(*(*context).run).capabilities.add((handle - 1) as usize);
-            let key = if grant.kind == DIR {
+            let key = if grant.is(GrantKind::Dir) {
                 grant.handle & !DIR_READ_ONLY
             } else {
                 grant.handle
@@ -313,6 +313,7 @@ impl OsProcess {
     ) -> Result<Box<Self>, StartupError> {
         // SAFETY: the caller pins the record's tables.
         unsafe {
+            use GrantKind::*;
             let ops = if OUTPUT_ONLY {
                 &OsConfig::default()
             } else {
@@ -402,7 +403,7 @@ impl OsProcess {
                     capacity: 0,
                 })
                 .collect::<Vec<_>>();
-            let net_granted = ops.grant_mask & (1 << NET) != 0;
+            let net_granted = ops.grant_mask & Net.bit() != 0;
             // Install and prepare launches resolve no names; they get no resolver.
             let isolated = isolated_store.is_some() || install;
             let net_rules = if describe_mode {
@@ -433,8 +434,8 @@ impl OsProcess {
             let provider_pointer = &*provider as *const Provider;
             let stop = if let Some(operations) = ops.process_ops.as_ref()
                 && !describe_mode
-                && ops.grant_mask & (1 << PROCESS) != 0
-                && requirements.iter().any(|req| req.kind == PROCESS)
+                && ops.grant_mask & Process.bit() != 0
+                && requirements.iter().any(|req| req.is(Process))
             {
                 Some(Box::new((operations.install)()?))
             } else {
@@ -469,15 +470,15 @@ impl OsProcess {
                     places: places.is_some(),
                 }
                 .bind(input, requirements, &mut secrets, &mut creds);
-                secrets.publish(&mut metadata, SECRET, provider_pointer);
-                creds.publish(&mut metadata, CRED, provider_pointer);
+                secrets.publish(&mut metadata, Secret as u8, provider_pointer);
+                creds.publish(&mut metadata, Cred as u8, provider_pointer);
             }
             if describe_mode {
                 // Main receives inert designations. The launch boundary denies
                 // every provider operation and spawn, so these grant no authority.
                 for requirement in requirements {
                     let kind = requirement.kind;
-                    if kind != ARGS {
+                    if kind != Args as u8 {
                         metadata.push(Grant {
                             kind,
                             provider: provider_pointer,
@@ -489,7 +490,7 @@ impl OsProcess {
             } else {
                 for handle in dirs.handles {
                     metadata.push(Grant {
-                        kind: DIR,
+                        kind: Dir as u8,
                         provider: provider_pointer,
                         handle,
                         terminal: false,
@@ -499,35 +500,35 @@ impl OsProcess {
                     for i in 0..loaders.len {
                         let handle = (loaders.resolve)(*loaders.names.add(i));
                         metadata.push(Grant {
-                            kind: LOADER,
+                            kind: Loader as u8,
                             provider: std::ptr::null(),
                             handle,
                             terminal: false,
                         });
                     }
                 }
-                for kind in (NET..=TASKS).chain([COMPILER, TELEMETRY]) {
-                    if input.grant_mask & (1 << kind) != 0 {
+                for kind in GrantKind::MASKED {
+                    if input.grant_mask & kind.bit() != 0 {
                         metadata.push(Grant {
-                            kind,
-                            provider: if kind == PROCESS {
+                            kind: kind as u8,
+                            provider: if kind == Process {
                                 stop.as_ref().map_or(provider_pointer, |s| s.provider())
                             } else {
                                 provider_pointer
                             },
                             handle: match kind {
-                                COMPILER => compiler.as_ref().map_or(0, |c| c.handle),
-                                NET => net_rules.as_ref().ok_or(StartupError::NetRules)?.handle(),
-                                STDIN => std::ptr::from_ref(stdin.as_deref().ok_or_else(|| {
+                                Compiler => compiler.as_ref().map_or(0, |c| c.handle),
+                                Net => net_rules.as_ref().ok_or(StartupError::NetRules)?.handle(),
+                                Stdin => std::ptr::from_ref(stdin.as_deref().ok_or_else(|| {
                                     StartupError::Io(io::Error::from(io::ErrorKind::NotConnected))
                                 })?) as u64,
-                                ENV => env.as_ref().ok_or(StartupError::EnvPatterns)?.handle(),
+                                Env => env.as_ref().ok_or(StartupError::EnvPatterns)?.handle(),
                                 _ => 0,
                             },
                             terminal: match kind {
-                                STDIN => terminal[0],
-                                STDOUT => terminal[1],
-                                STDERR => terminal[2],
+                                Stdin => terminal[0],
+                                Stdout => terminal[1],
+                                Stderr => terminal[2],
                                 _ => false,
                             },
                         });
@@ -535,9 +536,9 @@ impl OsProcess {
                 }
                 // CAP-11: the read side goes to the entry that declares it, which the
                 // compiler admits only in the Telemetry Unit. No configuration names it.
-                if requirements.iter().any(|r| r.kind == TELEMETRY_SOURCE) {
+                if requirements.iter().any(|r| r.is(TelemetrySource)) {
                     metadata.push(Grant {
-                        kind: TELEMETRY_SOURCE,
+                        kind: TelemetrySource as u8,
                         provider: provider_pointer,
                         handle: 0,
                         terminal: false,
@@ -549,7 +550,7 @@ impl OsProcess {
                     metadata.extend(
                         requirements
                             .iter()
-                            .filter(|r| matches!(r.kind, PLACES | SEED))
+                            .filter(|r| matches!(r.grant(), Some(Places | Seed)))
                             .zip(&places.handles)
                             .map(|(r, &handle)| Grant {
                                 kind: r.kind,
@@ -561,25 +562,25 @@ impl OsProcess {
                 }
                 if let Some(exec) = &exec {
                     metadata.extend(exec.handles().map(|handle| Grant {
-                        kind: EXEC,
+                        kind: Exec as u8,
                         provider: provider_pointer,
                         handle,
                         terminal: false,
                     }));
                 }
-                if ops.grant_mask & (1 << FOREIGN) != 0 {
-                    metadata.extend(requirements.iter().filter(|r| r.kind == FOREIGN).map(|r| {
-                        Grant {
-                            kind: FOREIGN,
+                if ops.grant_mask & Foreign.bit() != 0 {
+                    for r in requirements.iter().filter(|r| r.is(Foreign)) {
+                        metadata.push(Grant {
+                            kind: Foreign as u8,
                             provider: std::ptr::null(),
                             handle: r.index as u64,
                             terminal: false,
-                        }
-                    }));
+                        });
+                    }
                 }
             }
             metadata.push(Grant {
-                kind: ARGS,
+                kind: Args as u8,
                 provider: provider_pointer,
                 handle: 0,
                 terminal: false,
@@ -587,7 +588,7 @@ impl OsProcess {
             let host = match (host_control, host_scratch) {
                 (Some(control), Some((handle, ops))) => {
                     metadata.push(Grant {
-                        kind: DIR,
+                        kind: Dir as u8,
                         provider: provider_pointer,
                         handle,
                         terminal: false,
@@ -642,7 +643,7 @@ impl OsProcess {
             });
             process.bind_parameters(requirements, unread, describe_mode)?;
             // A grant awaiting creation holds its existing parent for this check.
-            if !describe_mode && let Some(n) = requirements.iter().position(|r| r.kind == DIR) {
+            if !describe_mode && let Some(n) = requirements.iter().position(|r| r.is(Dir)) {
                 let at = ((process.grants[n] & !DIR_READ_ONLY) - 1) as usize;
                 #[expect(clippy::unwrap_used, reason = "the process holds Some(os)")]
                 let os = process.os.as_ref().unwrap();

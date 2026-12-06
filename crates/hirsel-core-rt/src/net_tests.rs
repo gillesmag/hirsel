@@ -55,7 +55,7 @@ fn net_laws_child() {
     .map(hirsel_core_net::RuleView::address);
     let config = OsConfig {
         root_limit: 1 << 20,
-        grant_mask: (1 << NET) | (1 << CLOCK),
+        grant_mask: GrantKind::Net.bit() | GrantKind::Clock.bit(),
         stdout_fd: 1,
         stderr_fd: 2,
         net_rules: rules.as_ptr(),
@@ -89,7 +89,7 @@ fn net_laws_child() {
         let mut files = Files::default();
         context.host_files = files.handle().into();
         context.run = run;
-        let n = hirsel_core_entry_grant(run, NET, 0);
+        let n = hirsel_core_entry_grant(run, GrantKind::Net as u8, 0);
         if law == "denied" {
             let before = fds();
             let denied =
@@ -101,7 +101,7 @@ fn net_laws_child() {
                 &law,
                 &mut context,
                 n,
-                hirsel_core_entry_grant(run, CLOCK, 0),
+                hirsel_core_entry_grant(run, GrantKind::Clock as u8, 0),
             );
         } else {
             let baseline = fds();
@@ -208,13 +208,13 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     let provider = os.provider();
     let grants = [
         entry::Grant {
-            kind: STDIN,
+            kind: GrantKind::Stdin as u8,
             provider: &provider,
             handle: std::ptr::from_ref(&stream) as u64,
             terminal: false,
         },
         entry::Grant {
-            kind: CLOCK,
+            kind: GrantKind::Clock as u8,
             provider: &provider,
             handle: 0,
             terminal: false,
@@ -241,8 +241,8 @@ fn stdin_stream_preserves_bytes_across_timeout_and_abort() {
     };
     let mut context = context::new(1 << 20);
     context.run = &config;
-    let clock = unsafe { hirsel_core_entry_grant(&config, CLOCK, 0) };
-    let first = unsafe { hirsel_core_entry_grant(&config, STDIN, 0) };
+    let clock = unsafe { hirsel_core_entry_grant(&config, GrantKind::Clock as u8, 0) };
+    let first = unsafe { hirsel_core_entry_grant(&config, GrantKind::Stdin as u8, 0) };
     let copy = first;
     let mut bytes = [0; 8];
     let mut buffer = carrier(&mut bytes, 0);

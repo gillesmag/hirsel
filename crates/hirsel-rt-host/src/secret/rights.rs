@@ -2,6 +2,7 @@
 //! the runtime reads the whole descriptor before any worker or guest code runs and holds
 //! each right as a granted `Secret`. The program reaches one only as a `Secret` holder.
 use super::{Made, Origin, Secret, Secrets};
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_net::{
     CredGrant, GrantRule, SecretPolicy,
     secret_aead::SecretBytes,
@@ -457,7 +458,7 @@ pub unsafe fn seat(context: *mut Context, index: u64, role: u64) -> u64 {
             (*crate::host_file::files(context)).registry.host_grant(
                 *provider,
                 std::ptr::from_ref(&bucket.cred) as u64,
-                crate::entry::CRED,
+                GrantKind::Cred as u8,
             )
         },
         12 => seat.open.len() as u64,

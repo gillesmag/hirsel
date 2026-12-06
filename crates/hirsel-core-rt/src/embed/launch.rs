@@ -6,14 +6,8 @@ use super::{
     grants::{OpenedDir, ResolvedGrants, resolve_embedded_grants},
     stop::{EmbedStopProvider, StopState, notify_process_stop},
 };
-use hirsel_core_ids::launch::Metadata;
-use hirsel_rt_host::{
-    entry::{
-        ARGS, CLOCK, COMPILER, DIR, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR, STDIN,
-        STDOUT, TASKS, TELEMETRY,
-    },
-    os::{OsProvider, hirsel_core_os_directory_ops},
-};
+use hirsel_core_ids::launch::{GrantKind, Metadata};
+use hirsel_rt_host::os::{OsProvider, hirsel_core_os_directory_ops};
 use hirsel_rt_kernel::installed::Installed;
 use hirsel_rt_kernel::run_stop::Execution;
 use hirsel_rt_kernel::{
@@ -419,7 +413,7 @@ fn build_embed_process(
         )
     })?;
 
-    let net_rules = (resolved.grant_mask & (1 << NET) != 0)
+    let net_rules = (resolved.grant_mask & GrantKind::Net.bit() != 0)
         // SAFETY: `program.ops.net` points to immutable static `EmbedNetOps` when non-null.
         .then(|| unsafe { program.ops.net.as_ref() })
         .flatten()
@@ -436,7 +430,7 @@ fn build_embed_process(
         .transpose()?;
 
     // SAFETY: `program.ops.compiler` points to immutable static `CompilerOperations` when non-null.
-    let compiler_ops = (resolved.grant_mask & (1 << COMPILER) != 0)
+    let compiler_ops = (resolved.grant_mask & GrantKind::Compiler.bit() != 0)
         .then(|| unsafe { program.ops.compiler.as_ref() })
         .flatten();
     let provider = Box::new(os.provider_with(Some(dir_ops), compiler_ops, None));
@@ -453,7 +447,7 @@ fn build_embed_process(
     let mut metadata = Vec::new();
     for secret in secrets.iter().flat_map(|s| s.iter()) {
         metadata.push(Grant {
-            kind: SECRET,
+            kind: GrantKind::Secret as u8,
             provider: provider_ptr,
             handle: (secret as *const hirsel_rt_host::secret::Granted) as u64,
             terminal: false,
@@ -461,7 +455,7 @@ fn build_embed_process(
     }
     for handle in dir_handles {
         metadata.push(Grant {
-            kind: DIR,
+            kind: GrantKind::Dir as u8,
             provider: provider_ptr,
             handle,
             terminal: false,
@@ -471,21 +465,22 @@ fn build_embed_process(
         .map(|ops| (ops.bind)("/usr/local/bin/hirsel".into(), None, &[]))
         .transpose()
         .map_err(|e| e.to_string())?;
-    for kind in (NET..=TASKS).chain([COMPILER, TELEMETRY]) {
-        if resolved.grant_mask & (1 << kind) != 0 {
-            if (kind == COMPILER && compiler.is_none()) || (kind == NET && net_rules.is_none()) {
+    use GrantKind::{Compiler, Net, Process};
+    for kind in GrantKind::MASKED {
+        if resolved.grant_mask & kind.bit() != 0 {
+            if (kind == Compiler && compiler.is_none()) || (kind == Net && net_rules.is_none()) {
                 continue;
             }
             metadata.push(Grant {
-                kind,
-                provider: if kind == PROCESS {
+                kind: kind as u8,
+                provider: if kind == Process {
                     stop_ptr
                 } else {
                     provider_ptr
                 },
-                handle: if kind == COMPILER {
+                handle: if kind == Compiler {
                     compiler.as_ref().unwrap().handle
-                } else if kind == NET {
+                } else if kind == Net {
                     net_rules.as_ref().map_or(0, |r| r.handle())
                 } else {
                     0
@@ -495,15 +490,19 @@ fn build_embed_process(
         }
     }
     metadata.extend(exec.iter().flat_map(|e| e.iter()).map(|grant| Grant {
-        kind: EXEC,
+        kind: GrantKind::Exec as u8,
         provider: provider_ptr,
         handle: std::ptr::from_ref(grant) as u64,
         terminal: false,
     }));
     if resolved.has_foreign {
-        for r in program.parameters.iter().filter(|r| r.kind == FOREIGN) {
+        for r in program
+            .parameters
+            .iter()
+            .filter(|r| r.is(GrantKind::Foreign))
+        {
             metadata.push(Grant {
-                kind: FOREIGN,
+                kind: GrantKind::Foreign as u8,
                 provider: ptr::null(),
                 handle: r.index as u64,
                 terminal: false,
@@ -511,7 +510,7 @@ fn build_embed_process(
         }
     }
     metadata.push(Grant {
-        kind: ARGS,
+        kind: GrantKind::Args as u8,
         provider: provider_ptr,
         handle: 0,
         terminal: false,

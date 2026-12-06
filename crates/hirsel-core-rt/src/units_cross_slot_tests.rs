@@ -1,7 +1,8 @@
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_net::Fallback;
 use hirsel_rt_host::{
     entry::{
-        CLOCK, OsConfig, hirsel_core_entry_grant, hirsel_core_os_process_config,
+        OsConfig, hirsel_core_entry_grant, hirsel_core_os_process_config,
         hirsel_core_os_process_free, hirsel_core_os_process_new,
     },
     host_file::Files,
@@ -216,7 +217,7 @@ unsafe extern "C" fn root_body(context: *mut Context, _: *mut u8, input: *mut u8
 fn exercise_unit() -> u8 {
     let config = OsConfig {
         root_limit: 4 << 20,
-        grant_mask: 1 << CLOCK,
+        grant_mask: GrantKind::Clock.bit(),
         stdout_fd: 1,
         stderr_fd: 2,
         target: process::View {
@@ -234,7 +235,7 @@ fn exercise_unit() -> u8 {
         let mut files = Files::default();
         context.host_files = files.handle().into();
         context.run = run;
-        let mut clock = hirsel_core_entry_grant(run, CLOCK, 0);
+        let mut clock = hirsel_core_entry_grant(run, GrantKind::Clock as u8, 0);
         let failed = run_root(
             &mut context,
             root_body,

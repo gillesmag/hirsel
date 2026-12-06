@@ -1696,7 +1696,7 @@ fn a_repeat_the_format_forbids_is_corrupt() {
         out
     };
     let (a, b) = (choose(1, 0), choose(1, 1));
-    let grant = vec![F_GRANT, 0, hirsel_rt_host::entry::CLOCK];
+    let grant = vec![F_GRANT, 0, GrantKind::Clock as u8];
     for (why, payload) in [
         ("no CHOOSE", repeat(1)),
         ("one CHOOSE", [a.clone(), repeat(1)].concat()),

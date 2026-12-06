@@ -16,6 +16,7 @@
     clippy::unreachable
 )]
 use crate::{entry, host_file};
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::{
     Context,
     provider::{Buffer, IoError, Outcome, Request, STEP_PENDING, Step},
@@ -211,9 +212,9 @@ pub(crate) fn start(
     requirements: &[hirsel_rt_kernel::entry::Requirement],
 ) -> Result<Started, &'static str> {
     let params = (0..requirements.len() as u64)
-        .filter(|&n| requirements[n as usize].kind == entry::PLACES)
+        .filter(|&n| requirements[n as usize].kind == GrantKind::Places as u8)
         .collect();
-    let seed = requirements.iter().any(|r| r.kind == entry::SEED);
+    let seed = requirements.iter().any(|r| r.is(GrantKind::Seed));
     let binding = Binding::start(stream.into(), params, seed)?;
     let mut roots = binding.places.iter();
     #[expect(
@@ -222,9 +223,9 @@ pub(crate) fn start(
     )]
     let handles = requirements
         .iter()
-        .filter(|r| matches!(r.kind, entry::PLACES | entry::SEED))
-        .map(|r| match r.kind {
-            entry::PLACES => roots.next().unwrap().handle(),
+        .filter(|r| matches!(r.grant(), Some(GrantKind::Places | GrantKind::Seed)))
+        .map(|r| match r.grant() {
+            Some(GrantKind::Places) => roots.next().unwrap().handle(),
             _ => binding.seed.as_ref().unwrap().handle(),
         })
         .collect();
@@ -484,7 +485,9 @@ pub unsafe extern "C" fn hirsel_core_places_narrow(
             charge,
         });
         Outcome {
-            value: files.registry.host_grant(provider, handle, entry::PLACES),
+            value: files
+                .registry
+                .host_grant(provider, handle, GrantKind::Places as u8),
             ..Outcome::default()
         }
     }

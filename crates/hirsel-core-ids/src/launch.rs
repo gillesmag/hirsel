@@ -110,6 +110,21 @@ pub enum GrantKind {
 }
 
 impl GrantKind {
+    /// The kinds a launch grants from its `grant_mask` alone, one provider grant each.
+    pub const MASKED: [Self; 11] = [
+        Self::Net,
+        Self::Clock,
+        Self::Random,
+        Self::Stdout,
+        Self::Stderr,
+        Self::Stdin,
+        Self::Env,
+        Self::Process,
+        Self::Tasks,
+        Self::Compiler,
+        Self::Telemetry,
+    ];
+
     const KINDS: [Self; 21] = [
         Self::Dir,
         Self::Net,
@@ -136,6 +151,11 @@ impl GrantKind {
 
     pub fn from_tag(tag: u8) -> Option<Self> {
         Self::KINDS.get(usize::from(tag)).copied()
+    }
+
+    /// This kind's bit in a launch's `grant_mask`.
+    pub const fn bit(self) -> u64 {
+        1 << self as u8
     }
 }
 

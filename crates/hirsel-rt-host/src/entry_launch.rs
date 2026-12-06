@@ -2,6 +2,7 @@
 use super::startup::LauncherService;
 use super::{Metadata, OsConfig, OsStr, OsStrExt, OwnedFd, Path, StartupError, bytes, io};
 use crate::host::front_rights::FrontRights;
+use hirsel_core_ids::launch::GrantKind;
 
 /// Startup resources for one serving Execution. The scratch designation belongs
 /// to the factory's capability table, which the launcher pins until the factory exits.
@@ -108,7 +109,7 @@ impl ServingStartup {
         }
         // SAFETY: the slot is within the immutable grant table pinned by the caller.
         let grant = unsafe { &*config.capabilities.add(index) };
-        if grant.kind == super::DIR && !grant.provider.is_null() {
+        if grant.is(GrantKind::Dir) && !grant.provider.is_null() {
             slot
         } else {
             0
@@ -243,7 +244,7 @@ pub(super) unsafe fn parse<'a, const OUTPUT_ONLY: bool>(
     use hirsel_core_ids::foreign_settings::{ForeignSettings, HELPER_STACK, WASM_STACK, WIDTH};
     let mut foreign = [None; 3];
     let compiler_worker = (!OUTPUT_ONLY
-        && config.grant_mask & (1 << super::COMPILER) != 0
+        && config.grant_mask & GrantKind::Compiler.bit() != 0
         && !config.compiler_ops.is_null())
     .then(|| std::env::var_os(hirsel_core_ids::launch::COMPILER_WORKER_ENV))
     .flatten()

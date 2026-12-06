@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 
 thread_local! {
     /// Active single-unit static capability table (`!run.units`), updated in
@@ -23,7 +24,7 @@ pub(in crate::tape) unsafe fn update_static_grant(
         // SAFETY: `!run.units` runs on this single thread while RestoreRun pins the table.
         let grant = unsafe { &mut *ptr.add(idx) };
         grant.provider = provider;
-        grant.handle = if grant.kind == entry::DIR {
+        grant.handle = if grant.is(GrantKind::Dir) {
             handle | (grant.handle & hirsel_core_ids::host_op::DIR_READ_ONLY)
         } else {
             handle
@@ -113,7 +114,7 @@ unsafe fn record_header(
         );
         let mut net_rules = vec![];
         if !(*(*config).launch).is_describe() {
-            let net = entry::hirsel_core_entry_grant(config, entry::NET, 0);
+            let net = entry::hirsel_core_entry_grant(config, GrantKind::Net as u8, 0);
             if net != 0 {
                 let handle = entry::hirsel_core_capability_handle(context, net);
                 net_rules
@@ -131,10 +132,10 @@ unsafe fn record_header(
         if !(*(*config).launch).is_describe() {
             for i in 0..run.requirements_len {
                 let req = &*run.requirements.add(i);
-                if matches!(req.kind, entry::SECRET | entry::CRED) {
+                if matches!(req.grant(), Some(GrantKind::Secret | GrantKind::Cred)) {
                     let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
                     let handle = entry::hirsel_core_capability_handle(context, source);
-                    if req.kind == entry::SECRET {
+                    if req.is(GrantKind::Secret) {
                         secret_grants.push(
                             (*(handle as *const hirsel_rt_host::secret::Granted))
                                 .record
@@ -151,7 +152,7 @@ unsafe fn record_header(
             }
         }
         let env = if !(*(*config).launch).is_describe() {
-            let source = entry::hirsel_core_entry_grant(config, entry::ENV, 0);
+            let source = entry::hirsel_core_entry_grant(config, GrantKind::Env as u8, 0);
             (source != 0).then(|| {
                 let handle = entry::hirsel_core_capability_handle(context, source);
                 hirsel_rt_host::env::from_handle(handle).record()

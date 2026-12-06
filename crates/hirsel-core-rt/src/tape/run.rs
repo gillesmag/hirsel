@@ -1,5 +1,6 @@
 //! Run tapes are owned by process startup. Main receives only substitutes;
 //! Replay constructs its grants from the entry signature, with no host provider.
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::cause;
 pub(crate) mod identities;
@@ -416,16 +417,16 @@ unsafe extern "C" fn invoke(
         }
         for i in 0..run.requirements_len {
             let req = &*run.requirements.add(i);
-            if req.kind == entry::LOADER {
+            if req.is(GrantKind::Loader) {
                 return stopped(run, "Loader grant recording and replay are unavailable");
             }
-            if req.kind == entry::COMPILER {
+            if req.is(GrantKind::Compiler) {
                 return stopped(run, "Compiler grant recording and replay are unavailable");
             }
-            if req.kind == entry::TELEMETRY_SOURCE {
+            if req.is(GrantKind::TelemetrySource) {
                 return stopped(run, "the Telemetry Unit is outside every tape");
             }
-            if req.kind == entry::PLACES || req.kind == entry::SEED {
+            if req.is(GrantKind::Places) || req.is(GrantKind::Seed) {
                 return stopped(
                     run,
                     "Places and Seed grant recording and replay are unavailable",
@@ -433,7 +434,7 @@ unsafe extern "C" fn invoke(
             }
             let source = entry::hirsel_core_entry_grant(config, req.kind, req.index);
             let dir_right = hirsel_core_ids::host_op::DIR_READ_ONLY;
-            let value = if req.kind == entry::ARGS {
+            let value = if req.is(GrantKind::Args) {
                 let mut argv = Vec::new();
                 for n in 0..(*config).args_len {
                     let b = &*(*config).args.add(n);
@@ -447,7 +448,7 @@ unsafe extern "C" fn invoke(
                     Ok(v) => (*files).registry.vector(v),
                     Err(f) => return stopped(run, f),
                 }
-            } else if req.kind == entry::FOREIGN || req.kind == entry::TELEMETRY {
+            } else if req.is(GrantKind::Foreign) || req.is(GrantKind::Telemetry) {
                 // A contained Foreign[I] is a marker with no provider; its
                 // calls are recomputed on replay (FFI-14), so nothing is taped.
                 // A Telemetry names the unit's sink, which no replay point reads.
@@ -484,7 +485,7 @@ unsafe extern "C" fn invoke(
                 };
                 match taped {
                     Ok((p, h, flag)) => {
-                        if req.kind == entry::NET {
+                        if req.is(GrantKind::Net) {
                             if run.mode != 0 && !run.launch.is_describe() {
                                 let Some(rules) = &replay_net_rules else {
                                     return stopped(run, Fault::Corrupt);
@@ -493,10 +494,10 @@ unsafe extern "C" fn invoke(
                             }
                             (*files).net_tape = Some(hirsel_rt_host::net::SocketTape::new(p, h));
                         }
-                        if req.kind == entry::EXEC {
+                        if req.is(GrantKind::Exec) {
                             (*files).net_tape = Some(hirsel_rt_host::net::SocketTape::new(p, h));
                         }
-                        if req.kind == entry::SECRET {
+                        if req.is(GrantKind::Secret) {
                             let mut secret = if run.launch.is_describe() {
                                 hirsel_rt_host::secret::Secret::new(
                                     hirsel_rt_host::secret::Origin::root(
@@ -537,7 +538,7 @@ unsafe extern "C" fn invoke(
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .register(secret)
-                        } else if req.kind == entry::CRED && !run.launch.is_describe() {
+                        } else if req.is(GrantKind::Cred) && !run.launch.is_describe() {
                             let granted = if run.mode == 0 {
                                 (*(handle as *const hirsel_rt_host::cred::Granted)).with_handle(h)
                             } else {
@@ -560,11 +561,13 @@ unsafe extern "C" fn invoke(
                             let pointer = &*granted as *const hirsel_rt_host::cred::Granted as u64;
                             run.creds.push(granted);
                             if !run.units {
-                                run.push_capability(entry::CRED, p, pointer, false)
+                                run.push_capability(GrantKind::Cred as u8, p, pointer, false)
                             } else {
-                                (*files).registry.host_grant(p, pointer, entry::CRED)
+                                (*files)
+                                    .registry
+                                    .host_grant(p, pointer, GrantKind::Cred as u8)
                             }
-                        } else if req.kind == entry::ENV {
+                        } else if req.is(GrantKind::Env) {
                             let handle = if run.launch.is_describe() || run.mode == 0 {
                                 handle
                             } else {
@@ -574,14 +577,17 @@ unsafe extern "C" fn invoke(
                                 env.handle()
                             };
                             if !run.units {
-                                run.push_capability(entry::ENV, p, handle, false)
+                                run.push_capability(GrantKind::Env as u8, p, handle, false)
                             } else {
-                                (*files).registry.host_grant(p, handle, entry::ENV)
+                                (*files)
+                                    .registry
+                                    .host_grant(p, handle, GrantKind::Env as u8)
                             }
-                        } else if req.kind == entry::DIR {
+                        } else if req.is(GrantKind::Dir) {
                             let right = if flag { dir_right } else { 0 };
                             if !run.units {
-                                run.push_capability(entry::DIR, p, h | right, false) | right
+                                run.push_capability(GrantKind::Dir as u8, p, h | right, false)
+                                    | right
                             } else {
                                 (*files).registry.grant(p, h) | right
                             }
@@ -610,7 +616,7 @@ unsafe extern "C" fn invoke(
             let capabilities = &mut run.capabilities;
             let mut register_dir = |p: Provider, h: u64| {
                 if !units {
-                    push_capability(providers, capabilities, entry::DIR, p, h, false)
+                    push_capability(providers, capabilities, GrantKind::Dir as u8, p, h, false)
                 } else {
                     (*files).registry.grant(p, h)
                 }

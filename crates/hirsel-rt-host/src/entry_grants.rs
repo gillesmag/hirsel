@@ -2,10 +2,9 @@
 //! its launch plan. Nothing is read from the process: no argv, environment,
 //! working directory, inherited descriptor or signal.
 use super::{
-    COMPILER, CRED, ENV, EXEC, FOREIGN, LOADER, Metadata, NET, OsConfig, OsProcess, OsProvider,
-    PLACES, SECRET, SEED, STDIN, Scope, ServingStartup, StopRequest, report_startup,
+    Metadata, OsConfig, OsProcess, OsProvider, Scope, ServingStartup, StopRequest, report_startup,
 };
-use hirsel_core_ids::launch::READ_ONLY_DIR_PREFIX;
+use hirsel_core_ids::launch::{GrantKind, READ_ONLY_DIR_PREFIX};
 use hirsel_core_net::{LaunchPlan, RuleView};
 use hirsel_rt_kernel::{
     entry::Requirement,
@@ -182,16 +181,19 @@ impl ExecutionGrants {
     }
 
     fn open_bound(plan: &LaunchPlan, mut scope: Scope<'_>) -> Result<Self, ExecutionRefusal> {
-        const DEDICATED: [u8; 8] = [STDIN, ENV, SECRET, FOREIGN, EXEC, CRED, COMPILER, LOADER];
-        let granted = |kind: u8| {
+        use GrantKind::*;
+        const DEDICATED: [GrantKind; 8] =
+            [Stdin, Env, Secret, Foreign, Exec, Cred, Compiler, Loader];
+        let granted = |kind: GrantKind| {
+            let kind = kind as u8;
             plan.grant_mask & (1 << kind) != 0 || plan.parameters.iter().any(|p| p.kind == kind)
         };
         if let Some(kind) = DEDICATED.into_iter().find(|kind| granted(*kind)) {
-            return Err(ExecutionRefusal::Kind(kind));
+            return Err(ExecutionRefusal::Kind(kind as u8));
         }
         // As for a dedicated child, a `places` stream comes only with a grant that uses it.
         let places = scope.places.is_some();
-        if places && !granted(PLACES) && !granted(SEED) {
+        if places && !granted(Places) && !granted(Seed) {
             return Err(ExecutionRefusal::Startup(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a places stream, but no grant that uses it",
@@ -235,7 +237,7 @@ impl ExecutionGrants {
             target: view(&plan.target),
             directory_ops: &crate::os::hirsel_core_os_directory_ops,
             process_ops: &crate::stop_signals::EXECUTION_PROCESS_OPS,
-            socket_activation: if granted(NET) || scope.seat.is_some() {
+            socket_activation: if granted(Net) || scope.seat.is_some() {
                 &crate::os_net::hirsel_core_os_socket_activation
             } else {
                 std::ptr::null()

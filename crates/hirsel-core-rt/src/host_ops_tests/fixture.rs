@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 
 unsafe extern "C" fn wait(state: *mut u8, request: *mut Request, token: u64) -> Wait {
     unsafe {
@@ -97,31 +98,31 @@ pub(super) fn fixture(scripted: bool, scenario: Scenario, args: &[&[u8]]) -> (u8
     };
     let grants = [
         Grant {
-            kind: hirsel_rt_host::entry::DIR,
+            kind: GrantKind::Dir as u8,
             provider: &provider,
             handle: state.directory,
             terminal: false,
         },
         Grant {
-            kind: hirsel_rt_host::entry::CLOCK,
+            kind: GrantKind::Clock as u8,
             provider: &provider,
             handle: 0,
             terminal: false,
         },
         Grant {
-            kind: hirsel_rt_host::entry::STDOUT,
+            kind: GrantKind::Stdout as u8,
             provider: &provider,
             handle: 0,
             terminal: false,
         },
         Grant {
-            kind: hirsel_rt_host::entry::STDERR,
+            kind: GrantKind::Stderr as u8,
             provider: &provider,
             handle: 0,
             terminal: false,
         },
         Grant {
-            kind: hirsel_rt_host::entry::ARGS,
+            kind: GrantKind::Args as u8,
             provider: &provider,
             handle: 0,
             terminal: false,

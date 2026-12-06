@@ -1,6 +1,7 @@
 //! A slot is the last external owner of A. Replace it after the task has
 //! parked, then reclaim before the projected row is read again.
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::code;
 use hirsel_rt_kernel::provider::{
     ABORT_DEADLINE, Outcome, Provider, Request, STEP_PENDING, Step, Wait,
@@ -130,7 +131,7 @@ pub fn reader(c: Clock, i: u64) -> u64 waits {
             deliver,
         };
         let grant = hirsel_rt_kernel::entry::Grant {
-            kind: hirsel_rt_host::entry::CLOCK,
+            kind: GrantKind::Clock as u8,
             provider: &provider,
             handle: 0,
             terminal: false,
@@ -144,7 +145,7 @@ pub fn reader(c: Clock, i: u64) -> u64 waits {
                 std::mem::transmute(entry);
             let clock = hirsel_rt_host::entry::hirsel_core_entry_grant(
                 (*ctx).run,
-                hirsel_rt_host::entry::CLOCK,
+                GrantKind::Clock as u8,
                 0,
             );
             let status = reader(ctx, &mut out, clock, 511);

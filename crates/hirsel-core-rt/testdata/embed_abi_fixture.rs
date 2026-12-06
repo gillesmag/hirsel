@@ -1,11 +1,10 @@
 //! Rust fixture for the native C, ASan and refusing-allocator ABI checks.
 use hirsel_core_ids::embed::{HEADER_V2, manifest_fingerprint};
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_rt::embed::EmbedProgram;
 use hirsel_core_rt::embed::abi::*;
 use hirsel_core_rt::embed::dial::server::{DialServer, DialServerEvent};
 use hirsel_core_rt::embed::ws;
-use hirsel_rt_host::entry::DIR;
-use hirsel_rt_host::entry::PROCESS;
 use hirsel_rt_kernel::Context;
 use hirsel_rt_kernel::process::Config;
 use hirsel_rt_kernel::run_stop;
@@ -23,11 +22,11 @@ const FIXTURE_MANIFEST: &[u8] = br#"{"version":2,"launch":{"digest":[],"target":
 
 static PARAMS: &[Requirement] = &[
     Requirement {
-        kind: DIR,
+        kind: GrantKind::Dir as u8,
         index: 0,
     },
     Requirement {
-        kind: PROCESS,
+        kind: GrantKind::Process as u8,
         index: 0,
     },
 ];
@@ -282,15 +281,15 @@ pub extern "C" fn embed_abi_fixture_set_mode(mode: i32) {
         foreign_waits: true,
         parameters: &[
             Requirement {
-                kind: DIR,
+                kind: GrantKind::Dir as u8,
                 index: 0,
             },
             Requirement {
-                kind: PROCESS,
+                kind: GrantKind::Process as u8,
                 index: 0,
             },
             Requirement {
-                kind: hirsel_rt_host::entry::FOREIGN,
+                kind: GrantKind::Foreign as u8,
                 index: 0,
             },
         ],

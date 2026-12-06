@@ -1,6 +1,7 @@
 //! Slice 2s laws: contained run stops, fault classification, signal chaining
 //! with flags, guard rule (already-writable room), embed-safe pipes, and busy
 //! pure-code peer worker teardown (EMB-3).
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::entry::ServingExecution as _;
 use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::fiber;
@@ -149,7 +150,7 @@ fn front_stream_is_taken_once_by_its_place() {
         (&a, &mut x, &mut lc_x, b'x', dir_a),
     ] {
         let grant = hirsel_rt_kernel::entry::Grant {
-            kind: hirsel_rt_host::entry::DIR,
+            kind: GrantKind::Dir as u8,
             handle: dir,
             provider: &provider,
             terminal: false,

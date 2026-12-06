@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::entry::hirsel_core_launch_word;
 
 pub(in crate::tape) fn check_launch_replay() {
@@ -221,12 +222,12 @@ fn compiler_library_input_refuses_record_and_replay_before_entry() {
     // refused recording (which has no successful main).
     assert_eq!(run(&input, empty, "complete", 0), 0);
     let req = hirsel_rt_kernel::entry::Requirement {
-        kind: entry::COMPILER,
+        kind: GrantKind::Compiler as u8,
         index: 0,
     };
     input.parameters = &req;
     input.parameters_len = 1;
-    input.grant_mask = 1 << entry::COMPILER;
+    input.grant_mask = GrantKind::Compiler.bit();
     assert_eq!(run(&input, open, "refused", 0), NOT_STARTED);
     assert_eq!(run(&input, open, "complete", 1), 1);
     assert_eq!(ENTERED.load(Ordering::SeqCst), 0);

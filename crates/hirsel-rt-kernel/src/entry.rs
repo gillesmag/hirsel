@@ -10,10 +10,27 @@ pub struct Grant {
     pub handle: u64,
     pub terminal: bool,
 }
+impl Grant {
+    /// Whether this grant is of `kind`.
+    pub fn is(&self, kind: hirsel_core_ids::launch::GrantKind) -> bool {
+        self.kind == kind as u8
+    }
+}
 #[repr(C)]
 pub struct Requirement {
     pub kind: u8,
     pub index: usize,
+}
+impl Requirement {
+    /// The kind this requirement names, or `None` for a byte no kind holds.
+    pub fn grant(&self) -> Option<hirsel_core_ids::launch::GrantKind> {
+        hirsel_core_ids::launch::GrantKind::from_tag(self.kind)
+    }
+
+    /// Whether this requirement names `kind`.
+    pub fn is(&self, kind: hirsel_core_ids::launch::GrantKind) -> bool {
+        self.kind == kind as u8
+    }
 }
 
 /// The run's capability table, read through its C symbols.

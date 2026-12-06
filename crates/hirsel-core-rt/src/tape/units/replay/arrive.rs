@@ -9,6 +9,7 @@
 //! its own cell, so its operations are that unit's.
 use super::super::super::*;
 use super::Unpacked;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_layout::cross::{CAPABILITY, CLIENT, FUNCTION, MEDIA, SECRET, SHARED, SOCKET};
 use hirsel_core_net::{SecretPolicy, key_agreement::Group};
 use hirsel_rt_host::host_file::{Registry, RunGrants};
@@ -109,7 +110,7 @@ fn capability(
     }
     // A Net's snapshot holds its rules: the run pins them, and its
     // operations here read them by this ordinal.
-    if kind == hirsel_rt_host::entry::NET {
+    if kind == GrantKind::Net as u8 {
         let rules = hirsel_rt_host::net::RulesStorage::new(format::read_net_snapshot(&stored)?);
         live.replay_net_rules
             .insert(ordinal as usize, rules.handle());

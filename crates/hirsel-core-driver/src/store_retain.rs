@@ -6,13 +6,10 @@ extern crate hirsel_core_rt as _;
 pub(crate) mod layout;
 pub mod protocol;
 use crate::code_admission::{AdmittedPublication, admit_publication};
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_layout::{abi_layout::NATIVE_PLAIN, charge};
 use hirsel_pkg::publication_closure::Key;
-use hirsel_rt_host::entry::CLOCK;
-use hirsel_rt_host::entry::DIR;
 use hirsel_rt_host::entry::OsConfig;
-use hirsel_rt_host::entry::RANDOM;
-use hirsel_rt_host::entry::TASKS;
 use hirsel_rt_host::entry::hirsel_core_entry_grant;
 use hirsel_rt_host::entry::hirsel_core_os_run_with_units;
 use hirsel_rt_host::os::hirsel_core_os_directory_ops;
@@ -80,15 +77,18 @@ pub unsafe fn run(args: &[&str], adapter: Adapter, layout: &'static Layout) -> i
         hold: None,
     };
     let directories = [view(hirsel_core_ids::launch::INHERITED_SLOT)];
-    let kinds = [DIR, CLOCK, RANDOM, TASKS];
-    let requirements = kinds.map(|kind| Requirement { kind, index: 0 });
+    use GrantKind::{Clock, Dir, Random, Tasks};
+    let requirements = [Dir, Clock, Random, Tasks].map(|kind| Requirement {
+        kind: kind as u8,
+        index: 0,
+    });
     let names = ["from", "clock", "random", "tasks"].map(view);
     let config = OsConfig {
         root_limit: layout.root_limit,
         directories: directories.as_ptr(),
         directories_len: directories.len(),
         directory_ops: &hirsel_core_os_directory_ops,
-        grant_mask: (1 << CLOCK) | (1 << RANDOM) | (1 << TASKS),
+        grant_mask: (1 << Clock as u8) | (1 << Random as u8) | (1 << Tasks as u8),
         stdout_fd: libc::STDOUT_FILENO,
         stderr_fd: libc::STDERR_FILENO,
         parameters: requirements.as_ptr(),
@@ -164,10 +164,10 @@ unsafe extern "C" fn enter(
     // signature. All argument storage is initialized and remains frozen until
     // return, including across waits. The result place is separate.
     let failed = unsafe {
-        let dir = hirsel_core_entry_grant(config, DIR, 0);
-        let clock = hirsel_core_entry_grant(config, CLOCK, 0);
-        let random = hirsel_core_entry_grant(config, RANDOM, 0);
-        let tasks = hirsel_core_entry_grant(config, TASKS, 0);
+        let dir = hirsel_core_entry_grant(config, GrantKind::Dir as u8, 0);
+        let clock = hirsel_core_entry_grant(config, GrantKind::Clock as u8, 0);
+        let random = hirsel_core_entry_grant(config, GrantKind::Random as u8, 0);
+        let tasks = hirsel_core_entry_grant(config, GrantKind::Tasks as u8, 0);
         (invocation.adapter)(
             context,
             result_place.as_ptr(),

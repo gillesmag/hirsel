@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::os::OsProvider;
 use hirsel_rt_host::os::{DirectoryOperations, hirsel_core_os_directory_ops};
 use hirsel_rt_kernel::Context;
@@ -68,7 +69,7 @@ impl Fixture {
             len: marker.len(),
         }];
         let names = [b"stream".as_slice(), b"scratch", b"backup"];
-        let mut ordinal = [0u32; CRED as usize + 1];
+        let mut ordinal = [0u32; GrantKind::Cred as u8 as usize + 1];
         let requirements: Vec<_> = kinds
             .iter()
             .map(|&kind| {
@@ -99,7 +100,7 @@ impl Fixture {
                 len: text.len(),
             })
         });
-        let (secret, cred) = if kinds == [CRED] {
+        let (secret, cred) = if kinds == [GrantKind::Cred as u8] {
             (None, secret)
         } else {
             (secret, None)
@@ -149,7 +150,7 @@ impl Fixture {
             args_len: args.len(),
             directories: dirs.as_ptr(),
             directories_len: dirs.len(),
-            grant_mask: 1 << STDOUT,
+            grant_mask: GrantKind::Stdout.bit(),
             stdout_fd: self.sink.as_raw_fd(),
             stderr_fd: self.sink.as_raw_fd(),
             parameters: requirements.as_ptr(),
@@ -337,7 +338,11 @@ fn unsupported_openat2_names_first_dir_and_refuses_before_main_without_effects()
     let fixture = Fixture::new();
     let probes = Cell::new(0);
     let status = fixture.run(
-        &[STDOUT, DIR, DIR],
+        &[
+            GrantKind::Stdout as u8,
+            GrantKind::Dir as u8,
+            GrantKind::Dir as u8,
+        ],
         2,
         4096,
         |_, _| {
@@ -359,7 +364,11 @@ fn multiple_dirs_probe_once_before_main() {
     let fixture = Fixture::new();
     let probes = Cell::new(0);
     let status = fixture.run(
-        &[STDOUT, DIR, DIR],
+        &[
+            GrantKind::Stdout as u8,
+            GrantKind::Dir as u8,
+            GrantKind::Dir as u8,
+        ],
         2,
         4096,
         |_, _| {
@@ -394,7 +403,7 @@ fn missing_grant_is_a_named_not_started_refusal() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.run(
-            &[DIR],
+            &[GrantKind::Dir as u8],
             0,
             4096,
             |_, _| panic!("missing Dir cannot probe"),
@@ -440,7 +449,7 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.run_in(
-            &[DIR],
+            &[GrantKind::Dir as u8],
             &[b"state/.data"],
             &hirsel_core_os_directory_ops,
             1 << 20,
@@ -455,7 +464,7 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
     let read_only = read_only_dir_slot("state/.data").unwrap();
     assert_eq!(
         fixture.run_in(
-            &[DIR],
+            &[GrantKind::Dir as u8],
             &[read_only.as_bytes()],
             &hirsel_core_os_directory_ops,
             1 << 20,
@@ -469,7 +478,7 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
     let fixture = Fixture::new();
     let missing = read_only_dir_slot("npb-1621-no-such-directory/.data").unwrap();
     let status = fixture.run_in(
-        &[DIR],
+        &[GrantKind::Dir as u8],
         &[missing.as_bytes()],
         &hirsel_core_os_directory_ops,
         4096,
@@ -496,7 +505,7 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
         let fixture = Fixture::new();
         assert_eq!(
             fixture.run_in(
-                &[DIR],
+                &[GrantKind::Dir as u8],
                 &[slot],
                 &hirsel_core_os_directory_ops,
                 4096,
@@ -513,7 +522,7 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.run_in(
-            &[DIR, DIR],
+            &[GrantKind::Dir as u8, GrantKind::Dir as u8],
             &[b".", b"parent/.data"],
             &hirsel_core_os_directory_ops,
             1 << 20,
@@ -558,7 +567,13 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
         let mut fixture = Fixture::new();
         fixture.secret_source = Some(source);
         assert_eq!(
-            fixture.run(&[SECRET], 0, 4096, |_, _| panic!("no Dir"), entered),
+            fixture.run(
+                &[GrantKind::Secret as u8],
+                0,
+                4096,
+                |_, _| panic!("no Dir"),
+                entered
+            ),
             103
         );
         assert_eq!(
@@ -649,9 +664,9 @@ fn sealed_grant_enters_only_with_its_pipe_right() {
         let mut fixture = Fixture::new();
         fixture.secret_source = Some("sealed:api");
         let kind = if case.to_string_lossy().starts_with("cred-") {
-            CRED
+            GrantKind::Cred as u8
         } else {
-            SECRET
+            GrantKind::Secret as u8
         };
         let code = fixture.run(&[kind], 0, 4096, |_, _| unreachable!(), entered);
         if case == "allowed" || case == "cred-allowed" {
@@ -662,7 +677,7 @@ fn sealed_grant_enters_only_with_its_pipe_right() {
             assert_eq!(code, 103);
             assert!(!fixture.root.path().join("main-ran").exists());
             let error = String::from_utf8_lossy(&fixture.stderr()).into_owned();
-            if kind == SECRET {
+            if kind == GrantKind::Secret as u8 {
                 assert!(error.contains("SealedRightMissing"), "{error}");
             }
             assert!(!error.contains("synthetic test material"));

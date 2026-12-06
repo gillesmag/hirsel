@@ -6,6 +6,7 @@
     clippy::unreachable
 )]
 use crate::{entry, host_file};
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_net::{EnvPatterns, EnvSnapshot};
 use hirsel_rt_kernel::{
     Context,
@@ -227,7 +228,9 @@ pub unsafe extern "C" fn hirsel_core_env_narrow(
             charge,
         });
         Outcome {
-            value: files.registry.host_grant(provider, handle, entry::ENV),
+            value: files
+                .registry
+                .host_grant(provider, handle, GrantKind::Env as u8),
             ..Outcome::default()
         }
     }

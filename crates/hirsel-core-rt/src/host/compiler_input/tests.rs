@@ -1,10 +1,10 @@
 //! Native Compiler queue and socket custody at the two host ABI entry points.
 #![cfg(target_os = "linux")]
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::Joined;
 hirsel_guard::install!();
 use hirsel_core_rt as _;
 use hirsel_rt_host::{
-    entry::COMPILER,
     host::compiler::{Call, hirsel_core_os_compiler_ops, queue_usage},
     host_file::Files,
     host_ops::{
@@ -139,7 +139,7 @@ fn library_input_queue_custody_and_hcl2() {
     let mut os = OsProvider::from_streams(None, None);
     let provider = os.provider_with(None, Some(operations), None);
     let grant = Grant {
-        kind: COMPILER,
+        kind: GrantKind::Compiler as u8,
         provider: &provider,
         handle: binding.handle,
         terminal: false,

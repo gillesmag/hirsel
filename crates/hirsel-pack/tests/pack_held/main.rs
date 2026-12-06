@@ -1,6 +1,7 @@
 //! PACK-16 exercises the compiled producers and consumers in separate loaded images.
 include!("../support/pack.rs");
 hirsel_guard::install!();
+use hirsel_core_ids::launch::GrantKind;
 mod host;
 
 type Make = unsafe extern "C" fn(*mut Context, *mut usize, u64) -> u8;
@@ -726,7 +727,7 @@ fn latest_keeps_root_recipe_until_last_handle_drop() {
 
 #[test]
 fn parked_worker_releases_dropped_slot_image() {
-    use hirsel_rt_host::{entry, host_ops, os, provider};
+    use hirsel_rt_host::{host_ops, os, provider};
     use hirsel_rt_kernel::code;
     let _alone = alone();
     let (loader, pool) = primary_loader();
@@ -742,7 +743,7 @@ fn parked_worker_releases_dropped_slot_image() {
     let mut os = os::OsProvider::new(null_fd(), null_fd());
     let provider = os.provider();
     let grant = hirsel_rt_kernel::entry::Grant {
-        kind: entry::CLOCK,
+        kind: GrantKind::Clock as u8,
         provider: &provider,
         handle: 0,
         terminal: false,

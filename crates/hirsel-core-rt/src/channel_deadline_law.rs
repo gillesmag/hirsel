@@ -7,10 +7,8 @@ use crate::{
     },
     tasks_tests::{layout, value},
 };
-use hirsel_rt_host::{
-    entry::{CLOCK, hirsel_core_capability_provider},
-    host_file,
-};
+use hirsel_core_ids::launch::GrantKind;
+use hirsel_rt_host::{entry::hirsel_core_capability_provider, host_file};
 use hirsel_rt_kernel::tasks::channel_deadline_registered;
 use hirsel_rt_kernel::{
     entry::Grant,
@@ -220,7 +218,8 @@ unsafe extern "C" fn run(context: *mut Context, config: *const Config, _: *mut M
         host_file::hirsel_core_hostfile_drop(context, clock.written);
 
         let q = hirsel_core_channel_new(context, 1, crate::tasks_tests::value::<u64>(8), 0);
-        let host = hirsel_rt_host::entry::hirsel_core_entry_grant(config, CLOCK, 0);
+        let host =
+            hirsel_rt_host::entry::hirsel_core_entry_grant(config, GrantKind::Clock as u8, 0);
         let start = hirsel_rt_host::host_ops::hirsel_core_host_clock(
             context,
             hirsel_rt_host::provider::MONO_NS,
@@ -249,7 +248,7 @@ fn receive_until() {
     let mut os = hirsel_rt_host::os::OsProvider::new(fd(), fd());
     let provider = os.provider();
     let grant = Grant {
-        kind: CLOCK,
+        kind: GrantKind::Clock as u8,
         provider: &provider,
         handle: 0,
         terminal: false,

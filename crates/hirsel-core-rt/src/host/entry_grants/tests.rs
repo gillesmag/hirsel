@@ -1,9 +1,9 @@
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ids::launch::Metadata;
 use hirsel_core_ids::launch::READ_ONLY_DIR_PREFIX;
 use hirsel_core_net::LaunchParameter;
 use hirsel_core_net::LaunchPlan;
-use hirsel_rt_host::entry::{DIR, PLACES, RANDOM};
 use std::io;
 use std::os::unix::net::UnixStream;
 
@@ -33,7 +33,7 @@ fn relative_directories_resolve_in_each_workdir() {
     let plan = LaunchPlan {
         parameters: (0..2)
             .map(|index| LaunchParameter {
-                kind: DIR,
+                kind: GrantKind::Dir as u8,
                 index,
                 name: format!("dir{index}"),
             })
@@ -104,7 +104,7 @@ fn a_packed_places_grant_takes_the_stream_of_its_start() {
         place_allowance: None,
         target: "test".into(),
     };
-    assert!(serve(&plan(PLACES), true).is_ok());
-    assert!(serve(&plan(PLACES), false).is_err());
-    assert!(serve(&plan(RANDOM), true).is_err());
+    assert!(serve(&plan(GrantKind::Places as u8), true).is_ok());
+    assert!(serve(&plan(GrantKind::Places as u8), false).is_err());
+    assert!(serve(&plan(GrantKind::Random as u8), true).is_err());
 }

@@ -1,13 +1,10 @@
 //! Startup refusals: what stops a run before main, and their `not started: ` lines.
-use super::{
-    COMPILER, CRED, Grant, NET, OsConfig, OsProvider, PLACES, Provider, Requirement, SECRET, SEED,
-    View, bytes, io,
-};
+use super::{Grant, OsConfig, OsProvider, Provider, Requirement, View, bytes, io};
 use crate::os::directory_grant::{self, Directory};
 use hirsel_core_ids::{
     host_op::DIR_READ_ONLY,
     launch::{
-        FIRST_INHERITED_FD, GRANT_NAMES, INHERITED_SLOT, READ_ONLY_DIR_PREFIX,
+        FIRST_INHERITED_FD, GRANT_NAMES, GrantKind, INHERITED_SLOT, READ_ONLY_DIR_PREFIX,
         TEST_MANIFEST_GRANTS_ENV, XDG_FORMS, path_grant_refusal, xdg_slot,
     },
 };
@@ -49,7 +46,7 @@ pub(super) unsafe fn requirements(input: &OsConfig, describe: bool) -> io::Resul
         && let Some(ops) = cred_ops
         && requirements
             .iter()
-            .any(|requirement| requirement.kind == CRED)
+            .any(|requirement| requirement.is(GrantKind::Cred))
     {
         (ops.check_settings)()?;
     }
@@ -148,13 +145,15 @@ impl Services {
         kind: u8,
         cred: Option<(&crate::cred::GrantOperations, &[u8])>,
     ) -> Option<Missing> {
-        let needs_resolver = match kind {
-            NET => self.resolves,
-            CRED => self.cred && cred.is_some_and(|(ops, source)| (ops.needs_resolver)(source)),
-            COMPILER if !self.compiler => {
+        let needs_resolver = match GrantKind::from_tag(kind) {
+            Some(GrantKind::Net) => self.resolves,
+            Some(GrantKind::Cred) => {
+                self.cred && cred.is_some_and(|(ops, source)| (ops.needs_resolver)(source))
+            }
+            Some(GrantKind::Compiler) if !self.compiler => {
                 return Some(Missing::Launcher(i, LauncherService::Compiler));
             }
-            PLACES | SEED if !self.places => {
+            Some(GrantKind::Places | GrantKind::Seed) if !self.places => {
                 return Some(Missing::Launcher(i, LauncherService::Places));
             }
             _ => false,
@@ -178,29 +177,30 @@ impl Services {
     ) -> Vec<Missing> {
         let mut unread = Vec::new();
         for (i, requirement) in requirements.iter().enumerate() {
-            let cred = if requirement.kind == CRED && requirement.index < input.cred_grants_len {
-                // SAFETY: the linked Cred operations, and a record bounds-checked
-                // against the linked Cred records.
-                let record = unsafe { &*input.cred_grants.add(requirement.index) };
-                unsafe { input.cred_ops.as_ref() }.map(|ops| (ops, unsafe { bytes(record[1]) }))
-            } else {
-                None
-            };
+            let cred =
+                if requirement.is(GrantKind::Cred) && requirement.index < input.cred_grants_len {
+                    // SAFETY: the linked Cred operations, and a record bounds-checked
+                    // against the linked Cred records.
+                    let record = unsafe { &*input.cred_grants.add(requirement.index) };
+                    unsafe { input.cred_ops.as_ref() }.map(|ops| (ops, unsafe { bytes(record[1]) }))
+                } else {
+                    None
+                };
             if let Some(missing) = self.missing(i, requirement.kind, cred) {
                 unread.push(missing);
                 continue;
             }
             // SAFETY: bind_record bounds-checks each linked record.
             let binding = unsafe {
-                match requirement.kind {
-                    SECRET => bind_record(
+                match requirement.grant() {
+                    Some(GrantKind::Secret) => bind_record(
                         input.secret_ops.as_ref().map(|ops| ops.bind),
                         input.secret_grants,
                         input.secret_grants_len,
                         requirement.index,
                         secrets,
                     ),
-                    CRED => bind_record(
+                    Some(GrantKind::Cred) => bind_record(
                         input.cred_ops.as_ref().map(|ops| ops.bind),
                         input.cred_grants,
                         input.cred_grants_len,
@@ -327,34 +327,53 @@ pub unsafe fn report_startup(error: StartupError, stderr: i32, names: *const Vie
                 match missing {
                     Missing::Grant { kind, .. } => {
                         line.extend_from_slice(b" is not in the run's configuration");
-                        if manifest && !matches!(kind, super::EXEC | super::FOREIGN) {
+                        let kind = GrantKind::from_tag(kind);
+                        if manifest && !matches!(kind, Some(GrantKind::Exec | GrantKind::Foreign)) {
                             line.extend_from_slice(
                                 b". Add it to `tests.grants` in `hirsel.hcfg` or to the test's grant override.\n",
                             );
                             continue;
                         }
                         match kind {
-                            super::DIR => line.extend_from_slice(b"; pass --dir PATH"),
-                            NET => line.extend_from_slice(
+                            Some(GrantKind::Dir) => line.extend_from_slice(b"; pass --dir PATH"),
+                            Some(GrantKind::Net) => line.extend_from_slice(
                                 b"; for example, pass --grant 'Net=Connect 127.0.0.1/32 8080-8080'",
                             ),
-                            SECRET => {
+                            Some(GrantKind::Secret) => {
                                 line.extend_from_slice(b"; for example, pass --grant 'Secret:");
                                 line.extend_from_slice(name);
                                 line.extend_from_slice(b"=env:APP_KEY verify'");
                             }
-                            super::ENV => {
+                            Some(GrantKind::Env) => {
                                 line.extend_from_slice(b"; for example, pass --grant 'Env=APP_*'")
                             }
-                            super::CLOCK => line.extend_from_slice(b"; pass --grant Clock"),
-                            super::RANDOM => line.extend_from_slice(b"; pass --grant Random"),
-                            super::STDOUT => line.extend_from_slice(b"; pass --grant Stdout"),
-                            super::STDERR => line.extend_from_slice(b"; pass --grant Stderr"),
-                            super::STDIN => line.extend_from_slice(b"; pass --grant Stdin"),
-                            super::PROCESS => line.extend_from_slice(b"; pass --grant Process"),
-                            super::TASKS => line.extend_from_slice(b"; pass --grant Tasks"),
-                            super::TELEMETRY => line.extend_from_slice(b"; pass --grant Telemetry"),
-                            COMPILER => line.extend_from_slice(b"; pass --grant Compiler"),
+                            Some(GrantKind::Clock) => {
+                                line.extend_from_slice(b"; pass --grant Clock")
+                            }
+                            Some(GrantKind::Random) => {
+                                line.extend_from_slice(b"; pass --grant Random")
+                            }
+                            Some(GrantKind::Stdout) => {
+                                line.extend_from_slice(b"; pass --grant Stdout")
+                            }
+                            Some(GrantKind::Stderr) => {
+                                line.extend_from_slice(b"; pass --grant Stderr")
+                            }
+                            Some(GrantKind::Stdin) => {
+                                line.extend_from_slice(b"; pass --grant Stdin")
+                            }
+                            Some(GrantKind::Process) => {
+                                line.extend_from_slice(b"; pass --grant Process")
+                            }
+                            Some(GrantKind::Tasks) => {
+                                line.extend_from_slice(b"; pass --grant Tasks")
+                            }
+                            Some(GrantKind::Telemetry) => {
+                                line.extend_from_slice(b"; pass --grant Telemetry")
+                            }
+                            Some(GrantKind::Compiler) => {
+                                line.extend_from_slice(b"; pass --grant Compiler")
+                            }
                             _ => {}
                         }
                     }
@@ -439,7 +458,10 @@ fn receive_places(requirements: &[Requirement]) -> Result<Option<OwnedFd>, Start
         return Ok(None);
     };
     let malformed = |detail| StartupError::Malformed(LauncherService::Places, detail);
-    if !requirements.iter().any(|r| matches!(r.kind, PLACES | SEED)) {
+    if !requirements
+        .iter()
+        .any(|r| matches!(r.grant(), Some(GrantKind::Places | GrantKind::Seed)))
+    {
         return Err(unused_places());
     }
     let fd = value
@@ -684,7 +706,7 @@ impl super::OsProcess {
                 continue;
             }
             // A describe child has no pool. A metadata index is not a Loader handle.
-            if describe_mode && requirement.kind == super::LOADER {
+            if describe_mode && requirement.is(GrantKind::Loader) {
                 self.grants.push(0);
                 continue;
             }
@@ -693,7 +715,11 @@ impl super::OsProcess {
                 super::hirsel_core_entry_grant(&self.config, requirement.kind, requirement.index)
             } {
                 // A previous unread record can shift a later Cred or Secret's ordinal.
-                0 if !describe_mode && matches!(requirement.kind, SECRET | CRED) => {}
+                0 if !describe_mode
+                    && matches!(
+                        requirement.grant(),
+                        Some(GrantKind::Secret | GrantKind::Cred)
+                    ) => {}
                 0 => missing.push(Missing::Grant {
                     index: n,
                     kind: requirement.kind,

@@ -1,5 +1,6 @@
 //! EXEC-4: the provider verifies and runs the pinned image in place.
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::host_file;
 use hirsel_rt_kernel::context;
 
@@ -55,19 +56,18 @@ fn with_exec_context(
     grant: &hirsel_rt_host::exec::Grant,
     body: impl FnOnce(&mut hirsel_rt_kernel::Context, &host_file::Files),
 ) {
-    use hirsel_rt_host::entry;
     use hirsel_rt_kernel::entry::Grant as EntryGrant;
     let mut os = OsProvider::from_streams(None, None);
     let provider = os.provider();
     let grants = [
         EntryGrant {
-            kind: entry::EXEC,
+            kind: GrantKind::Exec as u8,
             provider: &provider,
             handle: std::ptr::from_ref(grant) as u64,
             terminal: false,
         },
         EntryGrant {
-            kind: entry::CLOCK,
+            kind: GrantKind::Clock as u8,
             provider: &provider,
             handle: 0,
             terminal: false,

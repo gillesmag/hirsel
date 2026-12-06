@@ -1,4 +1,5 @@
 use crate::process::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::{entry::*, provider::*};
 use hirsel_rt_kernel::context;
 use hirsel_rt_kernel::{Context, cause, entry::*, isolate, process::*, provider::*};
@@ -236,7 +237,13 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
         data: missing.as_ptr(),
         len: missing.len(),
     }];
-    let parameters = [DIR, CLOCK, TASKS, ARGS].map(|kind| Requirement { kind, index: 0 });
+    let parameters = [
+        GrantKind::Dir as u8,
+        GrantKind::Clock as u8,
+        GrantKind::Tasks as u8,
+        GrantKind::Args as u8,
+    ]
+    .map(|kind| Requirement { kind, index: 0 });
     let target = b"x86_64-unknown-linux-gnu";
     let input = OsConfig {
         root_limit: 4096,
@@ -300,7 +307,7 @@ fn describe_launch_skips_directory_grants_and_owns_only_transport_fds() {
             context.run = config;
             assert_eq!(hirsel_core_launch_word(&context, 5, 0), 1);
             assert_eq!(hirsel_core_launch_word(&context, 0, 0), 1);
-            let a = hirsel_core_entry_grant(config, ARGS, 0);
+            let a = hirsel_core_entry_grant(config, GrantKind::Args as u8, 0);
             assert_eq!(hirsel_core_args_len(&context, a), 1);
             let argument = &*hirsel_core_args_get(&context, a, 0);
             assert_eq!(
@@ -341,27 +348,27 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
     ];
     let parameters = [
         Requirement {
-            kind: hirsel_rt_host::entry::STDOUT,
+            kind: GrantKind::Stdout as u8,
             index: 0,
         },
         Requirement {
-            kind: DIR,
+            kind: GrantKind::Dir as u8,
             index: 1,
         },
         Requirement {
-            kind: ARGS,
+            kind: GrantKind::Args as u8,
             index: 0,
         },
         Requirement {
-            kind: ENV,
+            kind: GrantKind::Env as u8,
             index: 0,
         },
         Requirement {
-            kind: STDIN,
+            kind: GrantKind::Stdin as u8,
             index: 0,
         },
         Requirement {
-            kind: TASKS,
+            kind: GrantKind::Tasks as u8,
             index: 0,
         },
     ];
@@ -420,8 +427,8 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         assert!(!owner.process.is_null());
         argument.fill(b'x');
         let process = hirsel_core_os_process_config(owner.process);
-        let first = hirsel_core_entry_grant(process, DIR, 0);
-        let second = hirsel_core_entry_grant(process, DIR, 1);
+        let first = hirsel_core_entry_grant(process, GrantKind::Dir as u8, 0);
+        let second = hirsel_core_entry_grant(process, GrantKind::Dir as u8, 1);
         assert_ne!(first, 0);
         assert_ne!(second, 0);
         assert_ne!(first, second);
@@ -431,7 +438,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
             hirsel_core_capability_handle(&context, first),
             hirsel_core_capability_handle(&context, second)
         );
-        for kind in NET..=TASKS {
+        for kind in GrantKind::Net as u8..=GrantKind::Tasks as u8 {
             let operand = hirsel_core_entry_grant(process, kind, 0);
             assert_ne!(operand, 0);
             assert_eq!(
@@ -439,13 +446,13 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
                 (*process).provider
             );
             let handle = hirsel_core_capability_handle(&context, operand);
-            match kind {
-                NET => {
+            match GrantKind::from_tag(kind) {
+                Some(GrantKind::Net) => {
                     assert_ne!(handle, 0);
                     let rules = &*(handle as *const hirsel_rt_host::net::Rules);
                     assert_eq!(rules.as_slice(), [net_rule.decode().unwrap()]);
                 }
-                ENV => {
+                Some(GrantKind::Env) => {
                     assert_ne!(handle, 0);
                     let outside = b"OUTSIDE_FIXTURE";
                     let name = Buffer {
@@ -458,11 +465,11 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
                     assert_eq!(report.error, IoError { tag: 1, code: 0 });
                     assert_eq!(report.value, 0);
                 }
-                STDIN => assert_ne!(handle, 0),
+                Some(GrantKind::Stdin) => assert_ne!(handle, 0),
                 _ => assert_eq!(handle, 0),
             }
         }
-        let args = hirsel_core_entry_grant(process, ARGS, 0);
+        let args = hirsel_core_entry_grant(process, GrantKind::Args as u8, 0);
         assert_ne!(args, 0);
         assert_eq!(hirsel_core_args_len(&context, args), 1);
         let arg = hirsel_core_args_get(&context, args, 0);
@@ -470,8 +477,11 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
             std::slice::from_raw_parts((*arg).data, (*arg).len),
             b"copied"
         );
-        assert_eq!(hirsel_core_entry_grant(process, DIR, 2), 0);
-        assert_eq!(hirsel_core_entry_grant(process, ARGS, 1), 0);
+        assert_eq!(hirsel_core_entry_grant(process, GrantKind::Dir as u8, 2), 0);
+        assert_eq!(
+            hirsel_core_entry_grant(process, GrantKind::Args as u8, 1),
+            0
+        );
         let expected = parameters
             .iter()
             .map(|r| hirsel_core_entry_grant(process, r.kind, r.index))
@@ -501,13 +511,16 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         let owner = hirsel_core_os_process_new(&empty);
         assert_eq!(owner.error, IoError::OK);
         let process = hirsel_core_os_process_config(owner.process);
-        for kind in DIR..=TASKS {
+        for kind in GrantKind::Dir as u8..=GrantKind::Tasks as u8 {
             assert_eq!(hirsel_core_entry_grant(process, kind, 0), 0);
         }
         let mut context = context::new(0);
         context.run = process;
         assert_eq!(
-            hirsel_core_args_len(&context, hirsel_core_entry_grant(process, ARGS, 0)),
+            hirsel_core_args_len(
+                &context,
+                hirsel_core_entry_grant(process, GrantKind::Args as u8, 0)
+            ),
             0
         );
         hirsel_core_os_process_free(owner.process);
@@ -517,7 +530,7 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
 fn c_constructor_refuses_missing_grants_bad_descriptors_and_invalid_argv_before_entry() {
     let sink = File::options().write(true).open("/dev/null").unwrap();
     let missing = [Requirement {
-        kind: DIR,
+        kind: GrantKind::Dir as u8,
         index: 0,
     }];
     let config = OsConfig {
@@ -633,7 +646,7 @@ fn c_u64_capability_operands_feed_host_requests_and_ok_is_initialized() {
     }
     let sink = File::options().write(true).open("/dev/null").unwrap();
     let parameters = [Requirement {
-        kind: CLOCK,
+        kind: GrantKind::Clock as u8,
         index: 0,
     }];
     let config = OsConfig {
@@ -673,7 +686,7 @@ fn c_u64_capability_operands_feed_host_requests_and_ok_is_initialized() {
         args_len: 0,
         directories: ptr::null(),
         directories_len: 0,
-        grant_mask: 1 << CLOCK,
+        grant_mask: GrantKind::Clock.bit(),
         stdout_fd: sink.as_raw_fd(),
         stderr_fd: sink.as_raw_fd(),
         parameters: parameters.as_ptr(),
@@ -846,7 +859,7 @@ fn broken_pipe_child() {
         drop(read);
         let sink = File::options().write(true).open("/dev/null").unwrap();
         let parameters = [Requirement {
-            kind: hirsel_rt_host::entry::STDOUT,
+            kind: GrantKind::Stdout as u8,
             index: 0,
         }];
         let config = OsConfig {
@@ -886,7 +899,7 @@ fn broken_pipe_child() {
             args_len: 0,
             directories: ptr::null(),
             directories_len: 0,
-            grant_mask: 1 << hirsel_rt_host::entry::STDOUT,
+            grant_mask: GrantKind::Stdout.bit(),
             stdout_fd: write.as_raw_fd(),
             stderr_fd: sink.as_raw_fd(),
             parameters: parameters.as_ptr(),

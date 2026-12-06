@@ -1,4 +1,5 @@
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::Joined;
 
 pub(super) fn fleet_resumption(run: &mut Run, server: &Server) {
@@ -10,7 +11,7 @@ pub(super) fn fleet_resumption(run: &mut Run, server: &Server) {
     use std::sync::atomic::Ordering::Relaxed;
     const ISSUED: u64 = 1_000_000_000;
 
-    let random = unsafe { hirsel_core_entry_grant(run.context.run, RANDOM, 0) };
+    let random = unsafe { hirsel_core_entry_grant(run.context.run, GrantKind::Random as u8, 0) };
     let ticket = unsafe { hirsel_core_secret_ticket_key(&raw mut *run.context, random, 1) };
     assert_eq!(ticket.error, IoError::OK);
     let identity = run.serving_key("alpha", b"tls_serve");

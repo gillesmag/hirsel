@@ -2,10 +2,11 @@
 //! from its argv, environment and inherited descriptors. A host that runs an
 //! Execution in its own process states each part.
 use super::{
-    Config, ENV, LaunchChannels, Metadata, NET, OsConfig, OsProcess, OsProvider, STDERR, STDIN,
-    STDOUT, StartupError, View, arguments, bytes, duplicate, duplicate_stream, input_views,
-    launch_options, report_startup, startup, take_inherited,
+    Config, LaunchChannels, Metadata, OsConfig, OsProcess, OsProvider, StartupError, View,
+    arguments, bytes, duplicate, duplicate_stream, input_views, launch_options, report_startup,
+    startup, take_inherited,
 };
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::units::{HostCall, off_slot};
 use std::{
     io,
@@ -150,7 +151,7 @@ impl OsProcess {
                 startup::receive_assets()?
             };
             let digest = crate::host::inherited::receive_launch_image()?;
-            let env = if ops.grant_mask & (1 << ENV) != 0 {
+            let env = if ops.grant_mask & GrantKind::Env.bit() != 0 {
                 let operations = ops.env_ops.as_ref().ok_or(StartupError::EnvPatterns)?;
                 (operations.load)(input, describe_mode)?
             } else {
@@ -212,7 +213,7 @@ impl OsProcess {
                 && !installing
                 && !dry_run
             {
-                let received = if ops.grant_mask & (1 << NET) != 0 {
+                let received = if ops.grant_mask & GrantKind::Net.bit() != 0 {
                     ((activation.receive)()?, (activation.operator)()?)
                 } else {
                     (None, None)
@@ -257,7 +258,7 @@ impl OsProcess {
             let unix = !describe_mode
                 && !installing
                 && isolated_store.is_none()
-                && ops.grant_mask & (1 << NET) != 0
+                && ops.grant_mask & GrantKind::Net.bit() != 0
                 && rows.iter().any(|row| row.is_unix());
             let exec = if ops.exec_bindings_len != 0 {
                 let ops = ops
@@ -273,19 +274,19 @@ impl OsProcess {
                 None
             };
             let terminal = [
-                (libc::STDIN_FILENO, STDIN),
-                (input.stdout_fd, STDOUT),
-                (input.stderr_fd, STDERR),
+                (libc::STDIN_FILENO, GrantKind::Stdin as u8),
+                (input.stdout_fd, GrantKind::Stdout as u8),
+                (input.stderr_fd, GrantKind::Stderr as u8),
             ]
             .map(|(fd, kind)| {
                 !describe_mode && input.grant_mask & (1 << kind) != 0 && libc::isatty(fd) == 1
             });
-            let stdin = (!describe_mode && ops.grant_mask & (1 << STDIN) != 0)
+            let stdin = (!describe_mode && ops.grant_mask & GrantKind::Stdin.bit() != 0)
                 .then(|| Box::new(crate::stdin::Stream::new(duplicate(libc::STDIN_FILENO))));
             let stdout = if !describe_mode
                 && !installing
                 && !dry_run
-                && input.grant_mask & (1 << STDOUT) != 0
+                && input.grant_mask & GrantKind::Stdout.bit() != 0
             {
                 duplicate_stream(input.stdout_fd, libc::STDOUT_FILENO)?
             } else {

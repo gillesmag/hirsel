@@ -425,7 +425,7 @@ fn ordinary_linux_place_static_pie() {
             options.link = Link::Installed(prefix.join(&installed));
             options.target = target.triple().into();
             options.runtime = runtime.clone();
-            options.grant_mask = (1 << GrantKind::Stdout as u8) | (1 << GrantKind::Stdin as u8);
+            options.grant_mask = GrantKind::Stdout.bit() | GrantKind::Stdin.bit();
             let built = product.build(&entry, &options).unwrap();
             check_elf(&built.executable, machine, optimize);
             check_place(&built.executable, built.revision);

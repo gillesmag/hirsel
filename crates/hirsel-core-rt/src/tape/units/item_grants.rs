@@ -8,6 +8,7 @@
 //! reach the receiver's stream.
 use super::super::*;
 use hirsel_core_ids::host_op::DIR_READ_ONLY;
+use hirsel_core_ids::launch::GrantKind;
 /// A Dir grant's kind byte in a capability snapshot.
 const DIR: u8 = format::GrantKind::Dir as u8;
 use hirsel_core_layout::cross;
@@ -190,12 +191,12 @@ unsafe fn grant(
             return Err(UNGRANTED);
         }
         if matches!(
-            entry.kind,
-            hirsel_rt_host::entry::ENV | hirsel_rt_host::entry::CRED
+            GrantKind::from_tag(entry.kind),
+            Some(GrantKind::Env | GrantKind::Cred)
         ) {
             return host(provider, entry.handle, entry.kind);
         }
-        let h = if entry.kind == hirsel_rt_host::entry::DIR {
+        let h = if entry.is(GrantKind::Dir) {
             entry.handle & !DIR_READ_ONLY
         } else {
             entry.handle
@@ -343,7 +344,7 @@ pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, creat
 /// An `Env` is read where it is used, so it needs no tape object behind
 /// it; a `Cred`'s fetches reach the source behind its grant's tape handle.
 fn host(provider: &Provider, h: u64, kind: u8) -> Result<Grant, &'static str> {
-    if kind == hirsel_rt_host::entry::ENV {
+    if kind == GrantKind::Env as u8 {
         // SAFETY: an Env word's handle is an Env the run pins.
         let env = unsafe { hirsel_rt_host::env::from_handle(h) }.record();
         return Ok(Grant {
@@ -399,7 +400,7 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
                 // Tag 6: the kind and the home stream, no rules.
                 out.push(6);
                 put_varint(&mut out, ordinal);
-                out.push(hirsel_rt_host::entry::EXEC);
+                out.push(GrantKind::Exec as u8);
                 out.extend_from_slice(&stream.to_le_bytes());
             }
             CrossGrant::VirtualClock(home) => {
@@ -418,7 +419,7 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
             }
             CrossGrant::Granted { kind, stored } => granted(&mut out, ordinal, *kind, stored),
             CrossGrant::Cred { stored, .. } => {
-                granted(&mut out, ordinal, hirsel_rt_host::entry::CRED, stored);
+                granted(&mut out, ordinal, GrantKind::Cred as u8, stored);
             }
         },
         Held::Secret(body) => {
@@ -532,7 +533,7 @@ pub(in crate::tape) fn arrived(
     // An Env is read through the run's own grant wherever it is used, so its
     // word keeps the run's designation.
     let cred = match &g.grant {
-        CrossGrant::Granted { kind, .. } if *kind == hirsel_rt_host::entry::ENV => None,
+        CrossGrant::Granted { kind, .. } if *kind == GrantKind::Env as u8 => None,
         CrossGrant::Cred {
             record, imds_ttl_s, ..
         } => Some(Some((record.clone(), *imds_ttl_s))),

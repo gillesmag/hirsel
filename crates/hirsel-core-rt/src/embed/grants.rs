@@ -3,13 +3,9 @@
 //!
 //! Reads zero environment variables, zero current working directory, and zero
 //! inherited file descriptors.
-use hirsel_core_ids::launch::{XDG_FORMS, valid_app};
+use hirsel_core_ids::launch::{GrantKind, XDG_FORMS, valid_app};
 use hirsel_core_layout::{Os, Target};
 use hirsel_core_net::{GrantRule, exec};
-use hirsel_rt_host::entry::{
-    ARGS, CLOCK, COMPILER, CRED, DIR, ENV, EXEC, FOREIGN, NET, PROCESS, RANDOM, SECRET, STDERR,
-    STDIN, STDOUT, TASKS, TELEMETRY,
-};
 use hirsel_rt_host::os::directory_grant::{self, Directory, ancestor_identities};
 use hirsel_rt_kernel::entry::Requirement;
 use std::{
@@ -147,7 +143,7 @@ pub(crate) fn resolve_embedded_grants(
         if let Some(rest) = line.strip_prefix("Secret:") {
             let secret = parse_secret_grant(line, rest, valid_secret_policy)?;
             secrets.push(secret);
-            grant_mask |= 1 << SECRET;
+            grant_mask |= GrantKind::Secret.bit();
             continue;
         }
         if let Some(spec) = directory_spec(line) {
@@ -157,7 +153,7 @@ pub(crate) fn resolve_embedded_grants(
         if let Some(rule) = line.strip_prefix("Net=") {
             check_net_rule(rule)?;
             net_rules.extend(rule.split(';').map(str::to_owned));
-            grant_mask |= 1 << NET;
+            grant_mask |= GrantKind::Net.bit();
             continue;
         }
         if let Some(request) = line.strip_prefix("Exec=") {
@@ -170,7 +166,7 @@ pub(crate) fn resolve_embedded_grants(
                 return Err(format!("ExecSource({})", request.file));
             }
             exec_grants.push(request);
-            grant_mask |= 1 << EXEC;
+            grant_mask |= GrantKind::Exec.bit();
             continue;
         }
         if line.starts_with("Env") {
@@ -182,7 +178,7 @@ pub(crate) fn resolve_embedded_grants(
             } else if let Some(rule) = token.strip_prefix("Net=") {
                 check_net_rule(rule)?;
                 net_rules.extend(rule.split(';').map(str::to_owned));
-                grant_mask |= 1 << NET;
+                grant_mask |= GrantKind::Net.bit();
             } else if token == "Exec" || token.starts_with("Exec=") {
                 check_target_exec(target, token)?;
                 return Err(exec::GRANT_SYNTAX.into());
@@ -191,23 +187,23 @@ pub(crate) fn resolve_embedded_grants(
             } else if let Some(rest) = token.strip_prefix("Secret:") {
                 let secret = parse_secret_grant(token, rest, valid_secret_policy)?;
                 secrets.push(secret);
-                grant_mask |= 1 << SECRET;
+                grant_mask |= GrantKind::Secret.bit();
             } else {
                 match token {
-                    "Compiler" => grant_mask |= 1 << COMPILER,
-                    "Clock" => grant_mask |= 1 << CLOCK,
-                    "Telemetry" => grant_mask |= 1 << TELEMETRY,
-                    "Random" => grant_mask |= 1 << RANDOM,
-                    "Tasks" => grant_mask |= 1 << TASKS,
-                    "Process" => grant_mask |= 1 << PROCESS,
-                    "Stdout" => grant_mask |= 1 << STDOUT,
-                    "Stderr" => grant_mask |= 1 << STDERR,
-                    "Stdin" => grant_mask |= 1 << STDIN,
+                    "Compiler" => grant_mask |= GrantKind::Compiler.bit(),
+                    "Clock" => grant_mask |= GrantKind::Clock.bit(),
+                    "Telemetry" => grant_mask |= GrantKind::Telemetry.bit(),
+                    "Random" => grant_mask |= GrantKind::Random.bit(),
+                    "Tasks" => grant_mask |= GrantKind::Tasks.bit(),
+                    "Process" => grant_mask |= GrantKind::Process.bit(),
+                    "Stdout" => grant_mask |= GrantKind::Stdout.bit(),
+                    "Stderr" => grant_mask |= GrantKind::Stderr.bit(),
+                    "Stdin" => grant_mask |= GrantKind::Stdin.bit(),
                     "Foreign" => {
-                        grant_mask |= 1 << FOREIGN;
+                        grant_mask |= GrantKind::Foreign.bit();
                         has_foreign = true;
                     }
-                    "Net" => grant_mask |= 1 << NET,
+                    "Net" => grant_mask |= GrantKind::Net.bit(),
                     _ => return Err(format!("GrantUnknown({token})")),
                 }
             }
@@ -219,7 +215,7 @@ pub(crate) fn resolve_embedded_grants(
     // EMB-3: "an ungranted want is refused". Only explicit grants in `grants`
     // (plus `store_dir` as Dir 0 and `Process` via embed stop provider if declared)
     // satisfy wants.
-    let dir_params = parameters.iter().filter(|r| r.kind == DIR).count();
+    let dir_params = parameters.iter().filter(|r| r.is(GrantKind::Dir)).count();
     let total_dirs = 1 + dir_specs.len();
     if dir_params > total_dirs {
         return Err(format!(
@@ -235,21 +231,21 @@ pub(crate) fn resolve_embedded_grants(
     let mut ordered_secrets: Vec<ParsedSecret> = Vec::new();
     for (idx, req) in parameters.iter().enumerate() {
         let name = parameter_names.get(idx).copied().unwrap_or("");
-        match req.kind {
-            DIR | ARGS => {}
-            PROCESS => {
+        match req.grant() {
+            Some(GrantKind::Dir | GrantKind::Args) => {}
+            Some(GrantKind::Process) => {
                 // Embedded stop is always delivered through the in-process Process capability.
-                grant_mask |= 1 << PROCESS;
+                grant_mask |= GrantKind::Process.bit();
             }
-            EXEC => {
+            Some(GrantKind::Exec) => {
                 check_target_exec(target, "Exec")?;
                 if exec_grants.get(req.index).is_none() {
                     return Err(format!("GrantMissing(Exec:{name})"));
                 }
             }
-            ENV => return Err(format!("GrantMissing(Env:{name})")),
-            CRED => return Err(format!("GrantMissing(Cred:{name})")),
-            SECRET => {
+            Some(GrantKind::Env) => return Err(format!("GrantMissing(Env:{name})")),
+            Some(GrantKind::Cred) => return Err(format!("GrantMissing(Cred:{name})")),
+            Some(GrantKind::Secret) => {
                 let matched = secret_by_param
                     .get(name)
                     .copied()
@@ -259,21 +255,36 @@ pub(crate) fn resolve_embedded_grants(
                 };
                 ordered_secrets.push(secrets[sidx].clone());
             }
-            NET => {
-                if grant_mask & (1 << NET) == 0 {
+            Some(GrantKind::Net) => {
+                if grant_mask & GrantKind::Net.bit() == 0 {
                     return Err(format!("GrantMissing(Net:{name})"));
                 }
             }
-            CLOCK | RANDOM | TASKS | STDOUT | STDERR | STDIN | FOREIGN | COMPILER | TELEMETRY => {
+            Some(
+                GrantKind::Clock
+                | GrantKind::Random
+                | GrantKind::Tasks
+                | GrantKind::Stdout
+                | GrantKind::Stderr
+                | GrantKind::Stdin
+                | GrantKind::Foreign
+                | GrantKind::Compiler
+                | GrantKind::Telemetry,
+            ) => {
                 if grant_mask & (1 << req.kind) == 0 {
                     return Err(format!("GrantMissing({name})"));
                 }
             }
-            other => return Err(format!("GrantUnsupported(kind={other})")),
+            _ => return Err(format!("GrantUnsupported(kind={})", req.kind)),
         }
     }
 
-    if exec_grants.len() > parameters.iter().filter(|req| req.kind == EXEC).count() {
+    if exec_grants.len()
+        > parameters
+            .iter()
+            .filter(|req| req.is(GrantKind::Exec))
+            .count()
+    {
         return Err("GrantOutsideWants(Exec)".into());
     }
 
@@ -546,15 +557,15 @@ mod tests {
             b"Dir=xdg-data:myapp\nClock\nRandom\nTasks\n",
             &[
                 Requirement {
-                    kind: DIR,
+                    kind: GrantKind::Dir as u8,
                     index: 0,
                 },
                 Requirement {
-                    kind: DIR,
+                    kind: GrantKind::Dir as u8,
                     index: 1,
                 },
                 Requirement {
-                    kind: CLOCK,
+                    kind: GrantKind::Clock as u8,
                     index: 0,
                 },
             ],
@@ -572,7 +583,7 @@ mod tests {
             b"",
             b"Dir=xdg-data:myapp\n",
             &[Requirement {
-                kind: DIR,
+                kind: GrantKind::Dir as u8,
                 index: 0,
             }],
             &["store"],
@@ -588,7 +599,7 @@ mod tests {
             b"",
             b"Dir=relative/dir\n",
             &[Requirement {
-                kind: DIR,
+                kind: GrantKind::Dir as u8,
                 index: 0,
             }],
             &["store"],
@@ -623,11 +634,11 @@ mod tests {
                 grants.as_bytes(),
                 &[
                     Requirement {
-                        kind: DIR,
+                        kind: GrantKind::Dir as u8,
                         index: 0,
                     },
                     Requirement {
-                        kind: DIR,
+                        kind: GrantKind::Dir as u8,
                         index: 1,
                     },
                 ],
@@ -684,11 +695,11 @@ mod tests {
             b"Secret:k=env:DO_NOT_READ verify\n",
             &[
                 Requirement {
-                    kind: DIR,
+                    kind: GrantKind::Dir as u8,
                     index: 0,
                 },
                 Requirement {
-                    kind: SECRET,
+                    kind: GrantKind::Secret as u8,
                     index: 0,
                 },
             ],
@@ -705,11 +716,11 @@ mod tests {
             format!("Secret:k=file:{} verify\n", sec.display()).as_bytes(),
             &[
                 Requirement {
-                    kind: DIR,
+                    kind: GrantKind::Dir as u8,
                     index: 0,
                 },
                 Requirement {
-                    kind: SECRET,
+                    kind: GrantKind::Secret as u8,
                     index: 0,
                 },
             ],
@@ -741,11 +752,11 @@ mod tests {
         let system = "Tls unix.example.com 443-443 System";
         let parameters = [
             Requirement {
-                kind: EXEC,
+                kind: GrantKind::Exec as u8,
                 index: 0,
             },
             Requirement {
-                kind: NET,
+                kind: GrantKind::Net as u8,
                 index: 0,
             },
         ];

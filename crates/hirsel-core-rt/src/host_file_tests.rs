@@ -1,4 +1,5 @@
 use crate::process::hirsel_core_run;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::{abi_host::*, entry::*, provider::*};
 use hirsel_rt_kernel::{Context, cause, entry::*, object_abi, process::*, provider::*};
 use std::{fs::File, os::fd::AsRawFd, ptr};
@@ -192,7 +193,7 @@ fn native_host_file_child() {
         len: bytes.len(),
     }];
     let requirements = [Requirement {
-        kind: DIR,
+        kind: GrantKind::Dir as u8,
         index: 0,
     }];
     let sink = File::options().write(true).open("/dev/null").unwrap();

@@ -1,5 +1,6 @@
 use super::*;
 use hirsel_code::RawCode;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_pack::packed_place::{
     PackedError, PackedImage, PackedPlace, PackedSlot, RunnerCall, RunnerOperands, WriteOperands,
 };
@@ -159,13 +160,11 @@ fn os_provider() -> hirsel_rt_host::os::OsProvider {
 fn store_grants(
     provider: &hirsel_rt_kernel::provider::Provider,
 ) -> [hirsel_rt_kernel::entry::Grant; 2] {
-    [hirsel_rt_host::entry::CLOCK, hirsel_rt_host::entry::RANDOM].map(|kind| {
-        hirsel_rt_kernel::entry::Grant {
-            kind,
-            provider,
-            handle: 0,
-            terminal: false,
-        }
+    [GrantKind::Clock as u8, GrantKind::Random as u8].map(|kind| hirsel_rt_kernel::entry::Grant {
+        kind,
+        provider,
+        handle: 0,
+        terminal: false,
     })
 }
 

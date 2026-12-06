@@ -63,7 +63,7 @@ impl Run {
         ];
         let config = OsConfig {
             root_limit: 1 << 20,
-            grant_mask: (1 << NET) | (1 << CLOCK) | (1 << RANDOM),
+            grant_mask: GrantKind::Net.bit() | GrantKind::Clock.bit() | GrantKind::Random.bit(),
             stdout_fd: 1,
             stderr_fd: 2,
             net_rules: rules.as_ptr(),
@@ -85,8 +85,8 @@ impl Run {
                 os: os.process,
                 files,
                 context,
-                net: hirsel_core_entry_grant(run, NET, 0),
-                clock: hirsel_core_entry_grant(run, CLOCK, 0),
+                net: hirsel_core_entry_grant(run, GrantKind::Net as u8, 0),
+                clock: hirsel_core_entry_grant(run, GrantKind::Clock as u8, 0),
                 pin,
                 rules: Vec::new(),
             }

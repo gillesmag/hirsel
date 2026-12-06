@@ -14,6 +14,7 @@ use crate::{
     os_net::hirsel_core_os_socket_activation,
     stop_signals::hirsel_core_os_process_ops,
 };
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_kernel::process::{Config, View};
 use std::{io, os::fd::OwnedFd};
 
@@ -36,30 +37,6 @@ pub struct SocketActivation {
     /// Answers the launcher's ingress challenge, whose rights are Net sockets.
     pub(crate) ingress: unsafe fn() -> io::Result<()>,
 }
-
-pub const DIR: u8 = 0;
-pub const NET: u8 = 1;
-pub const CLOCK: u8 = 2;
-pub const RANDOM: u8 = 3;
-pub const STDOUT: u8 = 4;
-pub const STDERR: u8 = 5;
-pub const STDIN: u8 = 6;
-pub const ENV: u8 = 7;
-pub const PROCESS: u8 = 8;
-pub const TASKS: u8 = 9;
-pub const ARGS: u8 = 10;
-pub const SECRET: u8 = 11;
-pub const FOREIGN: u8 = 12;
-pub const EXEC: u8 = 13;
-pub const CRED: u8 = 14;
-pub const COMPILER: u8 = 15;
-pub const LOADER: u8 = 16;
-pub const PLACES: u8 = 17;
-pub const SEED: u8 = 18;
-pub const TELEMETRY: u8 = 19;
-/// The read side of every sink: supplied to each entry that declares it, which the
-/// compiler admits only in the Telemetry Unit (CAP-11).
-pub const TELEMETRY_SOURCE: u8 = 20;
 
 /// The launcher's pool designations, in Loader parameter order.
 #[repr(C)]
@@ -181,9 +158,9 @@ pub unsafe extern "C" fn hirsel_core_entry_grant(
             if grant.kind == kind {
                 if index == 0 {
                     // Loader operations consume the pool's issued handle directly.
-                    return if kind == LOADER {
+                    return if kind == GrantKind::Loader as u8 {
                         grant.handle
-                    } else if kind == DIR {
+                    } else if kind == GrantKind::Dir as u8 {
                         (n as u64 + 1) | (grant.handle & hirsel_core_ids::host_op::DIR_READ_ONLY)
                     } else {
                         n as u64 + 1

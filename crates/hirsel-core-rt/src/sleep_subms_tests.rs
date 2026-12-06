@@ -1,7 +1,7 @@
 use crate::process::hirsel_core_run;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_rt_host::{
     abi_host::{hirsel_core_host_op, hirsel_core_host_sleep_until},
-    entry::CLOCK,
     os::OsProvider,
     provider::MONO_NS,
 };
@@ -75,7 +75,7 @@ fn run_subms(with_poller: bool, step_ns: u64, rounds: usize) -> Vec<u64> {
         observed: Vec::with_capacity(rounds),
     });
     let grants = [Grant {
-        kind: CLOCK,
+        kind: GrantKind::Clock as u8,
         provider: &provider,
         handle: 0,
         terminal: false,
