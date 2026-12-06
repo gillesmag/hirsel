@@ -448,7 +448,7 @@ pub type Request: codec + send =
     | RestoreOperation(u64, Bytes)
     | EraseSeat(u64, u64, Seat, Bytes)
     | InstallWorkerBucket(u64, Bytes)
-    // Stage static-asset directories read-only for the group's attempt A.
+    // Stage static-asset directories as an immutable generation for attempt A.
     | StageAssets(Group, Attempt, List[String], List[ManifestFile], u64)
     | StageAssetsData(Attempt, Bytes)
     | StageAssetsEnd(Attempt)

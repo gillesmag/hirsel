@@ -191,6 +191,11 @@ fn staged_assets_follow_the_release(c: Clock, rnd: Random) -> Result[(), ()] wai
         serves(last_serving_assets(back), staged),
         "VC-04: NEW's recovery probe does not serve NEW's generation",
     )
+    // V-04: while recovery may still select either release, a collection keeps both.
+    expect(
+        catalog_roots_hold(back, staged) && catalog_roots_hold(back, old_staged),
+        "V-04: an undecided deploy does not root both releases' generations",
+    )
     place_answers(mut back, 1u64)
     let probe = last(back, "g")
     finish(mut back, probe, Code(1i32), None)
@@ -382,6 +387,14 @@ fn group_assets(r: Rig, name: String) -> Option[Bytes] waits {
     match group_row(r.h, name) {
         Ok(Some(g)) => clone(g.assets),
         _ => None,
+    }
+}
+
+// Whether the host's collection roots name the generation `want`.
+fn catalog_roots_hold(r: Rig, want: Bytes) -> bool waits {
+    match catalog_roots(r.h, 0u64) {
+        Ok(roots) => list.contains(roots, want),
+        Error(_) => false,
     }
 }
 

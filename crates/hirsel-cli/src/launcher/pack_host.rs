@@ -699,8 +699,10 @@ impl Host<'_> {
         Ok(())
     }
 
-    // Hirsel gap: a hot Stage keeps the asset tree the head was started with; a new
-    // generation reaches a packed Place only through a cold start.
+    // Hirsel gap: a Stage names no asset generation, so a staged release keeps the tree its
+    // head was started with, whether it serves hot here or the launcher replaces the Place
+    // cold (`cold_launch` copies the head's launch); a new generation reaches a packed Place
+    // only through a Start that names it.
     fn stage(&mut self, runtime: &mut ContainedWorker, stage: &Stage) -> Result<(), Unstaged> {
         let failed = |error: Error| Unstaged::Failed(error.to_string());
         if !self.places.contains_key(&stage.child) {

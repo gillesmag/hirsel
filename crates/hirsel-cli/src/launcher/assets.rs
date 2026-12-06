@@ -11,7 +11,9 @@
 //! with, and a failed or abandoned staging attempt leaves what serves untouched. Every path
 //! component is validated against traversal.
 //!
-//! Hirsel gap: no generation or blob is collected yet; collection lands with V-04.
+//! A collection (`collect`) removes each generation that neither the host's root set, a
+//! child the launcher holds, nor a staging since the collection fence names, and each blob
+//! no kept generation or pending staging names.
 use super::session::{Attempt, Event, Group, ManifestFile};
 use hirsel_core_ids::hex;
 use hirsel_host_tools::durable_publish;
@@ -22,6 +24,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+mod collect;
 mod generation;
 use generation::materialize;
 pub(crate) use generation::open_tree;
@@ -65,6 +68,9 @@ pub(crate) struct AssetStager {
     blobs_dir: PathBuf,
     generations_dir: PathBuf,
     pending: HashMap<Attempt, PendingStage>,
+    /// The generations staged since the last collection fence. The host's root set cannot
+    /// name them yet, so the next collection keeps them.
+    fresh: BTreeSet<[u8; 32]>,
 }
 
 /// The directory that holds every staged generation on this host.
@@ -78,6 +84,7 @@ impl AssetStager {
             blobs_dir: state.join("assets").join("blobs"),
             generations_dir: generations_dir(state),
             pending: HashMap::new(),
+            fresh: BTreeSet::new(),
         }
     }
 
@@ -188,13 +195,7 @@ impl AssetStager {
         }
 
         if missing.is_empty() {
-            let digest = materialize(
-                &self.blobs_dir,
-                &self.generations_dir,
-                attempt,
-                &roots,
-                &parsed_files,
-            )?;
+            let digest = self.materialize(attempt, &roots, &parsed_files)?;
             return Ok(vec![Event::AssetsStaged(attempt, digest)]);
         }
 
@@ -322,16 +323,29 @@ impl AssetStager {
                 ),
             )];
         }
-        match materialize(
-            &self.blobs_dir,
-            &self.generations_dir,
-            attempt,
-            &pending.roots,
-            &pending.files,
-        ) {
+        match self.materialize(attempt, &pending.roots, &pending.files) {
             Ok(digest) => vec![Event::AssetsStaged(attempt, digest)],
             Err(why) => vec![Event::AssetsFailed(attempt, why)],
         }
+    }
+
+    /// [`materialize`] the generation, kept as fresh until the next collection fence.
+    fn materialize(
+        &mut self,
+        attempt: Attempt,
+        roots: &[String],
+        files: &[(String, [u8; 32], u64)],
+    ) -> Result<Vec<u8>, String> {
+        let digest = materialize(
+            &self.blobs_dir,
+            &self.generations_dir,
+            attempt,
+            roots,
+            files,
+        )?;
+        self.fresh
+            .insert(digest.as_slice().try_into().expect("a SHA-256 digest"));
+        Ok(digest)
     }
 
     fn blob_path(&self, digest: &[u8; 32]) -> PathBuf {

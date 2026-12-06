@@ -444,8 +444,10 @@ fn start_cold_class_install(
                     assembly: clone(env.2.assembly),
                     image: clone(env.2.digest),
                     old_assembly: clone(selected.assembly),
-                    // Hirsel gap: a class child serves no staged assets; a class rollout
-                    // carries no asset manifest to stage.
+                    // Hirsel gap: a class rollout carries no asset manifest, so a class
+                    // child is handed no tree and a read-only grant on a staged root opens
+                    // in the workdir: it refuses the start when that directory is absent
+                    // and serves whatever it holds, possibly an older tree, when present.
                     assets: None,
                     old_assets: clone(selected.assets),
                     old_binding: None,

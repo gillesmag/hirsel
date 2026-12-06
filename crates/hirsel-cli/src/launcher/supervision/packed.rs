@@ -111,7 +111,7 @@ impl PackHost {
         self.running.as_ref().map(|running| running.process.pid())
     }
 
-    fn holds(&self, child: &Child) -> bool {
+    pub(super) fn holds(&self, child: &Child) -> bool {
         self.starting.contains_key(child) || self.serving.contains(child)
     }
 
@@ -639,6 +639,8 @@ impl ChildSupervisor {
 /// The launch that replaces the Place `head` launched cold with the release of
 /// `image`, which the host session's Stage `command` named: the same child,
 /// Store and serving record, under the Stage's activation.
+// Hirsel gap: the Stage names no asset generation, so the replacement keeps the head's
+// tree (`launch.assets`) rather than NEW's.
 fn cold_launch(head: &Launch, command: &HostCommand, image: &Image) -> Launch {
     let mut launch = head.clone();
     launch.assembly = image.assembly.to_vec();

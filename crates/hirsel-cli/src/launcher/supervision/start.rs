@@ -21,6 +21,29 @@ pub(in crate::launcher) enum StartCheck {
 }
 
 impl ChildSupervisor {
+    /// The generations a child this supervisor still holds, dedicated or packed, was
+    /// started with, forgetting the children it no longer holds. A child opens its read-only
+    /// grants in its tree for as long as it runs, and an old child drains on its generation
+    /// after a rollout, so a collection keeps each of these.
+    pub(in crate::launcher) fn linked_generations(&mut self) -> Vec<[u8; 32]> {
+        let held = |child: &Child| {
+            // A child's entry outlives its process; only a live one holds its tree.
+            self.children
+                .get(child)
+                .is_some_and(|kept| kept.process.is_some())
+                || self.pending.contains_key(child)
+                || self.draining.contains_key(child)
+                || self.failed_cleanup.contains_key(child)
+                || self.start_queue.contains_key(child)
+                || self.pack.as_ref().is_some_and(|pack| pack.holds(child))
+        };
+        let gone: Vec<Child> = self.linked.keys().filter(|c| !held(c)).cloned().collect();
+        for child in gone {
+            self.linked.remove(&child);
+        }
+        self.linked.values().copied().collect()
+    }
+
     pub(in crate::launcher) fn check_start(
         &mut self,
         launch: &Launch,
@@ -136,7 +159,12 @@ impl ChildSupervisor {
                     (_, Some(digest)) => {
                         let state = self.scratch.parent().expect("host state contains scratch");
                         match crate::launcher::assets::open_tree(state, digest) {
-                            Ok(tree) => Some(tree),
+                            Ok(tree) => {
+                                // A collection keeps the generation while this child is held.
+                                let generation = digest[..].try_into().expect("a SHA-256 digest");
+                                self.linked.insert(launch.child(), generation);
+                                Some(tree)
+                            }
                             Err(why) => return Some(Err(io::Error::other(why))),
                         }
                     }

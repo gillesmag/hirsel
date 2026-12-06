@@ -87,7 +87,8 @@ impl<I: Images> Launcher<I> {
         };
         let removed = self
             .objects
-            .collect(roots, admission.as_deref(), &mut checkpoint);
+            .collect(roots, admission.as_deref(), &mut checkpoint)
+            .and_then(|objects| Ok(objects + self.collect_assets(roots)?));
         self.collection(Collection::End);
         if !self.session.peer_closed() {
             self.session.extend(notes);
@@ -99,6 +100,22 @@ impl<I: Images> Launcher<I> {
                 }
             });
         }
+    }
+
+    /// Remove the asset generations and blobs neither `roots`, a child this launcher holds,
+    /// nor a staging since the fence keeps. A root set that is not whole removes nothing.
+    /// A generation digest names no assembly record, so the record sweep keeps nothing more
+    /// for it.
+    fn collect_assets(&mut self, roots: &[Vec<u8>]) -> io::Result<u64> {
+        let mut keep = BTreeSet::new();
+        for root in roots {
+            match <[u8; 32]>::try_from(root.as_slice()) {
+                Ok(root) => drop(keep.insert(root)),
+                Err(_) => return Ok(0),
+            }
+        }
+        keep.extend(self.supervisor.linked_generations());
+        self.assets.collect(&keep)
     }
 
     /// Apply the supervisor's decision to the native object handles it names.

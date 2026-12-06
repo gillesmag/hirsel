@@ -119,7 +119,7 @@ pub type Registration: codec + send {
     classes: List[ClassLine],
     // Canonical desired catalog rows reviewed by the operator.
     desired: Bytes,
-    // Static-asset directories staged read-only for the group before release cutover.
+    // Static-asset directories staged as an immutable generation before release cutover.
     assets: Option[AssetManifest],
     pitr_days: Option[u32],
 }

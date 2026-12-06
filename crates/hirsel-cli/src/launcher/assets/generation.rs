@@ -10,8 +10,10 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-/// A well-formed generation manifest.
-struct GenerationManifest;
+/// A well-formed generation manifest: the blobs its files were copied from.
+struct GenerationManifest {
+    blobs: Vec<[u8; 32]>,
+}
 
 /// Build the generation `files` describes and publish it, answering its digest. A
 /// generation already published under that digest is the same bytes, so it stands.
@@ -103,9 +105,21 @@ fn build_generation(
 
 /// Remove `path` and everything under it, read-only or not, if it exists.
 fn remove_tree(path: &Path) {
-    if fs::symlink_metadata(path).is_ok() {
-        make_tree_writable(path);
-        let _ = fs::remove_dir_all(path);
+    let _ = remove_tree_checked(path);
+}
+
+/// [`remove_tree`], answering why something stayed.
+pub(super) fn remove_tree_checked(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(_) => {
+            make_tree_writable(path);
+            match fs::remove_dir_all(path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                removed => removed,
+            }
+        }
     }
 }
 
@@ -127,6 +141,16 @@ pub(crate) fn open_tree(state: &Path, assets: &[u8]) -> Result<OwnedFd, String> 
         .open(generation.join("tree"))
         .map(OwnedFd::from)
         .map_err(|e| format!("open asset generation {name}: {e}"))
+}
+
+/// The blobs the generation at `generation` was copied from, or `None` when its manifest
+/// is not one [`materialize`] wrote under that generation's digest.
+pub(super) fn blobs_of(generation: &Path, digest: &[u8; 32]) -> Option<Vec<[u8; 32]>> {
+    let manifest = fs::read(generation.join("manifest")).ok()?;
+    (Sha256::digest(&manifest).as_slice() == digest)
+        .then(|| decode_manifest(&manifest))
+        .flatten()
+        .map(|parsed| parsed.blobs)
 }
 
 /// Count down to an injected failure: generation building calls this before every
@@ -202,9 +226,14 @@ fn decode_manifest(bytes: &[u8]) -> Option<GenerationManifest> {
     for _ in 0..r.count()? {
         r.string()?;
     }
+    let mut blobs = Vec::new();
     for _ in 0..r.count()? {
         r.string()?;
-        r.take(32 + 8)?;
+        let digest: [u8; 32] = r.take(32)?.try_into().ok()?;
+        let len = u64::from_le_bytes(r.take(8)?.try_into().ok()?);
+        if len > 0 {
+            blobs.push(digest);
+        }
     }
-    r.0.is_empty().then_some(GenerationManifest)
+    r.0.is_empty().then_some(GenerationManifest { blobs })
 }

@@ -127,6 +127,8 @@ pub(super) struct ChildSupervisor {
     children: FxHashMap<Child, Kept>,
     pending: FxHashMap<Child, PendingChild>,
     start_queue: FxHashMap<Child, QueuedStart>,
+    /// The asset generation whose tree each started child was handed ([`Self::linked_generations`]).
+    linked: FxHashMap<Child, [u8; 32]>,
     group_live: FxHashMap<Group, usize>,
     group_serving: FxHashMap<Group, usize>,
     tokens: FxHashMap<u64, WatchTarget>,
@@ -182,6 +184,7 @@ impl ChildSupervisor {
             children: FxHashMap::default(),
             pending: FxHashMap::default(),
             start_queue: FxHashMap::default(),
+            linked: FxHashMap::default(),
             group_live: FxHashMap::default(),
             group_serving: FxHashMap::default(),
             tokens: FxHashMap::default(),

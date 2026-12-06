@@ -174,8 +174,11 @@ fn install_first(
                 g.assembly = clone(call_env.3)
                 // A fresh release serves the generation its request staged. An adopted one
                 // was not staged here and serves none.
-                // Hirsel gap: a moved or restored group serves no assets until a deploy
-                // stages them; the generation's blobs do not travel with the Store.
+                // Hirsel gap: a moved or restored group is handed no asset tree until a
+                // deploy stages one (a generation does not travel with the Store), so a
+                // read-only grant on a staged root opens in the workdir: it refuses the
+                // start when that directory is absent and serves whatever it holds,
+                // possibly an older tree, when present.
                 g.assets = match call_env.6 {
                     Some(_) => None,
                     None => match st(store.fetch(tx, call_env.5.requests, call_env.1.request))? {

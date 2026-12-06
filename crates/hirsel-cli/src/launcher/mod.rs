@@ -587,6 +587,7 @@ impl<I: Images> Launcher<I> {
             }
             Request::CollectBegin => {
                 if self.collection(Collection::Begin) {
+                    self.assets.fence();
                     self.emit(Event::Fenced);
                 }
             }

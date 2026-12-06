@@ -394,3 +394,172 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
     assert_eq!(read_event(&mut successor), Event::Collected(0));
     assert_eq!(read_event(&mut successor), bound);
 }
+
+/// Stage `files` as attempt `n`, sending each blob the launcher asks for, and answer the
+/// generation's digest.
+fn stage_assets<I: Images>(rig: &mut Rig<I>, n: u64, files: &[(&str, &[u8])]) -> Vec<u8> {
+    use sha2::Digest as _;
+    let digest = |body: &[u8]| sha2::Sha256::digest(body).to_vec();
+    let mut manifest: Vec<ManifestFile> = files
+        .iter()
+        .map(|(path, body)| ManifestFile {
+            path: (*path).into(),
+            digest: digest(body),
+            len: body.len() as u64,
+        })
+        .collect();
+    manifest.sort_by(|a, b| a.path.cmp(&b.path));
+    let staging = attempt(n);
+    let roots = vec!["web".to_owned()];
+    let needed = rig.ask(Request::StageAssets(
+        group(),
+        staging,
+        roots,
+        manifest,
+        10_000,
+    ));
+    let mut bytes = Vec::new();
+    for event in needed {
+        let Event::AssetsNeed(a, digests, _) = event else {
+            panic!("staging answered {event:?}")
+        };
+        assert_eq!(a, staging);
+        for want in digests {
+            let (_, body) = files.iter().find(|(_, b)| digest(b) == want).unwrap();
+            bytes.extend_from_slice(body);
+        }
+    }
+    if !bytes.is_empty() {
+        assert!(rig.ask(Request::StageAssetsData(staging, bytes)).is_empty());
+    }
+    match &rig.ask(Request::StageAssetsEnd(staging))[..] {
+        [Event::AssetsStaged(a, generation)] if *a == staging => generation.clone(),
+        other => panic!("expected AssetsStaged, got {other:?}"),
+    }
+}
+
+/// Every entry beneath `dir`, relative to it.
+fn entries_under(dir: &Path) -> BTreeSet<String> {
+    fn walk(dir: &Path, rel: &str, out: &mut BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{rel}{}", entry.file_name().to_str().unwrap());
+            if entry.file_type().unwrap().is_dir() {
+                walk(&entry.path(), &format!("{name}/"), out);
+            }
+            out.insert(name);
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk(dir, "", &mut out);
+    out
+}
+
+/// An asset collection keeps the generations the root set names and those staged since the
+/// fence, with every blob a kept generation was copied from, and removes every other
+/// generation, blob, stage and blob temporary. Once nothing is kept, nothing but the two
+/// asset directories is left (launch.md "Collect").
+#[test]
+fn asset_collection_keeps_what_the_roots_and_fence_name_and_removes_the_rest() {
+    let mut rig = rig(&[]);
+    let assets = rig.dir.path().join("state/assets");
+    let blob = |body: &[u8]| {
+        use sha2::Digest as _;
+        assets
+            .join("blobs")
+            .join(hex::encode(&sha2::Sha256::digest(body)))
+    };
+    let generation = |digest: &[u8]| assets.join("generations").join(hex::encode(digest));
+    let rooted = stage_assets(
+        &mut rig,
+        1,
+        &[("web/shared.txt", b"shared"), ("web/one.txt", b"one")],
+    );
+    let unrooted = stage_assets(
+        &mut rig,
+        2,
+        &[("web/shared.txt", b"shared"), ("web/two.txt", b"two")],
+    );
+    // What a launcher that stopped mid-staging leaves.
+    let stage = assets.join("generations/.stage-00000000000000090000000000000009");
+    fs::create_dir_all(stage.join("tree/web")).unwrap();
+    let part = assets.join("blobs/.part-00000000000000090000000000000009-0");
+    fs::write(&part, b"half").unwrap();
+
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    let fresh = stage_assets(&mut rig, 3, &[("web/fresh.txt", b"fresh")]);
+    let roots = Request::Collect(vec![rooted.clone()]);
+    assert!(matches!(&rig.ask(roots)[..], [Event::Collected(_)]));
+    assert!(generation(&rooted).is_dir() && generation(&fresh).is_dir());
+    assert!(
+        !generation(&unrooted).exists(),
+        "an unrooted generation stayed"
+    );
+    assert!(blob(b"shared").exists() && blob(b"one").exists() && blob(b"fresh").exists());
+    assert!(
+        !blob(b"two").exists(),
+        "a blob only a removed generation names stayed"
+    );
+    assert!(
+        !stage.exists() && !part.exists(),
+        "a dead launcher's debris stayed"
+    );
+    drop(super::assets::open_tree(&rig.dir.path().join("state"), &rooted).unwrap());
+    let kept = generation(&rooted).join("tree/web/one.txt");
+    assert_eq!(fs::read(kept).unwrap(), b"one");
+
+    // The fresh generation is not fresh past the next fence.
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    assert!(matches!(
+        &rig.ask(Request::Collect(vec![]))[..],
+        [Event::Collected(_)]
+    ));
+    assert_eq!(
+        entries_under(&assets),
+        BTreeSet::from(["blobs".to_owned(), "generations".to_owned()]),
+        "a collection that keeps nothing left something under assets"
+    );
+}
+
+/// A dedicated child reads its generation through the tree it was handed, and a
+/// collection keeps that generation while the child runs and removes it once it ends.
+#[test]
+fn a_dedicated_child_reads_its_tree_and_keeps_its_generation_while_held() {
+    let mut rig = rig(&["cat /dev/fd/$HIRSEL_ASSETS/web/page.txt > asset-read\nexec sleep 30"]);
+    let work = rig.work();
+    rig.bind();
+    let digest = stage_assets(&mut rig, 1, &[("web/page.txt", b"page")]);
+    let held = rig
+        .dir
+        .path()
+        .join("state/assets/generations")
+        .join(hex::encode(&digest));
+    let Request::Start(mut start) = launch(0, Mode::Serving(3, serve(0, None))) else {
+        unreachable!("launch builds a Start")
+    };
+    start.assets = Some(digest);
+    rig.ask(Request::Start(start));
+    let read = work.join("asset-read");
+    let end = Instant::now() + Duration::from_secs(10);
+    while fs::read(&read).map_or(true, |bytes| bytes.is_empty()) {
+        assert!(Instant::now() < end, "the child never read its tree");
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+    assert_eq!(fs::read(&read).unwrap(), b"page");
+
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    rig.ask(Request::Collect(vec![]));
+    assert!(
+        held.is_dir(),
+        "a collection removed a running child's generation"
+    );
+    rig.ask(Request::Kill(serving(3)));
+    rig.until(|e| ended(e, &serving(3)));
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    let collected = rig.ask(Request::Collect(vec![]));
+    assert!(
+        !held.exists(),
+        "a collection kept an ended child's generation: {collected:?}, linked {:?}",
+        rig.launcher.supervisor.linked_generations()
+    );
+}

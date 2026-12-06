@@ -144,7 +144,11 @@ impl OsProcess {
                 Some(ops) => (ops.receive)(startup::requirements(input, true)?)?,
                 None => startup::refuse_unused_places()?,
             };
-            let assets = startup::receive_assets()?;
+            let assets = if describe_mode || preview_mode || preparing {
+                None
+            } else {
+                startup::receive_assets()?
+            };
             let digest = crate::host::inherited::receive_launch_image()?;
             let env = if ops.grant_mask & (1 << ENV) != 0 {
                 let operations = ops.env_ops.as_ref().ok_or(StartupError::EnvPatterns)?;

@@ -28,6 +28,11 @@ fn pin_start(
 // current one, so both choices stay), each Place class's assembled template, and each
 // unexpired recording pin's. A Failed or Installed row is history and roots nothing. A read
 // error gives no roots at all.
+//
+// The asset generations (`launcher.Launch.assets`) are roots alike: the group's, both of an
+// undecided deploy's (NEW's and OLD's, either of which recovery may start), and that of each
+// request not yet `Done`, staged before its deploy row. A generation digest names no
+// assembly record, so the launcher's record sweep keeps nothing more for it.
 fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
     let read_handle = result.unwrap(store.reader(h.db))
     let snap = store.snapshot(h.db)
@@ -49,6 +54,7 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
                     for kept in g.retained {
                         list.push(mut roots, clone(kept))
                     }
+                    push_generation(mut roots, g.assets)
                 },
                 Ok(None) => break,
                 Error(_) => return Error("groups"),
@@ -65,13 +71,23 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
         loop {
             match store.next(read_handle, mut rows) {
                 Ok(Some((_, d))) => match d.outcome {
-                    Preparing => list.push(mut roots, clone(d.assembly)),
+                    Preparing => {
+                        list.push(mut roots, clone(d.assembly))
+                        push_generations(mut roots, d)
+                    },
                     ColdInstalling(_) => {
                         list.push(mut roots, clone(d.old_assembly))
                         list.push(mut roots, clone(d.assembly))
+                        push_generations(mut roots, d)
                     },
-                    Pending => list.push(mut roots, clone(d.assembly)),
-                    Undecided(_) => list.push(mut roots, clone(d.assembly)),
+                    Pending => {
+                        list.push(mut roots, clone(d.assembly))
+                        push_generations(mut roots, d)
+                    },
+                    Undecided(_) => {
+                        list.push(mut roots, clone(d.assembly))
+                        push_generations(mut roots, d)
+                    },
                     _ => (),
                 },
                 Ok(None) => break,
@@ -118,7 +134,38 @@ fn catalog_roots(h: Host, now_s: u64) -> Result[List[Bytes], String] waits {
             }
         }
     }
+    {
+        let Ok(
+            take scanned,
+        ) = store.scan(read_handle, snap, h.t.requests, Unbounded, Unbounded) else {
+            return Error("requests")
+        }
+        let mut rows = take scanned
+        loop {
+            match store.next(read_handle, mut rows) {
+                Ok(Some((_, r))) => match r.status {
+                    Done(_) => (),
+                    _ => push_generation(mut roots, r.assets),
+                },
+                Ok(None) => break,
+                Error(_) => return Error("requests"),
+            }
+        }
+    }
     Ok(take roots)
+}
+
+// Both releases' generations of an undecided deploy: until it decides, recovery may start
+// either, and the group row names only one of them once NEW is cut in.
+fn push_generations(mut roots: List[Bytes], d: DeployRow) {
+    push_generation(mut roots, d.old_assets)
+    push_generation(mut roots, d.assets)
+}
+
+fn push_generation(mut roots: List[Bytes], generation: Option[Bytes]) {
+    if let Some(digest) = generation {
+        list.push(mut roots, clone(digest))
+    }
 }
 
 // A describe, preview or prepare child of a deploy: no store, listener or endpoint.

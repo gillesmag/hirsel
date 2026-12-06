@@ -461,7 +461,9 @@ fn receive_places(requirements: &[Requirement]) -> Result<Option<OwnedFd>, Start
 }
 
 /// The staged asset tree the launcher passed (`HIRSEL_ASSETS`). A present but malformed
-/// carrier refuses startup.
+/// carrier, or a descriptor that is not a directory, refuses startup. The launcher hands
+/// a tree only to a start that binds grants, so a describing, previewing or preparing run
+/// takes none.
 pub(crate) fn receive_assets() -> Result<Option<OwnedFd>, StartupError> {
     let Some(value) = std::env::var_os(hirsel_core_ids::launch::ASSETS_ENV) else {
         return Ok(None);
@@ -472,9 +474,16 @@ pub(crate) fn receive_assets() -> Result<Option<OwnedFd>, StartupError> {
         .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|text| text.parse::<i32>().ok())
         .ok_or_else(|| malformed("HIRSEL_ASSETS is not a descriptor number".to_owned()))?;
-    // SAFETY: F_GETFD only reads the descriptor's flags.
-    if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+    // SAFETY: fstat only writes `stat`, which holds one `struct stat`.
+    if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } < 0 {
         return Err(malformed("the assets descriptor is not open".to_owned()));
+    }
+    // SAFETY: fstat succeeded and initialized `stat`.
+    if unsafe { stat.assume_init() }.st_mode & libc::S_IFMT != libc::S_IFDIR {
+        return Err(malformed(
+            "the assets descriptor is not a directory".to_owned(),
+        ));
     }
     Ok(Some(take_inherited(fd)?))
 }
