@@ -615,6 +615,11 @@ impl<I: Images> Launcher<I> {
                     eprintln!("hirsel launcher: cannot start seat eraser for Place {place}: {e}");
                 }
             }
+            // A drop is answered once the Place's directory is gone. No launcher makes one
+            // before 9424 S1, so it is already gone.
+            Request::DropPlace(place, incarnation) => {
+                self.emit(Event::PlaceDropped(place, incarnation));
+            }
             Request::DeleteStore(name) => self.deleting.delete(name),
             Request::RestoreOperation(conn, ask) => {
                 if let Some(reply) = self.restoring.start(conn, &ask) {

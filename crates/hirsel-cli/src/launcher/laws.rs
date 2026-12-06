@@ -138,6 +138,8 @@ fn launch(image: u8, mode: Mode) -> Request {
         mode,
         recording: None,
         assets: None,
+        place: None,
+        seat: None,
     })
 }
 
@@ -410,6 +412,8 @@ int main(int argc, char **argv) {
             mode: Mode::Serving(generation, serve(0, None)),
             recording: None,
             assets: None,
+            place: None,
+            seat: None,
         })
     };
     let (first, second) = (start(1), start(2));

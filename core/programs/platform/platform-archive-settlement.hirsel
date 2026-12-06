@@ -893,6 +893,8 @@ fn archive_start(
         mode: take mode,
         recording: take recording,
         assets: take assets,
+        place: take place,
+        seat: take seat,
     ) = take launch
     let ServingMode(expected, take proposed) = take mode else {
         return Error(Denied("archive selection requires a serving generation"))
@@ -911,6 +913,8 @@ fn archive_start(
             mode: ServingMode(expected, take serving_mode),
             recording: take recording,
             assets: take assets,
+            place: take place,
+            seat: take seat,
         ),
         signature: None,
     )

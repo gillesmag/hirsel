@@ -418,6 +418,15 @@ pub type Ask: codec + send =
     | ArchiveSelectAsk(Bytes)
     | ArchiveSelectionReadAsk(Bytes, Bytes)
     | ArchiveSelectionSignedAsk(Bytes, Bytes)
+    // PlaceNeed(after): the first due Place want with a sequence above `after`, signed by this
+    // catalog (fleet.md FLT-10 "A class child asks for its Place").
+    | PlaceNeedAsk(u64)
+    // PlaceRefused(refusal): the controller's signed refusal of one of this catalog's wants.
+    | PlaceRefusedAsk(PlaceRefusal)
+    // RegistrationDue(after): the first due registration row with a sequence above `after`.
+    | RegistrationDueAsk(u64)
+    // RegistrationDone(sequence): the controller acknowledged that due registration row.
+    | RegistrationDoneAsk(u64)
 
 // The host's registration inventory contains only public placement metadata. A child
 // uses its group name as its PlaceKey. An open class has no fixed template hash.
@@ -571,6 +580,99 @@ pub fn stream_nonuse_message(coverage: StreamCoverage, receipt: bool) -> Bytes {
     let codec: std.codec.Codec[StreamCoverage] = std.codec.of()
     result.unwrap(std.codec.encode(codec, mut message, coverage))
     take message
+}
+
+// A class child's request for its Place (fleet.md FLT-10 "A class child asks for its Place").
+// `request` and `place` are `place_request` and `place_number` of the child's group at its
+// current attempt; `node` and `incarnation` are the catalog's; `stream` is the root, high and
+// low words of the catalog's host stream. The catalog signs `place_want_message`.
+pub type PlaceWant: codec + key + send {
+    request: Bytes,
+    place: u64,
+    group: String,
+    group_incarnation: u64,
+    hub: String,
+    node: u64,
+    incarnation: u64,
+    stream: (String, u64, u64),
+    signature: Bytes
+}
+
+// Why the controller refused a want. `Taken` spends the request's number; the others keep it.
+pub type PlaceWhy: codec + key + send = Taken | Full | NotServing | Unprotected
+
+// The controller's refusal of one request, signed under the Fleet key over
+// `place_refusal_message`.
+pub type PlaceRefusal: codec + key + send {
+    request: Bytes,
+    why: PlaceWhy,
+    signature: Bytes
+}
+
+// The attempts of one group incarnation: a request at `PLACE_ATTEMPT_SPAN` is never made, and
+// the controller searches attempts below it.
+pub const PLACE_ATTEMPT_SPAN: u32 = 1024u32
+
+// SHA-256("hirsel.place.request.v1" ‖ fleet_key ‖ le64(node) ‖ le32(len(group)) ‖ group
+// ‖ le64(group_incarnation) ‖ le32(attempt)), first 16 bytes. `fleet_key` is the 32-byte
+// Fleet public key the enrolled seed pins, `place_key` the child's PlaceKey (the group) and
+// `try_number` the attempt.
+pub fn place_request(
+    fleet_key: Bytes,
+    node: u64,
+    place_key: String,
+    group_incarnation: u64,
+    try_number: u32,
+) -> Bytes {
+    let mut message = string.into_bytes(string.from("hirsel.place.request.v1"))
+    list.append(mut message, fleet_key)
+    list.put_word_le(mut message, node)
+    let name = string.as_bytes(place_key)
+    let width: u32 = int.narrow(list.len(name))
+    list.put_word_le(mut message, width)
+    list.append(mut message, name)
+    list.put_word_le(mut message, group_incarnation)
+    list.put_word_le(mut message, try_number)
+    let digest = std.sha256.hash(message)
+    clone(bytebuf.view_inline(digest, 0u64, 16u64))
+}
+
+// le64(SHA-256("hirsel.place.number.v1" ‖ request)[0..8]). A number of 0 is not a Place:
+// the asker takes the next attempt.
+pub fn place_number(request: Bytes) -> u64 {
+    let mut message = string.into_bytes(string.from("hirsel.place.number.v1"))
+    list.append(mut message, request)
+    let digest = std.sha256.hash(message)
+    list.word_le(bytebuf.view_inline(digest, 0u64, 32u64), 0u64)
+}
+
+// What the catalog signs: the domain, then the want's codec bytes with an empty signature.
+pub fn place_want_message(want: PlaceWant) -> Bytes {
+    let mut unsigned = clone(want)
+    unsigned.signature = list.new()
+    let codec: std.codec.Codec[PlaceWant] = std.codec.of()
+    let mut message = b"hirsel fleet place request v1\x00"
+    result.unwrap(std.codec.encode(codec, mut message, unsigned))
+    take message
+}
+
+// What the controller signs: the domain, the 16-byte request, then the reason's codec bytes.
+pub fn place_refusal_message(request: Bytes, why: PlaceWhy) -> Bytes {
+    let codec: std.codec.Codec[PlaceWhy] = std.codec.of()
+    let mut message = b"hirsel fleet place refusal v1\x00"
+    list.append(mut message, request)
+    result.unwrap(std.codec.encode(codec, mut message, why))
+    take message
+}
+
+// Whether a host's refusal of an Order ends it. Only `BusyClass` and `StoreClass` leave the
+// Order to be delivered again; the link helper and the catalog read finality from here.
+pub fn order_refusal_final(class: Class) -> bool {
+    match class {
+        BusyClass => false,
+        StoreClass => false,
+        _ => true,
+    }
 }
 
 pub fn restored_assignment_message(order: RestoredAssignment) -> Bytes {
@@ -1164,6 +1266,8 @@ pub type Answer: codec + send =
     | ArchivePolicyForwarded
     | ArchiveSelectionAnswer(ArchiveLaunchSelection, Bytes)
     | ArchiveSelectionDelivered
+    | PlaceNeedAnswer(Option[(u64, PlaceWant)])
+    | RegistrationDueAnswer(Option[(u64, RegistrationRow)])
 
 pub fn terminal(p: Phase) -> bool {
     match p {

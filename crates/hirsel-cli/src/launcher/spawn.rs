@@ -341,7 +341,7 @@ pub(super) fn spawn_child(
             std::fs::create_dir_all(&edge.state)?;
             (platform::open_cwd(&edge.state)?, edge.state.clone())
         }
-        None if matches!(&launch.mode, Mode::Serving(_, serve) if serve.seat.is_none()) => {
+        None if matches!(&launch.mode, Mode::Serving(..)) && launch.seat.is_none() => {
             (groups.create_store(name)?, groups.path(name)?)
         }
         None => (groups.create(name)?, groups.path(name)?),

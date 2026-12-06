@@ -167,6 +167,8 @@ fn start_req(group: Group, image: u8, workdir: &Path, mode: Mode) -> Request {
         mode,
         recording: None,
         assets: None,
+        place: None,
+        seat: None,
     })
 }
 

@@ -348,7 +348,10 @@ pub type StoreControl: codec + send {
     binding: Bytes,
     allowance: u64,
     n_place: u64,
-    witness: Option[u64]
+    witness: Option[u64],
+    // The group's start claim (the pending `Permit` or the same-host `Continue`) the Store
+    // opens under on a Fleet seat; empty on a Directory Store.
+    claim: Bytes
 }
 
 type ControlHead {

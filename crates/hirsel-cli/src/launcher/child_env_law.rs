@@ -321,10 +321,13 @@ fn children_inherit_only_their_allowlist() {
                 allowance: 32 << 20,
                 n_place: 1 << 16,
                 witness: None,
+                claim: Vec::new(),
             },
         ),
         recording: None,
         assets: None,
+        place: None,
+        seat: None,
     }));
     rig.until(|e| ended(e, &control));
     check(

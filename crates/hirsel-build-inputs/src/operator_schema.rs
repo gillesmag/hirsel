@@ -115,6 +115,10 @@ impl<'a> Schema<'a> {
         let children = self.file.tree.children(node);
         match self.kind(node) {
             NodeKind::GroupType => self.ty(children[0]),
+            NodeKind::TupleType => {
+                let parts: Vec<_> = children.iter().map(|&part| self.ty(part)).collect();
+                format!("({})", parts.join(", "))
+            }
             NodeKind::TypeArguments => {
                 let [head, argument] = children else {
                     panic!("expected one type argument in operator schema");

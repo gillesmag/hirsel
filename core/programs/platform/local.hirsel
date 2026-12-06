@@ -801,6 +801,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         SampleResidents(conn, _) => list.push(mut events, ResidentsSampled(conn, list.new())),
         EdgeRoutes(_) => (),
         EraseSeat(..) => (),
+        DropPlace(place, incarnation) => list.push(mut events, PlaceDropped(place, incarnation)),
         StartJournal(..) => (),
         JournalDecision(..) => (),
         RestoreOperation(conn, _) => list.push(mut events, launcher.restore_unavailable(conn)),

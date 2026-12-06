@@ -67,7 +67,6 @@ pub type Serve: codec + send {
     witness: Option[u64],
     move_envelope: Bytes,
     packed_only: bool,
-    seat: Option[Seat],
     archive: Option[store.ArchiveOpen]
 }
 
@@ -94,13 +93,19 @@ pub type Recording: codec + send {
 // `assets` names the staged asset generation (`AssetsStaged`) whose tree the launcher opens
 // and hands the child, so its read-only grants open there before the group directory; `None` hands
 // no tree.
+// `place` is the Fleet Place and its seat incarnation, set on every launch of a group that has
+// an assignment row and `None` for a group with no Fleet seat. `seat` is the Bucket the
+// launch's Store opens on, set on every mode that opens the Store of a seated group and on a
+// standalone Bucket group's launches (launch.md "Group directories").
 pub type Launch: codec + send {
     group: Group,
     assembly: Bytes,
     args: List[String],
     mode: Mode,
     recording: Option[Recording],
-    assets: Option[Bytes]
+    assets: Option[Bytes],
+    place: Option[(u64, u64)],
+    seat: Option[Seat]
 }
 
 // What an admission verifies: a recipe R the host attests, streamed in `AdmitData`; a
@@ -456,6 +461,10 @@ pub type Request: codec + send =
     | ReadCapture(Attempt, u64, u64)
     | DropCapture(Attempt)
     | SampleResidents(u64, List[Child])
+    // Remove the Place directory `STATE/places/<P>/<I>/` of Place P at seat incarnation I.
+    // Answered `PlaceDropped(P, I)` once it is gone; a removal that fails is answered with
+    // nothing, and the host asks again at its next start.
+    | DropPlace(u64, u64)
 
 // What the host says of a key under which no Place is live (launch.md "Place routes"): no
 // Place is registered under it (never registered, or removed), the Place is registered and
@@ -570,6 +579,8 @@ pub type Event: codec + send =
     | EdgeRowsRefused(List[EdgeRefused])
     // The sweep `Collect` started ended on an I/O error; the fence is released.
     | CollectFailed
+    // Nothing is left of the Place directory `DropPlace(P, I)` named.
+    | PlaceDropped(u64, u64)
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
 /// version whose answer carried it, and the reason.
@@ -1072,6 +1083,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         StartJournal(..) => (),
         JournalDecision(..) => (),
         EraseSeat(..) => (),
+        DropPlace(place, incarnation) => push_event(mut out, PlaceDropped(place, incarnation)),
         RestoreOperation(conn, _) => push_event(mut out, restore_unavailable(conn)),
     }
     take out

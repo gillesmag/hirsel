@@ -191,6 +191,8 @@ fn switch(install: &Path, work: &Path) {
             mode: Mode::Serving(1, serve),
             recording: None,
             assets: None,
+            place: None,
+            seat: None,
         },
         code: first.code.clone(),
         root: first.root,

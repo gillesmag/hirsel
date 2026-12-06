@@ -1524,6 +1524,8 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         EdgeRowsRefused(take rows) => {
             h.edge_refused = take rows
         },
+        // No `DropPlace` is sent before the Catalog owes one (9424 S4).
+        PlaceDropped(_, _) => (),
     }
     notify(mut h)
     notify_upgrades(mut h, mut out)

@@ -325,7 +325,7 @@ fn arch_spawn_runner(
     let ServingMode(gen, serving) = launch.mode else {
         fail("expected a ServingMode launch for the real Runner")
     }
-    let Some(seat) = view serving.seat else {
+    let Some(seat) = view launch.seat else {
         fail("launch had no assigned Fleet seat")
     }
     let key1 = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))

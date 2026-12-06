@@ -233,7 +233,7 @@ fn seat_spawn(
     let ServingMode(gen, serving) = launch.mode else {
         fail("expected a serving launch")
     }
-    let Some(seat) = view serving.seat else {
+    let Some(seat) = view launch.seat else {
         fail("assignment produced an unseated child")
     }
     let bucket = s3.Bucket(

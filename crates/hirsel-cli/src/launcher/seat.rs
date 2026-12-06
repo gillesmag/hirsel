@@ -72,14 +72,14 @@ pub(super) fn rights(
     let Mode::Serving(_, serve) = &launch.mode else {
         return Ok(Vec::new());
     };
-    if serve.seat.is_none() && serve.archive.is_none() {
+    if launch.seat.is_none() && serve.archive.is_none() {
         return Ok(Vec::new());
     }
     if launch.recording.is_some() {
         return Err(io::Error::other("a Fleet seat cannot be recorded"));
     }
     let mut records = Vec::new();
-    if let Some(seat) = &serve.seat {
+    if let Some(seat) = &launch.seat {
         records = bucket_rights(seat, credentials, resolver, state)?;
     }
     if let Some(open) = &serve.archive {

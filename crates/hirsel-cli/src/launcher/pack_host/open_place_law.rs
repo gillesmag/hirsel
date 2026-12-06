@@ -346,6 +346,8 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             mode: Mode::Serving(1, serve),
             recording: None,
             assets: None,
+            place: None,
+            seat: None,
         },
         root: listed(&code, root),
         code,

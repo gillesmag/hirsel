@@ -257,4 +257,6 @@ session_wire!(Event, "event tag", w, r;
         Self::EdgeRowsRefused(rows)
     },
     40 => CollectFailed => Self::CollectFailed,
+    41 => PlaceDropped(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
+        => Self::PlaceDropped(r.u64()?, r.u64()?),
 );

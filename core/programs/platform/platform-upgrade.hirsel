@@ -469,6 +469,7 @@ fn control_selection(
         allowance: group.class_root_limit,
         n_place: binding.n_place,
         witness: witness,
+        claim: list.new(),
     ))
 }
 

@@ -32,7 +32,6 @@ pub(crate) struct Serve {
     pub(crate) witness: Option<u64>,
     pub(crate) move_envelope: Vec<u8>,
     pub(crate) packed_only: bool,
-    pub(crate) seat: Option<Seat>,
     pub(crate) archive: Option<crate::operator::ArchiveOpen>,
 }
 
@@ -69,6 +68,9 @@ pub(crate) struct StoreControl {
     pub(crate) allowance: u64,
     pub(crate) n_place: u64,
     pub(crate) witness: Option<u64>,
+    /// The group's start claim: the pending `Permit` or the same-host `Continue`; empty on a
+    /// Directory Store.
+    pub(crate) claim: Vec<u8>,
 }
 
 impl Wire for StoreControl {
@@ -80,6 +82,7 @@ impl Wire for StoreControl {
         w.u64(self.allowance);
         w.u64(self.n_place);
         w.option(&self.witness, |w, &version| w.u64(version));
+        w.bytes(&self.claim);
     }
 
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
@@ -93,6 +96,7 @@ impl Wire for StoreControl {
             allowance: r.u64()?,
             n_place: r.u64()?,
             witness: r.option(Reader::u64)?,
+            claim: r.bytes()?,
         })
     }
 }
@@ -196,7 +200,6 @@ impl Wire for Mode {
                 w.option(&serve.witness, |w, &version| w.u64(version));
                 w.bytes(&serve.move_envelope);
                 w.bool(serve.packed_only);
-                w.option(&serve.seat, |w, seat| seat.put(w));
                 serve.archive.put(w);
             }
             Self::Describe(a) => (w.u32(2), a.put(w)).1,
@@ -245,7 +248,6 @@ impl Wire for Mode {
                     witness: r.option(Reader::u64)?,
                     move_envelope: decode_envelope(r)?,
                     packed_only: r.bool()?,
-                    seat: r.option(Seat::get)?,
                     archive: Wire::get(r)?,
                 },
             ),

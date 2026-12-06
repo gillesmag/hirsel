@@ -162,6 +162,30 @@ impl<T: Wire> Wire for Option<T> {
     }
 }
 
+// A tuple: its components' bytes in order (core/std/api/codec.md).
+impl<A: Wire, B: Wire> Wire for (A, B) {
+    fn put(&self, w: &mut Writer) {
+        self.0.put(w);
+        self.1.put(w);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok((A::get(r)?, B::get(r)?))
+    }
+}
+
+impl<A: Wire, B: Wire, C: Wire> Wire for (A, B, C) {
+    fn put(&self, w: &mut Writer) {
+        self.0.put(w);
+        self.1.put(w);
+        self.2.put(w);
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok((A::get(r)?, B::get(r)?, C::get(r)?))
+    }
+}
+
 impl<T: Wire> Wire for Box<T> {
     fn put(&self, w: &mut Writer) {
         self.as_ref().put(w);

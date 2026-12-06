@@ -103,7 +103,12 @@ fn group_requests_touch_only_their_own_directory() {
     let state_dir = rig.dir.path().join("state");
     let groups = state_dir.join("groups");
     // Each name and its leaf, spelled out by hand from launch.md's encoding.
-    let names = [("g", "g"), ("../b", "=2e=2e=2fb"), ("A", "=41"), ("a/b", "a=2fb")];
+    let names = [
+        ("g", "g"),
+        ("../b", "=2e=2e=2fb"),
+        ("A", "=41"),
+        ("a/b", "a=2fb"),
+    ];
     // The bystanders: group `b`'s directory, where a raw `a/b` and `../b` would land
     // beneath and beside `STATE/groups`, and a tree outside `STATE` that links aim at.
     let other = groups.join("b");
@@ -197,6 +202,8 @@ fn group_requests_touch_only_their_own_directory() {
                                 mode: Mode::Serving(generation, serve(0, None)),
                                 recording: None,
                                 assets: None,
+                                place: None,
+                                seat: None,
                             });
                             (child(Role::Serving(generation)), request, 1)
                         } else {
@@ -207,6 +214,7 @@ fn group_requests_touch_only_their_own_directory() {
                                 allowance: 32 << 20,
                                 n_place: 1 << 16,
                                 witness: None,
+                                claim: Vec::new(),
                             };
                             let request = Request::Start(Launch {
                                 group: group.clone(),
@@ -215,6 +223,8 @@ fn group_requests_touch_only_their_own_directory() {
                                 mode: Mode::StoreControl(generation, control),
                                 recording: None,
                                 assets: None,
+                                place: None,
+                                seat: None,
                             });
                             (child(Role::StoreControl(generation)), request, 2)
                         };

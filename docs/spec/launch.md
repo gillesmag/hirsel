@@ -3533,6 +3533,11 @@ read it from the same serving record. Fleet's claim protocol is specified in
   Launcher finishes an entered sweep before processing a replacement session. The
   replacement drops any unused fence and receives no completion for its predecessor
   (RUNNER-SPEC §14.5). A launcher without a current root set from the host removes nothing.
+- **Drop a Place.** `DropPlace(place, incarnation)` (Request 37) removes the directory of
+  one seated Place tenancy, the one a `Launch` carrying `place: Some((place, incarnation))`
+  works in. The launcher answers `PlaceDropped(place, incarnation)` (Event 41) once that
+  directory is gone, including when it never existed, and answers a failed removal with
+  nothing. The host sends the request again for as long as it owes the drop.
 
 **Restarts.** The launcher keeps no decision record, but a live launcher does know its
 children. The host learns them over the control session: `Hello` ends the old session, and

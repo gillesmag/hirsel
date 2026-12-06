@@ -148,6 +148,14 @@ fn fleet_operator(
             }
             answer_observation(mut h, conn, take observed)
         },
+        // The catalog holds no Place requests and no due registration rows before 9424 S3:
+        // nothing is due, and a refusal or acknowledgement names no row and changes nothing.
+        PlaceNeedAsk(_) => say_observed(mut h, conn, PlaceNeedAnswer(None)),
+        RegistrationDueAsk(_) => say_observed(mut h, conn, RegistrationDueAnswer(None)),
+        PlaceRefusedAsk(_) | RegistrationDoneAsk(_) => {
+            let observed = node_view(h)
+            answer_observation(mut h, conn, take observed)
+        },
         _ => refuse(mut h, conn, DeniedClass, "the Fleet link listener answers only its relay"),
     }
 }
@@ -500,6 +508,10 @@ pub fn asked(
         WorkerBucketAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         FenceGenesisAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamNeedAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
+        PlaceNeedAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
+        PlaceRefusedAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
+        RegistrationDueAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
+        RegistrationDoneAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamNonUseAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         StreamGrantAsk(..) => fleet_operator(mut h, conn, ask, now, mut out),
         RegistrationAsk(_) => fleet_operator(mut h, conn, ask, now, mut out),

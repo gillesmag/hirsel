@@ -790,12 +790,13 @@ impl Packed {
                     move_envelope: Vec::new(),
                     // Dev's Packed only serves packed images: no process fallback.
                     packed_only: true,
-                    seat: None,
                     archive: None,
                 },
             ),
             recording: None,
             assets: None,
+            place: None,
+            seat: None,
         };
         let child = launch.child();
         self.launcher.handle(Request::Start(launch));

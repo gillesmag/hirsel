@@ -61,9 +61,11 @@ fn relay(n: Net, c: Clock, order: live.Order, signature: Bytes) -> Option[live.O
         ),
     )? {
         NodeAnswer(_) => Some(Taken),
-        ErrorAnswer(BusyClass, _) => None,
-        ErrorAnswer(StoreClass, _) => None,
-        ErrorAnswer(_, why) => Some(Refusal(string.from(why))),
+        ErrorAnswer(class, why) => if platform.operator.order_refusal_final(class) {
+            Some(Refusal(string.from(why)))
+        } else {
+            None
+        },
         _ => None,
     }
 }

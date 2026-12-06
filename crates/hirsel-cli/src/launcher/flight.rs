@@ -204,6 +204,8 @@ mod laws {
             mode: Mode::Serving(1, serve_fixture(0, None)),
             recording: None,
             assets: None,
+            place: None,
+            seat: None,
         };
         Recorder::configure(None, &mut launch);
         assert_eq!(launch.args, ["app-option"]);

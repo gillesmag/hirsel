@@ -1124,7 +1124,6 @@ fn serving_launch(
             witness: witness,
             move_envelope: start_claim(g),
             packed_only: option.is_some(g.class_template),
-            seat: take seat,
             archive: None,
         ),
     )
@@ -1146,6 +1145,8 @@ fn serving_launch(
         mode: mode,
         recording: take recording,
         assets: clone(assets),
+        place: None,
+        seat: take seat,
     ))
 }
 

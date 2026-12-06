@@ -453,6 +453,33 @@ fn operator_vectors() -> Result[(), ()] {
         "200000000300000061707020000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa20000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0101000000030000006170690002000000020000006f6b",
     )
         && ok
+    ok = vector_ask(
+        PlaceRefusedAsk(PlaceRefusal(
+            request: hex_bytes(b"21212121212121212121212121212121"),
+            why: Full,
+            signature: hex_bytes(b"eeee"),
+        )),
+        "3c00000010000000212121212121212121212121212121210100000002000000eeee",
+    )
+        && ok
+    ok = vector_answer(
+        PlaceNeedAnswer(Some((
+            173u64,
+            PlaceWant(
+                request: hex_bytes(b"22222222222222222222222222222222"),
+                place: 173u64,
+                group: "g",
+                group_incarnation: 3u64,
+                hub: "h",
+                node: 0x0102030405060708u64,
+                incarnation: 2u64,
+                stream: ("s", 7u64, 9u64),
+                signature: list.new(),
+            ),
+        ))),
+        "2b00000001000000ad000000000000001000000022222222222222222222222222222222ad000000000000000100000067030000000000000001000000680807060504030201020000000000000001000000730700000000000000090000000000000000000000",
+    )
+        && ok
     if ok {
         Ok(())
     } else {
@@ -464,4 +491,47 @@ fn hex_bytes(text: Bytes) -> Bytes {
     let mut out: Bytes = list.new()
     assert(std.hex.decode(mut out, text))
     out
+}
+
+// SPEC 9424 §2.2's formulas computed apart from this code (Python `hashlib`, `struct`) for
+// the Fleet key 00 01 .. 1f, node 0x0102030405060708, group "g" at incarnation 3:
+//   attempt 0 -> request 3385343ec5e939878db2d09234dc1388, number 0xcc2f83d09a6dbbb1
+//   attempt 5 -> request d24cc85b65a1a7526ce6a6239330c835, number 0x50426b7fe208eb91
+//   group "gg", attempt 5 -> request f133e3c4ebfcf5ddda5f033a43091293
+@test
+fn place_request_vectors() -> Result[(), ()] {
+    let mut key: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut key, int.narrow(i))
+    }
+    let node = 0x0102030405060708u64
+    let first = place_request(clone(key), node, "g", 3u64, 0u32)
+    let fifth = place_request(clone(key), node, "g", 3u64, 5u32)
+    let wider = place_request(clone(key), node, "gg", 3u64, 5u32)
+    let ok = first == hex_bytes(b"3385343ec5e939878db2d09234dc1388")
+        && fifth == hex_bytes(b"d24cc85b65a1a7526ce6a6239330c835")
+        && wider == hex_bytes(b"f133e3c4ebfcf5ddda5f033a43091293")
+        && place_number(first) == 0xcc2f83d09a6dbbb1u64
+        && place_number(fifth) == 0x50426b7fe208eb91u64
+    if ok {
+        Ok(())
+    } else {
+        Error(())
+    }
+}
+
+// SPEC 9424 §2.8: `BusyClass` and `StoreClass` leave an Order to be delivered again; the
+// classes of every other refusal `accept` gives end it.
+@test
+fn order_refusal_finality() -> Result[(), ()] {
+    let ok = !order_refusal_final(BusyClass)
+        && !order_refusal_final(StoreClass)
+        && order_refusal_final(DeniedClass)
+        && order_refusal_final(UnknownGroupClass)
+        && order_refusal_final(ConflictClass)
+    if ok {
+        Ok(())
+    } else {
+        Error(())
+    }
 }

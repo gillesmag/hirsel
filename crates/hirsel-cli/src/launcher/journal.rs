@@ -647,7 +647,8 @@ impl<I: super::Images> super::Launcher<I> {
     ) -> Option<(Launch, ChildProgram)> {
         if !self.journal.enabled()
             || launch.recording.is_some()
-            || !matches!(&launch.mode, super::session::Mode::Serving(_, serve) if serve.seat.is_some())
+            || !matches!(&launch.mode, super::session::Mode::Serving(..))
+            || launch.seat.is_none()
         {
             return Some((launch, program));
         }

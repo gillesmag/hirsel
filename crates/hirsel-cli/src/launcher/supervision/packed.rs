@@ -204,7 +204,7 @@ impl PackHost {
         // The pack host receives the group's directory as a right, never a path.
         let workdir = match &self.dev_workdir {
             Some(dev) => dev.try_clone()?,
-            None if serve.seat.is_none() => groups.create_store(&launch.group.name)?,
+            None if launch.seat.is_none() => groups.create_store(&launch.group.name)?,
             None => groups.create(&launch.group.name)?,
         };
         let (ours, theirs) = UnixStream::pair()?;

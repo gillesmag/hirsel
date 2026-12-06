@@ -804,7 +804,7 @@ impl Host<'_> {
                         .places
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
-                    let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(_, serve) if serve.seat.is_some() || serve.archive.is_some());
+                    let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(_, serve) if start.launch.seat.is_some() || serve.archive.is_some());
                     if start.dev_store
                         && (start.places
                             || has_secret_rights

@@ -73,10 +73,13 @@ cat aborted
                     allowance: 32 << 20,
                     n_place: 1 << 16,
                     witness: None,
+                    claim: Vec::new(),
                 },
             ),
             recording: None,
             assets: None,
+            place: None,
+            seat: None,
         })
     };
     // Only assembly 0 is available. The control start must work even when the

@@ -58,6 +58,10 @@ pub type Wire: codec + key + send =
     | StreamNonUseOrder(platform.operator.StreamCoverage, Bytes)
     | StreamUnused(platform.operator.StreamCoverage, Bytes)
     | StreamPart(Inline[u8, 32], u64, u64, Bytes)
+    // A catalog's signed want for a class child's Place, and the controller's signed refusal
+    // of one. A granted want is answered by `StreamGranted` and then `Assign`.
+    | PlaceAsk(platform.operator.PlaceWant)
+    | PlaceRefused(platform.operator.PlaceRefusal)
 
 /// Where a host opens Places' Stores: `bucket` is the Fleet's bucket at its root prefix, and
 /// Place P's Store is `platform.fleet_place_bucket(bucket, P)`.

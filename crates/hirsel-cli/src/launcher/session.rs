@@ -56,6 +56,10 @@ pub(crate) struct Launch {
     /// opens and hands the child, so its read-only grants open there before the group directory;
     /// `None` hands no tree.
     pub(crate) assets: Option<Vec<u8>>,
+    /// The Fleet Place and its seat incarnation; `None` for a group with no Fleet seat.
+    pub(crate) place: Option<(u64, u64)>,
+    /// The Bucket the launch's Store opens on.
+    pub(crate) seat: Option<Seat>,
 }
 
 impl Launch {
@@ -289,6 +293,8 @@ pub(crate) enum Request {
     ReadCapture(Attempt, u64, u64),
     DropCapture(Attempt),
     SampleResidents(u64, Vec<Child>),
+    /// Remove the Place directory of Place P at seat incarnation I.
+    DropPlace(u64, u64),
 }
 
 /// What the host says of a key under which no Place is live.
@@ -380,6 +386,8 @@ pub(crate) enum Event {
     EdgeRowsRefused(Vec<EdgeRefused>),
     /// The sweep `Collect` started ended on an I/O error; the fence is released.
     CollectFailed,
+    /// Nothing is left of the Place directory `DropPlace` named.
+    PlaceDropped(u64, u64),
 }
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
@@ -605,6 +613,11 @@ impl Wire for Launch {
             w.bytes(recording.destination.as_bytes());
         });
         w.option(&self.assets, |w, assets| w.bytes(assets));
+        w.option(&self.place, |w, &(place, incarnation)| {
+            w.u64(place);
+            w.u64(incarnation);
+        });
+        w.option(&self.seat, |w, seat| seat.put(w));
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         let group = Group::get(r)?;
@@ -622,6 +635,8 @@ impl Wire for Launch {
                 })
             })?,
             assets: r.option(|r| r.bytes())?,
+            place: r.option(|r| Ok((r.u64()?, r.u64()?)))?,
+            seat: r.option(Seat::get)?,
         };
         if !launch.valid_archive() {
             return Err(malformed("invalid archive open"));
@@ -824,6 +839,8 @@ session_wire!(Request, "request tag", w, r;
         Self::SampleResidents(conn, (0..n).map(|_| Child::get(r)).collect::<io::Result<_>>()?)
     },
     35 => DropCapture(a) { a.put(w); } => Self::DropCapture(Attempt::get(r)?),
+    37 => DropPlace(place, incarnation) { w.u64(*place); w.u64(*incarnation); }
+        => Self::DropPlace(r.u64()?, r.u64()?),
 );
 
 #[path = "session_event_wire.rs"]
