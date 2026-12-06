@@ -4,6 +4,13 @@ const ARCH_RUNNER_BYTES: u64 = 1048576
 
 const ARCH_RUNNER_TASK_BYTES: u64 = 201326592
 
+// The front call's connect and fence window: long enough that only the Runner's answer, not
+// the window, ends it.
+const ARCH_FRONT_MS: u64 = 600000
+
+// How long the law waits for the held call's answer before the candidate's receipt.
+const ARCH_FRONT_HOLD_MS: u64 = 2000
+
 type ArchRunnerRows = store.Table[u64, Bytes]
 
 fn arch_runner_schema(mut decl: store.Declare) -> Result[ArchRunnerRows, store.Error] {
@@ -49,6 +56,163 @@ fn arch_runner_place_v2(
         runner.slots(),
         65536u64,
         runner.DEFAULT_STEPS,
+    )
+}
+
+fn arch_front_token() -> Bytes {
+    b"9403-front-call!"
+}
+
+fn arch_bound_caller(
+    _grant: (),
+    credential: Bytes,
+) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
+    if runner.fixture.presented(credential) != arch_front_token() {
+        return Error(Rejected)
+    }
+    Ok(Named(runner.BoundCaller(
+        caller: store.Caller(issuer: 2u8, subject: arch_front_token()),
+        expires_at_ms: None,
+    )))
+}
+
+fn arch_bind_mint(_seed: (), _rows: ArchRunnerRows, _input: ()) -> Result[(), Capacity] {
+    Ok(())
+}
+
+type ArchIngress: send {
+    listener: Listener,
+    socket: Socket,
+    generation: u64,
+    sockets: u64,
+    funding: runner.FrontFunding,
+    mailbox: runner.FrontMailbox,
+    tasks: Tasks,
+    clock: Clock
+}
+
+fn serve_arch_ingress(take job: ArchIngress) -> Result[(), NetError] waits {
+    let ArchIngress(
+        listener: take listener,
+        socket: take stream,
+        generation,
+        sockets,
+        funding,
+        mailbox: take mailbox,
+        tasks,
+        clock,
+    ) = take job
+    let mut http = std.http.defaults()
+    http.sockets_max = sockets
+    runner.serve_front_group(
+        Some(take listener),
+        take stream,
+        tasks,
+        clock,
+        take http,
+        generation,
+        funding,
+        take mailbox,
+        None,
+    )
+}
+
+type ArchFrontCaller: send {
+    network: Net,
+    tasks: Tasks,
+    clock: Clock,
+    address: Addr,
+    replies: Sender[Result[Bytes, String]]
+}
+
+// One external client's query of release two's marker through the front, reported once.
+fn arch_front_caller(take job: ArchFrontCaller) waits {
+    let ArchFrontCaller(network, tasks, clock, address, replies: take out) = take job
+    let Ok(keys) = runner.client.entry_keys(code.describe(arch_runner_place_v2)) else {
+        let _ = channel.send(out, Error("the place has no entry keys"))
+        return
+    }
+    let connected = runner.client.client_at(
+        tasks,
+        runner.client.worker_cost(SocketWithProvider),
+        network,
+        clock,
+        provide.random(9403u64),
+        keys,
+        std.wsock.defaults(std.http_origin.native_origin()),
+        address,
+        b"127.0.0.1",
+        runner.credential.fixed(runner.fixture.token(arch_front_token())),
+        None,
+        ARCH_FRONT_MS,
+    )
+    let mut client = match connected {
+        Ok(take c) => take c,
+        Error(_) => {
+            let _ = channel.send(out, Error("the front refused the client"))
+            return
+        },
+    }
+    let target = runner.client.query_entry(code.describe(arch_runner_v2_marker), runner.slots())
+    let reply: Result[
+        Bytes,
+        String,
+    ] = match runner.client.fence(mut client, target, 0u64, tasks, ARCH_FRONT_MS) {
+        Ok(seen) => Ok(clone(seen.value)),
+        Error(_) => Error("the front call failed"),
+    }
+    let _ = channel.send(out, take reply)
+}
+
+type ArchFront {
+    control: runner.FrontControl,
+    ingress: Task[Result[(), NetError]],
+    caller: Task[()],
+    replies: Receiver[Result[Bytes, String]]
+}
+
+// Serves the candidate's front on a listener of its own and starts one client's call on it.
+fn arch_front_call(
+    take front: Socket,
+    generation: u64,
+    sockets: u64,
+    network: Net,
+    tasks: Tasks,
+    clock: Clock,
+) -> ArchFront waits {
+    let (take listening, address) = result.unwrap(host.listen(network, net.localhost(0u16), 4u16))
+    let funding = result.unwrap(runner.wire_front_funding(sockets, 262144u64, false))
+    let (take control, take mailbox) = runner.front_group_control(8u64)
+    let ingress = task.spawn(
+        tasks,
+        bytes funding.group_bytes,
+        ArchIngress(
+            listener: take listening,
+            socket: take front,
+            generation,
+            sockets,
+            funding,
+            mailbox: take mailbox,
+            tasks,
+            clock,
+        ),
+        serve_arch_ingress,
+    )
+    let (
+        take to,
+        take inbox,
+    ): (Sender[Result[Bytes, String]], Receiver[Result[Bytes, String]]) = channel.new(1u64)
+    let caller = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        ArchFrontCaller(network, tasks, clock, address, replies: take to),
+        arch_front_caller,
+    )
+    ArchFront(
+        control: take control,
+        ingress: take ingress,
+        caller: take caller,
+        replies: take inbox,
     )
 }
 
@@ -273,8 +437,18 @@ fn arch_spawn_runner(
         random: provide.random(seed),
         telemetry,
         stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
-        wire: None,
-        grants: None,
+        wire: Some(runner.wire(code.describe(arch_bound_caller), 4096u64, 65536u64)),
+        grants: Some(runner.Grants(
+            attempt: None,
+            call: None,
+            claim: None,
+            bind: Some(runner.Mint(
+                seed: (),
+                mint: arch_bind_mint,
+                mint_bytes: 4096u64,
+                mint_steps: runner.DEFAULT_STEPS,
+            )),
+        )),
         triggers: None,
         idle: None,
         http: None,
@@ -470,7 +644,10 @@ fn stack_pitr_real_runner_candidate_open(
 // serving writer's ship-access check, or the candidate serves before the head holds r+1.
 // oracle: an independent read of the archive head after the receipt holds the law's own
 // r+1 proof as `installed` and its r proof as the one residual's `began`, under the
-// receipt's tag; a later decision after acceptance leaves that head unchanged.
+// receipt's tag; a later decision after acceptance leaves that head unchanged. 9403b (3): an
+// external client's call through a real front ingress gets no answer before the receipt,
+// and gets the candidate's answer once the Catalog accepts the Store (red when the Runner
+// accepts itself on installing r+1).
 @test
 fn stack_pitr_real_runner_installs_policy_before_serving(
     rnd: Random,
@@ -868,7 +1045,7 @@ fn real_runner_cutover(
 
     // Spawn REAL Runner gen 2 (CANDIDATE) with plan2.launch and plan2.opening (Existing).
     let (
-        take _cand_front,
+        take cand_front,
         take cand_in0,
         take cand_out0,
         take cand_stop,
@@ -897,6 +1074,9 @@ fn real_runner_cutover(
             "real Runner candidate gen 2 PlaceOpened missed activation 2, StoreId or archive receipt",
         )
     }
+    // 9403b (3): one external call through a real front, begun before the candidate is
+    // accepted; the Runner answers it only once the Catalog has accepted the Store.
+    let front = arch_front_call(take cand_front, 2u64, ready2.ingress_sockets, s3_net, tasks, clock)
     // Feed real Runner gen 2's real PlaceOpened through Launcher + Catalog, then gen 1's
     // real CutInstalled + end into Catalog.
     let validated2 = launcher.place_reply(mut fx.f, cand_child, clone(opened2))
@@ -997,6 +1177,15 @@ fn real_runner_cutover(
         if tag != receipt.head_etag || head.head.rev != receipt.head_revision {
             fail("the policy receipt does not name the head that holds revision 2")
         }
+        // The call has had time to reach the Runner: the wait ends without its answer. The
+        // head the archive writer keeps meanwhile is the one acceptance must leave alone.
+        let held_until = std.clock.deadline_after_ms(host.mono_ns(clock), ARCH_FRONT_HOLD_MS)
+        if let Ok(_) = channel.receive_until(front.replies, At(clock, held_until)) {
+            fail("the candidate answered a front call before the Catalog took its policy receipt")
+        }
+        let accepted_head = arch_head(mut reader, expected_id, dir)
+        let mut accepted_tag: Bytes = list.new()
+        s3.push_tag(mut accepted_tag, accepted_head.tag)
         let before_accept2 = list.len(fx.asked)
         old_says(mut fx, cand_child, PlaceArchivePolicy(Ok(clone(receipt))))
         let mut accepted_late = false
@@ -1031,12 +1220,22 @@ fn real_runner_cutover(
         let after = arch_head(mut reader, expected_id, dir)
         let mut after_tag: Bytes = list.new()
         s3.push_tag(mut after_tag, after.tag)
-        if after_tag != tag || after.head.rev != head.head.rev {
+        if after_tag != accepted_tag || after.head.rev != accepted_head.head.rev {
             fail("a decision after acceptance changed the archive head")
         }
     }
+    match channel.receive(front.replies) {
+        Ok(Ok(value)) => if value != b"release two" {
+            fail("the front call was answered by a release other than the candidate's")
+        },
+        Ok(Error(why)) => fail("the accepted candidate did not answer the front call: \(why)"),
+        Error(_) => fail("the front caller ended without an answer"),
+    }
+    let ArchFront(control: _, ingress: take ingress, caller: take caller, replies: _) = take front
+    result.unwrap(task.join(take caller))
     let _ = channel.try_send(cand_stop, ())
     let _ = result.unwrap(task.join(take cand_job))
+    let _ = task.cancel_join(take ingress)
     let _ = task.cancel_join(take s3_task)
     result.unwrap(task.join(take peer))
     result.unwrap(task.join(take sim))
