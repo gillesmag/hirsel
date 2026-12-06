@@ -16,7 +16,7 @@ from store_archive_server import ArchiveServer, KEYS
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from scratch_xdg import scratch_xdg
-from operator_fixture import deploy_fixture, listening, pin_host, release_artifact, submit_fixture
+from operator_fixture import deploy_fixture, group_dir, listening, pin_host, release_artifact, submit_fixture
 from tools.tests._support.harness import free_address as address, run_hirsel_json
 
 
@@ -211,10 +211,9 @@ def drill(hirsel, work, recipe, code):
         assert decide(plan, host=True)["result"]["phase"] == "retired"
         assert run("op", "get", plan["operation"]["id"], "--context", pin, "--json")["result"]["phase"] == "retired"
 
-    def spec(name, addr, store):
-        path = work / ("manifest-" + name)
-        store.parent.mkdir(exist_ok=True)
-        return deploy_fixture(path, name, addr, store, store.parent)
+    def spec(name, addr):
+        """A Directory group's registration; its Store is `group_dir(state, name)`."""
+        return deploy_fixture(work / ("manifest-" + name), name, addr)
 
     used_addrs = set()
 
@@ -236,10 +235,9 @@ def drill(hirsel, work, recipe, code):
             return wait_ready(hirsel, state, pin, env, host, launcher_log, group, addr)
 
         pin_host(state, pin)
-        original = work / "original/live"
+        original = group_dir(state, "original")
         old_addr = next_address()
-        registration = spec("original", old_addr, original)
-        original.mkdir()
+        registration = spec("original", old_addr)
         installed = submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                                     "--context", str(pin), *registration, "--wait", "--json"], env=env)
         image = ready("original@" + installed["target"]["incarnation"], old_addr)
@@ -247,9 +245,9 @@ def drill(hirsel, work, recipe, code):
         run("store", "backup", original, work / "held", code=75)
         backup = work / "online"
         run("store", "backup", "--state", state, "--group", "original", backup)
-        child = work / "restored/live"
+        child = group_dir(state, "restored")
         new_addr = next_address()
-        registration = spec("restored", new_addr, child)
+        registration = spec("restored", new_addr)
         plan = run("store", "restore", "--from", backup, "--target", "latest", "--to", child, "--plan", "--json")
         receipt = decide(plan)
         saved = receipt["result"]
@@ -301,10 +299,8 @@ def drill(hirsel, work, recipe, code):
 
         def bucket_adopt(name, addr, backing, receipt):
             external.write_text(json.dumps(receipt))
-            workdir = work / name
-            (workdir / "live").mkdir(parents=True)
-            manifest, *bindings = deploy_fixture(work / ("manifest-" + name), name, addr,
-                                                 "@" + str(backing), workdir)
+            manifest, *bindings = deploy_fixture(work / ("manifest-" + name), name, addr)
+            bindings.extend(["--set", f"deploy.store=@{backing}"])
             return run("host", "adopt", "@" + str(external), "--context", pin,
                        "--as", Path(manifest) / "hirsel.hcfg", *bindings,
                        "--assembly", assembly, "--plan", "--json")
@@ -347,8 +343,13 @@ def drill(hirsel, work, recipe, code):
             run("store", "verify", child)
         reopened = run("store", "inspect", child)
         assert proof["child"] in reopened
-        check = work / "check-place/live"
-        check.parent.mkdir()
+        # A standalone image opens its `--dir live` beneath its cwd; an adopted child keeps its
+        # Store in its group directory.
+        if image.parent.name == "images":
+            check = work / "check-place/live"
+            check.parent.mkdir()
+        else:
+            check = group_dir(state, "check-place")
         final = decide(run("store", "restore", "--from", second, "--target", "latest", "--to", check, "--plan", "--json"))
         assert final["result"]["parent"] == proof["child"] and int(final["result"]["version"]) > int(proof["version"])
         # Reopen the saved release with the same immutable service and compare both rows.
@@ -356,7 +357,7 @@ def drill(hirsel, work, recipe, code):
             subprocess.run([image, "check-cut"], cwd=check.parent, check=True)
         else:
             check_addr = next_address()
-            check_spec = spec("check-place", check_addr, check)
+            check_spec = spec("check-place", check_addr)
             external.write_text(json.dumps(final))
             check_plan = run("host", "adopt", "@" + str(external), "--context", pin,
                              "--as", Path(check_spec[0]) / "hirsel.hcfg", *check_spec[1:], "--plan", "--json")
@@ -375,8 +376,8 @@ def drill(hirsel, work, recipe, code):
         # A different retained selection or a receipt naming another child
         # must fail when the launcher opens the stopped Directory.
         for name, wrong_id in [("wrong-assembly", False), ("wrong-id", True)]:
-            bad_store = work / name / "live"
-            bad_spec = spec(name, next_address(), bad_store)
+            bad_store = group_dir(state, name)
+            bad_spec = spec(name, next_address())
             bad = decide(run("store", "restore", "--from", second, "--target", "latest",
                              "--to", bad_store, "--plan", "--json"))
             opts = ["--assembly", "0" * 64]

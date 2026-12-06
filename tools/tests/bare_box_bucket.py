@@ -14,7 +14,7 @@ import time
 from urllib.request import urlopen
 
 from bare_box_up import STATE, UNITS, run
-from fleet_deploy_delivery import ArchiveServer, KEYS, SeatHandler, address, deploy_fixture, pin_host, release_artifact, submit_fixture
+from fleet_deploy_delivery import ArchiveServer, KEYS, SeatHandler, address, deploy_fixture, group_dir, pin_host, release_artifact, submit_fixture
 from scratch_xdg import scratch_xdg
 
 
@@ -94,11 +94,7 @@ def exercise(hirsel, prepared):
     groups = {}
     for name in ['amber', 'blue']:
         addr = address()
-        live = work / name / 'live'
-        live.mkdir(parents=True)
-        for directory in [live.parent, live]:
-            shutil.chown(directory, user=account.pw_uid, group=account.pw_gid)
-        binding = deploy_fixture(work / ('manifest-' + name), name, addr, live, live.parent)
+        binding = deploy_fixture(work / ('manifest-' + name), name, addr)
         deployed = submit_fixture([str(hirsel), 'deploy', '--recipe', recipe, '--code-store', str(code),
                                    '--context', str(pin), *binding, '--wait', '--json'],
                                   env=env, cwd=work, **user)
@@ -204,7 +200,7 @@ def exercise(hirsel, prepared):
         run(*command, env=cfg)
         children = {name: status(name)['store_id'] for name in groups}
         assert all(children.values()) and len(set(children.values()) | set(parents.values())) == 4, children
-        before = {name: operator('store', 'inspect', work / name / 'live') for name in groups}
+        before = {name: operator('store', 'inspect', group_dir(STATE, name)) for name in groups}
         copied = set(objects.objects)
         for name in groups:
             assert parents[name] in before[name]
@@ -221,7 +217,7 @@ def exercise(hirsel, prepared):
             assert call(name, 'row_matches', 3) is True
             call(name, 'write_row', 4)
             assert call(name, 'row_matches', 4) is True
-            assert operator('store', 'inspect', work / name / 'live') == before[name]
+            assert operator('store', 'inspect', group_dir(STATE, name)) == before[name]
         profile = STATE / 'fleet-bucket/plan'
         saved = profile.read_bytes()
         assert json.loads(saved)['expected_bucket_owner'] is None

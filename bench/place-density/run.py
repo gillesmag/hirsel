@@ -26,7 +26,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "core/tools"))
 from wake_phases import enumerate_fd_roles, sample_wake_phases
-from operator_fixture import deploy_fixture, pin_host, submit_fixture
+from operator_fixture import deploy_fixture, group_dir, pin_host, submit_fixture
 from bench_cpus import busy_percent, cpu_list, cpu_ticks, sibling_cpus
 from scratch_xdg import scratch_xdg
 from timing_shield import BOARD, REGIMES, RESERVED, cgroup, hold, in_timing_slice, local_host, scoped_command
@@ -249,7 +249,7 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
         for index, port in enumerate(sockets):
             port.bind(("127.0.0.1", 0))
             work = scratch / f"place-{index:02d}"
-            (work / "live").mkdir(parents=True)
+            work.mkdir(parents=True)
             addresses[work] = port.getsockname()[1]
     finally:
         for port in sockets:
@@ -259,7 +259,7 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
     pin_host(state, pin)
     def register(work):
         spec = work / "deploy-package"
-        binding = deploy_fixture(spec, work.name, f"127.0.0.1:{addresses[work]}", work / "live", work)
+        binding = deploy_fixture(spec, work.name, f"127.0.0.1:{addresses[work]}")
         answer = submit_fixture([
             compiler, "deploy", "--recipe", recipe, *binding, "--context", pin,
             "--code-store", scratch / "code", "--json", "--wait",
@@ -309,7 +309,7 @@ def register_places(compiler, scratch, state, recipe, launcher, places=PLACES):
     # The two Store ID words immediately follow the manifest seal prefix.
     stores = set()
     for work in addresses:
-        live = work / "live"
+        live = group_dir(state, work.name)
         slot_a = (live / "MANIFEST.a").read_bytes()[32:48]
         slot_b = (live / "MANIFEST.b").read_bytes()[32:48]
         if slot_a != slot_b:

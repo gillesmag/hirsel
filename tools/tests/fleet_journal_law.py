@@ -173,10 +173,8 @@ def run_case(hirsel, work, interrupt_close):
         recipe, code = build_cell_place(hirsel, work, env)
         addrs = {name: address() for name in ("web", "other")}
         for name, addr in addrs.items():
-            cache = work / name / "live"
-            cache.mkdir(parents=True)
             spec = work / f"manifest-{name}"
-            binding = deploy_fixture(spec, name, addr, cache, cache.parent)
+            binding = deploy_fixture(spec, name, addr)
             # Neither group opens a Store before the controller places it.
             submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                             "--context", str(pin), *binding, "--wait", "--json"],

@@ -37,7 +37,7 @@ from xml.etree import ElementTree as xml
 
 sys.path.insert(0, str(Path("core/tools").resolve()))
 from scratch_xdg import scratch_xdg
-from operator_fixture import deploy_fixture, listening, pin_host, release_artifact, submit_fixture
+from operator_fixture import deploy_fixture, group_dir, listening, pin_host, release_artifact, submit_fixture
 from store_archive_server import ArchiveHandler, ArchiveServer, KEYS, etag
 from tools.tests._support.harness import free_address as address, run_openssl as openssl
 
@@ -117,6 +117,14 @@ def platform_host(host):
     hosts = [pid for pid, argv in descendants(host.pid) if argv[1:2] == ["ctl"]]
     assert len(hosts) == 1, hosts
     return hosts[0]
+
+
+def local_store(directory):
+    """The local Store files in a group's directory: what is left besides the child's own
+    proof directory and XDG bases. A seated group keeps its Store in its Bucket."""
+    if not directory.is_dir():
+        return []
+    return sorted(p.name for p in directory.iterdir() if p.name not in ("proof", ".xdg"))
 
 
 def until(what, check, limit=60):
@@ -460,12 +468,10 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
                 return rows
 
         def register(name, listen, words=()):
-            store = work / name / "live"
-            store.mkdir(parents=True)
             registration = work / f"manifest-{name}"
-            binding = deploy_fixture(registration, name, listen, store, store.parent)
+            binding = deploy_fixture(registration, name, listen)
             if objects is not None:
-                (store.parent / "proof").mkdir()
+                (group_dir(state, name) / "proof").mkdir(parents=True)
                 binding.extend(["--set", f"deploy.arguments={json.dumps(words)}"])
             submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
                             "--context", str(pin), *binding, "--wait",
@@ -503,7 +509,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
             assert row["activation"] == "0" and row["store_id"] is None, row
             assert row["health"] in ("Cold", "Installed") and row["generation"] == "0", row
             assert not serving(host) and not objects.objects
-            assert not list((work / "web" / "live").iterdir())
+            assert not local_store(group_dir(state, "web"))
         else:
             register("web", group_addr)
             register("api", api_addr)
@@ -543,14 +549,14 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
 
             def seated_status():
                 row = run("status", "--group", "web", "--context", pin, "--json")["result"]
-                refusal = work / "web" / "proof" / "refusal"
+                refusal = group_dir(state, "web") / "proof" / "refusal"
                 assert not refusal.is_file(), refusal.read_text() if refusal.is_file() else row
                 return row if row["health"] == "Serving" else None
 
             try:
                 seated = until("the seated group never served", seated_status)
             except AssertionError as error:
-                refusal = work / "web" / "proof" / "refusal"
+                refusal = group_dir(state, "web") / "proof" / "refusal"
                 detail = refusal.read_text() if refusal.is_file() else None
                 row = run("status", "--group", "web", "--context", pin, "--json")["result"]
                 raise AssertionError((row, detail, objects.writer_responses[-16:], objects.denied[-8:])) from error
@@ -559,7 +565,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
             assert next(row for row in objects.conditions if row[0] == head) == (head, "*", None), objects.conditions
             assert not objects.denied, objects.denied
             until("the controller never read the new head", lambda: head in objects.controller_reads)
-            assert not list((work / "web" / "live").iterdir())
+            assert not local_store(group_dir(state, "web"))
             until("the seated group did not idle", lambda: run("status", "--group", "web", "--context",
                   pin, "--json")["result"]["health"] in ("Cold", "Installed"), 120)
             before = len(objects.conditions)
@@ -568,7 +574,7 @@ def drill(hirsel, work, recipe, code, objects=None, credentials=True, retrofit=F
                     path == head and not absent and match for path, absent, match in objects.conditions[before:]))
             register("api", api_addr, ["wrong-backing"])
             deploy("api", 827, host)
-            refusal = work / "api" / "proof" / "refusal"
+            refusal = group_dir(state, "api") / "proof" / "refusal"
             until("the child did not report Seated", refusal.is_file)
             assert refusal.read_text().strip() == "place: Seated"
             assert not any(key.startswith("fleet/place/827/") for key in objects.objects)

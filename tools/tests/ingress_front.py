@@ -691,10 +691,8 @@ def edge_feed_follows_catalog(hirsel, host_bin, work, h3_client, downloads, *, f
             ('web2', web2_port, 'Http(["web2.test"])'),
             ('stream', stream_port, 'Stream(["stream.test"])'),
         ]:
-            gstore = work / f'g-{name}/live'
-            gstore.mkdir(parents=True)
             spec = work / f'manifest-{name}'
-            binding = deploy_fixture(spec, name, f'127.0.0.1:{port}', gstore, gstore.parent, front=routes)
+            binding = deploy_fixture(spec, name, f'127.0.0.1:{port}', front=routes)
             submit_fixture([
                 str(hirsel), 'deploy', '--recipe', recipe, '--code-store', str(code),
                 '--context', str(pin), *binding, '--wait', '--json',

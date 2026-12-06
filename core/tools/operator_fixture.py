@@ -65,8 +65,18 @@ def pin_host(state, path):
     return authority
 
 
-def deploy_fixture(directory, name, address, store, workdir, recording=None, front=None):
-    """Declare the fixture's release and select host bindings needed for its observations."""
+def group_dir(state, name):
+    """Group `name`'s directory on the host whose state is `state` (launch.md "Group
+    directories"): its children's cwd and its local Store. Each of a-z, 0-9, - and _ stays;
+    every other byte is = and two lowercase hex digits."""
+    leaf = "".join(chr(b) if chr(b) in "abcdefghijklmnopqrstuvwxyz0123456789-_" else f"={b:02x}"
+                   for b in name.encode())
+    return Path(state) / "groups" / leaf
+
+
+def deploy_fixture(directory, name, address, recording=None, front=None):
+    """Declare the fixture's release and select host bindings needed for its observations.
+    The group's Store is its group directory, `group_dir(state, name)`."""
     directory.mkdir(exist_ok=True, parents=True)
     serve = f", serve: Some([{front}])" if front else ""
     keep = ", keep: Some(Keep(recordings_days: Some(30)))" if recording else ""
@@ -74,8 +84,7 @@ def deploy_fixture(directory, name, address, store, workdir, recording=None, fro
         f'pkg_v1.Package(name: {json.dumps("local/" + name)}, version: "1.0.0", min_hirsel: "0.4.4", '
         'charge: ChargeV1, sources: [], dependencies: [], program: Some(Program()), '
         f'deploy: Some(Deploy(places: []{serve}{keep})))\n')
-    bindings = ["--set", "deploy.trusted=true", "--set", f"deploy.listen={address}", "--set", f"deploy.store={store}",
-                "--set", f"deploy.workdir={workdir}"]
+    bindings = ["--set", "deploy.trusted=true", "--set", f"deploy.listen={address}"]
     if recording:
         bindings.extend(["--set", f"deploy.recordings={recording}"])
     return [str(directory), *bindings]
