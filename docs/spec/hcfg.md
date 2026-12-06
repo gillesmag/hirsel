@@ -792,10 +792,11 @@ A `Deploy` or `StackMember` (for `Root` or `Job` roles; not `Template`) may decl
 `assets: Some([Asset(from: "web/build", to: "web")])` to stage local static-asset
 directories before release admission. The host builds them into an immutable
 generation named by the manifest's SHA-256. Each start of that release receives the
-generation's tree as a directory descriptor. A read-only directory grant whose path
-names `<to>`, a path beneath it or a directory above it opens only in that tree, so a
-path the generation does not hold is refused, never read from the working directory.
-A grant of `.` or a writable grant does not see the tree. The host writes nothing
+generation's tree as a directory descriptor. A read-only directory grant whose first
+component the generation holds opens only in that tree, so a path the generation does
+not hold is refused, never read from the working directory: with `to: "pub/dist"`, a
+grant of `pub/uploads` is refused too. Such a start refuses a relative read-only grant
+naming `..`. An absolute path, a grant of `.` and a writable grant skip the tree. The host writes nothing
 into the working directory. Asset paths
 preserve dot-prefixed directories and files (such as `.svelte-kit/` and
 `.well-known/`), are streamed content-addressed and decoupled from

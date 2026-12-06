@@ -566,7 +566,7 @@ pub(crate) unsafe fn open_slots(
         } else if rights != 0 {
             let path = Path::new(std::ffi::OsStr::from_bytes(slot));
             let fd = directory_grant::open_read_only(workdir, assets, path)
-                .map_err(|error| read_only_error(path, error))?;
+                .map_err(|error| read_only_error(assets, path, error))?;
             exposes(&fd, path)?;
             os.adopt(fd).map_err(|error| directory_error(path, error))?
         } else {
@@ -618,8 +618,11 @@ fn directory_error(path: &Path, error: io::Error) -> StartupError {
     StartupError::path_grant("directory grant", path, error)
 }
 
-fn read_only_error(path: &Path, error: io::Error) -> StartupError {
-    if error.kind() == io::ErrorKind::NotFound {
+fn read_only_error(assets: Option<BorrowedFd<'_>>, path: &Path, error: io::Error) -> StartupError {
+    if let Some(owner) = directory_grant::staged_owner(assets, path) {
+        let reason = path_grant_refusal("directory grant", path, Path::new(""), owner);
+        StartupError::PathGrant(reason, error)
+    } else if error.kind() == io::ErrorKind::NotFound {
         let reason = path_grant_refusal(
             "directory grant",
             path,

@@ -446,6 +446,29 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         Some(std::io::ErrorKind::NotFound),
         "a grant under a staged root fell back to the workdir"
     );
+    // A `..` cannot step out of the staged root into the workdir's copy of it.
+    let parent = hirsel_rt_host::os::directory_grant::open_read_only(
+        Some(work.as_fd()),
+        Some(tree.as_fd()),
+        Path::new("web/../web/img"),
+    );
+    assert_eq!(
+        parent.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::InvalidInput),
+        "a `..` grant skipped the staged tree"
+    );
+    // A sibling of a nested staged root shares its first component, which the tree holds.
+    fs::create_dir_all(workdir.join("pub/uploads")).unwrap();
+    let sibling = hirsel_rt_host::os::directory_grant::open_read_only(
+        Some(work.as_fd()),
+        Some(tree.as_fd()),
+        Path::new("pub/uploads"),
+    );
+    assert_eq!(
+        sibling.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::NotFound),
+        "a sibling of a staged root opened in the workdir"
+    );
     // A grant no staged root covers still opens in the workdir.
     fs::create_dir(workdir.join("data")).unwrap();
     grant("data");

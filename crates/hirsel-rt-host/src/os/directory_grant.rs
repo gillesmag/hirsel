@@ -51,10 +51,12 @@ pub(crate) fn open_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<O
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// Open the read-only grant `path`. A plain relative path whose first component the staged
-/// asset tree `assets` holds opens in that tree and only there, so a grant at, under or above
-/// a staged root reads the generation its start was given and never a workdir directory a
-/// release dropped; any other path opens in `base` as [`open_in`].
+/// Open the read-only grant `path`. A relative path whose first component the staged asset
+/// tree `assets` holds opens in that tree and only there, so a grant at, under or above a
+/// staged root reads the generation its start was given and never a workdir directory a
+/// release dropped or a sibling of a staged root; any other path opens in `base` as
+/// [`open_in`]. With a tree, a relative path naming `..` is refused: it could leave the
+/// tree for the workdir. An absolute path never consults the tree.
 // Hirsel gap: only read-only grants naming a path consult the tree, so a staged root reached
 // through `Dir(".")` or a writable grant is not served, and a read-only grant above a staged
 // root sees only the tree's contents there, not the workdir's.
@@ -71,21 +73,51 @@ pub fn open_read_only(
     open_in(base, path)
 }
 
-/// `path` walked one component at a time beneath `tree`, following no link; `None` when
-/// the path is not plain and relative or the tree does not hold its first component. Once
-/// that component resolves, the tree owns the path: a later missing component is an error.
-fn open_staged(tree: BorrowedFd<'_>, path: &Path) -> io::Result<Option<OwnedFd>> {
+/// Why the read-only grant `path` failed when the staged asset tree `assets` owns it: the
+/// generation that tree belongs to and the staged root the path is under, or the `..` it
+/// names. `None` when the path opens in the workdir.
+pub fn staged_owner(assets: Option<BorrowedFd<'_>>, path: &Path) -> Option<String> {
+    let tree = assets?;
+    let names = match staged_names(path) {
+        Ok(names) => names?,
+        Err(_) => {
+            return Some(
+                "a start handed staged assets refuses a relative grant naming `..`".to_owned(),
+            );
+        }
+    };
+    drop(open_component(tree.as_raw_fd(), &names[0]).ok()?);
+    let generation = real_path(Path::new(&format!("/dev/fd/{}", tree.as_raw_fd())))
+        .and_then(|tree| Some(tree.parent()?.file_name()?.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "?".to_owned());
+    Some(format!(
+        "staged asset generation {generation} holds the root `{}` but not this path",
+        names[0].to_string_lossy()
+    ))
+}
+
+/// The components of a relative grant path; `None` for an absolute path or `.`, which
+/// never consult the tree, and `EINVAL` for a path naming `..`.
+fn staged_names(path: &Path) -> io::Result<Option<Vec<CString>>> {
     let mut names = Vec::new();
     for component in path.components() {
         match component {
             Component::Normal(name) => names.push(CString::new(name.as_bytes())?),
             Component::CurDir => {}
-            _ => return Ok(None),
+            Component::ParentDir => return Err(io::Error::from_raw_os_error(libc::EINVAL)),
+            Component::RootDir | Component::Prefix(_) => return Ok(None),
         }
     }
-    if names.is_empty() {
+    Ok((!names.is_empty()).then_some(names))
+}
+
+/// `path` walked one component at a time beneath `tree`, following no link; `None` when
+/// the path is absolute or `.` or the tree does not hold its first component. Once that
+/// component resolves, the tree owns the path: a later missing component is an error.
+fn open_staged(tree: BorrowedFd<'_>, path: &Path) -> io::Result<Option<OwnedFd>> {
+    let Some(names) = staged_names(path)? else {
         return Ok(None);
-    }
+    };
     let mut dir = tree.try_clone_to_owned()?;
     for (depth, name) in names.iter().enumerate() {
         match open_component(dir.as_raw_fd(), name) {
