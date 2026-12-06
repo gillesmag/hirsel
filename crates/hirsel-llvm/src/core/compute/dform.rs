@@ -901,7 +901,35 @@ impl Dfn<'_, '_> {
                 let one = self.zext(&Type::I1, &one, &Type::I8);
                 self.put_as(result, &one, &Type::I8);
             }
-            // A typed drop or release is L3b's (prescan); the rest are mechanical.
+            // W6.1: a typed drop or release is one call into the worklist,
+            // which can stop and, past a hook, fail.
+            Inst::Drop { address, ty, fail } => {
+                if needs_drop(self.module(), self.input.recipes, ty) {
+                    let at = self.addr(address);
+                    let site = self.site.clone();
+                    self.rt(
+                        "hirsel_rt_drop",
+                        &[(at, Type::I64), (int(ty.0), Type::I32), (site, Type::I64)],
+                    );
+                    self.stop_test();
+                    if !self.input.failures.drop_is_mechanical(ty) {
+                        let p = self.code.invocation(compute_rt::INVOCATION_FAILED);
+                        let failed = self.load(&Type::I32, &p, 4);
+                        let flag = self.cmp(Predicate::Ne, &Type::I32, &failed, &int(0));
+                        self.branch_failure(&flag, fail, None);
+                    }
+                }
+            }
+            Inst::Release { node, ty, .. } if needs_drop(self.module(), self.input.recipes, ty) => {
+                let n = self.pointer(node);
+                let site = self.site.clone();
+                self.rt(
+                    "hirsel_rt_release",
+                    &[(n, Type::I64), (int(ty.0), Type::I32), (site, Type::I64)],
+                );
+                self.stop_test();
+            }
+            // A node whose payload needs no drop is freed in place.
             Inst::Release { node, .. } => {
                 let n = self.pointer(node);
                 let (live, done) = (self.label("live"), self.label("released"));
@@ -919,7 +947,6 @@ impl Dfn<'_, '_> {
                 self.br(done);
                 self.block(done);
             }
-            Inst::Drop { .. } => {}
             Inst::Call { call } => {
                 let call = &body.calls[call.index()];
                 let args = call.args.get(&body.pools.args).unwrap();

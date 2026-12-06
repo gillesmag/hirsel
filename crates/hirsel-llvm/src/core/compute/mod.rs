@@ -9,6 +9,7 @@
 pub mod classify;
 mod close;
 mod dform;
+mod drop;
 
 use super::*;
 use hirsel_core_layout::{Layout, PhysicalLayout, RecipeRow, Repr};
@@ -41,7 +42,6 @@ pub struct Input<'a> {
 pub enum Owner {
     L3a,
     L3c,
-    L3b,
     L3f,
 }
 
@@ -116,9 +116,56 @@ fn is_map(op: RtOp) -> bool {
     )
 }
 
+/// The functions the exports reach (all of them when there are none): what is
+/// lowered, and what the drop plan covers.
+fn live(input: &Input<'_>) -> BTreeSet<FuncId> {
+    let module = input.module;
+    let mut pending: Vec<FuncId> = if input.exports.is_empty() {
+        (0..module.functions.len() as u32).map(FuncId).collect()
+    } else {
+        input.exports.to_vec()
+    };
+    let mut live = BTreeSet::new();
+    while let Some(f) = pending.pop() {
+        let Some(body) = &module.functions[f.index()].body else {
+            continue;
+        };
+        if !live.insert(f) {
+            continue;
+        }
+        for call in &body.calls {
+            if let Callee::Direct(target) = call.callee {
+                pending.push(target);
+            }
+        }
+        for inst in &body.insts {
+            let ty = match *inst {
+                Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
+                    pending.push(function);
+                    continue;
+                }
+                Inst::Drop { ty, .. } | Inst::Release { ty, .. } => ty.index(),
+                Inst::Alloc {
+                    kind: AllocKind::Environment { ty },
+                    ..
+                } => ty.index(),
+                _ => continue,
+            };
+            let row = &module.types[ty];
+            pending.extend(
+                [row.finalizer, row.clone]
+                    .into_iter()
+                    .flatten()
+                    .map(|h| FuncId(h.0)),
+            );
+        }
+    }
+    live
+}
+
 /// The other lanes' refusals, found before any code is emitted: the highest
-/// owner wins (L3f, then L3b, then L3c).
-fn prescan(input: &Input<'_>) -> Lower<()> {
+/// owner wins (L3f, then L3c).
+fn prescan(input: &Input<'_>, live: &BTreeSet<FuncId>) -> Lower<()> {
     let module = input.module;
     let classes = classify::classify(module, g0_options());
     let mut found: Option<(Owner, String)> = None;
@@ -127,10 +174,10 @@ fn prescan(input: &Input<'_>) -> Lower<()> {
             found = Some((owner, reason));
         }
     };
-    for (i, f) in module.functions.iter().enumerate() {
+    for &id in live {
+        let f = &module.functions[id.index()];
         let Some(body) = &f.body else { continue };
         let name = || module.render_instance(f.instance);
-        let id = FuncId(i as u32);
         if classes.form(id) == Some(classify::Form::F) {
             let why = classes.reason.get(&id).map(|r| format!("{:?}", r.cause()));
             note(
@@ -156,11 +203,6 @@ fn prescan(input: &Input<'_>) -> Lower<()> {
                     mode: ReadMode::DescriptorCode | ReadMode::ClosureCode,
                     ..
                 } => note(Owner::L3f, format!("{} reads a code pointer", name())),
-                Inst::Drop { ty, .. } | Inst::Release { ty, .. }
-                    if needs_drop(module, input.recipes, ty) =>
-                {
-                    note(Owner::L3b, format!("{} drops a typed value", name()))
-                }
                 Inst::Simd { .. }
                 | Inst::SimdTernary { .. }
                 | Inst::SimdShuffle { .. }
@@ -210,17 +252,16 @@ fn sites(module: &Module) -> BTreeMap<(u32, u32), u64> {
         .collect()
 }
 
-/// Lowers `input` into `sink`: the module's statics, each D function, the
+/// Lowers `input` into `sink`: the module's statics, each live D function, the
 /// closing unit, then the declarations they name.
 pub(in crate::core) fn lower(input: &Input<'_>, sink: &mut dyn Sink) -> Lower<()> {
-    prescan(input)?;
+    let live = live(input);
+    prescan(input, &live)?;
     let sites = sites(input.module);
     let mut unit = close::Unit::default();
     close::statics(input, sink)?;
-    for (i, f) in input.module.functions.iter().enumerate() {
-        if f.body.is_some() {
-            dform::function(input, &sites, FuncId(i as u32), sink, &mut unit)?;
-        }
+    for &f in &live {
+        dform::function(input, &sites, f, sink, &mut unit)?;
     }
     close::close(input, sink, &mut unit)?;
     let attrs = FnAttrs {

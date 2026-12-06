@@ -2,8 +2,8 @@
 //!
 //! `hirsel_profile` fixes the module's memory, stack and wire sizes;
 //! `hirsel_entry_run` decodes an entry's argument words, calls its D function
-//! and publishes the result words; `hirsel_drop_dispatch` has no typed drop to
-//! run until L3b lands one (a typed drop is refused before this is emitted).
+//! and publishes the result words; `hirsel_drop_dispatch` calls the module's
+//! drop functions (D1, `drop.rs`).
 
 use super::dform::{Code, OUTS, inherits, name, signature};
 use super::*;
@@ -182,23 +182,7 @@ pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> 
 
     entry_run(input, sink, unit, &shapes, max_results)?;
 
-    let attrs = FnAttrs {
-        nounwind: true,
-        ..FnAttrs::default()
-    };
-    let dispatch = FnSig::plain(
-        Type::I32,
-        [Type::I32, Type::I32, Type::I32, Type::I64, Type::I64],
-    );
-    sink.begin_function(
-        "hirsel_drop_dispatch",
-        &dispatch,
-        &(0..5).map(Local::Param).collect::<Vec<_>>(),
-        &attrs,
-    );
-    sink.instruction(None, Operation::Return(Some((&Type::I32, &int(0)))), None);
-    sink.end_function();
-    Ok(())
+    super::drop::dispatch(input, sink, unit)
 }
 
 /// `hirsel_entry_run(entry, frame)`: the entry's argument words from the
