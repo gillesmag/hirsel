@@ -125,6 +125,9 @@ pub type DeployRow: codec + send {
     // the entry diff from the preview child and the trigger report from the prepare child,
     // each as far as the deploy got.
     preview: operator.Preview,
+    // The retention policy a release that changes the group's pitr_days commits: the
+    // intent's revision + 1 (fleet.md "A release changes the retention policy").
+    archive_policy: Option[store.ArchiveRetentionPolicy],
 }
 
 pub type RequestStatus: codec + send =
@@ -285,6 +288,8 @@ type StoreRetries {
     seat_erases: List[SeatErasePending],
     class_drops: List[String],
     undecided_resumes: List[String],
+    // Groups whose committed policy cutover waits for Fleet to sign its decision.
+    policy_signings: List[String],
 }
 
 type Cut {
@@ -315,6 +320,9 @@ type Cut {
     deposed: List[(u64, u64, Bytes, Option[store.Origin])],
     // Monotonic deadline for Fleet to sign a withheld candidate archive selection.
     selection_deadline_ns: Option[u64],
+    // A policy cutover candidate's open before commit, applied as the running generation's
+    // first open once the cutover commits.
+    opened_ready: Option[runner.PlaceReady],
 }
 
 type Vol {

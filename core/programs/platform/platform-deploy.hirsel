@@ -33,6 +33,7 @@ fn empty_store_retries() -> StoreRetries {
         seat_erases: list.new(),
         class_drops: list.new(),
         undecided_resumes: list.new(),
+        policy_signings: list.new(),
     )
 }
 
@@ -225,6 +226,23 @@ fn defer_class_drop(mut h: Host, hub: String) {
     arm_store_retries(mut h)
 }
 
+// A committed policy cutover asks Fleet to sign its r+1 decision again on this backoff until
+// the receipt, with no deadline: a fenced or unreachable Fleet, or a failed head install,
+// only delays it (fleet.md "A release changes the retention policy").
+fn defer_policy_signing(mut h: Host, name: String) {
+    let mut found = false
+    for existing in h.store_retries.policy_signings {
+        if existing == name {
+            found = true
+            break
+        }
+    }
+    if !found {
+        list.push(mut h.store_retries.policy_signings, string.from(name))
+    }
+    arm_store_retries(mut h)
+}
+
 fn defer_undecided_resume(mut h: Host, name: String) {
     let mut found = false
     for existing in h.store_retries.undecided_resumes {
@@ -359,6 +377,7 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
     let erases = replace(mut h.store_retries.seat_erases, list.new())
     let drops = replace(mut h.store_retries.class_drops, list.new())
     let resumes = replace(mut h.store_retries.undecided_resumes, list.new())
+    let signings = replace(mut h.store_retries.policy_signings, list.new())
     let prior_count = h.store_retries.count
     h.store_retries.retry_at = None
     h.store_retries.count = 0u64
@@ -422,10 +441,21 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
             },
         }
     }
+    // A signing ask is not progress: only its receipt ends it.
+    for name in signings {
+        let Ok(Some(g)) = group_row(h, name) else {
+            continue
+        }
+        if let Some(request) = waiting_policy_decision(h, g.incarnation) {
+            queue_archive_signing(mut h, request)
+            list.push(mut h.store_retries.policy_signings, string.from(name))
+        }
+    }
     let remaining = list.len(h.store_retries.store_deletes) > 0u64
         || list.len(h.store_retries.seat_erases) > 0u64
         || list.len(h.store_retries.class_drops) > 0u64
         || list.len(h.store_retries.undecided_resumes) > 0u64
+        || list.len(h.store_retries.policy_signings) > 0u64
     if remaining {
         let next_count = if progressed {
             1u64
@@ -548,11 +578,12 @@ fn commit_cut(
             mut h.db,
             None,
             (store.copy_env(name), store.copy_env(candidate), store.copy_env(t)),
-            fn(mut tx, call_env) -> Result[(GroupRow, bool), Refused] {
+            fn(mut tx, call_env) -> Result[(GroupRow, bool, bool), Refused] {
                 let mut w = st(store.fetch(tx, call_env.2.wake, call_env.0))? ?=> |_| Unknown
                 let grp = st(store.fetch(tx, call_env.2.groups, call_env.0))? ?=> |_| Unknown
                 let d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
                     ?=> |_| Missing("deploy")
+                let policy_cut = option.is_some(d.archive_policy)
                 w.wake = Dirty(call_env.1)
                 st(store.put(mut tx, call_env.2.wake, call_env.0, w))?
                 st(store.put(mut tx, call_env.2.dirty, call_env.0, call_env.1))?
@@ -566,11 +597,11 @@ fn commit_cut(
                     },
                     None => true,
                 }
-                Ok((take installed, template_held))
+                Ok((take installed, template_held, policy_cut))
             },
         )
     }
-    let (installed, template_held) = match decided(mut h, take made) {
+    let (installed, template_held, policy_cut) = match decided(mut h, take made) {
         Ok(pair) => pair,
         Error(err) => {
             if retryable_store_error(err) {
@@ -608,7 +639,11 @@ fn commit_cut(
         }
     }
     let routable = !unselected && template_held && option.is_none(installed.retiring)
-    if routable {
+    // A policy cutover's candidate is neither accepted nor routed before its r+1 receipt:
+    // `record_store` admits it once the head holds the new policy.
+    if policy_cut {
+        ()
+    } else if routable {
         if hub_cut && cut.opened {
             list.push(mut out, Command(clone(installed_child), HostStoreAccepted))
         }
@@ -618,9 +653,10 @@ fn commit_cut(
     }
     list.push(mut out, cutover_ack(name, cut))
     ack_held_ends(name, cut, mut out)
+    let ready = cut.opened && routable && !policy_cut
     let phase = if withheld {
         Requested
-    } else if cut.opened && routable {
+    } else if ready {
         Ready(now.mono_ns)
     } else {
         Started
@@ -635,7 +671,7 @@ fn commit_cut(
         None,
         InstalledLifecycle,
     )
-    if cut.opened && routable {
+    if ready {
         record_event(
             mut h,
             installed.incarnation,
@@ -667,6 +703,12 @@ fn commit_cut(
         if installed.incarnation == cut.incarnation {
             apply_end(mut h, name, installed, candidate, e, now, mut out)
         }
+        return
+    }
+    // A policy cutover candidate that opened before the commit takes that open now as the
+    // running generation's first: it mints the decision at r+1.
+    if let Some(take opened) = replace(mut cut.opened_ready, None) {
+        placed(mut h, installed_child, PlaceOpened(take opened), now, mut out)
     }
 }
 

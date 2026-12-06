@@ -7,8 +7,9 @@
 // TestRun.sealed_creds over HIRSEL_SECRET_RIGHTS with no network listener or fixed port.
 
 // Every lifecycle inspection fetches the credential once: two at StackSave, then one per
-// root's Register, creation, signed creation selection and signed release selection.
-const STACK_ARCHIVE_INSPECTIONS: u64 = 10
+// root's Register, creation, signed creation selection and signed release selection; then,
+// for the policy cutover, one per root at its StackSave, its Begin and its signed selection.
+const STACK_ARCHIVE_INSPECTIONS: u64 = 16
 
 // Every lifecycle inspection finds no lifecycle rule under the root's archive prefix.
 fn stack_archive_provider(take env: (Listener, Clock)) waits {
@@ -68,25 +69,26 @@ fn stack_archive_desired(name: String, days: Option[u32]) -> Bytes {
     )
 }
 
-// A later Stack over both existing roots: each root a Begin of image three whose
-// registration keeps `days` of PITR history. Gives the StackSave and each root's Begin.
+// A later Stack over both existing roots: root k a Begin of `images[k]` whose registration
+// keeps `days[k]` of PITR history. Gives the StackSave and each root's Begin.
 fn stack_archive_release(
     r: Rig,
     stack: String,
     first: u64,
-    days: Option[u32],
+    days: List[Option[u32]],
+    images: List[Bytes],
 ) -> (operator.Ask, List[operator.Ask]) waits {
     let mut roots: List[operator.StackRoot] = list.new()
     let mut begins: List[operator.Ask] = list.new()
     let mut i = 0u64
     for name in ["control", "integrations"] {
         let mut spec = registration(name, "archive-\(name)")
-        spec.pitr_days = days
-        spec.desired = stack_archive_desired(name, days)
+        spec.pitr_days = days[i]
+        spec.desired = stack_archive_desired(name, days[i])
         let ask: operator.Ask = BeginAsk(
             request_id(first + i),
             must(subject_of(r.h, name), "existing root"),
-            AttestedBegin(image_three()),
+            AttestedBegin(clone(images[i])),
             list.new(),
             list.new(),
             take spec,
@@ -123,6 +125,10 @@ fn stack_archive_store(k: u64) -> (u64, u64) {
 
 fn release_three() -> Bytes {
     bytes_of(32u64, 13u8)
+}
+
+fn image_four() -> Bytes {
+    bytes_of(32u64, 15u8)
 }
 
 // The Place's open of image `assembly` at `version` on Store `id`, presenting the archive
@@ -216,33 +222,32 @@ fn stack_archive_select(
     plan
 }
 
-fn stack_archive_decision(r: Rig, opening: store.ArchiveOpen) -> PendingArchiveCut waits {
+// The Catalog's decision row of group incarnation `incarnation` at policy `revision`.
+fn stack_archive_row(r: Rig, incarnation: u64, revision: u64) -> Option[PendingArchiveCut] waits {
     let reader = must(st(store.reader(r.h.db)), "reader")
-    let Some(
-        pending,
-    ) = must(
-        st(store.get(
-            reader,
-            store.snapshot(r.h.db),
-            r.h.t.archive_decisions,
-            opening_key(opening),
-        )),
+    let key = ArchiveDecisionKey(incarnation: incarnation, revision: revision)
+    must(
+        st(store.get(reader, store.snapshot(r.h.db), r.h.t.archive_decisions, key)),
         "archive decision",
-    ) else {
+    )
+}
+
+fn stack_archive_decision(r: Rig, opening: store.ArchiveOpen) -> PendingArchiveCut waits {
+    let key = opening_key(opening)
+    let Some(pending) = stack_archive_row(r, key.incarnation, key.revision) else {
         fail("the first open committed no archive decision")
     }
     pending
 }
 
-// Fleet signs the decision the Catalog committed at the first open, and the Place installs
-// it and answers with its receipt.
-fn stack_archive_install(
+// Fleet signs the decision the Catalog committed at the open of `opening`'s revision, and
+// the Catalog takes the proof. Gives the signed decision.
+fn stack_archive_prove(
     mut r: Rig,
     rnd: Random,
     opening: store.ArchiveOpen,
-    place: launcher.Child,
     conn: u64,
-) waits {
+) -> store.ArchivePolicyDecision waits {
     let pending = stack_archive_decision(r, opening)
     let signature = fleet_signed_by_key(
         rnd,
@@ -254,15 +259,83 @@ fn stack_archive_install(
     )
     send(mut r, conn, ArchivePolicyProofAsk(clone(pending.cut.serving), clone(proof)))
     stack_archive_refusal(r, conn, "the archive policy proof")
-    old_says(
-        mut r,
-        place,
-        PlaceArchivePolicy(Ok(store.ArchivePolicyReceipt(
-            decision: clone(pending.cut.decision),
-            head_revision: 1u64,
-            head_etag: b"etag-1",
-        ))),
+    clone(pending.cut.decision)
+}
+
+// The Place installs `decision` on its archive head and answers with its receipt. Gives the
+// receipt.
+fn stack_archive_receipt(
+    mut r: Rig,
+    place: launcher.Child,
+    decision: store.ArchivePolicyDecision,
+) -> store.ArchivePolicyReceipt waits {
+    let receipt = store.ArchivePolicyReceipt(
+        decision: clone(decision),
+        head_revision: decision.policy.revision,
+        head_etag: string.into_bytes("etag-\(decision.policy.revision)"),
     )
+    old_says(mut r, place, PlaceArchivePolicy(Ok(clone(receipt))))
+    receipt
+}
+
+// Fleet signs the decision the Catalog committed at the first open, and the Place installs
+// it and answers with its receipt.
+fn stack_archive_install(
+    mut r: Rig,
+    rnd: Random,
+    opening: store.ArchiveOpen,
+    place: launcher.Child,
+    conn: u64,
+) waits {
+    let decision = stack_archive_prove(mut r, rnd, opening, conn)
+    let _ = stack_archive_receipt(mut r, place, decision)
+}
+
+// Whether the rig asked the launcher to accept `child`'s Store, and whether it routed
+// `child`.
+fn candidate_admitted(r: Rig, child: launcher.Child) -> (bool, bool) {
+    let mut accepted = false
+    let mut selected = false
+    for q in r.asked {
+        match q {
+            Command(c, HostStoreAccepted) => if launcher.same_child(c, child) {
+                accepted = true
+            },
+            SelectServing(c, _) => if launcher.same_child(c, child) {
+                selected = true
+            },
+            _ => (),
+        }
+    }
+    (accepted, selected)
+}
+
+// The phase request `id` settled in.
+fn settled_phase(r: Rig, id: Bytes) -> operator.Phase waits {
+    let row = option.unwrap(must(request_row(r.h, id), "request"))
+    let Done(phase) = view row.status else {
+        fail("the request has not settled")
+    }
+    clone(phase)
+}
+
+fn awaits_receipt(r: Rig, id: Bytes) -> bool waits {
+    match settled_phase(r, id) {
+        AwaitStorePhase(_) => true,
+        _ => false,
+    }
+}
+
+// Whether request `id` is Installed with `receipt` as its archive report.
+fn installed_with(r: Rig, id: Bytes, take receipt: store.ArchivePolicyReceipt) -> bool waits {
+    match settled_phase(r, id) {
+        InstalledPhase(
+            _,
+            _,
+            report,
+        ) => plan_bytes(report.archive) == plan_bytes(Some(take receipt)),
+        _ => false,
+    }
 }
 
 // The launcher admits and assembles image `assembly` for the deploy on `conn`.
@@ -298,11 +371,12 @@ fn stack_archive_prepare(
     name: String,
     ask: operator.Ask,
     conn: u64,
+    assembly: Bytes,
 ) -> List[launcher.Request] waits {
     send(mut r, conn, ask)
     stack_archive_refusal(r, conn, "\(name)'s release Begin")
     let old = last(r, name)
-    stack_archive_assemble(mut r, name, conn, image_three())
+    stack_archive_assemble(mut r, name, conn, clone(assembly))
     let a = r.a
     helper_answers(
         mut r,
@@ -313,7 +387,7 @@ fn stack_archive_prepare(
     helper_answers(
         mut r,
         helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(image_three(), release_three()),
+        preview_answer(clone(assembly), release_three()),
     )
     old_says(mut r, old, PlaceExported(1u64, "export-1"))
     helper_answers(
@@ -326,11 +400,11 @@ fn stack_archive_prepare(
         Got(Placed(
             clone(old),
             PlaceImported(
-                image_three(),
+                clone(assembly),
                 runner.ImportedMigration(
                     digest: digest_of(list.new()),
                     changes: list.new(),
-                    plan_digest: image_three(),
+                    plan_digest: clone(assembly),
                 ),
             ),
         )),
@@ -354,8 +428,10 @@ fn stack_archive_intents(r: Rig) -> List[ArchiveIntent] waits {
 // one archive registration and intent per root, and each creation settles its archive. A
 // later Stack over the same roots keeps their policy: it is admitted against those intents,
 // and each root's cutover completes with the candidate serving under its signed selection
-// and the incarnation's installed decision. A later Stack that changes or drops pitr_days
-// refuses ArchiveCutover and records nothing.
+// and the incarnation's installed decision. 9403: a later Stack that changes one root's
+// pitr_days on a new image and drops the other's on the image it runs commits each cutover
+// at revision 2, and the candidate is admitted and the request installed only on the
+// Place's receipt of the revision 2 decision.
 @test
 fn stack_pitr_roots_keep_their_archive_across_releases(
     rnd: Random,
@@ -565,7 +641,16 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
     }
 
     // A release that keeps each root's policy is admitted against the recorded intents.
-    let (release, begins) = stack_archive_release(fx, "pitr-release", 700u64, Some(30u32))
+    let (
+        release,
+        begins,
+    ) = stack_archive_release(
+        fx,
+        "pitr-release",
+        700u64,
+        [Some(30u32), Some(30u32)],
+        [image_three(), image_three()],
+    )
     send(mut fx, 440, release)
     stack_archive_refusal(fx, 440, "a release keeping each root's pitr_days")
     let StackSavedAnswer(_) = got_on(fx, 440)[0u64] else {
@@ -576,7 +661,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
     // under the incarnation's installed decision.
     for k in 0u64 .. 2u64 {
         let name = names[k]
-        let go = stack_archive_prepare(mut fx, name, begins[k], 480u64 + k)
+        let go = stack_archive_prepare(mut fx, name, begins[k], 480u64 + k, image_three())
         let old = last(fx, name)
         let cutovers = asked_of(fx, 2u64)
         pump(mut fx, take go)
@@ -622,27 +707,105 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         if plan_bytes(stack_archive_decision(fx, created[k].opening)) != installed[k] {
             fail("\(name)'s release changed its installed archive decision")
         }
+        // OLD exits once the candidate serves, releasing its Store claim.
+        finish(mut fx, old, Code(0i32), None)
     }
     // Byte-equal intents: the same binding, incarnation, policy and creation request.
     if plan_bytes(stack_archive_intents(fx)) != plan_bytes(created) {
         fail("the release changed a root's archive intent")
     }
-    result.unwrap(task.join(take peer))
-    // A release that changes or drops pitr_days needs a policy cutover and records nothing.
-    let mut first = 710u64
-    let mut conn = 450u64
+    // A release that changes the policy cuts over at revision 2 and has the candidate's
+    // Place install it before the candidate is admitted: control keeps 7 days on image four,
+    // integrations drops PITR history on the image it already runs.
     let changes: List[Option[u32]] = [Some(7u32), None]
-    for days in changes {
-        let before = store.version(store.snapshot(fx.h.db))
-        let (cutover, _) = stack_archive_release(fx, "pitr-cutover-\(conn)", first, days)
-        send(mut fx, conn, cutover)
-        if !errored(fx, conn, ArchiveCutoverClass)
-            || store.version(store.snapshot(fx.h.db)) != before {
-            fail("a release changing pitr_days was not refused ArchiveCutover before recording")
-        }
-        first += 10u64
-        conn += 1u64
+    let images = [image_four(), image_three()]
+    let (
+        cutover,
+        cut_begins,
+    ) = stack_archive_release(
+        fx,
+        "pitr-cutover",
+        710u64,
+        [Some(7u32), None],
+        [image_four(), image_three()],
+    )
+    send(mut fx, 450, cutover)
+    stack_archive_refusal(fx, 450, "a release changing each root's pitr_days")
+    let StackSavedAnswer(_) = got_on(fx, 450)[0u64] else {
+        fail("StackSave did not save the policy cutover")
     }
+    for k in 0u64 .. 2u64 {
+        let name = names[k]
+        let id = request_id(710u64 + k)
+        let created_at = stack_archive_decision(fx, created[k].opening).cut.decision.committed_at_ms
+        let old = last(fx, name)
+        let go = stack_archive_prepare(mut fx, name, cut_begins[k], 500u64 + k, clone(images[k]))
+        for frame in got_on(fx, 500u64 + k) {
+            if let AlreadyAtAnswer(_, _) = frame {
+                fail("\(name)'s policy change answered AlreadyAt")
+            }
+        }
+        pump(mut fx, take go)
+        let plan = stack_archive_select(mut fx, rnd, name, 510u64 + k)
+        let candidate = last(fx, name)
+        if launcher.same_child(candidate, old) {
+            fail("\(name)'s policy change started no candidate")
+        }
+        if plan.opening.policy.revision != 2u64 || plan.opening.policy.pitr_days != changes[k] {
+            fail("\(name)'s candidate selection does not carry the policy at revision 2")
+        }
+        // Commit makes the policy change irrevocable but admits nothing.
+        answer(mut fx, old, CutInstalled(2u64, true))
+        if run_gen(fx.h, name) != Some(serving_gen(candidate))
+            || option.is_some(cut_of(fx.h, name)) {
+            fail("\(name)'s policy cutover did not commit to the candidate")
+        }
+        let g = option.unwrap(must(group_row(fx.h, name), "group"))
+        let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
+        if intent.opening.policy.revision != 2u64
+            || intent.opening.policy.pitr_days != changes[k]
+            || intent.request != created[k].request
+            || intent.opening.binding != created[k].opening.binding {
+            fail("\(name)'s commit did not move the intent to the policy at revision 2")
+        }
+        let (accepted, selected) = candidate_admitted(fx, candidate)
+        if accepted || selected || !awaits_receipt(fx, id) {
+            fail("\(name)'s candidate was admitted at commit, before its policy was installed")
+        }
+        // The candidate's open mints the revision 2 decision for the release's request.
+        old_says(
+            mut fx,
+            candidate,
+            stack_archive_opened(
+                clone(images[k]),
+                stack_archive_store(k),
+                2u64,
+                plan.opening.binding,
+                clone(images[k]),
+            ),
+        )
+        let minted = stack_archive_decision(fx, intent.opening)
+        if minted.cut.decision.request != id
+            || minted.cut.decision.policy != intent.opening.policy
+            || minted.cut.decision.committed_at_ms < created_at {
+            fail("\(name)'s revision 2 decision does not name the release at or after C")
+        }
+        let decision = stack_archive_prove(mut fx, rnd, intent.opening, 520u64 + k)
+        let (accepted_proved, selected_proved) = candidate_admitted(fx, candidate)
+        if accepted_proved || selected_proved || !awaits_receipt(fx, id) {
+            fail("\(name)'s candidate was admitted before its Place installed the policy")
+        }
+        // Only the Place's receipt admits the candidate and installs the request.
+        let receipt = stack_archive_receipt(mut fx, candidate, decision)
+        let (accepted_installed, selected_installed) = candidate_admitted(fx, candidate)
+        if !accepted_installed || !selected_installed || !installed_with(fx, id, clone(receipt)) {
+            fail("\(name)'s receipt did not admit the candidate and install the request")
+        }
+        if plan_bytes(stack_archive_decision(fx, created[k].opening)) != installed[k] {
+            fail("\(name)'s policy cutover changed the revision 1 decision")
+        }
+    }
+    result.unwrap(task.join(take peer))
     result.unwrap(task.join(take sim))
     result.unwrap(task.join(take time))
     Ok(())
@@ -840,6 +1003,67 @@ fn any_kill(reqs: List[launcher.Request]) -> bool {
     false
 }
 
+fn was_killed(reqs: List[launcher.Request], child: launcher.Child) -> bool {
+    for q in reqs {
+        if let Kill(c) = q {
+            if launcher.same_child(c, child) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// The Catalog restarts over its Store while the launcher's children stay live; the archive
+// inspector and placement are attached again before Hello and Inventory, as platform_main
+// does. Gives the restarted rig and its placement inbox.
+fn restart_archive_catalog(
+    take r: Rig,
+    rnd: Random,
+    cfg: Settings,
+    clock: Clock,
+    network: Net,
+    credential: Cred,
+    rights: operator.ArchiveCatalogRights,
+) -> (Rig, Receiver[PlacementCall]) waits {
+    let Rig(
+        h: take old_h,
+        f: take saved_f,
+        now: saved_now,
+        starts: _,
+        sent: _,
+        asked: _,
+        d: _,
+        a: saved_a,
+        req: take saved_req,
+        conn: _,
+        conns: saved_conns,
+        got: _,
+    ) = take r
+    let db = close(take old_h)
+    let (take reopened, take hello) = must(open(take db, rnd, clone(cfg)), "reopen Catalog")
+    let mut h = take reopened
+    attach_archive_inspector(mut h, clock, network, credential, clone(rights))
+    let (take to, take inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
+    attach_placement(mut h, take to)
+    let mut fx = Rig(
+        h: take h,
+        f: take saved_f,
+        now: saved_now,
+        starts: list.new(),
+        sent: list.new(),
+        asked: list.new(),
+        d: None,
+        a: saved_a,
+        req: take saved_req,
+        conn: 0u64,
+        conns: saved_conns,
+        got: list.new(),
+    )
+    pump(mut fx, take hello)
+    (take fx, take inbox)
+}
+
 // 9382 (2a): A Catalog restart after Fleet signs the candidate's archive selection must
 // adopt the running candidate and accept its open under the prior Catalog incarnation's
 // signed selection (because the incarnation's decision is already receipted), completing
@@ -864,7 +1088,7 @@ fn stack_pitr_cutover_survives_catalog_restart_after_signature(
     ) = stack_archive_single_root(rnd, tasks, credential, 4u64)
     let mut fx = take init_fx
     let ask = stack_archive_single_begin(fx, 700u64, Some(30u32))
-    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64)
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64, image_three())
     let old = last(fx, "control")
     pump(mut fx, take go)
     let plan = stack_archive_select(mut fx, rnd, "control", 490u64)
@@ -873,43 +1097,12 @@ fn stack_pitr_cutover_survives_catalog_restart_after_signature(
     assert(serving_gen(candidate) == 2u64)
 
     // Catalog restarts while OLD (gen 1) and the signed candidate (gen 2) stay live in the
-    // launcher inventory. Re-attach the archive inspector before Hello/Inventory, as
-    // platform_main does.
-    let Rig(
-        h: take old_h,
-        f: take saved_f,
-        now: saved_now,
-        starts: _,
-        sent: _,
-        asked: _,
-        d: _,
-        a: saved_a,
-        req: take saved_req,
-        conn: _,
-        conns: saved_conns,
-        got: _,
-    ) = take fx
-    let db2 = close(take old_h)
-    let (take reopened, take hello) = must(open(take db2, rnd, clone(cfg)), "reopen Catalog")
-    let mut h2 = take reopened
-    attach_archive_inspector(mut h2, clock, network, credential, clone(rights))
-    let (take to2, _inbox2): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
-    attach_placement(mut h2, take to2)
-    let mut fx2 = Rig(
-        h: take h2,
-        f: take saved_f,
-        now: saved_now,
-        starts: list.new(),
-        sent: list.new(),
-        asked: list.new(),
-        d: None,
-        a: saved_a,
-        req: take saved_req,
-        conn: 0u64,
-        conns: saved_conns,
-        got: list.new(),
-    )
-    pump(mut fx2, take hello)
+    // launcher inventory.
+    let (
+        take restarted,
+        _inbox2,
+    ) = restart_archive_catalog(take fx, rnd, cfg, clock, network, credential, rights)
+    let mut fx2 = take restarted
     if fx2.h.node.incarnation != 2u64 {
         fail("Catalog restart did not advance node incarnation")
     }
@@ -955,12 +1148,148 @@ fn stack_pitr_cutover_survives_catalog_restart_after_signature(
     Ok(())
 }
 
-// 9382 (2b): OLD ending before Fleet signs the candidate's archive selection aborts the
-// cutover without starting the candidate or telling OLD to cut over; OLD's restart takes
-// its own selection (gen 3), replacing the candidate's plan, and a late signature for the
-// aborted candidate (gen 2) is refused as stale.
+// 9403: a Catalog restart after a policy cutover commits and before the Place's receipt
+// of revision 2. The decision needs a selection from the current Catalog incarnation, so
+// the restarted Catalog kills the unaccepted candidate and routes nothing; its successor
+// selects again under the new incarnation and its open resumes the stored decision with
+// the same request, policy and C. A successor whose start fails leaves the request waiting,
+// and only the receipt installs it. Restarts land once before the open and once after the
+// proof.
 @test
-fn stack_pitr_old_ends_before_selection_signature(
+fn stack_pitr_policy_cutover_survives_catalog_restart_before_receipt(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    // Inspections: Register, creation, creation selection, the Begin, and the selections of
+    // gen 2, gen 3 (whose start fails), gen 4 and gen 5.
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock,
+        network,
+        rights: take rights,
+        cfg: take cfg,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: created_intent,
+        installed,
+    ) = stack_archive_single_root(rnd, tasks, credential, 8u64)
+    let mut fx = take init_fx
+    let id = request_id(760u64)
+    let ask = stack_archive_single_begin(fx, 760u64, Some(7u32))
+    let old = last(fx, "control")
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64, image_three())
+    pump(mut fx, take go)
+    let _ = stack_archive_select(mut fx, rnd, "control", 490u64)
+    let candidate = last(fx, "control")
+    answer(mut fx, old, CutInstalled(2u64, true))
+    finish(mut fx, old, Code(0i32), None)
+    let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    if run_gen(fx.h, "control") != Some(serving_gen(candidate)) || !awaits_receipt(fx, id) {
+        fail("the policy cutover did not commit and wait for its receipt")
+    }
+
+    // Restart after the commit, before the candidate's open.
+    let (
+        take first,
+        _inbox_first,
+    ) = restart_archive_catalog(take fx, rnd, cfg, clock, network, credential, rights)
+    let mut fx1 = take first
+    let (accepted, selected) = candidate_admitted(fx1, candidate)
+    if !was_killed(fx1.asked, candidate) || accepted || selected {
+        fail("the restarted Catalog kept the unreceipted candidate or routed it")
+    }
+    finish(mut fx1, candidate, Signal(9i32), None)
+    let plan3 = stack_archive_select(mut fx1, rnd, "control", 491u64)
+    let gen3 = last(fx1, "control")
+    if serving_gen(gen3) != 3u64
+        || plan3.serving.catalog_incarnation != fx1.h.node.incarnation
+        || plan3.opening.policy.revision != 2u64 {
+        fail("the successor did not select revision 2 under the new Catalog incarnation")
+    }
+    // The successor's start fails before it opens: the request keeps waiting.
+    finish(mut fx1, gen3, Signal(9i32), None)
+    if !awaits_receipt(fx1, id) {
+        fail("a failed successor start settled the policy cutover without its receipt")
+    }
+    let Some(retry) = timers(fx1.h).mono_ns else {
+        fail("the failed successor start armed no retry")
+    }
+    at_mono(mut fx1, retry)
+    let plan4 = stack_archive_select(mut fx1, rnd, "control", 492u64)
+    let gen4 = last(fx1, "control")
+    assert(serving_gen(gen4) == 4u64)
+    old_says(
+        mut fx1,
+        gen4,
+        stack_archive_opened(
+            image_three(),
+            stack_archive_store(0u64),
+            2u64,
+            plan4.opening.binding,
+            list.new(),
+        ),
+    )
+    let intent = option.unwrap(must(archive_intent(fx1.h, g.incarnation), "intent"))
+    let minted = stack_archive_decision(fx1, intent.opening)
+    if minted.cut.decision.request != id {
+        fail("the successor's open did not mint the release's revision 2 decision")
+    }
+    let _ = stack_archive_prove(mut fx1, rnd, intent.opening, 493u64)
+
+    // Restart after the proof, before the receipt.
+    let (
+        take second,
+        _inbox_second,
+    ) = restart_archive_catalog(take fx1, rnd, cfg, clock, network, credential, rights)
+    let mut fx2 = take second
+    if !was_killed(fx2.asked, gen4) {
+        fail("the restarted Catalog kept the unreceipted successor")
+    }
+    finish(mut fx2, gen4, Signal(9i32), None)
+    let plan5 = stack_archive_select(mut fx2, rnd, "control", 494u64)
+    let gen5 = last(fx2, "control")
+    old_says(
+        mut fx2,
+        gen5,
+        stack_archive_opened(
+            image_three(),
+            stack_archive_store(0u64),
+            2u64,
+            plan5.opening.binding,
+            list.new(),
+        ),
+    )
+    let resumed = stack_archive_decision(fx2, intent.opening)
+    if plan_bytes(resumed.cut.decision) != plan_bytes(minted.cut.decision) {
+        fail("a restarted successor re-decided revision 2")
+    }
+    let (accepted5, selected5) = candidate_admitted(fx2, gen5)
+    if accepted5 || selected5 || !awaits_receipt(fx2, id) {
+        fail("the successor was admitted before the receipt")
+    }
+    let decision = stack_archive_prove(mut fx2, rnd, intent.opening, 495u64)
+    let receipt = stack_archive_receipt(mut fx2, gen5, decision)
+    let (accepted_done, selected_done) = candidate_admitted(fx2, gen5)
+    if !accepted_done || !selected_done || !installed_with(fx2, id, clone(receipt)) {
+        fail("the receipt did not admit the successor and install the request")
+    }
+    if plan_bytes(stack_archive_decision(fx2, created_intent.opening)) != installed {
+        fail("the policy cutover changed the revision 1 decision")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+// 9403: OLD ends after its activation write without answering the cutover, and the policy
+// cutover's candidate opens first. That open is checked against the revision 1 decision and
+// waits: no Kill, no revision 2 decision, no acceptance. OLD's end commits the cutover,
+// which applies the held open and mints revision 2; the receipt installs it.
+@test
+fn stack_pitr_policy_candidate_opens_before_commit(
     rnd: Random,
     tasks: Tasks,
     credential: Cred,
@@ -976,10 +1305,105 @@ fn stack_pitr_old_ends_before_selection_signature(
         time: take time,
         intent: created_intent,
         installed,
-    ) = stack_archive_single_root(rnd, tasks, credential, 4u64)
+    ) = stack_archive_single_root(rnd, tasks, credential, 5u64)
     let mut fx = take init_fx
-    let ask = stack_archive_single_begin(fx, 710u64, Some(30u32))
-    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64)
+    let id = request_id(770u64)
+    let ask = stack_archive_single_begin(fx, 770u64, Some(7u32))
+    let old = last(fx, "control")
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64, image_three())
+    pump(mut fx, take go)
+    let plan = stack_archive_select(mut fx, rnd, "control", 490u64)
+    let candidate = last(fx, "control")
+    let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    old_says(
+        mut fx,
+        candidate,
+        stack_archive_opened(
+            image_three(),
+            stack_archive_store(0u64),
+            2u64,
+            plan.opening.binding,
+            image_three(),
+        ),
+    )
+    let (accepted, selected) = candidate_admitted(fx, candidate)
+    if any_kill(fx.asked)
+        || accepted
+        || selected
+        || option.is_some(stack_archive_row(fx, g.incarnation, 2u64)) {
+        fail("the candidate's open before the commit was killed, admitted or decided")
+    }
+    finish(mut fx, old, Code(0i32), None)
+    if run_gen(fx.h, "control") != Some(serving_gen(candidate)) {
+        fail("OLD's end after its activation write did not commit the cutover")
+    }
+    let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
+    let Some(minted) = stack_archive_row(fx, g.incarnation, 2u64) else {
+        fail("the commit did not apply the candidate's held open")
+    }
+    let (accepted_commit, selected_commit) = candidate_admitted(fx, candidate)
+    if minted.cut.decision.request != id
+        || intent.opening.policy != minted.cut.decision.policy
+        || accepted_commit
+        || selected_commit
+        || !awaits_receipt(fx, id) {
+        fail("the commit did not mint revision 2 for the release and wait for its receipt")
+    }
+    let decision = stack_archive_prove(mut fx, rnd, intent.opening, 491u64)
+    let receipt = stack_archive_receipt(mut fx, candidate, decision)
+    let (accepted_done, selected_done) = candidate_admitted(fx, candidate)
+    if !accepted_done || !selected_done || !installed_with(fx, id, clone(receipt)) {
+        fail("the receipt did not admit the candidate and install the request")
+    }
+    if plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed {
+        fail("the policy cutover changed the revision 1 decision")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+// 9382 (2b): OLD ending before Fleet signs the candidate's archive selection aborts the
+// cutover without starting the candidate or telling OLD to cut over; OLD's restart takes
+// its own selection (gen 3), replacing the candidate's plan, and a late signature for the
+// aborted candidate (gen 2) is refused as stale. 9403: a release that changes pitr_days
+// aborts the same way and keeps revision 1: the intent is the creation's, no revision 2
+// decision exists, and OLD's restart selects at revision 1.
+@test
+fn stack_pitr_old_ends_before_selection_signature(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    // The changed policy adds the Begin's lifecycle inspection.
+    old_ends_before_selection_signature(rnd, tasks, credential, Some(30u32), 4u64)
+    old_ends_before_selection_signature(rnd, tasks, credential, Some(7u32), 5u64)
+    Ok(())
+}
+
+fn old_ends_before_selection_signature(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+    days: Option[u32],
+    inspections: u64,
+) waits {
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: created_intent,
+        installed,
+    ) = stack_archive_single_root(rnd, tasks, credential, inspections)
+    let mut fx = take init_fx
+    let ask = stack_archive_single_begin(fx, 710u64, days)
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64, image_three())
     let old = last(fx, "control")
     let cutovers = asked_of(fx, 2u64)
     pump(mut fx, take go)
@@ -989,6 +1413,9 @@ fn stack_pitr_old_ends_before_selection_signature(
     let g0 = option.unwrap(must(group_row(fx.h, "control"), "group"))
     let gen2_plan = option.unwrap(must(archive_plan(fx.h, g0.incarnation), "gen 2 plan"))
     assert(gen2_plan.serving.serving_generation == 2u64 && option.is_none(gen2_plan.signature))
+    if gen2_plan.opening.policy.pitr_days != days {
+        fail("the candidate's selection does not carry the release's pitr_days")
+    }
 
     // OLD crashes before Fleet signs candidate gen 2's selection.
     finish(mut fx, old, Signal(9i32), None)
@@ -1009,6 +1436,10 @@ fn stack_pitr_old_ends_before_selection_signature(
     let gen3_plan = option.unwrap(must(archive_plan(fx.h, g0.incarnation), "gen 3 plan"))
     if gen3_plan.serving.serving_generation != 3u64 || option.is_some(gen3_plan.signature) {
         fail("OLD's restart did not replace the aborted candidate's archive plan with gen 3")
+    }
+    if gen3_plan.opening.policy != created_intent.opening.policy
+        || option.is_some(stack_archive_row(fx, g0.incarnation, 2u64)) {
+        fail("the aborted release left its policy revision behind")
     }
     // A late Fleet signature for the aborted candidate (gen 2) is refused.
     let late_sig = fleet_signed_by_key(
@@ -1045,19 +1476,33 @@ fn stack_pitr_old_ends_before_selection_signature(
     result.unwrap(task.join(take peer))
     result.unwrap(task.join(take sim))
     result.unwrap(task.join(take time))
-    Ok(())
 }
 
 // 9382 (2c): A lost candidate archive selection with no retry and no operator deadline
 // does not hang forever: the Catalog arms a bounded monotonic timer (`admission_ms`),
 // aborts the cutover and settles as a refusal when it expires, keeps OLD serving, refuses
-// a late signature as stale, and admits a subsequent release cleanly.
+// a late signature as stale, and admits a subsequent release cleanly. 9403: for a release
+// that changes pitr_days the abort keeps revision 1, and the retried release mints
+// revision 2 and installs on the Place's receipt.
 @test
 fn stack_pitr_lost_selection_settles_as_refusal(
     rnd: Random,
     tasks: Tasks,
     credential: Cred,
 ) -> Result[(), ()] waits {
+    // The changed policy adds each Begin's lifecycle inspection.
+    lost_selection_settles_as_refusal(rnd, tasks, credential, Some(30u32), 4u64)
+    lost_selection_settles_as_refusal(rnd, tasks, credential, Some(7u32), 6u64)
+    Ok(())
+}
+
+fn lost_selection_settles_as_refusal(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+    days: Option[u32],
+    inspections: u64,
+) waits {
     let SingleArchiveRig(
         fx: take init_fx,
         clock: _,
@@ -1069,10 +1514,10 @@ fn stack_pitr_lost_selection_settles_as_refusal(
         time: take time,
         intent: created_intent,
         installed,
-    ) = stack_archive_single_root(rnd, tasks, credential, 4u64)
+    ) = stack_archive_single_root(rnd, tasks, credential, inspections)
     let mut fx = take init_fx
-    let ask = stack_archive_single_begin(fx, 720u64, Some(30u32))
-    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64)
+    let ask = stack_archive_single_begin(fx, 720u64, days)
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64, image_three())
     let old = last(fx, "control")
     let cutovers = asked_of(fx, 2u64)
     let aborts = asked_of(fx, 3u64)
@@ -1124,9 +1569,14 @@ fn stack_pitr_lost_selection_settles_as_refusal(
     if !errored(fx, 495u64, DeniedClass) {
         fail("late Fleet signature for the timed-out candidate was not refused as stale")
     }
+    let aborted_intent = option.unwrap(must(archive_intent(fx.h, g0.incarnation), "intent"))
+    if plan_bytes(aborted_intent) != plan_bytes(created_intent)
+        || option.is_some(stack_archive_row(fx, g0.incarnation, 2u64)) {
+        fail("the timed-out release left its policy revision behind")
+    }
     // A subsequent release is admitted (not stuck Busy) and completes cleanly on gen 3.
-    let retry_ask = stack_archive_single_begin(fx, 730u64, Some(30u32))
-    let go2 = stack_archive_prepare(mut fx, "control", take retry_ask, 485u64)
+    let retry_ask = stack_archive_single_begin(fx, 730u64, days)
+    let go2 = stack_archive_prepare(mut fx, "control", take retry_ask, 485u64, image_three())
     pump(mut fx, take go2)
     let plan3 = stack_archive_select(mut fx, rnd, "control", 496u64)
     let cand3 = last(fx, "control")
@@ -1147,12 +1597,28 @@ fn stack_pitr_lost_selection_settles_as_refusal(
         fail("subsequent release after lost selection did not commit to gen 3")
     }
     let after_intent = option.unwrap(must(archive_intent(fx.h, g0.incarnation), "intent"))
-    if plan_bytes(after_intent) != plan_bytes(created_intent)
-        || plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed {
-        fail("lost selection recovery changed the archive intent or installed decision")
+    if plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed {
+        fail("lost selection recovery changed the installed revision 1 decision")
+    }
+    if days == created_intent.opening.policy.pitr_days {
+        if plan_bytes(after_intent) != plan_bytes(created_intent) {
+            fail("lost selection recovery changed the archive intent")
+        }
+    } else {
+        // The retried release takes revision 2, not a revision past it.
+        let minted = stack_archive_decision(fx, after_intent.opening)
+        if after_intent.opening.policy.revision != 2u64
+            || minted.cut.decision.request != request_id(730u64)
+            || !awaits_receipt(fx, request_id(730u64)) {
+            fail("the retried release did not mint revision 2 and wait for its receipt")
+        }
+        let decision = stack_archive_prove(mut fx, rnd, after_intent.opening, 497u64)
+        let receipt = stack_archive_receipt(mut fx, cand3, decision)
+        if !installed_with(fx, request_id(730u64), clone(receipt)) {
+            fail("the retried release did not install on its receipt")
+        }
     }
     result.unwrap(task.join(take peer))
     result.unwrap(task.join(take sim))
     result.unwrap(task.join(take time))
-    Ok(())
 }

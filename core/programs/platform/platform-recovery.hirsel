@@ -216,6 +216,22 @@ fn record_store(
     decided(mut h, take made)
 }
 
+// Whether the group's active request waits for its Store to open: a creation, or a policy
+// cutover waiting for its r+1 receipt.
+fn awaits_store(h: Host, name: String) -> bool waits {
+    let Ok(reader) = store.reader(h.db) else {
+        return false
+    }
+    let snap = store.snapshot(h.db)
+    let Ok(Some(d)) = store.get(reader, snap, h.t.active, name) else {
+        return false
+    }
+    match store.get(reader, snap, h.t.requests, d) {
+        Ok(Some(RequestRow(status: Done(AwaitStorePhase(_)), ..))) => true,
+        _ => false,
+    }
+}
+
 // Completes the group's active request that waits for its Store to open.
 fn finish_store_wait(
     mut tx: store.Tx,
@@ -242,8 +258,15 @@ fn finish_store_wait(
 
 // Ends the group's active request that waits for its Store to open when its start failed
 // or could not be made: Installed, as committed, with the start failure as its pause
-// (launch.md "Registering a group"). A later start that opens the Store finds it done.
+// (launch.md "Registering a group"). A later start that opens the Store finds it done. A
+// committed policy cutover's request keeps waiting: only its r+1 receipt finishes it, and
+// the decision row needs it active.
 fn start_failed(mut h: Host, name: String, why: String) waits {
+    if let Ok(Some(g)) = group_row(h, name) {
+        if policy_receipt_pending(h, g.incarnation) {
+            return
+        }
+    }
     let made = {
         let t = view h.t
         store.run(
@@ -901,10 +924,16 @@ fn placed(
     }
     let name = string.from(c.group.name)
     if let PlaceArchivePolicy(receipt) = reply {
-        if let Ok(installed) = receipt {
-            if let Ok(Some(take opened)) = settle_archive_policy(mut h, c, gen, installed) {
-                placed(mut h, c, PlaceOpened(take opened), now, mut out)
-            }
+        match receipt {
+            Ok(installed) => {
+                if let Ok(Some(take opened)) = settle_archive_policy(mut h, c, gen, installed) {
+                    placed(mut h, c, PlaceOpened(take opened), now, mut out)
+                }
+            },
+            // A committed policy cutover has no abort: a failed head install asks Fleet again.
+            Error(_) => if policy_receipt_pending(h, g.incarnation) {
+                defer_policy_signing(mut h, name)
+            },
         }
         return
     }
@@ -1013,19 +1042,59 @@ fn placed(
                 return
             },
         }
-        match archive_opened(mut h, c, gen, g, ready, now) {
-            Ok(true) => (),
-            Ok(false) => return,
+        let held = match archive_opened(mut h, c, gen, g, ready, now) {
+            Ok(ArchiveOpenProceeds) => false,
+            Ok(ArchiveOpenWaits) => return,
+            Ok(ArchiveOpenHeld) => true,
             Error(_) => {
                 list.push(mut out, Kill(clone(c)))
                 return
             },
         }
+        if held {
+            // The commit applies this open as the running generation's first.
+            if let Some(take found_cut) = cut_of(h, name) {
+                let mut kept = take found_cut
+                kept.opened_ready = Some(clone(ready))
+                set_cut(mut h, name, Some(take kept))
+            }
+        } else if !placed_accept(
+            mut h,
+            c,
+            g,
+            name,
+            gen,
+            ready,
+            is_current,
+            accepting_restore,
+            mut out,
+        ) {
+            return
+        }
+    }
+    placed_rest(mut h, c, g, name, gen, reply, now, mut out)
+}
+
+// Records an accepted open's Store and admits the generation: the Store's acceptance, and
+// routing for the running generation. False when the open was refused and its child killed.
+fn placed_accept(
+    mut h: Host,
+    c: launcher.Child,
+    g: GroupRow,
+    name: String,
+    gen: u64,
+    ready: runner.PlaceReady,
+    is_current: bool,
+    accepting_restore: bool,
+    mut out: List[launcher.Request],
+) -> bool waits {
+    {
         let claim = opened_claim(ready)
         if accepting_restore
             || option.is_none(g.store_id)
             || (is_current && (g.activation == 0u64 || option.is_some(g.recovery)))
-            || has_new_claim(g, gen, claim) {
+            || has_new_claim(g, gen, claim)
+            || awaits_store(h, name) {
             if let Error(
                 _,
             ) = record_store(
@@ -1039,7 +1108,7 @@ fn placed(
                 accepting_restore,
             ) {
                 list.push(mut out, Kill(clone(c)))
-                return
+                return false
             }
         }
         if is_current || option.is_none(active_upgrade(h, name)) {
@@ -1049,6 +1118,19 @@ fn placed(
             }
         }
     }
+    true
+}
+
+fn placed_rest(
+    mut h: Host,
+    c: launcher.Child,
+    g: GroupRow,
+    name: String,
+    gen: u64,
+    reply: runner.HostReply,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     if backup_placed(mut h, name, c.group.incarnation, gen, reply) {
         return
     }
@@ -1384,6 +1466,7 @@ fn reconcile(
                     ack_new: false,
                     deposed: list.new(),
                     selection_deadline_ns: None,
+                    opened_ready: None,
                 )
                 set_cut(mut h, name, Some(take cut))
             }
@@ -1469,7 +1552,14 @@ fn reconcile(
                 Ok(permitted) => permitted,
                 Error(_) => false,
             }
-            if !routable {
+            if policy_receipt_pending(h, group.incarnation) {
+                // A committed policy cutover before its r+1 receipt: its decision needs a
+                // selection from this Catalog incarnation, so the live generation is killed,
+                // unrouted, and its successor selects again and resumes the decision.
+                if let Started = s.phase {
+                    list.push(mut out, Kill(clone(c)))
+                }
+            } else if !routable {
                 if let Started = s.phase {
                     list.push(mut out, SuspendServing(clone(c)))
                 }
@@ -1528,6 +1618,7 @@ fn reconcile(
                 ack_new: false,
                 deposed: list.new(),
                 selection_deadline_ns: selection_deadline,
+                opened_ready: None,
             )
             set_cut(mut h, name, Some(cut))
         } else {
@@ -1720,6 +1811,7 @@ fn resume_cuts(
                 ack_new: false,
                 deposed: list.new(),
                 selection_deadline_ns: None,
+                opened_ready: None,
             )
             set_cut(mut h, name, Some(cut))
             let cutover = cutover_command(

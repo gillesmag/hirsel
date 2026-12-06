@@ -83,6 +83,7 @@ fn prepare_release(
             },
         ))
     }
+    let archive_policy = release_archive_policy(h, g, request)?
     let made = {
         let t = view h.t
         store.run(
@@ -102,6 +103,7 @@ fn prepare_release(
                 store.copy_env(t),
                 h.policy.cutover_pause_ms,
                 option.is_some(control),
+                store.copy_env(archive_policy),
             ),
             fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64), Refused] {
                 let w = st(store.fetch(tx, call_env.10.wake, call_env.5))? ?=> |_| Unknown
@@ -164,6 +166,7 @@ fn prepare_release(
                     fetch_ns: call_env.3,
                     assemble_ns: call_env.0,
                     preview: clone(call_env.7),
+                    archive_policy: clone(call_env.13),
                 )
                 put_deploy(mut tx, call_env.10, call_env.5, row, StoreClass)?
                 Ok((attempt, starts, old_gen))
@@ -1202,6 +1205,7 @@ fn prep_pending(
         ack_new: false,
         deposed: list.new(),
         selection_deadline_ns: None,
+        opened_ready: None,
     )
     let mut v = vol_read(h, name)
     v.cut = Some(cut)

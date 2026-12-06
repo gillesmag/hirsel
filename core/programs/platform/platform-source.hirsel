@@ -769,6 +769,15 @@ fn group_already_at(
     if !same_bindings(h, name, row, spec) {
         return None
     }
+    // A release that changes the retention runs a policy cutover even on the same image.
+    let held = match archive_intent(h, row.incarnation) {
+        Ok(Some(intent)) => intent.opening.policy.pitr_days,
+        Ok(None) => None,
+        Error(_) => return None,
+    }
+    if held != spec.pitr_days {
+        return None
+    }
     let Ok(live) = live_classes(h, name) else {
         return None
     }

@@ -35,6 +35,11 @@ fn archive_plan(h: Host, incarnation: u64) -> Result[Option[ArchiveLaunchPlan], 
     st(store.get(reader, store.snapshot(h.db), h.t.archive_plans, incarnation))
 }
 
+// What a serving generation's open does next: proceed to acceptance, wait for Fleet's
+// signature and the receipt, or (a policy cutover's candidate before its commit) be held
+// unaccepted until the commit applies the open as the running generation's.
+type ArchiveOpenStep = ArchiveOpenProceeds | ArchiveOpenWaits | ArchiveOpenHeld
+
 fn archive_opened(
     mut h: Host,
     c: launcher.Child,
@@ -42,16 +47,19 @@ fn archive_opened(
     g: GroupRow,
     ready: runner.PlaceReady,
     now: Now,
-) -> Result[bool, Refused] waits {
+) -> Result[ArchiveOpenStep, Refused] waits {
     let Some(plan) = archive_plan(h, c.group.incarnation)? else {
         if option.is_some(ready.archive) {
             return Error(Denied("unsolicited archive activation"))
         }
-        return Ok(true)
+        return Ok(ArchiveOpenProceeds)
     }
     let Some(activation) = view ready.archive else {
         return Error(Missing("archive activation receipt"))
     }
+    let intent = archive_intent(h, c.group.incarnation)? ?=> |_| Missing("archive intent")
+    // The incarnation's current decision is the row at the intent's policy revision.
+    let current_key = opening_key(intent.opening)
     // The running generation's open replayed after a later start took the plan: it is
     // checked against the incarnation's installed decision, not the plan.
     if plan.serving.serving_generation != gen && run_gen(h, c.group.name) == Some(gen) {
@@ -60,7 +68,7 @@ fn archive_opened(
             reader,
             store.snapshot(h.db),
             h.t.archive_decisions,
-            opening_key(plan.opening),
+            current_key,
         ))?
             ?=> |_| Denied("archive activation differs from the serving selection")
         if option.is_none(decision.receipt)
@@ -75,29 +83,26 @@ fn archive_opened(
             ) {
             return Error(Denied("archive activation differs from the installed decision"))
         }
-        return Ok(true)
+        return Ok(ArchiveOpenProceeds)
     }
     let active = committed_archive_scope(h)? ?=> |_| Missing("archive inspection scope")
     let reader = st(store.reader(h.db))?
-    let a = st(store.get(reader, store.snapshot(h.db), h.t.assignments, c.group.name))?
+    let snap = store.snapshot(h.db)
+    let a = st(store.get(reader, snap, h.t.assignments, c.group.name))?
         ?=> |_| Missing("archive assignment")
     let serving = view plan.serving
     let candidate = run_gen(h, serving.group) != Some(gen)
     let own = store.identity(h.db)
     let same_catalog = serving.catalog == operator.CatalogStore(hi: own.hi, lo: own.lo)
-    let prior_receipted = match st(store.get(
-        reader,
-        store.snapshot(h.db),
-        h.t.archive_decisions,
-        opening_key(plan.opening),
-    ))? {
+    let installed = st(store.get(reader, snap, h.t.archive_decisions, current_key))?
+    let current_receipted = match installed {
         Some(prior) => option.is_some(prior.receipt),
         None => false,
     }
-    // Once the incarnation's decision is receipted, no new decision is minted or proved
-    // to Fleet: a signed selection for a live adopted child survives a Catalog restart
-    // without killing the child or opening a serving gap.
-    let catalog_incarnation_ok = if prior_receipted {
+    // Once the incarnation's current decision is receipted, no new decision is minted or
+    // proved to Fleet for it: a signed selection for a live adopted child survives a Catalog
+    // restart without killing the child or opening a serving gap.
+    let catalog_incarnation_ok = if current_receipted {
         serving.catalog_incarnation > 0u64 && serving.catalog_incarnation <= h.node.incarnation
     } else {
         serving.catalog_incarnation == h.node.incarnation
@@ -120,15 +125,60 @@ fn archive_opened(
         || activation.store_id.lo != ready.store_lo {
         return Error(Denied("archive activation differs from the serving selection"))
     }
+    let revision = plan.opening.policy.revision
+    // The release request that decides a revision past the creation: the deploy row that
+    // commits exactly this policy.
+    let release: Option[Bytes] = if revision > 1u64 {
+        match st(store.get(reader, snap, h.t.deploys, serving.group))? {
+            Some(d) if d.archive_policy == Some(clone(plan.opening.policy)) => clone(d.request),
+            _ => None,
+        }
+    } else {
+        None
+    }
+    // A policy cutover's candidate opening before the commit: OLD still holds r. It is
+    // checked against the r decision for lineage and Store and against the deploy row for
+    // the policy, mints nothing and waits for the commit, unaccepted.
+    if candidate && plan.opening.policy != intent.opening.policy {
+        let Some(prior) = view installed else {
+            return Error(Denied("a cutover candidate needs the installed archive decision"))
+        }
+        if !current_receipted
+            || revision != intent.opening.policy.revision + 1u64
+            || option.is_none(release)
+            || prior.cut.serving.group != serving.group
+            || prior.cut.activation.store_id != activation.store_id
+            || !store.same_archive_lineage(
+                prior.cut.decision.binding,
+                activation.binding,
+                activation.store_id,
+            ) {
+            return Error(Denied("archive activation differs from the installed decision"))
+        }
+        return Ok(ArchiveOpenHeld)
+    }
+    // Revision r+1 is decided by the release's request, at a C no earlier than r's: the head
+    // and Fleet both refuse an earlier C, and after the commit there is no abort.
+    let (request, committed_at_ms): (Bytes, u64) = if revision > 1u64 {
+        let Some(take by) = take release else {
+            return Error(Denied("archive decision has no release request"))
+        }
+        let prior_key = ArchiveDecisionKey(incarnation: g.incarnation, revision: revision - 1u64)
+        let prior = st(store.get(reader, snap, h.t.archive_decisions, prior_key))?
+            ?=> |_| Missing("prior archive decision")
+        (take by, order.max(now.wall_ms, prior.cut.decision.committed_at_ms))
+    } else {
+        (clone(plan.request), now.wall_ms)
+    }
     let cut = operator.ArchiveCatalogCut(
         serving: clone(serving),
         activation: clone(activation),
         decision: store.ArchivePolicyDecision(
-            request: clone(plan.request),
+            request: clone(request),
             binding: clone(plan.opening.binding),
             store_id: activation.store_id,
             policy: clone(plan.opening.policy),
-            committed_at_ms: now.wall_ms,
+            committed_at_ms: committed_at_ms,
         ),
     )
     let made = {
@@ -141,8 +191,8 @@ fn archive_opened(
                 let d = view env.1.decision.request
                 let key = decision_key(env.1.decision.binding, env.1.decision.policy)
                 let found = st(store.fetch(tx, env.0.archive_decisions, key))?
-                // A cutover candidate opens under the incarnation's installed decision and
-                // never commits or proves one of its own.
+                // A cutover candidate that keeps the policy opens under the incarnation's
+                // installed decision and never commits or proves one of its own.
                 if env.3 {
                     let Some(prior) = view found else {
                         return Error(Denied(
@@ -155,6 +205,8 @@ fn archive_opened(
                         ))
                     }
                 }
+                // A replay resumes the stored decision, its request, policy and C included;
+                // only its serving cut is replaced.
                 if let Some(take decision) = take found {
                     let mut prior = take decision
                     if prior.cut.serving.group != env.1.serving.group
@@ -195,11 +247,18 @@ fn archive_opened(
             },
         )
     }
-    let settled = decided(mut h, take made)?
-    if !settled {
-        queue_archive_signing(mut h, plan.request)
+    if decided(mut h, take made)? {
+        return Ok(ArchiveOpenProceeds)
     }
-    Ok(settled)
+    // The stored decision's request names the signing, which a replay keeps.
+    match waiting_policy_decision(h, g.incarnation) {
+        Some(stored) => queue_archive_signing(mut h, stored),
+        None => queue_archive_signing(mut h, request),
+    }
+    if revision > 1u64 {
+        defer_policy_signing(mut h, serving.group)
+    }
+    Ok(ArchiveOpenWaits)
 }
 
 // A generation is live for the archive while it runs the group, or while it is the open
@@ -398,9 +457,14 @@ fn settle_archive_policy(
     let Some(plan) = archive_plan(h, c.group.incarnation)? else {
         return Ok(None)
     }
+    let Some(intent) = archive_intent(h, c.group.incarnation)? else {
+        return Ok(None)
+    }
+    // Only the incarnation's current decision settles.
     if run_gen(h, c.group.name) != Some(gen)
         || plan.serving.serving_generation != gen
-        || plan.request != installed.decision.request
+        || decision_key(installed.decision.binding, installed.decision.policy)
+            != opening_key(intent.opening)
         || installed.head_revision == 0u64 {
         return Ok(None)
     }
@@ -471,35 +535,31 @@ fn register_archive_admission(
 
 // The policy admission of a release for an existing group, shared by Begin and both Stack
 // edit paths. The group's retention is what its archive intent records, or none without one.
-// A release that keeps it, under the attachment the archive was selected on, is admitted
-// against that intent with no new selection. Changing it needs a policy cutover, which the
-// Catalog does not run, so that release refuses ArchiveCutover. A release before the
-// creation's decision has its receipt refuses Busy: its candidate opens under that decision.
+// A release before the current decision has its receipt refuses Busy. A release that keeps
+// the retention, under the attachment the archive was selected on, is admitted against that
+// intent with no new selection. One that changes it runs a policy cutover at the intent's
+// revision + 1 (fleet.md "A release changes the retention policy"): it is admitted once the
+// host clock is not behind the current decision's C and the archive lifecycle inspection
+// passes under the new retention. A group registered without pitr_days cannot add it here:
+// that is an archive enrollment, not a policy revision.
 fn edit_policy_refusal(
     h: Host,
-    incarnation: u64,
+    g: GroupRow,
     spec: operator.Registration,
 ) -> Option[(operator.Class, String)] waits {
     if let Some(policy) = registration_policy_refusal(h, spec, true) {
         return Some(take policy)
     }
-    let Ok(recorded) = archive_intent(h, incarnation) else {
+    let Ok(recorded) = archive_intent(h, g.incarnation) else {
         return Some((StoreClass, "the catalog could not be read"))
     }
-    let held = match recorded {
-        Some(intent) => intent.opening.policy.pitr_days,
-        None => None,
-    }
-    if held != spec.pitr_days {
-        let remedy = match held {
-            Some(days) => "keep pitr_days \(days)",
-            None => "keep the group without pitr_days",
-        }
-        return Some((
-            ArchiveCutoverClass, "changing a group's pitr_days needs a policy cutover, which this host does not run: \(remedy), or retire the group and register it again",
-        ))
-    }
     let Some(intent) = recorded else {
+        if option.is_some(spec.pitr_days) {
+            return Some((
+                ArchiveCutoverClass,
+                "adding pitr_days to a group registered without it is an archive enrollment, not a policy revision: keep the group without pitr_days, or retire it and register it again with pitr_days",
+            ))
+        }
         return None
     }
     let settled = match store.reader(h.db) {
@@ -511,12 +571,12 @@ fn edit_policy_refusal(
             h.t.archive_decisions,
             opening_key(intent.opening),
         ) {
-            Ok(Some(found)) => option.is_some(found.receipt),
-            _ => false,
+            Ok(Some(found)) if option.is_some(found.receipt) => Some(found),
+            _ => None,
         },
-        Error(_) => false,
+        Error(_) => None,
     }
-    if !settled {
+    let Some(decision) = settled else {
         return Some((BusyClass, "the group's archive is still being installed"))
     }
     if let Some(class) = archive_spec_refusal(spec) {
@@ -547,6 +607,25 @@ fn edit_policy_refusal(
             ArchiveCutoverClass,
             "the committed Fleet bucket attachment differs from the group's archive",
         ))
+    }
+    if intent.opening.policy.pitr_days == spec.pitr_days {
+        return None
+    }
+    // After the commit there is no abort, so a clock already behind C refuses here.
+    if h.observed_ms < decision.cut.decision.committed_at_ms {
+        return Some((BusyClass, "the host clock is behind the group's archive policy decision"))
+    }
+    let mut opening: store.ArchiveOpen = clone(intent.opening)
+    opening
+        .policy = store.ArchiveRetentionPolicy(
+        revision: intent.opening.policy.revision + 1u64,
+        pitr_days: spec.pitr_days,
+    )
+    if let Some((hi, lo)) = g.store_id {
+        opening.binding.target = Existing(store.StoreId(hi: hi, lo: lo))
+    }
+    if let Error(class) = verify_archive_open(h, spec.pitr_days, g, take opening) {
+        return Some((class, archive_refusal_text(class)))
     }
     None
 }
@@ -652,6 +731,11 @@ fn retry_archive_open(mut h: Host, group: launcher.Group, request: Bytes) waits 
         return
     }
     if intent.request != request {
+        // A committed policy cutover waiting for its r+1 decision's signature asks again.
+        if waiting_policy_decision(h, group.incarnation) == Some(clone(request)) {
+            queue_archive_signing(mut h, request)
+            return
+        }
         // A release whose candidate still waits for its signed selection asks Fleet again.
         if let Ok(Some(plan)) = archive_plan(h, group.incarnation) {
             if option.is_none(plan.signature)
@@ -696,6 +780,19 @@ fn archive_start(
     let mut opening: store.ArchiveOpen = clone(intent.opening)
     if let Some((hi, lo)) = result_id {
         opening.binding.target = Existing(store.StoreId(hi: hi, lo: lo))
+    }
+    // A policy cutover's candidate is selected under the release's policy, r+1, before the
+    // commit writes it to the intent.
+    if let Some(cut) = cut_of(h, name) {
+        if !cut.control && cut.candidate == gen {
+            if let Some(d) = st(store.get(reader, snap, h.t.deploys, name))? {
+                if d.candidate == gen {
+                    if let Some(policy) = view d.archive_policy {
+                        opening.policy = clone(policy)
+                    }
+                }
+            }
+        }
     }
     if authority.scope != scope
         || authority.epoch != opening.binding.attachment_epoch
@@ -825,15 +922,14 @@ fn archive_selection_signed(
         }
         return Ok(ArchiveSelectionDelivered)
     }
-    // Every generation start of the incarnation is selected under its intent's retention,
-    // whichever request started it.
-    let intent = archive_intent(h, row.group.incarnation)? ?=> |_| Missing("archive intent")
+    // Every generation start of the incarnation is selected under its plan's retention:
+    // the intent's, or a policy cutover candidate's r+1, whichever request started it.
     let observed = group_row(h, row.group.name)? ?=> |_| Unknown
     let mut g: GroupRow = clone(observed)
     if let Existing(id) = selected.opening.binding.target {
         g.store_id = Some((id.hi, id.lo))
     }
-    let _ = verify_archive_open(h, intent.opening.policy.pitr_days, g, clone(selected.opening))
+    let _ = verify_archive_open(h, selected.opening.policy.pitr_days, g, clone(selected.opening))
         ?=> |_| Denied("the selected archive sink could not be verified")
     // A cutover candidate's Start and OLD's cutover are released together or not at all.
     let mut cutover: Option[launcher.Request] = None
@@ -929,5 +1025,78 @@ fn expire_archive_selections(mut h: Host, now: Now, mut out: List[launcher.Reque
                 }
             },
         }
+    }
+}
+
+// The retention policy a Begin's release commits: the intent's next revision when the
+// release changes the group's pitr_days, else none. Admission (`edit_policy_refusal`) has
+// already refused every change that is not a revision.
+fn release_archive_policy(
+    h: Host,
+    g: GroupRow,
+    request: Option[(Bytes, launcher.Attempt)],
+) -> Result[Option[store.ArchiveRetentionPolicy], Refused] waits {
+    let Some((d, _)) = view request else {
+        return Ok(None)
+    }
+    let Some(intent) = archive_intent(h, g.incarnation)? else {
+        return Ok(None)
+    }
+    let row = request_row(h, d)? ?=> |_| Missing("deploy request")
+    let Some(BeginAsk(_, _, _, _, _, spec, _)) = operator.decode_ask(row.begin) else {
+        return Ok(None)
+    }
+    if spec.pitr_days == intent.opening.policy.pitr_days {
+        return Ok(None)
+    }
+    Ok(Some(store.ArchiveRetentionPolicy(
+        revision: intent.opening.policy.revision + 1u64,
+        pitr_days: spec.pitr_days,
+    )))
+}
+
+// The decision a committed policy cutover waits on: the request of the current decision when
+// it is past the creation and has no receipt yet.
+fn waiting_policy_decision(h: Host, incarnation: u64) -> Option[Bytes] waits {
+    let Ok(Some(intent)) = archive_intent(h, incarnation) else {
+        return None
+    }
+    if intent.opening.policy.revision <= 1u64 {
+        return None
+    }
+    let Ok(reader) = store.reader(h.db) else {
+        return None
+    }
+    match store.get(
+        reader,
+        store.snapshot(h.db),
+        h.t.archive_decisions,
+        opening_key(intent.opening),
+    ) {
+        Ok(Some(found)) if option.is_none(found.receipt) => Some(clone(found.cut.decision.request)),
+        _ => None,
+    }
+}
+
+// Whether the group's current decision is a policy revision without its receipt: the group
+// committed a policy cutover and must not be accepted or routed yet.
+fn policy_receipt_pending(h: Host, incarnation: u64) -> bool waits {
+    let Ok(Some(intent)) = archive_intent(h, incarnation) else {
+        return false
+    }
+    if intent.opening.policy.revision <= 1u64 {
+        return false
+    }
+    let Ok(reader) = store.reader(h.db) else {
+        return true
+    }
+    match store.get(
+        reader,
+        store.snapshot(h.db),
+        h.t.archive_decisions,
+        opening_key(intent.opening),
+    ) {
+        Ok(Some(found)) => option.is_none(found.receipt),
+        _ => true,
     }
 }

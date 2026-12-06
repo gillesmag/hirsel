@@ -86,6 +86,7 @@ pub fn hand_install_catalog(
                         fetch_ns: None,
                         assemble_ns: None,
                         preview: operator.no_preview(),
+                        archive_policy: None,
                     )
                     g.activation = 3u64
                     retain_release(mut g, d.assembly)

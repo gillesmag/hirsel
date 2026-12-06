@@ -1346,7 +1346,7 @@ fn begin(
         refuse(mut h, conn, DeniedClass, "deploy the Place class through its Hub")
         return
     }
-    if let Some((kind, why)) = edit_policy_refusal(h, row.incarnation, spec) {
+    if let Some((kind, why)) = edit_policy_refusal(h, row, spec) {
         refuse(mut h, conn, kind, why)
         return
     }

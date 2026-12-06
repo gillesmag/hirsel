@@ -976,7 +976,8 @@ pub type Report: codec + send {
 // 3 UnknownGroup, 4 Conflict, 5 Busy, 6 Full, 7 Invalid, 8 Unassembled, 9 Store,
 // 10 Uncompiled, 11 NotInstalledAfterRecovery, 12 Exhausted, 13 Red (a gated source whose
 // tests were not all green), then the retention classes through 21 ArchiveCutover (a
-// release changes a group's managed archive policy or attachment), then 22
+// release follows a change of a group's archive attachment, or adds pitr_days to a group
+// registered without it, which is an enrollment), then 22
 // LifecycleOwnerMissing and 23 LifecycleOwnerUnexpected (an enrollment's expected bucket
 // owner does not fit its endpoint).
 pub type Class: codec + send =

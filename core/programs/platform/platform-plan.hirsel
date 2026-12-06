@@ -75,8 +75,10 @@ fn same_bindings(h: Host, name: String, g: GroupRow, spec: operator.Registration
     let Ok(installed) = installed_policy(h, name, g) else {
         return false
     }
+    // The retention is not a binding: a release that changes it runs a policy cutover.
     let mut proposed = group_policy(spec)
     proposed.desired = clone(g.desired)
+    proposed.pitr_days = installed.pitr_days
     plan_bytes(proposed) == plan_bytes(installed)
 }
 
@@ -1203,6 +1205,41 @@ fn resume_class_drops(mut h: Host, now: Now, mut out: List[launcher.Request]) wa
 // Records request d's terminal phase and ends it as the group's active request.
 // The same transaction deletes every blob of the request's group that neither the installed
 // manifest nor an unfinished request names (launch.md "Source by content").
+// The commit of a release that changes the retention policy (fleet.md "A release changes
+// the retention policy"): the intent's policy becomes revision r+1 with the activation, and
+// the request waits in `Opening` as the group's active request until `record_store` finishes
+// it with the r+1 receipt. A replay of the commit finds both already written.
+fn commit_archive_policy(
+    mut tx: store.Tx,
+    t: Tables,
+    name: String,
+    row: DeployRow,
+    policy: store.ArchiveRetentionPolicy,
+) -> Result[(), Refused] {
+    let g = st(store.fetch(tx, t.groups, name))? ?=> |_| Unknown
+    let mut intent = st(store.fetch(tx, t.archive_intents, g.incarnation))?
+        ?=> |_| Missing("archive intent")
+    if intent.opening.policy != policy {
+        if intent.opening.policy.revision + 1u64 != policy.revision {
+            return Error(Denied("the archive policy revision changed before the commit"))
+        }
+        intent.opening.policy = clone(policy)
+        st(store.put(mut tx, t.archive_intents, g.incarnation, intent))?
+    }
+    let Some(d) = view row.request else {
+        return Ok(())
+    }
+    let Some(found) = st(store.fetch(tx, t.requests, d))? else {
+        return Ok(())
+    }
+    if let Done(_) = found.status {
+        return Ok(())
+    }
+    let mut waiting = found
+    waiting.status = Done(AwaitStorePhase(report_of(row, MeasurementLost)))
+    st(store.put(mut tx, t.requests, d, waiting))
+}
+
 fn finish_request(
     mut tx: store.Tx,
     t: Tables,
@@ -1232,7 +1269,8 @@ fn finish_request(
 }
 
 // Writes the group's deploy row; an Installed or Failed outcome is also its request's
-// terminal phase, in the same transaction.
+// terminal phase, in the same transaction. A policy cutover's Installed outcome instead
+// commits the intent's next policy and leaves its request waiting for the receipt.
 fn put_deploy(
     mut tx: store.Tx,
     t: Tables,
@@ -1241,11 +1279,17 @@ fn put_deploy(
     class: operator.Class,
 ) -> Result[(), Refused] {
     let done: Option[operator.Phase] = match row.outcome {
-        Installed => Some(InstalledPhase(
-            row.activation,
-            clone(row.assembly),
-            report_of(row, MeasurementLost),
-        )),
+        Installed => match view row.archive_policy {
+            Some(policy) => {
+                commit_archive_policy(mut tx, t, name, row, policy)?
+                None
+            },
+            None => Some(InstalledPhase(
+                row.activation,
+                clone(row.assembly),
+                report_of(row, MeasurementLost),
+            )),
+        },
         Failed(why) => {
             if let Some(due) = row.cold_due {
                 let _ = mark_clean(mut tx, t, name, row.old, due)?

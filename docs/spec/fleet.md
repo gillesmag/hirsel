@@ -1796,7 +1796,8 @@ capture is refused.
 2. Fleet reads the selection with a fresh challenge, checks it against the
    committed attachment and the Place's assignment, and signs it.
 3. The Catalog checks the signature and inspects lifecycle again under the
-   retention the intent records. It never decodes the request's original ask.
+   retention the plan records: the intent's, or the release's during a policy
+   cutover. It never decodes the request's original ask.
    It then records the signature and releases the launch. A redelivered
    signature releases nothing new.
 4. The first open of the generation the plan names must present an activation
@@ -1817,9 +1818,9 @@ refused as stale. A stale open installs nothing and the child is not routed.
 
 ### A release keeps its archive across the cutover
 
-A later release of the Place, by Begin or as a Stack root, is admitted when it
-keeps the incarnation's `pitr_days` under the committed attachment the archive
-was selected on. The release takes no new registration, intent or decision. Its
+A later release of the Place, by Begin or as a Stack root, that keeps the
+incarnation's `pitr_days` under the committed attachment the archive was
+selected on takes no new registration, intent or decision. Its
 group policy carries the intent's `pitr_days`, so a release that keeps them
 keeps the group's bindings. A release of the same image and desired revision
 already active changes nothing and starts no candidate. A release of a new image
@@ -1864,9 +1865,62 @@ start stays Requested and takes the selection like a wake. If the selection
 cannot be made, no child starts and the group keeps no run, so its next wake
 selects again.
 
-A release is refused `Busy` while the creation's decision has no receipt. A
-release that adds, changes or drops `pitr_days`, or follows a change of
-attachment, is refused `ArchiveCutover`. A policy cutover is not implemented.
+A release is refused `Busy` while the incarnation's current decision has no
+receipt. A release that follows a change of attachment is refused
+`ArchiveCutover`. So is a release that adds `pitr_days` to a group registered
+without it: that is an archive enrollment, not a policy revision.
+
+### A release changes the retention policy
+
+A release that changes or drops the `pitr_days` of a group with a managed
+archive is a policy cutover from the current revision r to r+1. It keeps the one
+archive: the same binding, attachment epoch, sink, lineage, intent and archive
+head. The Catalog's decisions are keyed by group incarnation and policy
+revision, and the incarnation's current decision is the row at the intent's
+revision. Fleet's are keyed by binding ID, attachment epoch and revision.
+
+1. Admission refuses `Busy` while the current decision has no receipt or the
+   Catalog's wall clock is behind that decision's commit time C. It refuses an
+   invalid retention as Register does, and it inspects lifecycle under the new
+   `pitr_days`. It then records the release with the r+1 policy on its deploy
+   row. Dropping is a decision at r+1 with no `pitr_days`; a later `pitr_days`
+   is r+2.
+2. The candidate's selection carries the r+1 policy and is signed as above
+   before OLD is told to cut over.
+3. The commit writes the intent's r+1 policy in the same transaction as the
+   activation. It sends neither `HostStoreAccepted` nor `SelectServing`. The
+   request waits in the `Opening` phase as the group's active request, and a
+   Stack root is not reported installed.
+4. The candidate's first open as the running generation mints the r+1 decision.
+   Its request is the release's, and C is the later of the wall clock and r's C.
+5. Fleet signs the decision, the Runner installs it through its serving archive
+   writer, and the Catalog stores the receipt.
+6. Only then does the Catalog send `HostStoreAccepted` and `SelectServing`, and
+   the request is installed with the receipt in its report.
+
+The policy change is irrevocable at the commit, and the head holds it before the
+candidate takes its first ordinary serving control. A candidate that opens
+before the commit is checked against the r decision for lineage and Store and
+against the deploy row for the policy. It mints nothing, is neither killed nor
+accepted, and the commit applies its open.
+
+An abort before the commit keeps r. No decision exists at r+1, Fleet stored
+nothing, and OLD's restart selects under r. A late signature for the r+1
+selection is stale, and a retried release takes r+1 again.
+
+After the commit there is no abort and no deadline. Until the receipt the group
+is unrouted. A failed signature or head install is asked again on the store
+retry backoff, and a retry of the Begin asks too. A candidate that dies or fails
+to start leaves the request waiting; its restart selects from the intent and its
+first open resumes the stored r+1 decision with the same request, policy and C.
+A Catalog restart in that window kills the unaccepted candidate, because the
+unreceipted decision needs a selection from the current Catalog incarnation, and
+its successor resumes the decision the same way. A further release is refused
+`Busy` until the receipt.
+
+Shortening or dropping keeps the old window as a residual on the archive head,
+so everything committed up to C stays protected for the old duration. The
+Catalog keeps the r decision unchanged. OLD never installs r+1.
 
 ## Fleet time used for managed archive expiry
 
@@ -1884,7 +1938,15 @@ The controller cannot issue a proof on that observation. A replay of an older
 proof can only attest its original lower bound.
 
 The controller checks its maintenance claim before it selects an archive
-launch or signs an archive decision. A Directory controller holds the control
+launch or signs an archive decision. It also checks the policy revision against
+the last decision it stored for the lineage. With none stored, a selection must
+be at revision 1. A selection whose policy differs from the stored decision must
+be at exactly that revision + 1. A decision at r+1 is signed only over a stored
+decision at r whose commit time is no later than its own; the controller stores
+r+1 durably before it signs. A byte-equal replay is signed again. A different
+decision at a stored revision, a skipped revision or an earlier commit time is
+refused `PlacementConflict`. A refused selection leaves the cutover waiting for
+its selection until it aborts; a refused decision is asked again. A Directory controller holds the control
 Store writer lock throughout that tenure. A shared controller also reads the
 control head on each check and compares its StoreId and writer claim with the
 ones it acquired at election. An unavailable head, a restarted controller or a
