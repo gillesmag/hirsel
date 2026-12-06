@@ -72,3 +72,64 @@ fn schedule_snapshot_preserves_space_tags_and_retirement_bits() {
         ],
     );
 }
+
+// A sealer or opener that arrives as its snapshot has no expanded key. Run
+// here rather than from tape, its entries answer Range (tag 2) before they
+// change any state, never Tampered (4), which callers drop and continue past.
+#[test]
+fn restored_keyless_packet_entries_answer_range_and_spend_nothing() {
+    use hirsel_rt_host::{
+        host_file,
+        media::{
+            Origin, hirsel_core_media_drop,
+            packet::{hirsel_core_packet_open, hirsel_core_packet_seal},
+        },
+    };
+    use hirsel_rt_kernel::provider::{Buffer, IoError};
+    use hirsel_tape_format::Cursor;
+    const RANGE: IoError = IoError { tag: 2, code: 0 };
+    const REUSED: IoError = IoError { tag: 1, code: 0 };
+
+    let mut context = context::new(1 << 20);
+    let mut files = host_file::Files::default();
+    context.host_files = files.handle().into();
+    hirsel_rt_kernel::causes::task_start(&mut context).unwrap();
+    let context: *mut Context = &mut context;
+    // TLS 1.3 QUIC, AES-128-GCM, Application space. The sealer's domain 0 and
+    // floor 0 with no highest sequence; the opener carries no more state.
+    let arrive = |tag, ordinal, body: &[u8]| {
+        let origin = Origin::arrived((0, 1, 0), ordinal);
+        restore(tag, origin, &mut Cursor::new(body)).unwrap()
+    };
+    let sealer = arrive(10, 1, &[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let opener = arrive(11, 2, &[0, 0, 2]);
+    let empty = Buffer {
+        data: std::ptr::null_mut(),
+        len: 0,
+        capacity: 0,
+    };
+    let mut bytes = [0u8; 64];
+    // SAFETY: the context, both handles and every carrier outlive each call.
+    unsafe {
+        for _ in 0..2 {
+            let mut buf = Buffer {
+                data: bytes.as_mut_ptr(),
+                len: 8,
+                capacity: bytes.len(),
+            };
+            let sealed = hirsel_core_packet_seal(context, sealer, 0, &mut buf, 0, 0, &empty, 1);
+            // A second seal of sequence 0 is Range again, not Reused: none was spent.
+            assert_ne!(sealed.error, REUSED);
+            assert_eq!((sealed.error, buf.len), (RANGE, 8));
+        }
+        let mut buf = Buffer {
+            data: bytes.as_mut_ptr(),
+            len: 24,
+            capacity: bytes.len(),
+        };
+        let opened = hirsel_core_packet_open(context, opener, 0, 0, &mut buf, 0, 0, &empty, 2);
+        assert_eq!((opened.error, buf.len), (RANGE, 24));
+        hirsel_core_media_drop(context, opener);
+        hirsel_core_media_drop(context, sealer);
+    }
+}

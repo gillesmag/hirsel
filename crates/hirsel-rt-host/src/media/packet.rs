@@ -34,13 +34,20 @@ fn result(answer: Result<usize, PacketError>) -> Outcome {
     }
 }
 
-/// Runs one cipher call. A key that a snapshot left unexpanded is out of
-/// Range, and a size the checks above admitted that the cipher refuses is TooLong.
+/// The key of an entry that runs here rather than answering from tape. A key
+/// that a snapshot left unexpanded is out of Range. Each entry checks it before
+/// it changes any state, so a keyless call leaves its sequence unspent.
+fn key<C>(cipher: &Option<C>) -> Result<&C, PacketError> {
+    cipher.as_ref().ok_or(PacketError::Range)
+}
+
+/// Runs one cipher call. A size the checks above admitted that the cipher
+/// refuses is TooLong.
 fn keyed<C, T, E>(
     cipher: &Option<C>,
     run: impl FnOnce(&C) -> Result<T, E>,
 ) -> Result<T, PacketError> {
-    run(cipher.as_ref().ok_or(PacketError::Range)?).map_err(|_| PacketError::TooLong)
+    run(key(cipher)?).map_err(|_| PacketError::TooLong)
 }
 
 fn range(start: u64, end: u64, len: usize) -> Option<std::ops::Range<usize>> {
@@ -152,10 +159,16 @@ pub unsafe extern "C" fn hirsel_core_packet_seal(
         } else {
             slice::from_raw_parts_mut(buf.data, buf.len)
         };
+        let cipher = match key(&sealer.cipher) {
+            Ok(cipher) => cipher,
+            Err(error) => return result(Err(error)),
+        };
         let (header, body) = initialized.split_at_mut(aad.end);
         let sealed = with_aad(&*context, sealer.algorithm, &header[aad], extra, |aad| {
             sealer.counter.commit(seq);
-            keyed(&sealer.cipher, |c| c.seal(nonce, aad, body))
+            cipher
+                .seal(nonce, aad, body)
+                .map_err(|_| PacketError::TooLong)
         })
         .and_then(std::convert::identity);
         match sealed {
@@ -266,10 +279,17 @@ pub unsafe extern "C" fn hirsel_core_packet_seal_into(
             }
             return answer;
         }
+        let cipher = match key(&sealer.cipher) {
+            Ok(cipher) => cipher,
+            Err(error) => return result(Err(error)),
+        };
         let tail = spare(dst, append);
         let sealed = with_aad(&*context, sealer.algorithm, header, extra, |aad| {
             sealer.counter.commit(seq);
-            keyed(&sealer.cipher, |c| c.seal_into(nonce, aad, plain, tail)).map(|()| append)
+            cipher
+                .seal_into(nonce, aad, plain, tail)
+                .map(|()| append)
+                .map_err(|_| PacketError::TooLong)
         })
         .and_then(std::convert::identity);
         if sealed.is_ok() {
@@ -358,16 +378,20 @@ pub unsafe extern "C" fn hirsel_core_packet_open(
                     },
                     &mut target,
                     |out| {
+                        let cipher = match key(&opener.cipher) {
+                            Ok(cipher) => cipher,
+                            Err(error) => return result(Err(error)),
+                        };
                         if reason == 1 {
                             return tampered(reason);
                         }
                         let body = slice::from_raw_parts_mut(out.data, sealed_len);
-                        match opener.cipher.as_ref().map(|c| c.open(nonce, aad, body)) {
-                            Some(Ok(_)) => {
+                        match cipher.open(nonce, aad, body) {
+                            Ok(_) => {
                                 out.len = plain;
                                 result(Ok(plain))
                             }
-                            _ => tampered(reason),
+                            Err(_) => tampered(reason),
                         }
                     },
                     site,
@@ -388,12 +412,13 @@ pub unsafe extern "C" fn hirsel_core_packet_open(
         } else {
             slice::from_raw_parts_mut(buf.data, buf.len)
         };
+        let cipher = match key(&opener.cipher) {
+            Ok(cipher) => cipher,
+            Err(error) => return result(Err(error)),
+        };
         let (header, body) = initialized.split_at_mut(aad.end);
         let opened = with_aad(&*context, opener.algorithm, &header[aad], extra, |aad| {
-            opener
-                .cipher
-                .as_ref()
-                .ok_or(PacketError::Tampered)?
+            cipher
                 .open(nonce, aad, body)
                 .map_err(|_| PacketError::Tampered)
         })
@@ -483,20 +508,20 @@ pub unsafe extern "C" fn hirsel_core_packet_open_into(
                     },
                     &mut target,
                     |out| {
+                        let cipher = match key(&opener.cipher) {
+                            Ok(cipher) => cipher,
+                            Err(error) => return result(Err(error)),
+                        };
                         if reason == 1 {
                             return tampered(reason);
                         }
                         let tail = spare(out, bytes);
-                        match opener
-                            .cipher
-                            .as_ref()
-                            .map(|c| c.open_into(nonce, aad, sealed, tail))
-                        {
-                            Some(Ok(())) => {
+                        match cipher.open_into(nonce, aad, sealed, tail) {
+                            Ok(()) => {
                                 out.len = bytes;
                                 result(Ok(bytes))
                             }
-                            _ => tampered(reason),
+                            Err(_) => tampered(reason),
                         }
                     },
                     site,
@@ -508,12 +533,13 @@ pub unsafe extern "C" fn hirsel_core_packet_open_into(
             }
             return answer;
         }
+        let cipher = match key(&opener.cipher) {
+            Ok(cipher) => cipher,
+            Err(error) => return result(Err(error)),
+        };
         let tail = spare(dst, bytes);
         let opened = with_aad(&*context, opener.algorithm, &src[aad], extra, |aad| {
-            opener
-                .cipher
-                .as_ref()
-                .ok_or(PacketError::Tampered)?
+            cipher
                 .open_into(nonce, aad, sealed, tail)
                 .map(|()| bytes)
                 .map_err(|_| PacketError::Tampered)
