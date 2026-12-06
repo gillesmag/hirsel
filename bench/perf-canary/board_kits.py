@@ -94,7 +94,7 @@ def checkbox_kit(kit, work, source, artifacts, cargo, inputs):
     kit.mkdir()
     from library_root import library_root
 
-    libraries = library_root(work / "libraries", ("checkbox", "checkbox_rules", "wasm_numbers", "runner", "store"), {})
+    libraries = library_root(work / "libraries", ("checkbox", "checkbox_rules", "wasm_numbers", "runner", "store", "claim_rule"), {})
     executable, wants = prepare(work / "checkbox", artifacts, libraries=libraries)
     rust = source / "bench/wire"
     vendor(rust, inputs)

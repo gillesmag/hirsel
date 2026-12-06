@@ -39,7 +39,7 @@ def run(command, *, expected=None, json_output=False):
 
 
 def runner_fixture_sources(work, compiler):
-    hcfg.workspace(work, ["runner", "store"])
+    hcfg.workspace(work, ["runner", "store", "claim_rule"])
     source = work / "runner"
     declared = hcfg.package(RUNNER, compiler)
     tests = declared["tests"]["sources"]
@@ -48,8 +48,9 @@ def runner_fixture_sources(work, compiler):
     for path in ["hirsel.hcfg", *existing, *tests]:
         (source / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(RUNNER / path, source / path)
-    shutil.copytree(RUNNER.parent / "store", work / "store",
-                    ignore=shutil.ignore_patterns(".hirsel-core"))
+    for package in ("store", "claim_rule"):
+        shutil.copytree(RUNNER.parent / package, work / package,
+                        ignore=shutil.ignore_patterns(".hirsel-core"))
     manifest_file = source / "hirsel.hcfg"
     sources = ", ".join(f"({json.dumps(path)}, {json.dumps(module)})" for path, module in (tests | existing).items())
     bindings = []

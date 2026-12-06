@@ -143,7 +143,7 @@ def scratch_libraries(work, case, mutant):
         changed[module] = replace(changed.get(module, (PROGRAMS / paths[module]).read_text()), before, after)
     if not changed:
         return ROOT / "core"
-    return library_root(work / "libraries", ("store", "runner", "checkbox", "checkbox_rules", "wasm_numbers"),
+    return library_root(work / "libraries", ("claim_rule", "store", "runner", "checkbox", "checkbox_rules", "wasm_numbers"),
                         {paths[module]: text for module, text in changed.items()})
 
 
