@@ -1,4 +1,10 @@
 //! A lexical account stays on the task stack until a child needs its identity.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use hirsel_core_layout::abi_layout;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -111,6 +117,7 @@ impl Bounds {
 
     #[cold]
     fn spill(&mut self, second: Bound) {
+        #[expect(clippy::expect_used, reason = "spill follows an inline scope")]
         let first = self.pop().expect("one inline scope");
         *self = Self::Nested(vec![first, second]);
     }
@@ -168,13 +175,14 @@ impl Bound {
 /// running parent's prepaid window remains with that fiber until it suspends.
 pub fn promote(stack: &mut [Bound]) -> Option<Arc<Account>> {
     let start = stack.iter().rposition(|b| matches!(b, Bound::Shared(_)));
-    let mut parent = start.map(|i| match &stack[i] {
-        Bound::Shared(account) => account.clone(),
-        Bound::Inline { .. } => unreachable!(),
+    let mut parent = start.and_then(|i| match &stack[i] {
+        Bound::Shared(account) => Some(account.clone()),
+        Bound::Inline { .. } => None,
     });
+    // Every bound after the last shared one is inline.
     for bound in &mut stack[start.map_or(0, |i| i + 1)..] {
         let Bound::Inline { id, balance } = *bound else {
-            unreachable!()
+            continue;
         };
         if let Some(funder) = &parent {
             funder.participate();
@@ -371,6 +379,7 @@ fn flush(context: &mut Context) {
 
 /// Lend the running fiber the rest of its slice the innermost account funds.
 fn draw(context: &mut Context) -> u64 {
+    #[expect(clippy::expect_used, reason = "a funded fiber has an account")]
     let current = context.step_bounds.last_mut().expect("a step account");
     let window = current.with_balance(|b| {
         let window = b.available().min(context.step_slice_tail);
@@ -491,6 +500,7 @@ pub fn leave(context: &mut Context) {
             context.step_bounds = Bounds::Empty;
         } else {
             context.steps -= window as i64;
+            #[expect(clippy::expect_used, reason = "the scope being closed is open")]
             let bound = context.step_bounds.pop().expect("an open step scope");
             bound.close(window, context.step_bounds.last_mut());
         }
@@ -539,6 +549,7 @@ pub unsafe extern "C" fn hirsel_core_step_enter_at(
 #[inline(never)]
 fn fund_nested(context: &mut Context, steps: u64, _site: u64) -> bool {
     flush(context);
+    #[expect(clippy::unwrap_used, reason = "a funded fiber has an account")]
     let current = context.step_bounds.last_mut().unwrap();
     let admitted = current.with_balance(|b| {
         if b.available() < steps {
@@ -592,6 +603,7 @@ pub unsafe extern "C" fn hirsel_core_step_leave(context: *mut Context) {
 pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> bool {
     // SAFETY: the caller owns this task and an entered scope.
     let context = unsafe { &mut *context };
+    #[expect(clippy::expect_used, reason = "catch runs in an entered scope")]
     let id = context.step_bounds.last().expect("an open step scope").id();
     let caught = context.causes.iter().next().is_some()
         && context
@@ -607,6 +619,7 @@ pub unsafe extern "C" fn hirsel_core_step_catch(context: *mut Context) -> bool {
             unsafe { &mut (*context.active_resource).cell }
         };
         if obligation.is_none() {
+            #[expect(clippy::expect_used, reason = "a caught chain has a primary")]
             let mut cell = chain.take_first().expect("a caught chain's primary cell");
             // SAFETY: cell is exclusively owned and being recycled into an empty obligation.
             unsafe {
@@ -658,6 +671,7 @@ pub unsafe fn take_work(context: *mut Context, work: Work, units: &[u64], site: 
         return false;
     }
     if let Some(before) = before {
+        #[expect(clippy::expect_used, reason = "work keeps its step bound")]
         let after = remaining(unsafe { &*context }).expect("work keeps its step bound");
         work.assert_ceiling(units, before - after);
     }
@@ -721,6 +735,7 @@ pub unsafe extern "C" fn hirsel_core_step_out(context: *mut Context, site: u64) 
         if let Some(obs) = &mut ctx.step_observation {
             obs.refusal.get_or_insert(site);
         }
+        #[expect(clippy::unwrap_used, reason = "a refusal has an open scope")]
         let current = ctx.step_bounds.last_mut().unwrap();
         current.with_balance(|b| b.exhausted = true);
         let id = current.id();

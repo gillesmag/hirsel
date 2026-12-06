@@ -2,6 +2,12 @@
 //! a chain allocate nothing. Message ownership moves into the cell (FAIL-10).
 //! Loaded-release literal and source metadata are carried through an aligned
 //! counted owner word at offset 40 (PACK-9.7, L2).
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use hirsel_core_layout::abi_layout;
 #[path = "causes_owner.rs"]
@@ -31,6 +37,7 @@ unsafe fn drop_string(message: &StringMessage) {
     // FORM #48: capacity alone says whether the moved carrier owns a block; one at
     // or above 2^63 is another cause kind (FORM #75).
     if message.capacity != 0 && message.capacity < abi_layout::CAUSE_KIND_START {
+        #[expect(clippy::unwrap_used, reason = "a small capacity fits a seq")]
         // SAFETY: positive capacity guarantees the transferred live owned buffer.
         unsafe {
             block::free(
@@ -615,6 +622,7 @@ pub unsafe fn record_capacity(context: &mut Context, capacity: Capacity, site: u
 #[cold]
 #[inline(never)]
 fn take_cell(context: &mut Context) -> OwnedCell {
+    #[expect(clippy::unwrap_used, reason = "take_cell follows a held cell")]
     let cell = if context.active_resource.is_null() {
         context.primary.take().unwrap()
     } else {
@@ -789,7 +797,9 @@ pub unsafe fn finalizer_begin(context: &mut Context, pointer: std::ptr::NonNull<
     // SAFETY: the emitter supplies the live resource's uniquely owned metadata.
     let resource = unsafe { &mut *block::resource(pointer) };
     resource.previous_resource = context.active_resource;
-    resource.previous = Some(context.swap_funding(resource.grant.take().unwrap()));
+    #[expect(clippy::unwrap_used, reason = "a resource holds its grant")]
+    let grant = resource.grant.take().unwrap();
+    resource.previous = Some(context.swap_funding(grant));
     // SAFETY: the state stays alive through finalizer_end and field cleanup.
     context.active_resource = unsafe { block::resource(pointer) };
     context
@@ -815,6 +825,7 @@ pub unsafe fn finalizer_end(context: &mut Context, pointer: std::ptr::NonNull<u8
         drop(resource.cell.take());
     }
     context.current.handover(resource.creator);
+    #[expect(clippy::unwrap_used, reason = "finalizer_begin set previous")]
     context.swap_funding(resource.previous.take().unwrap());
     context.active_resource = resource.previous_resource;
     context.current.normalize();
@@ -892,6 +903,7 @@ pub unsafe fn resource_step(
             .cast::<u8>()
             .sub(std::mem::offset_of!(Resource, holder))
             .cast::<Resource>();
+        #[expect(clippy::expect_used, reason = "a begun resource has a recipe")]
         let recipe = (*resource).recipe.expect("a begun resource");
         if !recipe(context, (*resource).payload, &mut (*resource).cursor, list) {
             return false;
@@ -930,6 +942,7 @@ unsafe fn free_unused_resource(
 ) {
     // SAFETY: the caller has exclusive custody of the resource and its grant.
     unsafe {
+        #[expect(clippy::unwrap_used, reason = "the caller holds the grant")]
         let storage = charge - 32 - (*resource).grant.as_ref().unwrap().available();
         resource_free(pointer, storage);
     }

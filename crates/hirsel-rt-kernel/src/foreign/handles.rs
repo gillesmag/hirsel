@@ -1,5 +1,11 @@
 //! FFI-6: the pointer index is retired at issue and the ordinal at delivery.
 //! Reserved slots account for every make in flight, so delivery allocates nothing.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Kind, Parameter, RELEASE_WAIT_OP};
 use crate::tasks::{self, Outside};
 use crate::{
@@ -100,7 +106,10 @@ impl Operands {
             } else {
                 unsafe { std::slice::from_raw_parts(self.parameters, self.count) }
             };
-            let mut state = table.0.lock().unwrap();
+            let mut state = table
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // SAFETY: descriptor and args are the caller's pinned operands.
             match unsafe { state.preflight(context, self, params) } {
                 Preflight::Ready => return 0,
@@ -121,8 +130,12 @@ impl Operands {
     pub unsafe fn rollback(self) {
         // SAFETY: preflight owns these in-flight handles and any reservation.
         unsafe {
-            let mut state = (*self.table).0.lock().unwrap();
+            let mut state = (*self.table)
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.for_handles(|word, _| {
+                #[expect(clippy::unwrap_used, reason = "preflight marked these handles")]
                 state.entries.get_mut(&(*word)[0]).unwrap().make_live();
             });
             if self.result.is_some() {
@@ -137,7 +150,10 @@ impl Operands {
         if self.release {
             // SAFETY: release preflight marked the single handle in flight.
             unsafe {
-                let mut state = (*self.table).0.lock().unwrap();
+                let mut state = (*self.table)
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 state
                     .pointers
                     .remove(&(self.instance, (*self.arguments)[1]));
@@ -165,11 +181,15 @@ impl Operands {
     pub unsafe fn deliver(self, bits: u64) -> Outcome {
         // SAFETY: this call owns each in-flight operand and its result reservation.
         unsafe {
-            let mut state = (*self.table).0.lock().unwrap();
+            let mut state = (*self.table)
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.release {
                 state.remove((*self.arguments)[0]).wake_releases();
             } else {
                 self.for_handles(|word, _| {
+                    #[expect(clippy::unwrap_used, reason = "preflight marked these handles")]
                     state.entries.get_mut(&(*word)[0]).unwrap().make_live();
                 });
             }
@@ -218,6 +238,7 @@ impl Handle {
             unsafe {
                 next = (*link.0).next.take();
                 (*link.0).armed = false;
+                #[expect(clippy::unwrap_used, reason = "an armed waiter has its job")]
                 (*link.0).outside.as_ref().unwrap().ready((*link.0).token);
             }
         }
@@ -275,6 +296,7 @@ impl Table {
                 return Preflight::Stop(stop);
             }
             call.for_handles(|word, _| {
+                #[expect(clippy::unwrap_used, reason = "preflight checked each handle")]
                 let handle = self.entries.get_mut(&(*word)[0]).unwrap();
                 handle.in_flight = true;
                 (*word)[1] = handle.pointer;
@@ -322,6 +344,7 @@ impl Table {
     }
 
     fn remove(&mut self, ordinal: u64) -> Handle {
+        #[expect(clippy::unwrap_used, reason = "callers remove a held handle")]
         let handle = self.entries.remove(&ordinal).unwrap();
         if let Some(older) = self.entries.get_mut(&handle.older) {
             older.newer = handle.newer;
@@ -339,7 +362,7 @@ impl Handles {
     pub fn kind(&self, ordinal: u64) -> Option<&'static Kind> {
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entries
             .get(&ordinal)
             .map(|handle| handle.kind)
@@ -348,7 +371,10 @@ impl Handles {
     /// FFI-13: a mechanical release skips an orphaned handle and consumes it.
     /// Whether it did.
     pub fn consume_orphan(&self, ordinal: u64) -> bool {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.entries.get(&ordinal).is_some_and(|h| h.orphaned) {
             return false;
         }
@@ -359,7 +385,10 @@ impl Handles {
     /// FFI-13: a discarded instance's live and in-flight handles are
     /// orphaned, and a call that made none returns its reservation.
     pub fn orphan(&self, instance: u64, reserved: bool) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if reserved {
             state.reserved -= 1;
         }
@@ -376,7 +405,10 @@ impl Handles {
     /// FFI-13: at its task's end an instance is dropped, and its handles are
     /// consumed with no release.
     pub fn consume(&self, instance: u64) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ordinals: Vec<u64> = state
             .entries
             .iter()
@@ -391,7 +423,10 @@ impl Handles {
 
     /// Take the most recently made remaining obligation after the last task.
     pub fn pop(&self) -> Option<(&'static Kind, Argument)> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ordinal = state.newest;
         let handle = state.entries.get(&ordinal)?;
         let pointer = handle.pointer;
@@ -428,7 +463,10 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
         // SAFETY: the caller pins this frame. The table lock owns all changes
         // to its wait link and recognizes a delivered use before reserving it.
         unsafe {
-            let mut state = (*(*link.0).operands.table).0.lock().unwrap();
+            let mut state = (*(*link.0).operands.table)
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let frame = &mut *link.0;
             let parameter = &*frame.operands.parameters;
             debug_assert!(!parameter.dir && frame.operands.count == 1);
@@ -450,6 +488,7 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
                 Preflight::Wait => {
                     if !frame.armed {
                         let ordinal = (*frame.operands.arguments)[0];
+                        #[expect(clippy::unwrap_used, reason = "preflight checked the handle")]
                         let handle = state.entries.get_mut(&ordinal).unwrap();
                         frame.outside.get_or_insert_with(Outside::begin);
                         frame.token = token;
@@ -476,9 +515,11 @@ unsafe fn wait_for_use(context: *mut Context, operands: Operands, site: u64) -> 
         }
     }
 
+    #[expect(clippy::unreachable, reason = "release issues synchronously")]
     unsafe extern "C" fn resume(_: *mut u8, _: *mut Request, _: u64) -> Step {
         unreachable!("release eligibility yields a synchronous issue");
     }
+    #[expect(clippy::unreachable, reason = "a release is not cancellable")]
     unsafe extern "C" fn abort(_: *mut u8, _: *mut Request, _: u64, _: u8) -> Outcome {
         unreachable!("a release is not cancellable");
     }

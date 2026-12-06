@@ -86,6 +86,7 @@ const _: () = assert!(std::mem::offset_of!(Cell, cause) == 0);
 impl Cell {
     /// The diagnostic stays in the cell across cleanup and task join: an unwrap's
     /// error and a failed `assert`'s operands (PROG-3).
+    #[expect(clippy::expect_used, reason = "a cell holds bounded UTF-8")]
     pub fn detail(&self) -> hirsel_core_layout::show::AbortDetail {
         let text = if self.cause.kind() == crate::cause::UNWRAP && self.cause.message.len != 0 {
             let message = &self.cause.message;
@@ -168,6 +169,7 @@ fn assert_bytes(cell: &Cell) -> &[u8] {
 /// A failed `assert`'s operand detail, read from the cell that holds `cause`.
 /// # Safety
 /// `cause` is the cause of a live [`Cell`].
+#[expect(clippy::expect_used, reason = "a cell holds UTF-8 detail")]
 pub unsafe fn assert_detail(cause: &crate::cause::Cause) -> &str {
     if !cause.is_assert() {
         return "";

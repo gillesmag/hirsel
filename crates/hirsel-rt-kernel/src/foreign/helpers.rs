@@ -1,5 +1,11 @@
 //! One run owns its helpers. Scheduler callbacks reserve a lane in FIFO order;
 //! the helper itself checks cancellation at issue and delivers before freeing it.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Invocation, RELEASE_WAIT_OP, WAIT_OP};
 use crate::Joined;
 use crate::tasks::{self, Outside};
@@ -104,7 +110,11 @@ impl Helpers {
     }
 
     pub(super) fn close(&self) {
-        self.shared.state.lock().unwrap().closing = true;
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closing = true;
         self.shared.work.notify_all();
     }
 
@@ -112,10 +122,14 @@ impl Helpers {
         drop(
             self.shared
                 .work
-                .wait_while(self.shared.state.lock().unwrap(), |state| {
-                    state.slots.iter().any(|slot| matches!(slot, Slot::Running))
-                })
-                .unwrap(),
+                .wait_while(
+                    self.shared
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    |state| state.slots.iter().any(|slot| matches!(slot, Slot::Running)),
+                )
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
     }
 
@@ -249,7 +263,10 @@ impl State {
             && self.free_slot().is_some()
         {
             // SAFETY: a queued frame has a wake token and cannot retire under the lock.
-            unsafe { (*link.0).outside.as_ref().unwrap().ready((*link.0).token) };
+            #[expect(clippy::unwrap_used, reason = "a queued frame has its job")]
+            unsafe {
+                (*link.0).outside.as_ref().unwrap().ready((*link.0).token)
+            };
         }
     }
 }
@@ -260,7 +277,10 @@ impl Shared {
         let _worker_profile = crate::prof::Worker::enter();
         loop {
             let (index, link, invocation, cancelled) = {
-                let mut state = self.state.lock().unwrap();
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 loop {
                     if state.closing {
                         return;
@@ -280,7 +300,10 @@ impl Shared {
                             .is_some_and(|flag| flag.load(Ordering::Acquire));
                         break (index, link, call.invocation, cancelled);
                     }
-                    state = self.work.wait(state).unwrap();
+                    state = self
+                        .work
+                        .wait(state)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
             };
             // SAFETY: this worker owns the transition out of the submitted
@@ -299,12 +322,16 @@ impl Shared {
                     invocation.issue()
                 }
             };
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.slots[index] = Slot::Free;
             // SAFETY: the active slot pins the task's frame through delivery.
             // Its result lock makes the C writes visible to the resumed task.
             unsafe {
                 (*link.0).outcome = Some(outcome);
+                #[expect(clippy::unwrap_used, reason = "an active slot has its job")]
                 let outside = (*link.0).outside.take().unwrap();
                 outside.ready((*link.0).token);
                 if !state.closing {
@@ -324,7 +351,10 @@ unsafe extern "C" fn wait(raw: *mut u8, _: *mut Request, token: u64) -> Wait {
     // mutex owns its queue links and no helper can access it before issue.
     unsafe {
         let shared = &*(*link.0).shared;
-        let mut state = shared.state.lock().unwrap();
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if (*link.0).outside.is_none() {
             (*link.0).token = token;
             (*link.0).outside = Some(Outside::begin());
@@ -351,8 +381,13 @@ unsafe extern "C" fn issue(raw: *mut u8, _: *mut Request, _: u64) -> Step {
     // SAFETY: the task reserved this slot in wait and pins the frame.
     unsafe {
         let shared = &*(*link.0).shared;
-        let mut state = shared.state.lock().unwrap();
-        state.slots[(*link.0).slot.unwrap()] = Slot::Submitted(link);
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[expect(clippy::unwrap_used, reason = "wait reserved this slot")]
+        let slot = (*link.0).slot.unwrap();
+        state.slots[slot] = Slot::Submitted(link);
         shared.work.notify_one();
     }
     Step {
@@ -365,7 +400,10 @@ unsafe extern "C" fn resume(raw: *mut u8, _: *mut Request, _: u64) -> Step {
     let call = raw.cast::<Call>();
     // SAFETY: the parked task still owns the frame; reads share the result lock.
     unsafe {
-        let _state = (*(*call).shared).state.lock().unwrap();
+        let _state = (*(*call).shared)
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match (*call).outcome {
             Some(outcome) => Step {
                 outcome,
@@ -384,7 +422,10 @@ unsafe extern "C" fn abort(raw: *mut u8, _: *mut Request, _: u64, _: u8) -> Outc
     // SAFETY: only W cancellation can enter this callback. No helper owns
     // the frame. A wait that just returned Ready can have reserved a slot.
     unsafe {
-        let mut state = (*(*link.0).shared).state.lock().unwrap();
+        let mut state = (*(*link.0).shared)
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(slot) = (*link.0).slot.take() {
             state.slots[slot] = Slot::Free;
         } else {

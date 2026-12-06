@@ -1,5 +1,11 @@
 //! Foreign-call descriptors pinned by a native execution, and the common
 //! native boundary for the C thunks emitted by the linker.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::host::envelope::HostEnvelope;
 use crate::{Context, cause, provider::Outcome, tasks};
 use hirsel_core_ids::{ForeignThread, foreign_settings::ForeignSettings};
@@ -192,6 +198,7 @@ impl<'a> Plan<'a> {
 }
 
 impl Run {
+    #[expect(clippy::expect_used, reason = "a waits call has its pool")]
     fn pool(&self, interface: u32) -> &helpers::Helpers {
         match interface {
             0 => self.helpers.as_ref(),
@@ -288,6 +295,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_deliver_float(
                     }
                 }
             }
+            #[expect(clippy::unreachable, reason = "the emitter fixes the width")]
             _ => unreachable!("foreign float element width"),
         }
     }
@@ -517,6 +525,7 @@ pub unsafe extern "C" fn hirsel_core_foreign_cleanup(
                     2 => u64::from(ptr.cast::<u16>().read_unaligned()),
                     4 => u64::from(ptr.cast::<u32>().read_unaligned()),
                     8 => ptr.cast::<u64>().read_unaligned(),
+                    #[expect(clippy::unreachable, reason = "the emitter fixes the width")]
                     _ => unreachable!("foreign cleanup tag width"),
                 }
             }
@@ -638,6 +647,7 @@ pub unsafe fn refuse(context: *mut Context, site: u64, status: u8) -> u8 {
         handles::ALREADY_HELD => b"foreign pointer already held",
         handles::NEEDS_HOST_DIR => b"foreign call needs a host Dir",
         handles::DISCARDED => b"foreign instance discarded",
+        #[expect(clippy::unreachable, reason = "handles emit only these codes")]
         _ => unreachable!("foreign handle refusal"),
     };
     // SAFETY: the literal is static.
