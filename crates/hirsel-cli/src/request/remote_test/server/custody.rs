@@ -153,6 +153,10 @@ impl Custody {
             .as_file()
             .set_permissions(fs::Permissions::from_mode(0o640))
             .map_err(|_| 503u16)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "/run is tmpfs: publishes nothing a reader trusts after a crash"
+        )]
         input
             .persist(Path::new(RUNTIME).join("input"))
             .map_err(|_| 503u16)?;

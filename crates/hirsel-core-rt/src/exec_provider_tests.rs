@@ -619,6 +619,10 @@ fn exec_provider_refuses_post_launch_modification_replacement_and_symlink_swap()
         // Replacement by a new inode must also be refused.
         let replacement = root.join("replacement-bin");
         std::fs::copy(&altered, &replacement).unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test rig: races a rename; publishes nothing a reader trusts after a crash"
+        )]
         std::fs::rename(&replacement, &pinned).unwrap();
         assert_ne!(std::fs::metadata(&pinned).unwrap().ino(), original_ino);
         let replaced = spawn(context, 706);

@@ -176,11 +176,11 @@ fn identity_file(
                 .as_file()
                 .set_permissions(fs::Permissions::from_mode(0o600))?;
             generate(staged.as_file_mut())?;
-            staged.as_file().sync_all()?;
-            match staged.persist_noclobber(&path) {
-                Ok(_) => File::open(dir)?.sync_all()?,
-                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => (),
-                Err(e) => return Err(e.error),
+            let (_, staged) = staged.into_parts();
+            match hirsel_host_tools::durable_publish_new(&staged, &path) {
+                Ok(()) => drop(staged.keep()?),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e),
             }
             read_private(&path)
         }
@@ -238,11 +238,9 @@ fn save(dir: &Path, name: String, pin: Pin) -> Result<(), Failure> {
     contexts.active = Some(name);
     let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(Failure::io)?;
     serde_json::to_writer(&mut staged, &contexts).map_err(Failure::context)?;
-    staged.as_file().sync_all().map_err(Failure::io)?;
-    staged.persist(&path).map_err(|e| Failure::io(e.error))?;
-    File::open(dir)
-        .and_then(|dir| dir.sync_all())
-        .map_err(Failure::io)
+    let (_, staged) = staged.into_parts();
+    hirsel_host_tools::durable_publish(&staged, &path).map_err(Failure::io)?;
+    staged.keep().map(drop).map_err(|e| Failure::io(e.error))
 }
 
 pub(crate) fn login(

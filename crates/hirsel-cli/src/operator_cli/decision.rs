@@ -339,12 +339,10 @@ impl Approval {
         let mut file = tempfile::NamedTempFile::new_in(dir).map_err(Failure::io)?;
         file.write_all(self.contents.as_bytes())
             .map_err(Failure::io)?;
-        file.as_file().sync_all().map_err(Failure::io)?;
-        file.persist_noclobber(path)
-            .map_err(|e| Failure::input("approve", e.error))?;
-        File::open(dir)
-            .and_then(|dir| dir.sync_all())
-            .map_err(Failure::io)
+        let (_, staged) = file.into_parts();
+        hirsel_host_tools::durable_publish_new(&staged, path)
+            .map_err(|e| Failure::input("approve", e))?;
+        staged.keep().map(drop).map_err(|e| Failure::io(e.error))
     }
 }
 

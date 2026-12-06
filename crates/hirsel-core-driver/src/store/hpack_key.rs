@@ -109,6 +109,10 @@ fn load_or_create(path: &Path) -> io::Result<[u8; 32]> {
         .map_err(named)?;
     staged.write_all(&key).map_err(named)?;
     commit_work::sync(staged.as_file()).map_err(named)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable publish by hand: commit_work::sync syncs the key and its directory per the Store's sync setting"
+    )]
     match staged.persist_noclobber(path) {
         Ok(_) => File::open(parent)
             .and_then(|dir| commit_work::sync(&dir))

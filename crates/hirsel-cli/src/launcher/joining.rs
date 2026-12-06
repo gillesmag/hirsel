@@ -296,6 +296,10 @@ fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Res
             // rename retires all of it; a kill after that leaves only the trash, which the
             // next attempt sweeps.
             let trash = sibling(config, "trash")?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "retires a name before deleting it; publishes nothing a reader trusts after a crash"
+            )]
             fs::rename(config, &trash)?;
             sync_dir(parent(config)?)?;
             retire(&trash)?;

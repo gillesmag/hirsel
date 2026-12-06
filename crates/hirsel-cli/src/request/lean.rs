@@ -994,6 +994,7 @@ fn write_output(
         write(&mut buffer)?;
         buffer.flush().map_err(|error| error.to_string())?;
     }
-    file.persist(output).map_err(|error| error.to_string())?;
-    Ok(())
+    let (_, staged) = file.into_parts();
+    hirsel_host_tools::durable_publish(&staged, output).map_err(|error| error.to_string())?;
+    staged.keep().map(drop).map_err(|error| error.to_string())
 }

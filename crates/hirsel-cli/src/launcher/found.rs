@@ -86,9 +86,7 @@ fn identity(state: &Path) -> Result<(), Error> {
             ("assign.pub", pair.public_key().as_ref()),
         ],
     )?;
-    File::open(tmp.path())?.sync_all()?;
-    fs::rename(tmp.path(), path)?;
-    File::open(state)?.sync_all()?;
+    hirsel_host_tools::durable_publish(tmp.path(), &path)?;
     Ok(())
 }
 

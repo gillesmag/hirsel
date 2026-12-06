@@ -91,6 +91,10 @@ pub(crate) fn exchange_control_store(dir: &std::fs::File) -> std::io::Result<()>
     // Both names are in the pinned state directory. Linux atomically exchanges
     // a nonempty directory with a regular file, without a missing-name interval.
     let fd = std::os::fd::AsRawFd::as_raw_fd(dir);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable exchange by hand: retired-control was durably published, dir synced below"
+    )]
     let result = unsafe {
         libc::renameat2(
             fd,

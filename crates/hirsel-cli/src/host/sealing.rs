@@ -116,11 +116,11 @@ fn host_key_for_uid(create: bool, config: Option<&Path>, uid: u32) -> io::Result
     if create && !path.try_exists()? {
         let mut staged = tempfile::NamedTempFile::new_in(&dir)?;
         staged.write_all(&fresh()[..])?;
-        staged.as_file().sync_all()?;
-        match staged.persist_noclobber(&path) {
-            Ok(_) => File::open(&dir)?.sync_all()?,
-            Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => (),
-            Err(err) => return Err(err.error),
+        let (_, staged) = staged.into_parts();
+        match hirsel_host_tools::durable_publish_new(&staged, &path) {
+            Ok(()) => drop(staged.keep()?),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(err) => return Err(err),
         }
     }
     let mut file = OpenOptions::new()

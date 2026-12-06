@@ -116,7 +116,7 @@ fn save(store: &Path, checkpoints: &Path, name: &str) -> io::Result<Copied> {
     fs::create_dir(&partial)?;
     let copied = copy_tree(store, &partial)?;
     remove(&checkpoints.join(name))?;
-    fs::rename(&partial, checkpoints.join(name))?;
+    hirsel_host_tools::durable_publish(&partial, &checkpoints.join(name))?;
     Ok(copied)
 }
 

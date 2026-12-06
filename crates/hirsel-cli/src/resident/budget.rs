@@ -36,6 +36,7 @@
 //! one-shot compile runs in the client's own process, under its terminal.
 use super::{Request, Toolchain, read_message, refuse, write_message};
 use hirsel_core_driver::store::Scratch;
+use hirsel_rt_kernel::Joined;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ffi::CString;
@@ -153,7 +154,7 @@ impl Watch {
     /// The request ended: what the watcher holds.
     pub(super) fn end(self) -> Watched {
         let _ = self.end.send(());
-        self.thread.join().expect("the watcher never panics")
+        self.thread.joined()
     }
 }
 

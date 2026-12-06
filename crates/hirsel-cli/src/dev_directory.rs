@@ -408,6 +408,10 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
         .prefix(".retired-")
         .tempdir_in(path.parent().expect("store has a parent"))?;
     let detached = retired.path().join("store");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retires a name before deleting it; publishes nothing a reader trusts after a crash"
+    )]
     fs::rename(path, &detached)?;
     if !open_dir(&detached)
         .and_then(|dir| id(&dir))
@@ -415,6 +419,10 @@ fn retire(path: &Path, runtime: &Path) -> io::Result<()> {
     {
         // A replacement raced the rename. Keep it even if the old name has
         // since been recreated.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "keeps a raced replacement out of the deletion; publishes nothing a reader trusts after a crash"
+        )]
         let _ = retired.keep();
         return Err(io::Error::other("store replaced during retirement"));
     }

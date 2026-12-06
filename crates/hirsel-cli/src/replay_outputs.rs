@@ -119,6 +119,26 @@ pub(crate) fn execute_with(
         if status.success() {
             fs::unlinkat(&files, "complete-v1", AtFlags::empty()).map_err(|error|
                 io::Error::other(format!("replay sealed but output export is incomplete or unsupported by this image: {error}")))?;
+            // Invariant D across descriptors: sync each output and the
+            // directory, rename without replacing, then sync the parent.
+            for entry in Dir::read_from(&files)? {
+                let entry = entry?;
+                if entry.file_type() == fs::FileType::RegularFile {
+                    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+                    File::from(fs::openat(
+                        &files,
+                        entry.file_name(),
+                        flags,
+                        Permissions::empty(),
+                    )?)
+                    .sync_all()?;
+                }
+            }
+            files.sync_all()?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "durable_publish_new by hand between descriptors: synced above, parent synced below"
+            )]
             fs::renameat_with(
                 &stage.private,
                 FILES,
@@ -126,6 +146,7 @@ pub(crate) fn execute_with(
                 leaf,
                 RenameFlags::NOREPLACE,
             )?;
+            stage.parent.sync_all()?;
         }
         Ok(status)
     })();

@@ -91,9 +91,9 @@ fn record_restarts<'a>(
     if pending != previous {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(pending.as_bytes())?;
-        file.as_file().sync_all()?;
-        file.persist(path).map_err(|e| e.error)?;
-        fs::File::open(dir)?.sync_all()?;
+        let (_, staged) = file.into_parts();
+        hirsel_host_tools::durable_publish(&staged, &path)?;
+        staged.keep()?;
     }
     Ok(restarts)
 }

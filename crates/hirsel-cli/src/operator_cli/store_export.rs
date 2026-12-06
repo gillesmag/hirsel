@@ -1,6 +1,5 @@
 use crate::operator_cli::store_served::read_record;
 use hirsel_core_ids::hex;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::Deserialize;
 use std::{
     fs::{self, File},
@@ -193,14 +192,7 @@ impl Sink {
             .json
             .then(|| File::open(self.stage.path().join(MANIFEST)))
             .transpose()?;
-        renameat_with(
-            CWD,
-            self.stage.path(),
-            CWD,
-            &self.export.out,
-            RenameFlags::NOREPLACE,
-        )?;
-        let _ = self.stage.keep();
+        hirsel_host_tools::durable_publish_new(self.stage.path(), &self.export.out)?;
         if let Some(file) = &mut manifest {
             io::copy(file, &mut hirsel_guard::output::stdout().lock())?;
         } else {

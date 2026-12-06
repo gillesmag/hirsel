@@ -76,11 +76,13 @@ fn publish(
                 fill(file.as_file_mut())?;
                 file.as_file()
                     .set_permissions(std::fs::Permissions::from_mode(mode))?;
+                let (_, staged) = file.into_parts();
                 if new {
-                    file.persist_noclobber(path).map_err(|e| e.error)?;
+                    hirsel_host_tools::durable_publish_new(&staged, path)?;
                 } else {
-                    file.persist(path).map_err(|e| e.error)?;
+                    hirsel_host_tools::durable_publish(&staged, path)?;
                 }
+                staged.keep()?;
                 Ok(())
             })
             .join()

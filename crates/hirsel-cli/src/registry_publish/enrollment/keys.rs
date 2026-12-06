@@ -146,15 +146,13 @@ fn load_or_make(
             .set_permissions(std::fs::Permissions::from_mode(0o600))
             .map_err(io_error)?;
         file.write_all(encode(&seed).as_bytes()).map_err(io_error)?;
-        file.as_file().sync_all().map_err(io_error)?;
-        match file.persist_noclobber(path) {
-            Ok(_) => File::open(directory)
-                .and_then(|dir| dir.sync_all())
-                .map_err(io_error)?,
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+        let (_, staged) = file.into_parts();
+        match hirsel_host_tools::durable_publish_new(&staged, path) {
+            Ok(()) => drop(staged.keep().map_err(|e| io_error(e.error))?),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 return read()?.ok_or_else(|| Refusal::internal("the enrollment key disappeared"));
             }
-            Err(error) => return Err(io_error(error.error)),
+            Err(error) => return Err(io_error(error)),
         }
     }
     Ok(Key::mldsa65(seed))
@@ -193,12 +191,9 @@ pub(super) fn write_seed(path: &Path, text: &str) -> Result<()> {
         .set_permissions(std::fs::Permissions::from_mode(0o600))
         .map_err(refuse)?;
     file.write_all(text.as_bytes()).map_err(refuse)?;
-    file.as_file().sync_all().map_err(refuse)?;
-    file.persist_noclobber(path)
-        .map_err(|error| refuse(error.error))?;
-    File::open(directory)
-        .and_then(|directory| directory.sync_all())
-        .map_err(refuse)
+    let (_, staged) = file.into_parts();
+    hirsel_host_tools::durable_publish_new(&staged, path).map_err(refuse)?;
+    staged.keep().map(drop).map_err(|e| refuse(e.error))
 }
 
 pub(in crate::registry_publish) struct RecoveryOwner {

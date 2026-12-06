@@ -89,8 +89,9 @@ pub(super) fn write_staged_noclobber(
         .unwrap_or(Path::new("."));
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     write(staged.as_file_mut())?;
-    staged.as_file().sync_all()?;
-    staged.persist_noclobber(destination)?;
+    let (_, staged) = staged.into_parts();
+    hirsel_host_tools::durable_publish_new(&staged, destination)?;
+    staged.keep()?;
     Ok(())
 }
 

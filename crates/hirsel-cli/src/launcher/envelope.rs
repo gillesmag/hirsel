@@ -76,7 +76,9 @@ pub(crate) fn write_envelope(
     for (field, n) in FIELDS.iter().zip(values) {
         writeln!(file, "{}={n}", field.key)?;
     }
-    file.persist(state.join(ENVELOPE_FILE))?;
+    let (_, staged) = file.into_parts();
+    hirsel_host_tools::durable_publish(&staged, &state.join(ENVELOPE_FILE))?;
+    staged.keep()?;
     Ok(())
 }
 

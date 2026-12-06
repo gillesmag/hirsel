@@ -1,3 +1,4 @@
+use hirsel_rt_kernel::Joined;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -207,10 +208,7 @@ impl Relay {
 
     pub(super) fn stop(self) -> Result<(), Error> {
         self.control.close();
-        match self.accept.join() {
-            Ok(result) => result?,
-            Err(_) => return Err("dev link accept thread panicked".into()),
-        }
+        self.accept.joined()?;
         Ok(())
     }
 }
@@ -253,8 +251,8 @@ fn connection(client: TcpStream, place: SocketAddr, shared: Arc<Shared>) -> io::
                 .spawn(move || pump(&mut place_read, &mut client_write, Direction::In, &shared))
                 .expect("spawn relay downlink")
         };
-        let _ = uplink.join();
-        let _ = downlink.join();
+        uplink.joined();
+        downlink.joined();
         let _ = client.shutdown(Shutdown::Both);
         let _ = place.shutdown(Shutdown::Both);
         worker_shared.remove(id);

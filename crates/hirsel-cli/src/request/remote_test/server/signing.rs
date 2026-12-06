@@ -72,6 +72,10 @@ impl Submission {
         file.read_exact_at(&mut header, 4)?;
         let input: super::super::snapshot::Input = serde_json::from_slice(&header)?;
         let laws = parse_laws(&input.options)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "empty collection file filled and read within the attempt; publishes nothing a reader trusts after a crash"
+        )]
         let collected = tempfile::NamedTempFile::new_in("/var/lib/hirsel-runner")?
             .persist("/var/lib/hirsel-runner/collected")?;
         Ok(Self {

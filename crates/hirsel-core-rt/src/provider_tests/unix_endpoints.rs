@@ -125,7 +125,15 @@ pub(super) fn check(swapped: IoError, replaced: IoError) {
     let old_path = slot.clone();
     os_unix::AFTER_RESOLVE.with_borrow_mut(|hook| {
         *hook = Some(Box::new(move || {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test rig: races a rename; publishes nothing a reader trusts after a crash"
+            )]
             fs::rename(&old_path, saved).unwrap();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test rig: races a rename; publishes nothing a reader trusts after a crash"
+            )]
             fs::rename(next_path, old_path).unwrap();
         }));
     });
@@ -156,6 +164,10 @@ pub(super) fn check(swapped: IoError, replaced: IoError) {
     os_unix::AFTER_RESOLVE.with_borrow_mut(|hook| {
         *hook = Some(Box::new(move || {
             drop(next);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "test rig: races a rename; publishes nothing a reader trusts after a crash"
+            )]
             fs::rename(replacement, old_path).unwrap();
         }));
     });

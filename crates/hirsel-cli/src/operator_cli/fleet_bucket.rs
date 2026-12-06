@@ -60,9 +60,9 @@ fn plan(dir: &Path) -> Result<Plan, Error> {
 fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
-    File::open(path.parent().unwrap())?.sync_all()
+    let (_, staged) = tmp.into_parts();
+    hirsel_host_tools::durable_publish(&staged, path)?;
+    staged.keep().map(drop).map_err(|e| e.error)
 }
 fn coordinates(uri: &str) -> Result<Coordinates, Error> {
     let region = env::var("AWS_REGION")
@@ -281,8 +281,7 @@ fn prepare(state: &Path, location: Coordinates, owner: Option<&str>) -> Result<(
     };
     put(&stage.path().join("plan"), &serde_json::to_vec(&p)?)?;
     put(&stage.path().join("inventory"), &inventory.encode())?;
-    fs::rename(stage.path(), &dir)?;
-    File::open(state)?.sync_all()?;
+    hirsel_host_tools::durable_publish(stage.path(), &dir)?;
     Ok(())
 }
 fn matches_uri(dir: &Path, location: &Coordinates) -> Result<(), Error> {
@@ -447,8 +446,7 @@ fn cutover(state: &Path, recovering: bool) -> Result<(), Error> {
         vault.install(FLEET_WORKER, &sealed, false)?;
     }
     stage_workers(state, &p.recipients, &material)?;
-    fs::rename(&dir, profile(state))?;
-    File::open(state)?.sync_all()?;
+    hirsel_host_tools::durable_publish(&dir, &profile(state))?;
     Ok(())
 }
 

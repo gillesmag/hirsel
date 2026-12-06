@@ -635,6 +635,10 @@ impl Drop for Socket {
         // An unread message must release a reader blocked on a full channel.
         drop(std::mem::replace(&mut self.incoming, mpsc::channel().1));
         if let Some(reader) = self.reader.take() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "joined in drop: resuming the panic mid-unwind would abort, and the panic hook already reported it"
+            )]
             let _ = reader.join();
         }
     }

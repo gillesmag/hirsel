@@ -6,7 +6,7 @@ use hirsel_core_net::host_envelope::{self as envelope, Key, PrivateBytes};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 #[path = "host/sealing.rs"]
 mod host_key;
@@ -93,10 +93,10 @@ fn publish<T: Serialize>(
     let dir = path.parent().unwrap();
     let mut staged = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer(&mut staged, value)?;
-    staged.as_file().sync_all()?;
     verify(staged.path())?;
-    staged.persist(path)?;
-    File::open(dir)?.sync_all()
+    let (_, staged) = staged.into_parts();
+    hirsel_host_tools::durable_publish(&staged, path)?;
+    staged.keep().map(drop).map_err(|e| e.error)
 }
 
 impl Host {

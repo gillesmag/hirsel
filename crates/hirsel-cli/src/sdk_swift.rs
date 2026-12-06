@@ -183,6 +183,6 @@ fn publish(out: &Path, name: &str, projection: &[u8], slices: &[Slice]) -> Resul
         }
         fs::write(manifests.join(format!("{row}.json")), &slice.manifest)?;
     }
-    fs::rename(root, out)?;
+    hirsel_host_tools::durable_publish(&root, out)?;
     Ok(())
 }

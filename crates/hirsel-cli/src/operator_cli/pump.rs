@@ -5,6 +5,7 @@ use crate::operator::{self, Ask};
 use hirsel_core_driver::code_admission::{
     AdmissionError, ObjectKey, ObjectKind, send_release_objects,
 };
+use hirsel_rt_kernel::Joined;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -92,8 +93,8 @@ impl Pump {
     pub(super) fn stop(self) -> Result<(), AdmissionError> {
         self.stopped.store(true, Ordering::SeqCst);
         let _ = self.peer.shutdown(std::net::Shutdown::Both);
-        let sent = self.sender.join().unwrap_or(Ok(()));
-        let _ = self.relay.join();
+        let sent = self.sender.joined();
+        self.relay.joined();
         sent
     }
 }

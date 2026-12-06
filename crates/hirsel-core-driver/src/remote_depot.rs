@@ -455,7 +455,9 @@ fn file_put(dir: &Path, path: &str, bytes: &[u8], condition: Condition<'_>) -> i
     }
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
-    file.persist(&target)?;
+    let (_, staged) = file.into_parts();
+    hirsel_host_tools::durable_publish(&staged, &target)?;
+    staged.keep()?;
     Ok(Wrote::Stored)
 }
 

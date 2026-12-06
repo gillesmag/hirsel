@@ -77,9 +77,9 @@ impl Invitation {
             .as_file()
             .set_permissions(Permissions::from_mode(0o600))?;
         staged.write_all(&self.encode())?;
-        staged.as_file().sync_all()?;
-        staged.persist_noclobber(&path).map_err(|e| e.error)?;
-        directory.sync_all()
+        let (_, staged) = staged.into_parts();
+        hirsel_host_tools::durable_publish_new(&staged, &path)?;
+        staged.keep().map(drop).map_err(|e| e.error)
     }
 }
 

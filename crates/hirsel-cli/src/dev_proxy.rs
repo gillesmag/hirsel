@@ -1,3 +1,4 @@
+use hirsel_rt_kernel::Joined;
 use hirsel_sdk::Schema;
 use std::{
     io,
@@ -21,7 +22,7 @@ impl Connections<'_> {
         let mut i = 0;
         while i < self.workers.len() {
             if self.workers[i].is_finished() {
-                let _ = self.workers.swap_remove(i).join();
+                self.workers.swap_remove(i).joined();
             } else {
                 i += 1;
             }
@@ -34,6 +35,10 @@ impl Drop for Connections<'_> {
         STOP.store(true, Ordering::Relaxed);
         self.front.wake_sessions();
         for join in self.workers.drain(..) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "joined in drop: resuming the panic mid-unwind would abort, and the panic hook already reported it"
+            )]
             let _ = join.join();
         }
     }
@@ -151,7 +156,7 @@ impl Proxy {
 
     pub(super) fn stop(self) -> Result<(), Error> {
         STOP.store(true, Ordering::Relaxed);
-        self.0.join().map_err(|_| "dev proxy thread panicked")??;
+        self.0.joined()?;
         Ok(())
     }
 }

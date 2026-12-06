@@ -250,13 +250,13 @@ fn install_file(dir: &Path, name: &str, contents: &str) -> io::Result<bool> {
     tmp.write_all(contents.as_bytes())?;
     tmp.as_file()
         .set_permissions(fs::Permissions::from_mode(0o644))?;
-    tmp.as_file().sync_all()?;
+    let (_, staged) = tmp.into_parts();
     if replace {
-        tmp.persist(&path).map_err(|e| e.error)?;
+        hirsel_host_tools::durable_publish(&staged, &path)?;
     } else {
-        tmp.persist_noclobber(&path).map_err(|e| e.error)?;
+        hirsel_host_tools::durable_publish_new(&staged, &path)?;
     }
-    fs::File::open(dir)?.sync_all()?;
+    staged.keep()?;
     Ok(true)
 }
 

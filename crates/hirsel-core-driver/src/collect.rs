@@ -408,6 +408,10 @@ fn evict(root: &Path, path: &Path) -> io::Result<bool> {
         std::process::id(),
         super::NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "retires a name before deleting it; publishes nothing a reader trusts after a crash"
+    )]
     fs::rename(path, &aside)?;
     #[cfg(test)]
     step()?;
@@ -487,17 +491,16 @@ pub(super) fn claim(store: &Store) -> io::Result<()> {
     }
     // Staged in a locked scratch directory, which a later open sweeps if
     // this one is killed: the root never holds a name outside `ENTRIES`.
-    // Published with `persist_noclobber` (`renameat2(RENAME_NOREPLACE)` on
+    // Published with `durable_publish_new` (`renameat2(RENAME_NOREPLACE)` on
     // Linux) so confined `check_library` workers need no `linkat` syscall.
     let scratch = store.scratch()?;
     let staged = scratch.path().join("FORMAT");
     fs::write(&staged, FORMAT)?;
     #[cfg(test)]
     step()?;
-    match tempfile::TempPath::from_path(staged).persist_noclobber(root.join("FORMAT")) {
-        Ok(_) => Ok(()),
-        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e.error),
+    match hirsel_host_tools::durable_publish_new(&staged, &root.join("FORMAT")) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        result => result,
     }
 }
 
@@ -625,6 +628,10 @@ fn finish(root: &Path, _lock: &fs::File) -> io::Result<()> {
     if owned(root)?.ours(root, "clean")? {
         #[cfg(test)]
         step()?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "retires a name before deleting it; publishes nothing a reader trusts after a crash"
+        )]
         fs::rename(root, &trash)?;
         discard(&trash)?;
     }

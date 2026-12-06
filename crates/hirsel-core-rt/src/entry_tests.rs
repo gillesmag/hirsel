@@ -99,6 +99,10 @@ fn identity_stable() {
     assert_eq!(first, expected);
     let replacement = directory.path().join("replacement");
     std::fs::write(&replacement, b"a different executable on disk").unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test rig: races a rename; publishes nothing a reader trusts after a crash"
+    )]
     std::fs::rename(replacement, &child_path).unwrap();
     child.stdin.take().unwrap().write_all(&[1]).unwrap();
     let mut tail = String::new();
@@ -171,6 +175,10 @@ fn identity_of_an_image_replaced_before_launch_is_never_the_replacement() {
     }
     let replacement = directory.path().join("replacement");
     std::fs::write(&replacement, b"a different executable on disk").unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test rig: races a rename; publishes nothing a reader trusts after a crash"
+    )]
     std::fs::rename(replacement, &child_path).unwrap();
     child.stdin.take().unwrap().write_all(&[1]).unwrap();
     let mut tail = String::new();

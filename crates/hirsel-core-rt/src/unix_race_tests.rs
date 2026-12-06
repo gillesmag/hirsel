@@ -58,7 +58,9 @@ fn unix_connect_cannot_be_redirected_by_a_racing_rename() {
         scope.spawn(|| {
             while !stop.load(Ordering::Relaxed) {
                 // The slot holds the link, then the socket again.
+                #[expect(clippy::disallowed_methods, reason = "test rig: races a rename; publishes nothing a reader trusts after a crash")]
                 let _ = fs::rename(&link, &slot);
+                #[expect(clippy::disallowed_methods, reason = "test rig: races a rename; publishes nothing a reader trusts after a crash")]
                 let _ = fs::rename(&spare, &slot);
                 let _ = fs::hard_link(&slot, &spare);
                 let _ = symlink(&outside_path, &link);

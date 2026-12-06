@@ -312,6 +312,10 @@ fn link_editor(
     }
     process.arg("-o").arg("program");
     let report = command(&mut process)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "linker scratch; publishes nothing a reader trusts after a crash (executable::write publishes)"
+    )]
     std::fs::rename(directory.path().join("program"), output)?;
     Ok(report)
 }
@@ -373,6 +377,10 @@ fn macho_link(
     process.arg("-S");
     process.arg("-o").arg("program");
     command(&mut process)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "linker scratch; publishes nothing a reader trusts after a crash (executable::write publishes)"
+    )]
     std::fs::rename(directory.path().join("program"), output)?;
     Ok(())
 }

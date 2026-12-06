@@ -435,11 +435,13 @@ fn stage(path: &Path, bytes: &[u8], mode: u32) -> Result<tempfile::NamedTempFile
 }
 
 fn persist(file: tempfile::NamedTempFile, path: &Path) -> Result<()> {
-    file.persist_noclobber(path)
-        .map_err(|error| Refusal::internal(format!("{}: {}", path.display(), error.error)))?;
-    std::fs::File::open(path.parent().expect("CI file parent"))
-        .and_then(|dir| dir.sync_all())
-        .map_err(Refusal::internal)
+    let (_, staged) = file.into_parts();
+    hirsel_host_tools::durable_publish_new(&staged, path)
+        .map_err(|error| Refusal::internal(format!("{}: {}", path.display(), error)))?;
+    staged
+        .keep()
+        .map(drop)
+        .map_err(|e| Refusal::internal(e.error))
 }
 
 fn git(arguments: &[&str]) -> Result<String> {

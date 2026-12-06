@@ -201,9 +201,8 @@ fn materialize(
     for (source, root) in records {
         store.record(source, *root).map_err(io)?;
     }
-    std::fs::rename(stage.path(), target)
+    hirsel_host_tools::durable_publish(stage.path(), target)
         .map_err(|error| format!("requires an absent or empty directory: {error}"))?;
-    stage.keep();
     std::fs::File::open(parent)
         .and_then(|parent| parent.sync_all())
         .map_err(io)

@@ -424,6 +424,10 @@ impl Packs {
         if !written.is_empty() {
             fs::write(&staged, written)?;
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "cache pack: readers check each entry's checksum, so a torn pack is a miss"
+        )]
         fs::rename(&staged, path)?;
         self.packs.clear();
         self.refused.clear();
@@ -454,6 +458,10 @@ impl Packs {
         }
         let staged_ready = ready.with_extension("tmp");
         let _ = fs::write(&staged_ready, format!("{}\n", std::process::id()));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test rendezvous signal; publishes nothing a reader trusts after a crash"
+        )]
         let _ = fs::rename(&staged_ready, &ready);
         let deadline = Instant::now() + Duration::from_secs(60);
         while !release.exists() {

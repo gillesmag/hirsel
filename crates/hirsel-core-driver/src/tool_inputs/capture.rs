@@ -312,10 +312,18 @@ fn link_recipe(
         let kept = support.join(format!("{}.o", crate::store::Bare::of(&bytes).address));
         if !kept.is_file() {
             std::fs::create_dir_all(&support)?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "content-addressed support object: the recipe records its bytes, so a torn object recaptures"
+            )]
             if let Err(error) = std::fs::rename(&compiled_path, &kept) {
                 if error.kind() == io::ErrorKind::CrossesDevices {
                     let mut staged = tempfile::NamedTempFile::new_in(&support)?;
                     std::io::Write::write_all(&mut staged, &bytes)?;
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "content-addressed support object: the recipe records its bytes, so a torn object recaptures"
+                    )]
                     staged.persist_noclobber(&kept).or_else(|e| {
                         if e.error.kind() == io::ErrorKind::AlreadyExists {
                             Ok(e.file.into_file())

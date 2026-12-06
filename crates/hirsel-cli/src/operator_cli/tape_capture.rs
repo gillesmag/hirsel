@@ -83,10 +83,9 @@ fn capture(req: Request<O>, env: &mut Envelope<'_>) -> Result<(), Failure> {
                         "capture-{authority:032x}-{}.tape",
                         hirsel_core_ids::hex::encode(&id)
                     ));
-                    staged.as_file().sync_all().map_err(Failure::io)?;
-                    staged
-                        .persist_noclobber(&path)
-                        .map_err(|e| Failure::io(e.error))?;
+                    let (_, staged) = staged.into_parts();
+                    hirsel_host_tools::durable_publish_new(&staged, &path).map_err(Failure::io)?;
+                    staged.keep().map_err(|e| Failure::io(e.error))?;
                     env.result = json!({"path":path, "bytes":offset.to_string()});
                     env.outcome = json!({"kind":"Sealed","effect":"recorded"});
                     return Ok(());

@@ -49,6 +49,10 @@ impl Packs {
                 .ok_or_else(|| io::Error::other("product generation overflow"))?,
             None => 0,
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "cache pack: readers check each entry's checksum, so a torn pack is a miss"
+        )]
         fs::rename(staged.path(), self.generation(generation))?;
         self.pending.clear();
         self.listed = false;
@@ -64,6 +68,10 @@ impl Packs {
         let mut digest = Sha256Writer::default();
         io::copy(staged.as_file_mut(), &mut digest)?;
         let name = ContentHash(digest.finish());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "cache pack: readers check each entry's checksum, so a torn pack is a miss"
+        )]
         staged
             .persist(dir.join(format!("{name}{SUFFIX}")))
             .map_err(|error| error.error)?;

@@ -682,7 +682,9 @@ fn refresh_recipe_inputs(recipe: &mut LinkRecipe) -> io::Result<RecipeInputs> {
 fn publish(directory: &Path, path: &Path, value: &impl Serialize) -> io::Result<()> {
     let temporary = tempfile::NamedTempFile::new_in(directory)?;
     serde_json::to_writer(&temporary, value).map_err(io::Error::other)?;
-    temporary.persist(path).map_err(|error| error.error)?;
+    let (_, staged) = temporary.into_parts();
+    hirsel_host_tools::durable_publish(&staged, path)?;
+    staged.keep()?;
     Ok(())
 }
 

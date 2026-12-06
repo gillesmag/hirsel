@@ -113,7 +113,7 @@ impl Remote {
             }
             fs::write(&target, &*bytes)?;
         }
-        match fs::rename(staging.path(), image) {
+        match hirsel_host_tools::durable_publish(staging.path(), image) {
             Ok(()) => Ok(true),
             // Another request received the same image first.
             Err(_) if image.is_dir() => Ok(true),

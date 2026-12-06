@@ -837,12 +837,10 @@ impl Packs {
         let staged = self.root.join(TMP).join(format!("{stamp}{SUFFIX}"));
         let written = (|| {
             {
-                let mut file = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&staged)?;
+                let mut file = fs::File::create_new(&staged)?;
                 super::commit_work::write_pack(&mut file, &self.key, entries)?;
             }
+            #[expect(clippy::disallowed_methods, reason = "checksummed cache pack")]
             fs::rename(&staged, self.path(generation, stamp))
         })();
         match written {
@@ -871,6 +869,7 @@ impl Packs {
         let tmp = self.root.join(TMP);
         for old in self.generations()?.into_iter().filter(|&g| g < active) {
             let dead = tmp.join(format!("dead-{}", stamp(SystemTime::now())?));
+            #[expect(clippy::disallowed_methods, reason = "retires a name before removal")]
             match fs::rename(self.generation(old), &dead) {
                 Ok(()) => fs::remove_dir_all(&dead)?,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}

@@ -354,6 +354,10 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "joined in drop: resuming the panic mid-unwind would abort, and the panic hook already reported it"
+            )]
             let _ = worker.join();
         }
         let _ = fs::remove_file(&self.path);

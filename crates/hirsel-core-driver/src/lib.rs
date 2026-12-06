@@ -1,4 +1,6 @@
 //! Compile explicit source and signature snapshots into published products.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 #[macro_use]
 mod prints;
 pub mod checked;

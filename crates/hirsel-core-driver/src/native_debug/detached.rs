@@ -192,7 +192,9 @@ fn write_dsym(target: &Path, image: &[u8], debug: &[u8]) -> io::Result<()> {
     ] {
         let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         crate::store::write_bounded(&mut staged, &[bytes])?;
-        staged.persist(path).map_err(|e| e.error)?;
+        let (_, staged) = staged.into_parts();
+        hirsel_host_tools::durable_publish(&staged, &path)?;
+        staged.keep()?;
     }
     Ok(())
 }
@@ -216,7 +218,9 @@ fn deliver(path: &Path, image: &[u8], debug: &[u8], source: Option<&File>) -> io
     std::fs::create_dir_all(parent)?;
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     crate::executable::fill(staged.as_file_mut(), debug, source)?;
-    staged.persist(target).map_err(|e| e.error)?;
+    let (_, staged) = staged.into_parts();
+    hirsel_host_tools::durable_publish(&staged, &target)?;
+    staged.keep()?;
     Ok(())
 }
 
@@ -361,7 +365,15 @@ pub(crate) mod slots {
         let target = links.join(key.to_string());
         // A miss may leave a damaged directory at the key. Move the old slot
         // aside whole. Readers with open descriptors keep their snapshot.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "retires the old slot before its replacement; publishes nothing a reader trusts after a crash"
+        )]
         present(fs::rename(&target, staged.path().join("old")))?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "link slot: the reader checks the recorded checksums, so a torn slot is a miss"
+        )]
         match fs::rename(&replacement, &target) {
             Ok(()) => {}
             Err(e)
@@ -405,6 +417,10 @@ pub(crate) mod slots {
                 .prefix(TEMPORARY)
                 .tempdir_in(links)?;
             let removed = aside.path().join("slot");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "retires a name before deleting it; publishes nothing a reader trusts after a crash"
+            )]
             if present(fs::rename(&path, &removed))?.is_some() {
                 fs::remove_dir_all(&removed)?;
             }

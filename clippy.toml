@@ -14,4 +14,15 @@ disallowed-methods = [
     # runtime thread posts its completions in a drop guard (invariant B), and
     # the joiner handles the join result instead of unwrapping it.
     { path = "std::thread::JoinHandle::join", reason = "post completions in a drop guard and handle the join result; never unwrap it" },
+    # Invariant D: a name becomes visible only through hirsel_host_tools::durable_publish
+    # or durable_publish_new. hirsel-cli and hirsel-core-driver deny these; a move that
+    # publishes nothing expects the lint with its reason.
+    { path = "std::fs::rename", reason = "publish through hirsel_host_tools::durable_publish (invariant D)" },
+    { path = "tempfile::NamedTempFile::persist", reason = "publish through hirsel_host_tools::durable_publish (invariant D)" },
+    { path = "tempfile::NamedTempFile::persist_noclobber", reason = "publish through hirsel_host_tools::durable_publish_new (invariant D)" },
+    { path = "tempfile::TempDir::keep", reason = "publish through hirsel_host_tools::durable_publish (invariant D)" },
+    { path = "rustix::fs::renameat", reason = "publish through hirsel_host_tools::durable_publish (invariant D)", allow-invalid = true },
+    { path = "rustix::fs::renameat_with", reason = "publish through hirsel_host_tools::durable_publish_new (invariant D)", allow-invalid = true },
+    { path = "tempfile::TempPath::persist_noclobber", reason = "publish through hirsel_host_tools::durable_publish_new (invariant D)" },
+    { path = "libc::renameat2", reason = "publish through hirsel_host_tools::durable_publish(_new) (invariant D)", allow-invalid = true },
 ]

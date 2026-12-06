@@ -137,7 +137,9 @@ impl PackageProduct {
                 std::fs::create_dir_all(parent)?;
                 let mut file = tempfile::NamedTempFile::new_in(parent)?;
                 file.write_all(text.as_bytes())?;
-                file.persist(path)?;
+                let (_, staged) = file.into_parts();
+                hirsel_host_tools::durable_publish(&staged, &path)?;
+                staged.keep()?;
             }
             packages.push(Self::manifest(&sources, name, texts, dependencies));
         }

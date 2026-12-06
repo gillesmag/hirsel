@@ -22,6 +22,10 @@ impl Drop for ClientRelay {
             let _ = stop.send(());
         }
         if let Some(thread) = self.thread.take() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "joined in drop: resuming the panic mid-unwind would abort, and the panic hook already reported it"
+            )]
             let _ = thread.join();
         }
     }

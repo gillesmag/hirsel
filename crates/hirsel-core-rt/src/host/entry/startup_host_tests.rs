@@ -519,6 +519,7 @@ fn path_grant_startup_refusals_name_the_absolute_path() {
             1 << 20,
             |os, handle| {
                 os.probe_directory(handle)?;
+                #[expect(clippy::disallowed_methods, reason = "test rig: races a rename; publishes nothing a reader trusts after a crash")]
                 std::fs::rename("parent", "pinned")?;
                 symlink(outside.path(), "parent")
             },

@@ -62,6 +62,11 @@ fn scratch_dir_for(state: &Path, group: &Group, export_name: &str) -> PathBuf {
 }
 
 fn move_or_copy_file(from: &Path, to: &File, name: &std::ffi::OsStr) -> io::Result<()> {
+    File::open(from)?.sync_all()?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable publish by hand: the file is synced first and the caller syncs `to`, EXPORT last"
+    )]
     match renameat(CWD, from, to, name) {
         Ok(()) => {}
         Err(rustix::io::Errno::XDEV) => {

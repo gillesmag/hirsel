@@ -300,7 +300,9 @@ fn stage_product<'a>(
         std::fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
         file.write_all(bytes)?;
-        file.persist(path)?;
+        let (_, staged) = file.into_parts();
+        hirsel_host_tools::durable_publish(&staged, &path)?;
+        staged.keep()?;
         registration
             .runtimes
             .insert((flavour, target.to_owned()), relative);

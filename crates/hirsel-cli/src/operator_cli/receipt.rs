@@ -187,8 +187,7 @@ pub(super) fn persist(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let mut t = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer(&mut t, value)?;
     t.write_all(b"\n")?;
-    t.as_file().sync_all()?;
-    let saved = t.persist_noclobber(path);
-    fs::File::open(dir)?.sync_all()?;
-    saved.map(|_| ()).map_err(|e| e.error)
+    let (_, staged) = t.into_parts();
+    hirsel_host_tools::durable_publish_new(&staged, path)?;
+    staged.keep().map(drop).map_err(|e| e.error)
 }

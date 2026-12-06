@@ -116,7 +116,11 @@ pub(crate) fn commit<'a>(
             let mut committed = Vec::new();
             for (dir, name, before, path) in published.into_iter().rev() {
                 let restored = match before {
-                    Some(before) => before.persist(&path).map(|_| ()).map_err(|e| e.error),
+                    Some(before) => {
+                        let (_, staged) = before.into_parts();
+                        hirsel_host_tools::durable_publish(&staged, &path)
+                            .and_then(|()| staged.keep().map(drop).map_err(|e| e.error))
+                    }
                     None => match std::fs::remove_file(&path) {
                         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                         removed => removed,

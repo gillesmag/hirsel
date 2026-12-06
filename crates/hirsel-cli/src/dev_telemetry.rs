@@ -148,7 +148,9 @@ impl Session {
                 "dev trace snapshot exceeds its byte limit",
             ));
         }
-        file.persist(&self.0.file)?;
+        let (_, staged) = file.into_parts();
+        hirsel_host_tools::durable_publish(&staged, &self.0.file)?;
+        staged.keep()?;
         Ok(())
     }
 

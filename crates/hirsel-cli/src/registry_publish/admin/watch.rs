@@ -263,10 +263,10 @@ fn save(directory: &Path, path: &Path, cursor: &Cursor) -> Result<()> {
         .write_all(&bytes)
         .and_then(|()| staged.as_file().sync_all())
         .map_err(Refusal::internal)?;
+    let (_, staged) = staged.into_parts();
+    hirsel_host_tools::durable_publish(&staged, path).map_err(Refusal::internal)?;
     staged
-        .persist(path)
-        .map_err(|error| Refusal::internal(error.error))?;
-    std::fs::File::open(directory)
-        .and_then(|directory| directory.sync_all())
-        .map_err(Refusal::internal)
+        .keep()
+        .map(drop)
+        .map_err(|e| Refusal::internal(e.error))
 }

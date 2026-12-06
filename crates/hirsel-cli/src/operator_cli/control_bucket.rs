@@ -143,9 +143,9 @@ pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
         bootstrap.store = [hi.parse()?, lo.parse()?];
         let mut tmp = tempfile::NamedTempFile::new_in(state)?;
         serde_json::to_writer(&mut tmp, &bootstrap)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(state.join("retired-control"))?;
-        dir.sync_all()?;
+        let (_, staged) = tmp.into_parts();
+        hirsel_host_tools::durable_publish(&staged, &state.join("retired-control"))?;
+        staged.keep()?;
         crate::host::exchange_control_store(&dir)?;
         Ok(())
     })();

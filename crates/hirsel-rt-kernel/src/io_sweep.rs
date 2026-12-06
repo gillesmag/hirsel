@@ -37,6 +37,10 @@ impl Run {
         Some(Self(path.into()))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "sweep result the parent reads after the child exits; publishes nothing a reader trusts after a crash"
+    )]
     pub fn finish(self, available: u64, handles: usize) -> io::Result<()> {
         let active = ACTIVE.get().unwrap().lock().unwrap();
         let sweep = active.as_ref().unwrap();

@@ -2,6 +2,7 @@
 //! "Bounds"): enforces `RLIMIT_CPU`, `HIRSEL_MEMORY_LIMIT` (via `hirsel_guard`), and
 //! wall-clock process-group termination, producing typed `Failure::Limited` answers.
 use super::super::session::{Failure, PublishChild, PublishLimit, PublishLimits};
+use hirsel_rt_kernel::Joined;
 use std::io::{self, Read};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, ExitStatus, Stdio};
@@ -239,8 +240,8 @@ pub(in crate::launcher) fn run(
     unsafe { libc::kill(-pid, libc::SIGKILL) };
     let reaped = reap_with_rusage(pid);
     drop(child);
-    let stdout = stdout_reader.map_or_else(Vec::new, |t| t.join().unwrap_or_default());
-    let stderr = stderr_reader.join().unwrap_or_default();
+    let stdout = stdout_reader.map_or_else(Vec::new, Joined::joined);
+    let stderr = stderr_reader.joined();
     drain_process_group(pid);
 
     if cancel.load(Ordering::Relaxed) {

@@ -1,4 +1,6 @@
 //! Installed Hirsel commands and their resident, editor and dev servers.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 // A request's prints go where `hirsel_guard::output` sends them: to the
 // process's streams, or into a workspace member's capture. These shadow
