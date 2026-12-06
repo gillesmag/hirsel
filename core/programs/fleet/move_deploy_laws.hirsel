@@ -758,6 +758,31 @@ fn law_archive_catalog(
     (take script, take forwarded, take server)
 }
 
+// Set Place 1's head Store to `id`, returning the one it replaced.
+fn law_set_head_store(
+    mut cl: MoveCluster,
+    id: Option[store.StoreId],
+) -> Option[store.StoreId] waits {
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.control.tables.places), id),
+        fn(mut tx, e) -> Result[Option[store.StoreId], store.Error] {
+            let mut row = option.unwrap(store.fetch(tx, e.0, 1u64)?)
+            let was = row.head_store
+            row.head_store = e.1
+            store.put(mut tx, e.0, 1u64, take row)?
+            Ok(was)
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the Place's head Store did not commit")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+    done.value
+}
+
 // Replace Place 1's stored Order with `row`.
 fn law_put_order(mut cl: MoveCluster, take row: live.Delivery) waits {
     let ran = result
@@ -813,8 +838,8 @@ fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
             fail("Fleet signed a skipped revision or a decision with an earlier C")
         }
     }
-    // Revision 2 of the same Place and epoch, but over another group incarnation's archive
-    // or another Store's: the stored revision 1 is not its predecessor.
+    // Revision 2 of the same Place and epoch, but over another group incarnation's archive:
+    // the stored revision 1 is not its predecessor.
     let mut regrouped = clone(a.binding)
     regrouped.group_incarnation = 4
     let other_group = LawArchive(
@@ -822,19 +847,20 @@ fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
         binding: take regrouped,
         store_id: a.store_id,
     )
-    let other_store = LawArchive(
-        serving: clone(a.serving),
-        binding: clone(a.binding),
-        store_id: store.StoreId(hi: 97, lo: 89),
-    )
-    for wrong in [
-        law_decision(other_group, 2, 2, Some(7u32), 1000),
-        law_decision(other_store, 2, 2, Some(7u32), 1000),
-    ] {
-        if !law_refused(law_sign(mut cl, script, clone(wrong))) {
-            fail("Fleet signed revision 2 over another lineage's or Store's revision 1")
-        }
+    if !law_refused(law_sign(mut cl, script, law_decision(other_group, 2, 2, Some(7u32), 1000))) {
+        fail("Fleet signed revision 2 over another lineage's revision 1")
     }
+    // Revision 2 from the Store the Place's head now names, over revision 1 another Store
+    // took: every check but the stored predecessor's Store admits it.
+    let other_id = store.StoreId(hi: 97, lo: 89)
+    let mut moved = clone(a.binding)
+    moved.target = Existing(other_id)
+    let other_store = LawArchive(serving: clone(a.serving), binding: take moved, store_id: other_id)
+    let head = law_set_head_store(mut cl, Some(other_id))
+    if !law_refused(law_sign(mut cl, script, law_decision(other_store, 2, 2, Some(7u32), 1000))) {
+        fail("Fleet signed revision 2 over another Store's revision 1")
+    }
+    let _ = law_set_head_store(mut cl, head)
     if law_signed_at(cl, a, 2) != None || law_signed_at(cl, a, 3) != None {
         fail("a refused decision was stored")
     }
