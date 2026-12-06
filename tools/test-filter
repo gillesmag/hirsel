@@ -34,7 +34,7 @@ SCENARIOS = {
 
 
 def family(label):
-    return re.sub(r'(?:(?:-cpus-\d+)?-shard-\d+|-(?:openat2|perf|namespace|file-ring|user-scope)-\d+)$', '', label.split(':')[-1])
+    return re.sub(r'(?:(?:-cpus-\d+)?-shard-\d+|-(?:openat2|perf|namespace|file-ring|user-scope)\.[\w.]+)$', '', label.split(':')[-1])
 
 
 def query_options(config):
@@ -63,7 +63,7 @@ def print_execution_route(config):
 
 
 def graph_for(binaries, config):
-    pattern = '^(' + '|'.join(re.escape(b) for b in binaries) + ')((-cpus-[0-9]+)?-shard-[0-9]+|-inventory|-(openat2|perf|namespace|file-ring|user-scope)-[0-9]+)?$'
+    pattern = '^(' + '|'.join(re.escape(b) for b in binaries) + ')((-cpus-[0-9]+)?-shard-[0-9]+|-inventory|-(openat2|perf|namespace|file-ring|user-scope)\\.[A-Za-z0-9_.]+)?$'
     command = [str(ROOT / '.buck2/bin/buck2'), 'uquery', *query_options(config),
                f'kind("_rust_test", attrregexfilter(name, "{pattern}", //:))',
                '--output-attribute', '^test_binary$', '--output-attribute', '^shard',

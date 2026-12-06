@@ -14,7 +14,7 @@ CARGO_TARGET_TMPDIR and CARGO_BIN_EXE_<name>.
 
 load("@root//tools/toolchain-dist:product.bzl", "BUCK_HOST")
 load(":platforms.bzl", "CLIPPY_REQUEST", "PROBE_CPUS", "budget_constraint", "compile_request", "doctest_properties", "dist_compile_request", "floor_exec", "pool_budget_name", "test_budget_name", "test_executor", "test_request", "test_memory_limit")
-load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
+load(":test_requirements.bzl", "FILE_RING_TEST_CASES", "HOST_TEST_BINARIES", "NAMESPACE_TEST_CASES", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "OPERATOR_ROOT_TEST_CASES", "host_case_target", "PARALLEL_TEST_SHARDS", "PERF_TEST_CASES", "POOL_TEST_CASES", "USER_SCOPE_TEST_CASES")
 load(":exec_sizes.bzl", "COMPILE_CLASSES", "COMPILE_REQUESTS")
 load(":leaf_timeouts.bzl", "LEAF_TIMEOUTS_S", "LEAF_TIMEOUT_DEFAULT_S")
 load(":profile.bzl", "runtime_profile_flags", "workspace_profile_flags")
@@ -479,7 +479,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
         )
     host_targets = []
     openat2_targets = []
-    for index, case in enumerate(host_cases):
+    for case in host_cases:
         requirement = "openat2"
         if case in namespace_cases:
             requirement = "namespace"
@@ -489,7 +489,7 @@ def hirsel_test(name, crate, crate_root, srcs, features, deps, manifest_dir, pac
             requirement = "file-ring"
         elif case in user_scope_cases:
             requirement = "user-scope"
-        target = "{}-{}-{}".format(name, requirement, index + 1)
+        target = host_case_target(name, requirement, case)
         environment = {"HIRSEL_TEST_DEDICATED_CASE": case}
         if case in NATIVE_EXEC_TEST_CASES:
             environment["HIRSEL_TEST_NATIVE_EXEC"] = "1"

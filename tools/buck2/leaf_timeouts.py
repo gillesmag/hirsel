@@ -2,7 +2,8 @@
 """Write tools/buck2/leaf_timeouts.bzl: each test leaf's wall budget from its measured history.
 
 A leaf's budget is FACTOR times the longest wall time measured for it or any leaf of its family
-(the label without a trailing `-N` or `-shard-N`), at least FLOOR and at most CEILING seconds.
+(the label without a trailing `-N`, `-shard-N` or host-routed case), at least FLOOR and at most
+CEILING seconds.
 Shards of one family split similar work, and a leaf seldom has more than a few measurements, so
 the family's slowest run guards a shard whose own few runs were fast. A leaf with no measured family gets DEFAULT. The launcher runs
 each leaf under tools/buck2/test_supervisor.py with that budget, so a hang becomes a `timeout` red
@@ -33,7 +34,12 @@ DEFAULT = 1800
 # Below the Buck daemon's 3-hour idle timeout (.buckconfig daemon_idle_timeout_s), which a
 # longer budget could never reach.
 CEILING = 7200
-FAMILY = re.compile(r"-(?:shard-)?[0-9]+$")
+# A shard's index, or a host-routed leaf's case (tools/buck2/test_requirements.bzl host_case_target).
+FAMILY = re.compile(r"(-(?:openat2|perf|namespace|file-ring|user-scope))\.[A-Za-z0-9_.]+$|-(?:shard-)?[0-9]+$")
+
+
+def family(name):
+    return FAMILY.sub(r"\1", name)
 
 
 def budget(seconds):
@@ -44,11 +50,11 @@ def budgets(universe, measured):
     """{leaf: seconds} for every leaf in universe; measured is {leaf: longest wall seconds}."""
     families = {}
     for name, seconds in measured.items():
-        family = FAMILY.sub("", name)
-        families[family] = max(families.get(family, 0), seconds)
+        key = family(name)
+        families[key] = max(families.get(key, 0), seconds)
     result = {}
     for name in universe:
-        seconds = families.get(FAMILY.sub("", name))
+        seconds = families.get(family(name))
         result[name] = DEFAULT if seconds is None else budget(seconds)
     return result
 

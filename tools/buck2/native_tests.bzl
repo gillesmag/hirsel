@@ -1,7 +1,7 @@
 """Native driver, archive, and LLVM test macros."""
 
 load(":platforms.bzl", "budget_constraint")
-load(":test_requirements.bzl", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES")
+load(":test_requirements.bzl", "NATIVE_EXEC_TEST_CASES", "OPENAT2_TEST_CASES", "host_case_target")
 load(":rust_rules.bzl", "TESTS_ON_HOST", "native_tool_inputs", _request = "request", _rust_test = "rust_test", _suite = "suite", _test_platform = "test_platform")
 
 def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", delegated_cgroup = [], harness = None, cwd = None, owner = "hirsel-core-driver", included = [], files_env = None, exclude = [], included_pool = []):
@@ -78,8 +78,8 @@ def hirsel_core_driver_native_test(name, data, case_filter = "native::tests::", 
         **common
     )
     host_targets = []
-    for index, case in enumerate(cases):
-        target = "{}-openat2-{}".format(name, index + 1)
+    for case in cases:
+        target = host_case_target(name, "openat2", case)
         environment = {"HIRSEL_TEST_DEDICATED_CASE": case}
         if case in NATIVE_EXEC_TEST_CASES:
             environment["HIRSEL_TEST_NATIVE_EXEC"] = "1"

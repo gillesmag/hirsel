@@ -28,7 +28,7 @@ class FilterOwners(unittest.TestCase):
 
 
     def test_host_required_body_has_one_host_owner_even_under_a_positive_filter(self):
-        host = 'root//:suite-openat2-1'
+        host = 'root//:suite-openat2.outer.host'
         self.assertEqual(self.tool['family'](host), 'suite')
         self.graph[host] = dict(test_binary='suite', labels=['requires-openat2'],
                                 extra_env={'HIRSEL_TEST_DEDICATED_CASE': 'x'})
@@ -45,7 +45,7 @@ class FilterOwners(unittest.TestCase):
 
     def test_exact_filters_keep_full_inventory_shard_owners(self):
         names = {"alpha", "beta", "delta", "epsilon", "gamma", "host"}
-        host = 'root//:suite-openat2-1'
+        host = 'root//:suite-openat2.outer.host'
         for i in range(4):
             self.graph[f'root//:suite-shard-{i + 1}'] = dict(
                 test_binary='suite',
@@ -100,7 +100,7 @@ class FilterOwners(unittest.TestCase):
                           '--', '--format=literal'])
 
     def test_scoped_suite_intersects_caller_selection_and_keeps_dedicated_owners(self):
-        shard, host = 'root//:suite-shard-1', 'root//:suite-openat2-1'
+        shard, host = 'root//:suite-shard-1', 'root//:suite-openat2.outer.host'
         self.graph[shard]['extra_env'] = {'HIRSEL_TEST_SUITE_ARG_COUNT': '4'}
         self.graph[host] = dict(test_binary='suite', labels=['requires-openat2'],
                                 extra_env={'HIRSEL_TEST_DEDICATED_CASE': 'host'})

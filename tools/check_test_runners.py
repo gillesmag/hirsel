@@ -486,7 +486,7 @@ def result_bodies(details):
 
 
 def target_owner(target):
-    return re.sub(r'(?:-cpus-\d+)?-shard-\d+$|-(?:openat2|perf|namespace|file-ring|user-scope)-\d+$',
+    return re.sub(r'(?:-cpus-\d+)?-shard-\d+$|-(?:openat2|perf|namespace|file-ring|user-scope)\.[\w.]+$',
                   '', target.removeprefix('root//:').removeprefix('//:'))
 
 

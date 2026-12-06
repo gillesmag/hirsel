@@ -133,6 +133,14 @@ DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
     "place_starter::public_proxy_recovers_a_slot_after_refusal",
 ]]
 
+def host_case_target(suite, requirement, case):
+    """A host-routed case's leaf: `<suite>-<requirement>.<case path with :: as .>`.
+
+    Named by its case, not its list position, so a label (and a known-reds entry) keeps
+    naming the same body when cases are added ahead of it.
+    """
+    return "{}-{}.{}".format(suite, requirement, case.replace("::", "."))
+
 # These bodies use the real Linux OS Dir provider. Compile on the pool, execute
 # only on the invoking host; each body executes the shared fail-loud precondition.
 # The key is the owning test suite. core-driver-native is the native-integration
