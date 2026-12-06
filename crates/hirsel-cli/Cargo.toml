@@ -65,6 +65,7 @@ hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
 hirsel-guard = { path = "../hirsel-guard" }
+hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -73,7 +74,6 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-pr
 object = { version = "=0.40.0", default-features = false, features = ["archive", "elf", "macho", "names", "read_core", "std", "write"] }
 sha2 = "0.11"
 tempfile = "3"
-zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 
 [build-dependencies]
 hirsel-build-inputs = { path = "../hirsel-build-inputs" }
@@ -90,3 +90,4 @@ hirsel-pkg = { path = "../hirsel-pkg", features = ["registry-test-clock"] }
 sha1-checked = { version = "=0.11.0-rc.0", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 hirsel-core-front = { path = "../hirsel-core-front", features = ["cost-profile"] }
+zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }

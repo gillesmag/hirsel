@@ -1,0 +1,16 @@
+[package]
+name = "hirsel-zstd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+test = true
+
+[dependencies]
+zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+hirsel-guard = { path = "../hirsel-guard" }

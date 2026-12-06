@@ -10,30 +10,25 @@ use hirsel_core_ids::encoding::read_fixed_prefix;
 /// for minutes more to publish it.
 const LEVEL: i32 = 9;
 
+/// The most bytes one release std frame holds: a frame recording more is
+/// refused before anything is reserved for it, and a side whose lent bodies
+/// or object would be more is refused when it is published.
+const FRAME_CONTENT_LIMIT: usize = 512 << 20;
+
 /// One Zstandard frame of `bytes`.
 fn compress(bytes: &[u8]) -> io::Result<Vec<u8>> {
-    let mut frame = Vec::with_capacity(zstd_safe::compress_bound(bytes.len()));
-    zstd_safe::compress(&mut frame, bytes, LEVEL)
-        .map_err(|code| io::Error::other(zstd_safe::get_error_name(code)))?;
-    Ok(frame)
+    if bytes.len() > FRAME_CONTENT_LIMIT {
+        return Err(io::Error::other(format!(
+            "a release std frame of {} bytes is over the limit of {FRAME_CONTENT_LIMIT}",
+            bytes.len()
+        )));
+    }
+    hirsel_zstd::encode(bytes, LEVEL)
 }
 
 /// The bytes one frame [`compress`] wrote holds, at the size it records.
 fn decompress(frame: &[u8]) -> io::Result<Vec<u8>> {
-    let size = zstd_safe::get_frame_content_size(frame)
-        .ok()
-        .flatten()
-        .and_then(|size| usize::try_from(size).ok())
-        .ok_or_else(|| io::Error::other("a release std frame records no size"))?;
-    let mut bytes = Vec::with_capacity(size);
-    zstd_safe::decompress(&mut bytes, frame)
-        .map_err(|code| io::Error::other(zstd_safe::get_error_name(code)))?;
-    if bytes.len() != size {
-        return Err(io::Error::other(
-            "a release std frame is not its recorded size",
-        ));
-    }
-    Ok(bytes)
+    Ok(hirsel_zstd::decode_bounded(frame, FRAME_CONTENT_LIMIT)?)
 }
 
 /// A side's lent bodies, as the frame [`StdSide::lent_bytes`] reads.
@@ -277,4 +272,27 @@ pub(super) fn named_rows<'a>(
             Ok(SourceRow { path, digest })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod frame_laws {
+    use super::*;
+
+    /// A stored prebuilt object whose frame header records more than a std
+    /// frame holds is refused before anything is reserved for it.
+    #[test]
+    fn a_prebuilt_frame_recording_past_the_limit_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::cas(dir.path()).unwrap();
+        let key = ContentHash([7; 32]);
+        let blob = store.put_blob(&hirsel_zstd::forged_frame(1 << 40)).unwrap();
+        let adjacency = Adjacency {
+            defined: Vec::new(),
+            referenced: Vec::new(),
+        };
+        store.put_keyed_value(key, &(blob, &adjacency)).unwrap();
+        let refused = read_prebuilt_object(&store, key).err().unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        assert!(refused.to_string().contains("over the limit"), "{refused}");
+    }
 }

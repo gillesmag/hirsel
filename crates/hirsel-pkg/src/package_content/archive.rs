@@ -5,7 +5,7 @@ use crate::publication_closure::{MAGIC, VERSION};
 use std::io::{self, BufRead, BufReader, Read, Seek};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use zstd_safe::{CCtx, CParameter, DCtx, DParameter, InBuffer, OutBuffer};
+use zstd_safe::{DCtx, DParameter, InBuffer, OutBuffer};
 
 const WINDOW_LOG: u32 = 23;
 const WINDOW_LIMIT: u64 = 1 << WINDOW_LOG;
@@ -28,18 +28,8 @@ pub fn frame_reader_bytes() -> u64 {
 
 const FRAME_READ_BUFFER: usize = 8192;
 
-pub fn frame_encoder() -> Result<CCtx<'static>, String> {
-    let mut encoder = CCtx::try_create().ok_or("could not allocate a Zstandard encoder")?;
-    for parameter in [
-        CParameter::CompressionLevel(COMPRESSION_LEVEL),
-        CParameter::WindowLog(WINDOW_LOG),
-        CParameter::ContentSizeFlag(true),
-    ] {
-        encoder
-            .set_parameter(parameter)
-            .map_err(zstd_safe::get_error_name)?;
-    }
-    Ok(encoder)
+pub fn frame_encoder() -> Result<hirsel_zstd::Encoder, String> {
+    hirsel_zstd::Encoder::new(COMPRESSION_LEVEL, Some(WINDOW_LOG))
 }
 
 impl PackageArchive {
@@ -82,11 +72,7 @@ impl PackageArchive {
     pub fn encode(head: Root, entries: &BTreeMap<Root, Library>) -> Result<Vec<u8>, String> {
         let mut encoder = frame_encoder()?;
         Self::encode_frames(head, entries, |bytes, frame| {
-            frame.reserve(zstd_safe::compress_bound(bytes.len()));
-            encoder
-                .compress2(frame, bytes)
-                .map_err(zstd_safe::get_error_name)?;
-            Ok(())
+            encoder.encode_into(frame, bytes)
         })
     }
 
@@ -252,11 +238,7 @@ impl LockArchive {
         write_header(lock_key, entries.len() + 1, |bytes| out.raw(bytes));
         let mut compressed = Vec::new();
         for (root, library) in entries {
-            compressed.clear();
-            compressed.reserve(zstd_safe::compress_bound(library.encoded.len()));
-            encoder
-                .compress2(&mut compressed, &library.encoded)
-                .map_err(zstd_safe::get_error_name)?;
+            encoder.encode_into(&mut compressed, &library.encoded)?;
             key(*root).write(|bytes| out.raw(bytes));
             out.frame(&compressed);
         }

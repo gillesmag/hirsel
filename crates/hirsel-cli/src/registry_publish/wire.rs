@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, Write};
 use std::slice;
-use zstd_safe::{CCtx, get_error_name};
 
 const REPLY_LIMIT: usize = 4096;
 const REFUSAL_DETAIL_LIMIT: usize = 512;
@@ -20,7 +19,7 @@ const REFUSAL_DETAIL_LIMIT: usize = 512;
 pub(super) struct Frames {
     file: File,
     offsets: BTreeMap<Root, (u64, usize)>,
-    encoder: CCtx<'static>,
+    encoder: hirsel_zstd::Encoder,
     compressed: Vec<u8>,
 }
 
@@ -41,12 +40,7 @@ impl Frames {
         if bytes.len() > CONTENT_LIMIT {
             return Err(format!("{root}: package expands past 64 MiB").into());
         }
-        self.compressed.clear();
-        self.compressed
-            .reserve(zstd_safe::compress_bound(bytes.len()));
-        self.encoder
-            .compress2(&mut self.compressed, bytes)
-            .map_err(get_error_name)?;
+        self.encoder.encode_into(&mut self.compressed, bytes)?;
         let len = self.compressed.len();
         if len as u64 > DEFAULT_UPLOAD_FRAME_BYTES {
             return Err(format!(

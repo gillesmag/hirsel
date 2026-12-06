@@ -1097,6 +1097,7 @@ dependencies = [
  "hirsel-test-platform",
  "hirsel-test-runner",
  "hirsel-tls",
+ "hirsel-zstd",
  "httparse",
  "libc",
  "miniz_oxide",
@@ -1319,6 +1320,7 @@ dependencies = [
  "hirsel-tape-format",
  "hirsel-test-platform",
  "hirsel-test-runner",
+ "hirsel-zstd",
  "libc",
  "mimalloc",
  "object 0.40.0",
@@ -1331,7 +1333,6 @@ dependencies = [
  "tempfile",
  "twox-hash",
  "ureq",
- "zstd-safe",
 ]
 
 [[package]]
@@ -1804,6 +1805,7 @@ dependencies = [
  "hirsel-host-tools",
  "hirsel-http",
  "hirsel-reviewed-corpus",
+ "hirsel-zstd",
  "libc",
  "miniz_oxide",
  "ring",
@@ -1992,13 +1994,13 @@ dependencies = [
  "hirsel-native-link",
  "hirsel-pkg",
  "hirsel-test-platform",
+ "hirsel-zstd",
  "libc",
  "object 0.40.0",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
- "zstd-safe",
 ]
 
 [[package]]
@@ -2007,6 +2009,14 @@ version = "0.1.0"
 dependencies = [
  "hirsel-guard",
  "rustls",
+]
+
+[[package]]
+name = "hirsel-zstd"
+version = "0.1.0"
+dependencies = [
+ "hirsel-guard",
+ "zstd-safe",
 ]
 
 [[package]]

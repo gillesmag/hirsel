@@ -32,6 +32,8 @@ const CRATES: &[(&str, Class)] = &[
     // The one HTTPS client: rustls over native roots.
     ("hirsel-http", Class::LeafUtility),
     ("hirsel-client", Class::LeafUtility),
+    // Zstandard frames, read only under a caller's byte cap.
+    ("hirsel-zstd", Class::LeafUtility),
     // Wasmtime artifact utility. The driver supplies the target's ISA baseline.
     ("hirsel-core-contained", Class::LeafUtility),
     ("hirsel-reviewed-corpus", Class::TestFixture),
@@ -164,6 +166,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-launch"
                     | "hirsel-native-link"
                     | "hirsel-pkg"
+                    | "hirsel-zstd"
             ),
             Kind::Dev => matches!(
                 to,
@@ -251,6 +254,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                         | "hirsel-rt-kernel"
                         | "hirsel-sdk"
                         | "hirsel-tape-format"
+                        | "hirsel-zstd"
                 )
                 || kind == Kind::Build && to == "hirsel-build-inputs"
         }
@@ -330,6 +334,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-data"
                     | "hirsel-guard"
                     | "hirsel-http"
+                    | "hirsel-zstd"
             ) && kind == Kind::Production
         }
         _ if from == "hirsel-distribution" => {
@@ -474,6 +479,7 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     | "hirsel-compiler"
                     | "hirsel-config-schema"
                     | "hirsel-data"
+                    | "hirsel-zstd"
             ) || to == "hirsel-core-rt" && kind == Kind::Production
         }
         _ if from == "hirsel-core-materialize" => matches!(

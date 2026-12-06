@@ -159,10 +159,8 @@ fn build_selected(
             WIRE_BYTES,
             &mut meter,
         )?;
-        let mut frame = Vec::with_capacity(zstd_safe::compress_bound(wasm.len()));
         let level = 9;
-        let size = zstd_safe::compress(&mut frame, &wasm, level)
-            .map_err(|error| std::io::Error::other(zstd_safe::get_error_name(error)))?;
+        let size = hirsel_zstd::encode(&wasm, level)?.len();
         let mut roots: Vec<_> = resolved.iter().map(ToString::to_string).collect();
         roots.sort_unstable();
         let report = serde_json::json!({

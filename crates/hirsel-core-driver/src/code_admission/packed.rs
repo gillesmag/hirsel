@@ -40,10 +40,7 @@ fn ends_chunk(body: ContentHash, raw: usize) -> bool {
 
 /// Compress one encoded `PackedClosure` payload into a zstd frame recording its exact size.
 pub(crate) fn compress_pack(raw: &[u8]) -> io::Result<Vec<u8>> {
-    let mut frame = Vec::with_capacity(zstd_safe::compress_bound(raw.len()));
-    zstd_safe::compress(&mut frame, raw, PACK_ZSTD_LEVEL)
-        .map_err(|code| io::Error::other(zstd_safe::get_error_name(code)))?;
-    Ok(frame)
+    hirsel_zstd::encode(raw, PACK_ZSTD_LEVEL)
 }
 
 /// Decompress a zstd-framed `PackedClosure` under a live `Debit` and upper byte cap.
@@ -53,38 +50,29 @@ pub(crate) fn decompress_pack(
     max_bytes: usize,
     scratch: &Debit<'_>,
 ) -> Result<Vec<u8>, AdmissionError> {
-    let raw_size = zstd_safe::get_frame_content_size(frame)
-        .ok()
-        .flatten()
-        .ok_or(AdmissionError::Malformed(
-            "packed closure frame records no content size",
-        ))?;
-    let size = usize::try_from(raw_size)
-        .ok()
-        .filter(|&size| size <= max_bytes)
-        .ok_or_else(|| {
-            AdmissionError::limit_with(
-                Limit::DecodeBytes,
-                LimitContext {
-                    object_kind: Some(ObjectKind::Body),
-                    hash: Some(pack_hash),
-                    used: Some(raw_size),
-                    limit: Some(max_bytes as u64),
-                    ..LimitContext::default()
-                },
-            )
-        })?;
+    use hirsel_zstd::Refused;
+    let size = hirsel_zstd::recorded_size(frame, max_bytes).map_err(|refused| match refused {
+        Refused::OverCap { recorded, max } => AdmissionError::limit_with(
+            Limit::DecodeBytes,
+            LimitContext {
+                object_kind: Some(ObjectKind::Body),
+                hash: Some(pack_hash),
+                used: Some(recorded),
+                limit: Some(max as u64),
+                ..LimitContext::default()
+            },
+        ),
+        Refused::NoSize => {
+            AdmissionError::Malformed("packed closure frame records no content size")
+        }
+        Refused::Invalid(_) => AdmissionError::Malformed("invalid zstd packed closure frame"),
+    })?;
     let mut out = Vec::new();
     scratch.reserve(&mut out, size).map_err(|e| {
         AdmissionError::from(e).with_limit_context(None, Some(ObjectKind::Body), Some(pack_hash))
     })?;
-    zstd_safe::decompress(&mut out, frame)
+    hirsel_zstd::decode_into(&mut out, frame, size)
         .map_err(|_| AdmissionError::Malformed("invalid zstd packed closure frame"))?;
-    if out.len() != size {
-        return Err(AdmissionError::Malformed(
-            "packed closure frame length differs from header",
-        ));
-    }
     Ok(out)
 }
 

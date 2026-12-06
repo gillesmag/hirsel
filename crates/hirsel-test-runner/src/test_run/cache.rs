@@ -138,11 +138,14 @@ impl TestCache {
     }
 
     /// Store a snapshot's canonical `bytes` under `digest`, as one
-    /// Zstandard frame that records its content size.
+    /// Zstandard frame that records its content size. A snapshot over the
+    /// evidence limit, raw or framed, is not kept: [`Self::snapshot`] would
+    /// refuse it.
     pub(super) fn save_snapshot(&self, digest: ContentHash, bytes: &[u8]) -> io::Result<()> {
-        let mut frame = Vec::with_capacity(zstd_safe::compress_bound(bytes.len()));
-        zstd_safe::compress(&mut frame, bytes, SNAPSHOT_LEVEL)
-            .map_err(|code| io::Error::other(zstd_safe::get_error_name(code)))?;
+        if bytes.len() as u64 > EVIDENCE_LIMIT {
+            return Ok(());
+        }
+        let frame = hirsel_zstd::encode(bytes, SNAPSHOT_LEVEL)?;
         if frame.len() as u64 > EVIDENCE_LIMIT {
             return Ok(());
         }
@@ -155,10 +158,7 @@ impl TestCache {
     /// The canonical bytes of the snapshot stored under `digest`.
     pub(super) fn snapshot(&self, digest: ContentHash) -> Option<Vec<u8>> {
         let frame = self.store.get_bounded(digest, EVIDENCE_LIMIT).ok()??;
-        let size = zstd_safe::get_frame_content_size(&frame).ok()??;
-        let mut bytes = Vec::with_capacity(usize::try_from(size).ok()?);
-        zstd_safe::decompress(&mut bytes, &frame).ok()?;
-        (bytes.len() as u64 == size).then_some(bytes)
+        hirsel_zstd::decode_bounded(&frame, EVIDENCE_LIMIT as usize).ok()
     }
 
     fn failures_key(scope: &Path) -> ContentHash {
@@ -474,5 +474,26 @@ impl Execution {
             remote.offer_verdict(&self.cache.store, self.key);
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod snapshot_laws {
+    use super::*;
+
+    /// A stored snapshot whose frame header records more than the evidence
+    /// limit is a miss, with nothing reserved for the size it records.
+    #[test]
+    fn a_snapshot_frame_recording_past_the_evidence_limit_is_a_miss() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = TestCache::open(&dir.path().join("passes")).unwrap();
+        let digest = ContentHash([3; 32]);
+        cache
+            .store
+            .put_keyed(digest, &hirsel_zstd::forged_frame(1 << 40))
+            .unwrap();
+        assert_eq!(cache.snapshot(digest), None);
+        cache.save_snapshot(digest, b"snapshot").unwrap();
+        assert_eq!(cache.snapshot(digest).as_deref(), Some(&b"snapshot"[..]));
     }
 }

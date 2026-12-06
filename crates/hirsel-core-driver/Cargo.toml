@@ -62,6 +62,7 @@ hirsel-cranelift = { path = "../hirsel-cranelift" }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
 hirsel-intern = { path = "../hirsel-intern" }
 hirsel-guard = { path = "../hirsel-guard" }
+hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -70,7 +71,6 @@ object = { version = "=0.40.0", default-features = false, features = ["archive",
 sha2 = "0.11"
 tempfile = "3"
 twox-hash = { version = "=2.1.5", default-features = false, features = ["std", "xxhash3_64"] }
-zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 hirsel-core-ir = { path = "../hirsel-core-ir", features = ["test-fixtures"] }
