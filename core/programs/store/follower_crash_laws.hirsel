@@ -894,14 +894,15 @@ fn log_follower_behind_torn_tail(
 // BL4 and BL5 part 1: the terminal segment holds well-formed commits for v1
 // and v2, and a hand-written END bounds it at v1's end d. With LOCK and the
 // segment's fence held by the live writer, a capture applies only frames
-// below d (v1). A free fence gives the torn tail (v2) whatever LOCK's state:
-// with LOCK held by another handle, and with both free. Oracle: the
-// hand-written END and the two acked versions.
+// below d (v1); the writer has named its own END first, so nothing it owes
+// can overwrite the hand-written one. A free fence gives the torn tail (v2)
+// whatever LOCK's state: with LOCK held by another handle, and with both
+// free. Oracle: the hand-written END and the two acked versions.
 @test
 fn log_follower_end_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
-    let mut writer = open_funded(tasks, directory, c, r, options)?
+    let mut writer = open_directory(tasks, directory, c, r, options, JOURNAL_LAW_NAMED_END_CADENCE)?
     let _ = law_table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let rows = table(mut writer, "rows", std.codec.key_u64(), std.codec.of_u64())?
     let mut acked: List[(u64, u64)] = list.new()
@@ -920,6 +921,9 @@ fn log_follower_end_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         durable(mut writer, done.ticket)?
         list.push(mut acked, (version(snapshot(writer)), file_end(writer)))
     }
+    // The live writer names its own END on a 10 ms timer after a group. Name
+    // it now, so no deferred rewrite can land over the hand-written END.
+    journal_law_await_end(writer)?
     let (bounded, limit_at) = acked[0u64]
     let (torn, _) = acked[1u64]
     let id = writer.store
@@ -930,6 +934,9 @@ fn log_follower_end_bound(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(
         ending,
         journal_end_bytes(id, seq, limit_at),
     ))?
+    // Outlast the writer's 10 ms END timer: a writer that still owed an END
+    // would overwrite the hand-written one here, every run.
+    std.clock.sleep_ns(c, 30000000u64)
     if log_end_bound_head(directory, c)? != bounded {
         fail("BL4: a capture under a held fence did not stop at END")
     }
