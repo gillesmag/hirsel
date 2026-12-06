@@ -5,7 +5,10 @@
 //! canonical bytes `digest` is the SHA-256 of, and `tree/<root>/...` the read-only files
 //! (`0o444` files, `0o555` directories). A generation is built in a sibling `.stage-*`
 //! directory and published whole by one no-replace rename, so a generation name never
-//! names a partial tree. Nothing touches the workdir: the launcher opens the tree of the
+//! names a partial tree; a collection renames one to a `.stage-` name before removing it.
+//! A start and a restaging each check a generation is whole before trusting it, reaching
+//! its manifest and tree from one descriptor without following a link. Nothing touches the
+//! group's directory: the launcher opens the tree of the
 //! generation a start names ([`open_tree`]) and hands that descriptor to the child, whose
 //! read-only Dir grants open in it first. Each child so reads the generation it was started
 //! with, and a failed or abandoned staging attempt leaves what serves untouched. Every path
@@ -523,6 +526,67 @@ mod tests {
         let tree = tree_of(&state, &digest);
         assert_eq!(fs::read(tree.join("web/index.html")).unwrap(), body);
         make_tree_writable(&state);
+    }
+
+    /// A generation left half-removed, or one its name reaches through a link, is never
+    /// handed to a start or taken as staged: restaging its manifest builds it again.
+    #[test]
+    fn a_half_removed_or_linked_generation_is_rebuilt_not_served() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let mut stager = AssetStager::new(&state);
+        let body = b"<h1>whole</h1>";
+        let files = manifest_of(&[("web/index.html", body)]);
+        let group = Group {
+            name: "hub".into(),
+            incarnation: 1,
+        };
+        let a1 = Attempt { hi: 0, lo: 1 };
+        stager.start(group.clone(), a1, vec!["web".into()], files.clone(), 10_000);
+        assert!(stager.data(a1, body).is_empty());
+        let digest = staged_digest(stager.end(a1), a1);
+        let generation = generations_dir(&state).join(hex::encode(&digest));
+
+        // A removal cut short: the file the manifest names is gone, then the manifest.
+        make_tree_writable(&generation);
+        fs::remove_file(generation.join("tree/web/index.html")).unwrap();
+        assert!(open_tree(&state, &digest).unwrap_err().contains("partial"));
+        fs::remove_file(generation.join("manifest")).unwrap();
+        assert!(
+            open_tree(&state, &digest).is_err(),
+            "a half-removed generation was handed out"
+        );
+        let a2 = Attempt { hi: 0, lo: 2 };
+        let restaged = stager.start(group.clone(), a2, vec!["web".into()], files.clone(), 10_000);
+        assert_eq!(restaged, [Event::AssetsStaged(a2, digest.clone())]);
+        assert_eq!(
+            fs::read(tree_of(&state, &digest).join("web/index.html")).unwrap(),
+            body
+        );
+
+        // The generation's name a link to that same whole generation elsewhere.
+        let elsewhere = tmp.path().join("elsewhere");
+        make_tree_writable(&generation);
+        fs::rename(&generation, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &generation).unwrap();
+        assert!(
+            open_tree(&state, &digest).is_err(),
+            "a linked generation was handed out"
+        );
+        let a3 = Attempt { hi: 0, lo: 3 };
+        let restaged = stager.start(group, a3, vec!["web".into()], files, 10_000);
+        assert_eq!(restaged, [Event::AssetsStaged(a3, digest.clone())]);
+        assert!(
+            !fs::symlink_metadata(&generation)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read(tree_of(&state, &digest).join("web/index.html")).unwrap(),
+            body
+        );
+        make_tree_writable(tmp.path());
     }
 
     fn staged_digest(events: Vec<Event>, attempt: Attempt) -> Vec<u8> {

@@ -1,6 +1,7 @@
-//! Collecting the generations and blobs nothing keeps (RUNNER-SPEC §14.5; see [`super`]).
+//! Collecting the generations and blobs nothing keeps (docs/spec/launch.md "Collect"; see
+//! [`super`]).
 use super::AssetStager;
-use super::generation::{blobs_of, remove_tree_checked};
+use super::generation::{blobs_of, remove_generation, remove_tree_checked};
 use hirsel_core_ids::hex;
 use std::collections::BTreeSet;
 use std::fs;
@@ -43,7 +44,7 @@ impl AssetStager {
                 blobs.extend(blobs_of(&path, &digest).unwrap_or_default());
                 continue;
             }
-            remove_tree_checked(&path)?;
+            remove_generation(&self.generations_dir, &name)?;
             removed += 1;
         }
         let writing: BTreeSet<&Path> = self

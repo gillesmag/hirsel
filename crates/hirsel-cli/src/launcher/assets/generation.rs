@@ -1,18 +1,21 @@
 //! Immutable asset generations and the tree a start is handed (see [`super`]).
 use super::{copy_hashed, generations_dir, make_tree_readonly, make_tree_writable};
+use crate::host::spawn::open_beneath;
 use crate::launcher::session::Attempt;
 use hirsel_core_ids::hex;
 use hirsel_host_tools::durable_publish_new;
+use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io;
-use std::os::fd::OwnedFd;
+use std::io::{self, Read};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 
-/// A well-formed generation manifest: the blobs its files were copied from.
+/// A well-formed generation manifest: its target directories and its files.
 struct GenerationManifest {
-    blobs: Vec<[u8; 32]>,
+    roots: Vec<String>,
+    files: Vec<(String, [u8; 32], u64)>,
 }
 
 /// Build the generation `files` describes and publish it, answering its digest. A
@@ -26,12 +29,22 @@ pub(super) fn materialize(
 ) -> Result<Vec<u8>, String> {
     let manifest = encode_manifest(roots, files);
     let digest: [u8; 32] = Sha256::digest(&manifest).into();
-    let generation = generations_dir.join(hex::encode(&digest));
-    if fs::symlink_metadata(&generation).is_ok_and(|meta| meta.is_dir()) {
-        return Ok(digest.to_vec());
-    }
+    let name = hex::encode(&digest);
+    let generation = generations_dir.join(&name);
     fs::create_dir_all(generations_dir)
         .map_err(|e| format!("create asset generations directory: {e}"))?;
+    if fs::symlink_metadata(&generation).is_ok() {
+        let whole = open_dir(generations_dir)
+            .map_err(|e| e.to_string())
+            .and_then(|dir| open_whole(dir.as_fd(), &digest));
+        if whole.is_ok() {
+            return Ok(digest.to_vec());
+        }
+        // Something left under this name is not the whole generation: never serve it, build
+        // it again.
+        remove_generation(generations_dir, &name)
+            .map_err(|e| format!("remove partial asset generation {name}: {e}"))?;
+    }
     let stage = generations_dir.join(format!(".stage-{:016x}{:016x}", attempt.hi, attempt.lo));
     remove_tree(&stage);
     let built = build_generation(blobs_dir, &stage, roots, files, &manifest).and_then(|()| {
@@ -108,6 +121,20 @@ fn remove_tree(path: &Path) {
     let _ = remove_tree_checked(path);
 }
 
+/// Remove the generation `name` under `generations_dir`. It is first renamed to a stage
+/// name, so a removal cut short leaves a `.stage-` entry the next collection removes, never
+/// a partial tree under a generation's name.
+pub(super) fn remove_generation(generations_dir: &Path, name: &str) -> io::Result<()> {
+    let doomed = generations_dir.join(format!(".stage-gone-{name}"));
+    remove_tree_checked(&doomed)?;
+    // Published under the stage name, with `generations/` synced, before any of it goes.
+    match durable_publish_new(&generations_dir.join(name), &doomed) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        moved => moved?,
+    }
+    remove_tree_checked(&doomed)
+}
+
 /// [`remove_tree`], answering why something stayed.
 pub(super) fn remove_tree_checked(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
@@ -123,34 +150,103 @@ pub(super) fn remove_tree_checked(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Open the read-only `tree` of the generation `assets` names, after checking that its
-/// manifest is the one the digest names. The launcher hands this descriptor to each start
-/// of the release it was staged for; a read-only Dir grant opens in it first, so every
-/// child reads its own generation and nothing in the workdir changes per start.
+/// Open the read-only `tree` of the generation `assets` names, once [`open_whole`] finds it
+/// whole. The launcher hands this descriptor to each start of the release it was staged
+/// for; a read-only Dir grant opens in it first, so every child reads its own generation
+/// and nothing in the group's directory changes per start.
 pub(crate) fn open_tree(state: &Path, assets: &[u8]) -> Result<OwnedFd, String> {
     let name = hex::encode(assets);
-    let generation = generations_dir(state).join(&name);
-    let manifest = fs::read(generation.join("manifest"))
+    let digest: [u8; 32] = assets
+        .try_into()
+        .map_err(|_| format!("asset generation {name} is not a SHA-256 digest"))?;
+    let dir = open_dir(&generations_dir(state))
         .map_err(|e| format!("asset generation {name} is not staged on this host: {e}"))?;
-    decode_manifest(&manifest)
-        .filter(|_| Sha256::digest(&manifest).as_slice() == assets)
+    open_whole(dir.as_fd(), &digest)
+}
+
+/// Open the generation `digest` names beneath `generations`, reaching its manifest and tree
+/// from that one descriptor and following no link, and answer its tree once it is whole: the
+/// manifest hashes to `digest`, each target directory is a directory and each file a regular
+/// file of the manifest's length. Contents are not hashed; they were when the generation
+/// was built, and the tree is read-only since.
+fn open_whole(generations: BorrowedFd<'_>, digest: &[u8; 32]) -> Result<OwnedFd, String> {
+    let name = hex::encode(digest);
+    let generation = open_beneath(generations, &name)
+        .map_err(|e| format!("asset generation {name} is not staged on this host: {e}"))?;
+    let mut manifest = Vec::new();
+    rustix::fs::openat(
+        generation.as_fd(),
+        "manifest",
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)
+    .and_then(|fd| File::from(fd).read_to_end(&mut manifest))
+    .map_err(|e| format!("asset generation {name} has no manifest: {e}"))?;
+    let parsed = decode_manifest(&manifest)
+        .filter(|_| Sha256::digest(&manifest).as_slice() == digest)
         .ok_or_else(|| format!("asset generation {name} does not match its digest"))?;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(generation.join("tree"))
-        .map(OwnedFd::from)
-        .map_err(|e| format!("open asset generation {name}: {e}"))
+    let tree = open_beneath(generation.as_fd(), "tree")
+        .map_err(|e| format!("open asset generation {name}: {e}"))?;
+    let partial =
+        |path: &str, why: String| format!("asset generation {name} is partial: `{path}` {why}");
+    for root in &parsed.roots {
+        drop(open_beneath(tree.as_fd(), root).map_err(|e| partial(root, e.to_string()))?);
+    }
+    // Files are sorted by path, so siblings share one open of their directory.
+    let mut parent: Option<(&str, OwnedFd)> = None;
+    for (path, _, len) in &parsed.files {
+        let (dir, leaf) = path.rsplit_once('/').unwrap_or(("", path));
+        if parent.as_ref().is_none_or(|(open, _)| *open != dir) {
+            let opened = if dir.is_empty() {
+                open_beneath(tree.as_fd(), ".")
+            } else {
+                open_beneath(tree.as_fd(), dir)
+            };
+            parent = Some((dir, opened.map_err(|e| partial(path, e.to_string()))?));
+        }
+        let Some((_, at)) = &parent else {
+            unreachable!("the parent was just opened")
+        };
+        let stat = rustix::fs::statat(at.as_fd(), leaf, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|e| partial(path, e.to_string()))?;
+        if FileType::from_raw_mode(stat.st_mode as _) != FileType::RegularFile {
+            return Err(partial(path, "is not a regular file".into()));
+        }
+        if stat.st_size as u64 != *len {
+            return Err(partial(
+                path,
+                format!("holds {} of its {len} bytes", stat.st_size),
+            ));
+        }
+    }
+    Ok(tree)
+}
+
+/// The directory at `path`, opened to reach what is beneath it.
+fn open_dir(path: &Path) -> io::Result<OwnedFd> {
+    Ok(rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?)
 }
 
 /// The blobs the generation at `generation` was copied from, or `None` when its manifest
 /// is not one [`materialize`] wrote under that generation's digest.
 pub(super) fn blobs_of(generation: &Path, digest: &[u8; 32]) -> Option<Vec<[u8; 32]>> {
     let manifest = fs::read(generation.join("manifest")).ok()?;
-    (Sha256::digest(&manifest).as_slice() == digest)
+    let parsed = (Sha256::digest(&manifest).as_slice() == digest)
         .then(|| decode_manifest(&manifest))
-        .flatten()
-        .map(|parsed| parsed.blobs)
+        .flatten()?;
+    Some(
+        parsed
+            .files
+            .into_iter()
+            .filter(|(_, _, len)| *len > 0)
+            .map(|(_, blob, _)| blob)
+            .collect(),
+    )
 }
 
 /// Count down to an injected failure: generation building calls this before every
@@ -223,17 +319,16 @@ fn decode_manifest(bytes: &[u8]) -> Option<GenerationManifest> {
         }
     }
     let mut r = Bytes(bytes.strip_prefix(MANIFEST_TAG)?);
+    let roots = (0..r.count()?)
+        .map(|_| r.string())
+        .collect::<Option<Vec<_>>>()?;
+    let mut files = Vec::new();
     for _ in 0..r.count()? {
-        r.string()?;
-    }
-    let mut blobs = Vec::new();
-    for _ in 0..r.count()? {
-        r.string()?;
+        let path = r.string()?;
         let digest: [u8; 32] = r.take(32)?.try_into().ok()?;
         let len = u64::from_le_bytes(r.take(8)?.try_into().ok()?);
-        if len > 0 {
-            blobs.push(digest);
-        }
+        files.push((path, digest, len));
     }
-    r.0.is_empty().then_some(GenerationManifest { blobs })
+    r.0.is_empty()
+        .then_some(GenerationManifest { roots, files })
 }

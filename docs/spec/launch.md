@@ -3502,6 +3502,26 @@ read it from the same serving record. Fleet's claim protocol is specified in
      and answers `CollectFailed`, never `Collected`; the launcher writes the error to its
      standard error, and the host's next interval starts a fresh collection.
 
+  The same collection removes staged static-asset generations: each `deploy.assets` staging
+  ([hcfg](hcfg.md)) is an immutable generation `STATE/assets/generations/<digest>`, copied
+  from content-addressed blobs in `STATE/assets/blobs`. `Collect(roots)` names the generation each root release was staged with:
+  the group's current release and, while a deploy is Preparing, ColdInstalling, Pending or
+  Undecided, both OLD's and NEW's. The launcher keeps every generation that the roots name,
+  and three more kinds the host cannot name:
+  - a generation a child of this launcher holds: a dedicated child while its process lives,
+    and a packed Place while the pack host starts or serves it;
+  - a generation a request in flight holds: a child pending its start, queued, draining or
+    in failed cleanup;
+  - a generation staged since the fence (`AssetsStaged` answered after `CollectBegin`):
+    the host's snapshot cannot name it yet, so it is kept until the next collection.
+
+  It removes every other generation, renaming it to a `.stage-` name and syncing
+  `generations/` before deleting the tree, so a removal cut short never leaves a partial
+  tree under a generation's name. It then removes each blob in `STATE/assets/blobs` that no
+  kept generation and no pending staging names, and each stage (`.stage-*`) or blob
+  temporary (`.part-*`) no pending staging writes: one left there was left by a launcher
+  that stopped. A failure removing any of them answers `CollectFailed`, as for objects.
+
   An object synced under a reservation is therefore either named by a pending row that was
   durable before the host's snapshot, or still reserved when the launcher unlinks. The
   Launcher finishes an entered sweep before processing a replacement session. The
