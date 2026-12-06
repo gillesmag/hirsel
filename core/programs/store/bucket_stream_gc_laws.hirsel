@@ -701,8 +701,9 @@ fn fleet_shared_writers(
 
 // L90-G (§12.11.8 retirement sweep, §12.11.15): X's batches 1–3 are released
 // by its cut, and the checkpoint after batch 4 CASes `low` to (1, 4). Holder A
-// dies right after that CAS (its first DELETE denied) or after its first or
-// second DELETE. A new service on the same sid elects inc 2 and fences at 5.
+// dies right after that CAS or after its first or second DELETE: its node is
+// cut while the next DELETE is on the wire. A new service on the same sid
+// elects inc 2 and fences at 5.
 // After its idle polls the bucket holds exactly the live set: no `b-` key
 // below the final `low`, one `x-` key (the published k), and X reopens with
 // all 3 acked rows. Red for a new holder whose deletes start at `low`.
@@ -730,14 +731,14 @@ fn stream_retire_crash(c: Clock, r: Random, tasks: Tasks, j: u64) -> Result[(), 
             key: clone(doomed),
             from: 1,
             count: 1,
-            until: At(0),
-            then: DenyAccess,
+            until: Never,
+            then: Drop,
         ),
     )
     let mut s_spec = s3.bucket.spec(170 + j)
     s_spec.holds = take holds
     let s = s3.bucket.start(tasks, c, take s_spec)
-    let outcome = stream_retire_crash_run(s, tasks, r)
+    let outcome = stream_retire_crash_run(s, tasks, r, doomed)
     let report = s3.bucket.finish(take s)
     outcome?
     let Some(reg_obj) = map.get(report.objects, stream_service_key(string.from("reg"))) else {
@@ -785,20 +786,67 @@ fn stream_retire_crash(c: Clock, r: Random, tasks: Tasks, j: u64) -> Result[(), 
     Ok(())
 }
 
+// Holder A and the Place attached to it reach the bucket through the spare
+// address, their own node, so cutting that node is their process's death
+// and leaves every other client connected.
+fn stream_retire_doomed_service(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[JournalService, Error] waits {
+    let plan = stream_gc_plan(6, 16, 1)
+    let client = df_client_host(s.endpoint, s.time, tasks, "spare.test", 91, "", 0)?
+    let authority = object_authority(take client, "bucket", GC_OP_MS)
+    Ok(
+        journal_service(
+            tasks,
+            take authority,
+            plan,
+            stream_service_bytes(plan, GC_OP_MS)?,
+            s.time,
+            r,
+        )
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
+}
+
+fn stream_retire_doomed_place(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mut service: JournalService,
+) -> Result[Db, Error] waits {
+    let slot = journal_slot(mut service)?
+    let client = df_client_host(s.endpoint, s.time, tasks, "spare.test", 93, "p1/", 0)?
+    let attached = streamed(object_authority(take client, "bucket", GC_OP_MS), take slot)?
+    Ok(
+        open_authority_funded(tasks, take attached, s.time, r, stream_unhold_options(false))
+            ?=> |Refusal(error: take problem, ..)| take problem,
+    )
+}
+
 fn stream_retire_crash_run(
     s: s3.bucket.Bucket,
     tasks: Tasks,
     r: Random,
+    doomed: String,
 ) -> Result[(), Error] waits {
-    let mut svc_a = stream_gc_service(s, tasks, r, 91, 6, 16, 1)?
+    let node = Addr(ip: V4(127, 0, 0, 2), port: 8080)
+    result.unwrap(s3.sim_node.join(s.network, node))
+    let mut svc_a = stream_retire_doomed_service(s, tasks, r)?
     stream_gc_make_place(s, tasks, r, 92, string.from("p1/"))?
-    let mut x = stream_gc_open_attached(s, tasks, r, mut svc_a, 93, string.from("p1/"))? // batch 1
+    let mut x = stream_retire_doomed_place(s, tasks, r, mut svc_a)? // batch 1
     bucket_law_commit(mut x, 1)? // batch 2
     bucket_law_commit(mut x, 2)? // batch 3
     let cut = checkpoint(mut x)?
     durable(mut x, cut)? // X.live.from_seq == 4
-    bucket_law_commit(mut x, 3)? // batch 4: low CAS to (1, 4), then the denied DELETE
-    // A dies between its `low` CAS and the rest of its deletes.
+    bucket_law_commit(mut x, 3)? // batch 4: low CAS to (1, 4), then the held DELETE
+    // A dies between its `low` CAS and the rest of its deletes, with the
+    // next DELETE on the wire: the cut drops that request unapplied and
+    // resets every connection A has or opens, so nothing A sends from here
+    // on, its close included, reaches the bucket.
+    result.unwrap(s3.sim.requested(s.endpoint, "DELETE", doomed, 1))
+    result.unwrap(s3.sim_node.cut(s.network, node))
     let _ = take x
     let _ = close_journal_service(take svc_a)
     stream_service_marker(s, tasks, string.from("l90g-dead"))?
@@ -834,7 +882,9 @@ fn stream_retire_absent(
         s3.deadline_after_ms(client, BUCKET_LAW_OP_MS),
     )) {
         Error(Remote(NotFound)) => Ok(true),
-        Ok(_) => Ok(false),
+        // A batch is larger than the probe's buffer, so a present one
+        // answers TooLarge.
+        Ok(_) | Error(Remote(TooLarge)) => Ok(false),
         Error(take problem) => Error(take problem),
     }
 }
