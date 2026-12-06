@@ -163,10 +163,10 @@ commands! {
         [PackageEdit] Add(AddOption), Many: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
         exits Finite [NeedsFlag];
     #[first_day]
-    "dev", "dev [DIR] [--member NAME] [--port PORT] [--link] [--record] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
+    "dev", "dev [DIR] [--member NAME] [--port PORT] [--link] [--record] [--no-reload] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
         [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, DevPort as Once, Setting as Repeatable, SettingsFile as Once,
             HELP, SourceCore, SourceStd, Dir as Repeatable, Grant as Repeatable, Backend, Runtime, Libraries, Fresh,
-            Store, Link, DevRecord, PlatformHost, Json;
+            Store, Link, DevRecord, NoReload, PlatformHost, Json;
     #[first_day]
     "deploy", "deploy [DIR|FILE] [--source ROOT | --recipe R] [--plan [--offline]] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
         [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Setting as Repeatable, Plan as Once, PlanOut as Once, DeployApprove as Once, Offline as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;

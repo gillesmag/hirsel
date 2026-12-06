@@ -9,7 +9,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{CONTROL_POLL, Error, stopped};
+use super::{
+    CONTROL_POLL, Error,
+    channel::{self, DevChannel},
+    stopped,
+};
+
+pub(super) enum DevChannelRoute {
+    Script { head_only: bool },
+    Events,
+}
 
 const HANDSHAKE: Duration = Duration::from_secs(5);
 
@@ -455,10 +464,54 @@ impl Request {
         manifest.map(|_| ())
     }
 
-    pub(super) fn forward(self, backend: SocketAddr) -> Result<Option<Upgrade>, Error> {
+    pub(super) fn dev_channel_request(&self) -> Option<DevChannelRoute> {
+        let line = self.head.split(|&byte| byte == b'\n').next()?;
+        let mut words = line.split(|&byte| byte == b' ');
+        let head_only = match words.next()? {
+            b"GET" => false,
+            b"HEAD" => true,
+            _ => return None,
+        };
+        let target = words.next()?;
+        let path = target
+            .split(|&byte| byte == b'?' || byte == b'#')
+            .next()
+            .unwrap_or(target);
+        if words.next()? != b"HTTP/1.1\r" || words.next().is_some() || is_websocket(&self.head) {
+            return None;
+        }
+        if path == channel::SCRIPT_PATH.as_bytes() {
+            return Some(DevChannelRoute::Script { head_only });
+        }
+        if !head_only && path == channel::EVENTS_PATH.as_bytes() {
+            return Some(DevChannelRoute::Events);
+        }
+        None
+    }
+
+    pub(super) fn serve_dev_script(mut self, head_only: bool) -> Result<(), Error> {
+        DevChannel::serve_script(&mut self.reader.stream, head_only)?;
+        Ok(())
+    }
+
+    pub(super) fn serve_dev_events(mut self, channel: &DevChannel) -> Result<(), Error> {
+        channel.serve_events(&mut self.reader.stream)?;
+        Ok(())
+    }
+
+    pub(super) fn forward(
+        self,
+        backend: SocketAddr,
+        inject_dev: bool,
+    ) -> Result<Option<Upgrade>, Error> {
         let Self { mut reader, head } = self;
         if !is_websocket(&head) {
-            relay_http(reader, backend, String::from_utf8(head)?)?;
+            let request = String::from_utf8(head)?;
+            if inject_dev && request.starts_with("GET ") {
+                relay_http_inject(reader, backend, request)?;
+            } else {
+                relay_http(reader, backend, request)?;
+            }
             return Ok(None);
         }
         let (mut upstream, response) = upstream_upgrade(backend, &head, None)?;
@@ -661,6 +714,178 @@ fn relay_http(client: Reader, addr: SocketAddr, request: String) -> Result<(), E
     Ok(())
 }
 
+fn header_value<'a>(head: &'a [u8], name: &str) -> Option<&'a str> {
+    let text = std::str::from_utf8(head).ok()?;
+    for line in text.split("\r\n").skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((key, value)) = line.split_once(':')
+            && key.trim().eq_ignore_ascii_case(name)
+        {
+            return Some(value.trim());
+        }
+    }
+    None
+}
+
+fn is_html_content_type(head: &[u8]) -> bool {
+    header_value(head, "Content-Type").is_some_and(|value| {
+        let mime = value.split(';').next().unwrap_or("").trim();
+        mime.eq_ignore_ascii_case("text/html")
+    })
+}
+
+fn is_unencoded(head: &[u8]) -> bool {
+    match header_value(head, "Content-Encoding") {
+        None => true,
+        Some(value) => value.eq_ignore_ascii_case("identity"),
+    }
+}
+
+fn is_chunked(head: &[u8]) -> bool {
+    header_value(head, "Transfer-Encoding")
+        .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"))
+}
+
+fn decode_chunked(mut raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let crlf = raw.windows(2).position(|w| w == b"\r\n")?;
+        let size_str = std::str::from_utf8(&raw[..crlf])
+            .ok()?
+            .split(';')
+            .next()?
+            .trim();
+        let size = usize::from_str_radix(size_str, 16).ok()?;
+        raw = &raw[crlf + 2..];
+        if size == 0 {
+            return Some(out);
+        }
+        if raw.len() < size + 2 {
+            return None;
+        }
+        out.extend_from_slice(&raw[..size]);
+        raw = &raw[size + 2..];
+    }
+}
+
+fn relay_http_inject(mut client: Reader, addr: SocketAddr, request: String) -> Result<(), Error> {
+    let mut server = TcpStream::connect_timeout(&addr, HANDSHAKE)?;
+    hirsel_host_tools::socket_option(server.set_write_timeout(Some(HANDSHAKE)))?;
+    // One write: the injected body must stay rewritable, so neither
+    // keep-alive nor a content coding is negotiated with the Place.
+    let mut head = String::with_capacity(request.len() + 32);
+    for line in request.split("\r\n").take_while(|line| !line.is_empty()) {
+        if !line.split_once(':').is_some_and(|(name, _)| {
+            name.eq_ignore_ascii_case("Connection") || name.eq_ignore_ascii_case("Accept-Encoding")
+        }) {
+            head.push_str(line);
+            head.push_str("\r\n");
+        }
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    let mut head = head.into_bytes();
+    head.extend_from_slice(&client.buffered);
+    server.write_all(&head)?;
+    hirsel_host_tools::socket_option(server.set_read_timeout(Some(CONTROL_POLL)))?;
+    hirsel_host_tools::socket_option(server.set_write_timeout(Some(CONTROL_POLL)))?;
+    hirsel_host_tools::socket_option(client.stream.set_read_timeout(Some(CONTROL_POLL)))?;
+    hirsel_host_tools::socket_option(client.stream.set_write_timeout(Some(CONTROL_POLL)))?;
+
+    let mut head_buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let head_end = loop {
+        if let Some(end) = upgrade_head_end(&head_buf) {
+            break end;
+        }
+        if stopped() {
+            return Ok(());
+        }
+        match server.read(&mut chunk) {
+            Ok(0) => {
+                if !head_buf.is_empty() {
+                    let _ = client.stream.write_all(&head_buf);
+                }
+                let _ = client.stream.shutdown(Shutdown::Both);
+                return Ok(());
+            }
+            Ok(n) => {
+                head_buf.extend_from_slice(&chunk[..n]);
+                if head_buf.len() >= UPGRADE_HEAD_LIMIT {
+                    break head_buf.len();
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted || timed_out(&error) => {}
+            Err(error) => return Err(error.into()),
+        }
+    };
+    let head = &head_buf[..head_end];
+    let rest = &head_buf[head_end..];
+    if !head.starts_with(b"HTTP/1.1 200 ") || !is_html_content_type(head) || !is_unencoded(head) {
+        client.stream.write_all(head)?;
+        client.stream.write_all(rest)?;
+        let download = copy_plain(&server, &client.stream);
+        let _ = client.stream.shutdown(Shutdown::Both);
+        download?;
+        return Ok(());
+    }
+    let content_length =
+        header_value(head, "Content-Length").and_then(|value| value.parse::<usize>().ok());
+    let chunked = is_chunked(head);
+    let mut raw_body = rest.to_vec();
+    while !stopped() {
+        if let Some(expected) = content_length
+            && raw_body.len() >= expected
+        {
+            raw_body.truncate(expected);
+            break;
+        }
+        if chunked && decode_chunked(&raw_body).is_some() {
+            break;
+        }
+        match server.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => raw_body.extend_from_slice(&chunk[..n]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted || timed_out(&error) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let decoded = if chunked {
+        decode_chunked(&raw_body).unwrap_or(raw_body)
+    } else {
+        raw_body
+    };
+    let injected = channel::inject_html(&decoded);
+    let head_text = std::str::from_utf8(head)?;
+    let mut out_head = Vec::with_capacity(head.len() + 64);
+    for (i, line) in head_text
+        .split("\r\n")
+        .take_while(|line| !line.is_empty())
+        .enumerate()
+    {
+        if i > 0
+            && line.split_once(':').is_some_and(|(name, _)| {
+                name.eq_ignore_ascii_case("Content-Length")
+                    || name.eq_ignore_ascii_case("Transfer-Encoding")
+                    || name.eq_ignore_ascii_case("Connection")
+            })
+        {
+            continue;
+        }
+        write!(out_head, "{line}\r\n")?;
+    }
+    write!(
+        out_head,
+        "Connection: close\r\nContent-Length: {}\r\n\r\n",
+        injected.len()
+    )?;
+    client.stream.write_all(&out_head)?;
+    client.stream.write_all(&injected)?;
+    let _ = client.stream.shutdown(Shutdown::Both);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{HANDSHAKE, Request};
@@ -707,7 +932,7 @@ mod tests {
         });
         let (stream, _) = front.accept().unwrap();
         let request = Request::read(stream).unwrap().expect("the request arrives");
-        assert!(request.forward(backend).unwrap().is_none());
+        assert!(request.forward(backend, false).unwrap().is_none());
         place.join().unwrap();
         assert_eq!(
             browser.join().unwrap(),

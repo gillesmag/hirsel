@@ -39,19 +39,22 @@ pub(super) enum ResultKind {
     Failed(Option<Diagnostic>),
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Diagnostic {
-    rule: Option<String>,
-    summary: String,
-    line: Option<usize>,
-    column: Option<usize>,
+    pub(crate) rule: Option<String>,
+    pub(crate) summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) file: Option<String>,
+    pub(crate) line: Option<usize>,
+    pub(crate) column: Option<usize>,
 }
 
 impl Diagnostic {
     fn new(rule: &str, fallback: &'static str, site: &SourceSite) -> Self {
         let rule = hirsel_core_diag::rule(rule);
         // Compiler messages, source frames and paths can contain private text.
-        // Use the catalogue and numeric source location in the receipt.
+        // Control receipts serialize only the catalogue and numeric location;
+        // loopback dev overlays also receive the relative module path.
         Self {
             rule: rule.map(|rule| rule.id.to_owned()),
             summary: rule
@@ -59,6 +62,7 @@ impl Diagnostic {
                 .chars()
                 .take(120)
                 .collect(),
+            file: (!site.module.is_empty()).then(|| site.module.clone()),
             line: site.line,
             column: site.column,
         }

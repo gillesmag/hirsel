@@ -28,6 +28,8 @@ mod diff_law;
 mod place_starter;
 #[path = "dev_receipt_law.rs"]
 mod receipt_law;
+#[path = "dev_zero_drop.rs"]
+mod zero_drop;
 
 const ALLOWANCE: u64 = 8 << 20;
 /// The stdout line that names the session's public listener.

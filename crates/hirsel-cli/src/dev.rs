@@ -23,6 +23,11 @@ use std::{
     time::Duration,
 };
 
+#[path = "dev_channel.rs"]
+mod channel;
+#[cfg(test)]
+#[path = "dev_channel_tests.rs"]
+mod channel_tests;
 #[path = "dev_checkpoint.rs"]
 mod checkpoint;
 #[path = "dev_compile.rs"]
@@ -86,7 +91,7 @@ mod workspace;
 use packed::Stageable;
 #[path = "dev_sources.rs"]
 mod sources;
-use sources::{Sources, fallback_sources, sources};
+use sources::{Sources, fallback_sources, sources, web_assets};
 
 use directory::source_state;
 
@@ -148,6 +153,8 @@ struct Supervisor<'a> {
     executable_args: Vec<String>,
     public: SocketAddr,
     current: session::Current,
+    channel: channel::DevChannel,
+    cycle_started: Option<std::time::Instant>,
     active: Option<Serving>,
     locator: directory::Locator,
     announced: bool,
@@ -320,6 +327,11 @@ impl Supervisor<'_> {
                 },
             ));
         self.publish_sdk()?;
+        let elapsed_ms = self
+            .cycle_started
+            .take()
+            .map_or(0, |started| started.elapsed().as_millis() as u64);
+        self.channel.emit_activated(number, elapsed_ms);
         self.lifecycle(
             "Serving",
             serde_json::json!({"pid":pid,"generation":number.to_string()}),
@@ -840,6 +852,7 @@ fn serve_place(
     public: TcpListener,
     listener: TcpListener,
     current: session::Current,
+    channel: channel::DevChannel,
     edges: serde_json::Value,
 ) -> Result<i32, Error> {
     let discovery = sources(&options.server);
@@ -883,7 +896,11 @@ fn serve_place(
         eprintln!("hirsel dev desired plan {digest}");
     }
     let control_server = control::Server::start(&options.server, control.clone())?;
-    let proxy = proxy::Proxy::start(public, proxy::Front::Member(backend, Arc::clone(&current)))?;
+    let proxy_channel = (!options.no_reload).then(|| channel.clone());
+    let proxy = proxy::Proxy::start(
+        public,
+        proxy::Front::Member(backend, Arc::clone(&current), proxy_channel),
+    )?;
     let mut dev = Supervisor {
         options: &options,
         directory: &directory,
@@ -893,6 +910,8 @@ fn serve_place(
         executable_args: Vec::new(),
         public: address,
         current,
+        channel,
+        cycle_started: None,
         active: None,
         locator,
         announced: false,

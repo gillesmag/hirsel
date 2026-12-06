@@ -344,7 +344,7 @@ mod tests {
         let batch = empty_batch(1);
         let serving = thread::spawn({
             let current = Arc::clone(&current);
-            move || session::serve(relay, address, current, codec).unwrap()
+            move || session::serve(relay, address, current, None, codec).unwrap()
         });
 
         let (request, switching) = upgrade_heads();
@@ -405,7 +405,7 @@ mod tests {
         let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
         let batches: Vec<Vec<u8>> = (1..=FRAMES).map(empty_batch).collect();
         let serving = thread::spawn(move || {
-            session::serve(relay, address, session::Current::default(), codec)
+            session::serve(relay, address, session::Current::default(), None, codec)
                 .map_err(|error| error.to_string())
         });
 
@@ -490,7 +490,7 @@ mod tests {
         let address = backend.local_addr().unwrap();
         let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
         let serving = thread::spawn(move || {
-            session::serve(relay, address, session::Current::default(), codec)
+            session::serve(relay, address, session::Current::default(), None, codec)
                 .map_err(|error| error.to_string())
         });
 

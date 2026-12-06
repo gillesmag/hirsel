@@ -1,4 +1,7 @@
-use super::{Error, LOOPBACK, Options, STOP, control, directory, proxy, serve_place, session};
+use super::{
+    Error, LOOPBACK, Options, STOP, channel::DevChannel, control, directory, proxy, serve_place,
+    session,
+};
 use crate::cli_tools::place_starter;
 use hirsel_cli_args::{DevOption as Opt, Request};
 use hirsel_config_schema::pkg_v1::{DevArgument, DevPlace, DevSdk};
@@ -48,6 +51,10 @@ impl Output {
             directory::check_overlap(&path, &directory::resolve(&std::path::absolute(store)?)?)?;
         }
         Ok(Self { language, path })
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub(super) fn write(&self, description: &hirsel_sdk::Describe) -> Result<(), Error> {
@@ -273,12 +280,21 @@ pub(super) fn run(
         let public = bind(&options.name, options.port)?;
         let backend = bind(&options.name, 0)?;
         let current = session::Releases::for_member(&options.name);
+        let channel = DevChannel::new();
+        let route_channel = (!options.no_reload).then(|| channel.clone());
         addresses.insert(options.name.clone(), public.local_addr()?);
         backends.insert(
             options.name.clone(),
-            (backend.local_addr()?, Arc::clone(&current)),
+            (backend.local_addr()?, Arc::clone(&current), route_channel),
         );
-        workers.push((member, public, backend, current, serde_json::Map::new()));
+        workers.push((
+            member,
+            public,
+            backend,
+            current,
+            channel,
+            serde_json::Map::new(),
+        ));
     }
     let mut fronts = Vec::new();
     for edge in &edges {
@@ -294,16 +310,17 @@ pub(super) fn run(
             .routes
             .iter()
             .map(|(prefix, member)| {
-                let (backend, current) = &backends[member];
+                let (backend, current, channel) = &backends[member];
                 session::Route {
                     prefix: prefix.clone(),
                     backend: *backend,
                     current: Arc::clone(current),
+                    channel: channel.clone(),
                     automatic: false,
                 }
             })
             .collect();
-        for (member, (backend, current)) in &backends {
+        for (member, (backend, current, channel)) in &backends {
             if let Some(key) = crate::launcher::place_key(member) {
                 let prefix = format!("/place/{key}");
                 if !edge.routes.iter().any(|(path, _)| path == &prefix) {
@@ -311,6 +328,7 @@ pub(super) fn run(
                         prefix,
                         backend: *backend,
                         current: Arc::clone(current),
+                        channel: channel.clone(),
                         automatic: true,
                     });
                 }
@@ -370,6 +388,7 @@ type Worker = (
     TcpListener,
     TcpListener,
     session::Current,
+    DevChannel,
     serde_json::Map<String, serde_json::Value>,
 );
 
@@ -406,7 +425,9 @@ fn serve_members(mut workers: Vec<Worker>) -> Result<i32, Error> {
     })
 }
 
-fn run_member((member, public, backend, current, edges): Worker) -> Result<i32, (bool, String)> {
+fn run_member(
+    (member, public, backend, current, channel, edges): Worker,
+) -> Result<i32, (bool, String)> {
     struct StopSession;
     impl Drop for StopSession {
         fn drop(&mut self) {
@@ -415,6 +436,13 @@ fn run_member((member, public, backend, current, edges): Worker) -> Result<i32, 
     }
     let _stop = StopSession;
     let name = member.options.name.clone();
-    serve_place(member.options, public, backend, current, edges.into())
-        .map_err(|error| (error.is::<super::HeldStore>(), format!("{name}: {error}")))
+    serve_place(
+        member.options,
+        public,
+        backend,
+        current,
+        channel,
+        edges.into(),
+    )
+    .map_err(|error| (error.is::<super::HeldStore>(), format!("{name}: {error}")))
 }

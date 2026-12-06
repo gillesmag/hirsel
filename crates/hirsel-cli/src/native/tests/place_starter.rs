@@ -185,7 +185,7 @@ fn generated_place_builds_a_checked_serving_factory() {
     assert!(image.binding_table().unwrap().unwrap().schema.is_some());
 }
 
-fn starter(law: &PackageLaw) -> impl Fn(&str) -> Command {
+pub(super) fn starter(law: &PackageLaw) -> impl Fn(&str) -> Command {
     starter_at(law, installed(law))
 }
 
@@ -212,7 +212,7 @@ fn starter_at(law: &PackageLaw, hirsel: std::path::PathBuf) -> impl Fn(&str) -> 
     command
 }
 
-fn start_dev(law: &PackageLaw, mut command: Command, link: bool) -> Dev {
+pub(super) fn start_dev(law: &PackageLaw, mut command: Command, link: bool) -> Dev {
     if link {
         command.arg("--link");
     }
@@ -312,7 +312,7 @@ fn serving_event(dev: &Dev) -> Value {
     payload
 }
 
-fn address<'a>(output: &'a str, prefix: &str) -> &'a str {
+pub(super) fn address<'a>(output: &'a str, prefix: &str) -> &'a str {
     output
         .lines()
         .find_map(|line| line.strip_prefix(prefix))

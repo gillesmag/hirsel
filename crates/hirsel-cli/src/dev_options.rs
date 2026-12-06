@@ -20,6 +20,7 @@ pub(super) struct Options {
     pub(super) link: bool,
     pub(super) port: u16,
     pub(super) record: bool,
+    pub(super) no_reload: bool,
     pub(super) platform_host: Option<PathBuf>,
     /// The compiler this dev session runs, whose identity admits its packed Places.
     pub(super) compiler: hirsel_core_ids::CompilerIdentity,
@@ -110,6 +111,7 @@ impl Options {
             link: false,
             port: 0,
             record: false,
+            no_reload: false,
             platform_host: None,
             compiler,
         };
@@ -144,6 +146,10 @@ impl Options {
                 }
                 Opt::DevRecord => {
                     options.record = true;
+                    continue;
+                }
+                Opt::NoReload => {
+                    options.no_reload = true;
                     continue;
                 }
                 Opt::Grant(_) | Opt::Dir(_) if manifest.deploy.is_some() => {

@@ -83,9 +83,28 @@ pub(super) enum Outcome {
 }
 
 #[derive(Serialize)]
+pub(super) struct ReceiptDiagnostic {
+    rule: Option<String>,
+    summary: String,
+    line: Option<usize>,
+    column: Option<usize>,
+}
+
+impl From<&super::compiler::Diagnostic> for ReceiptDiagnostic {
+    fn from(diagnostic: &super::compiler::Diagnostic) -> Self {
+        Self {
+            rule: diagnostic.rule.clone(),
+            summary: diagnostic.summary.clone(),
+            line: diagnostic.line,
+            column: diagnostic.column,
+        }
+    }
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind")]
 pub(super) enum Cause {
-    CompilerDiagnostic(super::compiler::Diagnostic),
+    CompilerDiagnostic(ReceiptDiagnostic),
     InstallRefused {
         #[serde(serialize_with = "install_reason")]
         reason: InstallRefusal,

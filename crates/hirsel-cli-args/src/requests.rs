@@ -376,6 +376,7 @@ pub enum DevOption {
     Backend(String),
     Dir(String),
     DevRecord,
+    NoReload,
     Fresh,
     Grant(String),
     Libraries(String),

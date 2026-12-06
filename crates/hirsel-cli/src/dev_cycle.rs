@@ -2,9 +2,13 @@
 //! save supersedes a cycle that has not reached Swapping.
 use super::{
     Error, Sources, Supervisor, compiler, control, fallback_sources, image_ref_json, notifications,
-    source_state, sources, stopped,
+    source_state, sources, stopped, web_assets,
 };
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 /// How a cycle ended, before its outcome is read from the session.
 pub(super) enum Cycle {
@@ -25,20 +29,29 @@ pub(super) fn watch(
     let mut files = inputs
         .as_ref()
         .map_or_else(|_| fallback.clone(), |s| s.files.clone());
-    let watches = |files: &[PathBuf], missing| {
-        notifications::Watch::open(files.iter().chain(&fallback), missing)
+    let sdk_dirs: Vec<PathBuf> = dev
+        .options
+        .sdk
+        .iter()
+        .map(|output| output.path().to_path_buf())
+        .collect();
+    let mut web_files = web_assets(&dev.options.server, &sdk_dirs);
+    let mut seen_web = web_state(&web_files);
+    let watches = |files: &[PathBuf], web: &[PathBuf], missing| {
+        notifications::Watch::open(files.iter().chain(web).chain(&fallback), missing)
     };
-    let mut watcher = watches(&files, inputs.is_err())?;
+    let mut watcher = watches(&files, &web_files, inputs.is_err())?;
     let mut seen = source_state(&files);
     let mut build = true;
     let mut event = notifications::Wake::Timeout;
     let timing = dev.options.timing;
-    let mut rescan = std::time::Instant::now() + timing.rescan;
+    let mut rescan = Instant::now() + timing.rescan;
     while !stopped() {
         dev.reap()?;
         dev.run_job();
         if build {
             build = false;
+            dev.cycle_started = Some(Instant::now());
             if tracing {
                 trace::begin();
             }
@@ -111,8 +124,15 @@ pub(super) fn watch(
             if build {
                 continue;
             }
+            // Refresh web asset baseline after a build (e.g. SDK regen).
+            let next_web = web_assets(&dev.options.server, &sdk_dirs);
+            if next_web != web_files {
+                web_files = next_web;
+                watcher = watches(&files, &web_files, inputs.is_err())?;
+            }
+            seen_web = web_state(&web_files);
         }
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let periodic = now >= rescan;
         if periodic || event != notifications::Wake::Timeout {
             let mut changed = false;
@@ -123,9 +143,10 @@ pub(super) fn watch(
                     if let Ok(found) = &found {
                         files.clone_from(&found.files);
                     }
+                    web_files = web_assets(&dev.options.server, &sdk_dirs);
                     // Keep existing watches through a discovery failure. Register
                     // replacements before observing metadata for the next receipt.
-                    watcher = watches(&files, found.is_err())?;
+                    watcher = watches(&files, &web_files, found.is_err())?;
                 }
                 inputs = found;
                 rescan = now + timing.rescan;
@@ -139,10 +160,76 @@ pub(super) fn watch(
                 continue;
             }
         }
+        if check_web_changes(dev, &sdk_dirs, &mut web_files, &mut seen_web) {
+            watcher = watches(&files, &web_files, inputs.is_err())?;
+        }
         let wake = rescan.min(now + timing.poll);
-        event = watcher.wait(wake.saturating_duration_since(std::time::Instant::now()))?;
+        event = watcher.wait(wake.saturating_duration_since(Instant::now()))?;
     }
     Ok(())
+}
+
+fn web_state(paths: &[PathBuf]) -> BTreeMap<PathBuf, super::directory::SourceStamp> {
+    paths.iter().cloned().zip(source_state(paths)).collect()
+}
+
+fn check_web_changes(
+    dev: &Supervisor<'_>,
+    sdk_dirs: &[PathBuf],
+    web_files: &mut Vec<PathBuf>,
+    seen_web: &mut BTreeMap<PathBuf, super::directory::SourceStamp>,
+) -> bool {
+    let next_files = web_assets(&dev.options.server, sdk_dirs);
+    let list_changed = next_files != *web_files;
+    let next_state = web_state(&next_files);
+    if next_state == *seen_web {
+        if list_changed {
+            *web_files = next_files;
+        }
+        return list_changed;
+    }
+    let mut changed_paths = Vec::new();
+    for (path, stamp) in &next_state {
+        if seen_web.get(path) != Some(stamp) {
+            changed_paths.push(path.clone());
+        }
+    }
+    for path in seen_web.keys() {
+        if !next_state.contains_key(path) {
+            changed_paths.push(path.clone());
+        }
+    }
+    *web_files = next_files;
+    *seen_web = next_state;
+    if changed_paths.is_empty() || dev.active.is_none() {
+        return list_changed;
+    }
+    let all_css = changed_paths.iter().all(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
+    });
+    if all_css {
+        let web_root = dev.options.server.join("web");
+        let dist_root = web_root.join("dist");
+        let rel: Vec<String> = changed_paths
+            .iter()
+            .map(|path| web_url_path(path, &dist_root, &web_root))
+            .collect();
+        dev.channel.emit_css(&rel);
+    } else {
+        let generation = dev.active.as_ref().map(|a| a.image.reference.number);
+        dev.channel.emit_reload("asset", generation);
+    }
+    list_changed
+}
+
+fn web_url_path(path: &Path, dist_root: &Path, web_root: &Path) -> String {
+    let rel = path
+        .strip_prefix(dist_root)
+        .or_else(|_| path.strip_prefix(web_root))
+        .unwrap_or(path);
+    format!("/{}", rel.to_string_lossy().replace('\\', "/"))
 }
 
 impl Supervisor<'_> {
@@ -265,8 +352,23 @@ impl Supervisor<'_> {
             Ok(ResultKind::Failed(diagnostic)) => {
                 self.directory.discard(number)?;
                 if let Some(diagnostic) = diagnostic {
+                    self.channel.emit_error(
+                        diagnostic.rule.as_deref(),
+                        &diagnostic.summary,
+                        diagnostic.file.as_deref(),
+                        diagnostic.line,
+                        diagnostic.column,
+                    );
                     self.control
-                        .failed(control::Cause::CompilerDiagnostic(diagnostic));
+                        .failed(control::Cause::CompilerDiagnostic((&diagnostic).into()));
+                } else {
+                    self.channel.emit_error(
+                        None,
+                        "the compiler refused the package",
+                        None,
+                        None,
+                        None,
+                    );
                 }
                 self.broken("build failed", "the compiler refused the package");
                 Ok(Cycle::Settled)

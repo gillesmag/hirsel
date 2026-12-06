@@ -12,6 +12,26 @@ const save = edit.querySelector('button');
 let active;
 let saving = false;
 
+const DEV_TOKEN_KEY = 'hirsel:dev-token';
+const isLoopbackDev = location.protocol === 'http:' && location.hostname === '127.0.0.1';
+
+function readSavedDevToken() {
+  if (!isLoopbackDev) return null;
+  try {
+    return globalThis.sessionStorage?.getItem(DEV_TOKEN_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedDevToken(token) {
+  if (!isLoopbackDev) return;
+  try {
+    if (token) globalThis.sessionStorage?.setItem(DEV_TOKEN_KEY, token);
+    else globalThis.sessionStorage?.removeItem(DEV_TOKEN_KEY);
+  } catch {}
+}
+
 const signInAgain = {
   BindingRevoked: 'Access was revoked. Sign in again.',
   Unbound: 'The credential no longer grants access. Sign in again.',
@@ -71,6 +91,9 @@ async function signIn(token) {
     }
     const reason = signInAgain[state];
     if (reason) {
+      if (state === 'BindingRevoked' || state === 'Unbound' || state === 'ConnectDenied') {
+        writeSavedDevToken(null);
+      }
       active = undefined;
       saving = false;
       stop();
@@ -94,6 +117,7 @@ async function submitToken(token) {
   loginButton.disabled = true;
   try {
     await signIn(token);
+    writeSavedDevToken(token);
   } catch (error) {
     status.textContent = `Sign-in unavailable. ${error.message}`;
   } finally {
@@ -105,11 +129,15 @@ login.addEventListener('submit', event => {
   event.preventDefault();
   return submitToken(byId('token').value.trim());
 });
-if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
-  const token = new URLSearchParams(location.hash.slice(1)).get('dev-token');
-  if (token) {
+if (isLoopbackDev) {
+  const hashToken = new URLSearchParams(location.hash.slice(1)).get('dev-token');
+  if (hashToken) {
+    writeSavedDevToken(hashToken);
     history.replaceState(null, '', location.pathname + location.search);
-    void submitToken(token);
+    void submitToken(hashToken);
+  } else {
+    const saved = readSavedDevToken();
+    if (saved) void submitToken(saved);
   }
 }
 

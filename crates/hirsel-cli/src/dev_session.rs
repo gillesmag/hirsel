@@ -9,8 +9,10 @@ use std::{
 };
 
 use super::{
-    Error, stopped,
-    transport::{Bell, Incoming, Rejoin, Request, Socket, Upgrade},
+    Error,
+    channel::DevChannel,
+    stopped,
+    transport::{Bell, DevChannelRoute, Incoming, Rejoin, Request, Socket, Upgrade},
 };
 
 pub(super) enum Release {
@@ -74,6 +76,7 @@ pub(super) struct Route {
     pub(super) prefix: String,
     pub(super) backend: SocketAddr,
     pub(super) current: Current,
+    pub(super) channel: Option<DevChannel>,
     pub(super) automatic: bool,
 }
 
@@ -350,6 +353,7 @@ pub(super) fn serve(
     stream: TcpStream,
     backend: SocketAddr,
     current: Current,
+    channel: Option<DevChannel>,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
     if plain(&current) {
@@ -358,7 +362,7 @@ pub(super) fn serve(
     let Some(incoming) = Request::read(stream)? else {
         return Ok(());
     };
-    serve_request(incoming, backend, current, codec)
+    serve_request(incoming, backend, current, channel, codec)
 }
 
 /// Serves one connection on a dev edge. The request goes to its route's
@@ -377,15 +381,30 @@ pub(super) fn serve_edge(
     if plain(&route.current) {
         return incoming.pass_through(route.backend);
     }
-    serve_request(incoming, route.backend, Arc::clone(&route.current), codec)
+    serve_request(
+        incoming,
+        route.backend,
+        Arc::clone(&route.current),
+        route.channel.clone(),
+        codec,
+    )
 }
 
 fn serve_request(
     incoming: Request,
     backend: SocketAddr,
     current: Current,
+    channel: Option<DevChannel>,
     codec: Arc<Schema>,
 ) -> Result<(), Error> {
+    if let Some(dev_channel) = &channel
+        && let Some(route) = incoming.dev_channel_request()
+    {
+        return match route {
+            DevChannelRoute::Script { head_only } => incoming.serve_dev_script(head_only),
+            DevChannelRoute::Events => incoming.serve_dev_events(dev_channel),
+        };
+    }
     let (mut joined, manifest) = {
         let releases = current.lock().unwrap();
         (
@@ -408,7 +427,7 @@ fn serve_request(
         request,
         bell,
         wait,
-    }) = incoming.forward(backend)?
+    }) = incoming.forward(backend, channel.is_some())?
     else {
         return Ok(());
     };

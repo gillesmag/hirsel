@@ -239,6 +239,7 @@ flags! {
     Libraries ["--libraries"] "ROOT" => "Select a root containing core/ and std/.";
     Fresh ["--fresh"] => "Start a new dev-owned store generation.";
     DevRecord ["--record"] => "Serve from the recording build and write one tape per serving start under .hirsel-dev/tapes.";
+    NoReload ["--no-reload"] => "Disable browser live-reload script injection in dev.";
     TokenSubject ["--subject"] "ID" => "Set the local token subject (default local).";
     TokenLifetime ["--lifetime"] "SECONDS" => "Set the local token lifetime, from 1 to 3600 seconds (default 600).";
     Store ["--store"] "DIRECTORY" => "Select the database for dry-run, or the request or product store.";

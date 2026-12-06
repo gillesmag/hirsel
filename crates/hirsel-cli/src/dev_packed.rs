@@ -379,8 +379,17 @@ impl Supervisor<'_> {
         match self.compile(args, RequestKind::Build(None))? {
             ResultKind::Built(key) => Ok(key),
             ResultKind::Failed(Some(diagnostic)) => {
+                self.channel.emit_error(
+                    diagnostic.rule.as_deref(),
+                    &diagnostic.summary,
+                    diagnostic.file.as_deref(),
+                    diagnostic.line,
+                    diagnostic.column,
+                );
                 self.control
-                    .failed(super::control::Cause::CompilerDiagnostic(diagnostic));
+                    .failed(super::control::Cause::CompilerDiagnostic(
+                        (&diagnostic).into(),
+                    ));
                 Err("the compiler did not build the executable".into())
             }
             _ => Err("the compiler did not build the executable".into()),

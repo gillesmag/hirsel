@@ -77,3 +77,42 @@ pub(super) fn fallback_sources(server: &Path) -> Vec<PathBuf> {
         .map(|path| path.join(hirsel_pkg::package_dir::MANIFEST))
         .collect()
 }
+
+/// Regular files under `<server>/web` (excluding `.hirsel-dev` and generated SDK
+/// directories) watched for live CSS swaps and browser reloads.
+pub(super) fn web_assets(server: &Path, skip: &[PathBuf]) -> Vec<PathBuf> {
+    let web = server.join("web");
+    if !web.is_dir() {
+        return Vec::new();
+    }
+    let mut files = Vec::new();
+    let mut pending = vec![web];
+    while let Some(dir) = pending.pop() {
+        if skip.iter().any(|root| dir.starts_with(root)) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_name() == ".hirsel-dev" {
+                continue;
+            }
+            if skip.iter().any(|root| path.starts_with(root)) {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                pending.push(path);
+            } else if meta.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}

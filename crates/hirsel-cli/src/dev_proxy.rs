@@ -7,7 +7,7 @@ use std::{
     thread,
 };
 
-use super::{CONTROL_POLL, Error, STOP, session, stopped};
+use super::{CONTROL_POLL, Error, STOP, channel::DevChannel, session, stopped};
 
 const MAX_LIVE_CONNECTIONS: usize = 64;
 
@@ -44,7 +44,7 @@ pub(super) struct Proxy(thread::JoinHandle<io::Result<()>>);
 /// What a public listener serves: one member, or a dev edge's routes.
 #[derive(Clone)]
 pub(super) enum Front {
-    Member(SocketAddr, session::Current),
+    Member(SocketAddr, session::Current, Option<DevChannel>),
     Edge(Arc<[session::Route]>),
 }
 
@@ -52,14 +52,47 @@ impl Front {
     fn wake_sessions(&self) {
         let wake = |current: &session::Current| current.lock().unwrap().wake_sessions();
         match self {
-            Self::Member(_, current) => wake(current),
-            Self::Edge(routes) => routes.iter().for_each(|route| wake(&route.current)),
+            Self::Member(_, current, channel) => {
+                wake(current);
+                if let Some(channel) = channel {
+                    channel.wake_all();
+                }
+            }
+            Self::Edge(routes) => routes.iter().for_each(|route| {
+                wake(&route.current);
+                if let Some(channel) = &route.channel {
+                    channel.wake_all();
+                }
+            }),
+        }
+    }
+
+    pub(super) fn gate_loopback(self, loopback: bool) -> Self {
+        if loopback {
+            return self;
+        }
+        match self {
+            Self::Member(backend, current, _) => Self::Member(backend, current, None),
+            Self::Edge(routes) => Self::Edge(
+                routes
+                    .iter()
+                    .map(|route| session::Route {
+                        prefix: route.prefix.clone(),
+                        backend: route.backend,
+                        current: Arc::clone(&route.current),
+                        channel: None,
+                        automatic: route.automatic,
+                    })
+                    .collect(),
+            ),
         }
     }
 }
 
 impl Proxy {
     pub(super) fn start(public: TcpListener, front: Front) -> Result<Self, Error> {
+        let loopback = DevChannel::should_inject(public.local_addr()?, false);
+        let front = front.gate_loopback(loopback);
         let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA)?);
         Ok(Self(thread::Builder::new().spawn(move || {
             let mut connections = Connections {
@@ -84,8 +117,8 @@ impl Proxy {
                         let codec = Arc::clone(&codec);
                         let worker = thread::Builder::new().spawn(move || {
                             let served = match front {
-                                Front::Member(backend, current) => {
-                                    session::serve(stream, backend, current, codec)
+                                Front::Member(backend, current, channel) => {
+                                    session::serve(stream, backend, current, channel, codec)
                                 }
                                 Front::Edge(routes) => session::serve_edge(stream, &routes, codec),
                             };
