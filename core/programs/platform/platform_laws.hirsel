@@ -1188,46 +1188,6 @@ fn assembled_new(mut r: Rig) waits {
     feed(mut r, take events)
 }
 
-// A deploy of NEW (image_two, target "t", one place) admitted and assembled, through OLD's
-// describe and the preview's answer `preview`, which the host checks before it asks OLD to
-// export.
-fn to_export(mut r: Rig, old: launcher.Child, take preview: Bytes) waits {
-    admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
-    assembled_new(mut r)
-    let a = r.a
-    helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
-    old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), take preview)
-}
-
-// The deploy prepared: OLD exports head 1, NEW's prepare child exits 0, and OLD keeps the
-// import. Gives what OLD's import answer asks for (the candidate's Start and the cutover),
-// not yet sent.
-fn prepared(mut r: Rig, old: launcher.Child) -> List[launcher.Request] waits {
-    to_export(mut r, old, preview_answer(image_two(), release_two()))
-    old_says(mut r, old, PlaceExported(1u64, "export-1"))
-    let a = r.a
-    helper_answers(
-        mut r,
-        helper_child(old, PrepareMode(a, "export-1", list.new())),
-        plan_bytes(operator.no_triggers()),
-    )
-    apply(
-        mut r,
-        Got(Placed(
-            clone(old),
-            PlaceImported(
-                image_two(),
-                runner.ImportedMigration(
-                    digest: digest_of(list.new()),
-                    changes: list.new(),
-                    plan_digest: image_two(),
-                ),
-            ),
-        )),
-    )
-}
-
 // What the launcher was asked: OLD 1 an export, 2 a cutover, 3 an abort; 4 an Assemble,
 // 5 a Release; 0 anything else.
 fn command_kind(q: launcher.Request) -> u64 {

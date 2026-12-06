@@ -300,11 +300,16 @@ fn cutover_survives_host_loss(c: Clock, rnd: Random) -> Result[(), ()] waits {
     op_wake(mut pv, "g")
     let old9 = last(pv, "g")
     to_export(mut pv, old9, preview_answer(image(), release_two()))
+    // OLD holds the attempt, so the failure aborts it and is recorded on OLD's answer.
     expect(
-        asked_of(pv, 1u64) == 0u64
-            && failed_with(pv, "preview does not describe the selected assembly")
+        asked_of(pv, 1u64) == 0u64 && asked_of(pv, 3u64) == 1u64 && still_preparing(pv),
+        "L44 preview mismatch: OLD was asked to export, was not aborted, or the failure was recorded before OLD's answer",
+    )
+    old_says(mut pv, old9, PlaceAborted)
+    expect(
+        failed_with(pv, "preview does not describe the selected assembly")
             && gens(pv, "g") == one(1u64),
-        "L44 preview mismatch: OLD was asked to export, or the deploy did not fail",
+        "L44 preview mismatch: OLD's abort answer did not fail the deploy",
     )
     release_recovery_traces(c, rnd)
     bucket_absent_witness(c, rnd)
@@ -1174,4 +1179,317 @@ fn host_keeps_current_and_previous_assemblies(c: Clock, rnd: Random) -> Result[(
     }
     unplug(mut r)
     Ok(())
+}
+
+// How many `HostHold` commands the rig's launcher was sent.
+fn holds_sent(r: Rig) -> u64 {
+    let mut n = 0u64
+    for q in r.asked {
+        if let Command(_, HostHold(_)) = q {
+            n += 1u64
+        }
+    }
+    n
+}
+
+// How many describe children the rig's launcher was asked to start.
+fn describes(r: Rig) -> u64 {
+    let mut n = 0u64
+    for l in r.sent {
+        if let DescribeMode(_) = l.mode {
+            n += 1u64
+        }
+    }
+    n
+}
+
+// The deploy row's OLD generation, and whether it keeps a cold due time.
+fn deploy_old(r: Rig) -> (u64, bool) waits {
+    match store.get(
+        result.unwrap(store.reader(r.h.db)),
+        store.snapshot(r.h.db),
+        r.h.t.deploys,
+        "g",
+    ) {
+        Ok(Some(d)) => (d.old, option.is_some(d.cold_due)),
+        _ => fail("no deploy row")
+    }
+}
+
+fn has_failed(r: Rig) -> bool waits {
+    match deploy_outcome(r.h, "g") {
+        Some(Failed(_)) => true,
+        _ => false
+    }
+}
+
+// OLD's held deploy carried from its export to the commit, at OLD's store version 1.
+fn commits_from_hold(mut r: Rig, old: launcher.Child) waits {
+    held_to_export(mut r, old, preview_answer(image_two(), release_two()))
+    let go = export_to_import(mut r, old)
+    pump(mut r, take go)
+    answer(mut r, old, CutInstalled(2u64, true))
+}
+
+fn close_rig(take r: Rig) waits {
+    let Rig(h: take host, ..) = take r
+    result.unwrap(store.close(close(take host)))
+}
+
+// `deploy_wakes_cold_group` (RUNNER-SPEC §14.3, the Cold row): a Begin on a group whose
+// place is cold with `Clean(Some(t))` wakes it first: the row is `Dirty(g + 1)` with one
+// serving launch and the deploy row keeps no cold due time. OLD is held only once its open
+// is accepted, and described only once held; the deploy then commits. With no free place
+// the Begin is refused `Full` and the row stays `Clean`.
+@test
+fn deploy_wakes_cold_group(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let due = T0 + 60000u64
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    idle_stop(mut r, "g", Some(due))
+    expect(is_clean(r, "g"), "cold: the group's place did not go cold")
+    admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    assembled_new(mut r)
+    let (named, kept_due) = deploy_old(r)
+    expect(
+        is_dirty(r, "g", 2u64) && gens(r, "g") == two(1u64, 2u64) && still_preparing(r),
+        "cold: the Begin did not wake the group to Dirty(2) with one serving launch",
+    )
+    expect(
+        named == 2u64 && !kept_due,
+        "cold: the deploy row did not name the woken generation or kept the cold due time",
+    )
+    expect(
+        holds_sent(r) == 0u64 && describes(r) == 0u64,
+        "cold: OLD was held or described before its open was accepted",
+    )
+    answer_opened(mut r, "g", 1u64)
+    let old = last(r, "g")
+    expect(
+        holds_sent(r) == 1u64 && describes(r) == 0u64,
+        "cold: OLD's accepted open did not send one HostHold before any helper",
+    )
+    commits_from_hold(mut r, old)
+    expect(
+        is_dirty(r, "g", 3u64) && committed_once(r),
+        "cold: the woken deploy did not commit once",
+    )
+    close_rig(take r)
+    // No free place: the Begin is refused before anything starts.
+    let mut f = rig(c, rnd, 1u64)
+    cold_due(mut f, "g", "t", due)
+    add(mut f, "h", "t")
+    op_wake(mut f, "h")
+    admit_new(mut f, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    assembled_new(mut f)
+    let req = clone(f.req)
+    expect(
+        is_failed(status_of(mut f, req), FullClass) && is_clean(f, "g") && launches(f, "g") == 1u64,
+        "cold: a Begin with no free place was not refused Full, or the row left Clean",
+    )
+    close_rig(take f)
+    Ok(())
+}
+
+// A deploy Begun on serving OLD at gen 1, opened at store version 1: OLD was asked to hold.
+fn held_rig(c: Clock, rnd: Random) -> (Rig, launcher.Child) waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    let old = last(r, "g")
+    admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    assembled_new(mut r)
+    expect(holds_sent(r) == 1u64, "the Begin did not ask serving OLD to hold")
+    (take r, old)
+}
+
+// `preparing_end_by_stage` (RUNNER-SPEC §14.3 "Preparing"): a clean end of OLD before its
+// hold is granted relaunches it in one transaction, the row never `Clean`; at every later
+// stage it fails the deploy. Once held, every failure aborts OLD and is recorded only on
+// `PlaceAborted` or OLD's end.
+@test
+fn preparing_end_by_stage(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    // Before the grant: unanswered (0), `PlaceHeld(false)` (1), `Refused` for a missing
+    // endpoint (2), and a relaunched OLD that ends again after it was asked again (3).
+    for how in [0u64, 1u64, 2u64, 3u64] {
+        let (base, old) = held_rig(c, rnd)
+        let mut r = take base
+        if how == 1u64 {
+            old_says(mut r, old, PlaceHeld(false))
+        }
+        if how == 2u64 {
+            old_says(mut r, old, PlaceRefused("the child has no live endpoint"))
+        }
+        expect(
+            still_preparing(r)
+                && describes(r)
+                    == 0u64, "holding \(how): OLD was described or the deploy moved before the grant",
+        )
+        finish(mut r, old, Code(0i32), Some(None))
+        let mut gen = 2u64
+        if how == 3u64 {
+            answer_opened(mut r, "g", 1u64)
+            expect(holds_sent(r) == 2u64, "holding 3: the relaunched OLD was not asked again")
+            let again = last(r, "g")
+            finish(mut r, again, Code(0i32), Some(None))
+            gen = 3u64
+        }
+        let (named, _) = deploy_old(r)
+        expect(
+            is_dirty(r, "g", gen)
+                && launches(r, "g") == gen
+                && named == gen
+                && still_preparing(
+                    r,
+                ), "holding \(how): OLD's clean end did not relaunch it at the next generation under the deploy",
+        )
+        answer_opened(mut r, "g", 1u64)
+        let held = last(r, "g")
+        expect(
+            holds_sent(r) == gen, "holding \(how): the relaunched OLD was not asked HostHold again",
+        )
+        commits_from_hold(mut r, held)
+        expect(
+            is_dirty(r, "g", gen + 1u64)
+                && committed_once(
+                    r,
+                ), "holding \(how): the deploy did not commit on the relaunched OLD",
+        )
+        close_rig(take r)
+    }
+    // After the grant, OLD's clean end at each stage fails the deploy: describing (1),
+    // snapshotting (2), previewing (3), exporting (4), preparing (5) and importing (6).
+    for stage in [1u64, 2u64, 3u64, 4u64, 5u64, 6u64] {
+        let (base, old) = held_rig(c, rnd)
+        let mut r = take base
+        let a = r.a
+        old_says(mut r, old, PlaceHeld(true))
+        if stage >= 2u64 {
+            helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+        }
+        if stage >= 3u64 {
+            old_says(mut r, old, PlaceSnapshot(list.new()))
+        }
+        if stage >= 4u64 {
+            helper_answers(
+                mut r,
+                helper_child(old, PreviewMode(a, list.new())),
+                preview_answer(image_two(), release_two()),
+            )
+        }
+        if stage >= 5u64 {
+            old_says(mut r, old, PlaceExported(1u64, "export-1"))
+        }
+        if stage >= 6u64 {
+            helper_answers(
+                mut r,
+                helper_child(old, PrepareMode(a, "export-1", list.new())),
+                plan_bytes(operator.no_triggers()),
+            )
+        }
+        expect(still_preparing(r), "stage \(stage): the deploy moved before OLD's end")
+        finish(mut r, old, Code(0i32), Some(None))
+        // The running helper is stopped, and the failure is recorded at its end.
+        if stage == 1u64 {
+            finish(mut r, helper_child(old, DescribeMode(a)), Code(1i32), None)
+        }
+        if stage == 3u64 {
+            finish(mut r, helper_child(old, PreviewMode(a, list.new())), Code(1i32), None)
+        }
+        if stage == 5u64 {
+            finish(
+                mut r,
+                helper_child(old, PrepareMode(a, "export-1", list.new())),
+                Code(1i32),
+                None,
+            )
+        }
+        expect(
+            failed_with(r, "OLD ended before the cutover")
+                && launches(r, "g")
+                    == 1u64, "stage \(stage): OLD's clean end after the grant did not fail the deploy, or relaunched it",
+        )
+        close_rig(take r)
+    }
+    // Held, then the describe child fails: OLD is aborted, and the failure is recorded only
+    // on its `PlaceAborted` (0) or its clean end (1).
+    for how in [0u64, 1u64] {
+        let (base, old) = held_rig(c, rnd)
+        let mut r = take base
+        let a = r.a
+        old_says(mut r, old, PlaceHeld(true))
+        finish(mut r, helper_child(old, DescribeMode(a)), Code(1i32), None)
+        expect(
+            asked_of(r, 3u64) == 1u64
+                && still_preparing(
+                    r,
+                ), "abort \(how): a held OLD was not aborted once, or the failure was recorded before its answer",
+        )
+        if how == 0u64 {
+            old_says(mut r, old, PlaceAborted)
+        } else {
+            finish(mut r, old, Code(0i32), Some(None))
+        }
+        expect(
+            has_failed(r)
+                && launches(r, "g")
+                    == 1u64, "abort \(how): the aborted deploy was not recorded Failed, or OLD was relaunched",
+        )
+        close_rig(take r)
+    }
+    Ok(())
+}
+
+// A deploy of NEW (image_two, target "t", one place) admitted and assembled, through OLD's
+// describe and the preview's answer `preview`, which the host checks before it asks OLD to
+// export.
+fn to_export(mut r: Rig, old: launcher.Child, take preview: Bytes) waits {
+    admit_new(mut r, summary_of(1u64, 1u64, launcher.no_grants()), "")
+    assembled_new(mut r)
+    held_to_export(mut r, old, take preview)
+}
+
+// From OLD's `PlaceHeld(true)` through the preview's answer `preview`.
+fn held_to_export(mut r: Rig, old: launcher.Child, take preview: Bytes) waits {
+    let a = r.a
+    old_says(mut r, old, PlaceHeld(true))
+    helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
+    helper_answers(mut r, helper_child(old, PreviewMode(a, list.new())), take preview)
+}
+
+// The deploy prepared: OLD exports head 1, NEW's prepare child exits 0, and OLD keeps the
+// import. Gives what OLD's import answer asks for (the candidate's Start and the cutover),
+// not yet sent.
+fn prepared(mut r: Rig, old: launcher.Child) -> List[launcher.Request] waits {
+    to_export(mut r, old, preview_answer(image_two(), release_two()))
+    export_to_import(mut r, old)
+}
+
+// From OLD's export of head 1 through its import answer, as `prepared`.
+fn export_to_import(mut r: Rig, old: launcher.Child) -> List[launcher.Request] waits {
+    old_says(mut r, old, PlaceExported(1u64, "export-1"))
+    let a = r.a
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    apply(
+        mut r,
+        Got(Placed(
+            clone(old),
+            PlaceImported(
+                image_two(),
+                runner.ImportedMigration(
+                    digest: digest_of(list.new()),
+                    changes: list.new(),
+                    plan_digest: image_two(),
+                ),
+            ),
+        )),
+    )
 }

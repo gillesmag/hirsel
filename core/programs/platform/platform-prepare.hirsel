@@ -1,7 +1,9 @@
 // A deploy whose NEW assembly is published and synced (launch.md "Hot deploy"): its
 // admission was answered `Assembled`. The Preparing row is
 // durable before the attempt's reservation is released and before any helper runs; it
-// keeps the row `Dirty(g)` naming OLD. The host then runs OLD's describe child, NEW's preview
+// keeps the row `Dirty(g)` naming OLD, and for a cold group it is the wake that makes the row
+// `Dirty(g)` (RUNNER-SPEC §14.3, the Cold row). The host holds OLD up (`HostHold`), then runs
+// OLD's describe child, NEW's preview
 // child over OLD's exported list, OLD's export, NEW's prepare child on it and OLD's import,
 // checking each answer before the next step. `image` is NEW's image digest and `target`
 // and `n_place` the verified recipe's, which the preview must report.
@@ -92,6 +94,8 @@ fn prepare_release(
         ))
     }
     let archive_policy = release_archive_policy(h, g, request)?
+    let wakes = option.is_none(control) && option.is_none(serving) && deploy_wakes(h, name, g)?
+    let now_s = h.clock_s
     let made = {
         let t = view h.t
         store.run(
@@ -110,17 +114,24 @@ fn prepare_release(
                 store.copy_env(serving),
                 store.copy_env(t),
                 h.policy.cutover_pause_ms,
-                option.is_some(control),
+                (option.is_some(control), wakes, now_s),
                 store.copy_env(archive_policy),
                 store.copy_env(assets),
             ),
-            fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64), Refused] {
+            fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64, bool), Refused] {
+                let (controlled, waking, at_s) = call_env.12
                 let w = st(store.fetch(tx, call_env.10.wake, call_env.5))? ?=> |_| Unknown
-                let (old_gen, prior_due): (u64, Option[Option[u64]]) = match w.wake {
-                    Dirty(gen) if !call_env.12 && call_env.9 == Some(gen) => (gen, None),
-                    Clean(due) if call_env.12 && option.is_none(call_env.9) => {
+                let (old_gen, prior_due, woke): (u64, Option[Option[u64]], bool) = match w.wake {
+                    Dirty(gen) if !controlled && call_env.9 == Some(gen) => (gen, None, false),
+                    Clean(due) if controlled && option.is_none(call_env.9) => {
                         let (_, gen) = mark_dirty(mut tx, call_env.10, call_env.5)?
-                        (gen, Some(due))
+                        (gen, Some(due), false)
+                    },
+                    // The Cold row of RUNNER-SPEC §14.3: the check, then wake first and act.
+                    Clean(_) if waking => {
+                        let (marked, gen) = mark_dirty(mut tx, call_env.10, call_env.5)?
+                        pin_start(mut tx, call_env.10, marked, gen, marked.assembly, at_s)?
+                        (gen, None, true)
                     },
                     _ => return Error(Busy(w.gen)),
                 }
@@ -180,24 +191,24 @@ fn prepare_release(
                     archive_policy: clone(call_env.13),
                 )
                 put_deploy(mut tx, call_env.10, call_env.5, row, StoreClass)?
-                Ok((attempt, starts, old_gen))
+                Ok((attempt, starts, old_gen, woke))
             },
         )
     }
-    let (attempt, starts, old) = decided(mut h, take made)?
+    let (attempt, starts, old, woke) = decided(mut h, take made)?
     let mut out: List[launcher.Request] = list.new()
+    if woke {
+        launch_woken_old(mut h, name, g, old, mut out)?
+    }
     if !starts {
         return Ok(take out)
     }
-    let mode: launcher.Mode = DescribeMode(attempt)
-    let describer = launcher.Child(
-        group: group_of(name, g.incarnation),
-        role: launcher.role_of(mode),
-    )
     if option.is_some(fetch_ns) {
         list.push(mut out, Release(attempt))
     }
-    let helper = if let Some(selected) = view control {
+    // A serving OLD is held before any helper runs; a woken one once its open is accepted.
+    let mut hold_asked = false
+    let helper: Option[launcher.Child] = if let Some(selected) = view control {
         list.push(
             mut out,
             helper_launch(name, g, g.assembly, g.assets, StoreControlMode(old, clone(selected))),
@@ -208,8 +219,11 @@ fn prepare_release(
         dequeue(mut h, name)
         None
     } else {
-        list.push(mut out, helper_launch(name, g, g.assembly, g.assets, take mode))
-        Some(take describer)
+        if serves_ready(h, name, old) {
+            list.push(mut out, Command(child_of(name, g.incarnation, old), hold_command(attempt)))
+            hold_asked = true
+        }
+        None
     }
     let p = Prep(
         control: option.is_some(control),
@@ -224,11 +238,16 @@ fn prepare_release(
         n_place: n_place,
         root_limit,
         reviewed_sizing: clone(reviewed_sizing),
-        stage: Describing,
+        stage: if option.is_some(control) {
+            Describing
+        } else {
+            Holding
+        },
         describe: list.new(),
         release: list.new(),
         helper: take helper,
         aborting: false,
+        hold_asked,
         discarded: None,
         old_exported: list.new(),
         preview: take shown,
@@ -241,6 +260,151 @@ fn prepare_release(
     )
     set_prep(mut h, name, Some(take p))
     Ok(take out)
+}
+
+// Whether a deploy Begin on this cold group wakes it (RUNNER-SPEC §14.3, the Cold row), as
+// `wake_cause` would: a group Fleet has not placed here, or a class child, keeps `Busy`.
+fn deploy_wakes(h: Host, name: String, g: GroupRow) -> Result[bool, Refused] waits {
+    let v = vol_read(h, name)
+    if option.is_some(v.control)
+        || option.is_some(v.run)
+        || option.is_some(v.class_install)
+        || option.is_some(g.class) {
+        return Ok(false)
+    }
+    let reader = st(store.reader(h.db))?
+    let here = option.is_some(group_place(h, name)?)
+    if !here
+        && (
+            option.is_some(
+                st(store.get(reader, store.snapshot(h.db), h.t.bucket_places, g.incarnation))?,
+            )
+                || option.is_some(fleet_bucket(h)) && option.is_none(g.store_id)
+        ) {
+        return Ok(false)
+    }
+    open_child_runnable(h, g)
+}
+
+// The serving launch of the generation a deploy Begin woke, as `activate` launches it.
+fn launch_woken_old(
+    mut h: Host,
+    name: String,
+    g: GroupRow,
+    gen: u64,
+    mut out: List[launcher.Request],
+) -> Result[(), Refused] waits {
+    let c = host_config(h)?
+    let req = serving_launch(
+        name,
+        g,
+        gen,
+        g.activation,
+        g.assembly,
+        g.assets,
+        c.idle_ms,
+        None,
+        None,
+        serving_seat(h, name, g.incarnation)?,
+    )
+    if let Some(take selected) = archive_start(mut h, name, gen, g, take req)? {
+        list.push(mut out, take selected)
+    }
+    set_run(
+        mut h,
+        name,
+        Some(Run(
+            gen: gen,
+            phase: Requested,
+            selected: launcher.Selection(activation: g.activation, assembly: clone(g.assembly)),
+        )),
+    )
+    dequeue(mut h, name)
+    Ok(())
+}
+
+fn serves_ready(h: Host, name: String, gen: u64) -> bool {
+    match vol_read(h, name).run {
+        Some(Run(gen: running, phase: Ready(_), ..)) => running == gen,
+        _ => false,
+    }
+}
+
+fn hold_command(attempt: launcher.Attempt) -> runner.HostCommand {
+    HostHold(attempt_bytes(attempt))
+}
+
+// The serving OLD of a deploy in `Holding`, by generation: its clean end relaunches it.
+fn holds_old(h: Host, name: String, gen: u64) -> bool {
+    match prep_of(h, name) {
+        Some(p) => !p.control && p.old == gen && is_holding(p),
+        None => false,
+    }
+}
+
+fn is_holding(p: Prep) -> bool noalloc {
+    match p.stage {
+        Holding => true,
+        _ => false,
+    }
+}
+
+// OLD's reply while a deploy waits for its hold (RUNNER-SPEC §14.3 "The hold"). The open of
+// a woken or relaunched OLD has been applied to its run first, so its `HostStoreAccepted`
+// is already out. `PlaceHeld(false)` and a refusal (no live endpoint) wait for OLD's end,
+// which relaunches it.
+fn hold_placed(
+    mut h: Host,
+    name: String,
+    reply: runner.HostReply,
+    mut out: List[launcher.Request],
+) waits {
+    let Some(found) = prep_of(h, name) else {
+        return
+    }
+    let mut p = found
+    if !is_holding(p) {
+        return
+    }
+    match reply {
+        PlaceHeld(true) => {
+            let Ok(Some(g)) = group_row(h, name) else {
+                prep_fail(
+                    mut h,
+                    name,
+                    take p,
+                    "the group changed before the describe",
+                    true,
+                    mut out,
+                )
+                return
+            }
+            let mode: launcher.Mode = DescribeMode(p.attempt)
+            p
+                .helper = Some(launcher.Child(
+                group: group_of(name, p.incarnation),
+                role: launcher.role_of(mode),
+            ))
+            p.stage = Describing
+            p.hold_asked = true
+            list.push(mut out, helper_launch(name, g, g.assembly, g.assets, take mode))
+        },
+        PlaceHeld(false) => {
+            p.hold_asked = false
+        },
+        PlaceRefused(_) => {
+            p.hold_asked = false
+        },
+        PlaceOpened(_) => if !p.hold_asked && serves_ready(h, name, p.old) {
+            list.push(
+                mut out,
+                Command(child_of(name, p.incarnation, p.old), hold_command(p.attempt)),
+            )
+            p.hold_asked = true
+        },
+        _ => (),
+    }
+    set_prep(mut h, name, Some(take p))
 }
 
 fn sizing_incomplete(sizing: Option[operator.SizingReview]) -> bool noalloc {
@@ -282,18 +446,16 @@ fn prep_fail_as(
     mut out: List[launcher.Request],
 ) waits {
     let mut q = take p
-    let exported = match q.stage {
-        Describing => false,
-        Snapshotting(_) => false,
-        Previewing(_) => false,
+    // Once OLD may hold this attempt, every failure aborts it, which releases the hold.
+    let held = match q.stage {
         Aborting(_, _) => q.aborting,
-        _ => true
+        _ => q.hold_asked
     }
     let keep_why = match q.stage {
         Aborting(_, _) => true,
         _ => false
     }
-    q.aborting = (exported || q.control) && old_live
+    q.aborting = (held || q.control) && old_live
     if q.aborting && !keep_why {
         list.push(
             mut out,
@@ -1256,9 +1418,10 @@ fn prep_pending(
     start_candidate(mut h, name, g, take launch, take cutover, mut out)
 }
 
-// A deploy checks OLD's describe and snapshot, then NEW's preview before export.
+// A deploy holds OLD up, checks OLD's describe and snapshot, then NEW's preview before export.
 type Stage =
-    Describing
+    Holding
+    | Describing
     | Snapshotting(Bytes)
     | Previewing(u64)
     | Exporting
@@ -1297,6 +1460,9 @@ type Prep {
     helper: Option[launcher.Child],
     // OLD was sent HostAbort and has neither answered PlaceAborted nor ended.
     aborting: bool,
+    // OLD was sent HostHold for this attempt and did not answer `PlaceHeld(false)` or a
+    // refusal: OLD may hold the attempt, so a failure sends HostAbort.
+    hold_asked: bool,
     // A drift retry's discarded candidate gen, still live: the launcher refuses a second
     // candidate beside it (RUNNER-SPEC §14.3), so the retry's candidate starts after its end.
     discarded: Option[u64],

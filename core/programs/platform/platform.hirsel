@@ -765,6 +765,15 @@ fn launch_dirty(
         return Ok(())
     }
     let now_s = h.clock_s
+    // A deploy waiting for its hold names the relaunched child as OLD (§14.3 "The hold").
+    let holding: Option[(launcher.Attempt, u64)] = match prep_of(h, name) {
+        Some(p) => if !p.control && is_holding(p) {
+            Some((p.attempt, p.old))
+        } else {
+            None
+        },
+        None => None,
+    }
     let made = {
         let t = view h.t
         store.run(
@@ -775,12 +784,36 @@ fn launch_dirty(
                 store.copy_env(now_s),
                 store.copy_env(t),
                 h.policy.publication_grace_s,
+                store.copy_env(holding),
             ),
             fn(
                 mut tx,
                 call_env,
             ) -> Result[(GroupRow, u64, (Bytes, Option[Bytes]), u64, Option[u64]), Refused] {
+                if let Some((_, old)) = call_env.4 {
+                    let w = st(store.fetch(tx, call_env.2.wake, call_env.0))? ?=> |_| Unknown
+                    let Dirty(a) = w.wake else {
+                        return Error(Busy(w.gen))
+                    }
+                    if a != old {
+                        return Error(Busy(a))
+                    }
+                }
                 let (found, gen) = remark(mut tx, call_env.2, call_env.0)?
+                if let Some((attempt, old)) = call_env.4 {
+                    let mut d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
+                        ?=> |_| Missing("deploy")
+                    let ours = match d.outcome {
+                        Preparing => d.attempt.hi == attempt.hi && d.attempt.lo == attempt.lo,
+                        _ => false
+                    }
+                    if !ours || d.old != old {
+                        return Error(Missing("deploy"))
+                    }
+                    d.old = gen
+                    d.old_claim = claim_for_generation(found, gen)
+                    st(store.put(mut tx, call_env.2.deploys, call_env.0, d))?
+                }
                 let mut g = found
                 if let Some(recorded) = g.capture_gen {
                     let id = recording_id(g.incarnation, recorded)
@@ -809,6 +842,14 @@ fn launch_dirty(
         )
     }
     let (g, gen, (assembly, assets), activation, witness) = decided(mut h, take made)?
+    if option.is_some(holding) {
+        if let Some(found) = prep_of(h, name) {
+            let mut p = found
+            p.old = gen
+            p.hold_asked = false
+            set_prep(mut h, name, Some(take p))
+        }
+    }
     let c = host_config(h)?
     let req = serving_launch(
         name,
@@ -1135,7 +1176,8 @@ fn apply_end(
             v.count = 0u64
             v.failing = false
             vol_put(mut h, name, take v)
-            if e.readable {
+            // A deploy that has not been granted its hold is a wake cause (§14.3 "The hold").
+            if e.readable || holds_old(h, name, gen) {
                 launch_or_retry(mut h, name, false, now.mono_ns, mut out)
                 return
             }
@@ -1235,7 +1277,11 @@ fn ended(
     let preparing = prep_of(h, name)
     if let Some(take p) = take preparing {
         if p.old == gen && p.control == control {
-            prep_fail(mut h, name, take p, "OLD ended before the cutover", false, mut out)
+            // Before its hold is granted, OLD's clean end relaunches it in `apply_end`.
+            let relaunches = !control && is_holding(p) && option.is_some(clean_report(e))
+            if !relaunches {
+                prep_fail(mut h, name, take p, "OLD ended before the cutover", false, mut out)
+            }
         } else if p.discarded == Some(gen) {
             let mut q = take p
             q.discarded = None

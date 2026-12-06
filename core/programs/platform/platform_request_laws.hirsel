@@ -708,8 +708,14 @@ fn deploy_admission_policy(c: Clock, rnd: Random) -> Result[(), ()] waits {
     unplug(mut r6)
     assembled_new(mut r3)
     expect(
-        still_preparing(r3) && asked_of(r3, 5u64) == 3u64 && helpers_started(r3) == 1u64,
-        "confirm: the assembled deploy prepares after its row is durable",
+        still_preparing(r3) && asked_of(r3, 5u64) == 3u64 && helpers_started(r3) == 0u64,
+        "confirm: the assembled deploy is not durable, or ran a helper before OLD's hold",
+    )
+    let old3 = last(r3, "g")
+    old_says(mut r3, old3, PlaceHeld(true))
+    expect(
+        still_preparing(r3) && helpers_started(r3) == 1u64,
+        "confirm: the held deploy did not prepare after its row is durable",
     )
     // A slow upload: the verifier asked for objects in two parts and half are sent; another
     // group's child ends and a collection runs while the attempt waits for the rest. The

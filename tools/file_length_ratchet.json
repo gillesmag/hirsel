@@ -20,7 +20,7 @@
     "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
   "core/programs/platform/platform_preview_laws.hirsel": {
-    "lines": 2693,
+    "lines": 2583,
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },

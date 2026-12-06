@@ -407,6 +407,7 @@ fn stack_archive_prepare(
     let old = last(r, name)
     stack_archive_assemble(mut r, name, conn, clone(assembly))
     let a = r.a
+    old_says(mut r, old, PlaceHeld(true))
     helper_answers(
         mut r,
         helper_child(old, DescribeMode(a)),

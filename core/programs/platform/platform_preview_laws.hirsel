@@ -182,6 +182,7 @@ fn unsettled_deploy(c: Clock, rnd: Random) waits {
         source_admitted(mut u, launcher.no_grants())
         assembled_new(mut u)
         let a = u.a
+        old_says(mut u, old, PlaceHeld(true))
         helper_answers(mut u, helper_child(old, DescribeMode(a)), describe_answer())
         old_says(mut u, old, PlaceSnapshot(list.new()))
         helper_answers(
@@ -306,6 +307,7 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     list.push(mut was, entry_of(2u8, 1u8))
     list.push(mut was, entry_of(4u8, 1u8))
     let described = result.unwrap(runner.encode_describe(describing(image(), take was)))
+    old_says(mut r, old, PlaceHeld(true))
     helper_answers(mut r, helper_child(old, DescribeMode(a)), clone(described))
     expect(asked_of(r, 1u64) == 0u64, "deploy asked OLD to export before its catalog check")
     old_says(mut r, old, PlaceSnapshot(list.new()))
@@ -340,6 +342,7 @@ fn deploy_preview(c: Clock, rnd: Random) -> Result[(), ()] waits {
     source_admitted(mut r, launcher.no_grants())
     assembled_new(mut r)
     let repeated = r.a
+    old_says(mut r, old, PlaceHeld(true))
     helper_answers(mut r, helper_child(old, DescribeMode(repeated)), take described)
     old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(mut r, helper_child(old, PreviewMode(repeated, list.new())), take preview_bytes)
@@ -480,116 +483,6 @@ fn old_serves(r: Rig) -> bool waits {
     }
 }
 
-fn source_refusals(c: Clock, rnd: Random) waits {
-    let mut r = admission_case(c, rnd, None, Untrusted)
-    let granted = request_id(52u64)
-    let _ = begin_with(mut r, granted, release_source("Clock", 2u8))
-    source_admitted(mut r, grants_of("Clock", ""))
-    expect(
-        awaits(status_of(mut r, granted), "Clock", "")
-            && asked_of(r, 4u64) == 0u64
-            && old_serves(r),
-        "L54: the grant widening neither held before assembly nor left OLD serving",
-    )
-    let _ = decide_on(mut r, granted, grants_of("Clock", ""), Refuse)
-    expect(
-        phase_failed(status_of(mut r, granted), DeniedClass, "the operator refused the decision")
-            && old_serves(r),
-        "L54: refused grant diff did not end against OLD",
-    )
-    let ill_typed = request_id(53u64)
-    let _ = begin_with(mut r, ill_typed, release_source("", 2u8))
-    let mut events: List[launcher.Event] = list.new()
-    list.push(
-        mut events,
-        AdmissionFailed(r.a, Uncompiled("main.hirsel:1:37-41: LANG-11 found `u64`")),
-    )
-    feed(mut r, take events)
-    expect(
-        phase_failed(
-            status_of(mut r, ill_typed),
-            UncompiledClass,
-            "main.hirsel:1:37-41: LANG-11 found `u64`",
-        )
-            && old_serves(r),
-        "L54: bad proposed source lost the checker refusal or replaced OLD",
-    )
-    let missing = request_id(54u64)
-    let _ = begin_with(mut r, missing, release_source("", 2u8))
-    source_admitted(mut r, launcher.no_grants())
-    assembled_new(mut r)
-    let incarnation = option.unwrap(result.unwrap(group_row(r.h, "g"))).incarnation
-    let old = child_of("g", incarnation, 1u64)
-    let a = r.a
-    helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
-    old_says(mut r, old, PlaceSnapshot(list.new()))
-    helper_answers(
-        mut r,
-        helper_child(old, PreviewMode(a, list.new())),
-        preview_answer(image_two(), release_two()),
-    )
-    expect(
-        phase_failed(
-            status_of(mut r, missing),
-            UncompiledClass,
-            "candidate removes or changes a required release entry",
-        )
-            && old_serves(r)
-            && asked_of(r, 1u64) == 0u64,
-        "L54: a missing release entry reached export",
-    )
-    let breaking = request_id(55u64)
-    let _ = begin_with(mut r, breaking, release_source("", 2u8))
-    source_admitted(mut r, launcher.no_grants())
-    assembled_new(mut r)
-    let second = r.a
-    helper_answers(mut r, helper_child(old, DescribeMode(second)), describe_answer())
-    old_says(mut r, old, PlaceSnapshot(list.new()))
-    let why = "SE105 accounts.balance"
-    let mut refusal_bytes: Bytes = list.new()
-    list.push(mut refusal_bytes, 1u8)
-    result.unwrap(std.codec.encode(std.codec.of_string(), mut refusal_bytes, why))
-    helper_answers(mut r, helper_child(old, PreviewMode(second, list.new())), take refusal_bytes)
-    expect(
-        phase_failed(status_of(mut r, breaking), InvalidClass, why)
-            && old_serves(r)
-            && asked_of(r, 1u64) == 0u64
-            && asked_of(r, 3u64) == 0u64,
-        "EV-7: refused evolution touched OLD's export state",
-    )
-    let mismatched = request_id(56u64)
-    let _ = begin_with(mut r, mismatched, release_source("", 2u8))
-    source_admitted(mut r, launcher.no_grants())
-    assembled_new(mut r)
-    let mut newer = describe_answer()
-    // Describe's u32 layout follows its four-byte marker.
-    let mut at = 4u64
-    let supported = result.unwrap(std.codec.take_u32(newer, mut at))
-    let layout = supported + 1u32
-    newer[4u64] = int.narrow(layout)
-    let third = r.a
-    helper_answers(mut r, helper_child(old, DescribeMode(third)), take newer)
-    let boundary = store.new_store_text(DescribeLayout(int.widen(layout), int.widen(supported)))
-    expect(
-        phase_failed(status_of(mut r, mismatched), InvalidClass, boundary)
-            && old_serves(r)
-            && asked_of(r, 1u64) == 0u64
-            && asked_of(r, 3u64) == 0u64,
-        "EV-8: a different Describe layout reached export or hid the platform refusal",
-    )
-    let reopened = restart(take r, 4u64)
-    let refused_status = match request_row(reopened.h, granted) {
-        Ok(Some(saved)) => match saved.status {
-            Done(
-                FailedPhase(DeniedClass, detail, _),
-            ) => detail == "the operator refused the decision",
-            _ => false,
-        },
-        _ => false,
-    }
-    expect(refused_status, "L54: the refused decision did not reopen as a terminal Denied request")
-}
-
 // A held path needs an actual choice before readmission, including after host restart.
 @test
 fn slice2_missing_fate(c: Clock, rnd: Random) -> Result[(), ()] waits {
@@ -687,6 +580,7 @@ fn slice2_recheck_at_commit(c: Clock, rnd: Random) -> Result[(), ()] waits {
             source_admitted(mut migration, launcher.no_grants())
             assembled_new(mut migration)
             let next_attempt = migration.a
+            old_says(mut migration, old, PlaceHeld(true))
             helper_answers(
                 mut migration,
                 helper_child(old, DescribeMode(next_attempt)),
@@ -1955,21 +1849,16 @@ fn open_child_key(r: Rig, hub: launcher.Child, reply: u64) -> String {
     string.from(key)
 }
 
+// The attempt of the deploy preparing for OLD's group.
 fn open_prep_attempt(r: Rig, old: launcher.Child) -> launcher.Attempt {
-    let mut described: Option[launcher.Attempt] = None
-    for q in r.asked {
-        if let Start(l) = q {
-            if l.group.name == old.group.name {
-                if let DescribeMode(a) = l.mode {
-                    described = Some(a)
-                }
-            }
-        }
+    match prep_of(r.h, old.group.name) {
+        Some(p) => p.attempt,
+        None => fail("no deploy is preparing for the group"),
     }
-    option.unwrap(described)
 }
 
 fn open_to_import(mut r: Rig, old: launcher.Child, take report: Bytes) -> launcher.Attempt waits {
+    old_says(mut r, old, PlaceHeld(true))
     let a = open_prep_attempt(r, old)
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
     old_says(mut r, old, PlaceSnapshot(list.new()))
@@ -2356,6 +2245,7 @@ fn expect_progress(mut r: Rig, assembly: Bytes, moved: u32, pending: u32, failed
 }
 
 fn child_prepare(mut r: Rig, old: launcher.Child, assembly: Bytes) waits {
+    old_says(mut r, old, PlaceHeld(true))
     let mut found: Option[launcher.Attempt] = None
     for l in r.sent {
         if l.group.name == old.group.name {

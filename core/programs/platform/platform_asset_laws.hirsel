@@ -313,6 +313,7 @@ fn staged_cut(
     ] = [Admitted(a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "")]
     feed(mut r, take admit_ev)
     assembled_new(mut r)
+    old_says(mut r, old, PlaceHeld(true))
     helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
     old_says(mut r, old, PlaceSnapshot(list.new()))
     helper_answers(

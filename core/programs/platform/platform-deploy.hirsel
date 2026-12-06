@@ -84,6 +84,17 @@ fn launch_or_retry(
     if let Error(err) = launch_dirty(mut h, name, probe, mut out) {
         if retryable_store_error(err) {
             schedule_launch_retry(mut h, name, now_ns)
+        } else if let Some(p) = prep_of(h, name) {
+            // A deploy waiting for its hold has no OLD left to hold: it fails.
+            if !p.control && is_holding(p) {
+                prep_fail(
+                    mut h,
+                    name,
+                    take p, "OLD could not be relaunched: \(refused_text(err))",
+                    false,
+                    mut out,
+                )
+            }
         }
     }
 }
@@ -897,6 +908,8 @@ fn drift(
         release: clone(retry.release),
         helper: None,
         aborting: false,
+        // A drift retry keeps the original attempt's hold (`retry_of`).
+        hold_asked: true,
         discarded: discarded,
         old_exported: list.new(),
         preview: clone(retry.preview),

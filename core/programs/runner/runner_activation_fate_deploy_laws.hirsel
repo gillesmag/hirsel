@@ -1372,6 +1372,16 @@ fn held_deploy_case(
             Some(CutSessions(_)) => fail("held deploy: the idle stop cut a held deploy"),
             _ => fail("held deploy: the parked Front was not resumed"),
         }
+        // A drift's reset releases the held attempt's export, never its hold: the check
+        // below that no idle round starts runs after it.
+        deploy_law_send(mut old_out, HostExport(clone(attempt), false))
+        let Some(PlaceExported(_, _)) = deploy_law_receive(mut old_in, c) else {
+            fail("held deploy: the held head refused its export")
+        }
+        deploy_law_send(mut old_out, row_command(ResetRows))
+        let Some(RowsReset) = deploy_law_row(mut old_in, c, "held deploy reset") else {
+            fail("held deploy: ResetRows was not answered RowsReset")
+        }
         // Another attempt's abort releases nothing.
         let other = trigger_scan_law_bytes(16u64, 62u8)
         deploy_law_send(mut old_out, HostAbort(clone(other), None))

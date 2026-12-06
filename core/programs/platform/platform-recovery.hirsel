@@ -1176,6 +1176,13 @@ fn placed_rest(
     let preparing = prep_of(h, name)
     if let Some(take p) = take preparing {
         if !p.control && p.old == gen {
+            if is_holding(p) {
+                // A woken or relaunched OLD's open is its run's first: applied as such, then
+                // the hold is asked for (RUNNER-SPEC §14.3 "The hold").
+                cut_or_run_placed(mut h, c, g, name, gen, clone(reply), now, mut out)
+                hold_placed(mut h, name, reply, mut out)
+                return
+            }
             prep_placed(mut h, name, take p, reply, mut out);
             return
         }
@@ -1777,6 +1784,7 @@ fn resume_cuts(
             release: list.new(),
             helper: None,
             aborting: run_gen(h, name) == Some(d.old) || vol_read(h, name).control == Some(d.old),
+            hold_asked: false,
             discarded: None,
             old_exported: list.new(),
             preview: clone(d.preview),
