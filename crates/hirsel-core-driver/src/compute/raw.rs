@@ -316,6 +316,31 @@ fn execute(program: &Path, command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
+/// Runs a compute link after refusing any argument that widens the export set
+/// past the names given one by one: `--export-dynamic`, `--export-all`, `-E`,
+/// `--export-table`, `--export-if-defined` and every other `export*` flag but
+/// `--export-memory` and `--export=NAME`, in any dash spelling, and any `@file`
+/// response file, which could carry them unseen.
+fn execute_link(linker: &Path, command: &mut Command) -> io::Result<()> {
+    for arg in command.get_args() {
+        let arg = arg.to_string_lossy();
+        let flag = arg.trim_start_matches('-');
+        let widening = arg.starts_with('-')
+            && (flag == "E"
+                || (flag.starts_with("export")
+                    && flag != "export-memory"
+                    && !flag
+                        .strip_prefix("export=")
+                        .is_some_and(|name| !name.is_empty())));
+        if widening || arg.starts_with('@') {
+            return Err(io::Error::other(format!(
+                "compute link refuses `{arg}`: a module exports only its ABI by name"
+            )));
+        }
+    }
+    execute(linker, command)
+}
+
 /// Lower a fully linked CoreIR module. Source builds obtain this module through
 /// compute admission. The raw FW harness also feeds verified instruction fixtures.
 pub fn link_module(
@@ -407,7 +432,7 @@ pub(super) fn link(
     }
     let map = dir.path().join("compute.map");
     command.arg("--Map").arg(&map);
-    execute(&linker, &mut command)
+    execute_link(&linker, &mut command)
     // The linker places static data, so it is the one that knows the bytes needed.
     .map_err(|error| {
         match error.to_string().split_once("initial memory too small, ") {
