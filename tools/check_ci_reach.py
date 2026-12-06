@@ -17,6 +17,8 @@ This reads the `full-tests` universe with one `buck2 uquery` and the workflow te
 - a workflow names a test target outside the universe that is not an `[[outside]]` entry;
 - a selector that filters on a Buck `labels` value (an attrfilter over labels) or an `except` clause of the
   universe query is not declared, or a declaration no longer matches anything;
+- a `[[script]]` gate in `tools/ci/reach.toml` (a check that is not a test target, such as
+  tools/buck2/clippy.py) is not run by a step with its `gate` id on a landed event;
 - a `tools/ci/known-reds.toml` entry names a target outside the universe, a gate or job no workflow
   has (a gate is a step id, or `tla-<cell>` of a proofs/cells.py cell), a law label not of the law board's form (`law:<package>@<major>/<path>`,
   `law:<package>@<major>:infra`, `law:board:infra`), or a ticket that is not a ticket tree reference
@@ -460,7 +462,7 @@ def census(universe, workflows, reach, query, filters, suites=None, default=None
     default universe that bare full-tests runs (the universe less its label-filtered targets). Pure."""
     suites = suites or {}
     problems = []
-    reached, used, pr_steps, landed_steps = set(), {}, {}, set()
+    reached, used, pr_steps, landed_steps, landed_gates = set(), {}, {}, set(), {}
     whole_universe = False
     for name, job_name, step, event, _ in walk(workflows):
         where = (name, job_name, None if step is None else (step.get('name') or step.get('run') or step.get('uses')))
@@ -471,6 +473,7 @@ def census(universe, workflows, reach, query, filters, suites=None, default=None
         run = step.get('run') if step else None
         if not isinstance(run, str):
             continue
+        landed_gates.setdefault(step.get('id'), []).append(run)
         for targets, whole, universal in invocations(run):
             whole_universe |= universal and whole
             for target in targets:
@@ -484,6 +487,13 @@ def census(universe, workflows, reach, query, filters, suites=None, default=None
                     used.setdefault(target, name)
     if whole_universe:
         reached |= universe if default is None else default
+
+    for entry in reach.get('script', ()):
+        _need(entry, ('path', 'gate', 'reason'), 'script', problems)
+        if not any(entry.get('path', '?') in run for run in landed_gates.get(entry.get('gate'), ())):
+            problems.append(f'{REACH}: script `{entry.get("path")}` is not run by a step with id '
+                            f'`{entry.get("gate")}` on landed code (schedule, or push or a timed dispatch of '
+                            f'main); wire it in or delete the entry')
 
     gaps = {}
     for entry in reach.get('gap', ()):

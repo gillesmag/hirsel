@@ -97,6 +97,8 @@ class Cycle(unittest.TestCase):
             self.posted.append((sha, state)) or {'state': state})))
         self.enterContext(patch.object(entry.Checkout, 'stale', return_value=False))
         self.enterContext(patch.object(entry.Checkout, 'prepare', return_value=None))
+        # The fixture checkouts have no Clippy twins; tier M's gate:clippy law covers the gate.
+        self.enterContext(patch.object(entry.Checkout, 'clippy', return_value=('green', [], [])))
 
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.author, check=True, capture_output=True,

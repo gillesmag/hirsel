@@ -3,10 +3,15 @@ never runs more than the fixed set plus a small affected set; tier N's shards pa
 
 import json
 from pathlib import Path
+import re
+import sys
 import tempfile
 import unittest
 
 import tiers
+
+sys.path.insert(0, str(tiers.ROOT / "tools"))
+from check_ci_reach import parse_yaml  # noqa: E402
 
 BASELINE = {
     "//:core-store-s2-llvm-c-1": {"ticket": "FIG-1", "owner": "S&R", "first_red": "aaaa"},
@@ -61,6 +66,31 @@ class StatusRule(unittest.TestCase):
             baseline.flush()
             with self.assertRaises(ValueError):
                 tiers.load_baseline(baseline.name)
+
+
+class ClippyGate(unittest.TestCase):
+    def test_a_clippy_error_on_main_makes_ci_main_red(self):
+        """The real linux-ci.yml, with only its tools/buck2/clippy.py step failed, against the real
+        known reds: ci/main is red, naming that gate. Red when no job runs clippy.py, when the job's
+        gates output drops its step, when Post ci/main does not wait for the job, or when the gate is
+        baselined."""
+        workflow = parse_yaml((tiers.ROOT / ".github/workflows/linux-ci.yml").read_text())
+        jobs = workflow["jobs"]
+        runs = [(name, step["id"]) for name, job in jobs.items() for step in job.get("steps") or ()
+                if "tools/buck2/clippy.py" in str(step.get("run")) and step.get("id")]
+        self.assertEqual(len(runs), 1, "exactly one tier-M step with an id runs tools/buck2/clippy.py")
+        job, step = runs[0]
+        self.assertIn(job, jobs["status"]["needs"])
+        template = next(s["env"]["OUTCOMES"] for s in jobs[job]["steps"] if s.get("id") == "gates")
+        outcomes = re.sub(r"\$\{\{ steps\.([\w-]+)\.outcome \}\}",
+                          lambda m: "failure" if m.group(1) == step else "success", template)
+        needs = {name: {"result": "success", "outputs": {}} for name in jobs["status"]["needs"]}
+        needs[job] = {"result": "failure", "outputs": {"gates": outcomes}}
+        baseline, areas = tiers.load_baseline()
+        failing, missing = tiers.failures(needs, {index: {"verdicts": {}} for index in range(1, 7)}, 6)
+        state, description, _ = tiers.evaluate(failing, missing, baseline, areas, WINDOW)
+        self.assertEqual((failing, state), ({f"gate:{step}"}, "failure"))
+        self.assertTrue(description.startswith(f"1 new red: gate:{step} "), description)
 
 
 class LawBoard(unittest.TestCase):

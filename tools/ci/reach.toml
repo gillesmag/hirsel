@@ -10,6 +10,13 @@
 # so a target escapes only when the universe query drops it or when that matrix stops running.
 # Tier M runs a capped subset and reaches nothing whole on its own.
 
+# Gate scripts that are not test targets: each must run in a step with id `gate` on landed code, so
+# its red reaches a verdict as `gate:<gate>`.
+[[script]]
+path = "tools/buck2/clippy.py"
+gate = "clippy"
+reason = "Clippy on every first-party Rust target; tier M (linux-ci.yml clippy job) and the sentinel's aggregate track"
+
 [[outside]]
 target = "//tools/buck2/native-toolchain:proof"
 reason = "Darwin native-toolchain proof in its own package, run by darwin-antirot.yml on schedule and on Darwin-path landings"

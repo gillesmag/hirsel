@@ -7,7 +7,9 @@
     main-sentinel worker       run an asynchronous build, or the tests run, started by a tick
 
 The primary result describes //:hirsel-toolchain. The aggregate checks first-party
-Rust variants, packages, Apple checks, PIC runtimes and distribution bundles.
+Rust variants, packages, Apple checks, PIC runtimes and distribution bundles, then, once
+they build, runs tools/buck2/clippy.py: a crate with an error-level Clippy diagnostic is an
+aggregate red named `clippy:<crate>`.
 
 The tests worker accepts one candidate, the newest origin/main when it starts, counts the
 first-parent revisions it skipped since the previous candidate, and runs the primary Buck test
@@ -79,6 +81,9 @@ BUILT = {"hirsel_toolchain_packages", "_toolchain_package", "apple_metadata_chec
 PREPARED_BY = re.compile(r"(\.hcfg$|^tools/buck2/[^/]*\.json$|^tools/native-toolchain/|^rust-toolchain\.toml$"
                          r"|^\.buckconfig$)")
 STAMP = re.compile(r"^\[[0-9T:.+-]+\] ")  # Buck2's simple console prefixes its own lines.
+# tools/buck2/clippy.py's verdict line for crates with an error-level diagnostic.
+CLIPPY_RED = re.compile(r"^clippy: errors in (.+)$", re.MULTILINE)
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 sys.path[:0] = [str(HERE / "ci"), str(HERE / "buck2")]
 from test_qualification import REDS  # noqa: E402
@@ -296,6 +301,8 @@ class Checkout:
                 targets = self.census()
                 state, errors, failed = (self.buck(targets) if targets else
                                          ("unknown", ["buck2 uquery returned no aggregate targets"], []))
+                if state == "green":
+                    state, errors, failed = self.clippy()
             else:
                 state, errors, failed = self.buck([TARGET])
             if state != "unknown" or fresh:
@@ -323,6 +330,23 @@ class Checkout:
         compile_red = (done.returncode == 3 and record.get("error_category") == "USER" and "Action failed" in done.stdout
                        and not RE_INFRA.search(done.stdout))
         return ("red" if compile_red else "unknown"), first_errors(done.stdout), failed
+
+    def clippy(self):
+        """Run the checkout's tools/buck2/clippy.py: red only when it names crates with an
+        error-level diagnostic; any other failure (pool, query, refused aggregate) is unknown."""
+        done = subprocess.run([sys.executable, "-B", "tools/buck2/clippy.py"], cwd=self.root, env=self.build_env(),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if done.returncode == 0:
+            return "green", [], []
+        named = CLIPPY_RED.search(done.stderr)
+        if not named:
+            return "unknown", [line for line in done.stderr.splitlines() if line.strip()][-20:], []
+        crates = named.group(1).split(", ")
+        lines = ANSI.sub("", done.stdout).splitlines()
+        errors = [line for index, line in enumerate(lines) if line.startswith("error") and
+                  not line.startswith("error: aborting") or line.lstrip().startswith("-->") and
+                  index and lines[index - 1].startswith("error")]
+        return "red", [named.group(0)] + list(dict.fromkeys(errors))[:19], [f"clippy:{crate}" for crate in crates]
 
     def run_chunk(self, index, total):
         """Run one full-tests chunk; return its receipt ({} when it wrote none) and output."""
