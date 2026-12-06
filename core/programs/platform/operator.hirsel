@@ -790,9 +790,12 @@ pub type OperationPhase: codec + send =
     | RetiredOperationPhase
     | OpeningOperationPhase
 
+// `refusal` is Fleet's text from its latest refusal of the request's archive selection or
+// signing, kept until a later answer delivers; it says why the request is still Opening.
 pub type OperationObservation: codec + send {
     request: Bytes,
-    phase: OperationPhase
+    phase: OperationPhase,
+    refusal: Option[String],
 }
 
 pub type ClassRollout: codec + send {

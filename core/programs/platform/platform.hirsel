@@ -357,7 +357,9 @@ type Vol {
     retire_pending: Option[PendingRetire],
     clean_pending: Option[PendingClean],
     admit: Option[Admitting],
-    backup: Option[BackupWait]
+    backup: Option[BackupWait],
+    // Fleet's latest refusal of an archive call, with the request it answered.
+    archive_refusal: Option[(Bytes, String)],
 }
 
 // A collection the host runs (launch.md "Collect"): none, or asked for and not yet

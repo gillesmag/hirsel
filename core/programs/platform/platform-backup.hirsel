@@ -30,6 +30,7 @@ fn empty_vol() -> Vol {
         clean_pending: None,
         admit: None,
         backup: None,
+        archive_refusal: None,
     )
 }
 

@@ -107,7 +107,7 @@ fn row_json(row: &Workload, authority: u128) -> Value {
         "store_id":row.store_id.as_ref().map(|id| format!("{:016x}{:016x}", id.hi, id.lo)),
         "operation":row.operation.as_ref().map(|o| json!({
             "id":format!("host/{authority:032x}/{}", hex::encode(&o.request)),
-            "phase":phase_name(o.phase)
+            "phase":phase_name(o.phase), "refusal":o.refusal
         })),
         "class_rollouts":row.class_rollouts.iter().map(|class| json!({
             "param":class.param, "recipe":hex::encode(&class.recipe),

@@ -1538,6 +1538,24 @@ fn stack_pitr_policy_candidate_opens_before_commit(
     Ok(())
 }
 
+// The refusal text the control group's observation shows for request `id` while it is
+// Opening.
+fn opening_refusal(r: Rig, id: Bytes) -> Option[String] waits {
+    let Ok(WorkloadAnswer(row)) = workload(r.h, "control", None) else {
+        fail("no control workload")
+    }
+    let Some(observed) = clone(row.operation) else {
+        fail("the control workload shows no operation")
+    }
+    let OpeningOperationPhase = observed.phase else {
+        fail("the control workload does not show the request Opening")
+    }
+    if observed.request != id {
+        fail("the control workload shows another request")
+    }
+    clone(observed.refusal)
+}
+
 // The signing asks for request `id` among the placement calls queued so far.
 fn signing_asks(inbox: Receiver[PlacementCall], id: Bytes) -> u64 {
     let mut n = 0u64
@@ -1602,6 +1620,10 @@ fn stack_pitr_policy_signing_retries_after_failed_install(
     if signing_asks(inbox, id) != 1u64 {
         fail("the revision 2 decision was not sent to Fleet for signing once")
     }
+    archive_call_answered(mut fx.h, id, Some("Fleet refused the archive policy decision"))
+    if opening_refusal(fx, id) != Some("Fleet refused the archive policy decision") {
+        fail("Fleet's refusal of the signing is not on the Opening request's observation")
+    }
     let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
     let decision = stack_archive_prove(mut fx, rnd, intent.opening, 491u64)
     old_says(mut fx, candidate, PlaceArchivePolicy(Error("the head refused the install")))
@@ -1618,6 +1640,10 @@ fn stack_pitr_policy_signing_retries_after_failed_install(
     at_mono(mut fx, retry)
     if signing_asks(inbox, id) != 1u64 {
         fail("the retry did not ask Fleet to sign the revision 2 decision again")
+    }
+    archive_call_answered(mut fx.h, id, None)
+    if option.is_some(opening_refusal(fx, id)) {
+        fail("a delivered signing left Fleet's earlier refusal on the request")
     }
     let (accepted_retry, selected_retry) = candidate_admitted(fx, candidate)
     if accepted_retry || selected_retry || !awaits_receipt(fx, id) {

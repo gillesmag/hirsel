@@ -240,7 +240,7 @@ pub fn placement_loop(take lane: PlacementLane) waits {
             },
             // A call the controller never answered (no connection, or the deadline passed)
             // goes back to the host, which queues it again behind its backoff. An answer,
-            // delivered or refused, ends the call.
+            // delivered or refused, ends the call; the host keeps a refusal's text.
             ArchiveSelectCall(take request) => {
                 let found = operator.exchange(
                     lane.network,
@@ -250,15 +250,8 @@ pub fn placement_loop(take lane: PlacementLane) waits {
                     1048576,
                     until,
                 )
-                if option.is_none(found) {
-                    if let Error(
-                        _,
-                    ) = channel.send(
-                        lane.replies,
-                        ArchiveCallLost(ArchiveSelectCall(take request)),
-                    ) {
-                        return
-                    }
+                if !archive_answer(lane, ArchiveSelectCall(take request), take found) {
+                    return
                 }
             },
             ArchiveSignCall(take request) => {
@@ -270,14 +263,67 @@ pub fn placement_loop(take lane: PlacementLane) waits {
                     1048576,
                     until,
                 )
-                if option.is_none(found) {
-                    if let Error(
-                        _,
-                    ) = channel.send(lane.replies, ArchiveCallLost(ArchiveSignCall(take request))) {
-                        return
-                    }
+                if !archive_answer(lane, ArchiveSignCall(take request), take found) {
+                    return
                 }
             },
         }
     }
+}
+
+// Hands the host Fleet's answer to one archive call, or the call itself when Fleet never
+// answered; false once the host has stopped receiving.
+fn archive_answer(
+    lane: PlacementLane,
+    take call: PlacementCall,
+    take found: Option[operator.Answer],
+) -> bool waits {
+    let reply: Input = match take found {
+        None => ArchiveCallLost(take call),
+        Some(
+            ErrorAnswer(_, take text),
+        ) => ArchiveCallAnswered(archive_request(take call), Some(take text)),
+        Some(_) => ArchiveCallAnswered(archive_request(take call), None),
+    }
+    match channel.send(lane.replies, take reply) {
+        Ok(_) => true,
+        Error(_) => false,
+    }
+}
+
+fn archive_request(take call: PlacementCall) -> Bytes {
+    match take call {
+        ArchiveSignCall(take request) => take request,
+        ArchiveSelectCall(take request) => take request,
+        PlaceCall(_, command) => clone(command.request),
+    }
+}
+
+// Fleet answered request `request`'s archive call: a refusal's text stays on the request's
+// group until an answer for the same request delivers.
+fn archive_call_answered(mut h: Host, request: Bytes, take refusal: Option[String]) waits {
+    let Ok(reader) = store.reader(h.db) else {
+        return
+    }
+    let snap = store.snapshot(h.db)
+    let Ok(Some(row)) = store.get(reader, snap, h.t.requests, request) else {
+        return
+    }
+    let Ok(Some(g)) = store.get(reader, snap, h.t.groups, row.group.name) else {
+        return
+    }
+    if g.incarnation != row.group.incarnation {
+        return
+    }
+    let mut v = vol_read(h, row.group.name)
+    let answered_held = match v.archive_refusal {
+        Some((held, _)) => held == request,
+        None => false,
+    }
+    if let Some(take text) = take refusal {
+        v.archive_refusal = Some((clone(request), take text))
+    } else if answered_held {
+        v.archive_refusal = None
+    }
+    vol_put(mut h, row.group.name, take v)
 }

@@ -882,9 +882,14 @@ fn workload_row(
     if let Some(d) = st(store.get(reader, snap, h.t.active, name))? {
         if let Some(row) = st(store.get(reader, snap, h.t.requests, d))? {
             if row.group.incarnation == g.incarnation {
+                let refusal = match v.archive_refusal {
+                    Some((request, text)) if request == d => Some(clone(text)),
+                    _ => None,
+                }
                 operation = Some(operator.OperationObservation(
                     request: clone(d),
                     phase: observed_phase(phase_of(h, d, row)),
+                    refusal: take refusal,
                 ))
             }
         }
