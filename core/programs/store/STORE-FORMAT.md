@@ -48,6 +48,9 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 | 0x0040 | CLAIM | CLAIM entry after LINK | 1 | 24 |
 | 0x0070 | FENCE | MANIFEST | 1 | 4 |
 | 0x0071 | RESTORE_ORIGIN | Restored MANIFEST | 1 | §15.3 |
+| 0x0072 | HORIZON | MANIFEST of a Place with a window | 1 | 30,233 (STORE-SPEC §12.6) |
+| 0x0073 | BASES | Base-index chunk, role 18 | 1 | 5,505,032 |
+| 0x0074 | RETIRED | Retirement receipt, role 19 | 1 | 6,144 minus the HEADER and frame envelope |
 | 0x0080 | Export stamp | EXPORT | 1 | 164 |
 | 0x0081 | Preparation metadata | PREPARED | 1 | 1,048,832 (AP1b) |
 | 0x0082 | Catalog delta | PREPARED | 1 | 2,097,480 |
@@ -138,7 +141,7 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 |---|---|---|---|
 | 0 | 8 | magic | `HIRSTORE`, else `Header` |
 | 8 | 4 | format u32 | the format word in §11.1 AP1 |
-| 12 | 1 | role u8 | 1 manifest, 2 journal segment (and an objects@1 entry), 3 pack, 4 end file, 7 the objects@1 `head`, 8 an objects@1 locator chunk; must match the file's or object's name |
+| 12 | 1 | role u8 | 1 manifest, 2 journal segment (and an objects@1 entry), 3 pack, 4 end file, 7 the objects@1 `head`, 8 an objects@1 locator chunk, 18 an objects@1 base-index chunk, 19 an objects@1 retirement receipt; must match the file's or object's name |
 | 13 | 1 | authority u8 | 0 = log (unchanged for every existing directory store), 1 = objects, 2 = sim (§12.1), the same in every file of the store; a memory store writes no file. 3–255 are `Unsupported` |
 | 14 | 2 | zero | |
 | 16 | 16 | identity | equal to the manifest's, else `Header` (a file from another store) |
@@ -303,6 +306,8 @@ Three failures stay distinct: a validation error (`Corrupt`, `Dangling` or `Unsu
 | `m-<generation>-<epoch>-<digest>` | 1 | a MANIFEST (AP14) | create-only |
 | `p-<seq>-<epoch>-<digest>` | 3 | a pack (class 0, 1, 2, 3 or 4) | create-only multipart (`upload(NoClobber)`, `parts`, `complete`) |
 | `l-<position>-<epoch>-<digest>` | 8 | a locator chunk: HEADER(seq = the position of the CHECKPOINT entry that first wrote it) ‖ one LOCATE frame ("The pack locator") | create-only |
+| `i-<first>-<epoch>-<digest>` | 18 | a base-index chunk: HEADER(seq = the position of its first row) ‖ one BASES frame (STORE-SPEC §12.6 "The base index") | create-only |
+| `retired-<epoch>-<holder>` | 19 | a retirement receipt: HEADER(seq = the tombstone's epoch) ‖ one RETIRED frame; `<holder>` is 32 lower-case hex digits (STORE-SPEC §12.3 "Retiring a Place with a window") | the eraser, create-only, before the terminal CAS |
 | `warm` | none | the warm hint (below). Not AP1 format and not part of the history | the holder, by unconditional overwrite (STORE-SPEC §13.2 "Warm hints") |
 
 - **Create-only everywhere**. Every entry, MANIFEST, pack and chunk is written with `If-None-Match: *`, and a name is never written twice with different bytes:
