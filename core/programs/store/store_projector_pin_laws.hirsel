@@ -448,3 +448,99 @@ fn test_refused_release_cut_keeps_its_release(
     }
     Ok(())
 }
+
+// One more Local projector of `source`, with its own projection and image
+// table, at cadence `c`.
+fn turn_projector(
+    mut d: Declare,
+    source: Table[u64, u64],
+    name: String,
+    images: String,
+    c: Cadence,
+) -> Result[(), Error] {
+    let cursor = projection(mut d, name)?
+    let generation_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
+    let slots: std.codec.Codec[Slot] = std.codec.of()
+    let image_decl = declare_table(mut d, images, generation_key, slots)?
+    let image_table = finish(mut d, take image_decl)?
+    let folds: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        u64,
+        Error,
+    ] = Fold(
+        env: take image_table,
+        apply: code.describe(projector_apply_law),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
+    projector(mut d, cursor, source, Local, folds, c, PROJECTOR_LAW_STEPS)
+}
+
+// TEND-9: one projector's pin work holds no other projector whose own step
+// can run. Three Local projectors fold one source on a Directory store, with a
+// commit before every quantum: "left" and "right" fold every tail, and "still"
+// folds none after its first image, so it has a step in every round. A
+// publishing pin is one request at a time and a cut's pin is its projector's
+// wait, so "left" and "right" take the request in turn: while one publishes
+// twice the other, owing its tail throughout, publishes. Red before the wait
+// was the projector's own: a waiting projector was skipped during every
+// projector's request and pin cut, the round-robin restarted after "still",
+// and one of the two never published again.
+@test
+fn test_projector_pin_work_starves_no_projector(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let wide = Limits(rows: 64, byte_limit: 65536, postings: 4096)
+    let mut db = open_funded(tasks, disk_test_directory(d), c, r, options)?
+    let mut decl = declare(db, Migrate)?
+    let source_decl = declare_table(mut decl, "source", std.codec.key_u64(), std.codec.of_u64())?
+    let source = finish(mut decl, take source_decl)?
+    let every = Cadence(tail: 1, ratio: 0)
+    turn_projector(mut decl, source, "left", "left_image", every)?
+    turn_projector(
+        mut decl,
+        source,
+        "still",
+        "still_image",
+        Cadence(tail: 18446744073709551615u64, ratio: 0),
+    )?
+    turn_projector(mut decl, source, "right", "right_image", every)?
+    let _ = seal(mut db, take decl)?
+    let mut leader = ""
+    let mut streak = 0u64
+    let mut publishes = 0u64
+    for quantum in 0u64 .. 1200 {
+        bounded_put(mut db, source, quantum % 8, quantum)?
+        let debt = tend(mut db, wide) ?=> projector_refusal
+        let published = match debt.did {
+            Projected(name, Folded(_)) => Some(clone(name)),
+            Projected(name, Published(_)) => Some(clone(name)),
+            _ => None,
+        }
+        let Some(take name) = take published else {
+            continue
+        }
+        if name == "still" {
+            continue
+        }
+        publishes += 1
+        if name == leader {
+            streak += 1
+        } else {
+            leader = take name
+            streak = 1
+        }
+        if streak > 2 {
+            fail("TEND-9: \(leader) published three times while the other folding projector waited")
+        }
+    }
+    if publishes < 8 {
+        fail("TEND-9 turns: the history published too little to take turns")
+    }
+    close(take db)
+}

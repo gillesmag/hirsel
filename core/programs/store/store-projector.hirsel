@@ -535,10 +535,62 @@ fn projection_page[K, V](
     Ok(take page)
 }
 
+// What a Local projector's publishing step finds for the pin `name` of its
+// target (§1.14 "Publishing"). The step and `tend`'s skip (TEND-9) both read
+// it here, so `tend` skips a projector exactly while its step would wait again.
+// PinReleasing: a cut in flight releases the pin, which is requested again
+// after it. PinHolds: the pin holds the target and the step publishes.
+// PinArriving: a cut in flight installs the pin. PinRefused: the cut class
+// refused the pin and the step returns the refusal. PinAsked: the request for
+// this pin is pending. PinTaken: another projector's request is pending, and
+// requests go one at a time. PinOpen: no request is pending, so the step
+// requests the pin.
+type PinWork = PinReleasing | PinHolds | PinArriving | PinRefused | PinAsked | PinTaken | PinOpen
+
+fn projector_pin_work(db: Db, name: String, target: Snapshot) -> PinWork {
+    if pin_release_in_flight(db, name) {
+        return PinReleasing
+    }
+    if projector_pin_holds(db, name, target) {
+        return PinHolds
+    }
+    if pin_in_flight(db, name) {
+        return PinArriving
+    }
+    if let Some((refused, _)) = db.tend.pin_refusal {
+        if refused == name {
+            return PinRefused
+        }
+    }
+    match db.tend.pin_request {
+        Some((asked, _)) => if asked == name {
+            PinAsked
+        } else {
+            PinTaken
+        },
+        None => PinOpen,
+    }
+}
+
+// The step would find the same pin work and change nothing: each of these is
+// a pending request or a cut in flight, so the cut class is owed and ends it.
+fn pin_work_stands(found: PinWork) -> bool {
+    match found {
+        PinReleasing => true,
+        PinArriving => true,
+        PinAsked => true,
+        PinTaken => true,
+        PinHolds => false,
+        PinRefused => false,
+        PinOpen => false,
+    }
+}
+
 // The image slot the publishing page names, once its pin holds the target.
 // A Local projector's pin is a holder change, so its quantum only requests it
 // and returns None; the cut class takes it and a later quantum publishes
-// (TEND-5). A pin the cut class could not prepare is this step's refusal.
+// (TEND-5). A pin the cut class could not prepare is this step's refusal. A
+// step that returns None records the pin it waits on for `tend` (TEND-9).
 fn pin_projection_target[K, V](
     p: Projector[K, V],
     mut db: Db,
@@ -558,29 +610,30 @@ fn pin_projection_target[K, V](
         return Ok(Some(0))
     }
     let name = pages.projector_pin_name(p.decl.name, slot)
+    let found = projector_pin_work(db, name, target)
     // The image is about to name this slot, so its pin is no longer stale. A
     // release already in a cut drops the pin at its install, and the pin is
     // requested again after it; a release still queued is withdrawn.
-    if pin_release_in_flight(db, name) {
+    if let PinReleasing = found {
+        map.insert(mut db.tend.pinning, clone(p.decl.name), (take name, clone(target)))
         return Ok(None)
     }
     cancel_pin_release(mut db, name)
-    if projector_pin_holds(db, name, target) {
+    if let PinHolds = found {
         return Ok(Some(slot))
     }
-    if pin_in_flight(db, name) {
-        return Ok(None)
-    }
-    if let Some((take refused, take problem)) = replace(mut db.tend.pin_refusal, None) {
-        if refused == name {
-            return Error(take problem)
+    if let PinRefused = found {
+        let Some((_, take problem)) = replace(mut db.tend.pin_refusal, None) else {
+            fail("store: a refused projector pin keeps its refusal")
         }
-        db.tend.pin_refusal = Some((take refused, take problem))
+        return Error(take problem)
     }
+    map.insert(mut db.tend.pinning, clone(p.decl.name), (clone(name), clone(target)))
     // One request at a time: another projector's waits for its cut.
-    let free = match db.tend.pin_request {
-        Some((asked, _)) => asked == name,
-        None => true,
+    let free = match found {
+        PinAsked => true,
+        PinOpen => true,
+        _ => false,
     }
     if free {
         db.tend.pin_request = Some((take name, clone(target)))
@@ -955,10 +1008,8 @@ fn publish_projection_page[K, V, E: inert + send, A](
     } else {
         let Some(slot) = pin_projection_target(p, mut db, row, target) ?=> Store else {
             // The target stays held, so the next quantum publishes the page
-            // the pin was requested for. Until the pin work ends `tend` serves
-            // this projector no quantum (TEND-9).
+            // the pin was requested for.
             p.target = Some(clone(target))
-            map.insert(mut db.tend.pinning, clone(p.decl.name), ())
             return Ok(Paged(0))
         }
         published_slot = Some(slot)

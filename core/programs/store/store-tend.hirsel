@@ -66,9 +66,9 @@ type TendState {
     // A requested pin the cut class could not prepare, returned once to the
     // projector that asked for it.
     pin_refusal: Option[(String, Error)],
-    // Local projectors whose last step waited on pin work (TEND-9): skipped
-    // while a pin request or a projector pin cut is pending.
-    pinning: Map[String, ()],
+    // Local projectors whose last step waited on pin work, with the pin and
+    // target it waited for (TEND-9): skipped while that step would wait again.
+    pinning: Map[String, (String, Snapshot)],
     // Stale-slot projector pins queued for release after an image-publishing
     // commit (or observed on reopen); the cut class drops them after Pin makes
     // the image commit durable (§1.14 "Publishing", TEND-5).
@@ -1730,29 +1730,15 @@ fn queue_unowned_pin_releases(mut db: Db, previous: List[DeclaredProjector]) {
     db.tend.pin_releases = take kept
 }
 
-// Pin work a waiting projector's step needs first: a requested projector pin,
-// or a cut in flight that adds or releases one. Each makes the cut owed, so
-// the cut class takes it and the projector is served again after it.
-fn pin_work_pending(db: Db) -> bool {
-    if let Some(_) = db.tend.pin_request {
-        return true
-    }
-    let Some(flight) = db.tend.flight else {
-        return false
-    }
-    option.is_some(projector_pin_of(flight.delta))
-        || list.len(released_pin_names(db, flight.delta)) != 0
-}
-
-// TEND-9: a projector that owes a step and is not waiting on pin work. A
-// waiting projector still owes its tail; it is just not served a quantum
-// that would build its last page again only to wait again.
+// TEND-9: a projector that owes a step, and whose step would not just wait
+// again on the pin work it last waited on. Another projector's cut in flight
+// never holds it, and another's request only until the cut class takes it.
 fn projector_runnable(db: Db, held: DeclaredProjector) -> bool {
     if !projector_owes(db, held) {
         return false
     }
     match map.get(db.tend.pinning, held.state.decl.name) {
-        Some(_) => !pin_work_pending(db),
+        Some((name, target)) => !pin_work_stands(projector_pin_work(db, name, target)),
         None => true,
     }
 }
