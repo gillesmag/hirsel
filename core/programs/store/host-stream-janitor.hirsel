@@ -443,6 +443,11 @@ fn stream_gc_sweep_prefix(
         for entry in page {
             let mut key = string.with_capacity(64)
             s3.push_key(mut key, entry.key)
+            // The client checks a listed key against the bucket's prefix
+            // only, so a key outside this stream's `lead` is refused here.
+            if !string.starts_with(key, prefix) {
+                return Error(format.disk_fault(prefix, 0, Order))
+            }
             if order.compare(key, stop) != Less {
                 return Ok(())
             }

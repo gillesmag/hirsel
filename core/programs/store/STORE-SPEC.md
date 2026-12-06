@@ -3231,7 +3231,7 @@ Retirement on objects@1 follows §12.6, including the direct packs of retained G
 2. a **linearizable GET of `head`**, whose body and tag come from the same response;
 3. a **validator that does not recur** for distinct bodies while an old request can still arrive, under the residual assumption stated above;
 4. **create-if-absent** for entries, MANIFESTs, packs and chunks (`If-None-Match: *` on PUT and on multipart `complete`);
-5. **read-after-write** by exact key for every acknowledged object, and a LIST that shows every object created before it was issued. Genesis uses LIST to check the namespace. Recovery and followers use it as a fetch hint, and reclaim and the removal sweeps use it to find keys to delete. A lagging LIST only slows a fetch or leaves garbage.
+5. **read-after-write** by exact key for every acknowledged object, and a LIST that shows every object created before it was issued. Genesis uses LIST to check the namespace. Recovery and followers use it as a fetch hint, and reclaim, the removal sweeps and a host stream's retirement sweep (§12.11.8) use it to find keys to delete. A lagging LIST only slows a fetch or leaves garbage.
 
 A host stream (§12.11.3) extends items 1–3 to its register `reg` and item 4 to its batch, TERM, XINDEX and `probe` objects.
 
@@ -3980,7 +3980,7 @@ pub type StreamLatch = status.StreamLatch   // Superseded | Batch | Register | U
 
 #### 12.11.3 The provider contract, extended to the register
 
-§12.2's provider contract also names `reg` in items 1–3 (a linearizable conditional PUT and GET, and a non-recurring validator), and batch, TERM, XINDEX and `probe` objects in item 4. Item 5 is unchanged. These rules are added:
+§12.2's provider contract also names `reg` in items 1–3 (a linearizable conditional PUT and GET, and a non-recurring validator), and batch, TERM, XINDEX and `probe` objects in item 4. Item 5's LIST covers the stream root: the retirement sweep (§12.11.8) lists it, so the service's credentials need LIST there as well as GET, PUT and DELETE. These rules are added:
 1. **Rising rev.** A reader that has seen rev r refuses a body with a lower rev as `Corrupt(Fault{file: reg, 0, Regressed})`. It is the client's guard against an old body seen again.
 2. **No 304 evidence.** The client sends only unconditional GETs of `reg`. A 304, or a response whose body and tag do not come from one response, is a failed read. A failed or cached read, a cached 404 included, decides nothing and permits no ack. The stream uses the Places' endpoint under §12.2's endpoint rules.
 3. **Q5 on the register, with merge.** `Applied`: done. `Uncertain`: resend the same bytes with the same `If-Match`. `Mismatch`: GET `reg`; exact bytes are done; the intent already present is done (a hold: its own token is there with the `rev_hold` stored; a removal: the tokens are gone); otherwise rebuild from the new body and retry within the budget. A rebuild only adds or edits the writer's own rows, removes the rows the writer is entitled to remove (§12.11.6, with M1's fixed set), or raises `low` and `index` when the new body's values are still lower. It never drops a row the writer did not remove by right.
@@ -4162,7 +4162,12 @@ then it LISTs `x-` keys and deletes each canonical `x-<k>` below the published
 complete sweep starts the incarnation's delete cursor, at that `low` and `k`;
 later passes walk the cursor up to each new `low`, skipping past each fenced
 incarnation's TERM, as before. A failed pass keeps its cursor, or its unswept
-state, and the next pass resumes. A Serving holder runs a pass after each
+state, and the next pass resumes. A page that names a key outside the listed
+prefix, or whose continuation does not advance, fails the pass as
+`Corrupt(Fault{.., Order})`. A key the LIST omits stays until a later
+incarnation's sweep. While the LIST fails the holder deletes nothing: a
+Collecting holder returns the failure to its caller, and a Serving holder
+retries at each pass and reports nothing. A Serving holder runs a pass after each
 checkpoint and at each idle register poll while deletion is owed; a Collecting
 holder runs one per sweep. A sweep sends no `b-` LIST while `low` is still the
 first batch, and no `x-` LIST while the published `k` is 1. Owed deletion is decided in memory, so a holder with nothing
