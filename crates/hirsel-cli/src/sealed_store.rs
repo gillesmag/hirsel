@@ -109,6 +109,21 @@ impl Host {
     }
 }
 
+/// A sealing root kept on disk only under this host's key (and its TPM2 when present),
+/// for a record that must outlive the process that drew the root.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct SealedRoot(Credential);
+
+impl SealedRoot {
+    pub(crate) fn seal(root: &[u8], config: &Path) -> io::Result<Self> {
+        Credential::seal(root, Some(config)).map(Self)
+    }
+    pub(crate) fn open(&self, config: &Path) -> io::Result<PrivateBytes> {
+        self.0.open(Some(config))
+    }
+}
+
 pub(crate) fn public(root: &[u8]) -> io::Result<Key> {
     envelope::public(&envelope::derive(root, b"secret recipient")).map_err(|_| refused())
 }

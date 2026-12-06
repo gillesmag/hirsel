@@ -1,6 +1,7 @@
-//! Join this host to a Fleet. Before the first dial, the host's link identity, sealing
-//! root and listen address are durable under `KEY_CONFIG`, so every attempt with the
-//! same token presents one binding and the controller answers a retry with the same receipt.
+//! Join this host to a Fleet. Before the first dial, the host's link identity, sealed
+//! sealing root and listen address are durable under `KEY_CONFIG`, so every attempt with
+//! the same token presents one binding and the controller answers a retry with the same
+//! receipt.
 use super::session::Wire;
 use crate::operator::{self, Answer, Ask};
 use hirsel_host_tools::{durable_publish_new, sync_dir};
@@ -10,7 +11,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 type Error = Box<dyn std::error::Error>;
@@ -86,13 +87,14 @@ impl Enrollment {
 
 /// Everything besides the token that a retry needs to present the first attempt's
 /// binding. It stays in the root-only `KEY_CONFIG` and is deleted before the host state
-/// is published.
+/// is published. The sealing root is sealed to the host key there, like the sealed
+/// store's own copy, so it never reaches the disk in the clear.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Join {
     invitation: [u8; 32],
     listen: SocketAddr,
-    root: String,
+    root: crate::sealed_store::SealedRoot,
 }
 
 impl Join {
@@ -179,6 +181,9 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
     if !token.starts_with("hj1_") {
         return Err("invalid Fleet join token".into());
     }
+    let config = Path::new(super::up::KEY_CONFIG);
+    // A refusal killed while it removed the pending state left only this name.
+    clear(&sibling(config, "trash")?)?;
     let invitation: [u8; 32] = Sha256::digest(token.as_bytes()).into();
     if state.try_exists()? {
         let known = Enrollment::read(state)
@@ -188,26 +193,28 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
         }
         return Ok(());
     }
-    let parent = state
-        .parent()
-        .ok_or("host state needs a parent directory")?;
-    let config = Path::new(super::up::KEY_CONFIG);
     if !config.try_exists()? {
         prepare(config, token, invitation)?;
     }
-    resume(config, state, parent, token, invitation)
+    resume(config, state, token, invitation)
+}
+
+// `.NAME.SUFFIX` beside `KEY_CONFIG`, on the same file system so a rename moves it whole.
+fn sibling(config: &Path, suffix: &str) -> Result<PathBuf, Error> {
+    let name = config
+        .file_name()
+        .ok_or("missing host sealing directory name")?;
+    let mut sibling = std::ffi::OsString::from(".");
+    sibling.push(name);
+    sibling.push(".");
+    sibling.push(suffix);
+    Ok(config.with_file_name(sibling))
 }
 
 // Step 0: make the binding durable before anything is presented to the controller.
 // A refusal here (an invalid token, or one without a Bucket) publishes nothing.
 fn prepare(config: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error> {
-    let name = config
-        .file_name()
-        .ok_or("missing host sealing directory name")?;
-    let mut staged_name = std::ffi::OsString::from(".");
-    staged_name.push(name);
-    staged_name.push(".join");
-    let stage = config.with_file_name(staged_name);
+    let stage = sibling(config, "join")?;
     clear(&stage)?;
     let built = (|| -> Result<(), Error> {
         super::private_dir(stage.clone())?;
@@ -225,11 +232,14 @@ fn prepare(config: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error
         route.connect(SocketAddr::new(peer, 7443))?;
         let listen = SocketAddr::new(route.local_addr()?.ip(), 7443);
         drop(route);
-        let root = hirsel_core_net::host_envelope::fresh();
+        // The host key is created in the stage and published with it.
         let join = Join {
             invitation,
             listen,
-            root: hirsel_core_ids::hex::encode(&root[..]),
+            root: crate::sealed_store::SealedRoot::seal(
+                &hirsel_core_net::host_envelope::fresh()[..],
+                &stage,
+            )?,
         };
         let mut file = OpenOptions::new()
             .write(true)
@@ -247,13 +257,7 @@ fn prepare(config: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error
 
 // Every attempt after step 0. Each step is either complete on disk or redone from the
 // durable record, so a kill or an error anywhere is repaired by the same command.
-fn resume(
-    config: &Path,
-    state: &Path,
-    parent: &Path,
-    token: &str,
-    invitation: [u8; 32],
-) -> Result<(), Error> {
+fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error> {
     // Only a directory published by this root installer can finish a join.
     let meta = fs::symlink_metadata(config)?;
     if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o077 != 0 {
@@ -264,23 +268,28 @@ fn resume(
         if done.invitation != invitation {
             return Err("a different host sealing directory already exists".into());
         }
-        return finish(config, &pending, state, parent);
+        return finish(config, &pending, state);
     }
     let join = Join::read(config)
         .ok()
         .filter(|join| join.invitation == invitation)
         .ok_or("a different host sealing directory already exists")?;
-    let root = zeroize::Zeroizing::new(
-        hirsel_core_ids::hex::decode(&join.root).ok_or("invalid pending Fleet join record")?,
-    );
+    let root = join.root.open(config)?;
     let recipient = hirsel_core_ids::hex::encode(&crate::sealed_store::public(&root)?);
     let helper = crate::operator_cli::installed("fleet_redeem")?;
     let listen = join.listen.to_string();
     let response = match redeem_staged(&helper, config, &pending, &[&listen, &recipient], token) {
         Err(error) if error.is::<Denied>() => {
-            // No binding of this host was admitted, so nothing here can ever finish.
-            clear(config)?;
+            // No binding of this host was admitted, so nothing here can ever finish. One
+            // rename retires all of it; a kill after that leaves only the trash, which the
+            // next attempt sweeps.
+            let trash = sibling(config, "trash")?;
+            let parent = config
+                .parent()
+                .ok_or("host sealing directory needs a parent")?;
+            fs::rename(config, &trash)?;
             sync_dir(parent)?;
+            clear(&trash)?;
             return Err(error);
         }
         response => response?,
@@ -317,12 +326,12 @@ fn resume(
     serde_json::to_writer(&mut file, &receipt)?;
     drop(file);
     durable_publish_new(&staged, &pending.join("fleet/enrollment"))?;
-    finish(config, &pending, state, parent)
+    finish(config, &pending, state)
 }
 
-// The receipt is durable, so the token and the raw root are no longer needed, and they
-// must not follow the host state to the service user.
-fn finish(config: &Path, pending: &Path, state: &Path, parent: &Path) -> Result<(), Error> {
+// The receipt is durable, so the pending record is no longer needed, and it must not
+// follow the host state to the service user.
+fn finish(config: &Path, pending: &Path, state: &Path) -> Result<(), Error> {
     remove_file(&config.join(JOIN))?;
     sync_dir(config)?;
     // Syncs both `parent` (the new name) and `config` (the old one).

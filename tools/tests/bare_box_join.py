@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Run the joining host's systemd installer on a fresh VM with a separate Fleet controller."""
 import hashlib
+import hmac
 import itertools
 import json
 import os
+import re
+import signal
 import socket
 from pathlib import Path
 import shutil
@@ -15,6 +18,49 @@ import time
 from bare_box_up import STATE, UNITS, run
 from fleet_deploy_delivery import assignment_key, link_identity, listening, process, seal_writer, staging_catalog, until
 from store_archive_server import KEYS
+
+P25519 = 2 ** 255 - 19
+
+
+def x25519_base(scalar):
+    """RFC 7748 X25519 of `scalar` with the base point 9."""
+    k = bytearray(scalar)
+    k[0] &= 248
+    k[31] = k[31] & 127 | 64
+    n = int.from_bytes(k, 'little')
+    x2, z2, x3, z3, swap = 1, 0, 9, 1, 0
+    for t in reversed(range(255)):
+        bit = n >> t & 1
+        if swap ^ bit:
+            x2, x3, z2, z3 = x3, x2, z3, z2
+        swap = bit
+        a, b, c, d = x2 + z2, x2 - z2, x3 + z3, x3 - z3
+        aa, bb, da, cb = a * a % P25519, b * b % P25519, d * a % P25519, c * b % P25519
+        e = aa - bb
+        x3, z3 = (da + cb) ** 2 % P25519, 9 * (da - cb) ** 2 % P25519
+        x2, z2 = aa * bb % P25519, e * (aa + 121665 * e) % P25519
+    if swap:
+        x2, z2 = x3, z3
+    return (x2 * pow(z2, P25519 - 2, P25519) % P25519).to_bytes(32, 'little')
+
+
+def sealing_recipient(root):
+    """The public sealing recipient a host derives from its 32-byte sealing root."""
+    prk = hmac.digest(b'hirsel host seal v1', root, 'sha256')
+    return x25519_base(hmac.digest(prk, b'secret recipient\x01', 'sha256'))
+
+
+def root_candidates(data):
+    """Every 32-byte value `data` holds raw, as hex, or as a JSON byte array."""
+    for at in range(len(data) - 31):
+        yield data[at:at + 32]
+    for text in re.findall(rb'(?=([0-9a-fA-F]{64}))', data):
+        yield bytes.fromhex(text.decode())
+    for array in re.findall(rb'\[([0-9,\s]+)\]', data):
+        values = [int(v) for v in array.split(b',') if v.strip()]
+        if all(v < 256 for v in values):
+            for at in range(len(values) - 31):
+                yield bytes(values[at:at + 32])
 
 
 def exercise(hirsel):
@@ -46,6 +92,12 @@ def exercise(hirsel):
             else:
                 assert result.returncode and refused in result.stderr, result.stderr
                 assert not STATE.exists() and not credentials.exists() and not any(UNITS.glob('hirsel*'))
+                assert not any(STATE.parent.glob('.hirsel-*')), list(STATE.parent.glob('.hirsel-*'))
+
+        def interrupted(call, point, token):
+            return subprocess.run(['strace', '-qq', '-o', '/dev/null', '-e', f'trace={call}',
+                                   '-e', f'inject={call}:signal=KILL:when={point}',
+                                   hirsel, 'up', '--join', token], capture_output=True)
 
         def roster():
             return json.loads(run(hirsel, 'fleet', 'status', '--state', control, '--json', env=env))['nodes']
@@ -83,6 +135,15 @@ def exercise(hirsel):
                                         capture_output=True, cwd=other, env=env)
             assert result.returncode == 0, result.stderr
             up(spent, refused='invitation already spent')
+            # The refusal removes the pending state. Kill the installer at each unlink it
+            # makes, through that removal: the same command refuses again and leaves
+            # nothing behind.
+            for point in itertools.count(1):
+                killed = interrupted('unlinkat', point, spent)
+                up(spent, refused='invitation already spent')
+                if killed.returncode != -signal.SIGKILL:
+                    break
+            print(f'refusal repeated after a kill at each of {point - 1} unlinks', flush=True)
             token = invite()
             up(token)
 
@@ -147,9 +208,7 @@ def exercise(hirsel):
                     reset()
                     known = {n['node'] for n in roster()}
                     token = invite()
-                    killed = subprocess.run(['strace', '-qq', '-o', '/dev/null', '-e', f'trace={call}',
-                                             '-e', f'inject={call}:signal=KILL:when={point}',
-                                             hirsel, 'up', '--join', token], capture_output=True)
+                    killed = interrupted(call, point, token)
                     published = STATE.exists()
                     if not published and any(n['node'] not in known for n in roster()):
                         committed.append((call, point))
@@ -162,8 +221,28 @@ def exercise(hirsel):
                     if published or not killed.returncode:
                         break
             assert committed, 'no kill landed between the controller commit and the published state'
-            print('passed systemd join, sealed delivery, monotonic node, replay, expiry, repeat, restart'
-                  f' and interrupted joins at {committed}')
+
+            # Kill the installer at each fsync until its pending state is published. No
+            # published or staged file may hold the host's sealing root in a readable form.
+            reset()
+            token = invite()
+            for point in itertools.count(1):
+                killed = interrupted('fsync', point, token)
+                assert killed.returncode == -signal.SIGKILL, (point, killed.stderr)
+                if credentials.exists():
+                    break
+            pending = {path: path.read_bytes() for top in [credentials, *STATE.parent.glob('.hirsel-*')]
+                       for path in top.rglob('*') if path.is_file()}
+            up(token)
+            status = run('runuser', '-u', 'hirsel', '--', hirsel, 'secret', 'status', '--state', STATE)
+            recipient = bytes.fromhex(dict(v.split('=') for v in status.split())['recipient'])
+            print(f'scanning {sum(map(len, pending.values()))} bytes in {len(pending)} pending files'
+                  f' published at fsync {point}', flush=True)
+            for path, data in pending.items():
+                assert not any(sealing_recipient(v) == recipient for v in root_candidates(data)), \
+                    f'{path} holds the host sealing root'
+            print('passed systemd join, sealed delivery, monotonic node, replay, expiry, repeat, restart,'
+                  f' interrupted joins at {committed}, interrupted refusals and a sealed pending root')
 
 
 if __name__ == '__main__':
