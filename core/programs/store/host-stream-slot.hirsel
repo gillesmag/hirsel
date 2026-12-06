@@ -163,6 +163,8 @@ pub fn slot_ring(link: SlotLink) {
 // monotone: the newest waits in `head` until the one-place `heads` lane has
 // room, is offered again with each later report and journal turn, and a detach
 // carries it on `steps`. The service reads both lanes on every wake.
+// Hirsel gap: `Latest[T]` is not `cross` and Places run in their own units, so
+// the latest-value report cell is two bounded lanes plus a pending head here.
 pub opaque type SlotReporter: send {
     steps: Client[SlotReport],
     heads: Client[SlotReport],
