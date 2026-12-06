@@ -17,6 +17,7 @@ static uint8_t entry(HirselCoreContext *ctx, const HirselCoreProcessConfig *cfg,
     checkpoint("trimmed");
     hirsel_core_region_close(region);
     checkpoint("closed");
+    checkpoint("\xff\"");
     result->kind=0; result->exit=0;
     return 0;
 }

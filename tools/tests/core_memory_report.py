@@ -39,6 +39,8 @@ class MemoryReport(unittest.TestCase):
             allocated = phases['allocated\n"λ"']
             trimmed = phases['trimmed']
             closed = phases['closed']
+            # The label byte 0xff then a quote: valid JSON, with 0xff written `\xff`.
+            self.assertIn('\\xff"', phases)
             self.assertEqual(allocated['charged_bytes'], 296)
             self.assertEqual(trimmed['charged_bytes'], 288)
             self.assertEqual(allocated['retained_bytes'], trimmed['retained_bytes'])

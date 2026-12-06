@@ -31,7 +31,7 @@ impl Figures {
     }
 }
 struct Phase {
-    /// The harness's label bytes; `json` escapes them on write.
+    /// The harness's label bytes; `json` escapes them on write (`label_text`).
     name: Vec<u8>,
     current: Figures,
     peak: Figures,
@@ -96,7 +96,7 @@ impl Observation {
                 out.push(',');
             }
             out.push_str("{\"name\":");
-            json_string(&mut out, &String::from_utf8_lossy(&phase.name));
+            json_string(&mut out, &label_text(&phase.name));
             out.push(',');
             phase.current.json(&mut out, "");
             out.push(',');
@@ -106,6 +106,23 @@ impl Observation {
         out.push_str("]}\n");
         out
     }
+}
+/// A label's bytes as text, one to one: UTF-8 stays itself except that `\`
+/// doubles, and each byte that is not UTF-8 is written `\xNN`.
+fn label_text(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if c == '\\' {
+                text.push('\\');
+            }
+            text.push(c);
+        }
+        for &byte in chunk.invalid() {
+            text.extend(byte.escape_ascii().map(char::from));
+        }
+    }
+    text
 }
 fn json_string(out: &mut String, value: &str) {
     out.push('"');

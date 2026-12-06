@@ -91,8 +91,10 @@
 //! run's root peak reservation (bound/task/grant reservations included, MEM-19).
 //! memory_report(len:*mut usize)->*const u8 borrows the last UTF-8 JSON report
 //! until a run next starts or completes on this worker; len is its byte count.
-//! memory_checkpoint(name:*const u8,len:usize)->() records a native UTF-8 phase
-//! label at an operation boundary, with no ABI region mutation in progress.
+//! memory_checkpoint(name:*const u8,len:usize)->() records a phase label of any
+//! bytes at an operation boundary, with no ABI region mutation in progress. The
+//! report writes the label's UTF-8 as itself with `\` doubled, and each other
+//! byte as `\xNN`, so distinct labels stay distinct.
 //! None has failure status, admission, refund delivery or an event. All are
 //! absent from shipping archives; observed emission must link the observed archive.
 //!
