@@ -118,15 +118,16 @@ fn erase_head(
     let Some(pair) = view auth.expect else {
         return Error(history_superseded_head(capture.head)?)
     }
-    if pair.epoch == 0 || list.len(pair.holder) != 16 {
-        return Error(Missing("removal predecessor"))
-    }
-    if !history_claim_matches_pair(pair, capture.head.pair) {
-        let attached = option.is_some(attach)
-        if removal_head(capture.head, attached, auth)? != None {
-            return Ok(true)
-        }
-        return Error(history_superseded_head(capture.head)?)
+    match history_admit_predecessor(pair, capture.head) {
+        Admitted => {},
+        Superseded => {
+            let attached = option.is_some(attach)
+            if removal_head(capture.head, attached, auth)? != None {
+                return Ok(true)
+            }
+            return Error(history_superseded_head(capture.head)?)
+        },
+        Malformed | AdoptCurrent => return Error(Missing("removal predecessor")),
     }
     let Some(r) = install else {
         return Error(history_superseded_head(capture.head)?)
@@ -429,8 +430,10 @@ fn terminal_install(
                     claim_from_pair(head.pair)?,
                 ))
             }
-            if !history_claim_matches_pair(predecessor, head.pair) {
-                return Error(history_superseded_head(head)?)
+            match history_admit_predecessor(predecessor, head) {
+                Admitted => {},
+                Superseded => return Error(history_superseded_head(head)?),
+                Malformed | AdoptCurrent => return Error(Missing("removal predecessor")),
             }
             if option.is_none(recovery) {
                 if let Some(attached) = view attachment {

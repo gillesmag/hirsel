@@ -49,6 +49,36 @@ fn history_claim_matches_pair(expected: Claim, current: history.HistoryPair) -> 
     hi == current.holder.hi && lo == current.holder.lo
 }
 
+// A claim's pair as the shared admission rule sees it; `None` when its holder is
+// not 16 bytes, which authorizes nothing.
+fn history_rule_claim(claim: Claim) -> Option[claim_rule.claim.Pair] {
+    if list.len(claim.holder) != 16 {
+        return None
+    }
+    Some(claim_rule.claim.Pair(
+        epoch: claim.epoch,
+        hi: format.read_le(claim.holder, 0, 8),
+        lo: format.read_le(claim.holder, 8, 8),
+    ))
+}
+
+fn history_rule_pair(pair: history.HistoryPair) -> claim_rule.claim.Pair {
+    claim_rule.claim.Pair(epoch: pair.epoch, hi: pair.holder.hi, lo: pair.holder.lo)
+}
+
+// A removal Permit's predecessor pair `expected` against the current head, under
+// the writer-open rule (claim_rule, STORE-SPEC §12.3): a Permit names its
+// predecessor and no progress, and is never an Adopt.
+fn history_admit_predecessor(
+    expected: Claim,
+    head: history.HistoryHead,
+) -> claim_rule.claim.Verdict {
+    let Some(pair) = history_rule_claim(expected) else {
+        return Malformed
+    }
+    claim_rule.claim.admit(Some(pair), None, false, history_rule_pair(head.pair), head.entry.seq)
+}
+
 // The shared admission rule (claim_rule, STORE-SPEC §12.3) over the decoded
 // ClaimAuth; a ClaimAuth whose ids are not 16 bytes authorizes nothing.
 fn history_check_claim_auth(
@@ -64,14 +94,10 @@ fn history_check_claim_auth(
     }
     let expect = match auth.expect {
         Some(expected) => {
-            if list.len(expected.holder) != 16 {
+            let Some(pair) = history_rule_claim(expected) else {
                 return Error(Missing("claim_auth"))
             }
-            Some(claim_rule.claim.Pair(
-                epoch: expected.epoch,
-                hi: format.read_le(expected.holder, 0, 8),
-                lo: format.read_le(expected.holder, 8, 8),
-            ))
+            Some(pair)
         },
         None => None,
     }
@@ -83,7 +109,7 @@ fn history_check_claim_auth(
         expect,
         auth.expect_progress,
         adopting,
-        claim_rule.claim.Pair(epoch: current.epoch, hi: current.holder.hi, lo: current.holder.lo),
+        history_rule_pair(current),
         head.entry.seq,
     )
     match verdict {
