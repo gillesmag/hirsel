@@ -5,10 +5,11 @@
 //! directory swap. Every path component is validated against traversal and symlink escapes.
 use super::session::{Attempt, Event, Group, ManifestFile};
 use hirsel_core_ids::hex;
+use hirsel_host_tools::durable_publish;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -147,11 +148,7 @@ impl AssetStager {
                 })?;
             seen_paths.insert(f.path.as_str());
             if f.len > 0 && missing_digests.insert(digest) {
-                let blob_path = self.blob_path(&digest);
-                let cached = fs::symlink_metadata(&blob_path)
-                    .ok()
-                    .is_some_and(|m| m.is_file() && m.len() == f.len);
-                if !cached {
+                if !cached_blob_intact(&self.blob_path(&digest), &digest, f.len) {
                     missing.push(MissingBlob {
                         path: f.path.clone(),
                         digest,
@@ -271,14 +268,10 @@ impl AssetStager {
                         target.path
                     ));
                 }
-                finished
-                    .file
-                    .sync_all()
-                    .map_err(|e| format!("sync asset blob {}: {e}", target.path))?;
                 drop(finished.file);
                 let _ = fs::set_permissions(&finished.tmp_path, fs::Permissions::from_mode(0o444));
                 let dest = blobs_dir.join(hex::encode(&digest));
-                fs::rename(&finished.tmp_path, &dest)
+                durable_publish(&finished.tmp_path, &dest)
                     .map_err(|e| format!("commit asset blob {}: {e}", target.path))?;
                 pending.at += 1;
             }
@@ -449,6 +442,42 @@ fn make_tree_readonly(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the cached blob at `path` holds exactly the `len` bytes `digest` names. A blob
+/// that does not is removed, so the caller fetches it again.
+fn cached_blob_intact(path: &Path, digest: &[u8; 32], len: u64) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    let intact = meta.is_file()
+        && meta.len() == len
+        && File::open(path)
+            .and_then(|mut file| copy_hashed(&mut file, &mut io::sink()))
+            .is_ok_and(|copied| copied == (len, *digest));
+    if !intact {
+        let _ = fs::remove_file(path);
+    }
+    intact
+}
+
+/// Copy `reader` to `writer`, answering the byte count and the SHA-256 of what was copied.
+fn copy_hashed(reader: &mut impl Read, writer: &mut impl Write) -> io::Result<(u64, [u8; 32])> {
+    let mut hasher = Sha256::new();
+    let mut copied = 0u64;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = match reader.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            n => n?,
+        };
+        if n == 0 {
+            return Ok((copied, hasher.finalize().into()));
+        }
+        hasher.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+        copied += n as u64;
+    }
+}
+
 fn materialize(
     blobs_dir: &Path,
     workdir: &Path,
@@ -526,10 +555,15 @@ fn materialize(
                     .mode(0o644)
                     .open(&dest)
                     .map_err(|e| format!("create staged asset `{root}/{rel}`: {e}"))?;
-                let copied = io::copy(&mut reader, &mut writer)
+                let copied = copy_hashed(&mut reader, &mut writer)
                     .map_err(|e| format!("copy asset `{root}/{rel}`: {e}"))?;
-                if copied != *len {
-                    return Err(format!("cached blob length mismatch for `{root}/{rel}`"));
+                if copied != (*len, *digest) {
+                    // A corrupt blob is never served: removing it makes the next staging
+                    // attempt fetch it again.
+                    let _ = fs::remove_file(&src);
+                    return Err(format!(
+                        "cached blob for `{root}/{rel}` does not match its SHA-256 digest"
+                    ));
                 }
                 writer
                     .sync_all()
@@ -588,6 +622,59 @@ fn materialize(
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    /// A cached blob whose bytes no longer match its digest is never served: staging asks
+    /// for it again and serves the fetched bytes.
+    #[test]
+    fn a_corrupt_cached_blob_is_refetched_not_served() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let workdir = tmp.path().join("work");
+        let mut stager = AssetStager::new(&state);
+        let body = b"<h1>served</h1>";
+        let digest: [u8; 32] = Sha256::digest(body).into();
+        let files = vec![ManifestFile {
+            path: "web/index.html".into(),
+            digest: digest.to_vec(),
+            len: body.len() as u64,
+        }];
+        let group = Group {
+            name: "hub".into(),
+            incarnation: 1,
+        };
+        let workdir_arg: String = workdir.to_str().unwrap().into();
+        let stage = |stager: &mut AssetStager, attempt: Attempt| {
+            stager.start(
+                group.clone(),
+                attempt,
+                workdir_arg.clone(),
+                vec!["web".into()],
+                files.clone(),
+                10_000,
+            )
+        };
+        let a1 = Attempt { hi: 0, lo: 1 };
+        assert_eq!(
+            stage(&mut stager, a1),
+            [Event::AssetsNeed(a1, vec![digest.to_vec()], true)]
+        );
+        assert!(stager.data(a1, body).is_empty());
+        assert_eq!(stager.end(a1), [Event::AssetsStaged(a1)]);
+
+        // Same length, other bytes: a length check alone would serve it.
+        let blob = state.join("assets/blobs").join(hex::encode(&digest));
+        fs::set_permissions(&blob, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(&blob, b"<h1>corrupt</h1>"[..body.len()].to_vec()).unwrap();
+        let a2 = Attempt { hi: 0, lo: 2 };
+        assert_eq!(
+            stage(&mut stager, a2),
+            [Event::AssetsNeed(a2, vec![digest.to_vec()], true)]
+        );
+        assert!(stager.data(a2, body).is_empty());
+        assert_eq!(stager.end(a2), [Event::AssetsStaged(a2)]);
+        assert_eq!(fs::read(workdir.join("web/index.html")).unwrap(), body);
+        make_tree_writable(&workdir);
+    }
 
     #[test]
     fn launcher_stages_dotfiles_readonly_and_caches_blobs() {
