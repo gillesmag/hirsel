@@ -876,9 +876,15 @@ fn la3_run(
     // L-OW2 Archive: the damage owes Archive; a step that meets it again
     // moves no mark, and the step that adopts the staged successor pays it.
     let damaged = owed_law_check(obj_db, Some(Archive), intact, true)?
+    // O5: the repeated failure moves neither part, so nothing republishes.
+    let (quiet_first, quiet_owed) = attention_mark(obj_db)
     match archive_step(mut obj_db) {
         Error(Corrupt(Fault(file: name, why: Absent, ..))) if name == key => (),
         _ => fail("L-A3: a second step over the damage did not report its source fault"),
+    }
+    let (again_first, again_owed) = attention_mark(obj_db)
+    if again_first != quiet_first || again_owed != quiet_owed {
+        fail("L-A3: a repeated Archive failure with the same cause moved the attention mark (O5)")
     }
     let repeated = owed_law_check(obj_db, Some(Archive), damaged, false)?
     let staged = format.archive_key(store_key_to_rep(obj_id), oh.incarnation, key)

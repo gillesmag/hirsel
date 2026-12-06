@@ -740,6 +740,7 @@ fn joined_host_retries_enroll_after_a_read_timeout() {
             assignments: vec![],
             seed: Some(seed),
             link_identity_missing: false,
+            stream_owed: vec![],
         })
         .encode();
         retry

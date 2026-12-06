@@ -939,6 +939,7 @@ fn workload_row(
         template_failure: template_failure(h, snap, name, g)?,
         rss: None,
         last_exit: v.last_exit,
+        owed: workload_owed(v, h.observed_mono_ns),
     ))
 }
 
@@ -1189,7 +1190,10 @@ fn age_workload(
     mono_ns: u64,
 ) -> operator.Workload {
     let mut aged = take row
-    aged.age_ms = int.saturating_sub(mono_ns, observed_mono_ns) / 1000000u64
+    let by_ms = int.saturating_sub(mono_ns, observed_mono_ns) / 1000000u64
+    aged.age_ms = by_ms
+    let held = replace(mut aged.owed, list.new())
+    aged.owed = age_owing(take held, by_ms)
     take aged
 }
 
@@ -1208,6 +1212,13 @@ fn stamp_answer_age(
                 list.push(mut aged, age_workload(take row, observed_mono_ns, mono_ns))
             }
             WorkloadsAnswer(take aged, take next)
+        },
+        NodeAnswer(take node) => {
+            let mut aged = take node
+            let by_ms = int.saturating_sub(mono_ns, observed_mono_ns) / 1000000u64
+            let held = replace(mut aged.stream_owed, list.new())
+            aged.stream_owed = age_owing(take held, by_ms)
+            NodeAnswer(take aged)
         },
         take other => take other,
     }

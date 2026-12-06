@@ -237,7 +237,10 @@ fn archive_update_status(
     mut snap: ArchiveStatusSnapshot,
     outcome: Result[history.ArchiveStepResult, types.Failure],
 ) {
-    snap.seq = int.saturating_add(snap.seq, 1)
+    // The mark's first part moves only when what `attention` reports moves
+    // (§1.16 O5): a repeated failure with the same cause publishes nothing.
+    let was_state = snap.state
+    let was_through = clone(snap.archived_through)
     match outcome {
         Ok(step) => {
             if let Some(head) = view step.head {
@@ -269,6 +272,9 @@ fn archive_update_status(
                 _ => ArchiveUnknown,
             }
         },
+    }
+    if snap.state != was_state || snap.archived_through != was_through {
+        snap.seq = int.saturating_add(snap.seq, 1)
     }
     latest.publish(shared, arc.new(clone(snap)))
 }

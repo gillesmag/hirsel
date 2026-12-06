@@ -25,7 +25,9 @@ type Host {
     input: ReadHalf,
     output: WriteHalf,
     service: store.JournalService,
-    peers: List[Task[()]]
+    peers: List[Task[()]],
+    // The codec of the owed list last sent to the catalog host on this connection.
+    owed_sent: Bytes
 }
 
 fn client(
@@ -90,6 +92,43 @@ fn ask(
         Some(take answer) => Ok(take answer),
         None => Error(()),
     }
+}
+
+fn owed_bytes(owed: List[store.Owed]) -> Bytes {
+    let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut body, owed))
+    body
+}
+
+// Sends the stream's owed work when it differs from the last list sent (fleet.md "Owed
+// work"), in parts of at most `OWED_PART` entries. A list the service cannot answer
+// waits for the next poll.
+fn report_owed(mut h: Host) -> Result[(), ()] waits {
+    let Ok(take owed) = store.journal_owed(mut h.service) else {
+        return Ok(())
+    }
+    let encoded = owed_bytes(owed)
+    if encoded == h.owed_sent {
+        return Ok(())
+    }
+    let total = list.len(owed)
+    let mut at = 0u64
+    let mut part: List[store.Owed] = list.new()
+    for entry in owed {
+        list.push(mut part, clone(entry))
+        at += 1u64
+        if list.len(part) == platform.journal_wire.OWED_PART && at < total {
+            let Done = ask(mut h, Owed(replace(mut part, list.new()), false))? else {
+                return Error(())
+            }
+        }
+    }
+    let Done = ask(mut h, Owed(take part, true))? else {
+        return Error(())
+    }
+    h.owed_sent = take encoded
+    Ok(())
 }
 
 fn cleanup(mut h: Host) -> Result[(), ()] waits {
@@ -220,6 +259,7 @@ fn poll(mut h: Host) -> Result[bool, ()] waits {
         }
     }
     cleanup(mut h)?
+    report_owed(mut h)?
     match ask(mut h, Next)? {
         Idle => Ok(false),
         Attach(transfer, take child, number, take prefix) => {
@@ -362,6 +402,7 @@ pub fn serve(
         output: take output,
         service: take svc,
         peers: list.new(),
+        owed_sent: owed_bytes(list.new()),
     )
     // The catalog admits a stream operation only under the controller's grant for this plan.
     let Ok(Done) = ask(mut h, Plan(take stream_root, stream_hi, stream_lo)) else {

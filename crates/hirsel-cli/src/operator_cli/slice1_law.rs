@@ -184,6 +184,18 @@ fn workload(observed_at: u64, age_ms: u64) -> Answer {
         template_failure: None,
         rss: None,
         last_exit: None,
+        owed: vec![
+            operator::Owing {
+                duty: operator::Duty::Projector("search".into()),
+                cause: operator::OwedCause::Capacity,
+                for_ms: 4_000,
+            },
+            operator::Owing {
+                duty: operator::Duty::Archive,
+                cause: operator::OwedCause::Transient,
+                for_ms: 250,
+            },
+        ],
     })
 }
 
@@ -269,6 +281,14 @@ pub(super) fn ready_age_survives_backward_wall_step() {
     let second = run(75);
     assert_eq!(first["result"]["age_ms"], "1000");
     assert_eq!(first["result"]["stale"], false);
+    // cli.md `status`: owed work is listed and leaves `--ready` to freshness alone.
+    assert_eq!(
+        first["result"]["owed"],
+        serde_json::json!([
+            {"duty":"projector", "projector":"search", "cause":"capacity", "for_ms":"4000"},
+            {"duty":"archive", "cause":"transient", "for_ms":"250"},
+        ])
+    );
     assert_eq!(second["result"]["age_ms"], "6000");
     assert_eq!(second["result"]["stale"], true);
     peer.join().unwrap();
@@ -491,6 +511,7 @@ pub(super) fn builtin_certs_group_parity_across_ps_status_and_logs() {
             sampled_at: 1_700_000_000_007,
             bytes: 32_768,
         }),
+        owed: Vec::new(),
     };
 
     let peer = std::thread::spawn(move || {

@@ -85,6 +85,9 @@ struct Process {
 struct Kept {
     process: Option<Process>,
     install_reply: Option<HostReply>,
+    /// The last `Owed` reply a serving child sent, replayed after each inventory while
+    /// the child runs (RUNNER-SPEC §14.5 "The control session").
+    owed: Option<HostReply>,
 }
 
 struct PendingChild {
@@ -640,6 +643,12 @@ impl ChildSupervisor {
         }
     }
 
+    pub(super) fn record_owed(&mut self, child: &Child, reply: &HostReply) {
+        if let Some(kept) = self.children.get_mut(child) {
+            kept.owed = Some(reply.clone());
+        }
+    }
+
     pub(super) fn record_deposed(&mut self, child: &Child, reply: &HostReply) {
         if self.children.contains_key(child) {
             self.control.record(control::Change::Answered(child, reply));
@@ -692,6 +701,11 @@ impl ChildSupervisor {
         }
         for (child, kept) in &self.children {
             if let Some(reply) = &kept.install_reply {
+                replayed.push((child.clone(), reply.clone()));
+            }
+            if kept.process.is_some()
+                && let Some(reply) = &kept.owed
+            {
                 replayed.push((child.clone(), reply.clone()));
             }
         }

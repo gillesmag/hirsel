@@ -17,6 +17,9 @@ pub type Ask: codec + send =
     | Refused(u64, launcher.Child, String)
     // The helper's stream root and `HostStreamId`, once per connection before any other ask.
     | Plan(String, u64, u64)
+    // The stream's owed work (`store.journal_owed`) when it changes, in parts of at most
+    // `OWED_PART` entries; the flag marks the final part (fleet.md "Owed work").
+    | Owed(List[store.Owed], bool)
 
 pub type Answer: codec + send =
     Idle
@@ -27,6 +30,9 @@ pub type Answer: codec + send =
     | Done
 
 pub const FRAME_BYTES: u64 = 65536
+
+// A settle entry encodes in under 40 bytes, so a part of this many fits one frame.
+pub const OWED_PART: u64 = 1024
 
 pub fn exchange(mut r: ReadHalf, mut w: WriteHalf, ask: Ask) -> Option[Answer] waits {
     let tx: std.codec.Codec[Ask] = std.codec.of()

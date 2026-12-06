@@ -198,6 +198,9 @@ pub(crate) enum HostReply {
     Published,
     /// The answer to `Hold`: true when held, false when the stop is decided and the End follows.
     Held(bool),
+    /// Unasked: the codec of the serving Store's `List[store.Owed]`, sent on each change;
+    /// the launcher keeps the last one and replays it after an inventory (RUNNER-SPEC §12.5).
+    Owed(Vec<u8>),
 }
 
 pub(crate) use super::places::InstallRefusal;

@@ -511,6 +511,8 @@ impl<I: Images> Launcher<I> {
                         if matches!(reply, HostReply::Deposed(..)) {
                             // A deposed child's assignment is parked whether or not it opened.
                             self.supervisor.record_deposed(&child, &reply);
+                        } else if matches!(reply, HostReply::Owed(_)) {
+                            self.supervisor.record_owed(&child, &reply);
                         } else if (matches!(child.role, Role::StoreControl(_))
                             && matches!(reply, HostReply::Opened(_)))
                             || matches!(

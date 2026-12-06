@@ -342,6 +342,7 @@ impl ChildSupervisor {
             Kept {
                 process: None,
                 install_reply: None,
+                owed: None,
             },
         );
         self.control.record(control::Change::Ended(child, &end));

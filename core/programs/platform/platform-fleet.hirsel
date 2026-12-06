@@ -414,6 +414,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         assignments: take assignments,
         seed: pinned_seed(h),
         link_identity_missing: h.link.missing && !h.link.running,
+        stream_owed: owing_of(h.journal.owed, h.observed_mono_ns),
     )))
 }
 

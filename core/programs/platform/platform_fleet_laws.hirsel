@@ -1211,7 +1211,7 @@ fn law_stream_grant(rnd: Random, lo: u64) -> operator.StreamGrant {
 // One journal helper ask on session 5, answered within the turn.
 fn law_journal(mut h: Host, take ask: journal_wire.Ask) -> journal_wire.Answer waits {
     let (to, from): (Sender[journal_wire.Answer], Receiver[journal_wire.Answer]) = channel.new(1)
-    let _ = journal_request(mut h, 5u64, take ask, take to)
+    let _ = journal_request(mut h, 5u64, take ask, take to, 0u64)
     match channel.try_receive(from) {
         Ok(take reply) => take reply,
         Error(_) => fail("the catalog did not answer its journal helper"),

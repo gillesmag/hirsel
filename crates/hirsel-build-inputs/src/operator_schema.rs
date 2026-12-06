@@ -451,6 +451,7 @@ fn rust_variant<'a>(ty: &str, written: &'a str) -> &'a str {
         "BeginInput" => "Begin",
         "DecisionStage" => "Stage",
         "ClassTemplate" => "Template",
+        "OwedCause" => "Cause",
         other => other,
     };
     written.strip_suffix(suffix).unwrap_or(written)

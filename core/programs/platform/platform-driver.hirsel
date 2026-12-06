@@ -76,7 +76,7 @@ pub fn step(
             session,
             take request,
             take reply,
-        ) => journal_request(mut h, session, take request, take reply),
+        ) => journal_request(mut h, session, take request, take reply, now.mono_ns),
         PlacementReply(conn, take reply) => {
             say(mut h, conn, take reply, true)
             list.new()

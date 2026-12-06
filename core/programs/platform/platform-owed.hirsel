@@ -1,0 +1,149 @@
+// Owed work the host tells its operator (STORE-SPEC §1.16 "Who is told"). A serving child's
+// head sends its `Attention.owed` list as `PlaceOwed` on each change (RUNNER-SPEC §12.5
+// "Owed work to the host"); the Fleet journal helper sends `journal_owed` as the journal ask
+// `Owed` (fleet.md "Owed work"). The host keeps each list in volatile state with the
+// monotonic time it first held each duty, and answers it as `Workload.owed` and
+// `Node.stream_owed`. Nothing here changes health, readiness or admission.
+
+// One owed duty as the host holds it: `key` is the duty's codec bytes, which identify it
+// across lists; `since_ns` is when the host first held it, kept across a change of cause.
+type HeldDuty {
+    duty: store.Duty,
+    key: Bytes,
+    cause: store.OwedCause,
+    since_ns: u64,
+}
+
+// A serving child's list, by the child's generation.
+type HeldOwed {
+    gen: u64,
+    entries: List[HeldDuty],
+}
+
+fn duty_key(duty: store.Duty) -> Bytes {
+    let codec: std.codec.Codec[store.Duty] = std.codec.of()
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut body, duty))
+    body
+}
+
+// The fresh list in its own order, each duty dated from the held list when it was
+// already held, else from `mono_ns`.
+fn hold_owed(held: List[HeldDuty], take fresh: List[store.Owed], mono_ns: u64) -> List[HeldDuty] {
+    let mut out: List[HeldDuty] = list.with_capacity(list.len(fresh))
+    for take entry in fresh {
+        let store.Owed(duty: take duty, cause: cause) = take entry
+        let key = duty_key(duty)
+        let mut since_ns = mono_ns
+        for was in held {
+            if was.key == key {
+                since_ns = was.since_ns
+            }
+        }
+        list.push(
+            mut out,
+            HeldDuty(duty: take duty, key: take key, cause: cause, since_ns: since_ns),
+        )
+    }
+    out
+}
+
+// `PlaceOwed(body)` from the serving child `gen` of group `name`. A list from an older
+// generation than the one held, or one that does not decode, is dropped.
+fn place_owed(mut h: Host, name: String, gen: u64, body: Bytes, mono_ns: u64) {
+    let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
+    let Ok(take fresh) = std.codec.decode(codec, body) else {
+        return
+    }
+    let mut v = vol_read(h, name)
+    let mut held: List[HeldDuty] = list.new()
+    if let Some(was) = v.owed {
+        if was.gen > gen {
+            return
+        }
+        if was.gen == gen {
+            held = clone(was.entries)
+        }
+    }
+    v.owed = Some(HeldOwed(gen: gen, entries: hold_owed(held, take fresh, mono_ns)))
+    vol_put(mut h, name, take v)
+}
+
+// The operator's view of a held list at `mono_ns`; `outgoing` ages it to answer time.
+fn owing_of(entries: List[HeldDuty], mono_ns: u64) -> List[operator.Owing] {
+    let mut out: List[operator.Owing] = list.with_capacity(list.len(entries))
+    for e in entries {
+        list.push(
+            mut out,
+            operator.Owing(
+                duty: wire_duty(e.duty),
+                cause: wire_cause(e.cause),
+                for_ms: int.saturating_sub(mono_ns, e.since_ns) / 1000000u64,
+            ),
+        )
+    }
+    out
+}
+
+// The owed work of the group's running serving child; none once it has ended.
+fn workload_owed(v: Vol, mono_ns: u64) -> List[operator.Owing] {
+    if let Some(run) = v.run {
+        if let Some(held) = v.owed {
+            if run.gen == held.gen {
+                return owing_of(held.entries, mono_ns)
+            }
+        }
+    }
+    list.new()
+}
+
+fn age_owing(take entries: List[operator.Owing], by_ms: u64) -> List[operator.Owing] {
+    let mut out: List[operator.Owing] = list.with_capacity(list.len(entries))
+    for take entry in entries {
+        let mut aged = take entry
+        aged.for_ms = int.saturating_add(aged.for_ms, by_ms)
+        list.push(mut out, take aged)
+    }
+    out
+}
+
+fn wire_duty(duty: store.Duty) -> operator.Duty {
+    match duty {
+        Reclaim => ReclaimDuty,
+        Cut => CutDuty,
+        Archive => ArchiveDuty,
+        HeadPoll => HeadPollDuty,
+        IndexBuild => IndexBuildDuty,
+        Expiry => ExpiryDuty,
+        Retention => RetentionDuty,
+        Scrub => ScrubDuty,
+        Projector(name) => ProjectorDuty(string.from(name)),
+        StreamRetire => StreamRetireDuty,
+        StreamCheckpoint => StreamCheckpointDuty,
+        StreamRegister => StreamRegisterDuty,
+        StreamSettle(id) => StreamSettleDuty(operator.CatalogStore(hi: id.hi, lo: id.lo)),
+    }
+}
+
+fn wire_cause(cause: store.OwedCause) -> operator.OwedCause {
+    match cause {
+        Permanent => PermanentCause,
+        Transient => TransientCause,
+        Capacity => CapacityCause,
+        Corrupt => CorruptCause,
+        Refused => RefusedCause,
+    }
+}
+
+// One part of the journal helper's `Owed` ask. Parts gather until the final one, which
+// replaces the stream's list (fleet.md "Owed work").
+fn journal_owed_part(mut h: Host, take part: List[store.Owed], whole: bool, mono_ns: u64) {
+    for take entry in part {
+        list.push(mut h.journal.owed_parts, take entry)
+    }
+    if whole {
+        let fresh = replace(mut h.journal.owed_parts, list.new())
+        let held = replace(mut h.journal.owed, list.new())
+        h.journal.owed = hold_owed(held, take fresh, mono_ns)
+    }
+}

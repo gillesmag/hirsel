@@ -1094,3 +1094,6 @@ pub type HostReply: codec + send =
     | PlacePublished
     // The answer to HostHold: true when held, false when the stop is decided and the End follows.
     | PlaceHeld(bool)
+    // Unasked: the codec of `List[store.Owed]`, the serving Store's owed work, sent on each
+    // change (§12.5 "Owed work to the host").
+    | PlaceOwed(Bytes)

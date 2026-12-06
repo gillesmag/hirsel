@@ -394,6 +394,7 @@ impl Wire for HostReply {
                 w.u32(24);
                 w.bool(*held);
             }
+            Self::Owed(bytes) => (w.u32(25), w.bytes(bytes)).1,
             Self::ArchivePolicy(result) => {
                 w.u32(22);
                 match result {
@@ -480,6 +481,7 @@ impl Wire for HostReply {
             }),
             23 => Self::Published,
             24 => Self::Held(r.bool()?),
+            25 => Self::Owed(r.bytes()?),
             _ => return Err(malformed("host reply tag")),
         })
     }

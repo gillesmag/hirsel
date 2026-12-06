@@ -867,8 +867,45 @@ pub type Node: codec + send {
     seed: Option[Seed],
     // True while the host's `fleet_link` helper waits to start again because it found no
     // link identity in `STATE/fleet`: `LinkIdentityMissing` (fleet.md FLT-10).
-    link_identity_missing: bool
+    link_identity_missing: bool,
+    // The host stream's owed work as its journal helper last reported it (fleet.md
+    // "Owed work"); empty on a host with no Fleet stream.
+    stream_owed: List[Owing]
 }
+
+// One duty a Store owes (STORE-SPEC §1.16) and its cause. `for_ms` is the time since the
+// host first held an entry for this duty, on its monotonic clock, aged at answer time as
+// `Workload.age_ms` is; a changed cause keeps it (RUNNER-SPEC §12.5 "Owed work to the host").
+pub type Owing: codec + send {
+    duty: Duty,
+    cause: OwedCause,
+    for_ms: u64,
+}
+
+// `store.Duty` on the operator wire, in its declaration order; the platform maps each
+// variant by an exhaustive match, so a new Store duty is a change here.
+pub type Duty: codec + send =
+    ReclaimDuty
+    | CutDuty
+    | ArchiveDuty
+    | HeadPollDuty
+    | IndexBuildDuty
+    | ExpiryDuty
+    | RetentionDuty
+    | ScrubDuty
+    | ProjectorDuty(String)
+    | StreamRetireDuty
+    | StreamCheckpointDuty
+    | StreamRegisterDuty
+    | StreamSettleDuty(CatalogStore)
+
+// `store.OwedCause` on the operator wire, in its declaration order.
+pub type OwedCause: codec + send =
+    PermanentCause
+    | TransientCause
+    | CapacityCause
+    | CorruptCause
+    | RefusedCause
 
 pub type Health: codec + send =
     ServingHealth
@@ -934,6 +971,9 @@ pub type Workload: codec + send {
     template_failure: Option[String],
     rss: Option[ResidentMemory],
     last_exit: Option[WorkloadExit],
+    // The serving Store's owed work, in its `Attention.owed` order; empty when nothing is
+    // owed or no child serves. It changes no health.
+    owed: List[Owing],
 }
 
 pub type EventPosition: codec + send {

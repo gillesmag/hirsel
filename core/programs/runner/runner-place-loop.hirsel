@@ -315,6 +315,8 @@ fn serve_place_loop(
     let mut staging: Option[Task[()]] = None
     let mut phase: PlacePhase = OpeningPlace
     let mut awaiting_store = false
+    // The owed list last sent to the host; nothing is sent until one is owed.
+    let mut owed_sent = owed_bytes(list.new())
     let mut replace_front = false
     let mut accept_answer: Option[Sender[()]] = None
     let mut finishing: PlaceFinish = WaitingToFinish
@@ -583,10 +585,20 @@ fn serve_place_loop(
                     }
                 }
             },
-            StoreAttention(
-                take seen,
-                counts,
-            ) => publish_store(status, observer, mut current, take seen, counts)?,
+            StoreAttention(take seen, counts) => {
+                if let Some(control) = hosting {
+                    let owed = owed_bytes(seen.owed)
+                    if owed != owed_sent {
+                        if let Error(
+                            _,
+                        ) = channel.send(control.answer, Reply(PlaceOwed(clone(owed)))) {
+                            return Error(Missing("host control"))
+                        }
+                        owed_sent = take owed
+                    }
+                }
+                publish_store(status, observer, mut current, take seen, counts)?
+            },
             Published(take pub_to) => if place_stopping(phase) {
                 order_head(orders, head_to, false, true, false)
             } else {
@@ -828,4 +840,12 @@ fn serve_place_loop(
             },
         }
     }
+}
+
+// The codec of an owed list, as `PlaceOwed` carries it.
+fn owed_bytes(owed: List[store.Owed]) -> Bytes {
+    let codec: std.codec.Codec[List[store.Owed]] = std.codec.of()
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut body, owed))
+    body
 }

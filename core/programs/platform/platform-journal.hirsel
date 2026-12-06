@@ -290,7 +290,11 @@ type JournalState {
     plan: Option[(String, u64, u64)],
     // Missing predecessor coverage from a checked head observation, by Place.
     // These requests confer no rights and a new observation can replace one.
-    predecessor_needs: Map[u64, (operator.StreamEntry, u64)]
+    predecessor_needs: Map[u64, (operator.StreamEntry, u64)],
+    // The connected helper's owed list (fleet.md "Owed work"), and the parts of the one
+    // it is sending.
+    owed: List[HeldDuty],
+    owed_parts: List[store.Owed],
 }
 
 fn journal_idle() -> JournalState {
@@ -303,6 +307,8 @@ fn journal_idle() -> JournalState {
         closing: None,
         plan: None,
         predecessor_needs: map.new(),
+        owed: list.new(),
+        owed_parts: list.new(),
     )
 }
 
@@ -522,6 +528,8 @@ fn journal_ended(mut h: Host, incarnation: u64, now: u64) {
     h.journal.connection = None
     h.journal.plan = None
     h.journal.predecessor_needs = map.new()
+    h.journal.owed = list.new()
+    h.journal.owed_parts = list.new()
     h.journal.offers = list.new()
     h.journal.active = None
     h.journal.closing = None
@@ -546,6 +554,7 @@ fn journal_request(
     session: u64,
     take request: journal_wire.Ask,
     take to: Sender[journal_wire.Answer],
+    mono_ns: u64,
 ) -> List[launcher.Request] waits {
     let mut requests: List[launcher.Request] = list.new()
     if h.journal.connection != Some(session) || !h.binds_sent || h.failed {
@@ -670,6 +679,10 @@ fn journal_request(
         },
         Refused(transfer, take child, take reason) => {
             journal_decision(mut h, transfer, take child, Some(take reason), mut requests)
+            Done
+        },
+        Owed(take part, whole) => {
+            journal_owed_part(mut h, take part, whole, mono_ns)
             Done
         },
     }

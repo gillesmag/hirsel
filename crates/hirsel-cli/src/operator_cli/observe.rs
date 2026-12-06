@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     launcher::session::Group,
-    operator::{Answer, Ask, DeskPlan, EventPosition, Health, Lifecycle, OperationPhase, Workload},
+    operator::{
+        Answer, Ask, DeskPlan, Duty, EventPosition, Health, Lifecycle, OperationPhase, OwedCause,
+        Owing, Workload,
+    },
 };
 use hirsel_cli_args::{ObserveOption as O, Request};
 use hirsel_core_ids::{ContentHash, hex};
@@ -96,6 +99,44 @@ fn phase_name(phase: OperationPhase) -> &'static str {
 
 const FRESHNESS_MS: u64 = 5_000;
 
+/// One owed duty (STORE-SPEC §1.16) as `ps`, `status` and `host show` print it.
+fn owing_json(owing: &Owing) -> Value {
+    let (duty, projector, store_id) = match &owing.duty {
+        Duty::Reclaim => ("reclaim", None, None),
+        Duty::Cut => ("cut", None, None),
+        Duty::Archive => ("archive", None, None),
+        Duty::HeadPoll => ("head_poll", None, None),
+        Duty::IndexBuild => ("index_build", None, None),
+        Duty::Expiry => ("expiry", None, None),
+        Duty::Retention => ("retention", None, None),
+        Duty::Scrub => ("scrub", None, None),
+        Duty::Projector(name) => ("projector", Some(name.as_str()), None),
+        Duty::StreamRetire => ("stream_retire", None, None),
+        Duty::StreamCheckpoint => ("stream_checkpoint", None, None),
+        Duty::StreamRegister => ("stream_register", None, None),
+        Duty::StreamSettle(id) => (
+            "stream_settle",
+            None,
+            Some(format!("{:016x}{:016x}", id.hi, id.lo)),
+        ),
+    };
+    let cause = match owing.cause {
+        OwedCause::Permanent => "permanent",
+        OwedCause::Transient => "transient",
+        OwedCause::Capacity => "capacity",
+        OwedCause::Corrupt => "corrupt",
+        OwedCause::Refused => "refused",
+    };
+    let mut entry = json!({"duty":duty, "cause":cause, "for_ms":owing.for_ms.to_string()});
+    if let Some(name) = projector {
+        entry["projector"] = json!(name);
+    }
+    if let Some(id) = store_id {
+        entry["store_id"] = json!(id);
+    }
+    entry
+}
+
 fn row_json(row: &Workload, authority: u128) -> Value {
     json!({
         "group": row.group.name, "incarnation": row.group.incarnation.to_string(),
@@ -127,7 +168,8 @@ fn row_json(row: &Workload, authority: u128) -> Value {
         }),
         "rss":row.rss.as_ref().map(|sample| json!({
             "sampled_at":sample.sampled_at.to_string(), "bytes":sample.bytes.to_string()
-        }))
+        })),
+        "owed":row.owed.iter().map(owing_json).collect::<Vec<_>>()
     })
 }
 
@@ -317,7 +359,8 @@ fn node(context: Option<&str>, env: &mut Envelope<'_>) -> Result<(), Failure> {
             "incarnation":a.incarnation.to_string(),
             "generation":a.generation.to_string(),
             "current":a.incarnation == node.incarnation
-        })).collect::<Vec<_>>()
+        })).collect::<Vec<_>>(),
+        "stream_owed":node.stream_owed.iter().map(owing_json).collect::<Vec<_>>()
     });
     Ok(())
 }

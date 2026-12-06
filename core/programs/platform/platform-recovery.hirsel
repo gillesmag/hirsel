@@ -946,6 +946,10 @@ fn placed(
         return
     }
     let name = string.from(c.group.name)
+    if let PlaceOwed(body) = reply {
+        place_owed(mut h, name, gen, body, now.mono_ns)
+        return
+    }
     if let PlaceArchivePolicy(receipt) = reply {
         match receipt {
             Ok(installed) => {

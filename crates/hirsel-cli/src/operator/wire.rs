@@ -100,6 +100,7 @@ list!(ClassLine);
 list!(super::OpenKind);
 list!(ClassRollout);
 list!(AssetFile);
+list!(super::Owing);
 
 macro_rules! bounded_list {
     ($element:ty, $limit:expr) => {
