@@ -5,7 +5,7 @@ use hirsel_pkg::origin::Origin;
 use hirsel_pkg::package_content::{Binding, Content, Id, Library, Root, Source};
 use hirsel_pkg::package_manifest::name::Version;
 use hirsel_pkg::package_store::Transport;
-use hirsel_pkg::registry_fetch::Client;
+use hirsel_pkg::registry_fetch::{CONFLICT_RECORDS, Client};
 use hirsel_pkg::registry_route::Routes;
 use hirsel_pkg::registry_verify::status::Disposition;
 use hirsel_pkg::registry_verify::{Hash, notes::Log};
@@ -426,6 +426,41 @@ fn proofs(server: &Server, cache: &Path, target: Root) {
         client(&changed, &offline, cache)
             .status_replay(NOW, None)
             .is_err()
+    );
+
+    // V-24: a log that equivocates without end fills `conflicts/` only to
+    // its cap, keeping the first evidence; each conflict is still refused.
+    for fork in 1..=CONFLICT_RECORDS as u8 + 4 {
+        server.serve(
+            ALPHA,
+            "/status/checkpoint",
+            note(ALPHA, Log::Status, 2, [fork; 32], Some(NOW)),
+        );
+        assert!(witnessed_client.status_replay(NOW, None).is_err());
+    }
+    let kept: Vec<Vec<u8>> = fs::read_dir(state.join("conflicts"))
+        .unwrap()
+        .map(|entry| fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(kept.len(), CONFLICT_RECORDS);
+    assert!(kept.contains(&evidence));
+
+    // V-23: a `verified` state one byte past the largest `save` writes (the
+    // note's length, a 128 KiB note and a 64 MiB snapshot) is refused, not
+    // read whole, even when it is otherwise a valid state: here the saved
+    // one with its JSON snapshot padded by whitespace.
+    let verified = state.join("verified");
+    let mut payload = fs::read(&verified).unwrap().split_off(32);
+    payload.resize(4 + (128 << 10) + (64 << 20) + 1, b' ');
+    fs::write(
+        &verified,
+        [&Sha256::digest(&payload)[..], &payload].concat(),
+    )
+    .unwrap();
+    let refused = local.status_replay(NOW, None).unwrap_err().to_string();
+    assert!(
+        refused.contains("invalid verified registry state"),
+        "{refused}"
     );
 }
 

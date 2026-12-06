@@ -22,6 +22,16 @@ pub type ReleaseHead<'a> = dyn Fn() -> Result<Checkpoint> + 'a;
 const NOTE_LIMIT: usize = 128 << 10;
 const BUNDLE_LIMIT: usize = (u16::MAX as usize + 2) * 256;
 const EVIDENCE_LIMIT: usize = 64 << 20;
+/// The largest status replay snapshot a log's `verified` state holds. `save`
+/// refuses a larger one, so `saved` refuses a larger file as not its own.
+const SNAPSHOT_LIMIT: usize = EVIDENCE_LIMIT;
+/// The largest `verified` payload: the note's length, the note and the
+/// snapshot.
+const VERIFIED_LIMIT: usize = 4 + NOTE_LIMIT + SNAPSHOT_LIMIT;
+/// The most pieces of conflict evidence a log's `conflicts/` keeps: the
+/// first ones found. A later conflict is still refused, but not recorded,
+/// so a log that equivocates without end cannot fill the disk.
+pub const CONFLICT_RECORDS: usize = 16;
 
 pub struct Client<'a> {
     routes: &'a Routes,
@@ -687,19 +697,24 @@ impl LogCache<'_> {
     }
 
     fn saved(&self) -> Result<Option<(Checkpoint, Vec<u8>)>> {
+        // One byte past the largest state `save` writes tells an oversize
+        // file from a full one without reading the rest.
+        let limit = (32 + VERIFIED_LIMIT + 1) as u64;
         let mut path = self.directory.join("verified");
-        let mut payload = read_optional(&path, u64::MAX)?;
+        let mut payload = read_optional(&path, limit)?;
         if payload.is_none()
             && let Some(cache) = &self.read_only_directory
         {
             path = cache.join("verified");
-            payload = read_optional(&path, u64::MAX)?;
+            payload = read_optional(&path, limit)?;
         }
         let Some(payload) = payload else {
             return Ok(None);
         };
         let invalid = || format!("{}: invalid verified registry state", path.display());
-        let payload = checked_payload(&payload).ok_or_else(invalid)?;
+        let payload = checked_payload(&payload)
+            .filter(|payload| payload.len() <= VERIFIED_LIMIT)
+            .ok_or_else(invalid)?;
         let (&len, bytes) = payload.split_first_chunk::<4>().ok_or_else(invalid)?;
         let (note, snapshot) = bytes
             .split_at_checked(u32::from_be_bytes(len) as usize)
@@ -736,6 +751,12 @@ impl LogCache<'_> {
     }
 
     fn save(&self, head: &Checkpoint, snapshot: &[u8]) -> io::Result<()> {
+        if snapshot.len() > SNAPSHOT_LIMIT {
+            return Err(io::Error::other(format!(
+                "the registry status snapshot is {} bytes, over the {SNAPSHOT_LIMIT}-byte limit",
+                snapshot.len()
+            )));
+        }
         let mut payload = (head.note().len() as u32).to_be_bytes().to_vec();
         payload.extend_from_slice(head.note());
         payload.extend_from_slice(snapshot);
@@ -747,11 +768,15 @@ impl LogCache<'_> {
             let mut notes = (prior.len() as u32).to_be_bytes().to_vec();
             notes.extend(prior);
             notes.extend(candidate);
-            let path = self
-                .directory
-                .join("conflicts")
-                .join(hex(&Sha256::digest(&notes)));
-            write_checked(&path, &notes)?;
+            let conflicts = self.directory.join("conflicts");
+            let kept = match fs::read_dir(&conflicts) {
+                Ok(entries) => entries.count(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+                Err(error) => return Err(error.into()),
+            };
+            if kept < CONFLICT_RECORDS {
+                write_checked(&conflicts.join(hex(&Sha256::digest(&notes))), &notes)?;
+            }
         }
         Ok(result?)
     }

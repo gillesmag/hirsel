@@ -115,5 +115,3 @@ unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	&Debit::u
 unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	sealed.definitions(&Debit::unlimited())?;	Compiler: reads sealed foreign archives without a budget
 unbounded-read	crates/hirsel-core-ir/src/normal/packed.rs	let unlimited = Debit::unlimited();	Compiler: packs bodies without a budget; input trust unconfirmed
 unbounded-read	crates/hirsel-core-ir/src/normal/packed.rs	let unlimited = Debit::unlimited();	Compiler: packs bodies without a budget; input trust unconfirmed
-unbounded-read	crates/hirsel-pkg/src/registry_fetch.rs	let mut payload = read_optional(&path, u64::MAX)?;	Compiler (V-23): reads a fetched registry payload of any size
-unbounded-read	crates/hirsel-pkg/src/registry_fetch.rs	payload = read_optional(&path, u64::MAX)?;	Compiler (V-23): reads a fetched registry payload of any size
