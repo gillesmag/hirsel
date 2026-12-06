@@ -32,6 +32,10 @@ pub unsafe extern "C" fn hirsel_core_law_reach_sites(keys: *const u8, len: usize
         return;
     }
     // SAFETY: the entry unit pins these bytes in its data for the process.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the keys are the compiler-emitted site table, UTF-8 by construction"
+    )]
     let keys = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(keys, len)) };
     let sites = std::iter::repeat_with(Site::default).take(count).collect();
     let _ = TABLE.set(Table { keys, sites });

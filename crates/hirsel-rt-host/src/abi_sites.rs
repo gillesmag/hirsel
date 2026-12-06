@@ -64,12 +64,18 @@ pub unsafe fn format_site(site: u64, sources: *const SourceTable) -> Option<Stri
                 .iter()
                 .rposition(|&b| b == b'\n')
                 .map_or(0, |i| i + 1);
-            let column = std::str::from_utf8_unchecked(&prefix[start..])
-                .chars()
+            // Characters, counted as the bytes that start one.
+            let column = prefix[start..]
+                .iter()
+                .filter(|&&b| b & 0xc0 != 0x80)
                 .count()
                 + 1;
             (line, column)
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the source table's paths are compiler-emitted from UTF-8 path text"
+        )]
         let path = std::str::from_utf8_unchecked(bytes(&file.path, sources.files));
         Some(format!("{path}:{line}:{column}"))
     }

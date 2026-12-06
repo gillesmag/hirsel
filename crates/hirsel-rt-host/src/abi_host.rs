@@ -94,6 +94,10 @@ pub(crate) unsafe fn format_cause_at(
             };
             // A failed `assert(l OP r)` adds its operands, which its cell holds.
             let detail = hirsel_rt_kernel::causes::assert_detail(cause);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a cause message is a Hirsel String, UTF-8 by construction"
+            )]
             let message = std::str::from_utf8_unchecked(data);
             if detail.is_empty() {
                 format!("{name}({message:?}) at {site}")
@@ -102,6 +106,10 @@ pub(crate) unsafe fn format_cause_at(
             }
         } else if cause.kind() == cause::UNWRAP && cause.message.len != 0 {
             let bytes = std::slice::from_raw_parts(cause.message.data, cause.message.len as usize);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "an unwrap's detail is the Show renderer's UTF-8 output, cut on a character boundary"
+            )]
             let detail = std::str::from_utf8_unchecked(bytes);
             format!("{name} at {site}: {detail}")
         } else if cause.kind() == cause::CAPACITY {

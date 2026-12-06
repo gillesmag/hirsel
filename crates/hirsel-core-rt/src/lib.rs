@@ -1,5 +1,6 @@
 //! FORM v1 memory operations. Emitters own layout, moves and drop recipes.
 //! Logical capacity refusal is recoverable; host exhaustion is a run stop.
+#![deny(clippy::disallowed_methods)]
 
 #[cfg(test)]
 mod embed_stop_tests;

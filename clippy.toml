@@ -1,0 +1,11 @@
+# Clippy's configuration for every workspace crate. A crate denies
+# `clippy::disallowed_methods` at its root to make an entry here a refusal.
+disallowed-methods = [
+    # Runtime crates take bytes from C callers: a label, name or message is
+    # kept as bytes and escaped where it is written, never trusted as UTF-8.
+    # A site whose bytes are UTF-8 by construction expects the lint with its proof.
+    { path = "core::str::from_utf8_unchecked", reason = "keep foreign bytes as bytes; validate or escape them on use" },
+    { path = "core::str::from_utf8_unchecked_mut", reason = "keep foreign bytes as bytes; validate or escape them on use" },
+    { path = "str::from_utf8_unchecked", reason = "keep foreign bytes as bytes; validate or escape them on use" },
+    { path = "str::from_utf8_unchecked_mut", reason = "keep foreign bytes as bytes; validate or escape them on use" },
+]

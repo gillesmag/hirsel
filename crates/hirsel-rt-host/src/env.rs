@@ -139,6 +139,10 @@ pub unsafe extern "C" fn hirsel_core_env_get(
 ) -> Outcome {
     unsafe {
         let env = env(context, grant);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the name is a Hirsel String, UTF-8 by construction"
+        )]
         let name = std::str::from_utf8_unchecked(crate::tls::bytes(&*name));
         if !env.patterns.covers(name) {
             return crate::os_net::signal(1);
@@ -203,6 +207,10 @@ pub unsafe extern "C" fn hirsel_core_env_narrow(
 ) -> Outcome {
     unsafe {
         let env = env(context, grant);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the names are a Hirsel String, UTF-8 by construction"
+        )]
         let names = std::str::from_utf8_unchecked(crate::tls::bytes(&*names));
         let Some(filter) = EnvPatterns::parse(names) else {
             return crate::os_net::signal(1);

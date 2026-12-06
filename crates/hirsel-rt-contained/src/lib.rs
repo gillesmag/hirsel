@@ -2,6 +2,7 @@
 //! the calling task's instances. Generated code reaches it only through the
 //! three `hirsel_core_contained_*` symbols at the end of this file.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
+#![deny(clippy::disallowed_methods)]
 
 #[cfg(test)]
 hirsel_guard::install!();
@@ -545,6 +546,10 @@ unsafe fn lend(
         return Ok(Ok(0));
     };
     // SAFETY: the descriptor names a static export name.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the descriptor's export name is compiler-emitted from a Hirsel identifier, UTF-8 by construction"
+    )]
     let name = unsafe {
         std::str::from_utf8_unchecked(std::slice::from_raw_parts(
             module.loan_area,
@@ -648,6 +653,10 @@ unsafe fn enter(
         }
     }
     // SAFETY: the descriptor names a static export name.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the descriptor's export name is compiler-emitted from a Hirsel identifier, UTF-8 by construction"
+    )]
     let name = unsafe {
         std::str::from_utf8_unchecked(std::slice::from_raw_parts(call.name, call.name_len))
     };

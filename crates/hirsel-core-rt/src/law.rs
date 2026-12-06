@@ -171,6 +171,10 @@ pub unsafe extern "C" fn hirsel_core_law_witness(label: *const u8, cond: u8) {
 }
 
 /// The String carrier and its UTF-8 bytes must remain live for `'a`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a Hirsel String's bytes are UTF-8 by construction"
+)]
 unsafe fn string_bytes<'a>(label: *const u8) -> &'a str {
     // SAFETY: String uses the native sequence carrier (data pointer, byte length, capacity).
     unsafe {

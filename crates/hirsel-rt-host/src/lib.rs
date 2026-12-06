@@ -1,6 +1,7 @@
 //! The OS host: launch and grants, files, processes and Exec, sockets, TLS,
 //! secrets, credentials and media, the Linux and Darwin mechanisms behind
 //! them, and the native Compiler service.
+#![deny(clippy::disallowed_methods)]
 
 pub mod abi_host;
 pub mod abi_sites;

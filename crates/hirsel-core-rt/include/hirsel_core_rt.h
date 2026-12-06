@@ -9,7 +9,8 @@ uint64_t hirsel_core_peak_charge(void);
 /* Observed archive only. Report bytes live until an observed run next starts
    or completes on this worker; len is a writable out count. No status/admission/event. */
 const uint8_t *hirsel_core_memory_report(size_t *len);
-/* Native harness phase, UTF-8 label; call between operations, with no ABI region
+/* Native harness phase label bytes, written to the report with any non-UTF-8
+   byte as U+FFFD; call between operations, with no ABI region
    mutation in progress. No source operation/status/admission/refund/event. */
 void hirsel_core_memory_checkpoint(const uint8_t *name, size_t len);
 #include <stdbool.h>

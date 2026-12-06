@@ -219,6 +219,10 @@ pub unsafe extern "C" fn hirsel_embed_archive_start(
 ) -> HirselStatus {
     // SAFETY: the emitter supplies these immutable static tables.
     unsafe {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "target is the compiler-emitted target name, UTF-8 by construction"
+        )]
         let program = super::EmbedProgram {
             manifest: std::slice::from_raw_parts(manifest, manifest_len),
             target: std::str::from_utf8_unchecked(std::slice::from_raw_parts(target, target_len)),
@@ -316,6 +320,10 @@ unsafe fn start(
             }
             for name in names {
                 // SAFETY: the linked table holds immutable UTF-8 views.
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the linked table's names are compiler-emitted parameter names, UTF-8 by construction"
+                )]
                 let text = unsafe {
                     std::str::from_utf8_unchecked(std::slice::from_raw_parts(name.data, name.len))
                 };

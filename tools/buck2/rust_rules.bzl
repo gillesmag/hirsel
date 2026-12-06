@@ -79,9 +79,9 @@ def _cargo_env(package_name, crate, version):
         "CARGO_PKG_VERSION_MINOR": numbers[1],
         "CARGO_PKG_VERSION_PATCH": numbers[2],
         # Clippy looks for clippy.toml from CLIPPY_CONF_DIR, else
-        # CARGO_MANIFEST_DIR, upwards. The workspace has none, so the action's
-        # root gives Clippy's defaults, as under Cargo; compiled code sees the
-        # `--env-set` CARGO_MANIFEST_DIR.
+        # CARGO_MANIFEST_DIR, upwards. The workspace's is at the root, which
+        # each Clippy twin carries as a source, as under Cargo; compiled code
+        # sees the `--env-set` CARGO_MANIFEST_DIR.
         "CLIPPY_CONF_DIR": ".",
     }
 
@@ -240,6 +240,7 @@ def _rust(rule, name, **attrs):
     rule(name = name, **attrs)
     if CLIPPY_TWINS:
         twin = attrs | dict(exec_compatible_with = [budget_constraint(pool_budget_name(*CLIPPY_REQUEST))], visibility = ["PUBLIC"])
+        twin["srcs"] = selects.apply(attrs["srcs"], lambda paths: paths + ["clippy.toml"])
         twin.pop("doctests", None)
         twin.pop("labels", None)
         rule(name = name + "-clippy", **twin)

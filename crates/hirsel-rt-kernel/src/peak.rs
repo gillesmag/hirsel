@@ -31,7 +31,8 @@ impl Figures {
     }
 }
 struct Phase {
-    name: String,
+    /// The harness's label bytes; `json` escapes them on write.
+    name: Vec<u8>,
     current: Figures,
     peak: Figures,
 }
@@ -71,7 +72,7 @@ impl Observation {
         }
         self.current.slack = self.regions.values().map(|r| r.slack).sum();
     }
-    fn checkpoint(&mut self, name: &str) {
+    fn checkpoint(&mut self, name: &[u8]) {
         self.refresh_regions(None);
         self.sample();
         self.phases.push(Phase {
@@ -95,7 +96,7 @@ impl Observation {
                 out.push(',');
             }
             out.push_str("{\"name\":");
-            json_string(&mut out, &phase.name);
+            json_string(&mut out, &String::from_utf8_lossy(&phase.name));
             out.push(',');
             phase.current.json(&mut out, "");
             out.push(',');
@@ -188,7 +189,7 @@ impl Run {
             last.0 = 0;
             last.1.clear();
         }
-        checkpoint("run_start");
+        checkpoint(b"run_start");
         Self(std::marker::PhantomData)
     }
 }
@@ -196,7 +197,7 @@ impl Drop for Run {
     fn drop(&mut self) {
         with_active(|active| {
             let mut observation = active.borrow_mut().pop().unwrap();
-            observation.checkpoint("run_end");
+            observation.checkpoint(b"run_end");
             let json = observation.json();
             LAST.set(observation.peak.charged);
             if crate::units::running().is_some() {
@@ -216,7 +217,7 @@ pub fn sample() {
         }
     });
 }
-pub fn checkpoint(name: &str) {
+pub fn checkpoint(name: &[u8]) {
     with_active(|active| {
         if let Some(o) = active.borrow_mut().last_mut() {
             o.checkpoint(name);
@@ -358,11 +359,10 @@ const EMPTY_REPORT: &str = "{\"observation_mode\":true,\"metric_version\":2,\"pe
 /// Record a native harness phase endpoint and start the next peak interval.
 /// No language operation, admission, refund delivery or scheduler event.
 /// # Safety
-/// `name` borrows `len` readable UTF-8 bytes for the duration of this call.
+/// `name` borrows `len` readable bytes for the duration of this call.
 #[cfg(feature = "charge-observation")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_memory_checkpoint(name: *const u8, len: usize) {
-    // SAFETY: the native harness provides a live UTF-8 label view.
-    let name = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(name, len)) };
-    checkpoint(name);
+    // SAFETY: the native harness provides a live label view.
+    checkpoint(unsafe { std::slice::from_raw_parts(name, len) });
 }

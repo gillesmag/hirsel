@@ -373,15 +373,16 @@ mod tests {
         let context = context::new(1000);
         let run = Run::start(&context);
         let block = hirsel_rt_kernel::block::Block::new(&context, Some(80), 80, 8).unwrap();
-        checkpoint("build\n\"λ\"");
+        // A label byte that is not UTF-8 is written as U+FFFD.
+        checkpoint(b"build\n\"\xce\xbb\"\xff");
         drop(block);
-        checkpoint("released");
+        checkpoint(b"released");
         assert_eq!(figures(), Figures::default());
         drop(run);
         LAST_REPORT.with(|json| {
             let json = json.borrow();
             assert!(json.contains("\"peak_root_reserved_bytes\":80"));
-            assert!(json.contains("\"name\":\"build\\n\\\"λ\\\"\""));
+            assert!(json.contains("\"name\":\"build\\n\\\"λ\\\"\u{fffd}\""));
             assert!(json.contains("\"name\":\"run_end\",\"charged_bytes\":0,\"retained_bytes\":0,\"slack_bytes\":0,\"peak_charged_bytes\":0,\"peak_retained_bytes\":0,\"peak_slack_bytes\":0"));
         });
         let next = Run::start(&context);

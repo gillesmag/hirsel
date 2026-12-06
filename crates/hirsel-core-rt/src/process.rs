@@ -615,7 +615,7 @@ unsafe fn run_prepared_config(
         let mut result = MainResult::default();
         let mut main = |context: &mut Context| {
             #[cfg(feature = "charge-observation")]
-            hirsel_rt_kernel::peak::checkpoint("startup");
+            hirsel_rt_kernel::peak::checkpoint(b"startup");
             let previous_fd = hirsel_rt_kernel::process::set_stop_fd(if config.stop_fd == 0 {
                 2
             } else {
@@ -667,7 +667,7 @@ unsafe fn run_prepared_config(
             }
         };
         #[cfg(feature = "charge-observation")]
-        hirsel_rt_kernel::peak::checkpoint("main");
+        hirsel_rt_kernel::peak::checkpoint(b"main");
         hirsel_rt_kernel::process::set_stop_fd(previous_fd);
         let text = take_text(&mut result);
         let status = if failed != 0 {

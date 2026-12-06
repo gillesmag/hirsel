@@ -1,4 +1,5 @@
 //! Native runtime data types shared by providers, tasks and launchers.
+#![deny(clippy::disallowed_methods)]
 
 #[cfg(test)]
 hirsel_guard::install!();
