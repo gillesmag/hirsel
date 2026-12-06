@@ -346,11 +346,17 @@ fn file_limit_guest_cache_preserves_worker_output_cap() {
         writeln!(source, "pub fn number_{n}() -> u64 {{ {n} }}").unwrap();
     }
 
+    // The output cap is the worker's file limit. 256 KiB is far under a pack's
+    // 64 MiB hold and the guest's ~6 MB of cached code, so its packs still split
+    // at the limit, and under the 1 MB artifact refused below. caps()'s 4 KiB
+    // wrote ~2000 packs, each flush restatting all of them, and spent the CPU
+    // bound on a 2-vCPU runner.
     let bounds = Caps {
         cpu_seconds: 30,
         memory_bytes: 512 << 20,
         wall_ms: 60_000,
         input_bytes: 1 << 20,
+        output_bytes: 256 << 10,
         ..caps()
     };
     let scratch = dir.path().join("scratch");
