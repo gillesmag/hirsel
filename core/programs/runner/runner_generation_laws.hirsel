@@ -1503,7 +1503,11 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     let replaced = bound_place(code.describe(placing_law_single), 262144u64)
     let handle = adopt_table(replaced)
     let stream = store.StreamId(t: peer.birth, n: 1u64)
-    reclaim_law_send(mut peer, time, single_call(stream, 0u64, 0u32, 10000u32, regen_law_arg(handle)))
+    reclaim_law_send(
+        mut peer,
+        time,
+        single_call(stream, 0u64, 0u32, 10000u32, regen_law_arg(handle)),
+    )
     let _ = clock.idle(mut timer)
     let in_flight = match case {
         JobInFlight => true,
@@ -1584,7 +1588,11 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     stop_grants(Some(take grants))
 }
 
-fn regen_law_run(tasks: Tasks, trace_sink: Telemetry, case: RegenLawCase) -> Result[(), String] waits {
+fn regen_law_run(
+    tasks: Tasks,
+    trace_sink: Telemetry,
+    case: RegenLawCase,
+) -> Result[(), String] waits {
     let (time, take control) = provide.clock(0u64, 1369353600000u64)
     let db = result
         .unwrap(store.memory(

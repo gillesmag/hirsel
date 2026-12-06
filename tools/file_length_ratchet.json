@@ -110,7 +110,7 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner_generation_laws.hirsel": {
-    "lines": 2119,
+    "lines": 2127,
     "raise_revision": 2,
     "reason": "runner-rebind-30385: a resident switch's session laws cover the rebound and both closing cases"
   },

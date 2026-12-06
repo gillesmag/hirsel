@@ -313,7 +313,12 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                         b.r = take activated
                         serving = Some(handle)
                         for take resubscribe in take again {
-                            let Resubscribe(who, sub, generation, input: take input) = take resubscribe
+                            let Resubscribe(
+                                who,
+                                sub,
+                                generation,
+                                input: take input,
+                            ) = take resubscribe
                             subscribe(
                                 mut mode,
                                 mut b,
