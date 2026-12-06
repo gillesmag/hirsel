@@ -1063,6 +1063,92 @@ fn test_follower_projector_floor(
     Ok(())
 }
 
+/// bug: a quiet Follower projector is woken only by its destination's own
+/// commits, so a source commit after it went quiet never reaches the image
+/// (TEND-1); or it never goes quiet, so `tend` never reports idle debt.
+/// oracle: the source's own put of 1 → 20 after the image showed 1 → 10, and
+/// the destination's version, which an idle look must not move.
+@test
+fn test_quiet_follower_projector_wakes_on_source_commit(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    failure_result_from_rep(manifest.disk_io(host.mkdir(d, "quiet-follower")))?
+    let directory = failure_result_from_rep(manifest.disk_io(host.open_dir(d, "quiet-follower")))?
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut writer = open_funded(tasks, directory, c, r, options)?
+    let mut schema = declare(writer, Migrate)?
+    let declared = declare_table(mut schema, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let written = finish(mut schema, take declared)?
+    let _ = seal(mut writer, take schema)?
+    if !typed_put(mut writer, written, 1, 10) {
+        fail("source put 1 → 10")
+    }
+    let mut destination = test_db(c, 1073741824)
+    let fixture = projector_fixture(mut destination, Migrate, Own, cadence())?
+    let limits = Limits(rows: 8, byte_limit: 4096, postings: 4096)
+    let mut ids = followers()
+    let plan = follower_law_plan(Directory, options)
+    let service = follower_law_service(tasks, plan, 1)?
+    let owner = follower_owner(service)?
+    let upstream = follower(
+        mut ids,
+        follower_slot(owner, plan)?,
+        log_authority(directory),
+        c,
+        options.expect,
+    )?
+    let rows = followed_rows(upstream)?
+    let source_binding = binding(rows, follower_main(upstream))
+    let _ = projector_fixture(mut destination, Open, Followed(rows, take upstream), cadence())?
+    let mut settled = false
+    for _ in 0u64 .. 256 {
+        if idle(tend(mut destination, limits) ?=> projector_refusal) {
+            settled = true
+            break
+        }
+    }
+    if !settled || followed_value(destination, fixture, source_binding)? != Some(10u64) {
+        fail("the follower projection did not settle at 1 → 10")
+    }
+    // Quiet: with no source commit a tend owes nothing and commits nothing.
+    let quiet_at = version(snapshot(destination))
+    for _ in 0u64 .. 4 {
+        if !idle(tend(mut destination, limits) ?=> projector_refusal) {
+            fail("a quiet follower projector owes debt with no source commit")
+        }
+    }
+    if version(snapshot(destination)) != quiet_at {
+        fail("a quiet follower projector committed with no source commit")
+    }
+    // The source commits; the destination sees no commit of its own.
+    if !typed_put(mut writer, written, 1, 20) {
+        fail("source put 1 → 20")
+    }
+    for _ in 0u64 .. 256 {
+        let _ = tend(mut destination, limits) ?=> projector_refusal
+        if followed_value(destination, fixture, source_binding)? == Some(20u64) {
+            close(take writer)?
+            return close_follower_service(take service)
+        }
+        host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 1))
+    }
+    fail("a quiet follower projector never folded its source's commit")
+}
+
+fn followed_value(
+    db: Db,
+    fixture: ProjectorFixture,
+    source_binding: Binding,
+) -> Result[Option[u64], Error] waits {
+    let Some(shown) = live(read_projection(db, fixture.decl)?, source_binding) else {
+        return Ok(None)
+    }
+    projected_row(db, fixture.image_table, shown.generations, 1)
+}
+
 fn projector_reseed(mut d: Declare) -> Result[ProjectorFixture, Error] {
     let source = former_table(mut d, "source", std.codec.key_u64(), std.codec.of_u64())?
     let target = seed_target(mut d, "source", std.codec.key_u64(), std.codec.of_u64())?

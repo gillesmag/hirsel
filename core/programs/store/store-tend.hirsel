@@ -1568,6 +1568,12 @@ pub fn tend(mut db: Db, limits: Limits) -> Result[Debt, ProjectError[Error]] wai
     // Hirsel gap: no task yield primitive exists, so the quantum's yield is the
     // return to the owner's loop (TEND-1).
     let Some(class) = tend_class(db) else {
+        // TEND-1: a quiet Follower projector's source moves with no call on
+        // this Db, so a tend with no debt still lets one of them look.
+        if follower_watched(db) {
+            let did = tend_projector(mut db, limits)?
+            return Ok(tend_debt(db, take did))
+        }
         return Ok(tend_debt(db, Idle))
     }
     db.tend.served = class
@@ -1743,6 +1749,31 @@ fn projector_runnable(db: Db, held: DeclaredProjector) -> bool {
     }
 }
 
+// TEND-1: a Follower projector that is not refused. Quiet, it owes no debt,
+// but its source advances without a commit here, so its step looks: in its
+// round-robin turn, and in a `tend` with no class owed.
+fn follower_watches(db: Db, held: DeclaredProjector) -> bool {
+    if let Local = held.state.from {
+        return false
+    }
+    match map.get(db.tend.refused, held.state.decl.name) {
+        Some(_) => false,
+        None => true,
+    }
+}
+
+fn follower_watched(db: Db) -> bool {
+    if projectors_paused(db) {
+        return false
+    }
+    for held in db.projectors {
+        if follower_watches(db, held) {
+            return true
+        }
+    }
+    false
+}
+
 fn projector_owes(db: Db, held: DeclaredProjector) -> bool {
     if let Some(_) = map.get(db.tend.refused, held.state.decl.name) {
         return false
@@ -1814,7 +1845,7 @@ fn tend_projector(mut db: Db, limits: Limits) -> Result[Tended, ProjectError[Err
     let n = list.len(db.projectors)
     for i in 0u64 .. n {
         let k = (db.tend.next_projector + i) % n
-        if !projector_runnable(db, db.projectors[k]) {
+        if !projector_runnable(db, db.projectors[k]) && !follower_watches(db, db.projectors[k]) {
             continue
         }
         db.tend.next_projector = k + 1
