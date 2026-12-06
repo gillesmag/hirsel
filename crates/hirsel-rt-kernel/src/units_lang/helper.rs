@@ -211,6 +211,11 @@ impl HelperRecord {
         self.0.port()
     }
 
+    #[expect(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "a mounted helper is launched"
+    )]
     fn mount(&mut self) -> (&mut Helper, tasks::RootBindings<'_>) {
         // SAFETY: the worker has the sole claim and the three fields are disjoint.
         unsafe {
@@ -231,6 +236,11 @@ impl HelperRecord {
     }
 
     /// A parked run's ABI custody bits and the launch bindings its homes pin.
+    #[expect(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "a parked helper is launched"
+    )]
     fn parked(
         &mut self,
     ) -> (
@@ -340,6 +350,7 @@ impl HelperJob {
 
     /// # Safety
     /// park left this job on `port`, and this is its only claim owner.
+    #[expect(clippy::unreachable, reason = "a parked launch unparks")]
     pub(crate) unsafe fn unpark(port: *const crate::unit::ledger::Port, launch: bool) -> Self {
         // SAFETY: park transferred the record's pin to the record itself.
         let record = HelperRecord(unsafe { crate::unit::ledger::PortRecord::from_raw(port) });
@@ -363,12 +374,14 @@ impl HelperJob {
         record.0.header().clone()
     }
     /// The view the spawner made this unstarted helper a member of.
+    #[expect(clippy::unreachable, reason = "a launch view is unpublished")]
     pub(crate) fn launch_view(&self) -> Arc<crate::readiness::quiescence::RunView> {
         match self {
             Self::Launch(launch) => launch.member.view(),
             Self::Running(_) => unreachable!("published helper"),
         }
     }
+    #[expect(clippy::unwrap_used, reason = "a helper turns in a Unit")]
     pub(crate) fn turn(self) -> Option<(Self, Option<u64>)> {
         if crate::units::on_unit() {
             let stock = &crate::run_stop::current_execution().unwrap().helper_heaps;
@@ -385,6 +398,7 @@ impl HelperJob {
         }
     }
 
+    #[expect(clippy::unwrap_used, reason = "a dispatched helper is live")]
     fn dispatch(self, heap: Option<&Arc<crate::task_heap::Heap>>) -> Option<(Self, Option<u64>)> {
         let (mut record, mut context, first) = match self {
             Self::Launch(launch) => helper_begin(*launch, heap)?,
@@ -457,6 +471,7 @@ impl HelperJob {
     }
 }
 
+#[expect(clippy::expect_used, reason = "a launched helper has a member")]
 fn helper_begin(
     launch: Launch,
     heap: Option<&Arc<crate::task_heap::Heap>>,
@@ -571,6 +586,11 @@ fn helper_begin(
     }
 }
 
+#[expect(
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "an ending helper is live"
+)]
 fn helper_end(
     mut record: HelperRecord,
     mut context: Context,

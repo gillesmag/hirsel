@@ -82,7 +82,10 @@ fn poll_slot_into(p: &Pool, ix: usize, timeout_ns: Option<u64>, evs: &mut [Event
 /// Return whether a notifier handed this slot the search role.
 pub fn park_slot(p: &Pool, ix: usize) -> bool {
     let last = {
-        let mut idle = p.idle.lock().unwrap();
+        let mut idle = p
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let sleepers = p.nsleep.fetch_add(1, Ordering::SeqCst) + 1;
         if p.work.queued(Ordering::SeqCst) != 0 || p.stop.load(Ordering::SeqCst) {
             p.nsleep.fetch_sub(1, Ordering::SeqCst);
@@ -98,7 +101,10 @@ pub fn park_slot(p: &Pool, ix: usize) -> bool {
     let timeout = (deadline != u64::MAX).then(|| deadline.saturating_sub(now()));
     let polled = poll_slot(p, ix, timeout);
     // A notifier that already removed the slot gave it the search role.
-    let mut idle = p.idle.lock().unwrap();
+    let mut idle = p
+        .idle
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let purge = polled.events == 0
         && purge_at.is_some_and(|at| now() >= at)
         && idle.len() == p.w
@@ -142,7 +148,10 @@ pub fn check_slot(p: &Pool, ix: usize) {
 
 pub fn push_arrival(u: &Unit, id: u64, flags: Ready) {
     let ext = u.extensions();
-    let mut q = ext.arrivals.lock().unwrap();
+    let mut q = ext
+        .arrivals
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     q.queued.push((id, flags));
     ext.pending.store(true, Ordering::Release);
 }
@@ -177,7 +186,10 @@ pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
         return;
     }
     let mut batch = {
-        let mut arrivals = ext.arrivals.lock().unwrap();
+        let mut arrivals = ext
+            .arrivals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ready = &mut *arrivals;
         ext.pending.store(false, Ordering::Relaxed);
         std::mem::swap(&mut ready.queued, &mut ready.spare);
@@ -187,6 +199,9 @@ pub(super) fn take_ready(each: &mut dyn FnMut(u64, Ready)) {
         each(id, flags);
     }
     if batch.capacity() <= p.plan.ready_scratch_bytes / size_of::<(u64, Ready)>() {
-        ext.arrivals.lock().unwrap().spare = batch;
+        ext.arrivals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .spare = batch;
     }
 }

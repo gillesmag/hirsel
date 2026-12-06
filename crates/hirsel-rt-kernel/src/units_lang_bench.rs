@@ -1,6 +1,12 @@
 //! CONC-15/17 through the emitters' entry points: a root task and a helper
 //! unit, the helper on its own scheduler, exchanging items with clients.
 //! A round trip is a request from the root and the helper's answer.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use crate::tasks::SchedulerProvider;
 use crate::tasks::layout::ValueLayout;
@@ -55,6 +61,7 @@ unsafe fn send(c: *mut Context, to: *mut ClientH, v: u64, back: *mut ClientH) ->
     assert_eq!(o.status, 0);
     o.outcome
 }
+#[expect(clippy::panic, reason = "a bench aborts on a bad run")]
 unsafe fn receive(c: *mut Context, from: *mut InboxH) -> Option<Item> {
     let mut x = Item {
         v: 0,
@@ -93,6 +100,7 @@ unsafe extern "C" fn echo(c: *mut Context, out: *mut u8, input: *mut u8) -> u8 {
 
 static ROUNDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[expect(clippy::unwrap_used, reason = "a bench aborts on a bad run")]
 unsafe extern "C" fn root(c: *mut Context, out: *mut u8, _: *mut u8) -> u8 {
     // SAFETY: a root task with a u64 [rounds, ns] destination.
     unsafe {
@@ -151,6 +159,7 @@ unsafe extern "C" fn root(c: *mut Context, out: *mut u8, _: *mut u8) -> u8 {
 
 /// Run `rounds` round trips; returns the helper's answer count and the
 /// timed nanoseconds. Every byte the run admitted must be back at its end.
+#[expect(clippy::unwrap_used, reason = "a bench aborts on a bad run")]
 pub fn run(rounds: u64) -> [u64; 2] {
     ROUNDS.store(rounds, std::sync::atomic::Ordering::Relaxed);
     let mut context = context::new(1 << 20);

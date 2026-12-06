@@ -56,13 +56,17 @@ impl Slot {
     }
 }
 
+#[expect(clippy::expect_used, reason = "worker indices fit a u32")]
 pub fn add_timer(p: &Pool, ix: usize, at: u64, u: &Unit) {
     if at == u64::MAX {
         return;
     }
     let slot = &p.slots[ix];
     {
-        let mut entries = slot.timers.lock().unwrap();
+        let mut entries = slot
+            .timers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ext = u.extensions();
         entries
             .0
@@ -87,7 +91,10 @@ pub fn clear_timer(p: &Pool, u: &Unit) {
         return;
     }
     let slot = &p.slots[ix as usize];
-    let mut entries = slot.timers.lock().unwrap();
+    let mut entries = slot
+        .timers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if ext.timer_slot.load(Ordering::Relaxed) == NONE {
         return;
     }
@@ -97,6 +104,7 @@ pub fn clear_timer(p: &Pool, u: &Unit) {
 }
 
 /// A live timer pins this occupant until the claim clears the registration.
+#[expect(clippy::expect_used, reason = "a timer names a live Unit")]
 pub fn fire_timers(p: &Pool, ix: usize) {
     let slot = &p.slots[ix];
     let next = slot.next_timer.load(Ordering::SeqCst);
@@ -107,7 +115,10 @@ pub fn fire_timers(p: &Pool, ix: usize) {
     if next > now {
         return;
     }
-    let mut entries = slot.timers.lock().unwrap();
+    let mut entries = slot
+        .timers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     while let Some(Armed { id, .. }) = entries.0.pop_due(&mut SlotPositions, now) {
         let unit = unit_ref(id).expect("registered timer unit");
         bump(S_TIMER_FIRES);

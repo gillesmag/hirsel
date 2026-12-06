@@ -10,10 +10,15 @@ static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 struct Installation;
 
 impl Drop for Installation {
+    #[expect(clippy::unwrap_used, reason = "a live pool is taken once")]
     fn drop(&mut self) {
         crate::unit::disable_pool();
         LIVE.store(0, Ordering::SeqCst);
-        let pool = POOL.lock().unwrap().take().unwrap();
+        let pool = POOL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .unwrap();
         pool.pollers.unpublish();
         NEXT_GENERATION.store(pool.units.next_generation(), Ordering::Release);
     }
@@ -24,7 +29,7 @@ impl Drop for Installation {
 /// process may run on when it starts and its `P` pinned foreign lanes.
 pub fn resolve_workers(configured: u64, pinned_lanes: usize) -> usize {
     if configured != 0 {
-        usize::try_from(configured).expect("configured workers fits usize")
+        usize::try_from(configured).unwrap_or(usize::MAX)
     } else {
         crate::host::sys::allowed_cpu_count()
             .saturating_sub(pinned_lanes)
@@ -291,11 +296,17 @@ fn start_workers<'scope, P>(
                 // that dies first ends the count short instead of hanging it.
                 drop(started);
                 let go = changed
-                    .wait_while(ready.lock().unwrap(), |go| go.is_none())
-                    .unwrap()
-                    .unwrap();
-                if go {
-                    work(ix, prepared.unwrap());
+                    .wait_while(
+                        ready
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        |go| go.is_none(),
+                    )
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or(false);
+                // A released start succeeded only once every worker prepared.
+                if go && let Ok(prepared) = prepared {
+                    work(ix, prepared);
                 }
             })
             .map_err(|error| error.to_string())?;
@@ -430,6 +441,7 @@ pub(super) fn worker_main(p: &Pool, ix: usize) {
 }
 
 #[cfg(test)]
+#[allow(clippy::panic, reason = "a test fails by panicking")]
 mod tests {
     use super::{StartGate, start_workers};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

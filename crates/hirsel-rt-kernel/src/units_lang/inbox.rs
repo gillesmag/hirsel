@@ -1,4 +1,10 @@
 //! Inbox receives and handle cleanup, including the releases a drop takes.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 
 /// Clean an inbox: seal, wait (shielded) for the seal answer, drop every
@@ -132,6 +138,7 @@ const _: () = assert!(MAX_ROOM <= u64::MAX >> 16);
 /// # Safety
 /// The inbox borrow and a writable item destination.
 #[unsafe(no_mangle)]
+#[expect(clippy::unreachable, reason = "a stackful receive never parks")]
 pub unsafe extern "C" fn hirsel_core_conn_receive(
     context: *mut Context,
     inbox: *mut InboxH,
@@ -148,6 +155,7 @@ pub unsafe extern "C" fn hirsel_core_conn_receive(
 /// # Safety
 /// The inbox borrow, a writable item destination and a live Clock when present.
 #[unsafe(no_mangle)]
+#[expect(clippy::unreachable, reason = "a stackful receive never parks")]
 pub unsafe extern "C" fn hirsel_core_conn_receive_until(
     context: *mut Context,
     inbox: *mut InboxH,

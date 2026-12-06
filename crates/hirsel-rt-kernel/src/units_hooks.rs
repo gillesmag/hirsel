@@ -8,9 +8,12 @@ use std::sync::{Arc, OnceLock};
 pub(super) static POOL: std::sync::Mutex<Option<Arc<Pool>>> = std::sync::Mutex::new(None);
 
 pub(super) fn installed_pool() -> Option<Arc<Pool>> {
-    POOL.lock().unwrap().clone()
+    POOL.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
+#[expect(clippy::expect_used, reason = "a running Unit has its pool")]
 pub fn pool() -> Arc<Pool> {
     installed_pool().expect("running Unit pool")
 }
@@ -84,7 +87,9 @@ pub fn install_pool(pool: Pool) -> Result<(), String> {
         stop: super::host_calls::wake_execution,
     });
     // Publish the stop callback before the pool can be observed by another thread.
-    let mut slot = POOL.lock().unwrap();
+    let mut slot = POOL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if slot.is_some() {
         return Err("untied pool already installed".into());
     }
@@ -95,6 +100,7 @@ pub fn install_pool(pool: Pool) -> Result<(), String> {
 
 // A launcher installs these callbacks before any worker starts. A tied
 // scheduler does not name the pool's records or queues through its wait path.
+#[expect(clippy::unwrap_used, reason = "launch installs the hooks")]
 pub fn pool_hooks() -> &'static PoolHooks {
     POOL_HOOKS.get().unwrap()
 }

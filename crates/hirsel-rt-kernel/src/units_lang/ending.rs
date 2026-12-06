@@ -9,6 +9,7 @@ use crate::Context;
 /// cells stay for the join, and the rest comes back now.
 /// # Safety
 /// The owner runs the take in a commit; the handle is live.
+#[expect(clippy::unreachable, reason = "an ended helper is published")]
 pub unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
     #[cfg(feature = "record")]
     let key = std::ptr::from_ref(h).expose_provenance();

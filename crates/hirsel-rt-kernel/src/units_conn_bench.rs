@@ -27,6 +27,7 @@ pub fn conn_pingpong(workers: usize, parked: bool, warm: u64, n: u64, size: u64)
 
 /// # Safety
 /// Called once on each of pool units 0 and 1.
+#[expect(clippy::panic, reason = "a bench aborts on a bad run")]
 unsafe fn body(parked: bool, warm: u64, n: u64, size: u64) -> u8 {
     // SAFETY: a running pool unit.
     let me = unsafe { (*super::super::cur()).id() } as usize;

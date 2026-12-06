@@ -92,6 +92,7 @@ struct SchedulerHooks {
 // installs its inbox. All Units in this image use the same operations.
 static SCHEDULER_HOOKS: std::sync::OnceLock<SchedulerHooks> = std::sync::OnceLock::new();
 
+#[expect(clippy::expect_used, reason = "launch installs the hooks")]
 fn scheduler_hooks() -> &'static SchedulerHooks {
     SCHEDULER_HOOKS.get().expect("language Unit installed")
 }
@@ -410,6 +411,7 @@ pub struct SendOutcome {
 /// # Safety
 /// A live client borrow and an initialized item of the connection's layout.
 #[unsafe(no_mangle)]
+#[expect(clippy::unreachable, reason = "a stackful send never parks")]
 pub unsafe extern "C" fn hirsel_core_conn_send(
     context: *mut Context,
     client: *mut ClientH,
@@ -864,6 +866,7 @@ use helper::helper_job;
 
 /// Consume an ended helper. A join delivers the result or the cause chain.
 /// The spawn's charge is released except what the delivered owners keep.
+#[expect(clippy::unreachable, reason = "join runs before end take")]
 unsafe fn consume(context: *mut Context, h: *mut HelperH, dest: Option<*mut u8>) -> (bool, Causes) {
     // SAFETY: the owner consumes the sole handle once.
     unsafe {

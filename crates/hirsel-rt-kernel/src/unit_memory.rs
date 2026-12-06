@@ -180,7 +180,10 @@ impl Memory {
         if super::check::modelled() {
             return job();
         }
-        let mut work = self.work.lock().unwrap();
+        let mut work = self
+            .work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.closing {
             drop(work);
             return job();
@@ -196,6 +199,7 @@ impl Memory {
 
     /// Map on the memory thread while the running unit parks. Off the pool
     /// (no unit to park) the caller maps in place.
+    #[expect(clippy::unwrap_used, reason = "the worker answers before wait")]
     pub(crate) fn map<T: Send + 'static>(&self, map: impl FnOnce() -> T + Send + 'static) -> T {
         #[cfg(feature = "unit-check")]
         if super::check::modelled() {
@@ -227,7 +231,11 @@ impl Memory {
         select: impl Fn(&mut Retention) -> &mut Stock<T>,
         fits: impl FnMut(&T) -> bool,
     ) -> Option<T> {
-        let (item, bytes) = self.retention.lock().unwrap().take(select, fits)?;
+        let (item, bytes) = self
+            .retention
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(select, fits)?;
         self.release_retained(bytes);
         Some(item)
     }
@@ -246,11 +254,17 @@ impl Memory {
         }
         loop {
             if self.try_reserve_retained(bytes) {
-                self.retention.lock().unwrap().keep(select, item, bytes);
+                self.retention
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .keep(select, item, bytes);
                 return;
             }
             let evicted = {
-                let mut stock = self.retention.lock().unwrap();
+                let mut stock = self
+                    .retention
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 stock.pop_oldest(u64::MAX, (0, 0))
             };
             if let Some((old_bytes, removed)) = evicted {
@@ -268,7 +282,11 @@ impl Memory {
         let stack = self
             .spares
             .get(ix)
-            .and_then(|s| s.lock().unwrap().take())
+            .and_then(|s| {
+                s.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+            })
             .or_else(|| self.take(|stock| &mut stock.unit_stacks, |_| true))
             .map_or_else(|| UnitStack::try_new(self.plan.unit_stack_bytes), Ok)?;
         self.turn_stacks.fetch_add(1, Ordering::Relaxed);
@@ -278,11 +296,11 @@ impl Memory {
     /// A turn kept worker `ix`'s spare across its park. Map the replacement
     /// on the memory thread so the worker's next turn maps nothing.
     pub(super) fn refill_spare(self: &Arc<Self>, ix: usize) {
-        if !self
-            .spares
-            .get(ix)
-            .is_some_and(|s| s.lock().unwrap().is_none())
-        {
+        if !self.spares.get(ix).is_some_and(|s| {
+            s.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none()
+        }) {
             return;
         }
         let memory = self.clone();
@@ -290,7 +308,9 @@ impl Memory {
             let Ok(stack) = UnitStack::try_new(memory.plan.unit_stack_bytes) else {
                 return;
             };
-            let mut spare = memory.spares[ix].lock().unwrap();
+            let mut spare = memory.spares[ix]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if spare.is_none() {
                 *spare = Some(stack);
             } else {
@@ -320,7 +340,9 @@ impl Memory {
     pub(super) fn put_turn_stack(&self, ix: usize, stack: UnitStack) {
         self.turn_stacks.fetch_sub(1, Ordering::Relaxed);
         if let Some(spare) = self.spares.get(ix) {
-            let mut spare = spare.lock().unwrap();
+            let mut spare = spare
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if spare.is_none() {
                 *spare = Some(stack);
                 return;
@@ -331,7 +353,10 @@ impl Memory {
 
     /// The pending bounds include the disposal currently in flight.
     pub fn release(&self, bytes: usize, release: Reclaim) {
-        let mut work = self.work.lock().unwrap();
+        let mut work = self
+            .work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.closing
             || bytes > self.plan.reclaim_bytes - work.pending_bytes
             || work.pending_slots == self.plan.reclaim_slots
@@ -358,14 +383,22 @@ impl Memory {
     }
 
     pub(super) fn request_idle_purge(&self) {
-        self.work.lock().unwrap().purge_idle = true;
+        self.work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .purge_idle = true;
         self.ready.notify_one();
     }
 
     fn purge_stocks(&self, yield_to_maps: bool) {
         if !yield_to_maps {
             for spare in &self.spares {
-                drop(spare.lock().unwrap().take());
+                drop(
+                    spare
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take(),
+                );
             }
         }
         // A resumed worker can recycle while purge is in flight. Leave that
@@ -373,17 +406,32 @@ impl Memory {
         // An idle purge keeps one unit stack per worker beside its spare, so
         // a worker whose spare a parked turn holds still starts turns warm,
         // and one task stack, so the next wake's task maps no fiber.
-        let cutoff = self.retention.lock().unwrap().cutoff();
+        let cutoff = self
+            .retention
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cutoff();
         let warm = if yield_to_maps {
             (self.plan.workers, 1)
         } else {
             (0, 0)
         };
         loop {
-            if yield_to_maps && !self.work.lock().unwrap().maps.is_empty() {
+            if yield_to_maps
+                && !self
+                    .work
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .maps
+                    .is_empty()
+            {
                 return;
             }
-            let next = self.retention.lock().unwrap().pop_oldest(cutoff, warm);
+            let next = self
+                .retention
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_oldest(cutoff, warm);
             match next {
                 Some((bytes, item)) => {
                     self.release_retained(bytes);
@@ -394,6 +442,7 @@ impl Memory {
         }
     }
 
+    #[expect(clippy::unwrap_used, reason = "a nonempty queue pops a map")]
     fn run(&self) {
         enum Next {
             Map(Job),
@@ -404,13 +453,19 @@ impl Memory {
         let mut maps_since_reclaim = 0usize;
         loop {
             let next = {
-                let mut work = self.work.lock().unwrap();
+                let mut work = self
+                    .work
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 while work.maps.is_empty()
                     && work.releases.is_empty()
                     && !work.purge_idle
                     && !work.closing
                 {
-                    work = self.ready.wait(work).unwrap();
+                    work = self
+                        .ready
+                        .wait(work)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                 }
                 // Reclamation runs under its own service budget: urgent maps
                 // and waiter refills run ahead of background refills and
@@ -464,7 +519,10 @@ impl Memory {
                         release.dispose();
                         disposed_bytes += bytes;
                     }
-                    let mut work = self.work.lock().unwrap();
+                    let mut work = self
+                        .work
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     #[cfg(feature = "unit-check")]
                     {
                         work.trace.releases_disposed += disposed_slots;
@@ -501,7 +559,10 @@ impl Memory {
     pub(super) fn report(&self) {
         let cap = self.plan.retained_bytes;
         let cache = {
-            let stock = self.retention.lock().unwrap();
+            let stock = self
+                .retention
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             [
                 stock.unit_stacks.report("unit_stack", cap),
                 stock.task_stacks.report("task_stack", cap),
@@ -510,7 +571,10 @@ impl Memory {
             ]
         };
         let peak = self.retained_peak.load(Ordering::Relaxed);
-        let work = self.work.lock().unwrap();
+        let work = self
+            .work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         eprintln!(
             "pool-memory {} pending_peak={} retained_cap={cap} retained_peak={peak} sync_dispose_count={} sync_dispose_bytes={}",
             cache.join(" "),
@@ -525,7 +589,13 @@ impl Drop for Memory {
     fn drop(&mut self) {
         // An external refund can finish after the reclamation thread's last purge.
         self.purge_stocks(false);
-        for (_, release) in self.work.get_mut().unwrap().releases.drain(..) {
+        for (_, release) in self
+            .work
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .releases
+            .drain(..)
+        {
             release.dispose();
         }
     }
@@ -651,8 +721,13 @@ pub struct MemoryThread {
 }
 
 impl Drop for MemoryThread {
+    #[expect(clippy::unwrap_used, reason = "the thread is joined only here")]
     fn drop(&mut self) {
-        self.memory.work.lock().unwrap().closing = true;
+        self.memory
+            .work
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closing = true;
         self.memory.ready.notify_one();
         self.thread.take().unwrap().joined();
     }

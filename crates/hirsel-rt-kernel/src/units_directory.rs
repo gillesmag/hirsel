@@ -18,7 +18,10 @@ impl Chunk {
     }
 
     fn get(&self, id: u32) -> Option<UnitPin> {
-        self.0.lock().unwrap()[id as usize % CHUNK].clone()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[id as usize % CHUNK]
+            .clone()
     }
 }
 
@@ -143,21 +146,34 @@ impl UnitDirectory {
                 .as_ref()
         };
         let chunk = pointers[chunk].get_or_init(|| Box::new(Chunk::new()));
-        let previous = chunk.0.lock().unwrap()[id as usize % CHUNK].replace(occupant);
+        let previous = chunk
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[id as usize % CHUNK]
+            .replace(occupant);
         debug_assert!(previous.is_none());
     }
 
     pub(super) fn next_generation(&self) -> u64 {
-        self.claims.lock().unwrap().next_generation
+        self.claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_generation
     }
 
     pub(super) fn open_admission(&self) {
-        self.claims.lock().unwrap().admitting = true;
+        self.claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .admitting = true;
     }
 
     pub(super) fn close_admission(&self) {
         let owners = {
-            let mut claims = self.claims.lock().unwrap();
+            let mut claims = self
+                .claims
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             claims.admitting = false;
             claims
                 .hosted
@@ -193,7 +209,10 @@ impl UnitDirectory {
     pub(super) fn wake_execution(&self, end: &crate::run_stop::RunEnd) {
         // Retirement and reuse cannot change the owner between this match and
         // the wake. A concurrently admitted Unit is already on its way to run.
-        let claims = self.claims.lock().unwrap();
+        let claims = self
+            .claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Both Generation and its RunEnd are offset-zero prefixes of Execution.
         let owner = std::ptr::from_ref(end).addr();
         for &id in claims.members.get(&owner).into_iter().flatten() {
@@ -207,8 +226,12 @@ impl UnitDirectory {
 
     /// Publish a finished helper's free record and release its live count.
     /// True when there is no further work and admission is closed.
+    #[expect(clippy::expect_used, reason = "a retiring Unit has a chunk")]
     pub(super) fn retire(&self, up: UnitPointer<Unit>) -> bool {
-        let mut claims = self.claims.lock().unwrap();
+        let mut claims = self
+            .claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: retirement owns this live record until it publishes the spare.
         let key = ptr::from_ref(unsafe { &*up.0 }.execution()).addr();
         let last = claims.hosted.get_mut(&key).is_some_and(|owner| {
@@ -226,7 +249,11 @@ impl UnitDirectory {
         claims.leave(ptr::from_ref(unit.execution()).addr(), key.slot());
         let abandoned = unit.take_dispatch();
         let chunk = self.chunk(key.slot()).expect("retiring Unit");
-        let occupant = chunk.0.lock().unwrap()[key.slot() as usize % CHUNK].take();
+        let occupant = chunk
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[key.slot() as usize % CHUNK]
+            .take();
         if let Some(next) = key.generation().checked_add(1) {
             claims.spare.push(UnitKey::new(key.slot(), next));
         }
@@ -292,6 +319,7 @@ impl Unit {
     }
 
     /// The claim owner takes the dispatch the last one left.
+    #[expect(clippy::expect_used, reason = "a parked owner has extensions")]
     pub(super) fn take_dispatch(&self) -> Dispatch {
         let wake = self.wake();
         let kind = wake.dispatch.load(Ordering::Relaxed);
@@ -315,6 +343,7 @@ impl Unit {
 
 /// # Safety
 /// `owner` is the one owner set_dispatch parked for `kind`.
+#[expect(clippy::unreachable, reason = "only these kinds are parked")]
 pub(super) unsafe fn parked_owner(kind: u8, owner: usize) -> Dispatch {
     // SAFETY: the caller transfers the owner.
     unsafe {
@@ -375,7 +404,11 @@ pub fn spawn_job(job: Job) -> Result<(), SpawnErr> {
     let spawner = unsafe { &*cur() };
     let execution = spawner.execution();
     let claim = {
-        let mut claims = p.units.claims.lock().unwrap();
+        let mut claims = p
+            .units
+            .claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if LIVE.load(Ordering::SeqCst) == 0 {
             drop(claims);
             crate::run_stop::stop_static(b"UnitAfterStop");
@@ -410,7 +443,11 @@ pub fn admit_root(
     let p = pool();
     let key = Arc::as_ptr(&execution).addr();
     let claim = {
-        let mut claims = p.units.claims.lock().unwrap();
+        let mut claims = p
+            .units
+            .claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !claims.admitting {
             return Err(std::io::ErrorKind::BrokenPipe.into());
         }
@@ -480,7 +517,11 @@ pub fn spawn_language_job(job: Job) {
 pub fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
     let p = pool();
     let key = {
-        let mut claims = p.units.claims.lock().unwrap();
+        let mut claims = p
+            .units
+            .claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let key = UnitKey::new(id, claims.first_generation);
         claims.join(ptr::from_ref(execution).addr(), key);
         key
@@ -496,6 +537,7 @@ pub fn create_unit(id: u32, execution: &crate::run_stop::Execution) {
 }
 
 impl Dispatch {
+    #[expect(clippy::unreachable, reason = "a suspended Unit has a stack")]
     pub(super) fn into_job(self) -> Option<Job> {
         match self {
             Self::Root => None,
@@ -521,6 +563,7 @@ impl Unit {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "creation stamps created_ns")]
 fn publish_unit(
     p: &Pool,
     unit: UnitPin,

@@ -66,6 +66,13 @@
 //! expired deadline fires within `BOUND` scheduler steps. A run fails when
 //! every thread waits with no timeout pending while a goal is unmet (stuck
 //! for ever), or when the bound passes.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "a model checker fails a schedule by panicking"
+)]
 use super::{
     USTATS, create_unit, current as this_unit, install_pool, maybe_yield, park as unit_park, pool,
     take_xready, wake_id, worker_main,

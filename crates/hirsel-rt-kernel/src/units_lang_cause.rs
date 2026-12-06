@@ -31,6 +31,7 @@ impl CrossedCause {
         causes.iter_cells().map(Self::pack).collect()
     }
 
+    #[expect(clippy::unwrap_used, reason = "a small capacity fits a seq")]
     pub(super) fn pack(cell: &Cell) -> Self {
         let cause = cell.cause();
         let StringMessage {
@@ -108,6 +109,7 @@ impl CrossedCause {
             ),
             kind => Cause::new(kind, c.site),
         };
+        #[expect(clippy::unwrap_used, reason = "a taped capacity fits a seq")]
         let (owned_message, message_charge) = if c.kind == cause::FAIL && c.capacity != 0 {
             (c.message, charge::seq(c.capacity, 1).unwrap())
         } else {

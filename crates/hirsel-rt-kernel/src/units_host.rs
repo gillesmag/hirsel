@@ -26,6 +26,7 @@ pub enum HostCall {
 }
 
 /// Leave the slot only when running inside the pool, then return the call's result.
+#[expect(clippy::unwrap_used, reason = "the call runs exactly once")]
 pub fn off_slot<T: Send>(class: HostCall, call: impl FnOnce() -> T + Send) -> T {
     let mut call = Some(call);
     let mut answer = None;
@@ -39,6 +40,7 @@ pub fn off_slot<T: Send>(class: HostCall, call: impl FnOnce() -> T + Send) -> T 
 /// Like `off_slot`, with a payer charge and stackful admission before work
 /// becomes visible. A generation end discards the result. The bounded call
 /// must finish without waiting for another Unit's host call.
+#[expect(clippy::unwrap_used, reason = "the call runs exactly once")]
 pub fn off_slot_charged<T: Send>(
     charge: Held,
     call: impl FnOnce() -> T + Send,
@@ -92,7 +94,7 @@ unsafe impl Sync for ChargedJob {}
 
 impl ChargedJob {
     fn finish(&self) {
-        *self.finished.lock().unwrap() = true;
+        *self.finished.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.drained.notify_one();
         // SAFETY: the caller holds an Arc and finishes this job only once.
         unsafe { Reply::complete(&raw const self.reply) };
@@ -117,12 +119,16 @@ impl ActiveCall {
         pool.helpers.cancel_queued(&self.job);
         // An abandoned Unit cannot park on its Reply. Before returning its
         // stack or dropping its charge, join any helper that took the call.
-        let finished = self.job.finished.lock().unwrap();
+        let finished = self
+            .job
+            .finished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         drop(
             self.job
                 .drained
                 .wait_while(finished, |finished| !*finished)
-                .unwrap(),
+                .unwrap_or_else(PoisonError::into_inner),
         );
     }
 }
@@ -196,7 +202,7 @@ impl Helpers {
         job: HostJob,
     ) -> Result<(), crate::run_stop::Stop> {
         let pool = &p.helpers;
-        let mut s = pool.state.lock().unwrap();
+        let mut s = pool.state.lock().unwrap_or_else(PoisonError::into_inner);
         let reserve = p.plan.reserved_system_threads;
         let total = p.plan.host_thread_capacity;
         let stack = p.plan.host_stack_bytes;
@@ -285,7 +291,7 @@ impl Helpers {
             return;
         }
         let removed = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let jobs = &mut s.lanes[0].jobs;
             jobs.iter()
                 .position(|queued| matches!(&queued.0, JobKind::Charged(held) if std::ptr::eq(held.as_ref(), job)))
@@ -301,7 +307,7 @@ impl Helpers {
         loop {
             let done = Completion(Some(job));
             done.execute();
-            let mut s = pool.state.lock().unwrap();
+            let mut s = pool.state.lock().unwrap_or_else(PoisonError::into_inner);
             s.peers -= 1;
             drop(done);
             s.idle_peers += 1;
@@ -313,7 +319,7 @@ impl Helpers {
             let (mut s, _) = pool
                 .peer_ready
                 .wait_timeout_while(s, wait, |s| !s.closing && s.peer_jobs.is_empty())
-                .unwrap();
+                .unwrap_or_else(PoisonError::into_inner);
             // The caller that handed over a call already counted this peer busy.
             match s.peer_jobs.pop_front() {
                 Some(next) => job = next,
@@ -328,14 +334,14 @@ impl Helpers {
     fn run(p: &Pool, which: usize) {
         let pool = &p.helpers;
         let seat = Seat { pool, which };
-        let mut s = pool.state.lock().unwrap();
+        let mut s = pool.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(job) = s.lanes[which].jobs.pop_front() {
                 drop(s);
                 let done = Completion(Some(job));
                 done.execute();
                 drop(done);
-                s = pool.state.lock().unwrap();
+                s = pool.state.lock().unwrap_or_else(PoisonError::into_inner);
                 continue;
             }
             if s.closing
@@ -348,7 +354,7 @@ impl Helpers {
                 .wait_timeout_while(s, Duration::from_millis(p.plan.host_idle_ms), |s| {
                     !s.closing && s.lanes[which].jobs.is_empty()
                 })
-                .unwrap();
+                .unwrap_or_else(PoisonError::into_inner);
             s = next;
             s.lanes[which].idle -= 1;
             if waited.timed_out() && s.lanes[which].jobs.is_empty() {
@@ -360,7 +366,7 @@ impl Helpers {
 
     pub(super) fn shutdown(&self) {
         let threads = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.closing = true;
             for lane in &self.ready {
                 lane.notify_all();
@@ -372,7 +378,7 @@ impl Helpers {
     }
 
     pub fn report(&self) -> (usize, usize, u64) {
-        let s = self.state.lock().unwrap();
+        let s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         (s.peak_live, s.peak_queued, s.spawn_deferred)
     }
 }
@@ -576,7 +582,7 @@ pub(super) fn run_off_slot_charged(
 
 pub(super) fn stop_pool(p: &Pool) {
     if !p.stop.swap(true, Ordering::SeqCst) {
-        for w in std::mem::take(&mut *p.idle.lock().unwrap()) {
+        for w in std::mem::take(&mut *p.idle.lock().unwrap_or_else(PoisonError::into_inner)) {
             p.nsleep.fetch_sub(1, Ordering::SeqCst);
             wake_slot(p, w);
         }

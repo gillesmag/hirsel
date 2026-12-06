@@ -46,8 +46,9 @@ impl<T> Mutex<T> {
     pub fn peek<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         self.inner.try_lock().ok().map(|g| f(&g))
     }
+    /// Never poisoned: the std signature keeps call sites alike in both builds.
     #[track_caller]
-    pub fn lock(&self) -> Result<MutexGuard<'_, T>, WouldBlock> {
+    pub fn lock(&self) -> std::sync::LockResult<MutexGuard<'_, T>> {
         let at = Location::caller();
         let Some((hooks, worker)) = LOCKS
             .get()

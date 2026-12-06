@@ -83,7 +83,21 @@ pub mod task_heap;
 pub mod tasks;
 pub mod telemetry;
 pub mod unit;
+// The panic deny sits on the declaration so the module keeps its length cap.
+#[deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 pub mod units;
+// The panic deny sits on the declaration so the module keeps its length cap.
+#[deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 pub mod units_lang;
 pub mod wake_phases;
 pub mod worker_fault;

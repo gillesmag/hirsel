@@ -279,6 +279,7 @@ impl Unit {
     /// The execution this Unit runs for: its entry, its base configuration
     /// and the record a stop of it is written to (PACK-13). Every Unit on
     /// the port's view runs for the same one.
+    #[expect(clippy::expect_used, reason = "a running Unit is published")]
     fn execution(&self) -> &crate::run_stop::Execution {
         // SAFETY: every Unit is the header record of its port allocation.
         let view = unsafe { UnitPin::port_of(self) }.run_view();
@@ -286,6 +287,7 @@ impl Unit {
         unsafe { &*ptr::with_exposed_provenance(execution) }
     }
 
+    #[expect(clippy::expect_used, reason = "a running Unit is published")]
     fn view(&self) -> Arc<crate::readiness::quiescence::RunView> {
         // SAFETY: as in execution.
         unsafe { UnitPin::port_of(self) }
@@ -415,6 +417,7 @@ unsafe fn start_turn(p: &Pool, ix: usize, u: &Unit) -> Result<UnitStack, crate::
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "a launched Unit has its launch")]
 pub(super) unsafe extern "C" fn unit_entry(a: *mut u8, _b: *mut u8) -> ! {
     // SAFETY: the directory pins the record through its terminal switch.
     unsafe {
@@ -538,12 +541,9 @@ impl Unit {
 
 fn work_waiting(p: &Pool, ix: usize) -> bool {
     p.work.queued(Ordering::Relaxed) != 0
-        || !p
-            .work
+        || p.work
             .private(ix)
-            .unwrap()
-            .load(Ordering::Relaxed)
-            .is_null()
+            .is_some_and(|slot| !slot.load(Ordering::Relaxed).is_null())
 }
 
 /// Spin only while a peer can make progress on another worker. Check work
@@ -727,7 +727,10 @@ fn notify_worker(p: &Pool, reserved: usize) {
         return;
     }
     if p.nsleep.load(Ordering::SeqCst) > 0 {
-        let idle = p.idle.lock().unwrap();
+        let idle = p
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !covered(p) {
             hand_search(p, idle);
         }

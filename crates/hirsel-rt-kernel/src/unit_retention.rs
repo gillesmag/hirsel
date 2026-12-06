@@ -27,6 +27,7 @@ impl<T> Stock<T> {
         self.idle.is_empty()
     }
 
+    #[expect(clippy::unwrap_used, reason = "the found index is in range")]
     fn take(&mut self, mut fits: impl FnMut(&T) -> bool) -> Option<(T, usize)> {
         let Some(index) = self.idle.iter().rposition(|(item, _, _)| fits(item)) else {
             if self.stats {
@@ -131,6 +132,7 @@ impl Retention {
 
     /// The oldest item kept before `cutoff`, leaving the newest `warm.0` unit
     /// stacks and `warm.1` task stacks in stock.
+    #[expect(clippy::unwrap_used, reason = "a found oldest entry pops")]
     pub(super) fn pop_oldest(
         &mut self,
         cutoff: u64,
