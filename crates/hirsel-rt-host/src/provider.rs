@@ -43,6 +43,13 @@ pub const WITHDRAWN: Outcome = Outcome {
 /// # Safety
 /// Context is running.
 pub unsafe fn withdrawn(context: *mut Context, site: u64) -> Outcome {
+    unsafe { bounds(context, site) }
+}
+
+/// An operand outside what its operation admits stops the run with `Bounds`.
+/// # Safety
+/// Context is running.
+pub unsafe fn bounds(context: *mut Context, site: u64) -> Outcome {
     // SAFETY: a running context records the cause.
     unsafe { causes::record(&mut *context, cause::Cause::new(cause::BOUNDS, site)) };
     Outcome::CANCELLED

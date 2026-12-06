@@ -112,7 +112,7 @@ unsafe fn mac(
     tag: Option<*const Buffer>,
     out: *mut u8,
     site: u64,
-    profile: MacProfile,
+    profile: Option<MacProfile>,
 ) -> Outcome {
     // SAFETY: the entry points pin the Secret and all carriers.
     unsafe {
@@ -126,6 +126,11 @@ unsafe fn mac(
         if !secret.policy.uses().permits(needed) {
             return crate::net::DENIED;
         }
+        // A JwsMacAlg outside its cases stops the run with Bounds after the
+        // policy check, as the evaluator does.
+        let Some(profile) = profile else {
+            return crate::provider::bounds(context, site);
+        };
         let data = crate::tls::bytes(&*data);
         let algorithm = profile.algorithm();
         if !hirsel_rt_kernel::steps::take_work(
@@ -181,7 +186,7 @@ pub unsafe extern "C" fn hirsel_core_secret_hmac_sha1(
             None,
             out,
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha1),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha1)),
         )
     }
 }
@@ -204,7 +209,7 @@ pub unsafe extern "C" fn hirsel_core_secret_verify_hmac_sha1(
             Some(tag),
             std::ptr::null_mut(),
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha1),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha1)),
         )
     }
 }
@@ -227,7 +232,7 @@ pub unsafe extern "C" fn hirsel_core_secret_hmac_sha256(
             None,
             out,
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha256),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha256)),
         )
     }
 }
@@ -250,7 +255,7 @@ pub unsafe extern "C" fn hirsel_core_secret_verify_hmac_sha256(
             Some(tag),
             std::ptr::null_mut(),
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha256),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha256)),
         )
     }
 }
@@ -273,7 +278,7 @@ pub unsafe extern "C" fn hirsel_core_secret_hmac_sha384(
             None,
             out,
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha384),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha384)),
         )
     }
 }
@@ -296,7 +301,7 @@ pub unsafe extern "C" fn hirsel_core_secret_verify_hmac_sha384(
             Some(tag),
             std::ptr::null_mut(),
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha384),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha384)),
         )
     }
 }
@@ -319,7 +324,7 @@ pub unsafe extern "C" fn hirsel_core_secret_hmac_sha512(
             None,
             out,
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha512),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha512)),
         )
     }
 }
@@ -342,14 +347,14 @@ pub unsafe extern "C" fn hirsel_core_secret_verify_hmac_sha512(
             Some(tag),
             std::ptr::null_mut(),
             site,
-            MacProfile::Raw(HmacAlgorithm::Sha512),
+            Some(MacProfile::Raw(HmacAlgorithm::Sha512)),
         )
     }
 }
 
 /// # Safety
 /// The Secret is live, `data` is pinned, and `out` is writable for 64 bytes.
-/// `alg` is a JwsMacAlg case.
+/// An `alg` outside the JwsMacAlg cases stops the run with Bounds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_sign(
     context: *mut Context,
@@ -359,9 +364,7 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_sign(
     alg: u64,
     site: u64,
 ) -> Outcome {
-    let Some(algorithm) = HmacAlgorithm::from_jws_case(alg) else {
-        return crate::net::DENIED;
-    };
+    let algorithm = HmacAlgorithm::from_jws_case(alg);
     unsafe {
         let outcome = mac(
             context,
@@ -370,9 +373,12 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_sign(
             None,
             out,
             site,
-            MacProfile::Jws(algorithm),
+            algorithm.map(MacProfile::Jws),
         );
-        if outcome.status == 0 && outcome.error == IoError::OK {
+        if let Some(algorithm) = algorithm
+            && outcome.status == 0
+            && outcome.error == IoError::OK
+        {
             let len = algorithm.tag_len();
             out.add(len).write_bytes(0, 64 - len);
         }
@@ -381,7 +387,8 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_sign(
 }
 
 /// # Safety
-/// The Secret is live, both input carriers are pinned, and `alg` is a JwsMacAlg case.
+/// The Secret is live and both input carriers are pinned. An `alg` outside
+/// the JwsMacAlg cases stops the run with Bounds.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_verify(
     context: *mut Context,
@@ -391,9 +398,6 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_verify(
     alg: u64,
     site: u64,
 ) -> Outcome {
-    let Some(algorithm) = HmacAlgorithm::from_jws_case(alg) else {
-        return crate::net::DENIED;
-    };
     unsafe {
         mac(
             context,
@@ -402,7 +406,7 @@ pub unsafe extern "C" fn hirsel_core_secret_jws_hmac_verify(
             Some(tag),
             std::ptr::null_mut(),
             site,
-            MacProfile::Jws(algorithm),
+            HmacAlgorithm::from_jws_case(alg).map(MacProfile::Jws),
         )
     }
 }
