@@ -616,7 +616,7 @@ fn stack_pitr_real_runner_candidate_open(
         fail("Catalog killed real Runner gen 1 on PlaceOpened")
     }
     pump(mut fx, take go_open1)
-    let pending = stack_archive_decision(fx, plan1.request)
+    let pending = stack_archive_decision(fx, plan1.opening)
     let proof_sig = fleet_signed_by_key(
         rnd,
         store.archive_policy_decision_message(pending.cut.decision),
@@ -655,7 +655,7 @@ fn stack_pitr_real_runner_candidate_open(
     }
     let g1 = option.unwrap(must(group_row(fx.h, "control"), "group"))
     let created_intent = option.unwrap(must(archive_intent(fx.h, g1.incarnation), "intent"))
-    let installed_decision = plan_bytes(stack_archive_decision(fx, created_intent.request))
+    let installed_decision = plan_bytes(stack_archive_decision(fx, created_intent.opening))
 
     // Release 2 (image_three keeping pitr_days = Some(30)): drive Describe/Snapshot/Preview/
     // Export/Prepare/Import against REAL Runner gen 1 and real describe/prepare helpers.
@@ -840,7 +840,7 @@ fn stack_pitr_real_runner_candidate_open(
     }
     let after_intent = option.unwrap(must(archive_intent(fx.h, g2.incarnation), "intent"))
     if plan_bytes(after_intent) != plan_bytes(created_intent)
-        || plan_bytes(stack_archive_decision(fx, created_intent.request)) != installed_decision {
+        || plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed_decision {
         fail("real Runner candidate open changed the archive intent or installed decision")
     }
     let _ = channel.try_send(cand_stop, ())

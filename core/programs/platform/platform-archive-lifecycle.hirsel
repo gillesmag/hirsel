@@ -89,7 +89,10 @@ fn archive_decision(
     }
     let reader = st(store.reader(h.db))?
     let snap = store.snapshot(h.db)
-    let pending = st(store.get(reader, snap, h.t.archive_decisions, request))?
+    let row = st(store.get(reader, snap, h.t.requests, request))? ?=> |_| Missing("archive request")
+    let intent = st(store.get(reader, snap, h.t.archive_intents, row.group.incarnation))?
+        ?=> |_| Missing("archive intent")
+    let pending = st(store.get(reader, snap, h.t.archive_decisions, opening_key(intent.opening)))?
         ?=> |_| Missing("durable archive decision")
     let cut = view pending.cut
     {
@@ -112,6 +115,7 @@ fn archive_decision(
             || serving.assignment_generation != a.generation
             || a.group_incarnation != g.incarnation
             || enrolled(h) != Some(serving.node)
+            || cut.decision.request != request
             || cut.activation.binding != binding
             || cut.activation.store_id != cut.decision.store_id {
             return Error(Denied("archive decision does not belong to the current serving cut"))

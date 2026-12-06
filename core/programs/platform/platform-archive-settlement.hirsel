@@ -6,6 +6,23 @@ type ArchiveLaunchPlan: codec + send {
     signature: Option[Bytes]
 }
 
+// One archive policy decision of a group incarnation: its policy revision.
+type ArchiveDecisionKey: codec + key + send {
+    incarnation: u64,
+    revision: u64
+}
+
+fn decision_key(
+    binding: store.ArchiveBinding,
+    policy: store.ArchiveRetentionPolicy,
+) -> ArchiveDecisionKey {
+    ArchiveDecisionKey(incarnation: binding.group_incarnation, revision: policy.revision)
+}
+
+fn opening_key(opening: store.ArchiveOpen) -> ArchiveDecisionKey {
+    decision_key(opening.binding, opening.policy)
+}
+
 type PendingArchiveCut: codec + send {
     cut: operator.ArchiveCatalogCut,
     opened: runner.PlaceReady,
@@ -43,7 +60,7 @@ fn archive_opened(
             reader,
             store.snapshot(h.db),
             h.t.archive_decisions,
-            plan.request,
+            opening_key(plan.opening),
         ))?
             ?=> |_| Denied("archive activation differs from the serving selection")
         if option.is_none(decision.receipt)
@@ -72,7 +89,7 @@ fn archive_opened(
         reader,
         store.snapshot(h.db),
         h.t.archive_decisions,
-        plan.request,
+        opening_key(plan.opening),
     ))? {
         Some(prior) => option.is_some(prior.receipt),
         None => false,
@@ -122,7 +139,8 @@ fn archive_opened(
             (store.copy_env(tables), store.copy_env(cut), store.copy_env(ready), candidate),
             fn(mut tx, env) -> Result[bool, Refused] {
                 let d = view env.1.decision.request
-                let found = st(store.fetch(tx, env.0.archive_decisions, d))?
+                let key = decision_key(env.1.decision.binding, env.1.decision.policy)
+                let found = st(store.fetch(tx, env.0.archive_decisions, key))?
                 // A cutover candidate opens under the incarnation's installed decision and
                 // never commits or proves one of its own.
                 if env.3 {
@@ -155,7 +173,7 @@ fn archive_opened(
                     if prior.cut.serving != env.1.serving {
                         prior.cut.serving = clone(env.1.serving)
                         prior.opened = clone(env.2)
-                        st(store.put(mut tx, env.0.archive_decisions, d, prior))?
+                        st(store.put(mut tx, env.0.archive_decisions, key, prior))?
                     }
                     return Ok(false)
                 }
@@ -165,7 +183,7 @@ fn archive_opened(
                 st(store.put(
                     mut tx,
                     env.0.archive_decisions,
-                    d,
+                    key,
                     PendingArchiveCut(
                         cut: clone(env.1),
                         opened: clone(env.2),
@@ -331,7 +349,7 @@ fn archive_policy_proof(
         reader,
         store.snapshot(h.db),
         h.t.archive_decisions,
-        proof.decision.request,
+        decision_key(proof.decision.binding, proof.decision.policy),
     ))?
         ?=> |_| Missing("durable archive decision")
     let fleet = pinned_seed(h) ?=> |_| Missing("Fleet signer")
@@ -349,7 +367,7 @@ fn archive_policy_proof(
         None,
         (store.copy_env(h.t.archive_decisions), store.copy_env(proof)),
         fn(mut tx, e) -> Result[(), Refused] {
-            let d = view e.1.decision.request
+            let d = decision_key(e.1.decision.binding, e.1.decision.policy)
             let mut saved = st(store.fetch(tx, e.0, d))? ?=> |_| Missing("durable archive decision")
             if let Some(prior) = view saved.proof {
                 if prior != e.1 {
@@ -391,7 +409,7 @@ fn settle_archive_policy(
         None,
         (store.copy_env(h.t.archive_decisions), store.copy_env(installed)),
         fn(mut tx, e) -> Result[runner.PlaceReady, Refused] {
-            let d = view e.1.decision.request
+            let d = decision_key(e.1.decision.binding, e.1.decision.policy)
             let mut pending = st(store.fetch(tx, e.0, d))?
                 ?=> |_| Missing("durable archive decision")
             if option.is_none(pending.proof)
@@ -487,7 +505,12 @@ fn edit_policy_refusal(
     let settled = match store.reader(h.db) {
         Ok(
             reader,
-        ) => match store.get(reader, store.snapshot(h.db), h.t.archive_decisions, intent.request) {
+        ) => match store.get(
+            reader,
+            store.snapshot(h.db),
+            h.t.archive_decisions,
+            opening_key(intent.opening),
+        ) {
             Ok(Some(found)) => option.is_some(found.receipt),
             _ => false,
         },
@@ -665,7 +688,7 @@ fn archive_start(
         ?=> |_| Missing("active archive attachment")
     let a = st(store.get(reader, snap, h.t.assignments, name))?
         ?=> |_| Missing("archive assignment")
-    let retained = st(store.get(reader, snap, h.t.archive_decisions, intent.request))?
+    let retained = st(store.get(reader, snap, h.t.archive_decisions, opening_key(intent.opening)))?
     let result_id: Option[(u64, u64)] = match retained {
         Some(prior) => Some((prior.cut.decision.store_id.hi, prior.cut.decision.store_id.lo)),
         None => g.store_id,

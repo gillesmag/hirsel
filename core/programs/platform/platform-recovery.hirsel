@@ -134,9 +134,13 @@ fn record_store(
                     if let Some(
                         intent,
                     ) = st(store.fetch(tx, call_env.4.archive_intents, found.incarnation))? {
-                        let request = view intent.request
-                        let cut = st(store.fetch(tx, call_env.4.archive_decisions, request))?
+                        let cut = st(store.fetch(
+                            tx,
+                            call_env.4.archive_decisions,
+                            opening_key(intent.opening),
+                        ))?
                             ?=> |_| Missing("durable archive cut")
+                        let request = view cut.cut.decision.request
                         let Some(receipt) = view cut.receipt else {
                             return Error(Missing("first archive policy receipt"))
                         }

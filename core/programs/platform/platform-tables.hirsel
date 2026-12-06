@@ -5,7 +5,9 @@ pub opaque type Tables {
     restored_groups: store.Table[u64, RestoredLaunch],
     bucket_places: store.Table[u64, u64],
     archive_authority: store.Cell[operator.ArchiveAuthority],
-    archive_decisions: store.Table[Bytes, PendingArchiveCut],
+    // Each group incarnation's archive policy decisions by revision; the archive intent's
+    // revision names the current one.
+    archive_decisions: store.Table[ArchiveDecisionKey, PendingArchiveCut],
     archive_plans: store.Table[u64, ArchiveLaunchPlan],
     archive_intents: store.Table[u64, ArchiveIntent],
     archive_proposals: store.Table[Bytes, ArchiveIntent],
@@ -107,7 +109,7 @@ pub fn declare_tables(mut d: store.Declare, before: store.Snapshot) -> Result[Ta
         archive_decisions: declared(
             mut d,
             "platform.archive_decisions",
-            std.codec.key_bytes(),
+            std.codec.key_of(),
             std.codec.of(),
         )?,
         archive_plans: declared(

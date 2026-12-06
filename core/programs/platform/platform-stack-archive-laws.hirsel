@@ -216,12 +216,17 @@ fn stack_archive_select(
     plan
 }
 
-fn stack_archive_decision(r: Rig, request: Bytes) -> PendingArchiveCut waits {
+fn stack_archive_decision(r: Rig, opening: store.ArchiveOpen) -> PendingArchiveCut waits {
     let reader = must(st(store.reader(r.h.db)), "reader")
     let Some(
         pending,
     ) = must(
-        st(store.get(reader, store.snapshot(r.h.db), r.h.t.archive_decisions, request)),
+        st(store.get(
+            reader,
+            store.snapshot(r.h.db),
+            r.h.t.archive_decisions,
+            opening_key(opening),
+        )),
         "archive decision",
     ) else {
         fail("the first open committed no archive decision")
@@ -234,11 +239,11 @@ fn stack_archive_decision(r: Rig, request: Bytes) -> PendingArchiveCut waits {
 fn stack_archive_install(
     mut r: Rig,
     rnd: Random,
-    request: Bytes,
+    opening: store.ArchiveOpen,
     place: launcher.Child,
     conn: u64,
 ) waits {
-    let pending = stack_archive_decision(r, request)
+    let pending = stack_archive_decision(r, opening)
     let signature = fleet_signed_by_key(
         rnd,
         store.archive_policy_decision_message(pending.cut.decision),
@@ -529,7 +534,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
                 list.new(),
             ),
         )
-        stack_archive_install(mut fx, rnd, plan.request, place, 470u64 + k)
+        stack_archive_install(mut fx, rnd, plan.opening, place, 470u64 + k)
         if registering(fx.h, name) {
             fail("\(name)'s creation did not complete after its archive receipt")
         }
@@ -552,7 +557,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
             "proposal",
         )
         assert(option.is_none(proposal))
-        let decision = stack_archive_decision(fx, intent.request)
+        let decision = stack_archive_decision(fx, intent.opening)
         if option.is_none(decision.receipt) {
             fail("\(names[k])'s archive decision has no receipt")
         }
@@ -614,7 +619,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
             fail("\(name)'s release moved the group to another Store")
         }
         // The candidate rides the installed decision: no new decision, and the receipt holds.
-        if plan_bytes(stack_archive_decision(fx, created[k].request)) != installed[k] {
+        if plan_bytes(stack_archive_decision(fx, created[k].opening)) != installed[k] {
             fail("\(name)'s release changed its installed archive decision")
         }
     }
@@ -805,13 +810,13 @@ fn stack_archive_single_root(
             list.new(),
         ),
     )
-    stack_archive_install(mut fx, rnd, plan.request, place, 470u64)
+    stack_archive_install(mut fx, rnd, plan.opening, place, 470u64)
     if registering(fx.h, "control") {
         fail("control creation did not settle")
     }
     let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
     let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
-    let installed = plan_bytes(stack_archive_decision(fx, intent.request))
+    let installed = plan_bytes(stack_archive_decision(fx, intent.opening))
     SingleArchiveRig(
         fx: take fx,
         clock,
@@ -941,7 +946,7 @@ fn stack_pitr_cutover_survives_catalog_restart_after_signature(
     if plan_bytes(after_intent) != plan_bytes(created_intent) {
         fail("Catalog restart cutover changed the archive intent")
     }
-    if plan_bytes(stack_archive_decision(fx2, created_intent.request)) != installed {
+    if plan_bytes(stack_archive_decision(fx2, created_intent.opening)) != installed {
         fail("Catalog restart cutover changed the installed archive decision")
     }
     result.unwrap(task.join(take peer))
@@ -1034,7 +1039,7 @@ fn stack_pitr_old_ends_before_selection_signature(
     }
     let after_intent = option.unwrap(must(archive_intent(fx.h, g0.incarnation), "intent"))
     if plan_bytes(after_intent) != plan_bytes(created_intent)
-        || plan_bytes(stack_archive_decision(fx, created_intent.request)) != installed {
+        || plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed {
         fail("OLD's pre-signature abort changed the archive intent or installed decision")
     }
     result.unwrap(task.join(take peer))
@@ -1143,7 +1148,7 @@ fn stack_pitr_lost_selection_settles_as_refusal(
     }
     let after_intent = option.unwrap(must(archive_intent(fx.h, g0.incarnation), "intent"))
     if plan_bytes(after_intent) != plan_bytes(created_intent)
-        || plan_bytes(stack_archive_decision(fx, created_intent.request)) != installed {
+        || plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed {
         fail("lost selection recovery changed the archive intent or installed decision")
     }
     result.unwrap(task.join(take peer))
