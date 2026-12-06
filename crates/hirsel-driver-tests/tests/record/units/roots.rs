@@ -640,8 +640,9 @@ pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 ///   stream 1 and node 2, the payload 42 with no parts;
 /// - the close of inbox g+1: the helper cleaned the last client;
 /// - the helper end: ordinal g+3, the result 7 as 8 plain bytes and no
-///   parts, and one survivor: kind 1, stream 1, ordinal 2, amount 48, the
-///   node's charge round8(8 + 40) (budgets.md, `Shared` node);
+///   parts, residual 0, no run grants, and one survivor: kind 1, stream 1,
+///   ordinal 2, amount 48, the node's charge round8(8 + 40) (budgets.md,
+///   `Shared` node);
 /// - the root's drop of `t`, the last holder: home has ended and forwards to
 ///   the root, so the root takes `shared release` (7, stream 1, node 2), the
 ///   survivor it kept, at that drop (kind 0).
@@ -697,8 +698,9 @@ fn rl9_shared_survives_its_helper() {
         let end = [
             vec![4, g + 3, 0, 8, 7],
             vec![0; 7],
-            // No parts, residual 0 (no step bound), then one survivor.
-            vec![0, 0, 1, 1, 1, 0, 0, 0, 2, 48],
+            // No parts, residual 0 (no step bound), no run grants, then one
+            // survivor.
+            vec![0, 0, 0, 1, 1, 1, 0, 0, 0, 2, 48],
             vec![0; 7],
         ]
         .concat();

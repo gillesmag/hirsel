@@ -431,8 +431,8 @@ fn rl9_result_crosses_with_its_handles() {
         let end = [
             vec![4, g + 3, 0],
             result(&[g + 4, g + 5], g + 1),
-            // Residual 0 (no step bound), no survivors.
-            vec![0, 0],
+            // Residual 0 (no step bound), no run grants, no survivors.
+            vec![0, 0, 0],
         ]
         .concat();
         let item = [vec![0, g + 1, 8, 5], vec![0; 7], vec![0]].concat();
