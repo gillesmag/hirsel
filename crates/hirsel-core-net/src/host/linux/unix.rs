@@ -47,124 +47,213 @@ pub(crate) fn open_beneath(root: BorrowedFd<'_>, path: &CStr, flags: i32) -> io:
     Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
 }
 
-struct BindArgs {
+/// Clone a `CLONE_THREAD` helper that shares the caller's memory, descriptors
+/// and signal handlers but not its fs state, and run it entirely in assembly:
+/// `fchdir(dir)`, then `bind(socket, address, len)` retried on EINTR, then store
+/// the errno (0 on success) in `*errno` and `exit`. No Rust, libc or sanitizer
+/// code runs on the helper, so no interceptor or TLS user ever sees it.
+/// Returns the clone syscall result in the caller: the helper tid or `-errno`.
+///
+/// # Safety
+/// Every pointer must stay valid until the kernel clears `*ctid` to 0 on exit,
+/// `stack_top` must be the top of a private mapping, and every signal must be
+/// blocked on the calling thread so the helper starts with a full mask.
+#[cfg(target_arch = "x86_64")]
+unsafe fn clone_bind_helper(
+    stack_top: *mut u8,
+    ctid: *mut i32,
     dir: RawFd,
     socket: RawFd,
-    address: libc::sockaddr_un,
+    address: *const libc::sockaddr_un,
     len: libc::socklen_t,
-    errno: AtomicI32,
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-unsafe fn raw_syscall3(nr: i64, a1: usize, a2: usize, a3: usize) -> isize {
+    errno: *mut i32,
+) -> isize {
     let ret: isize;
-    // SAFETY: caller supplies a valid Linux x86_64 syscall number and arguments.
+    // SAFETY: the caller upholds the contract above; the helper path never
+    // returns into Rust, and the caller's path clobbers only rax, rcx and r11.
     unsafe {
         core::arch::asm!(
             "syscall",
-            inlateout("rax") nr as isize => ret,
-            in("rdi") a1,
-            in("rsi") a2,
-            in("rdx") a3,
-            out("rcx") _,
-            out("r11") _,
+            "test rax, rax",
+            "jnz 5f",
+            "mov eax, {fchdir}",
+            "mov rdi, r12",
+            "syscall",
+            "test rax, rax",
+            "jnz 4f",
+            "3:",
+            "mov eax, {bind}",
+            "mov rdi, r13",
+            "mov rsi, r14",
+            "mov rdx, r15",
+            "syscall",
+            "cmp rax, -{eintr}",
+            "je 3b",
+            "4:",
+            "neg eax",
+            "mov dword ptr [r9], eax",
+            "mov eax, {exit}",
+            "xor edi, edi",
+            "syscall",
+            "ud2",
+            "5:",
+            fchdir = const libc::SYS_fchdir,
+            bind = const libc::SYS_bind,
+            exit = const libc::SYS_exit,
+            eintr = const libc::EINTR,
+            inlateout("rax") libc::SYS_clone as isize => ret,
+            in("rdi") HELPER_FLAGS,
+            in("rsi") stack_top,
+            in("rdx") ctid,
+            in("r10") ctid,
+            in("r8") 0usize,
+            in("r9") errno,
+            in("r12") dir as isize,
+            in("r13") socket as isize,
+            in("r14") address,
+            in("r15") len as usize,
+            lateout("rcx") _,
+            lateout("r11") _,
             options(nostack),
         );
     }
     ret
 }
 
+/// See the x86_64 version. aarch64 `clone` takes `(flags, stack, ptid, tls, ctid)`.
 #[cfg(target_arch = "aarch64")]
-#[inline(always)]
-unsafe fn raw_syscall3(nr: i64, a1: usize, a2: usize, a3: usize) -> isize {
+unsafe fn clone_bind_helper(
+    stack_top: *mut u8,
+    ctid: *mut i32,
+    dir: RawFd,
+    socket: RawFd,
+    address: *const libc::sockaddr_un,
+    len: libc::socklen_t,
+    errno: *mut i32,
+) -> isize {
     let ret: isize;
-    // SAFETY: caller supplies a valid Linux aarch64 syscall number and arguments.
+    // SAFETY: the caller upholds the contract above; the helper path never
+    // returns into Rust, and the caller's path clobbers only x0.
     unsafe {
         core::arch::asm!(
             "svc #0",
-            in("x8") nr,
-            inlateout("x0") a1 as isize => ret,
-            in("x1") a2,
-            in("x2") a3,
+            "cbnz x0, 5f",
+            "mov x0, x9",
+            "mov x8, #{fchdir}",
+            "svc #0",
+            "cbnz x0, 4f",
+            "3:",
+            "mov x0, x10",
+            "mov x1, x11",
+            "mov x2, x12",
+            "mov x8, #{bind}",
+            "svc #0",
+            "cmn x0, #{eintr}",
+            "b.eq 3b",
+            "4:",
+            "neg w0, w0",
+            "str w0, [x13]",
+            "mov x0, #0",
+            "mov x8, #{exit}",
+            "svc #0",
+            "brk #0",
+            "5:",
+            fchdir = const libc::SYS_fchdir,
+            bind = const libc::SYS_bind,
+            exit = const libc::SYS_exit,
+            eintr = const libc::EINTR,
+            in("x8") libc::SYS_clone,
+            inlateout("x0") HELPER_FLAGS => ret,
+            in("x1") stack_top,
+            in("x2") ctid,
+            in("x3") 0usize,
+            in("x4") ctid,
+            in("x9") dir as isize,
+            in("x10") socket as isize,
+            in("x11") address,
+            in("x12") len as usize,
+            in("x13") errno,
             options(nostack),
         );
     }
     ret
 }
 
-extern "C" fn bind_worker(arg: *mut libc::c_void) -> libc::c_int {
-    // SAFETY: `arg` points to a live `BindArgs` owned by the waiting caller,
-    // all signals are masked on this thread, and raw syscalls do not touch TLS.
-    unsafe {
-        let args = &*arg.cast::<BindArgs>();
-        let mut rc = raw_syscall3(libc::SYS_fchdir, args.dir as usize, 0, 0);
-        if rc == 0 {
-            loop {
-                rc = raw_syscall3(
-                    libc::SYS_bind,
-                    args.socket as usize,
-                    (&raw const args.address).addr(),
-                    args.len as usize,
-                );
-                if rc != -(libc::EINTR as isize) {
-                    break;
-                }
-            }
-        }
-        let errno = if rc < 0 { rc.wrapping_neg() as i32 } else { 0 };
-        args.errno.store(errno, Ordering::Release);
-    }
-    0
+/// Set this thread's signal mask with the raw syscall, so every signal,
+/// including the ones glibc's `pthread_sigmask` reserves, is covered.
+fn set_signal_mask(mask: &u64, saved: Option<&mut u64>) {
+    let saved = saved.map_or(std::ptr::null_mut(), std::ptr::from_mut);
+    // SAFETY: both masks are live 8-byte kernel sigsets.
+    let rc = unsafe {
+        libc::syscall(
+            libc::SYS_rt_sigprocmask,
+            libc::SIG_SETMASK,
+            std::ptr::from_ref(mask),
+            saved,
+            size_of::<u64>(),
+        )
+    };
+    assert_eq!(rc, 0, "rt_sigprocmask refused a valid mask");
 }
 
 /// Bind only the leaf, so even the longest socket name fits in sun_path.
 /// A helper thread cloned without `CLONE_FS` shares the socket with the caller,
 /// keeps a private cwd without calling `unshare`, and creates no child process.
 /// Linux bind creates the final component exclusively, including against symlinks.
+/// The call returns once the kernel has cleared the helper's tid word; its tid
+/// can still be listed in `/proc/self/task` briefly after that.
 pub(crate) fn bind_in(socket: BorrowedFd<'_>, dir: BorrowedFd<'_>, leaf: &CStr) -> io::Result<()> {
-    const { assert!(align_of::<u128>() >= 16) };
     let (address, len) = crate::unix::unix_address(leaf)?;
-    let mut args = BindArgs {
-        dir: dir.as_raw_fd(),
-        socket: socket.as_raw_fd(),
-        address,
-        len,
-        errno: AtomicI32::new(libc::EIO),
+    // SAFETY: sysconf has no preconditions.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+    let size = page + HELPER_STACK;
+    // SAFETY: a fresh anonymous mapping; the lowest page stays PROT_NONE as a guard.
+    let base = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            size,
+            libc::PROT_NONE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_STACK,
+            -1,
+            0,
+        )
     };
-    let mut stack = vec![0u128; 512];
+    if base == libc::MAP_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    let stack = Mapping { base, size };
+    // SAFETY: the range above the guard page lies inside the mapping.
+    if unsafe {
+        libc::mprotect(
+            base.cast::<u8>().add(page).cast(),
+            HELPER_STACK,
+            libc::PROT_READ | libc::PROT_WRITE,
+        )
+    } < 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let errno = AtomicI32::new(0);
     let ctid = AtomicI32::new(0);
-    let flags = libc::CLONE_VM
-        | libc::CLONE_FILES
-        | libc::CLONE_SIGHAND
-        | libc::CLONE_THREAD
-        | libc::CLONE_PARENT_SETTID
-        | libc::CLONE_CHILD_CLEARTID;
-    // Block signals across clone so the helper thread inherits an all-blocked
-    // mask and never runs a signal handler on its private stack without TLS.
-    // SAFETY: `stack` and `args` remain live and pinned until `ctid` clears to 0.
-    let (tid, clone_err) = unsafe {
-        let mut all = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-        let mut saved = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-        libc::sigfillset(all.as_mut_ptr());
-        libc::pthread_sigmask(libc::SIG_SETMASK, all.as_ptr(), saved.as_mut_ptr());
-        let top = stack.as_mut_ptr().add(stack.len()).cast::<libc::c_void>();
-        let ctid_ptr = ctid.as_ptr();
-        let tid = libc::clone(
-            bind_worker,
-            top,
-            flags,
-            (&raw mut args).cast::<libc::c_void>(),
-            ctid_ptr,
-            std::ptr::null_mut::<libc::c_void>(),
-            ctid_ptr,
-        );
-        let err = (tid < 0).then(io::Error::last_os_error);
-        libc::pthread_sigmask(libc::SIG_SETMASK, saved.as_ptr(), std::ptr::null_mut());
-        (tid, err)
+    // Block every signal across clone so the helper inherits a full mask.
+    let mut saved = 0u64;
+    set_signal_mask(&!0, Some(&mut saved));
+    // SAFETY: the mapping, address, errno and ctid outlive the helper, which
+    // the wait below observes exiting; all signals are blocked here.
+    let tid = unsafe {
+        clone_bind_helper(
+            base.cast::<u8>().add(size),
+            ctid.as_ptr(),
+            dir.as_raw_fd(),
+            socket.as_raw_fd(),
+            &raw const address,
+            len,
+            errno.as_ptr(),
+        )
     };
-    if let Some(err) = clone_err {
-        return Err(err);
+    set_signal_mask(&saved, None);
+    if tid < 0 {
+        return Err(io::Error::from_raw_os_error(tid.wrapping_neg() as i32));
     }
     while ctid.load(Ordering::Acquire) != 0 {
         // SAFETY: `ctid` is a live aligned 32-bit word; `CLONE_CHILD_CLEARTID`
@@ -174,16 +263,41 @@ pub(crate) fn bind_in(socket: BorrowedFd<'_>, dir: BorrowedFd<'_>, leaf: &CStr) 
                 libc::SYS_futex,
                 ctid.as_ptr(),
                 libc::FUTEX_WAIT,
-                tid,
+                tid as i32,
                 std::ptr::null::<libc::timespec>(),
                 std::ptr::null::<u32>(),
                 0u32,
             );
         }
     }
-    match args.errno.load(Ordering::Acquire) {
+    drop(stack);
+    match errno.load(Ordering::Acquire) {
         0 => Ok(()),
         errno => Err(io::Error::from_raw_os_error(errno)),
+    }
+}
+
+/// A thread in this process sharing memory, descriptors and signal handlers,
+/// but not fs state; the kernel clears and wakes the tid word on exit.
+const HELPER_FLAGS: usize = (libc::CLONE_VM
+    | libc::CLONE_FILES
+    | libc::CLONE_SIGHAND
+    | libc::CLONE_THREAD
+    | libc::CLONE_PARENT_SETTID
+    | libc::CLONE_CHILD_CLEARTID) as usize;
+
+/// Usable stack above the guard page. The helper runs only syscalls.
+const HELPER_STACK: usize = 8 << 10;
+
+struct Mapping {
+    base: *mut libc::c_void,
+    size: usize,
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: this owns the whole mapping, and no helper is still running on it.
+        unsafe { libc::munmap(self.base, self.size) };
     }
 }
 

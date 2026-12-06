@@ -17,20 +17,20 @@ fn confined_bind_without_unshare() {
         k,
     };
     let ret = libc::BPF_RET | libc::BPF_K;
-    // Refuse both `unshare` and process-creating syscalls (`fork`/`vfork`/`clone3`
-    // and non-`CLONE_THREAD` `clone`) so `probe` and `bind_in` are proven to bind
+    // Refuse both `unshare` and process-creating syscalls (`fork`/`vfork` and
+    // non-`CLONE_THREAD` `clone`) so `probe` and `bind_in` are proven to bind
     // without `unshare(CLONE_FS)` and without spawning any child process.
+    // `clone3` reports ENOSYS so libc falls back to `clone`, whose flags it checks.
     let denied: &[i64] = &[
         libc::SYS_unshare,
-        libc::SYS_clone3,
         #[cfg(target_arch = "x86_64")]
         libc::SYS_fork,
         #[cfg(target_arch = "x86_64")]
         libc::SYS_vfork,
     ];
-    let mut filter = Vec::with_capacity(denied.len() + 6);
+    let mut filter = Vec::with_capacity(denied.len() + 8);
     filter.push(insn(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0, 0));
-    let deny_index = 1 + denied.len() + 3;
+    let deny_index = 1 + denied.len() + 5;
     for (idx, &nr) in denied.iter().enumerate() {
         let jt = (deny_index - (idx + 2)) as u8;
         filter.push(insn(
@@ -40,6 +40,18 @@ fn confined_bind_without_unshare() {
             nr as u32,
         ));
     }
+    filter.push(insn(
+        libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+        0,
+        1,
+        libc::SYS_clone3 as u32,
+    ));
+    filter.push(insn(
+        ret,
+        0,
+        0,
+        libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32,
+    ));
     filter.push(insn(
         libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
         0,

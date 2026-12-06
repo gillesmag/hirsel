@@ -5,9 +5,11 @@ use std::ffi::CStr;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::fs::File;
 use std::io;
+#[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
+use std::os::fd::AsRawFd;
 use std::os::fd::{BorrowedFd, OwnedFd};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::os::{fd::AsRawFd, unix::net::UnixListener};
+use std::os::unix::net::UnixListener;
 
 /// A pathname address leaves one byte for the terminator.
 pub const MAX_PATH_BYTES: usize =
