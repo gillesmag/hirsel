@@ -122,8 +122,15 @@ fn snapshot_rows_after(
 // or None when no index is building. A Unique key found under two primary
 // keys moves the index to Failed instead, and no entry of that chunk commits.
 // The chunk reads a Tiered table through the pager, so in-place repair needs
-// no Migrate on a Tiered store (STORE-SPEC §13.10).
+// no Migrate on a Tiered store (STORE-SPEC §13.10). A refusal that leaves
+// the store working owes `IndexBuild` until a step succeeds (§1.16 O6).
 pub fn index_build_step(mut db: Db, limit: u64) -> Result[Option[String], Error] waits {
+    let stepped = index_build_attempt(mut db, limit)
+    upkeep_owed(mut db, BuildJob, stepped)
+    stepped
+}
+
+fn index_build_attempt(mut db: Db, limit: u64) -> Result[Option[String], Error] waits {
     healthy(db)?
     if limit == 0 {
         return Error(Limit(Transaction))

@@ -25,7 +25,9 @@ pub opaque type Scrub {
     // §11.17: each faulted pack or live journal segment, for the Db's damage
     // sets. One slot per listed pack or segment, and a fault ends that unit's
     // tour, so a send never finds the queue full.
-    damage: Sender[manifest.ScrubDamage]
+    damage: Sender[manifest.ScrubDamage],
+    // The Db's `Scrub` owed cell (§1.16 O6).
+    owed: Latest[ScrubOwed]
 }
 
 pub type ScrubMode: key + send = Device | Buffered
@@ -222,6 +224,7 @@ pub fn begin_scrub_with_mode(mut db: Db, mode: ScrubMode) -> Result[Scrub, Error
         known: manifest.share_page_locations(manifest.pack_locations(disk_state(db).packs)),
         lease: take lease,
         damage: take damage,
+        owed: latest.handle(db.tend.owed.scrub),
     ))
 }
 
@@ -334,7 +337,30 @@ pub fn scrub_repair(mut db: Db) -> Result[Option[Ticket], Error] waits {
 }
 
 // Reads at least one frame, then stops once budget bytes are read this step.
+// A refused step owes `Scrub` in the Db's cell until a step of any of its
+// tours succeeds (§1.16 O6). A tour never sees the store end, so only a
+// Poisoned refusal records nothing.
 pub fn scrub_step(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits {
+    let stepped = scrub_attempt(mut tour, budget)
+    match stepped {
+        Ok(_) => scrub_owed(tour, None),
+        Error(Poisoned(_)) => (),
+        Error(problem) => scrub_owed(tour, Some(error_owed_cause(problem))),
+    }
+    stepped
+}
+
+fn scrub_owed(tour: Scrub, wanted: Option[OwedCause]) {
+    let seen = latest.read(tour.owed)
+    if types.owed_moves(seen.cause, wanted) {
+        latest.publish(
+            tour.owed,
+            arc.new(ScrubOwed(cause: wanted, edges: int.saturating_add(seen.edges, 1))),
+        )
+    }
+}
+
+fn scrub_attempt(mut tour: Scrub, budget: u64) -> Result[ScrubReport, Error] waits {
     let mut faults: List[Fault] = list.new()
     let mut spent = 0u64
     // Unbounded: steps the scrub tour until its budget, packs, and live segments run out.

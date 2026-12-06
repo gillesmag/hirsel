@@ -302,3 +302,257 @@ fn test_tend2_cut_quantum_units() -> Result[(), String] waits {
     }
     Ok(())
 }
+
+// L-OW2 (STORE-SPEC §1.16 O6) for the upkeep jobs: each entry point refused
+// for a zero limit owes its duty for room, a repeat with the same cause moves
+// no edge, and its next step under a real limit pays it.
+@test
+fn upkeep_jobs_owed(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let (_, start) = attention_mark(db)
+    let mut mark = owed_law_check(db, None, start, false)?
+    for _ in 0u64 .. 2 {
+        let Error(Limit(_)) = index_build_step(mut db, 0) else {
+            fail("L-OW2: a build step under a zero limit was not refused")
+        }
+        mark = owed_law_check(db, Some(IndexBuild), mark, mark == start)?
+    }
+    let _ = index_build_step(mut db, 64)?
+    mark = owed_law_check(db, None, mark, true)?
+    let built = mark
+    for _ in 0u64 .. 2 {
+        let Error(
+            Limit(_),
+        ) = sweep_expired(mut db, Limits(rows: 0, byte_limit: 1048576, postings: 4096)) else {
+            fail("L-OW2: an expiry sweep under a zero limit was not refused")
+        }
+        mark = owed_law_check(db, Some(Expiry), mark, mark == built)?
+    }
+    let _ = sweep_expired(mut db, Limits(rows: 64, byte_limit: 1048576, postings: 4096))?
+    mark = owed_law_check(db, None, mark, true)?
+    let swept = mark
+    for _ in 0u64 .. 2 {
+        let Error(Limit(_)) = retain_step(mut db, 0) else {
+            fail("L-OW2: a retention slice under a zero limit was not refused")
+        }
+        mark = owed_law_check(db, Some(Retention), mark, mark == swept)?
+    }
+    let _ = retain_step(mut db, 64)?
+    let _ = owed_law_check(db, None, mark, true)?
+    Ok(())
+}
+
+// The owed fixture's tables: its source, and a gate whose row 0, while
+// present, is the fold's refusal.
+type OwedProjector {
+    source: Table[u64, u64],
+    gate: Table[u64, u64]
+}
+
+type OwedEnv: shareable + send {
+    image: Table[(u32, u64), Slot],
+    gate: Table[u64, u64]
+}
+
+// `projector_apply_law`, refused while the gate holds row 0.
+fn owed_gated_apply(mut tx: Tx, env: OwedEnv, mut page: FoldPage[u64, u64]) -> Result[(), Error] {
+    if let Some(_) = fetch(tx, env.gate, 0u64)? {
+        return Error(MigrationFault)
+    }
+    projector_apply_law(mut tx, env.image, mut page)
+}
+
+fn owed_gated_merge(
+    mut tx: Tx,
+    env: OwedEnv,
+    merge: Merge,
+    limits: Limits,
+) -> Result[Option[Bytes], Error] {
+    projector_merge_law(mut tx, env.image, merge, limits)
+}
+
+fn owed_gated_drop(
+    mut tx: Tx,
+    env: OwedEnv,
+    generation: u32,
+    limits: Limits,
+) -> Result[bool, Error] {
+    projector_drop_law(mut tx, env.image, generation, limits)
+}
+
+// The "fixture" projector over "source", folding through the gate, or the
+// same tables with no projector.
+fn owed_projector_declare(
+    mut db: Db,
+    mode: Mode,
+    registered: bool,
+) -> Result[OwedProjector, Error] waits {
+    let mut d = declare(db, mode)?
+    let cursor = projection(mut d, "fixture")?
+    let source_decl = declare_table(mut d, "source", std.codec.key_u64(), std.codec.of_u64())?
+    let source = finish(mut d, take source_decl)?
+    let gate_decl = declare_table(mut d, "gate", std.codec.key_u64(), std.codec.of_u64())?
+    let gate = finish(mut d, take gate_decl)?
+    let generation_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
+    let slots: std.codec.Codec[Slot] = std.codec.of()
+    let image_decl = declare_table(mut d, "image", generation_key, slots)?
+    let image = finish(mut d, take image_decl)?
+    if registered {
+        let folds: Fold[
+            OwedEnv,
+            u64,
+            u64,
+            Error,
+        ] = Fold(
+            env: OwedEnv(image: clone(image), gate: clone(gate)),
+            apply: code.describe(owed_gated_apply),
+            merge: code.describe(owed_gated_merge),
+            drop: code.describe(owed_gated_drop),
+        )
+        projector(
+            mut d,
+            cursor,
+            source,
+            Local,
+            folds,
+            Cadence(tail: 1, ratio: 1),
+            PROJECTOR_LAW_STEPS,
+        )?
+    }
+    let _ = seal(mut db, take d)?
+    Ok(OwedProjector(source: take source, gate: take gate))
+}
+
+// `tend` quanta until the projector's step refuses (true) or `tend` is idle.
+fn owed_project_refused(mut db: Db, limits: Limits) -> Result[bool, Error] waits {
+    for _ in 0u64 .. 64 {
+        match tend(mut db, limits) {
+            Ok(debt) => if let Idle = debt.did {
+                return Ok(false)
+            },
+            Error(Apply(_)) => return Ok(true),
+            Error(take problem) => return Error(projector_refusal(take problem)),
+        }
+    }
+    fail("L-OW2: tend neither refused the projector nor went idle")
+}
+
+// Closes the gate with a source row for the fold to meet, or opens it.
+fn owed_gate(
+    mut db: Db,
+    fixture: OwedProjector,
+    key: u64,
+    closed: bool,
+) -> Result[(), Error] waits {
+    let ok = if closed {
+        typed_put(mut db, fixture.gate, 0, 1) && typed_put(mut db, fixture.source, key, key)
+    } else {
+        let _ = run(
+            mut db,
+            None,
+            fixture.gate,
+            fn(mut tx, gate) -> Result[(), Error] {
+                let _ = delete(mut tx, gate, 0)?
+                Ok(())
+            },
+        )?
+        true
+    }
+    if !ok {
+        fail("L-OW2: a gate or source row did not commit")
+    }
+    Ok(())
+}
+
+// L-OW2 (STORE-SPEC §1.16 O6) for a projector: the step its fold refuses
+// owes `Projector("fixture")` as Refused. `tend` skipping it and a `rebuild`
+// leave it owed with no edge, and so does the rebuilt step that refuses
+// again; the step after the gate opens pays it, and a declaration that drops
+// the projector clears it.
+@test
+fn test_projector_owed(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let fixture = owed_projector_declare(mut db, Migrate, true)?
+    let limits = Limits(rows: 64, byte_limit: 1048576, postings: 4096)
+    for key in 0u64 .. 4 {
+        if !typed_put(mut db, fixture.source, key, key) {
+            fail("L-OW2: a source row did not commit")
+        }
+    }
+    if owed_project_refused(mut db, limits)? {
+        fail("L-OW2: the fold refused with the gate open")
+    }
+    let (_, start) = attention_mark(db)
+    let owes: Option[Duty] = Some(Projector(string.from("fixture")))
+    owed_gate(mut db, fixture, 4, true)?
+    if !owed_project_refused(mut db, limits)? {
+        fail("L-OW2: the fold did not refuse with the gate closed")
+    }
+    let mut mark = owed_law_check(db, owes, start, true)?
+    if owed_project_refused(mut db, limits)? {
+        fail("L-OW2: tend stepped a refused projector again before rebuild")
+    }
+    mark = owed_law_check(db, owes, mark, false)?
+    let _ = rebuild(mut db, "fixture")?
+    mark = owed_law_check(db, owes, mark, false)?
+    if !owed_project_refused(mut db, limits)? {
+        fail("L-OW2: the rebuilt fold did not refuse again")
+    }
+    mark = owed_law_check(db, owes, mark, false)?
+    owed_gate(mut db, fixture, 0, false)?
+    let _ = rebuild(mut db, "fixture")?
+    if owed_project_refused(mut db, limits)? {
+        fail("L-OW2: the fold refused with the gate open")
+    }
+    mark = owed_law_check(db, None, mark, true)?
+    owed_gate(mut db, fixture, 5, true)?
+    if !owed_project_refused(mut db, limits)? {
+        fail("L-OW2: the fold did not refuse with the gate closed again")
+    }
+    mark = owed_law_check(db, owes, mark, true)?
+    let _ = owed_projector_declare(mut db, Open, false)?
+    let _ = owed_law_check(db, None, mark, true)?
+    Ok(())
+}
+
+// L-OW2 (STORE-SPEC §1.16 O6) for Scrub: a step whose pack file is gone is
+// refused and owes Scrub as Transient (Io), a repeat moves no edge, and the
+// tour's next step once the file is back pays it.
+@test
+fn disk_test_scrub_owed(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let path = disk_test_directory(d)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, path, c, r, options)?
+    let _ = law_table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let t = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    scrub_fill(mut db, t, 200, 0)?
+    let _ = checkpoint(mut db)?
+    let mut listed = std.omap.range(
+        manifest.pack_locations(disk_state(db).packs).packs.values,
+        Unbounded,
+        Unbounded,
+    )
+    let Some((first, _)) = std.omap.next(mut listed) else {
+        return Error(MigrationFault)
+    }
+    let name = failure_result_from_rep(manifest.paged_pack_path(first))?
+    let (_, start) = attention_mark(db)
+    let mut tour = begin_scrub(mut db)?
+    failure_result_from_rep(manifest.disk_io(host.rename(path, name, "scrub-owed.held")))?
+    let mut mark = start
+    for _ in 0u64 .. 2 {
+        let Error(Io(_)) = scrub_step(mut tour, 1048576) else {
+            fail("L-OW2: a step whose pack file is gone was not refused as Io")
+        }
+        mark = owed_law_check(db, Some(Scrub), mark, mark == start)?
+    }
+    failure_result_from_rep(manifest.disk_io(host.rename(path, "scrub-owed.held", name)))?
+    let mut faults: List[Fault] = list.new()
+    let _ = scrub_to_end(mut tour, 1048576, mut faults)?
+    if list.len(faults) != 0 {
+        fail("L-OW2: the restored pack scrubbed with a fault")
+    }
+    let _ = owed_law_check(db, None, mark, true)?
+    drop(take tour)
+    close(take db)
+}

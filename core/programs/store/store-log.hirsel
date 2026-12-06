@@ -55,8 +55,15 @@ fn bind_retention(mut db: Db, take declared: List[catalog.LogRetention]) {
 // removing at most `limit` entries in all. None when no Log is over its
 // retention. It runs under an export lease: catch-up replays a data commit
 // (§3.5a). A Log that main's head no longer has (dropped or renamed away) is
-// skipped.
+// skipped. A refusal that leaves the store working owes `Retention` until a
+// slice succeeds (§1.16 O6).
 pub fn retain_step(mut db: Db, limit: u64) -> Result[Option[Ticket], Error] waits {
+    let trimmed = retain_attempt(mut db, limit)
+    upkeep_owed(mut db, RetentionJob, trimmed)
+    trimmed
+}
+
+fn retain_attempt(mut db: Db, limit: u64) -> Result[Option[Ticket], Error] waits {
     journal_poll(mut db)?
     healthy(db)?
     if limit == 0 {

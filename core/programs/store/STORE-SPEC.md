@@ -1180,7 +1180,8 @@ Each law identifies its independent oracle, counterexample and harness. Partial 
 
 ```hirsel signatures store/store
 pub type Duty: codec + shareable + send =
-    Reclaim | Cut | Archive | HeadPoll | StreamRetire | StreamCheckpoint | StreamRegister | StreamSettle(StoreId)
+    Reclaim | Cut | Archive | HeadPoll | IndexBuild | Expiry | Retention | Scrub | Projector(String)
+    | StreamRetire | StreamCheckpoint | StreamRegister | StreamSettle(StoreId)
 pub type OwedCause = status.OwedCause  // Permanent | Transient | Capacity | Corrupt | Refused
 pub type Owed: codec + shareable + send { duty: Duty, cause: OwedCause }
 pub fn attention(db: Db) -> Result[Attention, Error]
@@ -1198,15 +1199,21 @@ A **duty** is background work that the store must eventually do and that no appl
 | `Cut` | a due cut that no caller asked for: a `tend` cut quantum (TEND-1), a commit's backpressure (TEND-6), or the open-time forced cut (§12.11.5 step 7) | a cut publishes or installs, by any route, including `checkpoint` and the other cut-made operations | the journal grows towards `Full(Journal)` |
 | `Archive` | an archiver step (§15.7) | a step that returns | the recovery point falls behind |
 | `HeadPoll` | the idle head poll (§12, "The idle head poll") | a poll that answers, a `fresh_snapshot` probe that answers, or a head advance, which confirms the head as a poll does | a fenced holder can serve stale reads |
+| `IndexBuild` | `index_build_step` (§1.2) | a step that returns | indexes stay Backfilling and answer NotReady |
+| `Expiry` | `sweep_expired` (§1.2) | a sweep that returns | expired rows stay |
+| `Retention` | `retain_step` (§14.4a) | a slice that returns | Log entries past their `Keep(n)` stay |
+| `Scrub` | `scrub_step` on a tour the Db began (§11.17) | a step that returns | damage goes unfound |
+| `Projector(name)` | a step of projector `name`, run as a `tend` quantum (TEND-9) | a step of that projector that returns | its derived state stops; a Local projector's pin holds its packs |
 
-A Place's `owed` holds these four. A host stream's service owes `StreamRetire`, `StreamCheckpoint`, `StreamRegister` and `StreamSettle(StoreId)`, which `journal_owed` lists under the same rules (§12.11.8 "Owed work").
+A Place's `owed` holds these nine, with one `Projector` entry per registered projector that owes. A host stream's service owes `StreamRetire`, `StreamCheckpoint`, `StreamRegister` and `StreamSettle(StoreId)`, which `journal_owed` lists under the same rules (§12.11.8 "Owed work").
 
 **Rules.**
 - **O1 Record.** When an attempt at a duty fails or is refused and the store keeps working, the duty's owner records `Owed`. There is at most one entry per duty. A later failure replaces only `cause`.
 - **O2 Clear.** Only the duty's next success removes its entry. No timer and no operator command clears it. A new open starts with an empty list and finds the condition again by attempting.
 - **O3 Not health, not durable.** `Health` stays `Ok`, and commits, reads and acks are unchanged. The list is writer memory: no object, frame, register field or setting holds it. A failure that ends the store (a fence, poison, `Undecided`, a latch) goes to `Health` as before and records nothing.
 - **O4 No threshold, no clock.** The store states the fact. How long the duty has been owed is for the observer to measure, and when that warrants action is operator policy. `Owed` carries no time.
-- **O5 Mark.** `attention_mark` is a pair. Its first part moves on every schema commit, on every drift or demotion counted, on every archiver step and on every change of the observed archive positions. Its second part counts owed edges: it moves on every record, clear and change of cause, and on nothing else. Equal marks give equal answers, and a repeated failure with the same cause leaves the second part unchanged. `owed` lists its entries in `Duty` declaration order.
+- **O5 Mark.** `attention_mark` is a pair. Its first part moves on every schema commit, on every drift or demotion counted, on every archiver step and on every change of the observed archive positions. Its second part counts owed edges: it moves on every record, clear and change of cause, and on nothing else. Equal marks give equal answers, and a repeated failure with the same cause leaves the second part unchanged. `owed` lists its entries in `Duty` declaration order, and `Projector` entries in the order the declaration registered them.
+- **O6 Maintenance entry points record their own refusal.** `index_build_step`, `sweep_expired`, `retain_step`, `scrub_step` and a projector's step each record their duty when refused without ending the store, and clear it at their next success, whoever calls them. A scrub tour holds no Db, so it records in a cell it shares with the Db that began it. A projector step out of its bounds (`Stopped(OutOfTime)`) owes `Capacity`. The fold's own refusal (`Apply`, `Raised`) owes `Refused`, and a `Store` error takes the table below. `rebuild` makes a refused projector runnable again but pays nothing; its next step that returns does. A declaration that no longer registers a projector clears that projector's entry, with one edge. A declaration that keeps it keeps the entry until its next step returns.
 
 **Cause.** Each recorder derives `cause` from the attempt's error by one total table:
 
@@ -1219,6 +1226,8 @@ A Place's `owed` holds these four. A host stream's service owes `StreamRetire`, 
 | any other error | `Refused` |
 
 An archiver step whose `archive-head` write lost its reply decides it by an exact read of the head (§15.7). When that read is refused (`Remote(Fatal(_))`), the step returns the refusal, so `Archive` is owed as `Permanent`. Only a read that may still answer leaves the write `Undecided`. Law: `archive_cas_reconcile_fatal` in `store_archive_laws.hirsel` denies the reconcile read of a lost head create and requires the step's `Remote(Fatal(_))`, `Archive` as `Permanent`, and the next step clearing it.
+
+Laws (L-OW2, O6): `upkeep_jobs_owed` in `tend_quantum_laws.hirsel` refuses each of `index_build_step`, `sweep_expired` and `retain_step` twice for a zero limit and requires its duty as `Capacity`, one edge for the two refusals, and a clear with an edge at its next step under a real limit. `test_projector_owed` there closes a gate that the fold refuses on. It requires `Projector("fixture")` as `Refused` from that step, the same entry with no edge after a skipped quantum, a `rebuild` and a rebuilt step refused again, a clear once the gate opens and the projector steps, and a clear when a declaration drops the projector. `disk_test_scrub_owed` in `tend_quantum_laws.hirsel` moves a listed pack file away during a tour. It requires two `Io` refusals to owe `Scrub` as `Transient` with one edge, and the tour's next step, once the file is back, to clear it.
 
 `Attention` crosses units only in the Runner's same-build status image (RUNNER-SPEC §14.11 "What crosses"), so a new `Duty` variant changes no wire format.
 

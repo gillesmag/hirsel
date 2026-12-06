@@ -581,42 +581,67 @@ fn bucket_test_m2_reclaim_retry(c: Clock, r: Random, tasks: Tasks) -> Result[(),
 fn owed_law_entry(duty: Duty, seen: Owed) -> bool {
     match duty {
         // Every DELETE attempt of the pass dropped by the bucket.
-        Reclaim => match (seen.duty, seen.cause) {
+        Reclaim => match (clone(seen.duty), seen.cause) {
             (Reclaim, Transient) => true,
             _ => false,
         },
         // A cut quantum refused for room (L28).
-        Cut => match (seen.duty, seen.cause) {
+        Cut => match (clone(seen.duty), seen.cause) {
             (Cut, Capacity) => true,
             _ => false,
         },
         // A retained source entry missing inside the floor (L-A3).
-        Archive => match (seen.duty, seen.cause) {
+        Archive => match (clone(seen.duty), seen.cause) {
             (Archive, Corrupt) => true,
             _ => false,
         },
         // An idle poll the bucket answered 403 AccessDenied.
-        HeadPoll => match (seen.duty, seen.cause) {
+        HeadPoll => match (clone(seen.duty), seen.cause) {
             (HeadPoll, Permanent) => true,
             _ => false,
         },
+        // A build step refused for its zero row limit.
+        IndexBuild => match (clone(seen.duty), seen.cause) {
+            (IndexBuild, Capacity) => true,
+            _ => false,
+        },
+        // An expiry sweep refused for its zero row limit.
+        Expiry => match (clone(seen.duty), seen.cause) {
+            (Expiry, Capacity) => true,
+            _ => false,
+        },
+        // A retention slice refused for its zero entry limit.
+        Retention => match (clone(seen.duty), seen.cause) {
+            (Retention, Capacity) => true,
+            _ => false,
+        },
+        // A scrub step whose pack file could not be opened.
+        Scrub => match (clone(seen.duty), seen.cause) {
+            (Scrub, Transient) => true,
+            _ => false,
+        },
+        // A step whose fold refused a source row, on that projector only.
+        Projector(name) => match (clone(seen.duty), seen.cause) {
+            (Projector(listed), Refused) => listed == name,
+            _ => false,
+        },
         // A sweep LIST the bucket answered 403 (L-OW1).
-        StreamRetire => match (seen.duty, seen.cause) {
+        StreamRetire => match (clone(seen.duty), seen.cause) {
             (StreamRetire, Permanent) => true,
             _ => false,
         },
         // An `x-<k+1>` create the bucket answered 403.
-        StreamCheckpoint => match (seen.duty, seen.cause) {
+        StreamCheckpoint => match (clone(seen.duty), seen.cause) {
             (StreamCheckpoint, Permanent) => true,
             _ => false,
         },
         // An idle register GET the bucket answered 403.
-        StreamRegister => match (seen.duty, seen.cause) {
+        StreamRegister => match (clone(seen.duty), seen.cause) {
             (StreamRegister, Permanent) => true,
             _ => false,
         },
         // A janitor's forced settle refused for room, on that Place only.
-        StreamSettle(store) => match (seen.duty, seen.cause) {
+        StreamSettle(store) => match (clone(seen.duty), seen.cause) {
             (StreamSettle(listed), Capacity) => listed == store,
             _ => false,
         },

@@ -111,14 +111,20 @@ pub type ArchiveAttention: codec + shareable + send {
 }
 
 /// Background work the store owes while it keeps working (STORE-SPEC §1.16).
-/// A Place's `Attention.owed` holds the first four and lists its entries in
-/// this declaration order; `journal_owed` answers the host stream's four, the
-/// settles in the order their pins were made (§12.11.8 "Owed work").
+/// A Place's `Attention.owed` holds the first nine and lists its entries in
+/// this declaration order, projectors in registration order; `journal_owed`
+/// answers the host stream's four, the settles in the order their pins were
+/// made (§12.11.8 "Owed work").
 pub type Duty: codec + shareable + send =
     Reclaim
     | Cut
     | Archive
     | HeadPoll
+    | IndexBuild
+    | Expiry
+    | Retention
+    | Scrub
+    | Projector(String)
     | StreamRetire
     | StreamCheckpoint
     | StreamRegister
@@ -168,7 +174,7 @@ pub fn attention(db: Db) -> Result[Attention, Error] {
     ))
 }
 
-fn push_owed(mut out: List[Owed], duty: Duty, cause: Option[OwedCause]) -> Result[(), Error] {
+fn push_owed(mut out: List[Owed], take duty: Duty, cause: Option[OwedCause]) -> Result[(), Error] {
     if let Some(owed) = cause {
         failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
         list.push(mut out, Owed(duty: duty, cause: owed))
@@ -177,15 +183,25 @@ fn push_owed(mut out: List[Owed], duty: Duty, cause: Option[OwedCause]) -> Resul
 }
 
 // Each duty's owner keeps its own entry (§1.16): the journal task Reclaim and
-// HeadPoll, `tend` Cut, the archiver Archive.
+// HeadPoll, `tend` Cut and each projector, the archiver Archive, each upkeep
+// entry point its job, and a scrub tour Scrub (O6).
 fn owed_list(db: Db) -> Result[List[Owed], Error] {
     let journal = journal_owed_state(db)
     let (archive, _) = archive_owed_state(db)
+    let scrub = latest.read(db.tend.owed.scrub)
     let mut out: List[Owed] = list.new()
     push_owed(mut out, Reclaim, journal.reclaim)?
-    push_owed(mut out, Cut, db.tend.cut_owed)?
+    push_owed(mut out, Cut, db.tend.owed.cut)?
     push_owed(mut out, Archive, archive)?
     push_owed(mut out, HeadPoll, journal.head_poll)?
+    push_owed(mut out, IndexBuild, db.tend.owed.build)?
+    push_owed(mut out, Expiry, db.tend.owed.expiry)?
+    push_owed(mut out, Retention, db.tend.owed.retention)?
+    push_owed(mut out, Scrub, scrub.cause)?
+    for held in db.projectors {
+        let name = held.state.decl.name
+        push_owed(mut out, Projector(clone(name)), projector_owed_cause(db, name))?
+    }
     Ok(take out)
 }
 
@@ -197,10 +213,8 @@ fn owed_list(db: Db) -> Result[List[Owed], Error] {
 pub fn attention_mark(db: Db) -> (u64, u64) {
     let journal = journal_owed_state(db)
     let (_, archive_edges) = archive_owed_state(db)
-    let owed_edges = int.saturating_add(
-        int.saturating_add(journal.edges, db.tend.cut_edges),
-        archive_edges,
-    )
+    let tended = int.saturating_add(db.tend.owed.edges, latest.read(db.tend.owed.scrub).edges)
+    let owed_edges = int.saturating_add(int.saturating_add(journal.edges, tended), archive_edges)
     (int.saturating_add(db.attention_seq, archive_attention_seq(db)), owed_edges)
 }
 
@@ -277,4 +291,97 @@ fn error_owed_cause(problem: Error) -> OwedCause {
         Diverged(_) => Corrupt,
         _ => Refused,
     }
+}
+
+// The duties `tend` and the upkeep entry points owe (§1.16). `cut` is set
+// when a due cut no caller asked for is refused and the store keeps working,
+// and cleared when a cut publishes. `build`, `expiry`, `retention` and each
+// registered projector's entry are set by a refused attempt that leaves the
+// store working and cleared by that job's or projector's next success (O6).
+// `edges` is their part of `attention_mark`'s owed count (O5); the scrub cell
+// counts its own.
+type TendOwed {
+    cut: Option[OwedCause],
+    build: Option[OwedCause],
+    expiry: Option[OwedCause],
+    retention: Option[OwedCause],
+    projectors: Map[String, OwedCause],
+    scrub: Latest[ScrubOwed],
+    edges: u64
+}
+
+// `Scrub` owed (§1.16 O6). A tour holds no Db, so each tour the Db begins
+// shares this cell and its step publishes the record and its edges here.
+type ScrubOwed: shareable + send {
+    cause: Option[OwedCause],
+    edges: u64
+}
+
+// The upkeep entry points that record their own refusal (O6).
+type UpkeepJob = BuildJob | ExpiryJob | RetentionJob
+
+// One edge when `slot` moves to `wanted` (O1, O2, O5), else none.
+fn owed_slot(mut slot: Option[OwedCause], wanted: Option[OwedCause]) -> u64 {
+    if !types.owed_moves(slot, wanted) {
+        return 0
+    }
+    slot = wanted
+    1
+}
+
+// O6: an upkeep entry point's outcome. A success pays its job; a refusal
+// that leaves the store working owes it; a refusal that ended the store is
+// health's and records nothing (O3).
+fn upkeep_owed[T](mut db: Db, job: UpkeepJob, outcome: Result[T, Error]) {
+    let wanted = match outcome {
+        Ok(_) => None,
+        Error(problem) => {
+            if let Error(_) = healthy(db) {
+                return
+            }
+            Some(error_owed_cause(problem))
+        },
+    }
+    let moved = match job {
+        BuildJob => owed_slot(mut db.tend.owed.build, wanted),
+        ExpiryJob => owed_slot(mut db.tend.owed.expiry, wanted),
+        RetentionJob => owed_slot(mut db.tend.owed.retention, wanted),
+    }
+    db.tend.owed.edges = int.saturating_add(db.tend.owed.edges, moved)
+}
+
+// O6 for a projector step: a refusal that leaves the store working owes
+// `Projector(name)`. A step out of its bounds owes for capacity; the fold's
+// own refusal is the projector's refusal (§1.16 "Cause").
+fn projector_refusal_owed(mut db: Db, name: String, problem: ProjectError[Error]) {
+    if let Ok(()) = healthy(db) {
+        let cause = match problem {
+            Store(error) => error_owed_cause(error),
+            Stopped(_) => Capacity,
+            Apply(_) => Refused,
+            Raised(_) => Refused,
+        }
+        set_projector_owed(mut db, name, Some(cause))
+    }
+}
+
+fn projector_owed_cause(db: Db, name: String) -> Option[OwedCause] {
+    match map.get(db.tend.owed.projectors, name) {
+        Some(cause) => Some(clone(cause)),
+        None => None,
+    }
+}
+
+// O6: a projector's successful step pays its entry.
+fn set_projector_owed(mut db: Db, name: String, wanted: Option[OwedCause]) {
+    if !types.owed_moves(projector_owed_cause(db, name), wanted) {
+        return
+    }
+    match wanted {
+        Some(cause) => map.insert(mut db.tend.owed.projectors, clone(name), cause),
+        None => {
+            let _ = map.remove(mut db.tend.owed.projectors, name)
+        },
+    }
+    db.tend.owed.edges = int.saturating_add(db.tend.owed.edges, 1)
 }

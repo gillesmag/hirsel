@@ -77,11 +77,7 @@ type TendState {
     // make no cut due, and go in the next cut `tend` pins. A newly queued
     // release or a seal makes them due again.
     releases_refused: bool,
-    // `Cut` owed (§1.16): set when a due cut no caller asked for is refused
-    // and the store keeps working, cleared when a cut publishes. `cut_edges`
-    // is its part of `attention_mark`'s owed count (O5).
-    cut_owed: Option[OwedCause],
-    cut_edges: u64
+    owed: TendOwed
 }
 
 fn tend_state() -> TendState {
@@ -99,16 +95,21 @@ fn tend_state() -> TendState {
         pinning: map.new(),
         pin_releases: list.new(),
         releases_refused: false,
-        cut_owed: None,
-        cut_edges: 0,
+        owed: TendOwed(
+            cut: None,
+            build: None,
+            expiry: None,
+            retention: None,
+            projectors: map.new(),
+            scrub: latest.new(arc.new(ScrubOwed(cause: None, edges: 0))),
+            edges: 0,
+        ),
     )
 }
 
 fn set_cut_owed(mut db: Db, wanted: Option[OwedCause]) {
-    if types.owed_moves(db.tend.cut_owed, wanted) {
-        db.tend.cut_owed = wanted
-        db.tend.cut_edges = int.saturating_add(db.tend.cut_edges, 1)
-    }
+    let moved = owed_slot(mut db.tend.owed.cut, wanted)
+    db.tend.owed.edges = int.saturating_add(db.tend.owed.edges, moved)
 }
 
 // Every cut install goes through here: a published cut pays `Cut` (§1.16 O2).
@@ -1700,6 +1701,18 @@ fn relieve_journal(mut db: Db) -> Result[(), Error] waits {
 // then queued for release (§1.14 "Driving").
 fn install_projectors(mut db: Db, take registered: List[DeclaredProjector]) {
     let previous = replace(mut db.projectors, take registered)
+    // A projector the declaration drops owes nothing more (§1.16 O6).
+    let mut kept: Map[String, OwedCause] = map.new()
+    for held in db.projectors {
+        let name = held.state.decl.name
+        if let Some(cause) = projector_owed_cause(db, name) {
+            map.insert(mut kept, clone(name), cause)
+        }
+    }
+    if map.len(kept) != map.len(db.tend.owed.projectors) {
+        db.tend.owed.edges = int.saturating_add(db.tend.owed.edges, 1)
+    }
+    db.tend.owed.projectors = take kept
     db.tend.quiet = map.new()
     db.tend.refused = map.new()
     db.tend.next_projector = 0
@@ -1912,15 +1925,18 @@ fn tend_projector(mut db: Db, limits: Limits) -> Result[Tended, ProjectError[Err
         list.insert(mut db.projectors, k, take held)
         return match take stepped {
             Ok(Idle) => {
+                set_projector_owed(mut db, name, None)
                 map.insert(mut db.tend.quiet, clone(name), db.accounting.changes)
                 Ok(Projected(take name, Idle))
             },
             Ok(take done) => {
+                set_projector_owed(mut db, name, None)
                 let _ = map.remove(mut db.tend.quiet, name)
                 Ok(Projected(take name, take done))
             },
             Error(Store(Poisoned(e))) => Error(Store(Poisoned(e))),
             Error(take problem) => {
+                projector_refusal_owed(mut db, name, problem)
                 map.insert(mut db.tend.refused, take name, ())
                 Error(take problem)
             },

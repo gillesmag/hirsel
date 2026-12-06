@@ -122,7 +122,15 @@ pub type Swept {
 /// indexes this release binds are swept. An entry whose row is absent proves
 /// the index wrong: the commit stops with Drift and the index is demoted and
 /// rebuilt, as for any write. Not built: Tiered stores (`Missing("steps")`).
+/// A refusal that leaves the store working owes `Expiry` until a sweep
+/// succeeds (§1.16 O6).
 pub fn sweep_expired(mut db: Db, limits: Limits) -> Result[Swept, Error] waits {
+    let swept = sweep_expired_attempt(mut db, limits)
+    upkeep_owed(mut db, ExpiryJob, swept)
+    swept
+}
+
+fn sweep_expired_attempt(mut db: Db, limits: Limits) -> Result[Swept, Error] waits {
     journal_poll(mut db)?
     healthy(db)?
     if limits.rows == 0 {
