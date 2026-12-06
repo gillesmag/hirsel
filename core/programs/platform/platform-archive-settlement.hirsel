@@ -157,18 +157,26 @@ fn archive_opened(
         }
         return Ok(ArchiveOpenHeld)
     }
-    // Revision r+1 is decided by the release's request, at a C no earlier than r's: the head
-    // and Fleet both refuse an earlier C, and after the commit there is no abort.
-    let (request, committed_at_ms): (Bytes, u64) = if revision > 1u64 {
-        let Some(take by) = take release else {
-            return Error(Denied("archive decision has no release request"))
-        }
-        let prior_key = ArchiveDecisionKey(incarnation: g.incarnation, revision: revision - 1u64)
-        let prior = st(store.get(reader, snap, h.t.archive_decisions, prior_key))?
-            ?=> |_| Missing("prior archive decision")
-        (take by, order.max(now.wall_ms, prior.cut.decision.committed_at_ms))
-    } else {
-        (clone(plan.request), now.wall_ms)
+    // A revision already decided keeps its row's request and C: every later open at it (a
+    // replay, a release that keeps the policy, a restart) resumes that row. Only a new row
+    // at r+1 is decided by the release's request, at a C no earlier than r's: the head and
+    // Fleet both refuse an earlier C, and after the commit there is no abort.
+    let row_at = st(store.get(reader, snap, h.t.archive_decisions, opening_key(plan.opening)))?
+    let (request, committed_at_ms): (Bytes, u64) = match row_at {
+        Some(row) => (clone(row.cut.decision.request), row.cut.decision.committed_at_ms),
+        None if revision > 1u64 => {
+            let Some(take by) = take release else {
+                return Error(Denied("archive decision has no release request"))
+            }
+            let prior_key = ArchiveDecisionKey(
+                incarnation: g.incarnation,
+                revision: revision - 1u64,
+            )
+            let prior = st(store.get(reader, snap, h.t.archive_decisions, prior_key))?
+                ?=> |_| Missing("prior archive decision")
+            (take by, order.max(now.wall_ms, prior.cut.decision.committed_at_ms))
+        },
+        None => (clone(plan.request), now.wall_ms),
     }
     let cut = operator.ArchiveCatalogCut(
         serving: clone(serving),

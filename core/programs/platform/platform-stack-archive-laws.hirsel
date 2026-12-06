@@ -8,8 +8,9 @@
 
 // Every lifecycle inspection fetches the credential once: two at StackSave, then one per
 // root's Register, creation, signed creation selection and signed release selection; then,
-// for the policy cutover, one per root at its StackSave, its Begin and its signed selection.
-const STACK_ARCHIVE_INSPECTIONS: u64 = 16
+// for the policy cutover, one per root at its StackSave, its Begin and its signed selection;
+// then one per root's signed selection for the release keeping revision 2 and the restart.
+const STACK_ARCHIVE_INSPECTIONS: u64 = 20
 
 // Every lifecycle inspection finds no lifecycle rule under the root's archive prefix.
 fn stack_archive_provider(take env: (Listener, Clock)) waits {
@@ -729,6 +730,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         [Some(7u32), None],
         [image_four(), image_three()],
     )
+    let mut revised: List[Bytes] = list.new()
     send(mut fx, 450, cutover)
     stack_archive_refusal(fx, 450, "a release changing each root's pitr_days")
     let StackSavedAnswer(_) = got_on(fx, 450)[0u64] else {
@@ -803,6 +805,107 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         }
         if plan_bytes(stack_archive_decision(fx, created[k].opening)) != installed[k] {
             fail("\(name)'s policy cutover changed the revision 1 decision")
+        }
+        // OLD exits once the candidate is installed, releasing its Store claim.
+        finish(mut fx, old, Code(0i32), None)
+        list.push(mut revised, plan_bytes(stack_archive_decision(fx, intent.opening)))
+    }
+    // 9403b: after the cutover, a release that keeps each root's revision 2 policy commits no
+    // policy of its own; its candidate, and then a restart of the generation it leaves
+    // running, both serve under the receipted revision 2 decision, which neither changes.
+    let kept_images: List[Bytes] = [image_three(), image_four()]
+    let (
+        keep,
+        keep_begins,
+    ) = stack_archive_release(fx, "pitr-keep", 720u64, changes, clone(kept_images))
+    send(mut fx, 530, keep)
+    stack_archive_refusal(fx, 530, "a release keeping each root's revision 2 policy")
+    let StackSavedAnswer(_) = got_on(fx, 530)[0u64] else {
+        fail("StackSave did not save the release keeping revision 2")
+    }
+    for k in 0u64 .. 2u64 {
+        let name = names[k]
+        let old = last(fx, name)
+        let go = stack_archive_prepare(
+            mut fx,
+            name,
+            keep_begins[k],
+            540u64 + k,
+            clone(kept_images[k]),
+        )
+        pump(mut fx, take go)
+        let plan = stack_archive_select(mut fx, rnd, name, 550u64 + k)
+        let candidate = last(fx, name)
+        if launcher.same_child(candidate, old) || plan.opening.policy.revision != 2u64 {
+            fail("\(name)'s release keeping revision 2 started no candidate at revision 2")
+        }
+        old_says(
+            mut fx,
+            candidate,
+            stack_archive_opened(
+                clone(kept_images[k]),
+                stack_archive_store(k),
+                2u64,
+                plan.opening.binding,
+                clone(kept_images[k]),
+            ),
+        )
+        if was_killed(fx.asked, candidate) {
+            fail("\(name)'s candidate keeping revision 2 was killed on open")
+        }
+        answer(mut fx, old, CutInstalled(2u64, true))
+        // An ordinary cutover routes the candidate at commit; its Store is accepted through
+        // the cutover, not by a HostStoreAccepted.
+        let (_, selected) = candidate_admitted(fx, candidate)
+        if was_killed(fx.asked, candidate)
+            || !selected
+            || run_gen(fx.h, name) != Some(serving_gen(candidate)) {
+            fail("\(name)'s release keeping revision 2 did not serve its candidate")
+        }
+        if plan_bytes(stack_archive_decision(fx, plan.opening)) != revised[k] {
+            fail("\(name)'s release keeping revision 2 changed the revision 2 decision")
+        }
+        finish(mut fx, old, Code(0i32), None)
+    }
+    // A crash of the running generation starts the next one, which selects again and opens
+    // under revision 2.
+    for k in 0u64 .. 2u64 {
+        let name = names[k]
+        let running = last(fx, name)
+        finish(mut fx, running, Signal(9i32), None)
+        let g = option.unwrap(must(group_row(fx.h, name), "group"))
+        let waiting = match must(archive_plan(fx.h, g.incarnation), "archive plan") {
+            Some(p) => option.is_none(p.signature),
+            None => false,
+        }
+        if !waiting {
+            let Some(retry) = timers(fx.h).mono_ns else {
+                fail("\(name)'s crashed generation armed no restart")
+            }
+            at_mono(mut fx, retry)
+        }
+        let plan = stack_archive_select(mut fx, rnd, name, 560u64 + k)
+        let restarted = last(fx, name)
+        if launcher.same_child(restarted, running) || plan.opening.policy.revision != 2u64 {
+            fail("\(name)'s restart started no generation at revision 2")
+        }
+        old_says(
+            mut fx,
+            restarted,
+            stack_archive_opened(
+                clone(kept_images[k]),
+                stack_archive_store(k),
+                2u64,
+                plan.opening.binding,
+                list.new(),
+            ),
+        )
+        let (accepted, selected) = candidate_admitted(fx, restarted)
+        if was_killed(fx.asked, restarted) || !accepted || !selected {
+            fail("\(name)'s restarted generation did not serve")
+        }
+        if plan_bytes(stack_archive_decision(fx, plan.opening)) != revised[k] {
+            fail("\(name)'s restart changed the revision 2 decision")
         }
     }
     result.unwrap(task.join(take peer))
