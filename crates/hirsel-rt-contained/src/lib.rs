@@ -47,6 +47,10 @@ use loans::{ArgumentType, LoanLayout, is_loan, loan_bytes, round8};
 struct Instances(Vec<(usize, Box<Live>)>);
 
 impl Instances {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a task's contained instances are Instances"
+    )]
     fn of<'a>(context: &'a mut Context, module: &Module) -> &'a mut Self {
         context
             .contained
@@ -102,6 +106,7 @@ unsafe impl Send for State {}
 impl State {
     /// Admit `bytes`. A refusal answers the guest as WebAssembly's own
     /// failure does: `memory.grow` and `table.grow` return −1.
+    #[expect(clippy::expect_used, reason = "an entry sets its payer")]
     fn admit(&mut self, bytes: u64) -> bool {
         if bytes == 0 {
             return true;
@@ -244,6 +249,7 @@ fn define(linker: &mut Linker<State>) -> Result<(), Error> {
 }
 
 /// `*_sizes_get` writes two zero words, each bounds-checked as a guest store.
+#[expect(clippy::expect_used, reason = "an admitted module exports its memory")]
 fn sizes(mut caller: Caller<'_, State>, count: i32, size: i32) -> Result<i32, Error> {
     let memory = caller
         .get_export("memory")
@@ -258,7 +264,10 @@ fn sizes(mut caller: Caller<'_, State>, count: i32, size: i32) -> Result<i32, Er
 }
 
 fn prepared(runtime: &RunEngine, module: &'static Module) -> InstancePre<State> {
-    let mut prepared = runtime.prepared.lock().unwrap();
+    let mut prepared = runtime
+        .prepared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     prepared
         .entry(std::ptr::from_ref(module) as usize)
         .or_insert_with(|| {
@@ -410,6 +419,11 @@ macro_rules! metered {
 ///
 /// # Safety
 /// As [`arm`].
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "the run engine is a RunEngine and an admitted module exports its memory"
+)]
 unsafe fn instantiate(
     context: *mut Context,
     module: &'static Module,
@@ -533,6 +547,11 @@ unsafe fn types(call: &Call) -> &[ArgumentType] {
 ///
 /// # Safety
 /// The loans' Hirsel bytes are live and pinned.
+#[expect(
+    clippy::expect_used,
+    clippy::unreachable,
+    reason = "an admitted module exports its loan area as [i32] -> [i32]"
+)]
 unsafe fn lend(
     context: *mut Context,
     live: &mut Live,
@@ -611,6 +630,11 @@ fn canonical_f64(bits: u64) -> u64 {
 ///
 /// # Safety
 /// As [`lend`]; handle words hold their resolved pointers.
+#[expect(
+    clippy::expect_used,
+    clippy::unreachable,
+    reason = "the compiler emits only admitted argument types and exports"
+)]
 unsafe fn enter(
     context: *mut Context,
     live: &mut Live,
@@ -696,6 +720,7 @@ unsafe fn enter(
 ///
 /// # Safety
 /// The current task owns its prepaid cause cell.
+#[expect(clippy::expect_used, reason = "an OutOfTime stop has a current bound")]
 unsafe fn stopped(
     context: *mut Context,
     operands: Operands,
@@ -846,6 +871,10 @@ unsafe fn release(context: *mut Context, release: &Call, ordinal: u64) {
 
 /// FFI-13: when its task ends, after its finalizers, the task's instances
 /// are dropped and their handles consumed with no release.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a task's contained instances are Instances"
+)]
 unsafe fn end_task(instances: Box<dyn Any>, run: *const std::ffi::c_void) {
     let run = unsafe { &*run.cast::<Run>() };
     let instances = instances.downcast::<Instances>().unwrap();

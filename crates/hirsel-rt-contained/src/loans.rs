@@ -9,6 +9,7 @@ pub(super) fn is_loan(ty: u8) -> bool {
     matches!(ty, abi::CONTAINED_ARG_VIEW | abi::CONTAINED_ARG_MUT)
 }
 
+#[expect(clippy::unreachable, reason = "a loan has a scalar element")]
 fn width(element: u8) -> u64 {
     match element {
         abi::CONTAINED_ARG_U8 | abi::CONTAINED_ARG_I8 => 1,
@@ -108,6 +109,7 @@ pub(super) unsafe fn copy_in(
 
 /// # Safety
 /// As for copy-in, with exclusive loans still writable.
+#[expect(clippy::unwrap_used, reason = "chunks_exact yields whole chunks")]
 pub(super) unsafe fn copy_back(
     memory: &[u8],
     area: u32,

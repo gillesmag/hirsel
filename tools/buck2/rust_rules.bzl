@@ -228,6 +228,12 @@ def _compile_env(package_name, crate, version, build_script):
 # not exist, so `buck2 build //...` never compiles them.
 CLIPPY_TWINS = read_root_config("hirsel", "clippy", "false") == "true"
 
+# The runtime crates take calls from C: a panic there unwinds into a foreign
+# frame, and a disallowed method trusts foreign bytes. Their libraries' Clippy
+# twins refuse both; a site that no input reaches expects the lint with its proof.
+RUNTIME_CLIPPY_DENY = ["hirsel_rt_contained"]
+RUNTIME_CLIPPY_LINTS = ["-Dclippy::" + lint for lint in ["disallowed_methods", "expect_used", "panic", "unreachable", "unwrap_used"]]
+
 def _rust(rule, name, **attrs):
     if attrs.get("crate_root", "").startswith("crates/hirsel-distribution/"):
         trust = ["tools/toolchain-dist/release-trust/" + file for file in ["keys.json", "root.pub"]]
@@ -243,6 +249,8 @@ def _rust(rule, name, **attrs):
         twin["srcs"] = selects.apply(attrs["srcs"], lambda paths: paths + ["clippy.toml"])
         twin.pop("doctests", None)
         twin.pop("labels", None)
+        if rule == native.rust_library and attrs.get("crate") in RUNTIME_CLIPPY_DENY:
+            twin["rustc_flags"] = attrs["rustc_flags"] + RUNTIME_CLIPPY_LINTS
         rule(name = name + "-clippy", **twin)
 
 # The distribution compiler's link. dist_link_probe links a small program the

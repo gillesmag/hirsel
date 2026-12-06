@@ -115,13 +115,19 @@ struct Idle {
 
 impl Idle {
     fn take(&self, len: usize) -> Option<Mapping> {
-        let mut slots = self.slots.lock().unwrap();
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let at = slots.iter().rposition(|slot| slot.1 == len)?;
         Some(slots.swap_remove(at))
     }
 
     fn give(&self, slot: Mapping) {
-        let mut slots = self.slots.lock().unwrap();
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if slots.len() < self.most {
             slots.push(slot);
         }
@@ -167,6 +173,10 @@ struct Memory {
 }
 
 impl Memory {
+    #[expect(
+        clippy::expect_used,
+        reason = "a live memory or stack holds its slot until drop"
+    )]
     fn slot(&self) -> &Mapping {
         self.slot.as_ref().expect("a live memory holds its slot")
     }
@@ -209,6 +219,10 @@ unsafe impl LinearMemory for Memory {
 }
 
 impl Drop for Memory {
+    #[expect(
+        clippy::expect_used,
+        reason = "a live memory or stack holds its slot until drop"
+    )]
     fn drop(&mut self) {
         let slot = self.slot.take().expect("a live memory holds its slot");
         if slot.reset(self.pre, self.open) {
@@ -233,6 +247,10 @@ pub(crate) struct Creator(pub(crate) Arc<Slots>);
 // SAFETY: each memory is zero-filled and laid out as `LinearMemory` above
 // says, with the requested reservation and guard.
 unsafe impl MemoryCreator for Creator {
+    #[expect(
+        clippy::expect_used,
+        reason = "the on-demand allocator gives a reservation"
+    )]
     fn new_memory(
         &self,
         _: MemoryType,
@@ -275,6 +293,10 @@ struct Stack {
 }
 
 impl Stack {
+    #[expect(
+        clippy::expect_used,
+        reason = "a live memory or stack holds its slot until drop"
+    )]
     fn slot(&self) -> &Mapping {
         self.slot.as_ref().expect("a live stack holds its slot")
     }
@@ -300,6 +322,10 @@ unsafe impl StackMemory for Stack {
 }
 
 impl Drop for Stack {
+    #[expect(
+        clippy::expect_used,
+        reason = "a live memory or stack holds its slot until drop"
+    )]
     fn drop(&mut self) {
         let slot = self.slot.take().expect("a live stack holds its slot");
         self.slots.stacks.give(slot);
