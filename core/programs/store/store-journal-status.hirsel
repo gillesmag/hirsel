@@ -465,6 +465,18 @@ fn drain_close_journal(mut db: Db) -> Result[(), Error] waits {
 }
 
 pub fn close(take db: Db) -> Result[(), Error] waits {
+    close_with(take db, false)
+}
+
+/// Ends an idle Db as `close` does and parks a streamed Place (STORE-SPEC
+/// §12.11.16): the head keeps ATTACH and the host's stream service records a
+/// park entry, so the next open of the Place on this host writes nothing. A
+/// Place that is not streamed, or whose park leaves no entry, is closed.
+pub fn park(take db: Db) -> Result[(), Error] waits {
+    close_with(take db, true)
+}
+
+fn close_with(take db: Db, parks: bool) -> Result[(), Error] waits {
     let mut owned = take db
     if !is_disk(owned) {
         return Ok(())
@@ -486,10 +498,20 @@ pub fn close(take db: Db) -> Result[(), Error] waits {
             None => (false, false),
         }
         if attached {
-            let settled = if has_sealed {
+            let settled = if parks {
+                let cut = if has_sealed {
+                    object_park_cut(mut owned)
+                } else {
+                    Ok(())
+                }
+                match take cut {
+                    Ok(()) => object_stream_close(mut owned, true),
+                    Error(take e) => Error(take e),
+                }
+            } else if has_sealed {
                 object_cut_close(mut owned)
             } else {
-                object_stream_close(mut owned)
+                object_stream_close(mut owned, false)
             }
             if let Error(take e) = settled {
                 failure = Some(take e)

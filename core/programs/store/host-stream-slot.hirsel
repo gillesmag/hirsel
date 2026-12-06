@@ -2,8 +2,37 @@
 // connection the service answers on, then each frame as its first chunk and the rest.
 pub type SlotMsg: cross =
     SlotAttach(u64, u64, u64, String, Client[journal.SlotAck])
+    | SlotLease(SlotLeaseAsk, Client[journal.SlotAck], Client[SlotLeaseReply])
+    | SlotAdmit(bool, Client[SlotLeaseReply])
     | SlotFrame(u64, u64, Bytes)
     | SlotMore(Bytes)
+
+// A park wake's lease (§12.11.16 step 1): the Place, the pair (epoch, holder)
+// its ClaimAuth continues, and its key prefix.
+pub type SlotLeaseAsk: cross {
+    store: types.StoreKey,
+    epoch: u64,
+    holder: types.StoreKey,
+    prefix: String
+}
+
+// The lease's answer. `Leased` names the incarnation, the next batch seq and
+// the park entry's tag: from it on the service serves the Place at the
+// entry's epoch on this slot. `NoPark` and `LeaseLatched` hand the answer
+// client back, and the open goes on as a claim (§12.11.5).
+pub type SlotLeaseReply: cross =
+    Leased(u64, u64, s3.ETag)
+    | NoPark(Client[journal.SlotAck])
+    | LeaseLatched(status.StreamLatch, Client[journal.SlotAck])
+    | Admitted
+
+// A park's holder and the tag of the head it left (§12.11.16 "Entry"), the
+// tag as its octets and length.
+pub type ParkedHead: codec + cross {
+    holder: types.StoreKey,
+    octets: Inline[u8, 64],
+    len: u64
+}
 
 // Out-of-band head reports from a Place to the service (§12.11.12), carried on
 // the slot's two report lanes (SlotReporter) so queued frames on a stalled slot
@@ -12,6 +41,7 @@ pub type SlotReport: codec + cross =
     ReportSettled(u32, types.StoreKey, u64, u64, bool, u64, u64, u32)
     | ReportFenced(u32, types.StoreKey, u64, u64, Option[u64])
     | ReportDetached(u32, types.StoreKey, u64)
+    | ReportParked(u32, types.StoreKey, u64, ParkedHead)
     | ReportHead(u32, u64, u64, u64, u64, HeadRanges)
 
 // The doorbell item that wakes the service for its control channel.
@@ -107,7 +137,9 @@ pub fn stream_plan_check(plan: ServicePlan, op_ms: u64) -> Result[u64, types.Fai
     if limits.max_pins < 2 {
         return Error(Stream(Bound(MaxPins)))
     }
-    let Some(wanted) = stream_service_size(batch, limits.max_slots, limits.slot_bytes) else {
+    let Some(
+        wanted,
+    ) = stream_service_size(batch, limits.max_slots, limits.slot_bytes, limits.max_parked) else {
         return Error(Stream(Bound(SlotBytes)))
     }
     Ok(wanted)
@@ -226,7 +258,7 @@ pub fn report_offer(mut r: SlotReporter, take report: SlotReport) -> bool {
             r.head = Some(take report)
             reporter_offer_head(mut r)
         },
-        ReportDetached(..) => {
+        ReportDetached(..) | ReportParked(..) => {
             if r.detached {
                 return true
             }
@@ -329,6 +361,104 @@ pub fn slot_attach(
         Ok(_) => Error(format.disk_fault("slot", 0, Malformed)),
         Error(_) => Error(Io(Closed)),
     }
+}
+
+// A park wake's lease (§12.11.16 step 1): asks the service on this slot for
+// the Place's park entry over (epoch, holder). `Some(tag)` when the service
+// removed the entry and serves the Place at `epoch` on this slot from its
+// answer on; None when it has no entry, or is latched, and the open claims.
+pub fn slot_lease(
+    mut link: SlotLink,
+    store: types.StoreKey,
+    epoch: u64,
+    holder: types.StoreKey,
+    place_prefix: String,
+) -> Result[Option[s3.ETag], types.Failure] waits {
+    check_slot_place(link.restriction, place_prefix, store)?
+    if let Some(binding) = link.restriction {
+        // A Fleet seat's slot wakes only a restart on this stream: its grant
+        // names this stream as the Place's live predecessor. Any other grant
+        // carries a move's claim.
+        if link.genesis != None || binding.live_sid != Some((link.sid.hi, link.sid.lo)) {
+            return Ok(None)
+        }
+    }
+    let Some(take answer_client) = replace(mut link.answer_client, None) else {
+        return Error(format.disk_fault("slot", 0, Malformed))
+    }
+    let made: Result[
+        (Client[SlotLeaseReply], Inbox[SlotLeaseReply]),
+        Capacity,
+    ] = conn.new(1, bytes 0)
+    let (take reply_client, take replies) = match take made {
+        Ok(take pair) => take pair,
+        Error(cap) => {
+            link.answer_client = Some(take answer_client)
+            return Error(Full(Allocation(cap)))
+        },
+    }
+    let ask = SlotLeaseAsk(store, epoch, holder, prefix: string.from(place_prefix))
+    if let Error(
+        _,
+    ) = conn.send(link.data, SlotLease(take ask, take answer_client, take reply_client)) {
+        return Error(Io(Closed))
+    }
+    slot_ring(link)
+    match conn.receive(replies) {
+        Ok(Leased(inc, next_seq, tag)) => {
+            link.inc = inc
+            if next_seq > 0 && link.last_batch_seq + 1 < next_seq {
+                link.last_batch_seq = next_seq - 1
+            }
+            Ok(Some(tag))
+        },
+        Ok(NoPark(take back)) => {
+            link.answer_client = Some(take back)
+            Ok(None)
+        },
+        Ok(LeaseLatched(_, take back)) => {
+            link.answer_client = Some(take back)
+            Ok(None)
+        },
+        Ok(Admitted) | Error(_) => Error(Io(Closed)),
+    }
+}
+
+// Ends a lease (§12.11.16 steps 2 and 3). With `admit` the service admits
+// the wake unless the stream latched or X was fenced since the lease; true
+// then. Otherwise, or when `admit` is false, the service stops serving X on
+// the slot and hands the answer client back, the answers queued for the
+// lease are dropped, and the open goes on as a claim.
+pub fn slot_end_lease(mut link: SlotLink, admit: bool) -> Result[bool, types.Failure] waits {
+    let made: Result[
+        (Client[SlotLeaseReply], Inbox[SlotLeaseReply]),
+        Capacity,
+    ] = conn.new(1, bytes 0)
+    let (take reply_client, take replies) = match take made {
+        Ok(take pair) => take pair,
+        Error(cap) => return Error(Full(Allocation(cap))),
+    }
+    if let Error(_) = conn.send(link.data, SlotAdmit(admit, take reply_client)) {
+        return Error(Io(Closed))
+    }
+    slot_ring(link)
+    let back = match conn.receive(replies) {
+        Ok(Admitted) => return Ok(true),
+        Ok(NoPark(take back)) => take back,
+        Ok(LeaseLatched(_, take back)) => take back,
+        _ => return Error(Io(Closed)),
+    }
+    link.answer_client = Some(take back)
+    if let Some(answers) = view link.answers {
+        // Unbounded: drops the answers the service queued for the lease.
+        loop forever {
+            match conn.try_receive(answers) {
+                Ok(_) => (),
+                Error(_) => break,
+            }
+        }
+    }
+    Ok(false)
 }
 
 // Sends one unsealed frame in chunks of at most half the slot's room.
@@ -452,7 +582,8 @@ type ServiceLimits: cross {
     idle_poll_ms: u64,
     index_every: u64,
     pin_ttl_s: u64,
-    slot_bytes: u64
+    slot_bytes: u64,
+    max_parked: u32
 }
 
 pub opaque type ServicePlan: cross {
@@ -474,6 +605,7 @@ pub fn service_plan(
     index_every: u64,
     pin_ttl_s: u64,
     slot_bytes: u64,
+    max_parked: u32,
 ) -> ServicePlan {
     ServicePlan(
         sid,
@@ -487,6 +619,7 @@ pub fn service_plan(
             index_every,
             pin_ttl_s,
             slot_bytes,
+            max_parked,
         ),
     )
 }
@@ -509,7 +642,12 @@ pub fn validate_slot(slot: ServiceSlotHandle, client: s3.Client) -> Result[(), t
     Ok(())
 }
 
-fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> Option[u64] {
+fn stream_service_size(
+    max_batch_bytes: u64,
+    max_slots: u32,
+    room: u64,
+    max_parked: u32,
+) -> Option[u64] {
     let batch = max_batch_bytes + format.BINDING_BYTES + 64
     let reg = format.REG_LIMIT + 88 + format.BINDING_BYTES + 64
     let slots: u64 = int.widen(max_slots)
@@ -523,6 +661,7 @@ fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> Optio
         + STREAM_SERVICE_FIXED
         + int.widen(STREAM_SWEEP_PAGE) * bytes[s3.Entry]
         + STREAM_TIMER_BYTES
+        + int.widen(max_parked) * bytes[ParkEntry]
     let buffers = 3 * order.max(batch, reg)
     int.checked_add(buffers + fixed, int.checked_mul(slots, per_slot)?)
 }

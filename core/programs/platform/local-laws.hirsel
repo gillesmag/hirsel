@@ -1661,20 +1661,20 @@ fn local_units_zero(
             return Error(named)
         }
     }
-    let limits = store.StreamSettings(
-        max_slots: Some(512),
-        max_pins: Some(4096),
-        hold_ms: Some(2000),
-        idle_poll_ms: Some(1000),
-        index_every: Some(512),
-        pin_ttl_s: Some(86400),
-        slot_bytes: Some(65536),
-    )
     let plan = store.StreamPlan(
         sid: store.HostStreamId(hi: 1, lo: 2),
         prefix: string.from("streams"),
         batching: store.Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781312)),
-        stream: take limits,
+        stream: store.StreamSettings(
+            max_slots: Some(512),
+            max_pins: Some(4096),
+            hold_ms: Some(2000),
+            idle_poll_ms: Some(1000),
+            index_every: Some(512),
+            pin_ttl_s: Some(86400),
+            slot_bytes: Some(65536),
+            max_parked: Some(64),
+        ),
     )
     let streamed = local.Settings(
         shards: None,

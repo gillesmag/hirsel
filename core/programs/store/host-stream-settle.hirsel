@@ -4,18 +4,22 @@
 // on its last head write).
 pub type SettleOutcome = SettleApplied | SettleFenced(u64, Option[u64]) | SettleNotApplied
 
-// Finds the sealed cutoff for (sid, inc) in `attach` (§12.11.4 "The second
-// authority: a sealed cutoff"). None is A3's missing evidence.
+// Finds the sealed cutoff of the tail (sid, inc) wrote at `epoch` in `attach`
+// (§12.11.4 "The second authority: a sealed cutoff"). Two sealed tails can
+// name one (sid, inc) after two claims on one host; only the one at `epoch`
+// decides that epoch's tickets (§12.11.5 "A tail is read at the epoch that
+// wrote it"). None is A3's missing evidence.
 pub fn stream_find_sealed_cutoff(
     attach: Option[format.Attach],
     sid: types.HostStreamIdRep,
     inc: u64,
+    epoch: u64,
 ) -> Option[u64] {
     let Some(a) = view attach else {
         return None
     }
     for st in a.sealed {
-        if format.stream_same(st.tail.sid, sid) && st.tail.inc == inc {
+        if format.stream_same(st.tail.sid, sid) && st.tail.inc == inc && st.epoch == epoch {
             return Some(st.cutoff)
         }
     }
@@ -145,8 +149,12 @@ pub fn stream_poll_head(
     let due = s3.deadline_after_ms(lane.client, lane.op_ms)
     let _ = history.history_fetch_serving_head(mut lane.client, mut lane.buffers.witness, due)?
     let (take capture, take attach) = history.history_decode_head_attach(lane.buffers.witness)?
-    if capture.head.pair.epoch > history.register_head(lane.register).pair.epoch {
-        return Ok(Some((capture.head.pair.epoch, stream_find_sealed_cutoff(attach, sid, inc))))
+    let epoch = history.register_head(lane.register).pair.epoch
+    if capture.head.pair.epoch > epoch {
+        return Ok(Some((
+            capture.head.pair.epoch,
+            stream_find_sealed_cutoff(attach, sid, inc, epoch),
+        )))
     }
     Ok(None)
 }
@@ -195,10 +203,11 @@ fn stream_settle_publish(
                 take moved,
                 take moved_attach,
             ) = history.history_decode_head_attach(lane.buffers.witness)?
-            if moved.head.pair.epoch > history.register_head(lane.register).pair.epoch {
+            let epoch = history.register_head(lane.register).pair.epoch
+            if moved.head.pair.epoch > epoch {
                 return Ok(SettleFenced(
                     moved.head.pair.epoch,
-                    stream_find_sealed_cutoff(moved_attach, sid, inc),
+                    stream_find_sealed_cutoff(moved_attach, sid, inc, epoch),
                 ))
             }
             Ok(SettleNotApplied)

@@ -23,7 +23,7 @@ PLAN = ('store.StreamPlan(sid: HostStreamId(hi: 9141, lo: 1), prefix: "journals"
         'batching: Batching(max_wait_ms: Some(0), max_batch_bytes: Some(16781392)), '
         'stream: StreamSettings(max_slots: Some(3), max_pins: Some(2), hold_ms: Some(20000), '
         'idle_poll_ms: Some(250), index_every: Some(10000), pin_ttl_s: Some(0), '
-        'slot_bytes: Some(131072)))')
+        'slot_bytes: Some(131072), max_parked: Some(64)))')
 HEAD = "fleet/place/1/head"
 
 

@@ -52,6 +52,7 @@ fn stream_law_tail(inc: u64, from_seq: u64, cutoff: u64, at: u64) -> format.Seal
             from_seq,
             from_frame: 0,
         ),
+        epoch: inc,
         cutoff,
         at,
     )
@@ -101,8 +102,8 @@ fn bucket_stream_attached_head_refused() -> Result[(), Error] {
         head,
         format.Attach(settles: 6, live: Some(tail_ref), sealed: take sealed),
     )?
-    // 4,999 bytes is the head bound with a full ATTACH; this one holds two sealed tails.
-    if list.len(raw) > 4999 {
+    // 5,063 bytes is the head bound with a full ATTACH; this one holds two sealed tails.
+    if list.len(raw) > 5063 {
         fail("an attached head passed its bound")
     }
     let expected_sid = stream_law_sid()
@@ -124,6 +125,7 @@ fn bucket_stream_attached_head_refused() -> Result[(), Error] {
         || r.from_seq != 40
         || r.from_frame != 2
         || list.len(a.sealed) != 2
+        || a.sealed[1].epoch != 2
         || a.sealed[1].cutoff != 9
         || a.sealed[1].at != 5 {
         fail("ATTACH did not read back as written")

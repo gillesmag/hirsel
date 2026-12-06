@@ -1292,8 +1292,8 @@ fn place_worker_grants_match_settings() -> Result[(), ()] {
             + 288
             + bytes[Result[(), types.Failure]]
         let entry: u64 = ((group + 112 + 33 + 7) / 8) * 8
-        // Head buffers: round8(the 5,064-byte largest head + the 33-byte binding).
-        let workspace: u64 = 2 * entry + 2 * 5104 + 64
+        // Head buffers: round8(the 5,128-byte largest head + the 33-byte binding).
+        let workspace: u64 = 2 * entry + 2 * 5168 + 64
         let timer: u64 = 4096 + 288 + 64
         let provision = capture_provision_floor()
         // With group_commits = 64, the five channels hold 128 requests,

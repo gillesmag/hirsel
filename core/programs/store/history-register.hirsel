@@ -605,6 +605,16 @@ pub fn register_head(register: HistoryRegister) -> HistoryHead {
     register.head
 }
 
+// A park wake's register (STORE-SPEC §12.11.16 step 3): the head the wake's
+// GET read, its tag and its ATTACH. A wake writes nothing.
+pub fn register_observed(
+    head: HistoryHead,
+    tag: s3.ETag,
+    take attach: format.Attach,
+) -> HistoryRegister {
+    HistoryRegister(head, tag, terminal: None, attach: Some(take attach))
+}
+
 pub fn register_tag(register: HistoryRegister) -> s3.ETag {
     register.tag
 }

@@ -66,7 +66,7 @@ All integers are little-endian unless marked BE. "str" means a u16 length follow
 | 0x00C0 | LOCATE | CHECKPOINT entry after MARK, or locator chunk | 1 | 1 MiB |
 | 0x00D0 | AUTHORITY | Head after HEAD | 1 | 64 KiB |
 | 0x00E0 | ORIGIN | Head at epoch 2 or higher, after AUTHORITY and any ATTACH | 1 | 49 |
-| 0x0100–0x0105 | ATTACH, INDEX, TERM, REG, XINDEX, FOOTER | Head and host stream objects (§12.11.2) | 1 | 512, 727,480, 32, 1,048,576, 16,777,216 and 32 respectively |
+| 0x0100–0x0105 | ATTACH, INDEX, TERM, REG, XINDEX, FOOTER | Head and host stream objects (§12.11.2) | 1 | 528, 727,480, 32, 1,048,576, 16,777,216 and 32 respectively |
 | 0x0110, 0x0111 | Archive head and index | Archive roles 16 and 17 | 1 | 65,536 minus the HEADER and frame envelope |
 | 0x0020, 0x0030, 0x0050, 0x0060 | Reserved | Never assigned to new frames | — | Extension rules below |
 
@@ -351,7 +351,7 @@ ATTACH (0x0100) and the host stream's own keys and frames (`reg`, `b-`, `x-`, `p
 
 | Frame | Kind | MUST | Limit | Payload |
 |---|---|---|---|---|
-| ATTACH | 0x0100 | 1 | 512 | `settles u64`; `live` (a u8 tag 0/1, then `sid [16] ‖ inc u64 ‖ from_seq u64 ‖ from_frame u32`); `count u8` (0–8), then `count` sealed entries `sid [16] ‖ inc u64 ‖ from_seq u64 ‖ from_frame u32 ‖ cutoff u64 ‖ at u64` (52 B). At most 8 + 37 + 1 + 416 = 462 bytes. |
+| ATTACH | 0x0100 | 1 | 528 | `settles u64`; `live` (a u8 tag 0/1, then `sid [16] ‖ inc u64 ‖ from_seq u64 ‖ from_frame u32`); `count u8` (0–8), then `count` sealed entries `sid [16] ‖ inc u64 ‖ from_seq u64 ‖ from_frame u32 ‖ epoch u64 ‖ cutoff u64 ‖ at u64` (60 B). At most 8 + 37 + 1 + 480 = 526 bytes. |
 | INDEX | 0x0101 | 1 | **727,480** = 4 + 8 + 4 + 68 × 10,698 | `byte_len u32 ‖ seen_rev u64 ‖ count u32`, then `count` rows `store [16] ‖ epoch u64 ‖ offset u32 ‖ len u32 ‖ frames u32 ‖ digest [32]` (68 B), one per Place with frames in the batch, ascending by `store` |
 | TERM | 0x0102 | 1 | 32 | `sid [16] ‖ inc u64 ‖ seq u64`: the terminal fence of incarnation `inc` at `seq` |
 | REG | 0x0103 | 1 | **`REG_LIMIT` = 1,048,576** | the register (below) |

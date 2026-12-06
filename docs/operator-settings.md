@@ -554,6 +554,12 @@ Store binds this `u64` when opening a Bucket or sim journal service. Required pi
 
 Store binds this `u64` when opening a Bucket or sim journal service. Required bytes per slot, at least 4,096. The complete reservation for buffers, connections, held chunks and service tasks must fit the service budget before registration.
 
+<a id="host-stream-max-parked"></a>
+
+## `host.stream.max_parked`
+
+Store binds this `u32` when opening a Bucket or sim journal service. Required park entry count, zero or more. Each entry is charged to the service's fixed part. A full register replaces the entry parked longest ago, and an evicted Place's next open is a claim.
+
 <a id="host-registry-zstd-window-bytes"></a>
 
 ## `host.registry.zstd_window_bytes`

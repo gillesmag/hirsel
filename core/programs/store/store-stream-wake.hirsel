@@ -1,0 +1,125 @@
+// The park wake (STORE-SPEC §12.11.16): a streamed open of a Place this
+// host's stream service parked leases the park entry, reads the head once,
+// and is admitted with no write when the head still has the parked bytes.
+
+// Step 1, the lease: asks the service on `link` for the Place's park entry when
+// the open continues the pair (e, holder) of a Store it names. Runs before the
+// open's head GET. `Some(t)` is the parked head's tag; None makes the open a
+// claim (§12.11.5).
+fn park_wake_lease(
+    client: s3.Client,
+    mut link: host_stream.SlotLink,
+    options: BucketChoice,
+) -> Result[Option[s3.ETag], Error] waits {
+    let Some(auth) = view options.claim_auth else {
+        return Ok(None)
+    }
+    let Continue = auth.class else {
+        return Ok(None)
+    }
+    if auth.expect_progress != None {
+        return Ok(None)
+    }
+    let Some(expected) = view auth.expect else {
+        return Ok(None)
+    }
+    let Some(pair) = history_rule_claim(expected) else {
+        return Ok(None)
+    }
+    let Some(store) = options.expect else {
+        return Ok(None)
+    }
+    let place_prefix = open_place_prefix(client)?
+    failure_result_from_rep(host_stream.slot_lease(
+        mut link,
+        store_key_to_rep(store),
+        pair.epoch,
+        types.StoreKey(hi: pair.hi, lo: pair.lo),
+        place_prefix,
+    ))
+}
+
+// Steps 2 and 3 after the lease answered `t`: the open's head GET read
+// `observed` into `workspace.witness`. Exactly t admits the wake, and
+// admission writes nothing. `Ok(None)` ends the lease, and the open goes on
+// as a claim from `workspace.witness`, which a latch or fence since the lease
+// first refreshes.
+fn park_wake[T](
+    mut read_source: history.ObjectPackRead,
+    mut link: host_stream.SlotLink,
+    tag: s3.ETag,
+    observed: s3.ETag,
+    options: BucketChoice,
+    requested_levels: List[String],
+    authority_kind: u8,
+    mut workspace: history.HistoryBuffers,
+    prepare_writer: scoped fn(
+        StoreId,
+        u64,
+        bool,
+        s3.Client,
+        pager.JournalReplay,
+    ) -> Result[T, Error],
+) -> Result[Option[(history.HistoryRegister, pager.JournalReplay, T, Bytes)], Error] waits {
+    if observed != tag {
+        let _ = failure_result_from_rep(host_stream.slot_end_lease(mut link, false))?
+        return Ok(None)
+    }
+    let (
+        take capture,
+        take attached,
+    ) = failure_result_from_rep(history.history_decode_head_attach(workspace.witness))?
+    let Some(take attach) = take attached else {
+        let _ = failure_result_from_rep(host_stream.slot_end_lease(mut link, false))?
+        return Ok(None)
+    }
+    let _ = history_check_open(
+        read_source.client,
+        capture,
+        requested_levels,
+        authority_kind,
+        options,
+    )?
+    let head = capture.head
+    let place_prefix = open_place_prefix(read_source.client)?
+    let mut buffers = failure_result_from_rep(host_stream.stream_tail_buffers())?
+    let Some(
+        take replay,
+    ) = stream_load_settled(
+        mut read_source,
+        head,
+        attach,
+        host_stream.slot_root(link),
+        place_prefix,
+        workspace.witness,
+        authority_kind,
+        mut buffers,
+        None,
+    )? else {
+        let _ = failure_result_from_rep(host_stream.slot_end_lease(mut link, false))?
+        return Ok(None)
+    }
+    check_bucket_choice(options, replay.limits, replay.streams_max)?
+    check_evolution_open(options.evolution, store_key_from_rep(head.store), replay.state)?
+    let admitted = prepare_writer(
+        store_key_from_rep(head.store),
+        head.pair.epoch,
+        history.has_deferred_pages(read_source.admitted_base),
+        read_source.client,
+        replay,
+    )?
+    if !failure_result_from_rep(host_stream.slot_end_lease(mut link, true))? {
+        // A latch or a fence of X since the lease: re-dispatch from a fresh head.
+        failure_result_from_rep(history.history_fetch_serving_head(
+            mut read_source.client,
+            mut workspace.witness,
+            read_source.deadline,
+        ))?
+        return Ok(None)
+    }
+    let authority_end = failure_result_from_rep(history.history_authority_end(workspace.witness))?
+    let authority = failure_result_from_rep(types
+        .copied(list.slice(workspace.witness, 240, authority_end)))?
+    let register = history.register_observed(head, tag, take attach)
+    Ok(Some((take register, take replay, take admitted, take authority)))
+}

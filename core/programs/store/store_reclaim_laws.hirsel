@@ -486,6 +486,7 @@ fn ap21_bucket_attached_slice_cursors(c: Clock, tasks: Tasks) -> Result[(), Erro
     }
     let sealed = format.SealedTail(
         tail: format.StreamRef(sid, inc: 1, from_seq: 1, from_frame: 1),
+        epoch: 1,
         cutoff: 1,
         at: 5,
     )

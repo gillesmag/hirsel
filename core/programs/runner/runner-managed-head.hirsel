@@ -370,7 +370,12 @@ fn head_ended[G: send, H: shareable + inert + send, S: send, A: send](
                 take drain,
                 take generations,
             )
-            let ended = finish_started_head(take head, take publishing, take exit)
+            let ended = finish_started_head(
+                take head,
+                take publishing,
+                take exit,
+                order_parks(orders),
+            )
             stop_grants(take grants)
             let _ = take temporary
             match take ended {
@@ -1388,7 +1393,7 @@ fn serve_started_head[G: send, H: shareable + inert + send](
     let mut hd = take head
     let generations: Option[Generations[G, H, ()]] = None
     let exit = drive_started_head(mut hd, take inbox, orders, tasks, take drain, take generations)
-    finish_started_head(take hd, take publisher_task, take exit)
+    finish_started_head(take hd, take publisher_task, take exit, order_parks(orders))
 }
 
 type HeadExit {
@@ -1439,13 +1444,14 @@ fn finish_started_head[G: send, H: shareable + inert + send](
     take hd: Head[G, H],
     take publisher_task: Task[()],
     take exit: HeadExit,
+    parks: bool,
 ) -> Result[Option[u64], OpenError] waits {
     let HeadExit(
         served: take served,
         tables: take tables,
         failed_cleanup: take failed_cleanup,
     ) = take exit
-    let finished = finish_head(take hd, take publisher_task, take served, take tables)
+    let finished = finish_head(take hd, take publisher_task, take served, take tables, parks)
     match (failed_cleanup, take finished) {
         (
             Some((id, cause)),
@@ -1460,6 +1466,7 @@ fn finish_head[G: send, H: shareable + inert + send](
     take publishing: Task[()],
     take served: Result[bool, store.Error],
     take drained_tables: Option[triggers.Tables],
+    parks: bool,
 ) -> Result[Option[u64], OpenError] waits {
     let Head(
         db: take kept,
@@ -1501,7 +1508,11 @@ fn finish_head[G: send, H: shareable + inert + send](
         },
         None => None,
     }
-    close_store(take kept)?
+    if parks {
+        park_store(take kept)?
+    } else {
+        close_store(take kept)?
+    }
     Ok(due)
 }
 

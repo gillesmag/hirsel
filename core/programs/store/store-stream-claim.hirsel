@@ -621,9 +621,9 @@ fn stream_open_attached[T](
     }
 }
 
-// Reads one sealed tail in history order (§12.11.9): discovers its epoch from
-// X's unique row in `st.cutoff`, then applies
-// X's slices in `[st.tail.from_seq, st.cutoff]` at that epoch. Returns `false`
+// Reads one sealed tail in history order (§12.11.9) at the epoch that wrote it,
+// `st.epoch`: X's row in `st.cutoff` must carry that epoch, then X's slices in
+// `[st.tail.from_seq, st.cutoff]` are applied at it. Returns `false`
 // if a 404 resolved to a moved head (restart attempt).
 fn stream_apply_sealed_tail(
     domain: core.Cell[u64],
@@ -722,12 +722,13 @@ fn stream_apply_sealed_tail(
                 }
             }
             for row in batch_index.rows {
-                if types.same(row.store.hi, row.store.lo, store.hi, store.lo) {
+                if types.same(row.store.hi, row.store.lo, store.hi, store.lo)
+                    && row.epoch == st.epoch {
                     if st.cutoff == st.tail.from_seq
                         && row.frames <= int.widen(st.tail.from_frame) {
                         return Error(failure_from_rep(format.disk_fault(cut_key, 0, Malformed)))
                     }
-                    return Ok(Some(row.epoch))
+                    return Ok(Some(st.epoch))
                 }
             }
             Error(failure_from_rep(format.disk_fault(cut_key, 0, Malformed)))
@@ -1565,7 +1566,10 @@ fn stream_claim_candidate(
         },
     )?
     if let Some(k) = cursor.last_x {
-        list.push(mut sealed, format.SealedTail(tail, cutoff: k, at: head.entry.seq))
+        list.push(
+            mut sealed,
+            format.SealedTail(tail, epoch: head.pair.epoch, cutoff: k, at: head.entry.seq),
+        )
     }
     let next_live: Option[format.StreamRef] = if list.len(sealed) >= format.ATTACH_SEALED_MAX {
         None

@@ -732,7 +732,15 @@ fn stream_crash_after_h_before_claim(c: Clock, r: Random, tasks: Tasks) -> Resul
         fail("L90-X(step 6): expected live tail")
     }
     let mut sealed: List[format.SealedTail] = list.with_capacity(1)
-    list.push(mut sealed, format.SealedTail(tail: old_live, cutoff: 3, at: capture.head.entry.seq))
+    list.push(
+        mut sealed,
+        format.SealedTail(
+            tail: old_live,
+            epoch: capture.head.pair.epoch,
+            cutoff: 3,
+            at: capture.head.entry.seq,
+        ),
+    )
     let new_attach = format.Attach(
         settles: old_attach.settles,
         live: Some(format.StreamRef(

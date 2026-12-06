@@ -578,6 +578,7 @@ fn stream_follow_capture(
                     na,
                     host_stream_id_to_rep(host_stream_id_from_rep(tail.sid)),
                     tail.inc,
+                    epoch,
                 )
             }
         }

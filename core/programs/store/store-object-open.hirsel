@@ -587,7 +587,7 @@ fn history_open_register(
         take selected,
     ) = history_open_select(mut read_source, r, choice, 1, mut workspace, op_ms, false)?
     let capture = match take selected {
-        Some((take current, _)) => Some(take current),
+        Some((take current, _, _)) => Some(take current),
         None => None,
     }
     let (
@@ -632,7 +632,7 @@ fn history_open_select(
     op_ms: u64,
     has_slot: bool,
 ) -> Result[
-    (types.StoreKey, Option[(history.HistoryCapture, Option[format.Attach])]),
+    (types.StoreKey, Option[(history.HistoryCapture, Option[format.Attach], s3.ETag)]),
     Error,
 ] waits {
     let claim_ms = if options.claim_ms == 0 {
@@ -648,7 +648,7 @@ fn history_open_select(
     ))
     let selected = match take observed {
         // Only a streamed opener reads an attached head (§12.11.2).
-        Ok(_) => {
+        Ok(meta) => {
             let (
                 take capture,
                 take attached,
@@ -668,7 +668,7 @@ fn history_open_select(
                         return Error(Conflict("claim_progress"))
                     }
                 }
-                Some((take capture, take attached))
+                Some((take capture, take attached, meta.etag))
             } else {
                 // A stale ClaimAuth is refused `Superseded` before the
                 // attachment-mode refusal, so a deposed opener parks.
@@ -686,7 +686,7 @@ fn history_open_select(
                         format.stream_attached_sid(a),
                     )))
                 }
-                Some((take capture, None))
+                Some((take capture, None, meta.etag))
             }
         },
         Error(Remote(NotFound)) => None,
@@ -775,6 +775,13 @@ fn history_open_with[T](
     ) -> Result[T, Error],
 ) -> Result[(history.HistoryRegister, pager.JournalReplay, T, Bytes), Error] waits {
     let has_slot = option.is_some(link)
+    // §12.11.16 step 1: a park wake's lease precedes the open's one head GET.
+    let mut leased: Option[s3.ETag] = None
+    if let Some(mut attaching) = link {
+        if let Some(read_source) = opening {
+            leased = park_wake_lease(read_source.client, mut attaching, options)?
+        }
+    }
     let (holder, take selected) = match opening {
         Some(
             mut read_source,
@@ -790,8 +797,26 @@ fn history_open_with[T](
         None => fail("object open requires a reader"),
     }
     let take capture = match take selected {
-        Some((take captured, _)) => {
+        Some((take captured, _, observed)) => {
             if let Some(mut attaching) = link {
+                if let Some(tag) = leased {
+                    if let Some(mut read_source) = opening {
+                        let woken = park_wake(
+                            mut read_source,
+                            mut attaching,
+                            tag,
+                            observed,
+                            options,
+                            requested_levels,
+                            authority_kind,
+                            mut workspace,
+                            prepare_writer,
+                        )?
+                        if let Some(take done) = take woken {
+                            return Ok(take done)
+                        }
+                    }
+                }
                 let initial = option.unwrap(replace(mut opening, None))
                 let (
                     take restored,

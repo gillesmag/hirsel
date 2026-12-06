@@ -9,7 +9,8 @@ pub type JournalMsg: send =
     | ObjectExportRead(journal.ObjectExportFetch)
     | ObjectArchiveFetch(history.ArchiveFetchReq)
     | StreamAnswer(journal.SlotAck)
-    | ObjectClose(Sender[Result[(), types.Failure]])
+    // The close of an attached Place; `true` parks it (§12.11.16).
+    | ObjectClose(Sender[Result[(), types.Failure]], bool)
     | ArchiveSettleTick
     | ArchiveSettleNow(Sender[Result[ArchiveObservedState, types.Failure]])
     | SetArchiveReclaim(Option[ObjectArchiveReclaimConfig])

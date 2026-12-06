@@ -530,6 +530,9 @@ fn serve_place_loop(
                 // still starting stops, on its next turn.
                 let close = idle_stop || awaiting_store || option.is_some(replace(mut ready, None))
                 awaiting_store = false
+                if idle_stop {
+                    raise_park(orders)
+                }
                 order_head(orders, head_to, false, close, false)
                 // No step between the idle vote and here waits on a child, so the voter's
                 // permit always comes back.

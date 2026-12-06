@@ -1,12 +1,12 @@
 // The host stream's frames and objects (STORE-SPEC §12.11.2): ATTACH in a
 // Place's head, and the register, batch, TERM and FOOTER objects under a
 // stream root. Encoders and decoders only; the service is built on them.
-pub const ATTACH_LIMIT: u64 = 512
+pub const ATTACH_LIMIT: u64 = 528
 
 pub const ATTACH_SEALED_MAX: u64 = 8
 
 // ATTACH's largest payload: `settles`, a live ref and 8 sealed tails (§12.11.5 step 6).
-pub const ATTACH_PAYLOAD_MAX: u64 = 8 + 37 + 1 + 52 * ATTACH_SEALED_MAX
+pub const ATTACH_PAYLOAD_MAX: u64 = 8 + 37 + 1 + 60 * ATTACH_SEALED_MAX
 
 pub const STREAM_TERM_BYTES: u64 = 32
 
@@ -69,9 +69,12 @@ pub type StreamRef: shareable + send {
 }
 
 // A tail a claim froze: the Place's frames from `tail` through the end of its
-// slice in batch `cutoff`, frozen at entry position `at`.
+// slice in batch `cutoff`, frozen at entry position `at`. `epoch` is the epoch
+// that wrote the tail, the one the claim fenced: the tail is read at it
+// (STORE-SPEC §12.11.5 "A tail is read at the epoch that wrote it").
 pub type SealedTail: shareable + send {
     tail: StreamRef,
+    epoch: u64,
     cutoff: u64,
     at: u64
 }
@@ -112,7 +115,7 @@ pub fn stream_attach_bytes(a: Attach) -> u64 {
         Some(_) => 37u64,
         None => 1u64,
     }
-    8 + live_bytes + 1 + 52 * list.len(a.sealed)
+    8 + live_bytes + 1 + 60 * list.len(a.sealed)
 }
 
 // Appends ATTACH after a head's AUTHORITY. `ctx` is the head's context.
@@ -140,6 +143,7 @@ pub fn stream_attach_append(
     for i in 0u64 .. n {
         let frozen = a.sealed[i]
         stream_ref_put(mut raw, frozen.tail)
+        list.put_word_le(mut raw, frozen.epoch)
         list.put_word_le(mut raw, frozen.cutoff)
         list.put_word_le(mut raw, frozen.at)
     }
@@ -180,25 +184,26 @@ pub fn stream_attach_decode(
     }
     let n: u64 = int.widen(p[cursor])
     cursor += 1
-    if n > ATTACH_SEALED_MAX || size - cursor != 52 * n {
+    if n > ATTACH_SEALED_MAX || size - cursor != 60 * n {
         return Error(disk_fault("head", at, Malformed))
     }
     let mut sealed: List[SealedTail] = types.capacity(
-        bound bytes (56 * ATTACH_SEALED_MAX) {
+        bound bytes (64 * ATTACH_SEALED_MAX) {
             list.with_capacity(n)
         },
     )?
     let mut last_at = 0u64
     for _ in 0u64 .. n {
         let tail = stream_ref_read(p, cursor)
-        let cutoff = read_le(p, cursor + 36, 8)
-        let frozen = read_le(p, cursor + 44, 8)
-        cursor += 52
+        let epoch = read_le(p, cursor + 36, 8)
+        let cutoff = read_le(p, cursor + 44, 8)
+        let frozen = read_le(p, cursor + 52, 8)
+        cursor += 60
         if frozen < last_at || frozen > head_at || cutoff < tail.from_seq {
             return Error(disk_fault("head", at, Malformed))
         }
         last_at = frozen
-        list.push(mut sealed, SealedTail(tail, cutoff, at: frozen))
+        list.push(mut sealed, SealedTail(tail, epoch, cutoff, at: frozen))
     }
     Ok(Attach(settles, live: live_ref, sealed: take sealed))
 }

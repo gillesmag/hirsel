@@ -13,6 +13,7 @@ fn stream_limits() -> StreamSettings {
         index_every: Some(512),
         pin_ttl_s: Some(86400),
         slot_bytes: Some(65536),
+        max_parked: Some(64),
     )
 }
 

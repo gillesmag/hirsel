@@ -1,7 +1,24 @@
-// The private Fleet local_slot pair. A data stream begins with Bind. Each Frame header
-// is followed by exactly width raw bytes. The other stream carries only reports
-// towards the helper and only Store decisions towards the Place.
-type JournalData: codec + send = Bind(u64, u64, u64, String) | Frame(u64, u64)
+// The private Fleet local_slot pair. A data stream begins with Bind, or with a park
+// wake's Lease (store, epoch, holder, prefix) and its Admit, then Bind when the wake
+// is refused (STORE-SPEC §12.11.16). Each Frame header is followed by exactly width raw
+// bytes. The other stream carries only reports towards the helper and only Store
+// decisions towards the Place.
+type JournalData: codec + send =
+    Bind(u64, u64, u64, String)
+    | Frame(u64, u64)
+    | Lease(u64, u64, u64, u64, u64, String)
+    | Admit(bool)
+
+// A Store decision towards the Place: an ack, or a lease's answer.
+type JournalDecision: codec + send =
+    Acked(store.journal.SlotAck)
+    | Answered(store.host_stream.LeaseWire)
+
+// What the decision writer sends next: a lease's answer, or the Place's acks
+// (after the first, when the attach answered one) until they end.
+type DecisionFeed: send =
+    FeedAnswer(store.host_stream.LeaseWire)
+    | FeedAcks(Option[store.journal.SlotAck], Inbox[store.journal.SlotAck])
 
 const SLOT_HEADER_BYTES: u64 = 2048
 
@@ -37,9 +54,100 @@ type ReceiveFrames: send {
     prefix: String,
     maximum: u64,
     input: ReadHalf,
-    ready: Sender[(store.journal.SlotAck, Inbox[store.journal.SlotAck])],
+    ready: Sender[DecisionFeed],
     binding: Sender[SlotBinding],
     done: Sender[()]
+}
+
+// Relays frames until the Place's data stream ends or a frame is refused.
+fn relay_frames(
+    local_slot: store.host_stream.ServiceSlotHandle,
+    mut r: ReadHalf,
+    co: std.codec.Codec[JournalData],
+    maximum: u64,
+) waits {
+    while let Some(Frame(width, seq)) = journal_read(mut r, co, SLOT_HEADER_BYTES) {
+        if width < 16 || width > maximum {
+            break
+        }
+        let mut raw: Bytes = list.new()
+        if let Error(_) = list.try_reserve(mut raw, width) {
+            break
+        }
+        if !read_exact(mut r, mut raw, width, Never) {
+            break
+        }
+        if let Error(_) = store.host_stream.transfer_frame(local_slot, raw, seq) {
+            break
+        }
+    }
+}
+
+type WakeEnd = WakeAdmitted | WakeRefused | WakeEnded
+
+// A park wake on the local slot (§12.11.16): the lease, its answer, then the
+// Place's Admit and the service's. Admitted binds the slot at the parked epoch.
+fn relay_wake(
+    local_slot: store.host_stream.ServiceSlotHandle,
+    id: store.types.StoreKey,
+    epoch: u64,
+    holder: store.types.StoreKey,
+    prefix: String,
+    mut r: ReadHalf,
+    co: std.codec.Codec[JournalData],
+    ready: Sender[DecisionFeed],
+    binding: Sender[SlotBinding],
+) -> WakeEnd waits {
+    let Ok(
+        (take replies, take acks),
+    ) = store.host_stream.transfer_lease(local_slot, id, epoch, holder, prefix) else {
+        return WakeEnded
+    }
+    let Ok(take reply) = conn.receive(replies) else {
+        return WakeEnded
+    }
+    let inc = match reply {
+        Leased(inc, ..) => inc,
+        Admitted => return WakeEnded,
+        _ => 0u64,
+    }
+    let leased = inc != 0
+    if let Error(_) = channel.send(ready, FeedAnswer(store.host_stream.lease_wire(take reply))) {
+        return WakeEnded
+    }
+    if !leased {
+        return WakeRefused
+    }
+    let Some(Admit(admit)) = journal_read(mut r, co, SLOT_HEADER_BYTES) else {
+        return WakeEnded
+    }
+    let Ok(take answers) = store.host_stream.transfer_admit(local_slot, admit) else {
+        return WakeEnded
+    }
+    let Ok(take answer) = conn.receive(answers) else {
+        return WakeEnded
+    }
+    match take answer {
+        Admitted => (),
+        take refused => {
+            if let Error(
+                _,
+            ) = channel.send(ready, FeedAnswer(store.host_stream.lease_wire(take refused))) {
+                return WakeEnded
+            }
+            return WakeRefused
+        },
+    }
+    if let Error(_) = channel.try_send(binding, SlotBinding(store: id, epoch, inc)) {
+        return WakeEnded
+    }
+    if let Error(_) = channel.send(ready, FeedAnswer(WireAdmitted)) {
+        return WakeEnded
+    }
+    if let Error(_) = channel.send(ready, FeedAcks(None, take acks)) {
+        return WakeEnded
+    }
+    WakeAdmitted
 }
 
 fn receive_frames(take work: ReceiveFrames) waits {
@@ -55,7 +163,32 @@ fn receive_frames(take work: ReceiveFrames) waits {
     ) = take work
     let mut r = take input
     let co: std.codec.Codec[JournalData] = std.codec.of()
-    let Some(Bind(hi, lo, epoch, asked)) = journal_read(mut r, co, SLOT_HEADER_BYTES) else {
+    // A refused wake is followed by the claim's Bind; each wake takes one Lease.
+    let mut opening = journal_read(mut r, co, SLOT_HEADER_BYTES)
+    // Unbounded: one round per Lease the Place's data stream sends.
+    loop forever {
+        let (hi, lo, epoch, holder_hi, holder_lo, same) = match view opening {
+            Some(
+                Lease(hi, lo, epoch, holder_hi, holder_lo, asked),
+            ) => (hi, lo, epoch, holder_hi, holder_lo, prefix == asked),
+            _ => break,
+        }
+        if epoch == 0 || id.hi != hi || id.lo != lo || !same {
+            break
+        }
+        let holder = store.types.StoreKey(hi: holder_hi, lo: holder_lo)
+        match relay_wake(local_slot, id, epoch, holder, prefix, mut r, co, ready, binding) {
+            WakeAdmitted => {
+                relay_frames(local_slot, mut r, co, maximum)
+                break
+            },
+            WakeRefused => {
+                opening = journal_read(mut r, co, SLOT_HEADER_BYTES)
+            },
+            WakeEnded => break,
+        }
+    }
+    let Some(Bind(hi, lo, epoch, asked)) = take opening else {
         // try_send-drop-ok: requester-owned ack; failure means it gave up
         let _ = channel.try_send(done, ())
         return
@@ -69,29 +202,15 @@ fn receive_frames(take work: ReceiveFrames) waits {
                         _,
                     ) => channel.try_send(binding, SlotBinding(store: id, epoch, inc)),
                     _ => {
-                        let _ = channel.send(ready, (take first, take acks))
+                        let _ = channel.send(ready, FeedAcks(Some(take first), take acks))
                         // try_send-drop-ok: requester-owned ack; failure means it gave up
                         let _ = channel.try_send(done, ())
                         return
                     },
                 }
                 if let Ok(()) = started {
-                    let _ = channel.send(ready, (take first, take acks))
-                    while let Some(Frame(width, seq)) = journal_read(mut r, co, SLOT_HEADER_BYTES) {
-                        if width < 16 || width > maximum {
-                            break
-                        }
-                        let mut raw: Bytes = list.new()
-                        if let Error(_) = list.try_reserve(mut raw, width) {
-                            break
-                        }
-                        if !read_exact(mut r, mut raw, width, Never) {
-                            break
-                        }
-                        if let Error(_) = store.host_stream.transfer_frame(local_slot, raw, seq) {
-                            break
-                        }
-                    }
+                    let _ = channel.send(ready, FeedAcks(Some(take first), take acks))
+                    relay_frames(local_slot, mut r, co, maximum)
                 }
             }
         }
@@ -145,22 +264,35 @@ fn receive_reports(take work: ReceiveReports) waits {
 
 type SendDecisions: send {
     output: WriteHalf,
-    ready: Receiver[(store.journal.SlotAck, Inbox[store.journal.SlotAck])],
+    ready: Receiver[DecisionFeed],
     done: Sender[()]
 }
 
 fn send_decisions(take work: SendDecisions) waits {
     let SendDecisions(output: take output, ready: take ready, done: take done) = take work
     let mut w = take output
-    let co: std.codec.Codec[store.journal.SlotAck] = std.codec.of()
-    if let Ok((take first, take acks)) = channel.receive(ready) {
-        if journal_write(mut w, co, first) {
-            while let Ok(take ack) = conn.receive(acks) {
-                if !journal_write(mut w, co, ack) {
+    let co: std.codec.Codec[JournalDecision] = std.codec.of()
+    while let Ok(take next) = channel.receive(ready) {
+        let (take first, take acks) = match take next {
+            FeedAnswer(take lease) => {
+                if !journal_write(mut w, co, Answered(take lease)) {
                     break
                 }
+                continue
+            },
+            FeedAcks(take first, take acks) => (take first, take acks),
+        }
+        if let Some(take ack) = take first {
+            if !journal_write(mut w, co, Acked(take ack)) {
+                break
             }
         }
+        while let Ok(take ack) = conn.receive(acks) {
+            if !journal_write(mut w, co, Acked(take ack)) {
+                break
+            }
+        }
+        break
     }
     // try_send-drop-ok: requester-owned ack; failure means it gave up
     let _ = channel.try_send(done, ())
@@ -210,13 +342,7 @@ pub fn export_journal_slot(take work: ExportSlot) waits {
     let (take reports, take write) = net.split(take control_socket)
     let mut output = take write
     let (done, ended): (Sender[()], Receiver[()]) = channel.new(1)
-    let (
-        ready,
-        decisions,
-    ): (
-        Sender[(store.journal.SlotAck, Inbox[store.journal.SlotAck])],
-        Receiver[(store.journal.SlotAck, Inbox[store.journal.SlotAck])],
-    ) = channel.new(1)
+    let (ready, decisions): (Sender[DecisionFeed], Receiver[DecisionFeed]) = channel.new(1)
     let (bind_tx, binding): (Sender[SlotBinding], Receiver[SlotBinding]) = channel.new(1)
     let co: std.codec.Codec[store.host_stream.SlotGrant] = std.codec.of()
     if !journal_write(mut output, co, grant) {
@@ -286,23 +412,56 @@ fn write_exact(mut output: WriteHalf, body: Bytes, until: Until) -> bool waits {
     true
 }
 
+// Where the Place's next decisions go: its acks, or a lease's answer (with the
+// answer client the lease takes), or an Admit's answer.
+type SeatRoute: send =
+    RouteAcks(core.Client[store.journal.SlotAck])
+    | RouteLease(core.Client[store.journal.SlotAck], core.Client[store.host_stream.SlotLeaseReply])
+    | RouteAdmit(core.Client[store.host_stream.SlotLeaseReply])
+
 type SendFrames: send {
     output: WriteHalf,
     messages: Inbox[store.host_stream.SlotMsg],
-    acks: Sender[core.Client[store.journal.SlotAck]]
+    routes: Sender[SeatRoute]
 }
 
 fn send_frames(take work: SendFrames) waits {
-    let SendFrames(output: take output, messages: take messages, acks: take acks) = take work
+    let SendFrames(output: take output, messages: take messages, routes: take routes) = take work
     let mut w = take output
     let co: std.codec.Codec[JournalData] = std.codec.of()
     while let Ok(take msg) = conn.receive(messages) {
         match take msg {
             SlotAttach(hi, lo, epoch, take prefix, take client) => {
-                if let Error(_) = channel.send(acks, take client) {
+                if let Error(_) = channel.send(routes, RouteAcks(take client)) {
                     return
                 }
                 if !journal_write(mut w, co, Bind(hi, lo, epoch, take prefix)) {
+                    return
+                }
+            },
+            SlotLease(take ask, take client, take reply) => {
+                if let Error(_) = channel.send(routes, RouteLease(take client, take reply)) {
+                    return
+                }
+                let store.host_stream.SlotLeaseAsk(
+                    store: id,
+                    epoch,
+                    holder,
+                    prefix: take prefix,
+                ) = take ask
+                if !journal_write(
+                    mut w,
+                    co,
+                    Lease(id.hi, id.lo, epoch, holder.hi, holder.lo, take prefix),
+                ) {
+                    return
+                }
+            },
+            SlotAdmit(admit, take reply) => {
+                if let Error(_) = channel.send(routes, RouteAdmit(take reply)) {
+                    return
+                }
+                if !journal_write(mut w, co, Admit(admit)) {
                     return
                 }
             },
@@ -395,19 +554,48 @@ fn send_reports(take work: SendReports) waits {
 
 type ReceiveAcks: send {
     input: ReadHalf,
-    acks: Receiver[core.Client[store.journal.SlotAck]]
+    routes: Receiver[SeatRoute]
 }
 
+// Each decision goes where the Place's last message routed it. The send side
+// routes before it writes, so a decision never arrives before its route.
 fn receive_acks(take work: ReceiveAcks) waits {
-    let ReceiveAcks(input: take input, acks: take acks) = take work
+    let ReceiveAcks(input: take input, routes: take routes) = take work
     let mut r = take input
-    let co: std.codec.Codec[store.journal.SlotAck] = std.codec.of()
-    let Ok(take client) = channel.receive(acks) else {
-        return
-    }
-    while let Some(take ack) = journal_read(mut r, co, SLOT_CONTROL_BYTES) {
-        if let Error(_) = conn.send(client, take ack) {
-            return
+    let co: std.codec.Codec[JournalDecision] = std.codec.of()
+    let mut client: Option[core.Client[store.journal.SlotAck]] = None
+    while let Some(take decision) = journal_read(mut r, co, SLOT_CONTROL_BYTES) {
+        match take decision {
+            Acked(take ack) => {
+                if let None = client {
+                    let Ok(RouteAcks(take first)) = channel.receive(routes) else {
+                        return
+                    }
+                    client = Some(take first)
+                }
+                let Some(to) = view client else {
+                    return
+                }
+                if let Error(_) = conn.send(to, take ack) {
+                    return
+                }
+            },
+            Answered(lease) => {
+                let reply = match channel.receive(routes) {
+                    Ok(RouteLease(take answers, take reply)) => {
+                        client = Some(take answers)
+                        take reply
+                    },
+                    Ok(RouteAdmit(take reply)) => take reply,
+                    _ => return,
+                }
+                let Some(take answer) = store.host_stream.lease_unwire(lease, mut client) else {
+                    return
+                }
+                if let Error(_) = conn.send(reply, take answer) {
+                    return
+                }
+            },
         }
     }
 }
@@ -442,17 +630,11 @@ pkg fn import_journal_slot(
         steps: take step_inbox,
         heads: take head_inbox,
     ) = take relay
-    let (
-        ack_tx,
-        ack_rx,
-    ): (
-        Sender[core.Client[store.journal.SlotAck]],
-        Receiver[core.Client[store.journal.SlotAck]],
-    ) = channel.new(1u64)
+    let (ack_tx, ack_rx): (Sender[SeatRoute], Receiver[SeatRoute]) = channel.new(1u64)
     let frames_task = task.try_spawn(
         tasks,
         bytes slot_bytes + SLOT_PUMP_BYTES,
-        SendFrames(output: take data_out, messages: take msg_inbox, acks: take ack_tx),
+        SendFrames(output: take data_out, messages: take msg_inbox, routes: take ack_tx),
         send_frames,
     )
         ?=> |(cap, _)| Full(Allocation(cap))
@@ -471,7 +653,7 @@ pkg fn import_journal_slot(
     let acks_task = task.try_spawn(
         tasks,
         bytes SLOT_PUMP_BYTES,
-        ReceiveAcks(input: take ack_reader, acks: take ack_rx),
+        ReceiveAcks(input: take ack_reader, routes: take ack_rx),
         receive_acks,
     )
         ?=> |(cap, _)| Full(Allocation(cap))

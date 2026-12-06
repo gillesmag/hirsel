@@ -44,10 +44,15 @@ pub type PlaceOrder: shareable + send {
     finish: bool,
     // The serving loop retires.
     retire: bool,
+    // An idle stop: the head parks its Store rather than closing it, unless it retires
+    // (STORE-SPEC §12.11.16).
+    parks: bool,
 }
 
 pub fn place_order() -> Latest[PlaceOrder] {
-    latest.new(arc.new(PlaceOrder(stage: 0u64, closed: false, finish: false, retire: false)))
+    latest
+        .new(arc
+        .new(PlaceOrder(stage: 0u64, closed: false, finish: false, retire: false, parks: false)))
 }
 
 // Every order only rises: one more step, or a flag that stays set.
@@ -70,8 +75,31 @@ pub fn raise_order(
             closed: now.closed || closes,
             finish: now.finish || ends,
             retire: now.retire || retires,
+            parks: now.parks,
         )),
     )
+}
+
+// An idle stop's order: the head parks its Store when it ends (STORE-SPEC §12.11.16).
+pub fn raise_park(orders: Latest[PlaceOrder]) {
+    let now = latest.read(orders)
+    latest.publish(
+        orders,
+        arc
+            .new(PlaceOrder(
+            stage: now.stage,
+            closed: now.closed,
+            finish: now.finish,
+            retire: now.retire,
+            parks: true,
+        )),
+    )
+}
+
+// Whether the ending head parks its Store: an idle stop that no retirement followed.
+pub fn order_parks(orders: Latest[PlaceOrder]) -> bool {
+    let now = latest.read(orders)
+    now.parks && !now.retire
 }
 
 fn cut_activity() -> Result[CutActivity, StartError] {

@@ -1084,12 +1084,15 @@ pub fn origin_of(db: Db) -> Result[Option[Origin], Error] {
     Error(Missing("head"))
 }
 
-fn object_stream_close(mut db: Db) -> Result[(), Error] waits {
+fn object_stream_close(mut db: Db, parks: bool) -> Result[(), Error] waits {
     let (
         reply_send,
         reply_receive,
     ): (Sender[Result[(), types.Failure]], Receiver[Result[(), types.Failure]]) = channel.new(1)
-    let closed = match channel.send(object_sender(disk_state(db)), ObjectClose(take reply_send)) {
+    let closed = match channel.send(
+        object_sender(disk_state(db)),
+        ObjectClose(take reply_send, parks),
+    ) {
         Ok(()) => false,
         Error(_) => true,
     }
@@ -1104,6 +1107,13 @@ fn object_stream_close(mut db: Db) -> Result[(), Error] waits {
             Error(Io(Closed))
         },
     }
+}
+
+// A park's cut (§12.11.16 "Head"): with `sealed` non-empty the park cuts as
+// close does but keeps ATTACH, so the head names only this host's live tail.
+fn object_park_cut(mut db: Db) -> Result[(), Error] waits {
+    let _ = cut_install(mut db, NoHolderChange)?
+    Ok(())
 }
 
 fn object_cut_close(mut db: Db) -> Result[(), Error] waits {

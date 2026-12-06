@@ -210,17 +210,26 @@ fn stream_slot_report(
             if !stream_report_matches(s, slot, store, epoch) {
                 return Ok(true)
             }
-            stream_retire_slot_settles(mut s, slot)
-            s.slots[slot].place = None
-            s.slots[slot].unsent = None
-            stream_clear_place_tracking(mut s, store, epoch)
-            let mut i = 0u64
-            while i < list.len(s.tickets) limit list.len(s.tickets) {
-                if s.tickets[i].slot == slot {
-                    let _ = list.remove(mut s.tickets, i)
-                } else {
-                    i += 1
-                }
+            stream_detach_place(mut s, slot, store, epoch)
+        },
+        ReportParked(slot_u32, store, epoch, parked) => {
+            // §12.11.16 "Park": the park detaches the slot like a close and
+            // records the entry a later open of this incarnation may lease.
+            let named: u64 = int.widen(slot_u32)
+            if named != slot {
+                return Ok(true)
+            }
+            if !stream_report_matches(s, slot, store, epoch) {
+                return Ok(true)
+            }
+            let fenced = match s.slots[slot].place {
+                Some(place) => place.fenced,
+                None => true,
+            }
+            stream_detach_place(mut s, slot, store, epoch)
+            if !fenced && !stream_is_latched(s.lane) {
+                let tag = s3.ETag(octets: parked.octets, len: parked.len)
+                stream_record_park(mut s, store, epoch, parked.holder, tag)
             }
         },
         ReportHead(_, hi, lo, obs_inc, obs_seq, ranges) => {
@@ -243,6 +252,21 @@ fn stream_slot_report(
         },
     }
     Ok(true)
+}
+
+fn stream_detach_place(mut s: StreamService, slot: u64, store: types.StoreKey, epoch: u64) {
+    stream_retire_slot_settles(mut s, slot)
+    s.slots[slot].place = None
+    s.slots[slot].unsent = None
+    stream_clear_place_tracking(mut s, store, epoch)
+    let mut i = 0u64
+    while i < list.len(s.tickets) limit list.len(s.tickets) {
+        if s.tickets[i].slot == slot {
+            let _ = list.remove(mut s.tickets, i)
+        } else {
+            i += 1
+        }
+    }
 }
 
 fn stream_report_matches(s: StreamService, slot: u64, store: types.StoreKey, epoch: u64) -> bool {
@@ -797,6 +821,8 @@ fn stream_service_latched(mut s: StreamService, cause: status.StreamLatch) waits
     list.clear(mut s.tickets)
     list.clear(mut s.active_settles)
     list.clear(mut s.stall_polls)
+    // §12.11.16 "Entry": a latched incarnation serves no wake.
+    list.clear(mut s.parked)
     for i in 0u64 .. list.len(s.slots) {
         stream_answer(mut s, i, SlotLatched(cause))
     }

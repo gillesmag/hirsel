@@ -41,9 +41,10 @@ fn stream_sealed_publish(
                 take moved_attach,
             ) = history.history_decode_head_attach(buffers.witness)?
             if moved.head.pair.epoch > history.register_head(register).pair.epoch {
+                let epoch = history.register_head(register).pair.epoch
                 let cutoff = match history.register_attach(register) {
                     Some(a) => match a.live {
-                        Some(r) => stream_find_sealed_cutoff(moved_attach, r.sid, r.inc),
+                        Some(r) => stream_find_sealed_cutoff(moved_attach, r.sid, r.inc, epoch),
                         None => None,
                     },
                     None => None,
@@ -82,10 +83,21 @@ fn stream_sealed_step_attach(
                     from_seq: cursor_seq,
                     from_frame: cursor_frame,
                 )
-                list.push(mut out, format.SealedTail(tail: moved, cutoff: st.cutoff, at: next_pos))
+                list.push(
+                    mut out,
+                    format.SealedTail(
+                        tail: moved,
+                        epoch: st.epoch,
+                        cutoff: st.cutoff,
+                        at: next_pos,
+                    ),
+                )
             }
         } else {
-            list.push(mut out, format.SealedTail(tail: st.tail, cutoff: st.cutoff, at: next_pos))
+            list.push(
+                mut out,
+                format.SealedTail(tail: st.tail, epoch: st.epoch, cutoff: st.cutoff, at: next_pos),
+            )
         }
     }
     Ok(format.Attach(settles: base.settles + 1, live: base.live, sealed: take out))
@@ -148,9 +160,12 @@ fn stream_sealed_tail_epoch(
                     Term(_, _) => return Error(format.disk_fault(cut_key, 72, Malformed)),
                 }
             }
+            // A tail is read at the epoch that wrote it (§12.11.5): X's row in
+            // the cutoff batch must carry `st.epoch`.
             for row in batch_index.rows {
-                if types.same(row.store.hi, row.store.lo, store.hi, store.lo) {
-                    return Ok(row.epoch)
+                if types.same(row.store.hi, row.store.lo, store.hi, store.lo)
+                    && row.epoch == st.epoch {
+                    return Ok(st.epoch)
                 }
             }
             Error(format.disk_fault(cut_key, 0, Malformed))

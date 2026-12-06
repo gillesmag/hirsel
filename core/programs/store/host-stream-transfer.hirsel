@@ -257,6 +257,107 @@ pub fn transfer_attach(
     Ok(take inbox)
 }
 
+// A remote park wake's lease on the local slot (§12.11.16 step 1): the
+// service's reply, and the answers it sends the woken Place once leased.
+pub fn transfer_lease(
+    slot: ServiceSlotHandle,
+    store: types.StoreKey,
+    epoch: u64,
+    holder: types.StoreKey,
+    prefix: String,
+) -> Result[(Inbox[SlotLeaseReply], Inbox[journal.SlotAck]), types.Failure] waits {
+    check_slot_place(slot.restriction, prefix, store)?
+    let (
+        take send,
+        take inbox,
+    ): (
+        Client[journal.SlotAck],
+        Inbox[journal.SlotAck],
+    ) = types.capacity(conn.new(STREAM_SLOT_ACKS, bytes 0))?
+    let (
+        take reply,
+        take replies,
+    ): (Client[SlotLeaseReply], Inbox[SlotLeaseReply]) = types.capacity(conn.new(1, bytes 0))?
+    let ask = SlotLeaseAsk(store, epoch, holder, prefix: string.from(prefix))
+    if let Error(_) = conn.send(slot.data, SlotLease(take ask, take send, take reply)) {
+        return Error(Io(Closed))
+    }
+    // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
+    let _ = conn.try_send(slot.bell, slot.slot)
+    Ok((take replies, take inbox))
+}
+
+// A remote wake's end of its lease (§12.11.16 steps 2 and 3).
+pub fn transfer_admit(
+    slot: ServiceSlotHandle,
+    admit: bool,
+) -> Result[Inbox[SlotLeaseReply], types.Failure] waits {
+    let (
+        take reply,
+        take replies,
+    ): (Client[SlotLeaseReply], Inbox[SlotLeaseReply]) = types.capacity(conn.new(1, bytes 0))?
+    if let Error(_) = conn.send(slot.data, SlotAdmit(admit, take reply)) {
+        return Error(Io(Closed))
+    }
+    // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
+    let _ = conn.try_send(slot.bell, slot.slot)
+    Ok(take replies)
+}
+
+// A park tag on the Fleet relay: an `s3.ETag`'s octets and length.
+pub type LeaseTag: codec + cross {
+    octets: Inline[u8, 64],
+    len: u64
+}
+
+// A lease's answer on the Fleet relay. The answer client stays on the importing side.
+pub type LeaseWire: codec + cross =
+    WireLeased(u64, u64, LeaseTag)
+    | WireNoPark
+    | WireLatched(status.StreamLatch)
+    | WireAdmitted
+
+pub fn lease_wire(take reply: SlotLeaseReply) -> LeaseWire {
+    match take reply {
+        Leased(
+            inc,
+            next_seq,
+            tag,
+        ) => WireLeased(inc, next_seq, LeaseTag(octets: tag.octets, len: tag.len)),
+        NoPark(_) => WireNoPark,
+        LeaseLatched(latch, _) => WireLatched(latch),
+        Admitted => WireAdmitted,
+    }
+}
+
+// The importing side's reply. `client` is the answer client the lease took,
+// handed back by `NoPark` and `LeaseLatched`; None when that answer finds none.
+pub fn lease_unwire(
+    wire: LeaseWire,
+    mut client: Option[Client[journal.SlotAck]],
+) -> Option[SlotLeaseReply] {
+    match wire {
+        WireLeased(
+            inc,
+            next_seq,
+            tag,
+        ) => Some(Leased(inc, next_seq, s3.ETag(octets: tag.octets, len: tag.len))),
+        WireAdmitted => Some(Admitted),
+        WireNoPark => {
+            let Some(take back) = replace(mut client, None) else {
+                return None
+            }
+            Some(NoPark(take back))
+        },
+        WireLatched(latch) => {
+            let Some(take back) = replace(mut client, None) else {
+                return None
+            }
+            Some(LeaseLatched(latch, take back))
+        },
+    }
+}
+
 // The remote frame is complete before the first local chunk is visible to the
 // service. Its remaining chunks can be delivered without another socket read.
 pub fn transfer_frame(
@@ -302,6 +403,7 @@ pub fn transfer_report(
         ReportSettled(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
         ReportFenced(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
         ReportDetached(n, id, e) => n == slot.slot && id == store && e == epoch,
+        ReportParked(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
         ReportHead(
             n,
             hi,

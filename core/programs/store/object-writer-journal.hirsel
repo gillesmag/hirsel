@@ -628,47 +628,85 @@ fn object_journal_loop(
                 }
             },
             ObjectStop => return Ok(()),
-            ObjectClose(take close_reply) => {
+            ObjectClose(take close_reply, park) => {
                 store_warm_hint(mut lane, mut warm_hint, mut warm_stored)
-                let close_info: Option[u64] = match lane.stream {
+                // (last batch, parks, nothing to settle). A park keeps ATTACH
+                // only when the head's `live` is this slot's (S, inc) and
+                // `sealed` is empty (§12.11.16 "Head"); otherwise it closes.
+                let close_info: Option[(u64, bool, bool)] = match lane.stream {
                     Some(link) => match history.register_attach(lane.register) {
-                        Some(_) => Some(host_stream.slot_last_batch(link)),
+                        Some(attach) => {
+                            let last = host_stream.slot_last_batch(link)
+                            match attach.live {
+                                Some(
+                                    live,
+                                ) if park
+                                    && list.len(attach.sealed) == 0
+                                    && format.stream_same(live.sid, host_stream.slot_sid(link))
+                                    && live.inc
+                                        == host_stream.slot_inc(
+                                            link,
+                                        ) => Some((
+                                    last,
+                                    true,
+                                    host_stream.slot_unsettled_batches(link, live.from_seq) == 0,
+                                )),
+                                _ => Some((last, false, false)),
+                            }
+                        },
                         None => None,
                     },
                     None => None,
                 }
-                if let Some(last_seq) = close_info {
-                    let (
-                        take settled,
-                        take outcome,
-                    ) = settle_object_stream(
-                        take lane,
-                        last_seq,
-                        last_seq + 1,
-                        true,
-                        input.group_bytes,
-                        input.group_commits,
-                    )
+                if let Some((last_seq, parks, settled_already)) = close_info {
+                    let (take settled, take outcome) = if settled_already {
+                        // A head that already has the parked shape is left as
+                        // it is: the park writes nothing.
+                        let unchanged: Result[
+                            host_stream.SettleOutcome,
+                            types.Failure,
+                        ] = Ok(SettleApplied)
+                        (take lane, take unchanged)
+                    } else {
+                        settle_object_stream(
+                            take lane,
+                            last_seq,
+                            last_seq + 1,
+                            !parks,
+                            input.group_bytes,
+                            input.group_commits,
+                        )
+                    }
                     lane = take settled
                     match take outcome {
                         Ok(SettleApplied) => {
                             if let Some(mut link) = lane.stream {
+                                // A parked Place pins nothing (§12.11.16), so
+                                // both report the head with no ranges.
                                 let no_attach: Option[format.Attach] = None
+                                let head = history.register_head(lane.register)
                                 host_stream.slot_report_head(
                                     mut link,
-                                    history.register_head(lane.register).store,
+                                    head.store,
                                     no_attach,
                                     last_seq,
                                 )
                                 let slot = host_stream.slot_number(link)
-                                host_stream.slot_report(
-                                    mut link,
-                                    ReportDetached(
+                                let report: host_stream.SlotReport = if parks {
+                                    ReportParked(
                                         slot,
-                                        history.register_head(lane.register).store,
-                                        history.register_head(lane.register).pair.epoch,
-                                    ),
-                                )
+                                        head.store,
+                                        head.pair.epoch,
+                                        host_stream.ParkedHead(
+                                            holder: head.pair.holder,
+                                            octets: history.register_tag(lane.register).octets,
+                                            len: history.register_tag(lane.register).len,
+                                        ),
+                                    )
+                                } else {
+                                    ReportDetached(slot, head.store, head.pair.epoch)
+                                }
+                                host_stream.slot_report(mut link, take report)
                             }
                             let done_ok: Result[(), types.Failure] = Ok(())
                             let _ = channel.send(close_reply, take done_ok)

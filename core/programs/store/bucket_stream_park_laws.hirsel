@@ -1,0 +1,1803 @@
+// L90-PK laws (STORE-SPEC §12.11.15, §12.11.16): park and wake on a host stream.
+fn pk_continue(take pair: Claim, tag: u8) -> ClaimAuth {
+    ClaimAuth(
+        expect: Some(take pair),
+        expect_progress: None,
+        attempt: exit_attempt(tag),
+        class: Continue,
+    )
+}
+
+// A streamed open of `place_prefix` on `svc` that continues `pair` of `id`: a
+// park wake when the service holds the Place's entry, a claim otherwise.
+fn pk_open_continue(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mut svc: JournalService,
+    host_name: String,
+    seed: u64,
+    place_prefix: String,
+    id: StoreId,
+    take pair: Claim,
+) -> Result[Db, Error] waits {
+    let slot = journal_slot(mut svc)?
+    let client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 2)?
+    let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
+    let mut options = exit_open_opts(false, 4)
+    options.expect = Some(id)
+    options.claim_auth = Some(pk_continue(take pair, 0x50u8))
+    match open_authority_funded(tasks, take attached, s.time, r, options) {
+        Ok(take db) => Ok(take db),
+        Error(Refusal(error: take problem, ..)) => Error(take problem),
+    }
+}
+
+// The park's mark on the head: ATTACH keeps `live` on `sid` with `sealed` empty.
+// An idle close drops ATTACH.
+fn pk_parked(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    place_prefix: String,
+    sid: HostStreamId,
+) -> Result[Bytes, Error] waits {
+    let (_, attach) = df_head_attach_live(s, tasks, "s3.test", seed, clone(place_prefix))?
+    let Some(a) = attach else {
+        fail("L90-PK: the park dropped ATTACH")
+    }
+    let Some(tail) = a.live else {
+        fail("L90-PK: the park left no live tail")
+    }
+    if tail.sid.hi != sid.hi || tail.sid.lo != sid.lo || list.len(a.sealed) != 0 {
+        fail("L90-PK: the park did not leave live on its stream with sealed empty")
+    }
+    pk_head_bytes(s, tasks, seed + 1, place_prefix)
+}
+
+fn pk_head_bytes(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    place_prefix: String,
+) -> Result[Bytes, Error] waits {
+    let mut client = df_client_host(s.endpoint, s.time, tasks, "s3.test", seed, place_prefix, 1)?
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
+    let due = s3.deadline_after_ms(client, DF_OP_MS)
+    let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut raw, due))?
+    Ok(take raw)
+}
+
+// Requests between two marker GETs: those of `method` ("" for any) whose key
+// starts with `key`.
+fn pk_window(
+    report: s3.sim.Report,
+    start: String,
+    end: String,
+    method: String,
+    key: String,
+) -> u64 {
+    let mut inside = false
+    let mut seen = 0u64
+    for q in report.requests {
+        if q.method == "GET" && q.key == start {
+            inside = true
+            continue
+        }
+        if q.method == "GET" && q.key == end {
+            inside = false
+            continue
+        }
+        if inside && (method == "" || q.method == method) && string.starts_with(q.key, key) {
+            seen += 1
+        }
+    }
+    seen
+}
+
+// Rows a fresh claim from another stream reads, as `pk_rows_mask`.
+fn pk_fresh_mask(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    seed: u64,
+    place_prefix: String,
+) -> Result[u64, Error] waits {
+    let sid_fresh = HostStreamId(hi: 0x5051525354555657, lo: 0x58595a5b5c5d5e5f)
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", seed, sid_fresh, 10, 0, DF_OP_MS)?
+    let mut other = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        seed + 1,
+        place_prefix,
+        false,
+        4,
+    )?
+    let rows = pk_rows_mask(mut other)?
+    close(take other)?
+    close_journal_service(take svc)?
+    Ok(rows)
+}
+
+// Rows 1 to 8 of `rows` present in `db`'s state, as bit k - 1 for row k.
+fn pk_rows_mask(mut db: Db) -> Result[u64, Error] waits {
+    let rows = match table(mut db, "rows", std.codec.key_u64(), std.codec.of_bytes()) {
+        Ok(take found) => take found,
+        Error(Missing(_)) => return Ok(0),
+        Error(take e) => return Error(take e),
+    }
+    let s = snapshot(db)
+    let mut mask = 0u64
+    let mut bit = 1u64
+    for k in 1u64 .. 9u64 {
+        if let Some(value) = get(result.unwrap(reader(db)), s, rows, k)? {
+            if value != bucket_law_value(k) {
+                return Error(Foreign)
+            }
+            mask += bit
+        }
+        bit *= 2
+    }
+    Ok(mask)
+}
+
+// The n of a fresh claim that reads exactly rows 1 to n.
+fn pk_fresh_rows(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    seed: u64,
+    place_prefix: String,
+) -> Result[u64, Error] waits {
+    let mut rest = pk_fresh_mask(s, tasks, r, seed, place_prefix)?
+    let mut rows = 0u64
+    for _ in 0u64 .. 8u64 {
+        if rest % 2 == 0 {
+            break
+        }
+        rows += 1
+        rest /= 2
+    }
+    if rest != 0 {
+        fail("L90-PK: a fresh reader read a row past a missing row")
+    }
+    Ok(rows)
+}
+
+// L90-PK (i) quiet wake: a park after acked rows keeps ATTACH; the wake sends one
+// head GET and the recovery reads, writes nothing, and keeps the pair and the head
+// bytes; a row after the wake is acked and read by a fresh claim; a park with
+// nothing committed sends no request.
+@test
+fn bucket_stream_park_quiet_wake(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(9201))
+    let outcome = pk_quiet_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    bucket_law_head_history(report)?
+    let start = string.from("pk1-wake-start")
+    let end = string.from("pk1-wake-end")
+    if pk_window(report, clone(start), clone(end), string.from("PUT"), string.from("")) != 0 {
+        fail("L90-PK(i): the wake wrote")
+    }
+    if pk_window(report, clone(start), clone(end), string.from("GET"), string.from("pk1/head"))
+        != 1 {
+        fail("L90-PK(i): the wake did not read the head exactly once")
+    }
+    let again = string.from("pk1-repark-start")
+    let after = string.from("pk1-repark-end")
+    if pk_window(report, clone(again), clone(after), string.from("PUT"), string.from("")) != 0
+        || pk_window(report, again, after, string.from(""), string.from("pk1/")) != 0 {
+        fail("L90-PK(i): a park with nothing committed sent a request")
+    }
+    Ok(())
+}
+
+fn pk_quiet_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 801, df_sid_a(), 10, 0, DF_OP_MS)?
+    let mut x = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        802,
+        string.from("pk1/"),
+        true,
+        4,
+    )?
+    bucket_law_commit(mut x, 1)?
+    bucket_law_commit(mut x, 2)?
+    let id = x.store
+    let pair = claim_of(x)?
+    park(take x)?
+    let parked = pk_parked(s, tasks, 803, string.from("pk1/"), df_sid_a())?
+    claim_law_marker(s, tasks, 805, string.from("pk1-wake-start"))?
+    let mut woken = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        806,
+        string.from("pk1/"),
+        id,
+        clone(pair),
+    )?
+    claim_law_marker(s, tasks, 807, string.from("pk1-wake-end"))?
+    if claim_of(woken)? != pair || pk_head_bytes(s, tasks, 808, string.from("pk1/"))? != parked {
+        fail("L90-PK(i): the wake changed the pair or the head")
+    }
+    if bucket_law_rows(mut woken)? != 2 {
+        fail("L90-PK(i): the wake lost a parked row")
+    }
+    bucket_law_commit(mut woken, 3)?
+    let pair_now = claim_of(woken)?
+    park(take woken)?
+    let again = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        809,
+        string.from("pk1/"),
+        id,
+        take pair_now,
+    )?
+    claim_law_marker(s, tasks, 810, string.from("pk1-repark-start"))?
+    park(take again)?
+    claim_law_marker(s, tasks, 811, string.from("pk1-repark-end"))?
+    if pk_fresh_rows(s, tasks, r, 812, string.from("pk1/"))? != 3 {
+        fail("L90-PK(i): a fresh claim did not read the row committed after the wake")
+    }
+    close_journal_service(take svc)?
+    Ok(())
+}
+
+fn pk_reg_key(sid: HostStreamId) -> String {
+    let mut key = string.from(STREAM_SERVICE_ROOT)
+    string.push_char(mut key, '/')
+    string.push(mut key, host_stream.stream_dir(host_stream_id_to_rep(sid)))
+    string.push(mut key, string.from("reg"))
+    take key
+}
+
+// Rows for `id` in the register of stream `sid`, read now.
+fn pk_reg_rows(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    sid: HostStreamId,
+    id: StoreId,
+) -> Result[u64, Error] waits {
+    let mut client = df_client_host(s.endpoint, s.time, tasks, "s3.test", seed, "", 1)?
+    let key = pk_reg_key(sid)
+    let mut raw: Bytes = list.with_capacity(4096)
+    let due = s3.deadline_after_ms(client, DF_OP_MS)
+    let _ = failure_result_from_rep(history.history_fetch(mut client, key, mut raw, due))?
+    let body = failure_result_from_rep(manifest.stream_register_decode(
+        raw,
+        host_stream_id_to_rep(sid),
+        0,
+    ))?
+    let want = store_key_to_rep(id)
+    let mut seen = 0u64
+    for row in body.rows {
+        if row.store == want {
+            seen += 1
+        }
+    }
+    Ok(seen)
+}
+
+// L90-PK (ii) rival done, row gone: B claims the parked X and commits; once A's
+// orphan-row poll has removed B's row, A's Continue open writes nothing and returns
+// `Superseded(B's pair)`.
+@test
+fn bucket_stream_park_rival_done(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(9202))
+    let outcome = pk_rival_done_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    bucket_law_head_history(report)?
+    if pk_window(
+        report,
+        string.from("pk2-wake-start"),
+        string.from("pk2-wake-end"),
+        string.from("PUT"),
+        string.from(""),
+    )
+        != 0 {
+        fail("L90-PK(ii): the superseded open wrote")
+    }
+    Ok(())
+}
+
+fn pk_rival_done_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 821, df_sid_a(), 10, 0, DF_OP_MS)?
+    let mut x = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        822,
+        string.from("pk2/"),
+        true,
+        4,
+    )?
+    bucket_law_commit(mut x, 1)?
+    bucket_law_commit(mut x, 2)?
+    let id = x.store
+    let pair = claim_of(x)?
+    park(take x)?
+    let _ = pk_parked(s, tasks, 823, string.from("pk2/"), df_sid_a())?
+    let mut rival = df_start_service_host(s, tasks, r, "s3.test", 824, df_sid_b(), 10, 0, DF_OP_MS)?
+    let mut b = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut rival,
+        "s3.test",
+        825,
+        string.from("pk2/"),
+        false,
+        4,
+    )?
+    bucket_law_commit(mut b, 3)?
+    let pair_b = claim_of(b)?
+    std.clock.sleep_ns(s.time, (DF_HOLD_MS + 4 * DF_IDLE_MS) * 1000000)
+    if pk_reg_rows(s, tasks, 826, df_sid_a(), id)? != 0 {
+        fail("L90-PK(ii): A's poll did not remove B's row by (c)")
+    }
+    claim_law_marker(s, tasks, 827, string.from("pk2-wake-start"))?
+    let woke = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        828,
+        string.from("pk2/"),
+        id,
+        take pair,
+    )
+    claim_law_marker(s, tasks, 829, string.from("pk2-wake-end"))?
+    match take woke {
+        Error(Superseded(actual, _, _)) => {
+            if actual != pair_b {
+                fail("L90-PK(ii): A's open did not name B's pair")
+            }
+        },
+        Ok(take stolen) => {
+            let _ = take stolen
+            fail("L90-PK(ii): A woke a Place B had claimed")
+        },
+        Error(take other) => return Error(take other),
+    }
+    close(take b)?
+    close_journal_service(take rival)?
+    close_journal_service(take svc)?
+    Ok(())
+}
+
+// L90-PK (iii) runs one schedule four times: once with no hold, to learn the
+// request numbers its holds select, and once per order. Every service, client
+// and open draws on `provide.random(PK3_SEED)`, so the object names and the
+// request numbers up to the wake are the same in each run.
+const PK3_SEED: u64 = 9203
+
+// The held side's deadline: longer than any hold of the law.
+const PK_HELD_MS: u64 = 60000
+
+type PkLearned {
+    reg_puts: u64,
+    head_puts: u64,
+    wake_head: u64,
+    first_read: String,
+    first_nth: u64,
+    parked: Bytes
+}
+
+type PkClaimant: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    slot: JournalSlot,
+    seed: u64
+}
+
+type PkWaker: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    slot: JournalSlot,
+    seed: u64,
+    place_prefix: String,
+    id: StoreId,
+    pair: Claim
+}
+
+type PkWoke: send = WokeSuperseded(Claim) | WokeAcked | WokeEnded
+
+fn pk_held_open(
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    take slot: JournalSlot,
+    seed: u64,
+    place_prefix: String,
+    create: bool,
+    take claim_auth: Option[ClaimAuth],
+    id: Option[StoreId],
+) -> Result[Db, Error] waits {
+    let client = df_client_host(endpoint, clock, tasks, "s3.test", seed, place_prefix, 2)?
+    let attached = streamed(object_authority(take client, "bucket", PK_HELD_MS), take slot)?
+    let mut options = exit_open_opts(create, 4)
+    options.claim_ms = PK_HELD_MS
+    options.expect = id
+    if claim_auth != None {
+        options.claim_auth = take claim_auth
+    }
+    match open_authority_funded(tasks, take attached, clock, r, options) {
+        Ok(take db) => Ok(take db),
+        Error(Refusal(error: take problem, ..)) => Error(take problem),
+    }
+}
+
+// B's claim of X: the rows its state holds.
+fn pk_claim_task(take job: PkClaimant) -> Result[u64, Error] waits {
+    let PkClaimant(endpoint, clock, tasks, r, slot: take slot, seed) = take job
+    let mut db = pk_held_open(
+        endpoint,
+        clock,
+        tasks,
+        r,
+        take slot,
+        seed,
+        string.from("pk3/"),
+        false,
+        None,
+        None,
+    )?
+    let rows = bucket_law_rows(mut db)?
+    close(take db)?
+    Ok(rows)
+}
+
+// A's Continue open of X, then a commit of row 4 when it opens.
+fn pk_wake_task(take job: PkWaker) -> Result[PkWoke, Error] waits {
+    let PkWaker(
+        endpoint,
+        clock,
+        tasks,
+        r,
+        slot: take slot,
+        seed,
+        place_prefix: take place_prefix,
+        id,
+        pair: take pair,
+    ) = take job
+    let auth = pk_continue(take pair, 0x51u8)
+    let opened = pk_held_open(
+        endpoint,
+        clock,
+        tasks,
+        r,
+        take slot,
+        seed,
+        take place_prefix,
+        false,
+        Some(take auth),
+        Some(id),
+    )
+    let mut db = match take opened {
+        Ok(take db) => take db,
+        Error(Superseded(take actual, _, _)) => return Ok(WokeSuperseded(take actual)),
+        Error(take problem) => return Error(take problem),
+    }
+    let t = df_commit_ticket(mut db, 4)?
+    let fate = match durable(mut db, t) {
+        Ok(()) => WokeAcked,
+        Error(Fenced(_)) => WokeEnded,
+        Error(Undecided) => WokeEnded,
+        Error(take other) => return Error(take other),
+    }
+    let _ = take db
+    Ok(fate)
+}
+
+fn pk3_spec(take holds: List[s3.sim.Hold]) -> s3.bucket.Spec {
+    let mut spec = s3.bucket.spec(PK3_SEED)
+    spec.holds = take holds
+    spec
+}
+
+// A parks X after rows 1 and 2; returns X, its pair and the parked head.
+fn pk3_prelude(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mut svc: JournalService,
+) -> Result[(StoreId, Claim, Bytes), Error] waits {
+    let mut x = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        832,
+        string.from("pk3/"),
+        true,
+        4,
+    )?
+    bucket_law_commit(mut x, 1)?
+    bucket_law_commit(mut x, 2)?
+    let id = x.store
+    let pair = claim_of(x)?
+    park(take x)?
+    claim_law_marker(s, tasks, 833, string.from("pk3-parked"))?
+    let parked = pk_head_bytes(s, tasks, 834, string.from("pk3/"))?
+    claim_law_marker(s, tasks, 835, string.from("pk3-wake"))?
+    Ok((id, take pair, take parked))
+}
+
+fn pk3_learn(c: Clock, tasks: Tasks) -> Result[PkLearned, Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(PK3_SEED))
+    let outcome = pk3_learn_run(s, tasks, provide.random(PK3_SEED))
+    let report = s3.bucket.finish(take s)
+    let parked = outcome?
+    pk3_learned(report, take parked)
+}
+
+fn pk3_learn_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Bytes, Error] waits {
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 831, df_sid_a(), 10, 0, DF_OP_MS)?
+    let (id, take pair, take parked) = pk3_prelude(s, tasks, r, mut svc)?
+    let woken = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        836,
+        string.from("pk3/"),
+        id,
+        clone(pair),
+    )?
+    if claim_of(woken)? != pair {
+        fail("L90-PK(iii): the learning run's wake claimed")
+    }
+    close(take woken)?
+    close_journal_service(take svc)?
+    Ok(take parked)
+}
+
+fn pk3_learned(report: s3.sim.Report, take parked: Bytes) -> Result[PkLearned, Error] {
+    let reg = pk_reg_key(df_sid_a())
+    let mut before_park = true
+    let mut in_wake = false
+    let mut reg_puts = 0u64
+    let mut head_puts = 0u64
+    let mut head_gets = 0u64
+    let mut wake_head = 0u64
+    let mut first_at = 0u64
+    let mut found = false
+    for i in 0 .. list.len(report.requests) {
+        let is_get = report.requests[i].method == "GET"
+        let is_put = report.requests[i].method == "PUT"
+        if report.requests[i].key == "pk3-parked" {
+            before_park = false
+        }
+        if report.requests[i].key == "pk3-wake" {
+            in_wake = true
+        }
+        if before_park && is_put && report.requests[i].key == reg {
+            reg_puts += 1
+        }
+        if before_park && is_put && report.requests[i].key == "pk3/head" {
+            head_puts += 1
+        }
+        let head_get = is_get && report.requests[i].key == "pk3/head"
+        if head_get {
+            head_gets += 1
+        }
+        if in_wake && wake_head == 0 && head_get {
+            wake_head = head_gets
+        } else if wake_head != 0 && !found && string.starts_with(report.requests[i].key, "pk3/") {
+            if !is_get {
+                fail("L90-PK(iii): the wake's first request after its head GET is no read")
+            }
+            first_at = i
+            found = true
+        }
+    }
+    if !found {
+        fail("L90-PK(iii): the learning run's wake read no recovery object")
+    }
+    let first_read = clone(report.requests[first_at].key)
+    let mut first_nth = 0u64
+    for i in 0 .. first_at + 1 {
+        if report.requests[i].method == "GET" && report.requests[i].key == first_read {
+            first_nth += 1
+        }
+    }
+    Ok(PkLearned(reg_puts, head_puts, wake_head, first_read, first_nth, parked: take parked))
+}
+
+// The start of each order: the learning run's schedule up to the wake.
+fn pk3_start(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    learned: PkLearned,
+) -> Result[(JournalService, StoreId, Claim), Error] waits {
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 831, df_sid_a(), 10, 0, DF_OP_MS)?
+    let (id, take pair, take parked) = pk3_prelude(s, tasks, r, mut svc)?
+    if parked != learned.parked {
+        fail("L90-PK(iii): the run left the learning run's schedule")
+    }
+    Ok((take svc, id, take pair))
+}
+
+fn pk3_release(take key: String, method: String, take until: s3.sim.Until) -> List[s3.sim.Hold] {
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: string.from(method),
+            key: take key,
+            from: 0,
+            count: 1,
+            until: take until,
+            then: Apply,
+        ),
+    )
+    take holds
+}
+
+// L90-PK (iii) rival in flight: in order 1 B's hold waits out A's admitted wake
+// and acked row, and B's claim holds that row; in order 2 A's wake waits at its
+// first recovery read while B claims and commits, and A acks nothing; in order 3
+// A's wake head GET waits for B's H, and the wake is refused.
+@test
+fn bucket_stream_park_rival_in_flight(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let learned = pk3_learn(c, tasks)?
+    let mut first = pk3_release(
+        pk_reg_key(df_sid_a()),
+        "PUT",
+        Requested(string.from("GET"), string.from("pk3-o1-release"), 1),
+    )
+    first[0].from = learned.reg_puts + 1
+    pk3_order(c, tasks, take first, 1, learned)?
+    let mut second = pk3_release(
+        clone(learned.first_read),
+        "GET",
+        Requested(string.from("GET"), string.from("pk3-o2-release"), 1),
+    )
+    second[0].from = learned.first_nth
+    pk3_order(c, tasks, take second, 2, learned)?
+    let mut third = pk3_release(
+        string.from("pk3/head"),
+        "GET",
+        Applied(string.from("PUT"), string.from("pk3/head"), learned.head_puts + 1),
+    )
+    third[0].from = learned.wake_head
+    pk3_order(c, tasks, take third, 3, learned)
+}
+
+fn pk3_order(
+    c: Clock,
+    tasks: Tasks,
+    take holds: List[s3.sim.Hold],
+    order: u64,
+    learned: PkLearned,
+) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, pk3_spec(take holds))
+    let r = provide.random(PK3_SEED)
+    let outcome = if order == 1 {
+        pk3_order_1(s, tasks, r, learned)
+    } else {
+        pk3_order_late(s, tasks, r, learned, order)
+    }
+    let report = s3.bucket.finish(take s)
+    outcome?
+    bucket_law_head_history(report)
+}
+
+fn pk3_order_1(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    learned: PkLearned,
+) -> Result[(), Error] waits {
+    let (take svc_a, id, take pair) = pk3_start(s, tasks, r, learned)?
+    let mut svc = take svc_a
+    let mut rival = df_start_service_host(s, tasks, r, "s3.test", 840, df_sid_b(), 10, 0, DF_OP_MS)?
+    let slot_b = journal_slot(mut rival)?
+    let job = PkClaimant(
+        endpoint: s.endpoint,
+        clock: s.time,
+        tasks,
+        r,
+        slot: take slot_b,
+        seed: 841,
+    )
+    let running = task.spawn(tasks, bytes 33554432, take job, pk_claim_task)
+    result.unwrap(s3.sim.requested(s.endpoint, "PUT", pk_reg_key(df_sid_a()), learned.reg_puts + 1))
+    let mut woken = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        836,
+        string.from("pk3/"),
+        id,
+        clone(pair),
+    )?
+    if claim_of(woken)? != pair {
+        fail("L90-PK(iii) order 1: A's wake under B's pending hold claimed")
+    }
+    bucket_law_commit(mut woken, 3)?
+    claim_law_marker(s, tasks, 842, string.from("pk3-o1-release"))?
+    let rows_b = match task.join(take running) {
+        Ok(take ended) => ended?,
+        Error(_) => fail("L90-PK(iii) order 1: B's claim task failed"),
+    }
+    if rows_b != 3 {
+        fail("L90-PK(iii) order 1: B's claim does not hold A's acked row")
+    }
+    // A's ticket after B's H lies above the sealed cutoff.
+    if let Ok(t) = df_commit_ticket(mut woken, 4) {
+        match durable(mut woken, t) {
+            Ok(()) => fail("L90-PK(iii) order 1: A acked a row after B's H"),
+            Error(Fenced(_)) => (),
+            Error(Undecided) => (),
+            Error(take other) => return Error(take other),
+        }
+    }
+    let _ = take woken
+    if pk_fresh_rows(s, tasks, r, 843, string.from("pk3/"))? != 3 {
+        fail("L90-PK(iii) order 1: a fresh reader did not read exactly rows 1 to 3")
+    }
+    close_journal_service(take rival)?
+    close_journal_service(take svc)
+}
+
+// Orders 2 and 3: A's wake runs in a task and is held; B claims X and commits
+// row 3 meanwhile.
+fn pk3_order_late(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    learned: PkLearned,
+    order: u64,
+) -> Result[(), Error] waits {
+    let (take svc_a, id, take pair) = pk3_start(s, tasks, r, learned)?
+    let mut svc = take svc_a
+    let slot_a = journal_slot(mut svc)?
+    let job = PkWaker(
+        endpoint: s.endpoint,
+        clock: s.time,
+        tasks,
+        r,
+        slot: take slot_a,
+        seed: 836,
+        place_prefix: string.from("pk3/"),
+        id,
+        pair: take pair,
+    )
+    let waking = task.spawn(tasks, bytes 33554432, take job, pk_wake_task)
+    if order == 2 {
+        result
+            .unwrap(s3.sim.requested(
+            s.endpoint,
+            "GET",
+            clone(learned.first_read),
+            learned.first_nth,
+        ))
+    } else {
+        result.unwrap(s3.sim.requested(s.endpoint, "GET", "pk3/head", learned.wake_head))
+    }
+    let mut rival = df_start_service_host(s, tasks, r, "s3.test", 840, df_sid_b(), 10, 0, DF_OP_MS)?
+    let mut b = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut rival,
+        "s3.test",
+        841,
+        string.from("pk3/"),
+        false,
+        4,
+    )?
+    bucket_law_commit(mut b, 3)?
+    let pair_b = claim_of(b)?
+    if order == 2 {
+        // The lease serves X on A's slot, so B's row waits for A's Place
+        // rather than going by (c).
+        std.clock.sleep_ns(s.time, (DF_HOLD_MS + 4 * DF_IDLE_MS) * 1000000)
+        claim_law_marker(s, tasks, 842, string.from("pk3-o2-release"))?
+    }
+    let woke = match task.join(take waking) {
+        Ok(take ended) => ended?,
+        Error(_) => fail("L90-PK(iii): A's wake task failed"),
+    }
+    match take woke {
+        WokeSuperseded(actual) => {
+            if actual != pair_b {
+                fail("L90-PK(iii): A's refused wake did not name B's pair")
+            }
+        },
+        WokeEnded => {
+            if order == 3 {
+                fail("L90-PK(iii) order 3: A's wake read B's head and was admitted")
+            }
+        },
+        WokeAcked => fail("L90-PK(iii): A acked a row of X after B's claim"),
+    }
+    close(take b)?
+    if pk_fresh_rows(s, tasks, r, 843, string.from("pk3/"))? != 3 {
+        fail("L90-PK(iii): a fresh reader did not read B's row and none of A's")
+    }
+    close_journal_service(take rival)?
+    close_journal_service(take svc)
+}
+
+fn pk_task_marker(
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    take key: String,
+) -> Result[(), Error] waits {
+    let mut client = df_client_host(endpoint, clock, tasks, "s3.test", 99, "", 1)?
+    let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let _ = s3.fetch(mut client, key, list.new(), due)
+    Ok(())
+}
+
+// The key of the first PUT after the marker GET `after` whose key starts with
+// `key`.
+fn pk_first_put_after(report: s3.sim.Report, after: String, key: String) -> Result[String, Error] {
+    let mut on = false
+    for q in report.requests {
+        if q.method == "GET" && q.key == after {
+            on = true
+        } else if on && q.method == "PUT" && string.starts_with(q.key, key) {
+            return Ok(clone(q.key))
+        }
+    }
+    fail("L90-PK: the learning run sent no such PUT")
+}
+
+// Request index of the first GET of marker `key`.
+fn pk_marker_at(report: s3.sim.Report, key: String) -> u64 {
+    for i in 0 .. list.len(report.requests) {
+        if report.requests[i].method == "GET" && report.requests[i].key == key {
+            return i
+        }
+    }
+    list.len(report.requests)
+}
+
+fn pk_batch_prefix(sid: HostStreamId) -> String {
+    let mut key = string.from(STREAM_SERVICE_ROOT)
+    string.push_char(mut key, '/')
+    string.push(mut key, host_stream.stream_dir(host_stream_id_to_rep(sid)))
+    string.push(mut key, string.from("b-"))
+    take key
+}
+
+// L90-PK (iv) drain: a park waits for the held batch create that holds X's last
+// row; a wake and a fresh reader then read that row.
+const PK4_SEED: u64 = 9204
+
+type PkDrainer: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    slot: JournalSlot
+}
+
+// Opens X, acks row 1, commits row 2 without waiting, and parks.
+fn pk_drain_task(take job: PkDrainer) -> Result[(StoreId, Claim), Error] waits {
+    let PkDrainer(endpoint, clock, tasks, r, slot: take slot) = take job
+    let mut db = pk_held_open(
+        endpoint,
+        clock,
+        tasks,
+        r,
+        take slot,
+        852,
+        string.from("pk4/"),
+        true,
+        None,
+        None,
+    )?
+    bucket_law_commit(mut db, 1)?
+    pk_task_marker(endpoint, clock, tasks, string.from("pk4-commit"))?
+    let _ = df_commit_ticket(mut db, 2)?
+    let id = db.store
+    let pair = claim_of(db)?
+    park(take db)?
+    pk_task_marker(endpoint, clock, tasks, string.from("pk4-parked"))?
+    Ok((id, take pair))
+}
+
+@test
+fn bucket_stream_park_drain(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(PK4_SEED))
+    let outcome = pk4_run(s, tasks, provide.random(PK4_SEED), None)
+    let learned = s3.bucket.finish(take s)
+    outcome?
+    let create = pk_first_put_after(
+        learned,
+        string.from("pk4-commit"),
+        pk_batch_prefix(df_sid_a()),
+    )?
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: string.from("PUT"),
+            key: clone(create),
+            from: 1,
+            count: 1,
+            until: Requested(string.from("GET"), string.from("pk4-release"), 1),
+            then: Apply,
+        ),
+    )
+    let mut spec = s3.bucket.spec(PK4_SEED)
+    spec.holds = take holds
+    let held = s3.bucket.start(tasks, c, take spec)
+    let drained = pk4_run(held, tasks, provide.random(PK4_SEED), Some(take create))
+    let report = s3.bucket.finish(take held)
+    drained?
+    bucket_law_head_history(report)?
+    if pk_marker_at(report, "pk4-parked") < pk_marker_at(report, "pk4-release") {
+        fail("L90-PK(iv): park returned before its batch create was released")
+    }
+    Ok(())
+}
+
+// With `held` the create of row 2's batch waits for the law's release.
+fn pk4_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    held: Option[String],
+) -> Result[(), Error] waits {
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 851, df_sid_a(), 10, 0, DF_OP_MS)?
+    let slot = journal_slot(mut svc)?
+    let job = PkDrainer(endpoint: s.endpoint, clock: s.time, tasks, r, slot: take slot)
+    let parking = task.spawn(tasks, bytes 33554432, take job, pk_drain_task)
+    if let Some(create) = held {
+        result.unwrap(s3.sim.requested(s.endpoint, "PUT", create, 1))
+        // Within the service's DF_OP_MS, so the create still decides row 2; a
+        // park that did not drain would already have returned.
+        std.clock.sleep_ns(s.time, (DF_OP_MS / 2) * 1000000)
+        claim_law_marker(s, tasks, 853, string.from("pk4-release"))?
+    }
+    let (id, take pair) = match task.join(take parking) {
+        Ok(take ended) => ended?,
+        Error(_) => fail("L90-PK(iv): the parking task failed"),
+    }
+    let mut woken = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        854,
+        string.from("pk4/"),
+        id,
+        clone(pair),
+    )?
+    if claim_of(woken)? != pair {
+        fail("L90-PK(iv): the wake after a drained park claimed")
+    }
+    if bucket_law_rows(mut woken)? != 2 {
+        fail("L90-PK(iv): the wake's state lacks the row the park drained")
+    }
+    close(take woken)?
+    if pk_fresh_rows(s, tasks, r, 855, string.from("pk4/"))? != 2 {
+        fail("L90-PK(iv): a fresh reader did not read the row the park drained")
+    }
+    close_journal_service(take svc)
+}
+
+// L90-PK (v) incarnation: a park entry ends with its incarnation. After A's
+// stream re-elects, A's Continue open of the parked X is the no-hold claim: one
+// H, no register write, and a CLAIM frame on the new incarnation.
+@test
+fn bucket_stream_park_incarnation(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(9205))
+    let outcome = pk5_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    let pair = outcome?
+    bucket_law_head_history(report)?
+    let start = string.from("pk5-open-start")
+    let end = string.from("pk5-open-end")
+    if pk_window(report, clone(start), clone(end), string.from("PUT"), string.from("pk5/head"))
+        != 1 {
+        fail("L90-PK(v): the open on the new incarnation did not write exactly one H")
+    }
+    if pk_window(report, clone(start), clone(end), string.from("PUT"), pk_reg_key(df_sid_a()))
+        != 0 {
+        fail("L90-PK(v): the open on the new incarnation held a row")
+    }
+    let mut claim_frame = pk_batch_prefix(df_sid_a())
+    string.push(mut claim_frame, string.from("00000000000000000002-"))
+    if pk_window(report, start, end, string.from("PUT"), claim_frame) == 0 {
+        fail("L90-PK(v): the open wrote no CLAIM on the new incarnation")
+    }
+    let _ = pair
+    Ok(())
+}
+
+fn pk5_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[Claim, Error] waits {
+    let mut old = df_start_service_host(s, tasks, r, "s3.test", 861, df_sid_a(), 10, 0, DF_OP_MS)?
+    let mut x = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut old,
+        "s3.test",
+        862,
+        string.from("pk5/"),
+        true,
+        4,
+    )?
+    bucket_law_commit(mut x, 1)?
+    bucket_law_commit(mut x, 2)?
+    let id = x.store
+    let pair = claim_of(x)?
+    park(take x)?
+    let _ = pk_parked(s, tasks, 863, string.from("pk5/"), df_sid_a())?
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 864, df_sid_a(), 10, 0, DF_OP_MS)?
+    claim_law_marker(s, tasks, 865, string.from("pk5-open-start"))?
+    let mut opened = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        866,
+        string.from("pk5/"),
+        id,
+        clone(pair),
+    )?
+    claim_law_marker(s, tasks, 867, string.from("pk5-open-end"))?
+    let pair_now = claim_of(opened)?
+    if pair_now == pair {
+        fail("L90-PK(v): the parked entry outlived its incarnation")
+    }
+    if bucket_law_rows(mut opened)? != 2 {
+        fail("L90-PK(v): the claim lost a parked row")
+    }
+    bucket_law_commit(mut opened, 3)?
+    close(take opened)?
+    if pk_fresh_rows(s, tasks, r, 868, string.from("pk5/"))? != 3 {
+        fail("L90-PK(v): a fresh reader did not read the row committed after the claim")
+    }
+    let _ = close_journal_service(take old)
+    close_journal_service(take svc)?
+    Ok(take pair_now)
+}
+
+// L90-PK (vi) one wake per park: a wake takes the park entry, so after its Db is
+// dropped with no close the next open is a claim (a Held row on S, then H) that
+// holds the wake's row. A second start on the same service takes no entry: it
+// claims X on S, the same (S, inc), and start 1's later tickets do not end `Ok`.
+@test
+fn bucket_stream_park_one_wake(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(9206))
+    let outcome = pk6_dropped_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    bucket_law_head_history(report)?
+    let start = string.from("pk6a-open-start")
+    let end = string.from("pk6a-open-end")
+    if pk_window(report, clone(start), clone(end), string.from("PUT"), pk_reg_key(df_sid_a()))
+        == 0 {
+        fail("L90-PK(vi): the open after a dropped wake held no row on S")
+    }
+    if pk_window(report, start, end, string.from("PUT"), string.from("pk6a/head")) != 1 {
+        fail("L90-PK(vi): the open after a dropped wake did not write exactly one H")
+    }
+    let s2 = s3.bucket.start(tasks, c, s3.bucket.spec(9207))
+    let outcome2 = pk6_two_starts_run(s2, tasks, r)
+    let report2 = s3.bucket.finish(take s2)
+    outcome2?
+    bucket_law_head_history(report2)?
+    let start2 = string.from("pk6b-open-start")
+    let end2 = string.from("pk6b-open-end")
+    if pk_window(report2, clone(start2), clone(end2), string.from("PUT"), pk_reg_key(df_sid_a()))
+        == 0 {
+        fail("L90-PK(vi): start 2's open held no row on S")
+    }
+    if pk_window(report2, start2, end2, string.from("PUT"), string.from("pk6b/head")) != 1 {
+        fail("L90-PK(vi): start 2's open did not write exactly one H")
+    }
+    Ok(())
+}
+
+// Opens X on `svc` under `place_prefix`, acks row 1 and parks it.
+fn pk6_parked_x(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mut svc: JournalService,
+    seed: u64,
+    place_prefix: String,
+) -> Result[(StoreId, Claim), Error] waits {
+    let mut x = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        seed,
+        clone(place_prefix),
+        true,
+        4,
+    )?
+    bucket_law_commit(mut x, 1)?
+    let id = x.store
+    let pair = claim_of(x)?
+    park(take x)?
+    let _ = pk_parked(s, tasks, seed + 1, clone(place_prefix), df_sid_a())?
+    Ok((id, take pair))
+}
+
+fn pk6_dropped_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 871, df_sid_a(), 10, 0, DF_OP_MS)?
+    let (id, take pair) = pk6_parked_x(s, tasks, r, mut svc, 872, string.from("pk6a/"))?
+    let mut woken = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        874,
+        string.from("pk6a/"),
+        id,
+        clone(pair),
+    )?
+    if claim_of(woken)? != pair {
+        fail("L90-PK(vi): the first wake claimed")
+    }
+    bucket_law_commit(mut woken, 2)?
+    let _ = take woken
+    claim_law_marker(s, tasks, 875, string.from("pk6a-open-start"))?
+    let mut again = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        876,
+        string.from("pk6a/"),
+        id,
+        clone(pair),
+    )?
+    claim_law_marker(s, tasks, 877, string.from("pk6a-open-end"))?
+    if claim_of(again)? == pair {
+        fail("L90-PK(vi): a park was woken twice")
+    }
+    if bucket_law_rows(mut again)? != 2 {
+        fail("L90-PK(vi): the claim after a dropped wake lacks the wake's row")
+    }
+    close(take again)?
+    close_journal_service(take svc)
+}
+
+fn pk6_two_starts_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let mut svc1 = df_start_service_host(s, tasks, r, "s3.test", 881, df_sid_a(), 10, 0, DF_OP_MS)?
+    let (id, take pair) = pk6_parked_x(s, tasks, r, mut svc1, 882, string.from("pk6b/"))?
+    let mut w1 = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc1,
+        "s3.test",
+        884,
+        string.from("pk6b/"),
+        id,
+        clone(pair),
+    )?
+    if claim_of(w1)? != pair {
+        fail("L90-PK(vi): start 1's wake claimed")
+    }
+    bucket_law_commit(mut w1, 2)?
+    claim_law_marker(s, tasks, 886, string.from("pk6b-open-start"))?
+    let mut x2 = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc1,
+        "s3.test",
+        887,
+        string.from("pk6b/"),
+        id,
+        clone(pair),
+    )?
+    claim_law_marker(s, tasks, 888, string.from("pk6b-open-end"))?
+    if claim_of(x2)? == pair {
+        fail("L90-PK(vi): start 2 took start 1's park entry")
+    }
+    if bucket_law_rows(mut x2)? != 2 {
+        fail("L90-PK(vi): start 2's claim lacks start 1's acked row")
+    }
+    bucket_law_commit(mut x2, 3)?
+    if let Ok(t) = df_commit_ticket(mut w1, 4) {
+        match durable(mut w1, t) {
+            Ok(()) => fail("L90-PK(vi): start 1 acked a row above start 2's cutoff"),
+            Error(Fenced(_)) => (),
+            Error(Undecided) => (),
+            Error(take other) => return Error(take other),
+        }
+    }
+    let _ = take w1
+    close(take x2)?
+    if pk_fresh_rows(s, tasks, r, 889, string.from("pk6b/"))? != 3 {
+        fail("L90-PK(vi): a fresh reader did not read exactly rows 1 to 3")
+    }
+    close_journal_service(take svc1)
+}
+
+// L90-PK (vi), a second start on the same service against start 1's frames in
+// flight. (c) Start 1's r2 batch create is held until start 2's H applied: r2
+// does not end `Ok`, and start 2's state and a fresh reader hold rows 1, 2 and
+// start 2's next row. r2's batch lies above the sealed cutoff inside start 2's
+// live tail on the same (S, inc), so a reader that took it at e + 1 would read
+// r2 (a tail is read at the epoch that wrote it). (d)
+// Start 1's wake head GET is held after its lease until start 2's H applied: the
+// wake returns `Superseded(start 2's pair)` and nothing but start 2's H is
+// written to X's head.
+const PK6C_SEED: u64 = 9208
+
+const PK6D_SEED: u64 = 9209
+
+@test
+fn bucket_stream_park_held_start(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let learn = s3.bucket.start(tasks, c, s3.bucket.spec(PK6C_SEED))
+    let learned = pk6c_run(learn, tasks, provide.random(PK6C_SEED), None)
+    let learn_report = s3.bucket.finish(take learn)
+    learned?
+    let create = pk_first_put_after(
+        learn_report,
+        string.from("pk6c-claim"),
+        pk_batch_prefix(df_sid_a()),
+    )?
+    let reg_hold = pk_puts_before(learn_report, "pk6c-claim", pk_reg_key(df_sid_a())) + 1
+    let claim_h = pk_puts_before(learn_report, "pk6c-claim", "pk6c/head") + 1
+    let mut holds = pk3_release(
+        pk_reg_key(df_sid_a()),
+        "PUT",
+        Requested(string.from("PUT"), clone(create), 1),
+    )
+    holds[0].from = reg_hold
+    let mut create_hold = pk3_release(
+        clone(create),
+        "PUT",
+        Applied(string.from("PUT"), string.from("pk6c/head"), claim_h),
+    )
+    create_hold[0].from = 1
+    list.push(mut holds, option.unwrap(list.pop(mut create_hold)))
+    let mut spec = s3.bucket.spec(PK6C_SEED)
+    spec.holds = take holds
+    let s = s3.bucket.start(tasks, c, take spec)
+    let outcome = pk6c_run(s, tasks, provide.random(PK6C_SEED), Some((reg_hold, clone(create))))
+    let report = s3.bucket.finish(take s)
+    outcome?
+    bucket_law_head_history(report)?
+    // r2's batch lands after start 2's H, inside its live tail at e + 1.
+    let mut heads = 0u64
+    let mut after_h = false
+    let mut landed = false
+    for q in report.requests {
+        if q.method == "PUT" && q.key == "pk6c/head" {
+            heads += 1
+            after_h = after_h || heads == claim_h && q.applied
+        }
+        if q.method == "PUT" && q.key == create && q.applied {
+            landed = after_h
+        }
+    }
+    if !landed {
+        fail("L90-PK(vi): r2's batch did not land after start 2's H")
+    }
+    let learn_d = s3.bucket.start(tasks, c, s3.bucket.spec(PK6D_SEED))
+    let prelude = pk6d_run(learn_d, tasks, provide.random(PK6D_SEED), 0)
+    let prelude_report = s3.bucket.finish(take learn_d)
+    prelude?
+    let wake_head = pk_gets_before(prelude_report, "pk6d-wake", "pk6d/head") + 1
+    let mut held = pk3_release(
+        string.from("pk6d/head"),
+        "GET",
+        Applied(
+            string.from("PUT"),
+            string.from("pk6d/head"),
+            pk_puts_before(prelude_report, "pk6d-wake", "pk6d/head") + 1,
+        ),
+    )
+    held[0].from = wake_head
+    let mut spec_d = s3.bucket.spec(PK6D_SEED)
+    spec_d.holds = take held
+    let s_d = s3.bucket.start(tasks, c, take spec_d)
+    let outcome_d = pk6d_run(s_d, tasks, provide.random(PK6D_SEED), wake_head)
+    let report_d = s3.bucket.finish(take s_d)
+    outcome_d?
+    bucket_law_head_history(report_d)?
+    if pk_window(
+        report_d,
+        string.from("pk6d-wake"),
+        string.from("pk6d-joined"),
+        string.from("PUT"),
+        string.from("pk6d/head"),
+    )
+        != 1 {
+        fail("L90-PK(vi): start 1's refused wake wrote X's head")
+    }
+    Ok(())
+}
+
+// PUTs of `key` before the first GET of marker `marker`.
+fn pk_puts_before(report: s3.sim.Report, marker: String, key: String) -> u64 {
+    pk_before(report, marker, "PUT", key)
+}
+
+fn pk_gets_before(report: s3.sim.Report, marker: String, key: String) -> u64 {
+    pk_before(report, marker, "GET", key)
+}
+
+fn pk_before(report: s3.sim.Report, marker: String, method: String, key: String) -> u64 {
+    let mut seen = 0u64
+    for q in report.requests {
+        if q.method == "GET" && q.key == marker {
+            return seen
+        }
+        if q.method == method && q.key == key {
+            seen += 1
+        }
+    }
+    seen
+}
+
+// Start 2's claim of X on the service start 1 woke X on: its rows and pair, and
+// the outcome of its row 4.
+fn pk_start2_task(take job: PkWaker) -> Result[(Claim, u64), Error] waits {
+    let PkWaker(
+        endpoint,
+        clock,
+        tasks,
+        r,
+        slot: take slot,
+        seed,
+        place_prefix: take place_prefix,
+        id,
+        pair: take pair,
+    ) = take job
+    let auth = pk_continue(take pair, 0x52u8)
+    let mut db = pk_held_open(
+        endpoint,
+        clock,
+        tasks,
+        r,
+        take slot,
+        seed,
+        take place_prefix,
+        false,
+        Some(take auth),
+        Some(id),
+    )?
+    let rows = pk_rows_mask(mut db)?
+    bucket_law_commit(mut db, 4)?
+    let claimed = claim_of(db)?
+    close(take db)?
+    Ok((take claimed, rows))
+}
+
+// `held` None is the learning prelude: start 1 wakes X and acks r1, and r2 is
+// committed with no start 2. Otherwise start 2 claims X in a task, its hold CAS
+// waits for r2's batch create, and that create waits for start 2's H.
+fn pk6c_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    held: Option[(u64, String)],
+) -> Result[(), Error] waits {
+    let mut svc1 = df_start_service_host(s, tasks, r, "s3.test", 891, df_sid_a(), 10, 0, DF_OP_MS)?
+    let (id, take pair) = pk6_parked_x(s, tasks, r, mut svc1, 892, string.from("pk6c/"))?
+    let mut w1 = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc1,
+        "s3.test",
+        894,
+        string.from("pk6c/"),
+        id,
+        clone(pair),
+    )?
+    if claim_of(w1)? != pair {
+        fail("L90-PK(vi): start 1's wake claimed")
+    }
+    bucket_law_commit(mut w1, 2)?
+    claim_law_marker(s, tasks, 895, string.from("pk6c-claim"))?
+    let Some((reg_hold, create)) = held else {
+        let t2 = df_commit_ticket(mut w1, 3)?
+        durable(mut w1, t2)?
+        close(take w1)?
+        return close_journal_service(take svc1)
+    }
+    let slot = journal_slot(mut svc1)?
+    let job = PkWaker(
+        endpoint: s.endpoint,
+        clock: s.time,
+        tasks,
+        r,
+        slot: take slot,
+        seed: 896,
+        place_prefix: string.from("pk6c/"),
+        id,
+        pair: clone(pair),
+    )
+    let claiming = task.spawn(tasks, bytes 33554432, take job, pk_start2_task)
+    result.unwrap(s3.sim.requested(s.endpoint, "PUT", pk_reg_key(df_sid_a()), reg_hold))
+    let t2 = df_commit_ticket(mut w1, 3)?
+    result.unwrap(s3.sim.requested(s.endpoint, "PUT", create, 1))
+    let (pair2, rows2) = match task.join(take claiming) {
+        Ok(take ended) => ended?,
+        Error(_) => fail("L90-PK(vi): start 2's claim task failed"),
+    }
+    if pair2 == pair {
+        fail("L90-PK(vi): start 2 woke start 1's parked X")
+    }
+    match durable(mut w1, t2) {
+        Ok(()) => fail("L90-PK(vi): r2 ended Ok above start 2's cutoff"),
+        Error(Fenced(_)) => (),
+        Error(Undecided) => (),
+        Error(take other) => return Error(take other),
+    }
+    let _ = take w1
+    // Rows 1 and 2; r2 is row 3 and start 2's row is row 4.
+    if rows2 != 3 {
+        fail("L90-PK(vi): start 2's claim read r2 or lost start 1's acked row")
+    }
+    if pk_fresh_mask(s, tasks, r, 899, string.from("pk6c/"))? != 11 {
+        fail("L90-PK(vi): a fresh reader did not read rows 1, 2 and start 2's row alone")
+    }
+    close_journal_service(take svc1)
+}
+
+// `wake_head` 0 runs the prelude alone; otherwise start 1's wake runs in a task
+// and its head GET, the `wake_head`th, waits for start 2's H.
+fn pk6d_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    wake_head: u64,
+) -> Result[(), Error] waits {
+    let mut svc1 = df_start_service_host(s, tasks, r, "s3.test", 901, df_sid_a(), 10, 0, DF_OP_MS)?
+    let (id, take pair) = pk6_parked_x(s, tasks, r, mut svc1, 902, string.from("pk6d/"))?
+    claim_law_marker(s, tasks, 904, string.from("pk6d-wake"))?
+    if wake_head == 0 {
+        return close_journal_service(take svc1)
+    }
+    let slot = journal_slot(mut svc1)?
+    let job = PkWaker(
+        endpoint: s.endpoint,
+        clock: s.time,
+        tasks,
+        r,
+        slot: take slot,
+        seed: 905,
+        place_prefix: string.from("pk6d/"),
+        id,
+        pair: clone(pair),
+    )
+    let waking = task.spawn(tasks, bytes 33554432, take job, pk_wake_task)
+    result.unwrap(s3.sim.requested(s.endpoint, "GET", "pk6d/head", wake_head))
+    let x2 = pk_open_continue(
+        s,
+        tasks,
+        r,
+        mut svc1,
+        "s3.test",
+        907,
+        string.from("pk6d/"),
+        id,
+        clone(pair),
+    )?
+    let pair2 = claim_of(x2)?
+    let woke = match task.join(take waking) {
+        Ok(take ended) => ended?,
+        Error(_) => fail("L90-PK(vi): start 1's wake task failed"),
+    }
+    claim_law_marker(s, tasks, 908, string.from("pk6d-joined"))?
+    match take woke {
+        WokeSuperseded(actual) => {
+            if actual != pair2 {
+                fail("L90-PK(vi): start 1's refused wake did not name start 2's pair")
+            }
+        },
+        WokeEnded => fail("L90-PK(vi): start 1's wake read start 2's head and was admitted"),
+        WokeAcked => fail("L90-PK(vi): start 1 acked a row after start 2's H"),
+    }
+    close(take x2)?
+    close_journal_service(take svc1)
+}
+
+// L90-PK (vii) dead claimant: B's node is cut after its hold on the parked X,
+// with B's H held. In the first run A's janitor opens and closes X once B's row
+// is `hold_ms` old, and the row goes by (c). In the second A wakes X first: X
+// starts stalled, its row is acked only after A's (a) settle and the row's
+// removal, and that settle changed the head bytes B's H matched. S_A's register
+// keeps incarnation 1 in both: no other host elects.
+const PK7_SEED: u64 = 9210
+
+type PkDead: send {
+    endpoint: s3.sim.Endpoint,
+    clock: Clock,
+    tasks: Tasks,
+    r: Random,
+    slot: JournalSlot,
+    place_prefix: String
+}
+
+fn pk7_node() -> Addr {
+    Addr(ip: V4(127, 0, 0, 2), port: 8080)
+}
+
+// B's claim of X from the node the law cuts; its outcome is the cut's.
+fn pk_dead_claim_task(take job: PkDead) -> Result[(), Error] waits {
+    let PkDead(
+        endpoint,
+        clock,
+        tasks,
+        r,
+        slot: take slot,
+        place_prefix: take place_prefix,
+    ) = take job
+    let client = df_client_host(endpoint, clock, tasks, "spare.test", 931, place_prefix, 2)?
+    let attached = streamed(object_authority(take client, "bucket", DF_OP_MS), take slot)?
+    let _ = open_authority_funded(tasks, take attached, clock, r, exit_open_opts(false, 4))
+    Ok(())
+}
+
+fn pk_reg_inc(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    seed: u64,
+    sid: HostStreamId,
+) -> Result[u64, Error] waits {
+    let mut client = df_client_host(s.endpoint, s.time, tasks, "s3.test", seed, "", 1)?
+    let mut raw: Bytes = list.with_capacity(4096)
+    let due = s3.deadline_after_ms(client, DF_OP_MS)
+    let _ = failure_result_from_rep(history.history_fetch(
+        mut client,
+        pk_reg_key(sid),
+        mut raw,
+        due,
+    ))?
+    let body = failure_result_from_rep(manifest.stream_register_decode(
+        raw,
+        host_stream_id_to_rep(sid),
+        0,
+    ))?
+    Ok(body.inc)
+}
+
+@test
+fn bucket_stream_park_dead_claimant(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    pk7_variant(c, tasks, r, string.from("pk7a/"))?
+    pk7_variant(c, tasks, r, string.from("pk7b/"))
+}
+
+fn pk7_variant(c: Clock, tasks: Tasks, r: Random, place_prefix: String) -> Result[(), Error] waits {
+    let learn = s3.bucket.start(tasks, c, s3.bucket.spec(PK7_SEED))
+    let prelude = pk7_run(learn, tasks, r, clone(place_prefix), 0)
+    let learned = s3.bucket.finish(take learn)
+    prelude?
+    let mut head = clone(place_prefix)
+    string.push(mut head, string.from("head"))
+    let head_h = pk_puts_before(learned, "pk7-parked", clone(head)) + 1
+    let mut holds = pk3_release(clone(head), "PUT", Never)
+    holds[0].from = head_h
+    let mut spec = s3.bucket.spec(PK7_SEED)
+    spec.holds = take holds
+    let s = s3.bucket.start(tasks, c, take spec)
+    let outcome = pk7_run(s, tasks, r, clone(place_prefix), head_h)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    bucket_law_head_history(report)?
+    if place_prefix == "pk7b/" {
+        // The settle's head write, then the removal CAS, both before the ack.
+        let mut inside = false
+        let mut settled = false
+        let mut removed = false
+        for q in report.requests {
+            if q.method == "GET" && q.key == "pk7b-wake" {
+                inside = true
+            } else if q.method == "GET" && q.key == "pk7b-acked" {
+                inside = false
+            } else if inside && q.method == "PUT" && q.applied {
+                if q.key == head {
+                    settled = true
+                } else if q.key == pk_reg_key(df_sid_a()) && settled {
+                    removed = true
+                }
+            }
+        }
+        if !removed {
+            fail("L90-PK(vii): A's row was acked before its (a) settle and removal")
+        }
+    }
+    Ok(())
+}
+
+// `head_h` 0 runs the prelude alone; otherwise B's claim holds a row and its H,
+// the `head_h`th PUT of X's head, is held until B's node is cut.
+fn pk7_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    place_prefix: String,
+    head_h: u64,
+) -> Result[(), Error] waits {
+    result.unwrap(s3.sim_node.join(s.network, pk7_node()))
+    let mut svc = df_start_service_host(s, tasks, r, "s3.test", 921, df_sid_a(), 10, 0, DF_OP_MS)?
+    let mut x = exit_open_attached(
+        s,
+        tasks,
+        r,
+        mut svc,
+        "s3.test",
+        922,
+        clone(place_prefix),
+        true,
+        4,
+    )?
+    bucket_law_commit(mut x, 1)?
+    bucket_law_commit(mut x, 2)?
+    let id = x.store
+    let pair = claim_of(x)?
+    park(take x)?
+    let parked = pk_parked(s, tasks, 923, clone(place_prefix), df_sid_a())?
+    claim_law_marker(s, tasks, 925, string.from("pk7-parked"))?
+    if head_h == 0 {
+        return close_journal_service(take svc)
+    }
+    let mut head = clone(place_prefix)
+    string.push(mut head, string.from("head"))
+    let mut svc_b = df_start_service_host(
+        s,
+        tasks,
+        r,
+        "spare.test",
+        926,
+        df_sid_b(),
+        10,
+        0,
+        DF_OP_MS,
+    )?
+    let slot_b = journal_slot(mut svc_b)?
+    let job = PkDead(
+        endpoint: s.endpoint,
+        clock: s.time,
+        tasks,
+        r,
+        slot: take slot_b,
+        place_prefix: clone(place_prefix),
+    )
+    let claiming = task.spawn(tasks, bytes 33554432, take job, pk_dead_claim_task)
+    result.unwrap(s3.sim.requested(s.endpoint, "PUT", head, head_h))
+    result.unwrap(s3.sim_node.cut(s.network, pk7_node()))
+    let _ = task.join(take claiming)
+    let _ = close_journal_service(take svc_b)
+    if pk_reg_rows(s, tasks, 927, df_sid_a(), id)? != 1 {
+        fail("L90-PK(vii): B's row is not on S_A after the cut")
+    }
+    if place_prefix == "pk7a/" {
+        pk7_janitor(s, tasks, r, mut svc, id)?
+    } else {
+        claim_law_marker(s, tasks, 940, string.from("pk7b-wake"))?
+        let mut woken = pk_open_continue(
+            s,
+            tasks,
+            r,
+            mut svc,
+            "s3.test",
+            941,
+            clone(place_prefix),
+            id,
+            clone(pair),
+        )?
+        if claim_of(woken)? != pair {
+            fail("L90-PK(vii): A's wake under B's dead row claimed")
+        }
+        let t = df_commit_ticket(mut woken, 3)?
+        durable(mut woken, t)?
+        claim_law_marker(s, tasks, 942, string.from("pk7b-acked"))?
+        if pk_head_bytes(s, tasks, 943, clone(place_prefix))? == parked {
+            fail("L90-PK(vii): no settle changed the head bytes B's H matched")
+        }
+        close(take woken)?
+    }
+    if pk_reg_rows(s, tasks, 944, df_sid_a(), id)? != 0 {
+        fail("L90-PK(vii): B's row outlived its cleanup")
+    }
+    let want = if place_prefix == "pk7a/" {
+        2u64
+    } else {
+        3u64
+    }
+    if pk_fresh_rows(s, tasks, r, 945, clone(place_prefix))? != want {
+        fail("L90-PK(vii): a fresh reader did not read exactly A's acked rows")
+    }
+    if pk_reg_inc(s, tasks, 947, df_sid_a())? != 1 {
+        fail("L90-PK(vii): S_A was re-elected")
+    }
+    close_journal_service(take svc)
+}
+
+// A's janitor carries out its asks until it closes X; then the orphan-row poll
+// removes B's row by (c).
+fn pk7_janitor(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    mut svc: JournalService,
+    id: StoreId,
+) -> Result[(), Error] waits {
+    let mut closed = false
+    for step in 0u64 .. 24u64 {
+        std.clock.sleep_ns(s.time, DF_IDLE_MS * 1000000)
+        for take ask in journal_janitor_asks(mut svc)? {
+            let jclient = df_client_host(
+                s.endpoint,
+                s.time,
+                tasks,
+                "s3.test",
+                950 + step,
+                janitor_ask_prefix(ask),
+                2,
+            )?
+            let jauth = object_authority(take jclient, "bucket", DF_OP_MS)
+            let done = stream_janitor_close_place(
+                tasks,
+                mut svc,
+                take jauth,
+                s.time,
+                r,
+                exit_open_opts(false, 4),
+                claim_law_attempt(0x71),
+                ask,
+            )?
+            if let JanitorClosed = done {
+                closed = true
+            }
+        }
+        if closed && pk_reg_rows(s, tasks, 980 + step, df_sid_a(), id)? == 0 {
+            return Ok(())
+        }
+    }
+    if !closed {
+        fail("L90-PK(vii): A's janitor did not close X under B's dead row")
+    }
+    Ok(())
+}

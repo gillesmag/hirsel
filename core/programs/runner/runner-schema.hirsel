@@ -455,6 +455,19 @@ fn close_store(take db: store.Db) -> Result[(), OpenError] waits {
     }
 }
 
+// An idle stop's end (STORE-SPEC §12.11.16): a streamed Place parks, and any other Store
+// closes as `close_store` does.
+fn park_store(take db: store.Db) -> Result[(), OpenError] waits {
+    let mut owned = take db
+    if let Some(_) = store.observe_teardown_poison(mut owned) {
+        store.allow_unverified_teardown(mut owned)
+    }
+    match store.park(take owned) {
+        Ok(()) => Ok(()),
+        Error(take problem) => Error(Store(take problem))
+    }
+}
+
 // The activation fate of a disk install (RUNNER-SPEC §14.6): every held row is
 // rewritten in the activation's own staging, or the install is refused
 // `Unsettled` before it stages any activation.

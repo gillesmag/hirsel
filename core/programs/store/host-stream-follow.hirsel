@@ -47,14 +47,17 @@ pub fn stream_follow_reg_has_row(
     false
 }
 
+// The sealed tail (sid, inc) wrote at `epoch` (§12.11.5 "A tail is read at the
+// epoch that wrote it").
 pub fn stream_follow_find_sealed(
     attach: format.Attach,
     sid: types.HostStreamIdRep,
     inc: u64,
+    epoch: u64,
 ) -> Option[u64] {
     for i in 0u64 .. list.len(attach.sealed) {
         let st = attach.sealed[i]
-        if format.stream_same(st.tail.sid, sid) && st.tail.inc == inc {
+        if format.stream_same(st.tail.sid, sid) && st.tail.inc == inc && st.epoch == epoch {
             return Some(i)
         }
     }

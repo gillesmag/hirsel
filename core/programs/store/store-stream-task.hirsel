@@ -26,10 +26,14 @@ type StreamServiceEnd: send {
 // the `live.from_seq` established by its own Applied settles (every stalled
 // batch strictly below it is already durable in a GROUP entry on `head`),
 // and its answer client.
+// `leased` holds from a park wake's lease to its admission (§12.11.16): the
+// slot's inbox is read while X is stalled, fenced or the stream latched, for
+// the only message the wake sends before admission is `SlotAdmit`.
 type SlotPlace {
     store: types.StoreKey,
     epoch: u64,
     fenced: bool,
+    leased: bool,
     settled_from: u64,
     answers: Client[journal.SlotAck]
 }
@@ -45,7 +49,9 @@ type ServiceSlot {
     place: Option[SlotPlace],
     held: Option[SlotMsg],
     unsent: Option[journal.SlotAck],
-    asked: u64
+    asked: u64,
+    // The janitor's reserved slot (§12.11.8 A5): its open is always a claim.
+    janitor: bool
 }
 
 // A stalled Place's outstanding tickets (§12.11.4): its slot, its (store,
@@ -83,6 +89,15 @@ type StallPoll {
     store: types.StoreKey,
     epoch: u64,
     next_poll_ns: u64
+}
+
+// A park entry (§12.11.16): the Place, its pair (epoch, holder) and the tag of
+// the head the park left. It lives only in this incarnation's memory.
+type ParkEntry {
+    store: types.StoreKey,
+    epoch: u64,
+    holder: types.StoreKey,
+    tag: s3.ETag
 }
 
 // The service's alarm: it rings the service's own bell once at `at`.
@@ -134,7 +149,9 @@ type StreamService {
     gc: StreamGcState,
     janitor_asks: List[JanitorAsk],
     // Retirement orders' Collecting incarnations still in progress (§12.11.8).
-    retiring: List[StreamRetiring]
+    retiring: List[StreamRetiring],
+    // The park register (§12.11.16), oldest first, at most `max_parked`.
+    parked: List[ParkEntry]
 }
 
 fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits {
@@ -221,6 +238,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         gc: take gc,
         janitor_asks: list.new(),
         retiring: list.new(),
+        parked: list.new(),
     )
     stream_service_arm_next(mut service)
     let result = stream_service_loop(mut service)
@@ -428,6 +446,7 @@ fn stream_new_slot(mut s: StreamService, reserved: bool) -> Result[SlotLanes, ty
         held: None,
         unsent: None,
         asked: 0,
+        janitor: reserved,
     )
     if let Some(i) = free {
         stream_retire_slot_settles(mut s, i)
@@ -571,9 +590,12 @@ fn stream_gather(
 ) -> Result[(), types.Failure] waits {
     for i in 0u64 .. list.len(s.slots) {
         if let Some(place) = s.slots[i].place {
-            if stream_is_latched(s.lane)
-                || place.fenced
-                || stream_stalled(s.lane, place.store, place.epoch) {
+            if !place.leased
+                && (
+                    stream_is_latched(s.lane)
+                        || place.fenced
+                        || stream_stalled(s.lane, place.store, place.epoch)
+                ) {
                 continue
             }
         }
@@ -617,6 +639,7 @@ fn stream_gather(
                         store,
                         epoch,
                         fenced: false,
+                        leased: false,
                         settled_from: 0,
                         answers: take answers,
                     ))
@@ -625,6 +648,64 @@ fn stream_gather(
                         None => SlotGranted(s.lane.inc, s.lane.seq),
                     }
                     stream_answer(mut s, i, take answer)
+                },
+                SlotLease(take ask, take answers, take reply) => {
+                    let _ = stream_slot_reports(mut s, i)?
+                    s.slots[i].asked = 0
+                    if let Some(cause) = s.lane.latched {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
+                        let _ = conn.try_send(reply, LeaseLatched(cause, take answers))
+                        continue
+                    }
+                    if s.slots[i].janitor || map.contains(s.removed, ask.store) {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
+                        let _ = conn.try_send(reply, NoPark(take answers))
+                        continue
+                    }
+                    let Some(tag) = stream_take_park(mut s, ask.store, ask.epoch, ask.holder) else {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
+                        let _ = conn.try_send(reply, NoPark(take answers))
+                        continue
+                    }
+                    let SlotLeaseAsk(store, epoch, prefix: take place_prefix, ..) = take ask
+                    let _ = map.try_reserve(mut s.prefixes, 1)
+                    map.insert(mut s.prefixes, store, take place_prefix)
+                    s.slots[i]
+                        .place = Some(SlotPlace(
+                        store,
+                        epoch,
+                        fenced: false,
+                        leased: true,
+                        settled_from: 0,
+                        answers: take answers,
+                    ))
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
+                    let _ = conn.try_send(reply, Leased(s.lane.inc, s.lane.seq, tag))
+                },
+                SlotAdmit(admit, take reply) => {
+                    // §12.11.16 step 2: a latch or a fence of X since the
+                    // lease ends the wake, and a refused wake frees the slot.
+                    let served = match s.slots[i].place {
+                        Some(place) => !place.fenced,
+                        None => false,
+                    }
+                    if admit && served && !stream_is_latched(s.lane) {
+                        if let Some(mut place) = s.slots[i].place {
+                            place.leased = false
+                        }
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
+                        let _ = conn.try_send(reply, Admitted)
+                        // The next gather applies the stall and fence gates to
+                        // the woken Place's frames.
+                        break
+                    }
+                    let Some(take place) = replace(mut s.slots[i].place, None) else {
+                        continue
+                    }
+                    let SlotPlace(store, epoch, answers: take answers, ..) = take place
+                    stream_detach_place(mut s, i, store, epoch)
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
+                    let _ = conn.try_send(reply, NoPark(take answers))
                 },
                 SlotFrame(width, sequence, take first) => {
                     let (owner, fence) = match s.slots[i].place {
@@ -675,6 +756,57 @@ fn stream_gather(
         }
     }
     Ok(())
+}
+
+// Records a park entry (§12.11.16 "Entry"), replacing the one parked longest
+// ago when the register holds `max_parked`. An older entry of the Place goes.
+fn stream_record_park(
+    mut s: StreamService,
+    store: types.StoreKey,
+    epoch: u64,
+    holder: types.StoreKey,
+    tag: s3.ETag,
+) {
+    let _ = stream_take_park_any(mut s, store)
+    let room: u64 = int.widen(s.plan.limits.max_parked)
+    if room == 0 {
+        return
+    }
+    if list.len(s.parked) >= room {
+        let _ = list.remove(mut s.parked, 0)
+    }
+    list.push(mut s.parked, ParkEntry(store, epoch, holder, tag))
+}
+
+// Removes and returns the tag of the Place's entry over (epoch, holder): the
+// lease (§12.11.16 step 1). Each entry is taken once.
+fn stream_take_park(
+    mut s: StreamService,
+    store: types.StoreKey,
+    epoch: u64,
+    holder: types.StoreKey,
+) -> Option[s3.ETag] {
+    for i in 0u64 .. list.len(s.parked) {
+        let e = s.parked[i]
+        if e.store == store {
+            let _ = list.remove(mut s.parked, i)
+            if e.epoch == epoch && e.holder == holder {
+                return Some(e.tag)
+            }
+            return None
+        }
+    }
+    None
+}
+
+fn stream_take_park_any(mut s: StreamService, store: types.StoreKey) -> bool {
+    for i in 0u64 .. list.len(s.parked) {
+        if s.parked[i].store == store {
+            let _ = list.remove(mut s.parked, i)
+            return true
+        }
+    }
+    false
 }
 
 fn stream_store_in(batch: List[BatchEntry], store: types.StoreKey) -> bool {

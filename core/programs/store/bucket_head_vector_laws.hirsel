@@ -270,10 +270,10 @@ fn bucket_tombstone_wire(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Erro
     fail("trailing bytes supplied terminal evidence")
 }
 
-// §12.11.2: the largest valid head is 72 + 152 + (16 + 4,281) + (16 + 462)
-// + (16 + 49) = 5,064 bytes, derived from the field limits by hand. It is
+// §12.11.2: the largest valid head is 72 + 152 + (16 + 4,281) + (16 + 526)
+// + (16 + 49) = 5,128 bytes, derived from the field limits by hand. It is
 // encoded in, and read through, a holder's own head buffers (§12.9). Open
-// refuses a head one byte longer, and one longer than the 5,104-byte buffer,
+// refuses a head one byte longer, and one longer than the 5,168-byte buffer,
 // with Corrupt(Malformed) at offset 0.
 @test
 fn bucket_test_head_bound(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
@@ -342,7 +342,7 @@ fn bucket_head_bound(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(),
     )
     let mut sealed: List[format.SealedTail] = list.with_capacity(8)
     for i in 1u64 .. 9 {
-        list.push(mut sealed, format.SealedTail(tail: bound_ref(i), cutoff: i, at: i))
+        list.push(mut sealed, format.SealedTail(tail: bound_ref(i), epoch: i, cutoff: i, at: i))
     }
     let attach = format.Attach(settles: 3, live: Some(bound_ref(9)), sealed: take sealed)
     let mut written = failure_result_from_rep(history.history_buffers(0))?
@@ -352,8 +352,8 @@ fn bucket_head_bound(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(),
         payload,
         Some(attach),
     ))?
-    if list.len(written.body) != 5064 {
-        fail("the largest valid head is not 5,064 bytes")
+    if list.len(written.body) != 5128 {
+        fail("the largest valid head is not 5,128 bytes")
     }
     let mut client = bucket_law_client_with(s, tasks, "s3.test", 2, true)?
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
@@ -375,10 +375,10 @@ fn bucket_head_bound(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(),
     if list.len(back.sealed) != 8 || option.is_none(capture.head.origin) {
         fail("the largest head did not read back whole")
     }
-    for over in [5065u64, 5105u64] {
+    for over in [5129u64, 5169u64] {
         let mut longer: Bytes = list.with_capacity(over)
         list.append(mut longer, written.body)
-        list.fill(mut longer, over - 5064, 0u8)
+        list.fill(mut longer, over - 5128, 0u8)
         let (planted, _) = s3.store(mut client, "head", take longer, due)
         let _ = planted ?=> |problem| Remote(problem)
         let authority = bucket_law_authority(s, tasks, "s3.test", 3 + over)?

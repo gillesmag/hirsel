@@ -10,7 +10,7 @@ fn report_law_service(
     let (_, take control): (Sender[ServiceControl], Receiver[ServiceControl]) = channel.new(1)
     let rings: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
     let (take bell, take ring_inbox) = types.capacity(take rings)?
-    let plan = service_plan(sid, "", 0, 1048576, 4, 16, 8000, 1000, 16, 60, 4096)
+    let plan = service_plan(sid, "", 0, 1048576, 4, 16, 8000, 1000, 16, 60, 4096, 4)
     let service = StreamService(
         lane: take lane,
         client: take client,
@@ -36,6 +36,7 @@ fn report_law_service(
         gc: take gc,
         janitor_asks: list.new(),
         retiring: list.new(),
+        parked: list.new(),
     )
     Ok(take service)
 }
@@ -74,6 +75,7 @@ fn report_law_attach(
         store,
         epoch: 1,
         fenced: false,
+        leased: false,
         settled_from: 0,
         answers: take answer_client,
     )
@@ -87,6 +89,7 @@ fn report_law_attach(
             held: None,
             unsent,
             asked: 0,
+            janitor: false,
         ),
     )
     Ok(ReportLawSlot(

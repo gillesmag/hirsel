@@ -22,6 +22,8 @@ pub type StreamSettings: cross {
     pin_ttl_s: Option[u64],
     /// Required bytes per slot, at least 4,096. The complete reservation for buffers, connections, held chunks and service tasks must fit the service budget before registration.
     slot_bytes: Option[u64],
+    /// Required park entry count, zero or more. Each entry is charged to the service's fixed part. A full register replaces the entry parked longest ago, and an evicted Place's next open is a claim.
+    max_parked: Option[u32],
 }
 
 pub type StreamPlan: cross {
@@ -89,6 +91,7 @@ fn resolve_stream_plan(
     let index_every = require_stream_field(plan.stream.index_every, "host.stream.index_every")?
     let pin_ttl_s = require_stream_field(plan.stream.pin_ttl_s, "host.stream.pin_ttl_s")?
     let slot_bytes = require_stream_field(plan.stream.slot_bytes, "host.stream.slot_bytes")?
+    let max_parked = require_stream_field(plan.stream.max_parked, "host.stream.max_parked")?
     let service = host_stream.service_plan(
         host_stream_id_to_rep(plan.sid),
         plan.prefix,
@@ -101,6 +104,7 @@ fn resolve_stream_plan(
         index_every,
         pin_ttl_s,
         slot_bytes,
+        max_parked,
     )
     let wanted = failure_result_from_rep(host_stream.stream_plan_check(service, op_ms))?
     Ok((take service, wanted))
