@@ -606,15 +606,14 @@ fn law_forwarded(
     }
 }
 
-/// bug: The controller signs an archive policy decision that skips a revision, re-decides a revision it already signed, moves C backwards, or continues another lineage's or Store's revision, or signs a launch selection whose policy is not the signed one or exactly one revision newer; the archive head accepts any strictly newer signed revision, so a Catalog that skips or re-decides a revision gets the policy installed.
-/// oracle: fleet.md "A release changes the retention policy" and "Fleet time used for managed archive expiry": Fleet signs revision 1 as the creation and revision r+1 only over its stored r of the same lineage and Store with no later C, stores what it signs, and signs a byte-equal replay again. A selection with nothing signed is at revision 1; otherwise it carries the signed policy or is at exactly the signed revision + 1. Every other case is `PlacementConflict` and stores nothing.
-@test
-fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
+// A controller whose Place 1 node 1 took at the kernel's incarnation and generation, with
+// the law's Catalog key and archive attachment committed, and the law's lineage on it.
+fn law_archive_cluster(
     network: Net,
     clock: Clock,
     random: Random,
     tasks: Tasks,
-) -> Result[(), ()] waits {
+) -> (MoveCluster, LawArchive, Secret) waits {
     let mut cl = move_cluster(network, clock, random, tasks)
     let _ = seed_place(mut cl, clock, random, 1, 1)
     let mut endpoint = string.from("http://127.0.0.1:")
@@ -722,6 +721,17 @@ fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
         fail("fixture: the archive attachment did not commit")
     }
     result.unwrap(store.durable(mut cl.db, done.ticket))
+    (take cl, take a, take key)
+}
+
+// The law's local Catalog at the controller's private socket. Gives its script, the proofs
+// it was forwarded and its task.
+fn law_archive_catalog(
+    network: Net,
+    random: Random,
+    tasks: Tasks,
+    take key: Secret,
+) -> (Sender[LawArchiveScript], Receiver[store.ArchivePolicyDecisionProof], Task[()]) waits {
     let listener = result.unwrap(host.listen_unix(network, "fleet", "operator.sock", 4u16))
     let (
         script,
@@ -746,6 +756,38 @@ fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
         ),
         serve_law_archive_catalog,
     )
+    (take script, take forwarded, take server)
+}
+
+// Replace Place 1's stored Order with `row`.
+fn law_put_order(mut cl: MoveCluster, take row: live.Delivery) waits {
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (store.copy_env(cl.deliveries.tables.orders), take row),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.1))
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the Order did not commit")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+}
+
+/// bug: The controller signs an archive policy decision that skips a revision, re-decides a revision it already signed, moves C backwards, or continues another lineage's or Store's revision, or signs a launch selection whose policy is not the signed one or exactly one revision newer; the archive head accepts any strictly newer signed revision, so a Catalog that skips or re-decides a revision gets the policy installed.
+/// oracle: fleet.md "A release changes the retention policy" and "Fleet time used for managed archive expiry": Fleet signs revision 1 as the creation and revision r+1 only over its stored r of the same lineage and Store with no later C, stores what it signs, and signs a byte-equal replay again. A selection with nothing signed is at revision 1; otherwise it carries the signed policy or is at exactly the signed revision + 1. Every other case is `PlacementConflict` and stores nothing.
+@test
+fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take built, a, take key) = law_archive_cluster(network, clock, random, tasks)
+    let mut cl = take built
+    let (script, forwarded, take server) = law_archive_catalog(network, random, tasks, take key)
     if !law_refused(law_select(mut cl, script, law_selection(a, 1, 2, Some(30u32)))) {
         fail("a launch at revision 2 was selected with no decision signed")
     }
@@ -824,6 +866,67 @@ fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
     }
     if !law_refused(law_select(mut cl, script, law_selection(a, 1, 1, Some(30u32)))) {
         fail("a launch at a superseded revision was selected")
+    }
+    let _ = task.cancel_join(take server)
+    move_done(take cl)
+}
+
+// The law's lineage as a Catalog at incarnation `incarnation` cuts it.
+fn law_at_incarnation(a: LawArchive, incarnation: u64) -> LawArchive {
+    let mut serving = clone(a.serving)
+    serving.catalog_incarnation = incarnation
+    LawArchive(serving: take serving, binding: clone(a.binding), store_id: a.store_id)
+}
+
+// Place 1's stored Order at `incarnation`, answered `outcome`.
+fn law_order(a: LawArchive, incarnation: u64, take outcome: Option[live.Outcome]) -> live.Delivery {
+    live.Delivery(
+        order: live.Order(
+            group: clone(a.serving.group),
+            place: 1,
+            node: 1,
+            incarnation,
+            generation: a.serving.assignment_generation,
+        ),
+        signature: list.new(),
+        restored: None,
+        outcome: take outcome,
+    )
+}
+
+/// bug: After the founder's Catalog restarts, its node incarnation rises and its cold archived root's serving cut names the new incarnation, while the stored Order keeps the incarnation the host took it under and no writer rewrites an answered Order; Fleet compares the two for equality, so it refuses the root's archive selection and decision and the root never starts again.
+/// oracle: fleet.md "Every generation start takes the archive selection" step 2 and "Deploy delivery": a seat outlives a restart of the host that took it, so the assignment holds when the stored Order names the cut's Catalog incarnation, or an earlier one and was answered `Taken`. A cut below the Order's incarnation, or above an Order not taken, is `PlacementConflict`.
+@test
+fn fleet_archive_seat_outlives_a_catalog_restart(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take built, a, take key) = law_archive_cluster(network, clock, random, tasks)
+    let mut cl = take built
+    let (script, _forwarded, take server) = law_archive_catalog(network, random, tasks, take key)
+    let took = a.serving.catalog_incarnation
+    let restarted = law_at_incarnation(a, took + 1)
+    let earlier = law_at_incarnation(a, took - 1)
+    if !law_refused(law_select(mut cl, script, law_selection(earlier, 1, 1, Some(30u32)))) {
+        fail("a cut from an incarnation before the Order's was selected")
+    }
+    let refusal: live.Outcome = Refusal("law")
+    let unanswered: List[Option[live.Outcome]] = [None, Some(take refusal)]
+    for unseated in unanswered {
+        law_put_order(mut cl, law_order(a, took, clone(unseated)))
+        if !law_refused(law_select(mut cl, script, law_selection(restarted, 1, 1, Some(30u32)))) {
+            fail("a restarted Catalog was selected on an Order its host never took")
+        }
+    }
+    law_put_order(mut cl, law_order(a, took, Some(Taken)))
+    if !law_selected(law_select(mut cl, script, law_selection(restarted, 1, 1, Some(30u32)))) {
+        fail("a restarted Catalog's cold archived root was refused its selection")
+    }
+    let creation = law_decision(restarted, 1, 1, Some(30u32), 1000)
+    let ArchiveDecisionSigned(_) = law_sign(mut cl, script, clone(creation)) else {
+        fail("a restarted Catalog's cold archived root was refused its decision")
     }
     let _ = task.cancel_join(take server)
     move_done(take cl)

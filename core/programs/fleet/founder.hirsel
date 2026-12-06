@@ -176,12 +176,24 @@ fn archive_assignment(
     let place = (store.get(reader, snap, c.tables.places, serving.place) ?=> |_| Storage)
         ?=> |_| UnknownPlace
     let current = view place.kernel
-    if sent.order.group != serving.group
-        || sent.order.node != serving.node
-        || sent.order.incarnation != serving.catalog_incarnation
-        || sent.order.generation != serving.assignment_generation
+    let ordered = view sent.order
+    // A seat outlives a restart of the host that took it (fleet.md "Every generation start
+    // takes the archive selection", step 2): an Order the host took stays its seat under
+    // every later incarnation of that host. An Order not yet taken holds a seat only for
+    // the incarnation it names, and an Order for a later incarnation than the cut's is
+    // never its seat. The local Catalog cuts only at its current incarnation.
+    let taken = match sent.outcome {
+        Some(Taken) => true,
+        _ => false,
+    }
+    let held = ordered.incarnation == serving.catalog_incarnation
+        || (taken && ordered.incarnation < serving.catalog_incarnation)
+    if ordered.group != serving.group
+        || ordered.node != serving.node
+        || !held
+        || ordered.generation != serving.assignment_generation
         || current.incumbent_node != serving.node
-        || current.incumbent_incarnation != serving.catalog_incarnation
+        || current.incumbent_incarnation != ordered.incarnation
         || current.desired_node != serving.node
         || current.desired_generation != serving.assignment_generation
         || current.frozen

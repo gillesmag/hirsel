@@ -1808,7 +1808,12 @@ that declares `recordings_days`.
    creation request, whichever request started the generation. The creation's
    request row is kept for the incarnation's life.
 2. Fleet reads the selection with a fresh challenge, checks it against the
-   committed attachment and the Place's assignment, and signs it.
+   committed attachment and the Place's assignment, and signs it. The
+   assignment holds when the stored order names the cut's Catalog incarnation,
+   or names an earlier one and was answered `Taken`: a seat outlives a restart
+   of the host that took it, so a Catalog restart needs no new order. A cut
+   below the order's incarnation, or above an order not taken, is refused, and
+   the policy decision's cut is checked the same way.
 3. The Catalog checks the signature and inspects lifecycle again under the
    retention the plan records: the intent's, or the release's during a policy
    cutover. It never decodes the request's original ask.
