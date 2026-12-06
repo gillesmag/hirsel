@@ -11,6 +11,10 @@
 //! depth a build raises `Stack` at is its own (W7.5), so `Stack` runs compare
 //! by cause kind only, at depths far inside or far past every build's stack.
 #![allow(dead_code)]
+#[path = "../../hirsel-core-driver/examples/wasm_parity/classify.rs"]
+mod classify;
+#[path = "../../hirsel-core-driver/examples/wasm_parity/dform.rs"]
+mod dform;
 #[path = "../../hirsel-core-driver/examples/wasm_parity/exec.rs"]
 mod exec;
 hirsel_guard::install!();
