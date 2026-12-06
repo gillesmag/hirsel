@@ -320,6 +320,7 @@ fn open_reserved(
         observed_mono_ns: 0u64,
         event_sequence: 0u64,
         launcher_incident: None,
+        edge_refused: list.new(),
         events: take events,
         collecting: Unfenced,
         owners: map.new(),

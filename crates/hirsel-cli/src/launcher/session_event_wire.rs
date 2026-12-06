@@ -241,4 +241,18 @@ session_wire!(Event, "event tag", w, r;
         Self::ResidentsSampled(conn, samples)
     },
     35 => AssetsFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::AssetsFailed(Attempt::get(r)?, r.string()?),
+    39 => EdgeRowsRefused(rows) {
+        w.len(rows.len());
+        for row in rows {
+            w.bytes(row.name.as_bytes());
+            w.u64(row.version);
+            w.bytes(row.reason.as_bytes());
+        }
+    } => {
+        let n = r.count(16)?;
+        let rows = (0..n)
+            .map(|_| Ok(EdgeRefused { name: r.string()?, version: r.u64()?, reason: r.string()? }))
+            .collect::<io::Result<_>>()?;
+        Self::EdgeRowsRefused(rows)
+    },
 );

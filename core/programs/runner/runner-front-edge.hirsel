@@ -58,14 +58,108 @@ pub const EDGE_SNAPSHOT_MAX: u64 = WIRE_FRAME_MAX -
     BATCH_HEADER_BYTES -
     COMPLETE_HEADER_BYTES
 
+/// A certificate row of an edge answer that `install` refused (CERT-5): the row's name, the
+/// certificate Place snapshot version whose answer first carried these bytes, and the reason.
+pub type EdgeRowRefused: send {
+    name: String,
+    version: u64,
+    reason: std.rotate.Kept,
+}
+
+// A refused row with its bytes, so the same bytes are not proven again on a later answer
+// unless the refusal can pass on a retry.
+type EdgeRefusal: send {
+    row: EdgeCertificate,
+    version: u64,
+    reason: std.rotate.Kept,
+}
+
 pub opaque type EdgeProven {
     certificates: Map[String, EdgeCertificate],
+    refused: Map[String, EdgeRefusal],
     challenges: Map[String, ()],
     tickets: List[EdgeTicket],
 }
 
 pub fn edge_proven() -> EdgeProven {
-    EdgeProven(certificates: map.new(), challenges: map.new(), tickets: list.new())
+    EdgeProven(
+        certificates: map.new(),
+        refused: map.new(),
+        challenges: map.new(),
+        tickets: list.new(),
+    )
+}
+
+/// The rows the ingress holds refused, by name: each keeps serving its last proven row, if any.
+pub fn edge_refusals(held: EdgeProven) -> List[EdgeRowRefused] {
+    let mut out: List[EdgeRowRefused] = list.with_capacity(map.len(held.refused))
+    for (name, r) in held.refused {
+        list.push(
+            mut out,
+            EdgeRowRefused(name: string.from(name), version: r.version, reason: clone(r.reason)),
+        )
+    }
+    take out
+}
+
+/// Whether a held refusal can pass on a retry of the same bytes. `Expired` never can; an
+/// `Unproven` refusal can, since the proof's unwrap is refused `Capacity` while the
+/// ingress's secret allowance is spent (docs/spec/tls.md TLS-8 `unwrap`).
+pub fn edge_refusals_retry(held: EdgeProven) -> bool {
+    for (_, r) in held.refused {
+        if let Unproven(_) = r.reason {
+            return true
+        }
+    }
+    false
+}
+
+/// Prove each held `Unproven` row again. A row that installs serves from now on and leaves the
+/// refused set; one refused again keeps its version and takes the new reason.
+pub fn retry_edge_refusals(e: Edge, mut held: EdgeProven, clock: Clock, random: Random) waits {
+    let certificates = edge_certificates(e)
+    let now = int.saturating_mul(host.wall_ms(clock), 1000000u64)
+    let refused = replace(mut held.refused, map.new())
+    for take (take name, take r) in take refused {
+        let EdgeRefusal(row: take row, version, reason: take reason) = take r
+        let outcome = match take reason {
+            Expired => Error(std.rotate.Expired),
+            Unproven(_) => install_edge_row(certificates, row, random, now),
+        }
+        match take outcome {
+            Ok(()) => map.insert(mut held.certificates, take name, take row),
+            Error(
+                take why,
+            ) => map.insert(
+                mut held.refused,
+                take name,
+                EdgeRefusal(row: take row, version, reason: take why),
+            ),
+        }
+    }
+}
+
+fn install_edge_row(
+    certificates: std.https.Server,
+    row: EdgeCertificate,
+    random: Random,
+    now: u64,
+) -> Result[(), std.rotate.Kept] waits {
+    let candidate = std.https.Row(
+        name: clone(row.name),
+        chain: clone(row.chain),
+        key_wrap: clone(row.key_wrap),
+        kek_gen: row.kek_gen,
+        not_after_ns: int.saturating_mul(row.not_after_ms, 1000000u64),
+    )
+    std.https.install(certificates, take candidate, random, now)
+}
+
+fn edge_rows_same(a: EdgeCertificate, b: EdgeCertificate) -> bool {
+    a.kek_gen == b.kek_gen
+        && a.not_after_ms == b.not_after_ms
+        && a.chain == b.chain
+        && a.key_wrap == b.key_wrap
 }
 
 fn edge_tickets_equal(a: List[EdgeTicket], b: List[EdgeTicket]) -> bool noalloc {
@@ -82,11 +176,14 @@ fn edge_tickets_equal(a: List[EdgeTicket], b: List[EdgeTicket]) -> bool noalloc 
     true
 }
 
-/// Apply a complete rows snapshot to the shared edge and its challenge directory.
+/// Apply a complete rows snapshot, read at certificate Place version `version`, to the shared
+/// edge and its challenge directory. Each certificate row ends installed or held refused with
+/// `install`'s reason (`edge_refusals`); a refused name keeps serving its last proven row.
 pub fn apply_edge_rows(
     e: Edge,
     directory: FrontDirectory,
     mut held: EdgeProven,
+    version: u64,
     take snapshot: EdgeSnapshot,
     clock: Clock,
     random: Random,
@@ -99,38 +196,46 @@ pub fn apply_edge_rows(
         tickets: take ticket_rows,
     ) = take snapshot
     let mut previous = replace(mut held.certificates, map.new())
+    let mut refused = replace(mut held.refused, map.new())
     for take row in take rows {
         let old = map.remove(mut previous, row.name)
+        let prior = map.remove(mut refused, row.name)
         let unchanged = match old {
-            Some(
-                proven,
-            ) => proven.kek_gen == row.kek_gen
-                && proven.not_after_ms == row.not_after_ms
-                && proven.chain == row.chain
-                && proven.key_wrap == row.key_wrap,
+            Some(proven) => edge_rows_same(proven, row),
             None => false,
         }
-        let installed = if unchanged {
-            true
-        } else {
-            let candidate = std.https.Row(
-                name: clone(row.name),
-                chain: clone(row.chain),
-                key_wrap: clone(row.key_wrap),
-                kek_gen: row.kek_gen,
-                not_after_ns: int.saturating_mul(row.not_after_ms, 1000000u64),
-            )
-            match std.https.install(certificates, take candidate, random, now) {
-                Ok(()) => true,
-                Error(_) => false,
-            }
+        // The version these bytes were first refused at, and whether that refusal stands
+        // without a new proof: `Expired` never passes on the same bytes.
+        let (first, settled) = match prior {
+            Some(r) if edge_rows_same(r.row, row) => (
+                r.version,
+                match r.reason {
+                    Expired => true,
+                    Unproven(_) => false,
+                },
+            ),
+            _ => (version, false),
         }
-        if installed {
-            let name = string.from(row.name)
-            map.insert(mut held.certificates, take name, take row)
-        } else if let Some(take proven) = take old {
-            let name = string.from(proven.name)
-            map.insert(mut held.certificates, take name, take proven)
+        let outcome: Result[(), std.rotate.Kept] = if unchanged {
+            Ok(())
+        } else if settled {
+            Error(std.rotate.Expired)
+        } else {
+            install_edge_row(certificates, row, random, now)
+        }
+        let name = string.from(row.name)
+        match take outcome {
+            Ok(()) => map.insert(mut held.certificates, take name, take row),
+            Error(take reason) => {
+                if let Some(take proven) = take old {
+                    map.insert(mut held.certificates, string.from(name), take proven)
+                }
+                map.insert(
+                    mut held.refused,
+                    take name,
+                    EdgeRefusal(row: take row, version: first, reason: take reason),
+                )
+            },
         }
     }
     for (name, _) in previous {

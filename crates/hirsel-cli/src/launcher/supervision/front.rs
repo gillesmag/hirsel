@@ -4,7 +4,7 @@
 //! the old generation and attaches the new one only after the ingress has answered.
 use super::super::ingress::{Ingress, Notice};
 use super::super::ready::{Readiness, ReadyEvent};
-use super::super::session::{Child, Event, Group, Role};
+use super::super::session::{Child, EdgeRefused, Event, Group, Role};
 use super::{ChildNotice, ChildSupervisor};
 use rustc_hash::FxHashMap;
 use std::io;
@@ -36,11 +36,18 @@ pub(super) struct Fronts {
     ingress: Option<Ingress>,
     /// The transfer that accepts on each group's listener.
     accepting: FxHashMap<Group, Accepting>,
+    /// The certificate rows the running ingress last reported refused, for a host's `Hello`.
+    refused: Vec<EdgeRefused>,
 }
 
 use super::control::Input;
 
 impl ChildSupervisor {
+    /// The certificate rows the running ingress holds refused.
+    pub(in crate::launcher) fn edge_refused(&self) -> &[EdgeRefused] {
+        &self.fronts.refused
+    }
+
     pub(in crate::launcher) fn suspend_serving(&mut self, child: &Child) {
         if matches!(child.role, Role::Serving(_)) {
             self.deselect_serving(child);
@@ -274,6 +281,10 @@ impl ChildSupervisor {
         let mut notices = Vec::new();
         if ingress.turn(poll, events, &mut notices)? {
             self.fronts.accepting.clear();
+            // A new ingress proves every row again and reports its own refusals.
+            if !std::mem::take(&mut self.fronts.refused).is_empty() {
+                out.push(ChildNotice::Event(Event::EdgeRowsRefused(Vec::new())));
+            }
             let held: Vec<Child> = self
                 .children
                 .iter()
@@ -297,6 +308,17 @@ impl ChildSupervisor {
                 Notice::Attached(_) => continue,
                 Notice::Sought(key) => {
                     out.push(ChildNotice::Event(Event::PlaceSought(key)));
+                    continue;
+                }
+                Notice::RowsRefused(rows) => {
+                    for row in rows.iter().filter(|row| !self.fronts.refused.contains(row)) {
+                        eprintln!(
+                            "hirsel launcher: the ingress refused the certificate row for {} at version {}: {}; it keeps serving its last proven row",
+                            row.name, row.version, row.reason
+                        );
+                    }
+                    self.fronts.refused.clone_from(&rows);
+                    out.push(ChildNotice::Event(Event::EdgeRowsRefused(rows)));
                     continue;
                 }
                 Notice::Withdrawn(transfer) => (transfer, false, None),

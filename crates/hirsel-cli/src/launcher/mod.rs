@@ -762,6 +762,10 @@ impl<I: Images> Launcher<I> {
         {
             self.emit(Event::TelemetryRefusedSettings);
         }
+        let refused = self.supervisor.edge_refused();
+        if !refused.is_empty() {
+            self.emit(Event::EdgeRowsRefused(refused.to_vec()));
+        }
         for (child, reply) in replayed {
             self.session.emit(Event::Placed(child, reply));
         }

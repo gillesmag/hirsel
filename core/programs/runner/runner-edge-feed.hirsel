@@ -21,6 +21,74 @@ type EdgeNamesJob: send {
     random: Random,
 }
 
+// The rows feed never retries a refusal sooner, nor waits longer between retries, than these.
+const EDGE_RETRY_FIRST_NS: u64 = 250000000u64
+
+const EDGE_RETRY_MAX_NS: u64 = 8000000000u64
+
+const EDGE_NEVER: u64 = 18446744073709551615u64
+
+fn edge_refusals_equal(a: List[EdgeRowRefused], b: List[EdgeRowRefused]) -> bool {
+    if list.len(a) != list.len(b) {
+        return false
+    }
+    for i in 0u64 .. list.len(a) {
+        let same = match (a[i].reason, b[i].reason) {
+            (Expired, Expired) => true,
+            (Unproven(TimedOut), Unproven(TimedOut)) => true,
+            (Unproven(Refused(x)), Unproven(Refused(y))) => x == y,
+            _ => false,
+        }
+        if !same || a[i].name != b[i].name || a[i].version != b[i].version {
+            return false
+        }
+    }
+    true
+}
+
+// Send the refused set when an answer or a retry changed it. False when the ingress is gone.
+fn report_edge_refusals(
+    events: Sender[IngressEvent],
+    before: List[EdgeRowRefused],
+    held: EdgeProven,
+) -> bool waits {
+    let after = edge_refusals(held)
+    if edge_refusals_equal(before, after) {
+        return true
+    }
+    match channel.send(events, IngressRowsRefused(take after)) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+/// Apply one rows answer at certificate Place version `version` and report it: the refused set
+/// when it changed, then `IngressRowsReady` after the first answer. False when the ingress is
+/// gone.
+fn edge_rows_answer(
+    edge: Edge,
+    directory: FrontDirectory,
+    events: Sender[IngressEvent],
+    mut held: EdgeProven,
+    mut ready: bool,
+    version: u64,
+    take snapshot: EdgeSnapshot,
+    clock: Clock,
+    random: Random,
+) -> bool waits {
+    let before = edge_refusals(held)
+    apply_edge_rows(edge, directory, mut held, version, take snapshot, clock, random)
+    if !report_edge_refusals(events, before, held) {
+        return false
+    }
+    if !replace(mut ready, true) {
+        if let Error(_) = channel.send(events, IngressRowsReady) {
+            return false
+        }
+    }
+    true
+}
+
 fn edge_rows_session(
     job: EdgeRowsJob,
     mut held: EdgeProven,
@@ -33,33 +101,54 @@ fn edge_rows_session(
     }
     let mut next = 0u64
     let mut observed = false
+    let mut retry_ns = 0u64
+    let mut retry_at = EDGE_NEVER
     loop {
         match client.current(connection, subscription, next) {
             Ok(Some(take fresh)) => {
-                next = int.saturating_add(fresh.version, 1u64)
+                let version = fresh.version
+                next = int.saturating_add(version, 1u64)
                 let client.Seen(value: take value, ..) = take fresh
                 if let Snapshot(take snapshot) = take value {
-                    apply_edge_rows(
+                    if !edge_rows_answer(
                         job.edge,
                         job.directory,
+                        job.events,
                         mut held,
+                        mut ready,
+                        version,
                         take snapshot,
                         job.clock,
                         job.random,
-                    )
-                    observed = true
-                    if !replace(mut ready, true) {
-                        if let Error(_) = channel.send(job.events, IngressRowsReady) {
-                            return observed
-                        }
+                    ) {
+                        return true
                     }
+                    observed = true
                 }
             },
             Ok(None) => (),
             Error(_) => return observed,
         }
-        if let Error(_) = client.wait_for(mut connection, job.tasks, 18446744073709551615u64) {
+        // An Unproven refusal is proven again on the feed's own tick, doubling from 250 ms to
+        // 8 s while it stays refused; an answer carrying other bytes replaces it sooner.
+        if !edge_refusals_retry(held) {
+            retry_ns = 0u64
+            retry_at = EDGE_NEVER
+        } else if retry_at == EDGE_NEVER {
+            retry_ns = EDGE_RETRY_FIRST_NS
+            retry_at = int.saturating_add(host.mono_ns(job.clock), retry_ns)
+        }
+        if let Error(_) = client.wait_for(mut connection, job.tasks, retry_at) {
             return observed
+        }
+        if retry_at != EDGE_NEVER && host.mono_ns(job.clock) >= retry_at {
+            let before = edge_refusals(held)
+            retry_edge_refusals(job.edge, mut held, job.clock, job.random)
+            if !report_edge_refusals(job.events, before, held) {
+                return observed
+            }
+            retry_ns = order.min(retry_ns * 2u64, EDGE_RETRY_MAX_NS)
+            retry_at = int.saturating_add(host.mono_ns(job.clock), retry_ns)
         }
     }
 }

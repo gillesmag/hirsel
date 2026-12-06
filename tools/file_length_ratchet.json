@@ -50,14 +50,14 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-front-edge-law.hirsel": {
-    "lines": 2928,
-    "raise_revision": 2,
-    "reason": "30380: V-B2 accept Exhausted backoff law across edge HTTP, HTTPS, and Front"
+    "lines": 3029,
+    "raise_revision": 3,
+    "reason": "30384: VC-07 refused edge row is reported and keeps serving law"
   },
   "core/programs/runner/runner-front-edge.hirsel": {
-    "lines": 2434,
-    "raise_revision": 2,
-    "reason": "30380: V-B2 accept_edge_https and accept_edge_http Exhausted backoff"
+    "lines": 2539,
+    "raise_revision": 3,
+    "reason": "30384: VC-07 per-row install outcome, refusal record and Unproven retry"
   },
   "core/programs/runner/runner-front-h2-law.hirsel": {
     "lines": 3180,

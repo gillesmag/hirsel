@@ -367,6 +367,17 @@ pub(crate) enum Event {
     CapturePart(Attempt, u64, Vec<u8>, bool),
     CaptureFailed(Attempt, String),
     ResidentsSampled(u64, Vec<(Child, u64, u64)>),
+    /// The ingress's whole set of refused certificate rows (docs/spec/certs.md CERT-5).
+    EdgeRowsRefused(Vec<EdgeRefused>),
+}
+
+/// A certificate row the ingress did not install: its name, the certificate Place snapshot
+/// version whose answer carried it, and the reason the host's status shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EdgeRefused {
+    pub(crate) name: String,
+    pub(crate) version: u64,
+    pub(crate) reason: String,
 }
 
 pub(crate) fn malformed(what: &'static str) -> io::Error {

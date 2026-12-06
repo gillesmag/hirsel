@@ -670,7 +670,7 @@ fn edge_rows_reach_set(n: Net, r: Random, tasks: Tasks, c: Clock) -> Result[(), 
             challenges: list.new(),
             tickets: take tickets,
         )
-        runner.apply_edge_rows(edge, directory, mut proven, take snapshot, time, v)
+        runner.apply_edge_rows(edge, directory, mut proven, phase + 1u64, take snapshot, time, v)
         let live_tickets = runner.edge_tickets(edge)
         expect(
             list.len(live_tickets)
@@ -1173,7 +1173,7 @@ fn apply_front_snapshot(
         challenges: list.new(),
         tickets: clone(tickets),
     )
-    runner.apply_edge_rows(node.edge, node.directory, mut node.proven, take snapshot, c, v)
+    runner.apply_edge_rows(node.edge, node.directory, mut node.proven, 1u64, take snapshot, c, v)
 }
 
 // 9222 / TLS-9: Cross-Front TLS 1.3 session resumption using fleet ticket keys delivered via

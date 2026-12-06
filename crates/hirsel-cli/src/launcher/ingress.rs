@@ -18,6 +18,7 @@ use super::control_session::Conn;
 use super::ready::{NONE, READ, Readiness, ReadyEvent, WRITE, Watch};
 use super::reaping::try_wait_pid;
 use super::secret_rights::SecretDelivery;
+use super::session::EdgeRefused;
 use super::spawn::layout::Ingress as IngressSlot;
 use super::telemetry::{self, Kind, Lease, Sinks};
 use super::{above_launch_slots, spawn, wait_pid};
@@ -46,6 +47,38 @@ pub(super) enum Notice {
     Ended(u64),
     /// No Place is live under this key while an exchange waits on it.
     Sought(String),
+    /// The ingress's whole refused certificate row set, after it changed.
+    RowsRefused(Vec<EdgeRefused>),
+}
+
+/// The rows of a refused-set frame after its count: each row's snapshot version, then its
+/// name and reason, each a u32 length and UTF-8 bytes.
+fn refused_rows(count: u64, mut rest: &[u8]) -> Option<Vec<EdgeRefused>> {
+    fn take<'a>(rest: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = rest.split_at_checked(n)?;
+        *rest = tail;
+        Some(head)
+    }
+    fn text(rest: &mut &[u8]) -> Option<String> {
+        let n = u32::from_le_bytes(take(rest, 4)?.try_into().ok()?) as usize;
+        String::from_utf8(take(rest, n)?.to_vec()).ok()
+    }
+    // Each row is at least its version and two lengths.
+    if count > (rest.len() / 16) as u64 {
+        return None;
+    }
+    let mut rows = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let version = u64::from_le_bytes(take(&mut rest, 8)?.try_into().ok()?);
+        let name = text(&mut rest)?;
+        let reason = text(&mut rest)?;
+        rows.push(EdgeRefused {
+            name,
+            version,
+            reason,
+        });
+    }
+    rest.is_empty().then_some(rows)
 }
 
 struct Running {
@@ -550,6 +583,10 @@ impl Ingress {
                     (Some(5), Some(0), false) => match std::str::from_utf8(rest) {
                         Ok(key) => notices.push(Notice::Sought(key.to_owned())),
                         Err(_) => set_lost("invalid UTF-8 in Sought frame from ingress".into()),
+                    },
+                    (Some(7), Some(count), _) => match refused_rows(count, rest) {
+                        Some(rows) => notices.push(Notice::RowsRefused(rows)),
+                        None => set_lost("invalid refused rows frame from ingress".into()),
                     },
                     _ => set_lost(format!(
                         "invalid control frame (tag={:?}, len={})",

@@ -284,8 +284,11 @@ proves it under [TLS-10](tls.md#tls-10-rotation):
 
 Only then does it publish a new certificate set with `latest.publish`. The served key is
 the same blob unwrapped with the single use `tls_serve`; the key that signed the probe is
-dropped. A row that fails any step is not installed, the set in use stays, and the host's
-status names the row and the step.
+dropped. A row that fails any step, or whose `not_after` has passed, is not installed, the
+set in use stays, and the host's status names the row, the snapshot version and the reason
+(`expired`, or `unproven:` the step), as `EdgeRowsRefused` in its refused set
+([Launch H1](launch.md#the-edge-feed) "Refused rows"). An `Unproven` row is proved again from
+the record until it applies; an `Expired` row waits for new bytes.
 
 A chain and a key are one row and commit together, so no reader sees a chain of one
 issuance beside the key of another.

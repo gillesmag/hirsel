@@ -794,5 +794,6 @@ pub fn status(h: Host) -> Status waits {
         arrival_wakes: h.arrival_wakes,
         queued: take queued,
         failing: take failing,
+        edge_refused: clone(h.edge_refused),
     )
 }

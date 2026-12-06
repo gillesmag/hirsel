@@ -85,6 +85,10 @@ const INGRESS_SOUGHT: u8 = 5u8
 
 const INGRESS_FRONT_CAPACITY: u8 = 6u8
 
+// The ingress's whole refused certificate row set, sent each time it changes: count, then per
+// row its snapshot version, name and reason (docs/spec/certs.md CERT-5).
+const INGRESS_ROWS_REFUSED: u8 = 7u8
+
 type IngressEvent: send =
     IngressOrder(Bytes)
     | IngressLost
@@ -93,6 +97,31 @@ type IngressEvent: send =
     | IngressH2Event(FrontEvent)
     | IngressSought(Bytes)
     | IngressRowsReady
+    | IngressRowsRefused(List[EdgeRowRefused])
+
+/// The text the host's status shows for a refused row's reason.
+pub fn edge_refusal_text(reason: std.rotate.Kept) -> String {
+    match reason {
+        Expired => string.from("expired"),
+        Unproven(Refused(why)) => "unproven: \(why)",
+        Unproven(TimedOut) => string.from("unproven: timed out"),
+    }
+}
+
+fn edge_refusals_frame(refused: List[EdgeRowRefused]) -> Bytes {
+    let mut body: Bytes = list.new()
+    std.codec.put_u8(mut body, INGRESS_ROWS_REFUSED)
+    std.codec.put_u64(mut body, list.len(refused))
+    for r in refused {
+        let reason = edge_refusal_text(r.reason)
+        std.codec.put_u64(mut body, r.version)
+        std.codec.put_u32(mut body, int.truncate(list.len(string.as_bytes(r.name))))
+        list.append(mut body, string.as_bytes(r.name))
+        std.codec.put_u32(mut body, int.truncate(list.len(string.as_bytes(reason))))
+        list.append(mut body, string.as_bytes(reason))
+    }
+    take body
+}
 
 // The directory's questions join the ingress's one event queue.
 fn forward_ingress_seeks(take job: (Receiver[Bytes], Sender[IngressEvent])) waits {
@@ -1023,6 +1052,12 @@ fn supervise_ingress_loop(
             IngressLost => break,
             IngressRowsReady => {
                 rows_ready = true
+                continue
+            },
+            IngressRowsRefused(take refused) => {
+                if !send_frame(mut output, edge_refusals_frame(refused), EDGE_SNAPSHOT_MAX, Never) {
+                    break
+                }
                 continue
             },
             IngressEdge(take arrival) => {

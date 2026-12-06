@@ -165,6 +165,7 @@ fn edge_from_der(
         e,
         directory,
         mut proven,
+        1u64,
         runner.EdgeSnapshot(
             certificates: list.new(),
             challenges: list.new(),

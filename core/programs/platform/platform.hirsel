@@ -236,6 +236,9 @@ pub type Status: send {
     arrival_wakes: u64,
     queued: List[Queued],
     failing: List[Failing],
+    // Each certificate row the ingress did not install, with its snapshot version and reason;
+    // the name keeps serving its last proven row.
+    edge_refused: List[launcher.EdgeRefused],
 }
 
 type Phase = Requested | Started | Ready(u64)
@@ -351,6 +354,8 @@ pub opaque type Host {
     observed_mono_ns: u64,
     event_sequence: u64,
     launcher_incident: Option[operator.LauncherIncident],
+    // The certificate rows the ingress last reported refused (CERT-5), for `Status`.
+    edge_refused: List[launcher.EdgeRefused],
     events: List[operator.LifecycleEvent],
     collecting: Collecting,
     // The operator connection that owns each attached request, the phase last sent to it,
@@ -1444,6 +1449,9 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         LinkEnded(incarnation, fin) => link_ended(mut h, incarnation, fin, now.mono_ns),
         TelemetryRefusedSettings => {
             h.launcher_incident = Some(TelemetryRefusedSettings)
+        },
+        EdgeRowsRefused(take rows) => {
+            h.edge_refused = take rows
         },
     }
     notify(mut h)

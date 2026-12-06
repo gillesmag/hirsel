@@ -598,6 +598,14 @@ fn session_vectors() {
         ),
         (Event::PlaceSought("g".into()), "150000000100000067"),
         (
+            Event::EdgeRowsRefused(vec![EdgeRefused {
+                name: "a".into(),
+                version: 9,
+                reason: "expired".into(),
+            }]),
+            "2700000001000000010000006109000000000000000700000065787069726564",
+        ),
+        (
             Event::LinkEnded(
                 3,
                 End {

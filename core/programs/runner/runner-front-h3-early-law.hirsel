@@ -30,6 +30,7 @@ fn front_h3_edge_accepts_safe_early_data(
         e,
         directory,
         mut proven,
+        1u64,
         EdgeSnapshot(
             certificates: list.new(),
             challenges: list.new(),

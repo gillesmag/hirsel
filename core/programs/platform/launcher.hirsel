@@ -561,6 +561,17 @@ pub type Event: codec + send =
     | CapturePart(Attempt, u64, Bytes, bool)
     | CaptureFailed(Attempt, String)
     | ResidentsSampled(u64, List[(Child, u64, u64)])
+    // The ingress's whole set of refused certificate rows, each time it changes; Hello replays
+    // a non-empty set after Inventory (docs/spec/certs.md CERT-5).
+    | EdgeRowsRefused(List[EdgeRefused])
+
+/// A certificate row the ingress did not install: its name, the certificate Place snapshot
+/// version whose answer carried it, and the reason.
+pub type EdgeRefused: codec + send {
+    name: String,
+    version: u64,
+    reason: String,
+}
 
 pub fn role_of(m: Mode) -> Role noalloc {
     match m {

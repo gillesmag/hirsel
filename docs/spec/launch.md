@@ -4346,6 +4346,20 @@ certificate row and every pending challenge row of one snapshot. The ingress ins
 each row it has not proven yet, removes the served names the answer no longer holds, and
 registers and clears challenge routes to match.
 
+**Refused rows.** Each row's install either applies or is refused with its
+[`rotate.Kept`](tls.md#tls-10-rotation) reason, `Expired` or `Unproven(e)`. A refused host
+keeps serving its last proven row. The ingress records the refusal with the name, the
+answer's snapshot version and the reason, and reports the whole refused set to the launcher
+whenever it changes (control frame 7). The launcher logs each new refusal on stderr, sends
+the set to the catalog host as `EdgeRowsRefused` (again after `Inventory`, and as an empty
+set when the ingress ends), and the host's status lists it. A later answer that carries the
+same bytes keeps the refusal's first version. `Unproven` can pass on a retry: the unwrap
+admission can be refused for a full byte allowance (`KeyError.Capacity`), which the proof
+reports as `Refused("unwrap")`. The ingress therefore installs each `Unproven` row again from
+its record, 250 ms after the refusal and then doubling to 8 s, until it applies or a new
+answer replaces it. `Expired` bytes are never installed again; only new bytes for that name
+clear it.
+
 **Recovery.** Each leg recovers by sending its whole state again, and neither waits for
 the other.
 
@@ -4357,8 +4371,10 @@ the other.
 | `certs@1` moves, loses its holder, or its serving child ends | unchanged | the session ends; the ingress keeps its installed set and dials again, at once and then after 250 ms doubling to 8 s. The directory resolves the name to a local reader, else to the holder on this host or on a peer link |
 
 A started ingress accepts on 80 for HTTP-01 validations and redirects immediately, without
-waiting for `certs@1` rows. It accepts on 443 once it holds a routes table and has installed
-the rows of a first `edge` answer. Until then 443 connections wait in the launcher-held
+waiting for `certs@1` rows. It accepts on 443 once it holds a routes table and has applied
+a first `edge` answer, each row installed or recorded as refused. A refused host is not
+ready: it is in the refused set and keeps its old row, or none. The 443 gate itself does not
+wait for every row to install, because 443 also serves `acme-tls/1`, which a renewal needs. Until then 443 connections wait in the launcher-held
 backlogs. Reconciliation of names at the holder does not gate these reads. A catalog
 outage alone delays neither leg of an ingress restart. If the certificate child
 also died and no eligible reader or holder is reachable, the 443 listeners keep their
