@@ -42,4 +42,33 @@ fn net_snapshot_distinguishes_public_udp_and_tls_client_rules() {
     assert_eq!(bytes[25], 6, "UDP bind direction");
     assert_eq!(bytes[71], 8, "TLS client tag");
     assert_eq!(super::read_net_snapshot(&bytes).unwrap(), rules);
+
+    // A header writes no `Net` kind byte for a run without a root Net, so its
+    // grant snapshot holds no rule count 0 (docs/recording.md), though a
+    // capability snapshot may.
+    let header = |net_rules: Vec<hirsel_core_net::GrantRule>| super::Header {
+        kind: crate::KIND_RUN,
+        tape_id: [0; 16],
+        identity: Vec::new(),
+        revision: [0; 32],
+        charge_policy: 0,
+        limit: 65_536,
+        bound: 0,
+        chooser: crate::CHOOSER_FIFO,
+        arg: Vec::new(),
+        net_rules,
+        secret_grants: Vec::new(),
+        cred_grants: Vec::new(),
+        env: None,
+    };
+    let granted = header(rules);
+    let payload = granted.encode([0; 32]).unwrap();
+    assert_eq!(super::Header::decode(&payload).unwrap(), granted);
+    assert_eq!(super::read_net_snapshot(&[0]).unwrap(), []);
+    // With no grant the payload ends in the grant snapshot's length 0; put
+    // the snapshot `[NET_KIND, 0]` there instead.
+    let mut empty = header(Vec::new()).encode([0; 32]).unwrap();
+    assert_eq!(empty.pop(), Some(0));
+    empty.extend([2, 1, 0]);
+    assert!(super::Header::decode(&empty).is_err());
 }

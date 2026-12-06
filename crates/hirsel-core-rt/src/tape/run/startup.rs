@@ -93,7 +93,7 @@ unsafe fn record_header(
     config: *const Config,
     run: &Run,
     tape_id: [u8; 16],
-) -> Result<Header, Fault> {
+) -> Result<Header, &'static str> {
     // SAFETY: startup pins the launch inputs and their owned grants.
     unsafe {
         let mut arg = Vec::new();
@@ -118,6 +118,12 @@ unsafe fn record_header(
                 let handle = entry::hirsel_core_capability_handle(context, net);
                 net_rules
                     .extend_from_slice(hirsel_rt_host::net::Rules::from_handle(handle).as_slice());
+                // Only an isolated launch (prepare, install or a Store
+                // operation) grants a Net with no rule. A header holds no empty
+                // Net grant, so replay would refuse this tape: refuse it here.
+                if net_rules.is_empty() {
+                    return Err("an isolated launch's empty Net grant is outside every tape");
+                }
             }
         }
         let mut secret_grants = Vec::new();

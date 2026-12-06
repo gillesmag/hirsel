@@ -8,8 +8,9 @@ use hirsel_test_platform::imds::fake_imds;
 // recording_units_native.rs, whose helpers it uses.
 
 /// The root narrows its Net, sends the granted Net and the narrowing to
-/// itself, then a narrowing that keeps no rule, listens through the
-/// narrowing it takes, and moves the narrowing into a helper's entry.
+/// itself, then a narrowing that keeps no rule, sends on the empty Net it
+/// took, listens through the narrowing it takes, and moves the narrowing
+/// into a helper's entry.
 const RL9_NET: &str = r#"
 fn holder(take n: Net) -> u64 {
     7
@@ -30,6 +31,8 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     let empty = result.unwrap(net.narrow(n, apart))
     result.unwrap(conn.try_send(c, empty))
     let none = result.unwrap(conn.try_receive(i))
+    result.unwrap(conn.try_send(c, none))
+    let _again = result.unwrap(conn.try_receive(i))
     let (listener, _) = result.unwrap(host.listen(taken, Addr(ip: ip, port: 0), 1))
     let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, narrowed, holder))
     if result.unwrap(task.join(take h)) != 7 { return Error(Exit(status: 3)) }
@@ -56,7 +59,8 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 /// - The root's grants are g GRANT frames; the narrowing takes ordinal g+1
 ///   with no frame, the connection g+2 and its client g+3; the granted Net
 ///   arrives as g+4 and the narrowing as g+5. The empty narrowing takes
-///   g+6 and arrives as g+7. Every take names inbox g+2.
+///   g+6 and arrives as g+7; sent on, that arrival arrives again as g+8.
+///   Every take names inbox g+2.
 /// - `host.listen` through the narrowing that arrived names g+5.
 /// - The helper's entry holds the narrowing as its ordinal 1.
 ///
@@ -102,7 +106,9 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
         );
         let streams = rl9_streams(&path, &format!("{backend:?}"));
         // Replay sends the root-granted Net and the narrowing again: their
-        // snapshots read the rules replay pins, as the live sources did.
+        // snapshots read the rules replay pins, as the live sources did. The
+        // fourth send's snapshot reads the rules the arrival at g+7 pinned,
+        // which must stay empty to match the tape.
         let (code, out, err) = u4_replay(&path.with_extension(""), &path, Some("root"));
         assert_eq!(
             (code, out.as_str(), err.as_str()),
@@ -129,6 +135,7 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
                 [vec![0, g + 2], net(g + 4, &granted)].concat(),
                 [vec![0, g + 2], net(g + 5, &narrowed)].concat(),
                 [vec![0, g + 2], net(g + 7, &empty)].concat(),
+                [vec![0, g + 2], net(g + 8, &empty)].concat(),
             ],
             "{backend:?}: takes"
         );
@@ -144,6 +151,7 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
             [
                 Args::of_parts(&[&canonical(&granted)]),
                 Args::of_parts(&[&canonical(&narrowed)]),
+                Args::of_parts(&[&canonical(&empty)]),
                 Args::of_parts(&[&canonical(&empty)]),
             ],
             "{backend:?}: sends"
