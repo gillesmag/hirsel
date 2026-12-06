@@ -14,11 +14,21 @@ pub type TieredSeek: send = SeekOperation | SeekKey(Bytes) | SeekUpper
 pub type TieredValues: send = ValuesNone | ValuesAt | ValuesFrom
 
 // A scan's read-ahead (§13.3): the window of leaves beyond the leaf the scan
-// reads next, under that leaf's parent, and whether the scan runs backward.
-// The attempt names them when it holds that parent; otherwise the pager names
-// them when its descent reads it. A point read, a plan and `fetch_many` read
-// no ahead.
-pub type TieredAhead: send = NoAhead | Ahead(u64, bool)
+// reads next, under that leaf's parent, whether the scan runs backward, and
+// the scan's end in its direction as a tree key: the exclusive upper bound
+// forward (None runs to the tree's end), the inclusive lower bound backward.
+// No leaf wholly past the end is named. The attempt names them when it holds
+// that parent; otherwise the pager names them when its descent reads it. A
+// point read, a plan and `fetch_many` read no ahead.
+pub type TieredAhead: send = NoAhead | Ahead(u64, bool, Option[Bytes])
+
+// The end key of an armed read-ahead.
+pub fn tiered_ahead_bound(ahead: TieredAhead) -> Option[View[Bytes]] in ahead {
+    match view ahead {
+        Ahead(_, _, Some(end)) => Some(view end),
+        _ => None,
+    }
+}
 
 // One first touch, committed by a single assignment (§13.3 "The intent").
 type TieredIntent: send {
@@ -395,37 +405,34 @@ pub fn tiered_reading(attempt: core.Cell[TieredTouchSet], take values: TieredVal
     cell.with(attempt, take values, tiered_values_entry)
 }
 
-fn tiered_scanning_entry(mut a: TieredTouchSet, take reverse: bool) {
+fn tiered_scanning_entry(mut a: TieredTouchSet, take scan: (bool, Option[Bytes])) {
     tiered_settle(mut a)
     if let None = a.stopped {
-        a.ahead = Ahead(a.sibling_window, reverse)
+        let (reverse, take end) = take scan
+        a.ahead = Ahead(a.sibling_window, reverse, take end)
     }
 }
 
 // Arms the read-ahead of the scan starting at its top edge, as the values
 // are named: a latched miss keeps the read-ahead it was latched under.
-pub fn tiered_scanning(attempt: core.Cell[TieredTouchSet], reverse: bool) {
-    cell.with(attempt, reverse, tiered_scanning_entry)
+pub fn tiered_scanning(attempt: core.Cell[TieredTouchSet], reverse: bool, take end: Option[Bytes]) {
+    cell.with(attempt, (reverse, take end), tiered_scanning_entry)
 }
 
 fn tiered_missed_page_entry(
     mut a: TieredTouchSet,
     take nothing: (),
-) -> Option[(page_layout.PagePtr, u64)] {
+) -> Option[(page_layout.PagePtr, TieredAhead)] {
     tiered_settle(mut a)
     match a.stopped {
-        Some(AttemptMiss(TieredPage(ptr))) => Some((
-            clone(ptr),
-            match a.ahead {
-                Ahead(window, _) => window,
-                NoAhead => 0,
-            },
-        )),
+        Some(AttemptMiss(TieredPage(ptr))) => Some((clone(ptr), clone(a.ahead))),
         _ => None,
     }
 }
 
-fn tiered_missed_page(attempt: core.Cell[TieredTouchSet]) -> Option[(page_layout.PagePtr, u64)] {
+fn tiered_missed_page(
+    attempt: core.Cell[TieredTouchSet],
+) -> Option[(page_layout.PagePtr, TieredAhead)] {
     cell.with(attempt, (), tiered_missed_page_entry)
 }
 

@@ -245,7 +245,7 @@ fn cold_look[E: inert, R](
     env: E,
     body: fn(Tx, E) -> R,
     prefetch: bool,
-) -> Result[(u64, u64, R), Error] waits {
+) -> Result[(u64, u64, u64, R), Error] waits {
     let Some(grant) = read.reader_grant(r.inner) else {
         fail("cold look: the reader has a pool")
     }
@@ -285,7 +285,7 @@ fn cold_look[E: inert, R](
                     fail("cold look: the look runs")
                 }
                 let Seen(value: take value, ..) = take seen
-                return Ok((attempts, map.len(state.stamps), take value))
+                return Ok((attempts, map.len(state.stamps), map.len(pins.frames), take value))
             },
             Some(AttemptMiss(_)) => {
                 let SeekKey(sought) = view state.seek else {
@@ -418,10 +418,12 @@ fn test_tx_scan_sibling_window(
     let (
         plain,
         pages,
+        _,
         take oracle,
     ) = cold_look(read_handle, s, copy_env(rows), scan_rows_body, false)?
     let (
         windowed,
+        _,
         _,
         take scanned,
     ) = cold_look(read_handle, s, copy_env(rows), scan_rows_body, true)?
@@ -456,6 +458,80 @@ fn test_tx_scan_sibling_window(
         fail("scan window: a cold forward scan reads ahead from its first delivery (§13.3)")
     }
     Ok(())
+}
+
+// A one-row scan at an end of the 4,096-row table, forward from row 0 or
+// backward from the last row. With `warm` it first fetches the row at the
+// other end, so the scan's leaf misses under a root the attempt holds.
+fn edge_scan_body(tx: Tx, env: (Table[u64, u64], bool, bool)) -> Result[Option[(u64, u64)], Error] {
+    let reverse = env.1
+    let final_row = FETCH_MANY_ROWS - 1
+    if env.2 {
+        let _ = fetch(
+            tx,
+            env.0,
+            if reverse {
+                0u64
+            } else {
+                final_row
+            },
+        )?
+    }
+    let mut rows = if reverse {
+        range_reverse(tx, env.0, Included(final_row), Excluded(FETCH_MANY_ROWS))?
+    } else {
+        range(tx, env.0, Included(0u64), Excluded(1u64))?
+    }
+    next_in(tx, mut rows)
+}
+
+/// bug: a scan's sibling window is sized by count under the leaf's parent and never clipped to the range's end, so a one-row range reads up to w leaves past its end, whether the pager (root miss) or the attempt (leaf miss under a held root) names them, forward or backward.
+/// oracle: hand-derived frame counts for the root-over-leaves fixture (shape checked by test_tx_scan_sibling_window): a cold one-row scan installs the root and its leaf (2); fetching the far end first adds that leaf (3). Unclipped, each adds w ≥ 8 siblings.
+@test
+fn test_tx_scan_window_stops_at_range_end(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let floor = 182375272u64
+    fetch_many_fixture(d, c, r, tasks, floor)?
+    let mut db = open_funded(tasks, d, c, r, l70_open_options(floor)?)?
+    let rows = table(mut db, "rows", std.codec.key_u64(), std.codec.of_u64())?
+    let read_handle = reader(db)?
+    let s = snapshot(db)
+    let final_row = FETCH_MANY_ROWS - 1
+    for case in 0u64 .. 4 {
+        let reverse = case >= 2
+        let warm = case % 2 == 1
+        {
+            let (
+                _,
+                _,
+                frames,
+                take found,
+            ) = cold_look(read_handle, s, (copy_env(rows), reverse, warm), edge_scan_body, true)?
+            let row = if reverse {
+                final_row
+            } else {
+                0u64
+            }
+            if found? != Some((row, 3 * row)) {
+                fail("scan end: the one-row scan returns its row")
+            }
+            let expected = if warm {
+                3u64
+            } else {
+                2u64
+            }
+            if frames != expected {
+                fail("scan end: a one-row scan reads no leaf past its range (§13.3)")
+            }
+        }
+    }
+    drop(take s)
+    drop(take read_handle)
+    close(take db)
 }
 
 fn blob_keys() -> List[u64] {
@@ -493,9 +569,15 @@ fn test_fetch_many_blob_values_rerun_once(
     let rows = table(mut db, "blobs", std.codec.key_u64(), std.codec.of_bytes())?
     let read_handle = reader(db)?
     let s = snapshot(db)
-    let (_, _, take oracle) = cold_look(read_handle, s, (copy_env(rows), false), blob_body, false)?
+    let (
+        _,
+        _,
+        _,
+        take oracle,
+    ) = cold_look(read_handle, s, (copy_env(rows), false), blob_body, false)?
     let (
         batched,
+        _,
         _,
         take together,
     ) = cold_look(read_handle, s, (copy_env(rows), true), blob_body, true)?
@@ -564,10 +646,12 @@ fn test_index_walk_cold_primaries_rerun_once(
     let (
         single,
         _,
+        _,
         take one_by_one,
     ) = cold_look(read_handle, s, (copy_env(handles), false), bucket_rows_body, true)?
     let (
         walked,
+        _,
         _,
         take indexed,
     ) = cold_look(read_handle, s, (copy_env(handles), true), bucket_rows_body, true)?

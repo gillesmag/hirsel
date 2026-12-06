@@ -567,7 +567,13 @@ pub fn tiered_pager_point(
         }
         if let ValuesFrom = values {
             if fitting {
-                fitting = pager.tiered_later_values(page, slot + 1, mut room, mut later)?
+                fitting = pager.tiered_later_values(
+                    page,
+                    slot + 1,
+                    pager.tiered_ahead_end(demand.ahead),
+                    mut room,
+                    mut later,
+                )?
             }
             for sibling in siblings {
                 if !fitting {
@@ -579,7 +585,13 @@ pub fn tiered_pager_point(
                 let Some(leaf) = pager.tiered_delivered_leaf(frame) else {
                     break
                 }
-                fitting = pager.tiered_later_values(leaf, 0, mut room, mut later)?
+                fitting = pager.tiered_later_values(
+                    leaf,
+                    0,
+                    pager.tiered_ahead_end(demand.ahead),
+                    mut room,
+                    mut later,
+                )?
             }
         }
     }

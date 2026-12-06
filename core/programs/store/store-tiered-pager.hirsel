@@ -249,7 +249,7 @@ pub fn tiered_descent_ahead(
     direction: TieredDirection,
     ahead: TieredAhead,
 ) -> List[format.TieredTarget] {
-    let Ahead(window, reverse) = ahead else {
+    let Ahead(window, reverse, _) = view ahead else {
         return list.new()
     }
     let TieredImage(page) = view frame.payload else {
@@ -261,7 +261,7 @@ pub fn tiered_descent_ahead(
     let Some(slot) = tiered_continuation_slot(page, key, direction) else {
         return list.new()
     }
-    tiered_ahead_siblings(page, slot, window, reverse)
+    tiered_ahead_siblings(page, slot, window, reverse, tiered_ahead_bound(ahead))
 }
 
 // One live key path of a demand: the path's index (0 is the target's), the
@@ -312,15 +312,34 @@ pub fn tiered_delivered_leaf(
     Some(view page)
 }
 
-// Adds a forward scan's later values, rows `from` on of a delivered leaf, to
-// `later` while their charges fit in `room`; false once one does not.
+// The scan's end a forward demand's later values stop at (§13.3 "Values").
+pub fn tiered_ahead_end(ahead: TieredAhead) -> Option[View[Bytes]] in ahead {
+    match view ahead {
+        Ahead(_, false, _) => tiered_ahead_bound(ahead),
+        _ => None,
+    }
+}
+
+// Adds a forward scan's later values, rows `from` on of a delivered leaf
+// before the scan's `end`, to `later` while their charges fit in `room`;
+// false once one does not or the leaf reaches the end.
 pub fn tiered_later_values(
     page: Arc[page_layout.Page],
     from: u64,
+    end: Option[View[Bytes]],
     mut room: u64,
     mut later: List[format.TieredTarget],
 ) -> Result[bool, types.Failure] {
-    for slot in from .. page_layout.count(page_layout.image_of(page)) {
+    let image = page_layout.image_of(page)
+    let n = page_layout.count(image)
+    let stop = match end {
+        Some(upper) => {
+            let (slot, _) = page_layout.search(image, upper)
+            slot
+        },
+        None => n,
+    }
+    for slot in from .. stop {
         let Some(take value) = tiered_cold_value(page, slot) else {
             continue
         }
@@ -332,7 +351,7 @@ pub fn tiered_later_values(
         types.capacity(list.try_reserve(mut later, 1))?
         list.push(mut later, take value)
     }
-    Ok(true)
+    Ok(stop == n)
 }
 
 pub fn tiered_pager_demand_target(

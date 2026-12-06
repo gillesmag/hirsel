@@ -16,7 +16,15 @@ pub fn tiered_scan_edge(
     // The scan's top edge arms its read-ahead, so a miss at any level names
     // the scan's leaves (§13.3).
     if let None = expected {
-        tiered_scanning(attempt, reverse)
+        let end = if reverse {
+            Some(types.copied(low)?)
+        } else {
+            match high {
+                Some(upper) => Some(types.copied(upper)?),
+                None => None,
+            }
+        }
+        tiered_scanning(attempt, reverse, take end)
     }
     let page = tiered_point_page(attempt, visible, edge, expected)?
     let image = page_layout.image_of(page)
@@ -73,7 +81,10 @@ fn tiered_scan_siblings(
     selected: u64,
     reverse: bool,
 ) {
-    let Some((missing, window)) = tiered_missed_page(attempt) else {
+    let Some((missing, ahead)) = tiered_missed_page(attempt) else {
+        return
+    }
+    let Ahead(window, _, _) = view ahead else {
         return
     }
     let ColdPage(wanted) = view edge else {
@@ -82,23 +93,46 @@ fn tiered_scan_siblings(
     if missing != wanted || page_layout.level(page_layout.image_of(page)) != 1 {
         return
     }
-    tiered_set_siblings(attempt, tiered_ahead_siblings(page, selected, window, reverse))
+    tiered_set_siblings(
+        attempt,
+        tiered_ahead_siblings(page, selected, window, reverse, tiered_ahead_bound(ahead)),
+    )
 }
 
 // The Cold leaves of a scan's window: up to `window` children of the leaf
-// parent `page` beyond slot `selected`, in the scan's direction. A list that
-// cannot be reserved is empty: a prefetch never fails the read.
+// parent `page` beyond slot `selected`, in the scan's direction, short of the
+// first child wholly past the scan's `end` (§13.3). A list that cannot be
+// reserved is empty: a prefetch never fails the read.
 pub fn tiered_ahead_siblings(
     page: Arc[page_layout.Page],
     selected: u64,
     window: u64,
     reverse: bool,
+    end: Option[View[Bytes]],
 ) -> List[format.TieredTarget] {
-    let n = page_layout.count(page_layout.image_of(page))
+    let image = page_layout.image_of(page)
+    let n = page_layout.count(image)
+    // Child i holds keys from its separator up to child i + 1's: forward the
+    // children below the first separator at or past the end, backward those
+    // from the child the end descends to.
     let remaining = if reverse {
-        selected
+        let first = match end {
+            Some(lower) => match page_layout.descend(image, lower) {
+                Some(slot) => slot,
+                None => 0,
+            },
+            None => 0,
+        }
+        int.saturating_sub(selected, first)
     } else {
-        n - selected - 1
+        let stop = match end {
+            Some(upper) => {
+                let (slot, _) = page_layout.search(image, upper)
+                slot
+            },
+            None => n,
+        }
+        int.saturating_sub(stop, selected + 1)
     }
     let limit = order.min(window, remaining)
     let mut found: List[format.TieredTarget] = list.new()

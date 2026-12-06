@@ -77,8 +77,8 @@ pub fn tiered_miss_demand_raw(
     // A scan's demand descends in the scan's direction, whichever driver
     // serves it.
     let descent = match state.ahead {
-        Ahead(_, true) => TieredBackward,
-        Ahead(_, false) => TieredForward,
+        Ahead(_, true, _) => TieredBackward,
+        Ahead(_, false, _) => TieredForward,
         NoAhead => direction,
     }
     Ok(TieredPointDemand(

@@ -1166,6 +1166,10 @@ pkg_v1.Package(
             ),
             ("store@1/store/test_tx_scan_sibling_window", TestRun(root_limit: Some(536870912))),
             (
+                "store@1/store/test_tx_scan_window_stops_at_range_end",
+                TestRun(root_limit: Some(536870912)),
+            ),
+            (
                 "store@1/store/test_fetch_many_blob_values_rerun_once",
                 TestRun(root_limit: Some(536870912)),
             ),
