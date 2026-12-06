@@ -286,7 +286,7 @@ pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
         let image = tempfile::tempdir()?;
         if !copy_store(Path::new(from), image.path())? {
             eprintln!("hirsel store: the store is held by a writer");
-            return Ok(75);
+            return Ok(hirsel_cli_args::Exit::Blocked.code());
         }
         let source = open_dir(image.path())?;
         let same = source.try_clone()?;

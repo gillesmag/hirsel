@@ -1,7 +1,7 @@
 //! `hirsel vendor`: the locked package closure as a repository-local store or as one
 //! archive a job saves, restores into a new store and rechecks against the lock.
 
-use hirsel_cli_args::{Request, VendorOption};
+use hirsel_cli_args::{Exit, Request, VendorOption};
 use hirsel_pkg::package_content::{LockArchive, Root, archive_digest};
 use hirsel_pkg::package_lock::{Lock, Mode};
 use hirsel_pkg::package_resolve::Resolution;
@@ -220,15 +220,15 @@ fn import(directory: &Path, archive: &Path, store: &Path) -> Result<i32, Failure
     };
     let opened = match LockArchive::open(archive) {
         Ok(Ok(opened)) => opened,
-        Ok(Err(reason)) => return refuse(65, reason),
+        Ok(Err(reason)) => return refuse(Exit::Rejected.code(), reason),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return refuse(66, error.to_string());
+            return refuse(Exit::Missing.code(), error.to_string());
         }
         Err(error) => return Err(error.into()),
     };
     if opened.lock != lock.bytes[..] {
         return refuse(
-            65,
+            Exit::Rejected.code(),
             format!(
                 "archive is for lock {}, hirsel.lock is {}",
                 hex(archive_digest(&opened.lock)),

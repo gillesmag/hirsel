@@ -395,8 +395,20 @@ under `--json`. The document contains `v, command, contract, exit, target,
 operation, outcome, result, error, next`. Unknown commands and parser errors
 use the same document on terminals and pipes. A guest argument after `--`
 cannot select the renderer. IDs use hex and u64 counters use decimal strings.
-The four exits are 0 for a completed read, 1 for a definitive negative result,
-2 for invalid or stale input and 75 for a blocked or unresolved request.
+Each command's grammar entry declares its exits from one set (`Exit` in
+`crates/hirsel-cli-args/src/exits.rs`): `Ok` 0 for a completed request,
+`Negative` 1 for a definitive negative result, `Invalid` 2 for invalid or stale
+input, `Refused` 3, `NeedsFlag` 4 for a request that needs a consent flag,
+`Transient` 5, `Trust` 6, `Pending` 7, `Rejected` 65 for an input file that
+fails verification, `Missing` 66 for a missing input file, `NoPlatformHost`
+74, `Blocked` 75 for a blocked or unresolved request, `NotAPlace` 104 and
+`Interrupted` 130. A finite command
+declares 0, 1, 2 and 75 and a registry command 0 to 7, each with its own
+additions. A command that runs a program (a guest, a release or a store tool)
+can also end with that program's status. `hirsel help --json` lists the set as
+`result.exit_codes`, with `result.exit_forwarded` for such a command, and the
+CLI refuses an undeclared exit as an internal error that names the command and
+the status.
 Reading a known failed operation succeeds. Its phase and effect describe the
 observed operation. Pending and reconciling installations report possible
 effects, and Installed reports committed even when the first start failed.

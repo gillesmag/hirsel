@@ -34,6 +34,7 @@ pub(super) fn run(
     compiler: hirsel_core_ids::CompilerIdentity,
     mut args: Vec<String>,
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
+    launch::running(None);
     if let Some(worker) = compiler_worker(compiler, &args) {
         return conclude(Outcome::Exit(worker));
     }
@@ -106,6 +107,7 @@ pub(super) fn run(
     {
         args.rotate_left(2);
     }
+    launch::running(Some(&args));
     let parsed = hirsel_cli_args::parse_detailed(args.iter().cloned());
     let action = match parsed {
         Ok(action) => action,
@@ -622,7 +624,7 @@ pub fn main(compiler: hirsel_core_ids::CompilerIdentity, mut args: Vec<String>) 
         ));
         std::process::exit(env.render(true));
     }
-    std::process::exit(report_request_error(error.as_ref()))
+    std::process::exit(launch::admit(report_request_error(error.as_ref())))
 }
 
 fn structured_execution(args: &[String]) -> Option<&'static str> {

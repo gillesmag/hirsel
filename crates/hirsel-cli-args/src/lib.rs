@@ -22,6 +22,8 @@ macro_rules! eprintln {
 mod requests;
 pub use requests::*;
 pub mod agent_contract;
+pub mod exits;
+pub use exits::{Exit, Exits};
 mod types;
 use types::{
     Argument, CommandSchema, Flag, Kind, Multiplicity, NoOption, Positionals, Schema, Switch, Value,
@@ -100,13 +102,15 @@ macro_rules! multiplicity {
 
 macro_rules! commands {
     ($($(#[$group:ident])? $name:literal, $usage:literal, $description:literal;
-        $([$contract:ident])? $request:ident($ty:ident), $positionals:ident: $($option:ident $(as $rule:ident)?),*;)*) => {
+        $([$contract:ident])? $request:ident($ty:ident), $positionals:ident: $($option:ident $(as $rule:ident)?),*;
+        $(exits $base:ident [$($exit:ident),*] $($forwards:ident)?;)?)*) => {
         pub static COMMANDS: &[CommandSpec] = &[$(CommandSpec {
             name: $name,
             usage: $usage,
             description: $description,
             first_day: commands!(@first_day $($group)?),
             contract: commands!(@contract $($contract)?),
+            exits: commands!(@exits $($base [$($exit),*] $($forwards)?)?),
             schema: &Schema::<$ty> {
                 positionals: Positionals::$positionals,
                 options: &[$(argument!($ty, $option, multiplicity!($option $(, $rule)?))),*],
@@ -118,6 +122,13 @@ macro_rules! commands {
     (@first_day) => { false };
     (@contract $name:ident) => { Some(types::ReadContract::$name) };
     (@contract) => { None };
+    (@exits) => { commands!(@exits Finite []) };
+    (@exits $base:ident [$($exit:ident),*]) => {
+        Exits { base: exits::Base::$base, more: &[$(Exit::$exit),*], forwards: false }
+    };
+    (@exits $base:ident [$($exit:ident),*] forwards) => {
+        Exits { base: exits::Base::$base, more: &[$(Exit::$exit),*], forwards: true }
+    };
 }
 
 commands! {
@@ -129,6 +140,7 @@ commands! {
         [Check] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, HELP, Workspace, Json, SourceCore, SourceStd, CoreProduct, Entry, Libraries,
             Store, Inputs, Metrics, ProfileFront, Image, CheckAgainst as Once;
+        exits Finite [NotAPlace] forwards;
     #[first_day]
     "test", "test [package-dir | --workspace [DIR]] [options]", "Run each discovered @test in an independent process. When hirsel.hcfg declares tests, set limit, dirs and grants there.";
         Compiler(CompilerOption), One: Setting as Repeatable,
@@ -138,15 +150,18 @@ commands! {
             DebugLines, TestBackend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Output,
             Libraries, Store, Inputs, Metrics, Image, Coverage, CoverageOut, CoverageBase, CoverageTargets,
             CoverageRuns, SeedBase, Emit;
+        exits Finite [Interrupted];
     #[first_day]
     "run", "run [package-dir] [options] [-- arguments...]", "Build and run a native executable.";
         [Execute] Compiler(CompilerOption), Tail: Setting as Repeatable, SettingsFile as Once,
             PackageStore, Locked, Offline, Frozen, Record, HELP, Resident, Json, SourceCore, SourceStd, CoreProduct,
             Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator,
             Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
+        exits Finite [] forwards;
     #[first_day]
     "add", "add SOURCE... [--as ALIAS] [--allow KIND,...] [--root sha256:HEX] [--workspace] [--plan] [--offline] [--package-store DIR] [--json]", "Bind verified libraries in the current package.";
         [PackageEdit] Add(AddOption), Many: Setting as Repeatable, AddAs, AddAllow, AddRoot, AddWorkspace, PackagePlan, PackageStore, Locked, Offline, Frozen, HELP, Json;
+        exits Finite [NeedsFlag];
     #[first_day]
     "dev", "dev [DIR] [--member NAME] [--port PORT] [--link] [--record] [--json] [options] [-- arguments...]", "Serve local Places, rebuild on edits and restore open subscriptions.";
         [DevStream] Dev(DevOption), Tail: DevMember as Repeatable, DevPort as Once, Setting as Repeatable, SettingsFile as Once,
@@ -155,11 +170,13 @@ commands! {
     #[first_day]
     "deploy", "deploy [DIR|FILE] [--source ROOT | --recipe R] [--plan [--offline]] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D]", "Submit a release to a pinned group, or propose its creation.";
         [Deploy] Deploy(DeployOption), One: HELP, Recipe as Once, SourceDir as Once, CodeStore as Once, Setting as Repeatable, Plan as Once, PlanOut as Once, DeployApprove as Once, Offline as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
+        exits Finite [NeedsFlag];
     #[first_day]
     "publish", "publish [DIR] [--workspace] [--key PATH | --agent-key FINGERPRINT] [--json] [--dry-run] [--no-recovery --yes]", "Check, sign and publish a library to its routed registry, enrolling an unclaimed scope.";
         Publish(PublishOption), One:
             PublishWorkspace, SignerKey as Once, SignerAgentKey as Once, PublishSourceCommit as Once, PackageStore, Libraries, HELP,
             Json as Once, RegistryDryRun as Once, RegistryYes as Once, PublishNoRecovery as Once;
+        exits Registry [];
 
     "version", "version [--json]", "Show the running Hirsel installation.";
         [Version] Version(VersionOption), None: HELP, Json as Once;
@@ -219,6 +236,7 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "data check", "data check FILE [--schema MODULE.FUNCTION] [--package NAME] [--json]", "Check a data document against its built-in or package-registered schema.";
         DataCheck(DataCheckOption), One: HELP, DataSchema as Once, DataPackage as Once, Json as Once;
+        exits Finite [Refused, NeedsFlag, Transient];
     "fix", "fix [package-dir] [--maybe] [--placeholder] [options]", "Apply the safe fixes of a package's diagnostics and check it again.";
         [Fix] Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, HELP, Json, FixMaybe, FixPlaceholder, Libraries, Store;
@@ -254,6 +272,7 @@ commands! {
         Vendor(VendorOption), One: HELP, Json as Once;
     "vendor import", "vendor import [DIR] --archive FILE --package-store STORE", "Verify a closure archive against the lock and admit it into a new store.";
         Vendor(VendorOption), One: HELP, VendorArchive as Once, PackageStore as Once;
+        exits Finite [Rejected, Missing];
     "update", "update [ALIAS|ID[@VERSION]] [--plan] [--offline] [--package-store DIR] [--libraries ROOT] [--json]", "Refresh dependency bindings and select compatible roots.";
         [PackageEdit] Update(UpdateOption), One: Setting as Repeatable, PackagePlan, PackageStore, Locked, Offline, Frozen, Libraries, HELP, Json;
     "remove", "remove ALIAS [--plan] [--offline] [--package-store DIR] [--libraries ROOT] [--json]", "Drop a dependency binding and the lock rows only it reached.";
@@ -262,34 +281,49 @@ commands! {
         Audit(AuditOption), One: Setting as Repeatable, AuditSince as Once, PackageStore, Locked, Offline, Frozen, HELP, Json;
     "registry", "registry COMMAND", "Administer and inspect registry scopes.";
         Simple(NoOption), Namespace: HELP;
+        exits Registry [];
     "registry scope", "registry scope SCOPE [--json]", "Show a registry scope's verified grants, proof and history.";
         RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once;
+        exits Registry [];
     "registry keygen", "registry keygen PATH [--json]", "Create an ML-DSA-65 private key file and print its public identity.";
         RegistryKeygen(RegistryKeygenOption), One: HELP, Json as Once;
+        exits Registry [];
     "registry retire", "registry retire NAME@VERSION --reason REASON [-m TEXT] [--dry-run] [--json]", "Retire a release.";
         RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry reinstate", "registry reinstate NAME@VERSION [-m TEXT] [--dry-run] [--json]", "Reinstate a retired release.";
         RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryMessage as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry advise", "registry advise NAME@VERSION (--osv FILE | --withdraw OSV-ID) [--dry-run] [--json]", "Publish or withdraw a release advisory.";
         RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryOsv as Once, RegistryWithdraw as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry takedown", "registry takedown NAME@VERSION --reason TEXT [-m TEXT] [--dry-run] [--json]", "Remove a release with its legal key.";
         RegistryAdmin(RegistryAdminOption), One: HELP, Json as Once, RegistryDryRun as Once, RegistryReason as Once, RegistryMessage as Once, SignerKey as Once;
+        exits Registry [];
     "registry ci", "registry ci <init>", "Manage registry publishing workflows.";
         Simple(NoOption), Namespace: HELP;
+        exits Registry [];
     "registry enroll", "registry enroll (SCOPE | --self-certified) [--ci WORKFLOW] [--publisher KEY]... [--owner KEY]... [--no-recovery] [--wait DURATION] [--dry-run] [--yes] [--json]", "Enroll a scope without a release.";
         RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCi as Once, RegistryPublisher as Repeatable, RegistryOwner as Repeatable, PublishNoRecovery as Once, RegistryWait as Once, RegistrySelfCertified as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry grant", "registry grant SCOPE (KEY | --agent FINGERPRINT | --ci WORKFLOW) --role ROLE [--labels A,B] [--advise] [--dry-run] [--yes] [--json]", "Add or replace a subject grant.";
         RegistryAdmin(RegistryAdminOption), OneOrPair: HELP, RegistryAgent as Once, RegistryCi as Once, RegistryRole as Once, RegistryLabels as Once, RegistryAdvise as Once, RegistryEnvironment as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry revoke", "registry revoke SCOPE FINGERPRINT|WORKFLOW [--dry-run] [--yes] [--json]", "Revoke a subject grant.";
         RegistryAdmin(RegistryAdminOption), Pair: HELP, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry ci init", "registry ci init [--forge KIND] [--environment NAME] [--labels A,B] [--dry-run] [--yes] [--json]", "Install a publish workflow and grant its publisher.";
         RegistryAdmin(RegistryAdminOption), None: HELP, RegistryForge as Once, RegistryEnvironment as Once, RegistryLabels as Once, Json as Once, RegistryDryRun as Once, RegistryYes as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry recover", "registry recover SCOPE --code-file PATH [--revoke FINGERPRINT]... [--dry-run] [--yes] [--json]", "Use the recovery owner to grant a new owner key.";
         RegistryAdmin(RegistryAdminOption), One: HELP, RegistryCodeFile as Once, RegistryRevoke as Repeatable, Json as Once, RegistryDryRun as Once, RegistryYes as Once;
+        exits Registry [];
     "registry whoami", "registry whoami [--json]", "Show detected signers and their verified registry grants.";
         RegistryAdmin(RegistryAdminOption), None: HELP, Json as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "registry watch", "registry watch SCOPE... [--expect FINGERPRINT]... [--retire-unexpected] [--dry-run] [--json]", "Watch verified registry history for unexpected signers.";
         RegistryAdmin(RegistryAdminOption), Many: HELP, RegistryExpect as Repeatable, RegistryRetireUnexpected as Once, RegistryDryRun as Once, Json as Once, SignerKey as Once, SignerAgentKey as Once;
+        exits Registry [];
     "pack", "pack [package-dir] -o FILE [options]", "Publish a library and its dependency closure to an archive.";
         Compiler(CompilerOption), One: PackageStore, Locked, Offline, Frozen, Libraries, HELP, Output;
     "prepare-closure", "prepare-closure ARCHIVE --output FILE --max-bytes N --max-packages N", "Verify an archive and prepare its libraries for guest compilation.";
@@ -356,12 +390,16 @@ commands! {
         [Node] Observe(ObserveOption), None: HELP, Context as Once, Json as Once;
     "dev launcher", "dev launcher --control SOCKET --state DIR [--operator-listen SOCKET] [--platform-host FILE] [--settings FILE] [--set KEY=VALUE] [--hirsel-wake-phases]", "Run a development launcher with direct-child tracking.";
         Launcher(LauncherOption), None: Setting as Repeatable, Control, HostState, OperatorListen, PlatformHost, SettingsFile as Once, WakePhases as Once, HELP;
+        exits Finite [NoPlatformHost];
     "launcher", "launcher --control SOCKET --state DIR [--operator-listen SOCKET] [--platform-host FILE] [--settings FILE] [--set KEY=VALUE] [--hirsel-wake-phases]", "Hold the groups' listeners and start their children under a delegated cgroup.";
         Launcher(LauncherOption), None: Setting as Repeatable, Control, HostState, OperatorListen, PlatformHost, SettingsFile as Once, WakePhases as Once, HELP;
+        exits Finite [NoPlatformHost];
     "launcher run", "launcher run IMAGE [-- arguments...]", "Run a built Hirsel executable with its declared host services.";
         Simple(NoOption), Tail: HELP;
+        exits Finite [] forwards;
     "rollback", "rollback (ACTIVATION --group NAME[@INCARNATION] | --revision REV) [--context NAME|/FILE] [--plan] [--plan-out FILE] [--approve held|all|@FILE] [--wait[=DURATION]] [--request-id D] [--json]", "Deploy a retained release to its current group, or roll back a saved stack revision across all its roots.";
         [Deploy] Deploy(DeployOption), One: HELP, Setting as Repeatable, Revision as Once, Plan as Once, PlanOut as Once, DeployApprove as Once, Wait as Once, RequestId as Once, Context as Once, GroupName as Once, Json as Once;
+        exits Finite [NeedsFlag];
     "ps", "ps [--context NAME|/FILE] [--group NAME[@INCARNATION]] [--after NAME] [--json]", "List observed workloads without starting them.";
         [Workloads] Observe(ObserveOption), None: HELP, Context as Once, GroupName as Once, After as Once, Json as Once;
     "status", "status [DIR] [--context NAME|/FILE|dev] [--group NAME[@INCARNATION]] [--ready] [--json]", "Read the selected workload's serving evidence.";
@@ -398,26 +436,36 @@ commands! {
         [PreviewStatus] Store(StoreOption), One: HELP, Json as Once;
     "store rehearse", "store rehearse DIR|--hold CHILD|--snapshot FILE --release EXE [-- arguments...]", "Preview a candidate’s migration against a store, an archive hold or a catalog snapshot.";
         [Rehearsal] Store(StoreOption), Tail: HELP, StoreRelease, StoreSnapshot as Once, StoreHold as Once, Json;
+        exits Finite [NotAPlace] forwards;
     "store snapshot", "store snapshot [DIR] --release EXE -o FILE | store snapshot --state DIR --group NAME -o FILE", "Write the catalog snapshot of a copy of the store at DIR, of the release's own schema, or of a served group's store taken by its running host, to FILE.";
         Store(StoreOption), One: HELP, StoreRelease as Once, Output as Once, HostState as Once, GroupName as Once;
+        exits Finite [NotAPlace] forwards;
     "store", "store <inspect|stats|rows|diff|export|verify|repair|backup|restore|rehearse|snapshot|archive>", "Inspect, read, compare, export, verify, repair, back up or restore a store.";
         Simple(NoOption), Namespace: HELP;
     "store inspect", "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--schema]", "List the store's tables, indexes (kind, state, revision), cells and logs, or with --schema the Hirsel declarations of its retained schemas, read-only beside a live writer or at an archive boundary. SOURCE is a store directory, an archive descriptor, or group:NAME[@INCARNATION] for a group its host serves.";
         Store(StoreOption), One: HELP, DeskAt as Once, DeskArchive as Once, DeskSchema as Once, HostState as Once, Context as Once;
+        exits Finite [] forwards;
     "store stats", "store stats SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--memory BYTES]", "Print each collection's rows and bytes and the store's journal and pack files, read-only beside a live writer or at an archive boundary. SOURCE is a store directory, an archive descriptor, or group:NAME[@INCARNATION] for a group its host serves.";
         Store(StoreOption), One: HELP, DeskAt as Once, DeskArchive as Once, DeskMemory as Once, HostState as Once, Context as Once;
+        exits Finite [] forwards;
     "store rows", "store rows SOURCE COLLECTION [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]", "Print a collection's rows in key order, each decoded by the schema it was written with, read-only beside a live writer or at an archive boundary. SOURCE is a store directory, an archive descriptor, or group:NAME[@INCARNATION] for a group its host serves.";
         Store(StoreOption), Pair: HELP, DeskAt as Once, DeskArchive as Once, DeskKey as Once, DeskLo as Once, DeskHi as Once, DeskLimit as Once, Json as Once, HostState as Once, Context as Once;
+        exits Finite [] forwards;
     "store diff", "store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]", "Print the rows that differ between two boundaries of a store, in one collection or in every collection.";
         Store(StoreOption), OneOrPair: HELP, DeskFrom as Once, DeskTo as Once, DeskArchive as Once, DeskKind as Once, DeskExplain as Once, Json as Once;
+        exits Finite [] forwards;
     "store export", "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]", "Export the selected collections at one read-only Store boundary.";
         Store(StoreOption), Many: HELP, DeskAt as Once, DeskArchive as Once, DeskFormat as Once, DeskOut as Once, DeskSince as Once, Json as Once, HostState as Once, Context as Once;
+        exits Finite [] forwards;
     "store verify", "store verify DIR [--release EXE]", "Scrub a copy of the store; with --release, also walk every index the release binds against its table.";
         Store(StoreOption), One: HELP, StoreRelease;
+        exits Finite [NotAPlace] forwards;
     "store repair", "store repair DIR --release EXE | store repair DIR --from SRC", "With the store stopped, demote each index the release proves wrong and rebuild every unbuilt index, or repair each damaged pack from the stamped backup SRC.";
         Store(StoreOption), One: HELP, StoreRelease, RepairFrom as Once;
+        exits Finite [NotAPlace] forwards;
     "store backup", "store backup DIR TARGET | store backup --state DIR --group NAME TARGET", "Copy a stopped store at DIR, or a served group's store through its running host, into the empty or new directory TARGET.";
         Store(StoreOption), Pair: HostState, GroupName, HELP;
+        exits Finite [] forwards;
     "store archive", "store archive <describe|verify|expire>", "Inspect and manage archived Store history.";
         Simple(NoOption), Namespace: HELP;
     "store archive describe", "store archive describe ARCHIVE [--json]", "Read the archive binding, retained intervals, gap and floor.";
@@ -432,16 +480,22 @@ commands! {
         Simple(NoOption), Namespace: HELP;
     "fleet control", "fleet control --state DIR --listen IP:PORT [--founder]", "Run the Fleet controller in the foreground. It keeps the roster and the control table in STATE/store, reads its identity from STATE/identity, and answers operators on STATE/fleet.sock.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetListen as Once, FleetFounder as Once;
+        exits Finite [] forwards;
     "fleet status", "fleet status --state DIR [--json]", "Print the controller's record of every roster node.";
         Fleet(FleetOption), None: HELP, FleetState as Once, Json as Once;
+        exits Finite [] forwards;
     "fleet drain", "fleet drain NODE --state DIR [--wait[=DURATION]] [--json]", "Close admission to NODE and print the receipt. The controller then moves its Places away; --wait rereads the record by that receipt until the drain is completed.";
         Fleet(FleetOption), One: HELP, FleetState as Once, Wait as Once, Json as Once;
+        exits Finite [] forwards;
     "fleet remove", "fleet remove --place P --state DIR [--wait[=DURATION]] [--json]", "Close placement for P and return its durable removal state. With --wait, read the same removal until the controller settles it.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetPlace as Once, Wait as Once, Json as Once;
+        exits Finite [] forwards;
     "fleet invite", "fleet invite --state DIR [--expires-at UNIX_MS] [--json]", "Mint a single-use Fleet join token. The controller allocates a node when the host joins.";
         Fleet(FleetOption), None: HELP, FleetState as Once, FleetExpiry as Once, Json as Once;
+        exits Finite [] forwards;
     "fleet bucket", "fleet bucket s3://BUCKET[/PREFIX] [--expected-bucket-owner ACCOUNT]", "Move the founder's acknowledged Places to a fresh Fleet Bucket and await opened seats.";
         Fleet(FleetOption), One: HELP, ExpectedBucketOwner as Once;
+        exits Finite [] forwards;
     "fleet sim", "fleet sim [package-dir] [--hosts N] [--script SCRIPT] [--rounds R] [--places P] [--partitions K] [--json] [options]", "Run the installed Fleet simulator with scripted faults and check invariants and SM1 traces. Pass a package directory to build from source with build options.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             HELP, Json, FleetScript, FleetHosts, FleetRounds, FleetPlaces, FleetPartitions, FleetPlacement,
@@ -460,6 +514,7 @@ commands! {
             ProfPmu, ProfKernel, Json, SourceCore, SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release,
             DebugLines, Backend, Runtime, LogicalChargeReport, Cc, Target, Emulator, Sysroot, Entry,
             Libraries, Store, Inputs, Metrics, ProfileFront, Image, Emit;
+        exits Finite [] forwards;
     "prof replay", "prof replay [package-dir | --inputs MANIFEST] --tape TAPE [--entry DEFINITION] [--tasks] [--mem[=exact|sampled]] [--set KEY=VALUE] [--out FILE.hprof]", "Profile serial replay through the recording and profiling runtime.";
         Compiler(CompilerOption), One: Setting as Repeatable,
             PackageStore, Locked, Offline, Frozen, Tape, ReplayUnit, HELP, ProfTasks, ProfMem, ProfOut, SourceCore,
@@ -500,6 +555,7 @@ commands! {
             Candidate, PackageStore, Locked, Offline, Frozen, HostState, Tape, ReplayUnit, ReplayOutputs, ReplayTelemetry, Diagnose, HELP, Json, SourceCore,
             SourceStd, CoreProduct, Dir as Repeatable, Grant as Repeatable, Release, DebugLines, Backend, Runtime, LogicalChargeReport,
             Cc, Target, Emulator, Sysroot, Output, Entry, Libraries, Store, Inputs, Metrics, Image, Emit;
+        exits Finite [] forwards;
     "debug", "debug <bundle>", "Write what a debugger reads about a build.";
         Simple(NoOption), Namespace: HELP;
     "debug bundle", "debug bundle [package-dir] --out FILE [--entry DEFINITION] [--target TRIPLE]", "Write the debug bundle of an entry: its CoreIR, debug map and source.";

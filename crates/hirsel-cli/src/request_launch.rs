@@ -164,6 +164,29 @@ pub(super) fn as_step<T>(build: impl FnOnce() -> T) -> T {
     built
 }
 
+thread_local! {
+    /// The grammar command this thread's request runs. Its status leaves the
+    /// process only when the command's entry declares it.
+    static COMMAND: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Record the grammar command `args` select before the request runs: none
+/// for a worker (`None`) or an unknown command.
+pub(super) fn running(args: Option<&[String]>) {
+    let command =
+        args.and_then(|args| hirsel_cli_args::named(hirsel_cli_args::command_path(args)).ok());
+    COMMAND.set(command.map(|command| command.name));
+}
+
+/// Refuse a status the running command does not declare
+/// (`hirsel_cli_args::exits::admit`).
+pub(super) fn admit(code: i32) -> i32 {
+    if let Some(command) = COMMAND.get() {
+        hirsel_cli_args::exits::admit(command, code);
+    }
+    code
+}
+
 pub(super) fn conclude(outcome: Outcome) -> Result<Outcome, Box<dyn std::error::Error>> {
     conclude_with_remote(outcome, None)
 }
@@ -270,6 +293,9 @@ fn conclude_observed(
             };
             boundary.emit(work, mode, 0);
         }
+        if let Outcome::Exit(code) = outcome {
+            admit(code);
+        }
         if !matches!(outcome, Outcome::Test(_)) {
             crate::resident::answer(&outcome);
         }
@@ -284,6 +310,7 @@ fn conclude_observed(
     match outcome {
         Outcome::TestList(_) => unreachable!("a workspace owns its member listings"),
         Outcome::Exit(code) => {
+            admit(code);
             finish_uploads();
             std::process::exit(code)
         }
@@ -298,6 +325,7 @@ fn conclude_observed(
                 }
                 Err(error) => report_request_error(error.as_ref()),
             };
+            admit(code);
             finish_uploads();
             std::process::exit(code)
         }
@@ -306,7 +334,7 @@ fn conclude_observed(
             let code =
                 Launch::execute_mode(&launch.argv, &launch.env, &launch.mode, &launch.image)?;
             drop(launch);
-            std::process::exit(code)
+            std::process::exit(admit(code))
         }
     }
 }
@@ -644,7 +672,7 @@ pub(crate) fn serve(compiler: hirsel_core_ids::CompilerIdentity, args: Vec<Strin
     match retry_damaged_body(|| super::dispatch::run(compiler, args.clone())) {
         Ok(outcome) => outcome,
         Err(e) => {
-            let outcome = Outcome::Exit(report_request_error(e.as_ref()));
+            let outcome = Outcome::Exit(admit(report_request_error(e.as_ref())));
             crate::resident::answer(&outcome);
             outcome
         }

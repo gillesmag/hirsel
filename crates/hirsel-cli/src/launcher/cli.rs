@@ -279,7 +279,7 @@ pub(crate) fn run(
                 }
                 None => {
                     eprintln!("hirsel launcher: the executable has no embedded platform host");
-                    std::process::exit(74);
+                    std::process::exit(hirsel_cli_args::Exit::NoPlatformHost.code());
                 }
             },
         };
@@ -288,7 +288,7 @@ pub(crate) fn run(
                 "hirsel launcher: the installation has no platform host at {}",
                 program.display()
             );
-            std::process::exit(74);
+            std::process::exit(hirsel_cli_args::Exit::NoPlatformHost.code());
         }
         launcher.supervise_telemetry(
             compiler,

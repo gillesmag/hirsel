@@ -128,7 +128,7 @@ pub(in crate::request) fn client(
         fixtures.into_keys().collect(),
     )?;
     if INTERRUPTED.load(Ordering::Relaxed) {
-        return Ok(130);
+        return Ok(hirsel_cli_args::Exit::Interrupted.code());
     }
     report(
         runner.run(&snapshot, &checker, &cache_path),
@@ -150,7 +150,7 @@ fn report(
         Ok(result) => result,
         Err(Failure::Unavailable(reason)) => {
             eprintln!("hirsel: remote test runner unavailable: {reason}");
-            return Ok(75);
+            return Ok(hirsel_cli_args::Exit::Blocked.code());
         }
         Err(Failure::Interrupted) => return Ok(130),
         Err(Failure::Invalid(error)) => return Err(error),

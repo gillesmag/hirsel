@@ -1,5 +1,8 @@
 use super::signer::{self, Intent, Signers};
-use hirsel_cli_args::agent_contract::{Exit, Refusal, Result};
+use hirsel_cli_args::{
+    Exit,
+    agent_contract::{Refusal, Result},
+};
 use hirsel_pkg::registry_verify::{Grant, Role};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

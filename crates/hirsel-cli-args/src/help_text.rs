@@ -228,12 +228,6 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         spec["result"] = json!({"type":"finite", "v":1, "contract":mode,
             "target_kind":target, "authority":authority, "completion":predicate,
             "receipt":receipt, "credential_bearing":false, "mutually_exclusive":excludes});
-        if matches!(
-            contract,
-            ReadContract::Check | ReadContract::Fix | ReadContract::Build
-        ) {
-            spec["result"]["exit_codes"] = json!([0, 1, 2]);
-        }
         if matches!(contract, ReadContract::Upgrade) {
             spec["result"]["modes"] = json!({"--check":"read","--dry-run":"plan"});
         }
@@ -269,7 +263,6 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         }
         if matches!(contract, ReadContract::PackageEdit) {
             spec["result"]["--plan"] = json!({"contract":"plan","completion":"exact manifest and lock changes resolved","effect":"none"});
-            spec["result"]["exit_codes"] = json!([0, 1, 2, 75]);
             spec["result"]["payload"] = json!({"variants":["Planned", "Applied", "Unchanged", "AwaitDecision", "Declined", "Refused", "Invalid", "Blocked"],
                 "fields":["change", "plan", "plan_digest", "action", "intent", "committed", "pending", "evidence"]});
         }
@@ -284,7 +277,6 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             "publish" => json!({
                 "type":"finite","contract":"submit",
                 "--dry-run":{"contract":"plan","effect":"none"},
-                "exit_codes":[0,1,2,3,4,5,6,7],
             }),
             "build" => {
                 json!({"type":"finite","wire":"compiler","--emit recipe":{"type":"finite","v":1,"contract":"execute"}})
@@ -294,6 +286,10 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             }
             _ => json!({"type":"finite"}),
         };
+    }
+    spec["result"]["exit_codes"] = json!(command.exits.codes());
+    if command.exits.forwards() {
+        spec["result"]["exit_forwarded"] = json!(true);
     }
     spec
 }

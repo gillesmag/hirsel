@@ -1,20 +1,11 @@
 //! Finite operator reads share one envelope and one exit fold in both renderers.
 use super::{class_name, context::Target, state_json};
 use crate::operator::{Answer, Ask, Class, Phase};
-use hirsel_cli_args::{self as cli, HelpOption, OpGetOption, ParseError, Request};
+use hirsel_cli_args::{self as cli, Exit, HelpOption, OpGetOption, ParseError, Request};
 use hirsel_core_ids::hex;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt::{Display, Write};
-
-#[derive(Clone, Copy)]
-pub(crate) enum Exit {
-    Negative = 1,
-    Invalid = 2,
-    /// The request is well-formed but needs an explicit consent flag (`needs-allow`).
-    NeedsFlag = 4,
-    Blocked = 75,
-}
 
 #[derive(Serialize)]
 pub(crate) struct Failure {
@@ -44,9 +35,9 @@ impl std::error::Error for Failure {}
 impl Failure {
     pub(super) fn restore_refusal(&self) -> Class {
         match self.exit {
-            Exit::Negative => Class::Store,
             Exit::Invalid | Exit::NeedsFlag => Class::Invalid,
             Exit::Blocked => Class::Busy,
+            _ => Class::Store,
         }
     }
 
@@ -235,10 +226,10 @@ impl<'a> Envelope<'a> {
         }
     }
     pub(crate) fn fail(&mut self, failure: Failure) {
-        self.exit = failure.exit as i32;
+        self.exit = failure.exit.code();
         self.outcome = json!({"kind":match failure.exit {
-            Exit::Blocked=>"Blocked",Exit::Negative=>"Refused",Exit::Invalid=>"Invalid",
-            Exit::NeedsFlag=>"NeedsFlag"
+            Exit::Blocked=>"Blocked",Exit::Invalid=>"Invalid",Exit::NeedsFlag=>"NeedsFlag",
+            _=>"Refused"
         }, "effect":self.outcome["effect"]});
         self.error = Some(failure);
     }
@@ -251,6 +242,7 @@ impl<'a> Envelope<'a> {
     }
 
     fn render_output(&self, machine: bool, usage_error: bool) -> i32 {
+        cli::exits::admit(self.command, self.exit);
         if machine {
             println!("{}", serde_json::to_string(self).unwrap());
             return self.exit;

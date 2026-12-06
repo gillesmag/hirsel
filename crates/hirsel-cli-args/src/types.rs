@@ -41,6 +41,7 @@ pub struct CommandSpec {
     pub(super) first_day: bool,
     pub(super) description: &'static str,
     pub(crate) contract: Option<ReadContract>,
+    pub exits: crate::Exits,
     pub(super) schema: &'static dyn CommandSchema,
 }
 

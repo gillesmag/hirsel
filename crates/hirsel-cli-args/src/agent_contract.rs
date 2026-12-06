@@ -1,21 +1,10 @@
 //! The result and confirmation contract shared by registry CLI commands.
 
+use crate::Exit;
 use serde_json::{Map, Value, json};
 use std::{ffi::OsStr, fmt};
 
 pub type Result<T> = std::result::Result<T, Refusal>;
-
-#[derive(Debug)]
-#[repr(i32)]
-pub enum Exit {
-    Internal = 1,
-    Usage = 2,
-    Refused = 3,
-    Flag = 4,
-    Transient = 5,
-    Trust = 6,
-    Pending = 7,
-}
 
 #[derive(Debug)]
 pub struct Refusal {
@@ -36,11 +25,11 @@ impl Refusal {
     }
 
     pub fn usage(message: impl fmt::Display) -> Self {
-        Self::new(Exit::Usage, "usage", message.to_string())
+        Self::new(Exit::Invalid, "usage", message.to_string())
     }
 
     pub fn internal(message: impl fmt::Display) -> Self {
-        Self::new(Exit::Internal, "internal", message.to_string())
+        Self::new(Exit::Negative, "internal", message.to_string())
     }
 
     pub fn refused(code: &'static str, message: impl fmt::Display) -> Self {
@@ -81,7 +70,7 @@ pub fn confirm(yes: bool, owners: usize, removes_signing_owner: bool) -> Result<
         } else {
             "pass --yes to leave the scope with one owner"
         };
-        return Err(Refusal::new(Exit::Flag, "needs-yes", message));
+        return Err(Refusal::new(Exit::NeedsFlag, "needs-yes", message));
     }
     Ok(())
 }
@@ -143,7 +132,7 @@ pub fn render(json_output: bool, result: Result<(Value, Vec<String>)>) -> i32 {
                     }
                 }
             }
-            refusal.exit as i32
+            refusal.exit.code()
         }
     }
 }

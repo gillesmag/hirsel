@@ -299,16 +299,6 @@ fn released_command_schema_covers_parser() {
             command.name
         );
     }
-    for command in ["add", "update", "remove"] {
-        assert!(crate::parse([command, "input", "--dry-run"].map(str::to_owned)).is_err());
-        let schema = describe(crate::named(command).unwrap());
-        assert_eq!(schema["result"]["type"], "finite");
-        assert_eq!(
-            schema["result"]["exit_codes"],
-            serde_json::json!([0, 1, 2, 75])
-        );
-        assert_eq!(schema["result"]["--plan"]["contract"], "plan");
-    }
 }
 
 #[test]

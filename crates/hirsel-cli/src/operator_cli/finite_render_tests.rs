@@ -71,15 +71,15 @@ fn operator_reads_show_row_ids_and_follow_up_commands() {
 }
 
 #[test]
-fn operator_remove_names_consent_and_the_next_command() {
-    let mut reply = Envelope::read("remove");
+fn operator_add_names_consent_and_the_next_command() {
+    let mut reply = Envelope::read("add");
     reply.fail(Failure::needs_flag("NeedsFlag", "rerun with --allow"));
     reply
         .next
-        .push(json!({"command":"hirsel remove worker --allow"}));
+        .push(json!({"command":"hirsel add worker --allow"}));
     let human = reply.human();
-    assert!(human.contains("remove NeedsFlag (effect none, exit 4)"));
+    assert!(human.contains("add NeedsFlag (effect none, exit 4)"));
     assert!(human.contains("consent rerun with --allow"));
-    assert!(human.contains("next hirsel remove worker --allow"));
+    assert!(human.contains("next hirsel add worker --allow"));
     assert!(!human.contains('{'), "{human}");
 }

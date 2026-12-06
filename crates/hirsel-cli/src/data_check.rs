@@ -367,12 +367,13 @@ impl Verdict {
     /// Distinct non-success exits: a rule or structure failure, an incomplete
     /// check, an unresolved root and an unavailable schema.
     pub(crate) fn exit(&self) -> i32 {
+        use hirsel_cli_args::Exit;
         match self {
             Self::Valid => 0,
             Self::Report(report) if report.outcome == Outcome::Invalid => 1,
-            Self::Report(_) => 3,
-            Self::Unresolved(_) => 4,
-            Self::Unavailable(_) => 5,
+            Self::Report(_) => Exit::Refused.code(),
+            Self::Unresolved(_) => Exit::NeedsFlag.code(),
+            Self::Unavailable(_) => Exit::Transient.code(),
         }
     }
 }

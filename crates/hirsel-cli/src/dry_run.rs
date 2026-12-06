@@ -17,8 +17,8 @@ use std::{
 type Error = Box<dyn std::error::Error>;
 
 /// Exit status for a store held by a running writer, as `store backup` uses.
-const HELD: i32 = 75;
-pub(in crate::request) const NOT_A_PLACE: i32 = 104;
+const HELD: i32 = hirsel_cli_args::Exit::Blocked.code();
+pub(in crate::request) const NOT_A_PLACE: i32 = hirsel_cli_args::Exit::NotAPlace.code();
 
 pub(in crate::request) fn run(invocation: Request<Opt>) -> Result<i32, Error> {
     let name = invocation.command.name;
