@@ -64,7 +64,7 @@ fn check_describe_layout(r: &mut Reader<'_>) -> Result<(), Error> {
 
 impl Describe {
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
-        let mut r = Reader { bytes, at: 0 };
+        let mut r = Reader::new(bytes);
         let description = Self::read_from(&mut r)?;
         r.done()?;
         Ok(description)
@@ -75,7 +75,7 @@ impl Describe {
     }
 
     pub fn read_with_identity(bytes: &[u8]) -> Result<(Self, [u8; 32]), Error> {
-        let mut r = Reader { bytes, at: 0 };
+        let mut r = Reader::new(bytes);
         let mut hash = Sha256::new();
         hash.update(b"\x12hirsel.identity.v1");
         let description = Self::read_projected(&mut r, Some(&mut hash))?;

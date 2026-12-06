@@ -7,6 +7,8 @@ type Error = Box<dyn std::error::Error>;
 pub const RUNTIME: &str = include_str!("sdk_codec.js");
 const DECLARATIONS: &str = include_str!("sdk_codec.d.ts");
 const ESM: &str = "{\"type\":\"module\"}\n";
+// Match code_admission/limits.rs DECODER_NESTING; hirsel-sdk sits below hirsel-core-driver in the crate graph.
+const MAX_SCHEMA_DEPTH: usize = 512;
 
 pub mod binding;
 mod browser;
@@ -32,10 +34,40 @@ pub use stubs::{entry_path, path_collision, stub_paths};
 pub struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    depth: usize,
+}
+struct DepthGuard<'r, 'a>(&'r mut Reader<'a>);
+impl<'a> std::ops::Deref for DepthGuard<'_, 'a> {
+    type Target = Reader<'a>;
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+impl std::ops::DerefMut for DepthGuard<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0
+    }
+}
+impl Drop for DepthGuard<'_, '_> {
+    fn drop(&mut self) {
+        self.0.depth -= 1;
+    }
 }
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, at: 0 }
+        Self {
+            bytes,
+            at: 0,
+            depth: 0,
+        }
+    }
+
+    fn enter(&mut self) -> Result<DepthGuard<'_, 'a>, Error> {
+        if self.depth > MAX_SCHEMA_DEPTH {
+            return Err("Malformed: schema nesting exceeds limit".into());
+        }
+        self.depth += 1;
+        Ok(DepthGuard(self))
     }
 
     pub fn position(&self) -> usize {
@@ -75,22 +107,23 @@ impl<'a> Reader<'a> {
         }
     }
     fn ty(&mut self, key: bool, definitions: usize) -> Result<Value, Error> {
-        let op = self.byte()?;
+        let mut r = self.enter()?;
+        let op = r.byte()?;
         Ok(match op {
             0..=13 | 20 => json!([op]),
-            14 | 16 => json!([op, self.ty(key, definitions)?]),
-            21 if key => json!([op, self.ty(key, definitions)?]),
-            15 | 17 => json!([op, self.ty(key, definitions)?, self.ty(key, definitions)?]),
+            14 | 16 => json!([op, r.ty(key, definitions)?]),
+            21 if key => json!([op, r.ty(key, definitions)?]),
+            15 | 17 => json!([op, r.ty(key, definitions)?, r.ty(key, definitions)?]),
             18 => {
-                let n = self.count()?;
+                let n = r.count()?;
                 let mut types = Vec::new();
                 for _ in 0..n {
-                    types.push(self.ty(key, definitions)?);
+                    types.push(r.ty(key, definitions)?);
                 }
                 json!([op, types])
             }
             19 => {
-                let index = self.count()?;
+                let index = r.count()?;
                 if index >= definitions {
                     return Err("Malformed: schema definition reference".into());
                 }
@@ -137,7 +170,7 @@ impl Schema {
     }
 
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
-        let mut r = Reader { bytes, at: 0 };
+        let mut r = Reader::new(bytes);
         let key = match r.byte()? {
             3 => false,
             4 => true,
@@ -496,7 +529,7 @@ pub struct Hook {
 }
 
 pub fn place_error(bytes: &[u8]) -> Result<String, Error> {
-    let mut r = Reader { bytes, at: 0 };
+    let mut r = Reader::new(bytes);
     let message = match r.count()? {
         0 => format!(
             "PlaceCapacity(Room {{ requested: {}, available: {} }})",
@@ -847,5 +880,7 @@ fn write_files(files: &BTreeMap<String, String>, out: &Path) -> Result<(), Error
 #[cfg(test)]
 hirsel_guard::install!();
 
+#[cfg(test)]
+mod schema_tests;
 #[cfg(test)]
 mod tests;
