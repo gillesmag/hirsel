@@ -289,6 +289,14 @@ pub fn lower_release<R: Send, E: Send>(
     })
 }
 
+/// The Wasm32 object of a closed compute module whose functions are all D
+/// (V2 W3, P5), or the lane that owns what it needs. Only the gate harnesses
+/// reach it until it replaces the C path.
+#[doc(hidden)]
+pub fn lower_compute(input: &core::compute::Input<'_>) -> Result<Vec<u8>, core::compute::Lowering> {
+    core::compute::object(input)
+}
+
 /// Lower one whole std unit from its prepared body file.
 pub fn lower_std(
     module: hirsel_core_ir::Module,

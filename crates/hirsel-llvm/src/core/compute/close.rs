@@ -1,0 +1,324 @@
+//! The closing unit (P5): what the runtime archive takes from each module.
+//!
+//! `hirsel_profile` fixes the module's memory, stack and wire sizes;
+//! `hirsel_entry_run` decodes an entry's argument words, calls its D function
+//! and publishes the result words; `hirsel_drop_dispatch` has no typed drop to
+//! run until L3b lands one (a typed drop is refused before this is emitted).
+
+use super::dform::{Code, OUTS, inherits, name, signature};
+use super::*;
+use hirsel_core_layout::compute_rt;
+
+/// What the module's D functions leave for the closing unit.
+#[derive(Default)]
+pub(super) struct Unit {
+    /// The functions the module calls but does not define.
+    pub declared: BTreeMap<String, FnSig>,
+    /// The unwrap programs (W3.4), `u{n}` by position.
+    unwraps: Vec<Vec<u8>>,
+}
+
+impl Unit {
+    /// The global that holds `program`.
+    pub fn unwrap_program(&mut self, program: Vec<u8>) -> String {
+        let n = match self.unwraps.iter().position(|p| *p == program) {
+            Some(n) => n,
+            None => {
+                self.unwraps.push(program);
+                self.unwraps.len() - 1
+            }
+        };
+        format!("u{n}")
+    }
+}
+
+const BAD: Label = Label::plain("bad");
+const DONE: Label = Label::plain("done");
+/// The root frame, then the entry frame's header and cells (W4.1).
+const ACTIVATIONS_BYTES: u64 = 128;
+
+fn external(name: &'static str, ty: Type) -> Global {
+    Global {
+        name: name.into(),
+        linkage: Linkage::External,
+        constant: false,
+        externally_initialized: false,
+        ty,
+        init: None,
+        align: 8,
+        absolute_symbol: false,
+        section: None,
+    }
+}
+
+fn private_bytes(name: String, mut bytes: Vec<u8>, align: u32) -> Global {
+    // The NUL is the byte past the data every static has held.
+    bytes.push(0);
+    Global {
+        name: name.into(),
+        linkage: Linkage::Private,
+        constant: true,
+        externally_initialized: false,
+        ty: Type::bytes(bytes.len() as u64),
+        init: Some(Value::Bytes(bytes)),
+        align: align.max(1),
+        absolute_symbol: false,
+        section: None,
+    }
+}
+
+/// The module's read-only statics, `data{i}`, and the runtime's fixed words.
+pub(super) fn statics(input: &Input<'_>, sink: &mut dyn Sink) -> Lower<()> {
+    let module = input.module;
+    for (i, data) in module.statics.iter().enumerate() {
+        if let Static::Computed { constant, .. } = data {
+            return Err(Lowering::Error(format!(
+                "unbound compute constant {constant}"
+            )));
+        }
+        let (align, bytes) = data.physical(PHYSICAL, &module.types, input.recipes);
+        sink.global(&private_bytes(
+            format!("data{i}"),
+            bytes.into_owned(),
+            align,
+        ));
+    }
+    sink.global(&external(
+        compute_rt::INVOCATION,
+        Type::bytes(compute_rt::INVOCATION_BYTES),
+    ));
+    sink.global(&external(compute_rt::STEPS_NOW, Type::I64));
+    Ok(())
+}
+
+fn exported(input: &Input<'_>, f: FuncId) -> Lower<(usize, usize)> {
+    let module = input.module;
+    let function = &module.functions[f.index()];
+    let sig = &module.signatures[function.signature.index()];
+    let what = || module.render_instance(function.instance);
+    if function.body.is_none() {
+        return refuse(Owner::L3a, format!("entry {} has no body", what()));
+    }
+    if sig.dest.is_some() || sig.params.iter().any(|p| !matches!(p, Param::Value(_))) {
+        return refuse(Owner::L3a, format!("entry {} takes a place", what()));
+    }
+    if sig.results.len() > OUTS.len() + 1 {
+        return refuse(Owner::L3a, format!("entry {} has too many results", what()));
+    }
+    Ok((sig.params.len(), sig.results.len()))
+}
+
+pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> Lower<()> {
+    let shapes: Vec<(usize, usize)> = input
+        .exports
+        .iter()
+        .map(|&f| exported(input, f))
+        .collect::<Lower<_>>()?;
+    let max_args = shapes.iter().map(|s| s.0).max().unwrap_or(0) as u64;
+    let max_results = shapes.iter().map(|s| s.1).max().unwrap_or(0) as u64;
+
+    for (n, program) in unit.unwraps.iter().enumerate() {
+        sink.global(&private_bytes(format!("u{n}"), program.clone(), 1));
+    }
+    let internal = |name: &'static str, ty: Type, constant: bool, align: u32| Global {
+        name: name.into(),
+        linkage: Linkage::Internal,
+        constant,
+        externally_initialized: false,
+        ty,
+        init: Some(Value::Zero),
+        align,
+        absolute_symbol: false,
+        section: None,
+    };
+    sink.global(&internal(
+        "activations",
+        Type::bytes(ACTIVATIONS_BYTES),
+        false,
+        16,
+    ));
+    // Every entry is a call (role 0): no state, packets or steps.
+    sink.global(&internal(
+        "entry_roles",
+        Type::bytes((shapes.len() as u64).max(1)),
+        true,
+        1,
+    ));
+    sink.global(&internal(
+        "result_words",
+        Type::words(max_results.max(1)),
+        false,
+        8,
+    ));
+    let profile = &input.profile;
+    let fields = vec![
+        (Type::I64, int(profile.memory_bytes)),
+        (Type::I32, int(profile.stack_bytes)),
+        (Type::I32, int(profile.cleanup_bytes)),
+        (Type::I32, int((8 * max_args).max(8))),
+        (Type::I32, int(shapes.len() as u64)),
+        (Type::Ptr, Value::global("entry_roles")),
+        (Type::Ptr, Value::global("activations")),
+        (Type::I32, int(ACTIVATIONS_BYTES)),
+        (Type::I32, int(0)),
+        (Type::I32, int(0)),
+        (Type::I32, int(0)),
+    ];
+    let ty = Type::Struct(fields.iter().map(|(t, _)| t.clone()).collect(), false);
+    sink.global(&Global {
+        name: compute_rt::PROFILE.into(),
+        linkage: Linkage::External,
+        constant: true,
+        externally_initialized: false,
+        ty,
+        init: Some(Value::Struct {
+            packed: false,
+            fields,
+        }),
+        align: 8,
+        absolute_symbol: false,
+        section: None,
+    });
+
+    entry_run(input, sink, unit, &shapes, max_results)?;
+
+    let attrs = FnAttrs {
+        nounwind: true,
+        ..FnAttrs::default()
+    };
+    let dispatch = FnSig::plain(
+        Type::I32,
+        [Type::I32, Type::I32, Type::I32, Type::I64, Type::I64],
+    );
+    sink.begin_function(
+        "hirsel_drop_dispatch",
+        &dispatch,
+        &(0..5).map(Local::Param).collect::<Vec<_>>(),
+        &attrs,
+    );
+    sink.instruction(None, Operation::Return(Some((&Type::I32, &int(0)))), None);
+    sink.end_function();
+    Ok(())
+}
+
+/// `hirsel_entry_run(entry, frame)`: the entry's argument words from the
+/// source cell, its D function's result words to the result cell; a wrong
+/// entry or argument length is refusal kind 1 in cell 0.
+fn entry_run(
+    input: &Input<'_>,
+    sink: &mut dyn Sink,
+    unit: &mut Unit,
+    shapes: &[(usize, usize)],
+    max_results: u64,
+) -> Lower<()> {
+    let module = input.module;
+    let attrs = FnAttrs {
+        nounwind: true,
+        ..FnAttrs::default()
+    };
+    let sig = FnSig::plain(Type::Void, [Type::I32, Type::I64]);
+    sink.begin_function(
+        "hirsel_entry_run",
+        &sig,
+        &[Local::Param(0), Local::Param(1)],
+        &attrs,
+    );
+    let outs = (max_results.saturating_sub(1) as usize).min(OUTS.len());
+    for name in &OUTS[..outs] {
+        sink.alloca(Local::Named(name), &Type::I64, 8);
+    }
+    let mut c = Code {
+        sink,
+        unit,
+        next: 0,
+    };
+    let frame: Value = Local::Param(1).into();
+    let cell = |c: &mut Code<'_>, k: u64| {
+        let at = c.bin(
+            Binary::Add,
+            &Type::I64,
+            &frame,
+            &int(compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * k),
+        );
+        c.cast(Cast::IntToPtr, &Type::I64, &at, &Type::Ptr)
+    };
+    let source_cell = cell(&mut c, 0);
+    let source = c.load(&Type::I64, &source_cell, 8);
+    let source = c.cast(Cast::IntToPtr, &Type::I64, &source, &Type::Ptr);
+    let data = c.load(&Type::I32, &source, 4);
+    let data = c.coerce(&data, &Type::I32, &Type::Ptr);
+    let length_at = c.offset(&source, 8);
+    let length = c.load(&Type::I64, &length_at, 8);
+    let arms: Vec<(i128, Label)> = (0..shapes.len())
+        .map(|k| (k as i128, Label::new("entry", k)))
+        .collect();
+    c.effect(Operation::Switch(
+        &Type::I32,
+        &Local::Param(0).into(),
+        BAD,
+        &arms,
+    ));
+
+    for (k, (&f, &(nargs, nres))) in input.exports.iter().zip(shapes).enumerate() {
+        c.block(Label::new("entry", k));
+        let wrong = c.cmp(Predicate::Ne, &Type::I64, &length, &int(8 * nargs as u64));
+        let go = Label::new("args", k);
+        c.cond(&wrong, BAD, go);
+        c.block(go);
+        let callee = signature(module, f);
+        let mut args = Vec::with_capacity(callee.params.len());
+        for j in 0..nargs {
+            let at = c.offset(&data, 8 * j as i128);
+            let word = c.load(&Type::I64, &at, 1);
+            let want = callee.params[j].ty.clone();
+            args.push(c.coerce(&word, &Type::I64, &want));
+        }
+        for name in OUTS.iter().take(nres.saturating_sub(1)) {
+            args.push(Local::Named(name).into());
+        }
+        if inherits(module, f) {
+            args.push(int(0));
+        }
+        let first = c.call_named(&name(f), callee, &args);
+        // A stop or a failure is the runtime's to publish.
+        let status_at = c.invocation(compute_rt::INVOCATION_STATUS);
+        let status = c.load(&Type::I32, &status_at, 4);
+        let failed_at = c.invocation(compute_rt::INVOCATION_FAILED);
+        let failed = c.load(&Type::I32, &failed_at, 4);
+        let ended = c.bin(Binary::Or, &Type::I32, &status, &failed);
+        let ended = c.cmp(Predicate::Ne, &Type::I32, &ended, &int(0));
+        let ok = Label::new("returned", k);
+        c.cond(&ended, DONE, ok);
+        c.block(ok);
+        let sig = &module.signatures[module.functions[f.index()].signature.index()];
+        let words = Value::global("result_words");
+        for (j, &t) in sig.results.iter().enumerate() {
+            let x = if j == 0 {
+                first.clone().unwrap()
+            } else {
+                c.load(&ty(t), &Local::Named(OUTS[j - 1]).into(), 8)
+            };
+            let word = c.coerce(&x, &ty(t), &Type::I64);
+            let at = c.offset(&words, 8 * j as i128);
+            c.store(&Type::I64, &word, &at, 8);
+        }
+        let result_cell = cell(&mut c, 2);
+        let result = c.load(&Type::I64, &result_cell, 8);
+        let result = c.cast(Cast::IntToPtr, &Type::I64, &result, &Type::Ptr);
+        let address = c.cast(Cast::PtrToInt, &Type::Ptr, &words, &Type::I32);
+        c.store(&Type::I32, &address, &result, 8);
+        let at = c.offset(&result, 8);
+        c.store(&Type::I64, &int(8 * nres as u64), &at, 8);
+        let at = c.offset(&result, 16);
+        c.store(&Type::I64, &int(0), &at, 8);
+        c.store(&Type::I64, &int(0), &source_cell, 8);
+        c.br(DONE);
+    }
+    c.block(BAD);
+    c.store(&Type::I64, &int(1), &source_cell, 8);
+    c.br(DONE);
+    c.block(DONE);
+    c.effect(Operation::Return(None));
+    c.sink.end_function();
+    Ok(())
+}

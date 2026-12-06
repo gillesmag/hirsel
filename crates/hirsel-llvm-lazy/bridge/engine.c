@@ -1,5 +1,6 @@
 // The CoreIR object's LLVM phase, with the same target, pipeline and probe
 // settings as hirsel-llvm's direct Context/Module/TargetMachine path.
+#include <llvm-c/Analysis.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/DebugInfo.h>
 #include <llvm-c/IRReader.h>
@@ -685,3 +686,74 @@ void hirsel_llvm_compile_v3(const uint8_t *ir, size_t len, uint8_t speed, uint64
 extern const void *hirsel_llvm_no_folder_api(void);
 __attribute__((visibility("default")))
 const void *hirsel_llvm_builder_v2(void) { return hirsel_llvm_no_folder_api(); }
+
+// Compile the Wasm32 compute module `unit` (its D forms and closing unit,
+// consumed) to one relocatable object: static relocation and `default<O2>`,
+// none of the native carrier, release or bounded-frame passes. `out` holds
+// the object or the error.
+__attribute__((visibility("default")))
+void hirsel_llvm_compute_v1(const HirselLlvmUnit *unit, const char *triple, const char *cpu,
+                            const char *features, HirselLlvmOutput *out) {
+    char *message = NULL;
+    LLVMModuleRef module = unit->module;
+    LLVMContextRef context = NULL;
+    LLVMTargetMachineRef machine = NULL;
+    unsigned major, minor, patch;
+    LLVMGetVersion(&major, &minor, &patch);
+    if (major != 23 || minor != 1 || patch != 5) {
+        error(out, "LLVM component requires pinned LLVM 23.1.5");
+        goto done;
+    }
+    LLVMTargetRef target = NULL;
+    if (LLVMGetTargetFromTriple(triple, &target, &message)) {
+        error(out, message);
+        goto done;
+    }
+    machine = LLVMCreateTargetMachine(target, triple, cpu, features, LLVMCodeGenLevelDefault,
+                                      LLVMRelocStatic, LLVMCodeModelDefault);
+    if (!machine) {
+        error(out, "LLVM could not create the target machine");
+        goto done;
+    }
+    if (!module) {
+        context = LLVMContextCreate();
+        LLVMMemoryBufferRef buffer =
+            LLVMCreateMemoryBufferWithMemoryRangeCopy((const char *)unit->data, unit->len, "hirsel-compute");
+        int failed = LLVMParseIRInContext2(context, buffer, &module, &message);
+        LLVMDisposeMemoryBuffer(buffer);
+        if (failed || !module) {
+            error(out, message ? message : "LLVM could not parse the compute module");
+            goto done;
+        }
+    }
+    LLVMSetTarget(module, triple);
+    LLVMTargetDataRef layout = LLVMCreateTargetDataLayout(machine);
+    LLVMSetModuleDataLayout(module, layout);
+    LLVMDisposeTargetData(layout);
+    if (LLVMVerifyModule(module, LLVMReturnStatusAction, &message)) {
+        error(out, message ? message : "LLVM rejected the compute module");
+        goto done;
+    }
+    if (message) { LLVMDisposeMessage(message); message = NULL; }
+    LLVMPassBuilderOptionsRef options = LLVMCreatePassBuilderOptions();
+    LLVMErrorRef e = LLVMRunPasses(module, "default<O2>", machine, options);
+    LLVMDisposePassBuilderOptions(options);
+    if (e) {
+        char *text = LLVMGetErrorMessage(e);
+        error(out, text);
+        LLVMDisposeErrorMessage(text);
+        goto done;
+    }
+    LLVMMemoryBufferRef object = NULL;
+    if (LLVMTargetMachineEmitToMemoryBuffer(machine, module, LLVMObjectFile, &message, &object)) {
+        error(out, message ? message : "LLVM object emission failed");
+        goto done;
+    }
+    copy(out, LLVMGetBufferStart(object), LLVMGetBufferSize(object), 0);
+    LLVMDisposeMemoryBuffer(object);
+done:
+    if (message) LLVMDisposeMessage(message);
+    if (module) LLVMDisposeModule(module);
+    if (context) LLVMContextDispose(context);
+    if (machine) LLVMDisposeTargetMachine(machine);
+}

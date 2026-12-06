@@ -3,6 +3,8 @@
 mod classify;
 #[path = "wasm_parity/corpora.rs"]
 mod corpora;
+#[path = "wasm_parity/dform.rs"]
+mod dform;
 #[path = "wasm_parity/exec.rs"]
 mod exec;
 #[path = "wasm_parity/programs.rs"]
@@ -33,6 +35,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut emit: Option<PathBuf> = None;
     let mut summary_json: Option<PathBuf> = None;
     let mut classify: Option<PathBuf> = None;
+    let mut dform = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -57,6 +60,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             "--keep-going" => keep_going = true,
+            // The V2 D path (W3, P5) against Eval: core_ir and front_cases.
+            "--dform" => dform = true,
             "--emit" => emit = Some(PathBuf::from(args.next().ok_or("--emit value")?)),
             "--classify" => classify = Some(PathBuf::from(args.next().ok_or("--classify value")?)),
             "--summary-json" => {
@@ -104,6 +109,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         cc,
         emit,
         classify: None,
+        dform,
     };
     let filter = Filter {
         substr: filter_sub,
@@ -112,7 +118,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         keep_going,
     };
 
-    let selected: Vec<&str> = if corpus == "all" {
+    let selected: Vec<&str> = if corpus == "all" && dform {
+        vec!["core_ir", "front_cases"]
+    } else if corpus == "all" {
         vec![
             "core_ir",
             "front_cases",
@@ -151,8 +159,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             "corpus {:12} enumerated={:4} executed={:4} passed={:4} failed={:4} excluded={:4}",
             rep.corpus, rep.enumerated, rep.executed, rep.passed, rep.failed, rep.excluded
         );
+        if dform {
+            println!("  refused by owner: {:?}", rep.refused);
+        }
         for f in &rep.failures {
-            eprintln!("  FAIL [{}] {f}", rep.corpus);
+            let tag = if dform && dform::refusal_owner(f).is_some() {
+                "REFUSED"
+            } else {
+                "FAIL"
+            };
+            eprintln!("  {tag} [{}] {f}", rep.corpus);
         }
         reports.push(rep);
     }

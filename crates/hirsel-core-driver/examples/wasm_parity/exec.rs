@@ -611,6 +611,8 @@ pub struct ParityEnv {
     pub emit: Option<PathBuf>,
     /// `--classify`: the file W2.6 report rows are appended to; no engine runs.
     pub classify: Option<PathBuf>,
+    /// `--dform`: the V2 D path against Eval in place of the C path and Native.
+    pub dform: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -633,7 +635,7 @@ pub fn run_source_batch(
     // 1. Compile to Wasm32 through the real compute admission + lowering pipeline,
     // or, for a classifier report, only to the closed module that lowering takes.
     let (compiled, classified) = match &env.classify {
-        None => (
+        None if !env.dform => (
             Some(driver.compile_compute(
                 request.clone(),
                 package,
@@ -644,10 +646,10 @@ pub fn run_source_batch(
             )?),
             None,
         ),
-        Some(file) => {
+        _ => {
             let (_, module) =
                 driver.compute_module(request.clone(), package, roots, profile, &mut meter)?;
-            (None, Some((file, module)))
+            (None, Some(module))
         }
     };
 
@@ -665,7 +667,7 @@ pub fn run_source_batch(
         .map_err(|e| format!("join: {e}"))?;
 
     let func_by_def = plain_functions(&ir_module);
-    if let Some((file, module)) = classified {
+    if let Some(module) = classified {
         let in_module = plain_functions(&module);
         let mut native = Vec::new();
         let mut counted = Vec::new();
@@ -683,6 +685,43 @@ pub fn run_source_batch(
         }
         let baseline = run_eval(&ir_module, &native);
         let label = &calls[0].label;
+        let Some(file) = &env.classify else {
+            let exports: Vec<Identity> = roots.iter().cloned().map(Identity::plain).collect();
+            let out =
+                super::dform::run_dform_module(&module, &exports, &counted, &env.kit, profile)?;
+            let mut failures = Vec::new();
+            for ((call, eval_out), d) in calls.iter().zip(baseline).zip(out) {
+                let expected = call.expected.as_ref().map(|expected| match expected {
+                    Outcome::Returned(words) => {
+                        let f = func_by_def[&call.export];
+                        let sig =
+                            &ir_module.signatures[ir_module.functions[f.index()].signature.index()];
+                        Outcome::Returned(
+                            words
+                                .iter()
+                                .zip(&sig.results)
+                                .map(|(&word, &ty)| eval::observed(ty, scalar_word(ty, word)))
+                                .collect(),
+                        )
+                    }
+                    other => other.clone(),
+                });
+                if eval_out != d || expected.as_ref().is_some_and(|x| *x != eval_out || *x != d) {
+                    failures.push(CallFailure {
+                        label: call.label.clone(),
+                        detail: format!(
+                            "eval {}, dform {}{}",
+                            describe_outcome(&eval_out),
+                            describe_outcome(&d),
+                            expected
+                                .map(|e| format!(", expected {}", describe_outcome(&e)))
+                                .unwrap_or_default(),
+                        ),
+                    });
+                }
+            }
+            return Ok(failures);
+        };
         return Ok(
             super::classify::record(file, label, &module, &counted, Some(&baseline))?
                 .into_iter()

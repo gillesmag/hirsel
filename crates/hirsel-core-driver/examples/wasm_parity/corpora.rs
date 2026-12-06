@@ -75,6 +75,25 @@ pub struct CorpusReport {
     pub excluded: usize,
     pub failures: Vec<String>,
     pub excluded_items: Vec<(String, String)>,
+    /// `--dform`: executed items the D path refused whole, by owning lane.
+    pub refused: BTreeMap<String, usize>,
+}
+
+impl CorpusReport {
+    /// One executed item's failures; under `--dform` a refusal counts for its owner.
+    fn record(&mut self, fails: Vec<String>) {
+        if fails.is_empty() {
+            self.passed += 1;
+        } else if let [one] = fails.as_slice()
+            && let Some(owner) = super::dform::refusal_owner(one)
+        {
+            *self.refused.entry(owner.to_owned()).or_default() += 1;
+            self.failures.push(one.clone());
+        } else {
+            self.failed += 1;
+            self.failures.extend(fails);
+        }
+    }
 }
 
 /// `shard_index` is 1-based, as in `full-tests --shard I/N`.
@@ -243,6 +262,36 @@ pub fn run_core_ir(
             .map(|&f| module.identity(module.functions[f.index()].instance))
             .collect();
         let eval_out = run_eval(&module, &calls);
+        if env.dform {
+            let fails = match super::dform::run_dform_module(
+                &module,
+                &exports,
+                &calls,
+                &env.kit,
+                DEFAULT_PROFILE,
+            ) {
+                Ok(out) => calls
+                    .iter()
+                    .zip(eval_out)
+                    .zip(out)
+                    .filter(|((_, e), d)| e != d)
+                    .map(|((call, e), d)| {
+                        format!(
+                            "{}: eval {}, dform {}",
+                            call.label,
+                            describe_outcome(&e),
+                            describe_outcome(&d)
+                        )
+                    })
+                    .collect(),
+                Err(error) => vec![format!("{name}: dform error: {error}")],
+            };
+            report.record(fails);
+            if !filter.keep_going && report.failed > 0 {
+                break;
+            }
+            continue;
+        }
         let native_res = run_native(&module, &calls, &env.runtime_archive, &env.cc);
         let wasm_res = run_wasm_module(&module, &exports, &calls, &env.kit, DEFAULT_PROFILE);
 
@@ -404,6 +453,14 @@ pub fn run_front_cases(
             report.excluded_items.push((rel, reason.to_string()));
             continue;
         }
+        // front-6 is the 5373 lane's, which changes its lowering.
+        if env.dform && rel.contains("callable-mut-reset") {
+            report.excluded += 1;
+            report
+                .excluded_items
+                .push((rel, "front-6: the 5373 lane's".into()));
+            continue;
+        }
         if orig_source.lines().any(|l| l == "// library: runner") {
             report.excluded += 1;
             report.excluded_items.push((
@@ -557,6 +614,33 @@ pub fn run_front_cases(
             .collect();
 
         report.executed += 1;
+        if env.dform {
+            // The D path refuses a module whole, so a case is one item.
+            let fails = match run_source_batch(
+                env,
+                request,
+                &app_pkg_id,
+                &calls
+                    .iter()
+                    .map(|c| c.export.clone())
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                &calls,
+                DEFAULT_PROFILE,
+            ) {
+                Ok(fails) => fails
+                    .into_iter()
+                    .map(|f| format!("{}: {}", f.label, f.detail))
+                    .collect(),
+                Err(error) => vec![format!("{rel}: {error}")],
+            };
+            report.record(fails);
+            if !filter.keep_going && report.failed > 0 {
+                break;
+            }
+            continue;
+        }
         let fails = run_isolating(env, &request, &app_pkg_id, &calls);
         if fails.is_empty() {
             report.passed += 1;

@@ -1,0 +1,390 @@
+//! Steps (W8), allocation, and calls: of D functions (W3) and of runtime entries (R4).
+
+use super::*;
+
+impl Dfn<'_, '_> {
+    pub(super) fn flag(&mut self, v: Option<ValueId>) -> (Value, Type) {
+        match v {
+            Some(v) => self.typed(v),
+            None => (int(0), Type::I32),
+        }
+    }
+    pub(super) fn charge_slot(&mut self, storage: AddressId) -> (Value, Type) {
+        (Local::FrameCharge(storage.index()).into(), Type::Ptr)
+    }
+
+    /// W8 per step: one step from the account, or OutOfTime at the site.
+    pub(super) fn step(&mut self, fail: Option<BlockId>) {
+        let now = Value::global(compute_rt::STEPS_NOW);
+        let c = self.load(&Type::I64, &now, 8);
+        let out = self.cmp(Predicate::Eq, &Type::I64, &c, &int(0));
+        let (spent, ok) = (self.label("spent"), self.label("step"));
+        self.cond(&out, spent, ok);
+        self.block(spent);
+        let site = self.site.clone();
+        self.rt("hirsel_rt_steps_out", &[(site, Type::I64)]);
+        self.propagate_to(fail);
+        self.block(ok);
+        let left = self.bin(Binary::Sub, &Type::I64, &c, &int(1));
+        self.store(&Type::I64, &left, &now, 8);
+    }
+
+    pub(super) fn alloc(&mut self, inst: &Inst) -> Lower<()> {
+        let Inst::Alloc {
+            result,
+            available,
+            region_entry,
+            ref kind,
+            place,
+            charge,
+            overflow,
+            size,
+            align,
+        } = *inst
+        else {
+            unreachable!()
+        };
+        let constant = |this: &mut Self, word: u64| {
+            this.put_as(result, &int(word), &Type::I64);
+            this.put_as(available, &int(0), &Type::I64);
+        };
+        match (kind, place, region_entry) {
+            (AllocKind::Own { .. }, AllocPlace::LentFrame(frame), None) => {
+                let frame = self.typed(frame);
+                let size = self.typed(size);
+                let charge = self.typed(charge);
+                let overflow = self.flag(overflow);
+                let r = self
+                    .rt("hirsel_rt_lend", &[frame, size, charge, overflow])
+                    .unwrap();
+                self.put_as(result, &r, &Type::I32);
+                let room = self.code.result_word(0);
+                self.put_as(available, &room, &Type::I64);
+            }
+            (_, AllocPlace::ConstantCharge, _) => {
+                constant(self, hirsel_core_ir::CONSTANT_CHARGE_SKIPPED)
+            }
+            (AllocKind::Own { edge }, _, _) if **edge == FieldTy::FrozenBytes => {
+                constant(self, hirsel_core_layout::FROZEN_STATIC_UNCHARGED)
+            }
+            (_, AllocPlace::Region(region), _) => {
+                let region = self.typed(region);
+                let charge = self.typed(charge);
+                let size = self.typed(size);
+                let overflow = self.flag(overflow);
+                let r = self
+                    .rt(
+                        "hirsel_rt_region_alloc",
+                        &[region, charge, size, (int(align), Type::I32), overflow],
+                    )
+                    .unwrap();
+                self.put_as(result, &r, &Type::I32);
+                let room = self.code.result_word(0);
+                self.put_as(available, &room, &Type::I64);
+                if let Some(entry) = region_entry {
+                    let token = self.code.result_word(1);
+                    self.put_as(entry, &token, &Type::I64);
+                }
+                self.stop_test();
+            }
+            (
+                AllocKind::Own { .. } | AllocKind::Environment { .. },
+                AllocPlace::Current
+                | AllocPlace::Like(_)
+                | AllocPlace::ByteHead
+                | AllocPlace::ByteTail(_),
+                None,
+            ) => {
+                let charge = self.typed(charge);
+                let size = self.typed(size);
+                let overflow = self.flag(overflow);
+                let r = self
+                    .rt(
+                        "hirsel_rt_allocate",
+                        &[charge, size, (int(align), Type::I32), overflow],
+                    )
+                    .unwrap();
+                self.put_as(result, &r, &Type::I32);
+                let room = self.code.result_word(0);
+                self.put_as(available, &room, &Type::I64);
+                self.stop_test();
+                let header = if kind.counted().is_some() {
+                    Some(1)
+                } else if let AllocKind::Environment { ty } = *kind {
+                    Some(u64::from(ty.0))
+                } else {
+                    None
+                };
+                if let Some(word) = header {
+                    let p = self.code.coerce(&r, &Type::I32, &Type::I64);
+                    let (set, done) = (self.label("header"), self.label("headed"));
+                    let null = self.cmp(Predicate::Eq, &Type::I64, &p, &int(0));
+                    self.cond(&null, done, set);
+                    self.block(set);
+                    self.store_at(&Type::I64, &int(word), &p, 8);
+                    self.br(done);
+                    self.block(done);
+                }
+            }
+            (AllocKind::Resource { grant }, AllocPlace::Current, _) => {
+                let charge = self.typed(charge);
+                let size = self.typed(size);
+                let r = self
+                    .rt(
+                        "hirsel_rt_allocate_resource",
+                        &[
+                            charge,
+                            size,
+                            (int(align), Type::I32),
+                            (int(*grant), Type::I64),
+                        ],
+                    )
+                    .unwrap();
+                self.put_as(result, &r, &Type::I32);
+                let room = self.code.result_word(0);
+                self.put_as(available, &room, &Type::I64);
+                self.stop_test();
+            }
+            _ => return refuse(Owner::L3a, format!("allocation {kind:?} at {place:?}")),
+        }
+        Ok(())
+    }
+
+    pub(super) fn arg(&mut self, a: Arg) -> (Value, Type) {
+        match a {
+            Arg::Value(v) => self.typed(v),
+            Arg::Address(a) => (self.addr(a), Type::I64),
+        }
+    }
+
+    /// W3: a D call. The callee's stop and failure come back in the invocation.
+    pub(super) fn direct(
+        &mut self,
+        g: FuncId,
+        args: &[Arg],
+        results: &[ValueId],
+        fail: Option<BlockId>,
+    ) -> Lower<()> {
+        let module = self.module();
+        if module.functions[g.index()].body.is_none() {
+            return refuse(
+                Owner::L3a,
+                format!(
+                    "a call of {}, which has no body",
+                    module.render_instance(module.functions[g.index()].instance)
+                ),
+            );
+        }
+        let sig = signature(module, g);
+        let site = inherits(module, g);
+        let mut values = Vec::with_capacity(sig.params.len());
+        for (k, &a) in args.iter().enumerate() {
+            let (x, t) = self.arg(a);
+            let want = sig.params[k].ty.clone();
+            values.push(self.code.coerce(&x, &t, &want));
+        }
+        for name in OUTS.iter().take(results.len().saturating_sub(1)) {
+            values.push(Local::Named(name).into());
+        }
+        if site {
+            values.push(self.site.clone());
+        }
+        let r = self.code.call_named(&name(g), sig.clone(), &values);
+        self.stop_test();
+        if !self.input.failures.call_is_infallible(Callee::Direct(g)) {
+            let p = self.code.invocation(compute_rt::INVOCATION_FAILED);
+            let failed = self.load(&Type::I32, &p, 4);
+            let flag = self.cmp(Predicate::Ne, &Type::I32, &failed, &int(0));
+            self.branch_failure(&flag, fail, None);
+        }
+        for (k, &v) in results.iter().enumerate() {
+            if k == 0 {
+                let x = r.clone().unwrap();
+                self.put(v, &x);
+            } else {
+                let t = ty(self.vty(v));
+                let x = self.load(&t, &Local::Named(OUTS[k - 1]).into(), 8);
+                self.put(v, &x);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn runtime(
+        &mut self,
+        op: RtOp,
+        args: &[Arg],
+        results: &[ValueId],
+        fail: Option<BlockId>,
+    ) -> Lower<()> {
+        let a: Vec<(Value, Type)> = args.iter().map(|&x| self.arg(x)).collect();
+        let site = (self.site.clone(), Type::I64);
+        let result = |this: &mut Self, i: usize, x: Value, t: Type| this.put_as(results[i], &x, &t);
+        let entry = |op: RtOp| -> Option<&'static str> {
+            Some(match op {
+                RtOp::Sha256Blocks => "hirsel_rt_sha256_blocks",
+                RtOp::Sha512Blocks => "hirsel_rt_sha512_blocks",
+                RtOp::Sha1Blocks => "hirsel_rt_sha1_blocks",
+                RtOp::Sha1Compress => "hirsel_rt_sha1_compress",
+                RtOp::Crc32c => "hirsel_rt_crc32c",
+                RtOp::Crc64Nvme => "hirsel_rt_crc64nvme",
+                RtOp::Crc32cCombine => "hirsel_rt_crc32c_combine",
+                RtOp::Crc64NvmeCombine => "hirsel_rt_crc64nvme_combine",
+                RtOp::Xxh3Short => "hirsel_rt_xxh3_short",
+                RtOp::Xxh3Stripes => "hirsel_rt_xxh3_stripes",
+                RtOp::Ed25519Verify => "hirsel_rt_ed25519_verify",
+                RtOp::P256Verify => "hirsel_rt_p256_verify",
+                RtOp::P256VerifyDer => "hirsel_rt_p256_verify_der",
+                RtOp::P384Verify => "hirsel_rt_p384_verify",
+                RtOp::P384VerifyDer => "hirsel_rt_p384_verify_der",
+                RtOp::RsaVerifyPkcs1Sha256 => "hirsel_rt_rsa_verify_pkcs1_sha256",
+                RtOp::RsaVerifyPssSha256 => "hirsel_rt_rsa_verify_pss_sha256",
+                _ => return None,
+            })
+        };
+        match op {
+            RtOp::IsolateEnter => {
+                let r = self.rt("hirsel_rt_isolate_enter", &[]).unwrap();
+                result(self, 0, r, Type::I32);
+                let room = self.code.result_word(0);
+                result(self, 1, room, Type::I64);
+                self.stop_test();
+            }
+            RtOp::IsolateLeave => {
+                self.rt("hirsel_rt_isolate_leave", &[]);
+            }
+            RtOp::IsolateCatch => {
+                let r = self.rt("hirsel_rt_isolate_catch", &[]).unwrap();
+                result(self, 0, r.clone(), Type::I32);
+                let caught = self.cmp(Predicate::Eq, &Type::I32, &r, &int(0));
+                self.branch_failure(&caught, fail, None);
+            }
+            RtOp::Closed(index)
+                if matches!(
+                    hirsel_core_ir::CLOSED.get(usize::from(index)),
+                    Some(&"code.revision" | &"unique.new")
+                ) => {}
+            RtOp::DestId => {
+                let r = self.rt("hirsel_rt_dest_id", &[]).unwrap();
+                result(self, 0, r, Type::I64);
+                self.stop_test();
+            }
+            RtOp::CauseValue => {
+                let (x, t) = a[0].clone();
+                result(self, 0, x, t);
+            }
+            RtOp::CauseNext => {
+                let (x, t) = a[0].clone();
+                let p = self.code.coerce(&x, &t, &Type::I64);
+                let at = self.offset_word(&p, 32);
+                let next = self.load_at(&Type::I32, &at, 4);
+                result(self, 0, next, Type::I32);
+            }
+            RtOp::StepEnter => {
+                let r = self.rt("hirsel_rt_step_enter", &[a[0].clone()]).unwrap();
+                result(self, 0, r, Type::I32);
+                self.stop_test();
+            }
+            RtOp::StepLeave => {
+                self.rt("hirsel_rt_step_leave", &[]);
+            }
+            RtOp::StepCatch => {
+                let r = self.rt("hirsel_rt_step_catch", &[]).unwrap();
+                result(self, 0, r, Type::I32);
+            }
+            RtOp::WorkSteps => {
+                let r = self
+                    .rt(
+                        "hirsel_rt_work_steps",
+                        &[a[0].clone(), a[1].clone(), a[2].clone(), site],
+                    )
+                    .unwrap();
+                let out = self.cmp(Predicate::Eq, &Type::I32, &r, &int(0));
+                self.branch_failure(&out, fail, None);
+            }
+            RtOp::CompareBytes => {
+                let r = self.rt("hirsel_rt_compare_bytes", &a[..4]).unwrap();
+                result(self, 0, r, Type::I32);
+                self.stop_test();
+            }
+            RtOp::ZeroBytes => {
+                let (p, pt) = a[1].clone();
+                let (n, nt) = a[2].clone();
+                let p = self.code.coerce(&p, &pt, &Type::I64);
+                let n = self.code.coerce(&n, &nt, &Type::I64);
+                let to = self.checked_span(&p, &n);
+                let n = self.cast(Cast::Trunc, &Type::I64, &n, &Type::I32);
+                self.intrinsic(
+                    "llvm.memset.p0.i32",
+                    Type::Void,
+                    &[
+                        ptr(to),
+                        arg(Type::I8, int(0)),
+                        arg(Type::I32, n),
+                        arg(Type::I1, FALSE),
+                    ],
+                );
+            }
+            RtOp::GlueMark => {
+                let r = self.rt("hirsel_rt_glue_mark", &[]).unwrap();
+                result(self, 0, r, Type::I64);
+            }
+            RtOp::GluePush => {
+                self.rt("hirsel_rt_glue_push", &a[..4]);
+                self.stop_test();
+            }
+            RtOp::GluePop => {
+                let r = self.rt("hirsel_rt_glue_pop", &[a[0].clone()]).unwrap();
+                result(self, 0, r, Type::I32);
+            }
+            RtOp::GlueCut => {
+                self.rt("hirsel_rt_glue_cut", &[a[0].clone()]);
+            }
+            RtOp::StaticString => {
+                let (x, t) = a[0].clone();
+                result(self, 0, x, t);
+                result(self, 1, int(0), Type::I64);
+            }
+            RtOp::StaticFrozen => {
+                let (x, t) = a[0].clone();
+                result(self, 0, x, t);
+                let (x, t) = a[1].clone();
+                result(self, 1, x, t);
+            }
+            RtOp::ShareStaticFrozen => {
+                let (x, t) = a[0].clone();
+                let x = self.code.coerce(&x, &t, &Type::I64);
+                let r = self.cmp(
+                    Predicate::Eq,
+                    &Type::I64,
+                    &x,
+                    &int(hirsel_core_layout::FROZEN_STATIC_UNCHARGED),
+                );
+                let r = self.zext(&Type::I1, &r, &Type::I8);
+                result(self, 0, r, Type::I8);
+            }
+            RtOp::ByteCapacity { .. } => {
+                let (x, t) = a[0].clone();
+                result(self, 0, x, t);
+            }
+            RtOp::ResourceOrigin { .. } | RtOp::DropStaticStrings | RtOp::ReleaseStaticBytes => {}
+            RtOp::Host(_) => return refuse(Owner::L3c, "a packet operation"),
+            op if is_map(op) => return refuse(Owner::L3c, "a map hash"),
+            op => {
+                let Some(name) = entry(op) else {
+                    return refuse(Owner::L3a, format!("runtime operation {op:?}"));
+                };
+                let verify = name.contains("verify");
+                let r = self.rt(name, &a);
+                if let (Some(r), Some(_)) = (r, results.first()) {
+                    let t = rt_signature(name).result;
+                    result(self, 0, r, t);
+                }
+                if verify {
+                    self.stop_test();
+                }
+            }
+        }
+        Ok(())
+    }
+}

@@ -375,6 +375,85 @@ pub fn link_module(
     )
 }
 
+/// V2: lower a closed module whose functions are all D through LLVM (W3, P5)
+/// and link it with the V2 runtime archive. Only the gate harnesses reach it
+/// until it replaces [`link_module`]. A module the D path does not lower yet
+/// is refused whole: the error starts `refused L3x:`, naming the owning lane.
+#[doc(hidden)]
+pub fn link_dform(
+    module: &Module,
+    exports: &[Identity],
+    kit: &ComputeKit,
+    profile: ComputeProfile,
+) -> io::Result<Vec<u8>> {
+    use hirsel_llvm_lazy::core::compute;
+    profile.admit(0)?;
+    let recipes = hirsel_core_layout::PhysicalLayout::Wasm32
+        .recipes(&module.types)
+        .map_err(|e| io::Error::other(format!("wasm32 layout: {e:?}")))?;
+    let failures = hirsel_core_ir::failure::Failures::with_recipes(
+        module,
+        &recipes,
+        super::operations::may_return_failure,
+    );
+    let roots = exports
+        .iter()
+        .map(|root| {
+            module
+                .functions
+                .iter()
+                .position(|f| module.identity(f.instance) == *root && f.body.is_some())
+                .map(|i| hirsel_core_ir::FuncId(i as u32))
+                .ok_or_else(|| {
+                    io::Error::other(format!("missing compute export {}", root.definition))
+                })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let bytes = u64::from(profile.memory_pages) * 65536;
+    let input = compute::Input {
+        module,
+        recipes: &recipes,
+        failures: &failures,
+        exports: &roots,
+        profile: compute::Profile {
+            memory_bytes: bytes,
+            stack_bytes: profile.stack_bytes,
+            cleanup_bytes: profile.cleanup_bytes,
+        },
+    };
+    let object =
+        hirsel_llvm_lazy::lower_compute(&input).map_err(|e| io::Error::other(e.to_string()))?;
+    let dir = tempfile::tempdir()?;
+    let unit = dir.path().join("compute.o");
+    let binary = dir.path().join("compute.wasm");
+    std::fs::write(&unit, object)?;
+    let linker = kit.linker()?;
+    let mut command = kit.command(&linker);
+    command
+        .args(["-flavor", "wasm"])
+        .args(
+            LINK_PROFILE
+                .iter()
+                .filter(|flag| !flag.starts_with("--lto")),
+        )
+        .args(
+            hirsel_core_layout::compute_rt::EXPORTS
+                .iter()
+                .filter(|f| f.name != "hc_fixture_grants")
+                .map(|f| format!("--export={}", f.name)),
+        )
+        .arg(format!("--initial-memory={bytes}"))
+        .arg(format!("--max-memory={bytes}"))
+        .arg(unit)
+        .arg(kit.input("compute-rt.a")?)
+        .arg("-o")
+        .arg(&binary);
+    execute_link(&linker, &mut command)?;
+    // `check_compute_abi` waits for L3e: the runtime archive and the W12
+    // features use simd128, which its validator does not admit yet (S1).
+    std::fs::read(binary)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn link(
     module: &Module,
