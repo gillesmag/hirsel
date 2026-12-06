@@ -60,6 +60,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod product;
 pub(super) mod repro;
 mod revision;
+pub(crate) mod settle;
 mod sizes;
 #[cfg(test)]
 use revision::REV;
@@ -133,8 +134,11 @@ pub(crate) struct Packs {
     capacity: Option<u64>,
     listed: bool,
     active: Option<u64>,
-    /// Packs of the active and the previous generation, newest first.
+    /// Packs of the active and the previous generation, newest first, then
+    /// the packs another process unlinked since this one listed them.
     packs: Vec<Listed>,
+    /// How many of `packs` the last listing found.
+    visible: usize,
     /// Names this key refused. A stamp names one file: none is opened twice.
     refused: FxHashSet<(u64, String)>,
     pending: FxHashMap<Keyed, Pending>,
@@ -170,6 +174,7 @@ impl Packs {
             listed: false,
             active: None,
             packs: Vec::new(),
+            visible: 0,
             refused: FxHashSet::default(),
             pending: FxHashMap::default(),
             uncached: FxHashMap::default(),
@@ -294,6 +299,7 @@ impl Packs {
         // one: what a build has begun to read is never taken from it, and
         // what it reads is copied forward at its next commit.
         let visible = self.packs.len();
+        self.visible = visible;
         let mut unlinked: Vec<_> = previous.into_iter().collect();
         unlinked.sort_unstable_by(|a, b| b.0.cmp(&a.0));
         self.packs.extend(

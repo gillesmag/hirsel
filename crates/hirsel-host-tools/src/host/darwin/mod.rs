@@ -397,6 +397,11 @@ pub fn resident_bytes() -> u64 {
     unsafe { usage.assume_init() }.ri_phys_footprint
 }
 
+/// Darwin reports no split of resident bytes into anonymous and file-backed.
+pub fn resident_split() -> Option<(u64, u64)> {
+    None
+}
+
 /// This process's umask. Darwin has no call that only reads it, so this sets
 /// the mask and restores it at once; a file another thread creates in between
 /// is created under 0o077.

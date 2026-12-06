@@ -288,9 +288,14 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         if tracing {
             // What the worker keeps between requests: its resident bytes once
             // the request's sets are settled and its free pages returned.
+            let split = hirsel_host_tools::resident_split();
             eprintln!(
                 "hirsel-dev-settled {}",
-                serde_json::json!({"resident_bytes": hirsel_host_tools::resident_bytes()})
+                serde_json::json!({
+                    "resident_bytes": hirsel_host_tools::resident_bytes(),
+                    "anonymous_bytes": split.map(|(anonymous, _)| anonymous),
+                    "file_bytes": split.map(|(_, file)| file),
+                })
             );
         }
     }

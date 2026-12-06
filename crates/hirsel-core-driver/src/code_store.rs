@@ -27,6 +27,11 @@ use std::{
 pub(crate) static PACKS: crate::working_sets::Memo<PathBuf, Arc<Mutex<packs::Packs>>> =
     crate::working_sets::Memo::for_dev_and_link_batch();
 
+/// Between requests: settle each cache store's packs ([`packs::Packs::settle`]).
+pub(crate) fn settle_packs() {
+    PACKS.each(|packs| packs.lock().unwrap().settle());
+}
+
 /// A launcher publish writes its recipe here until the compiling process exits.
 pub const PUBLISH_RECIPE_STAGE: &str = "HIRSEL_PUBLISH_RECIPE_STAGE";
 

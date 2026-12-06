@@ -371,6 +371,25 @@ pub fn resident_bytes() -> u64 {
         })
 }
 
+/// This process's resident bytes split into anonymous and file-backed pages
+/// (`RssAnon`, `RssFile` in `/proc/self/status`): a mapped file's pages can
+/// be dropped and read again, anonymous pages cannot.
+pub fn resident_split() -> Option<(u64, u64)> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let field = |name: &str| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(name))?
+            .trim()
+            .strip_suffix("kB")?
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .map(|kib| kib << 10)
+    };
+    Some((field("RssAnon:")?, field("RssFile:")?))
+}
+
 /// This process's umask, as the kernel reports it in `/proc/self/status`; reading
 /// it changes nothing, so no other thread ever creates a file under another mask.
 pub fn umask() -> io::Result<u32> {

@@ -382,6 +382,19 @@ pub(crate) fn valid_index_range(start: u64, len: u64) -> bool {
 }
 
 impl Pack {
+    /// Drop this pack's resident pages; its mapping stays.
+    pub(crate) fn release_resident(&self) {
+        if let Held::Mapped(map) = self.map.as_ref() {
+            *map.payload_window.lock().unwrap() = 0..0;
+            map.discard(0, map.len);
+        }
+    }
+
+    /// Whether a reader still holds bytes of this pack.
+    pub(crate) fn read_elsewhere(&self) -> bool {
+        Arc::strong_count(&self.map) > 1
+    }
+
     /// The pack in `file`, opened from `path`, or `None` when it is not a
     /// whole pack this store's `key` vouches for. Its index is checked whole
     /// once per process for each version of the file (`verified`).

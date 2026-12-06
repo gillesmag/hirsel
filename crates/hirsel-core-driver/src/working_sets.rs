@@ -105,6 +105,10 @@ impl Drop for DevRequest {
     fn drop(&mut self) {
         MODE.store(self.0, Ordering::Relaxed);
         sets().settle();
+        // No request reads a store pack now: the next one faults back what
+        // it reads.
+        crate::code_store::settle_packs();
+        crate::store::packs::settle::settle_packs();
         release_unused_pages();
     }
 }
@@ -431,6 +435,15 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> Memo<K, V> {
             keep_in_link_batch: true,
             entries: LazyLock::new(Default::default),
             making: LazyLock::new(Default::default),
+        }
+    }
+
+    /// Each value it remembers.
+    pub(crate) fn each(&self, mut visit: impl FnMut(&V)) {
+        if let Some(entries) = LazyLock::get(&self.entries) {
+            for entry in entries.lock().unwrap().values() {
+                visit(&entry.value);
+            }
         }
     }
 

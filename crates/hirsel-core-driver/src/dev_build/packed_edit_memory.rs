@@ -7,6 +7,32 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{fs, net::Shutdown};
 
+/// Edits after the cold build. They alternate between two files, so each
+/// file's retained rows are replaced while the other's are reused.
+const EDITS: usize = 50;
+/// Settled bytes may move this much over the edits after the fifth.
+const SLACK: u64 = 32 << 20;
+
+/// One edit: generation `g` rewrites one body in `main.hirsel` (odd) or in
+/// `auth.hirsel` (even), each with a text no earlier generation had.
+fn edit(app: &Path, originals: &[(&str, String)], generation: usize) {
+    let (file, from, to) = match generation % 2 {
+        1 => (
+            "main.hirsel",
+            "owner: \"local\"",
+            format!("owner: \"edit-{generation}\""),
+        ),
+        _ => (
+            "auth.hirsel",
+            "\"place-starter\"",
+            format!("\"place-starter-{generation}\""),
+        ),
+    };
+    let (_, original) = originals.iter().find(|(name, _)| *name == file).unwrap();
+    assert_eq!(original.matches(from).count(), 1, "{file}");
+    fs::write(app.join(file), original.replace(from, &to)).unwrap();
+}
+
 #[test]
 fn packed_body_edits_keep_the_worker_bounded() {
     let dir = tempfile::tempdir().unwrap();
@@ -24,9 +50,8 @@ fn packed_body_edits_keep_the_worker_bounded() {
         .unwrap();
     assert!(created.success());
     let app = dir.path().join("app");
-    let source = app.join("main.hirsel");
-    let original = fs::read_to_string(&source).unwrap();
-    assert_eq!(original.matches("owner: \"local\"").count(), 1);
+    let originals = ["main.hirsel", "auth.hirsel"]
+        .map(|file| (file, fs::read_to_string(app.join(file)).unwrap()));
     let (parent, socket) = UnixStream::pair().unwrap();
     let log = dir.path().join("worker.log");
     let mut child = Command::new(&hirsel)
@@ -44,27 +69,25 @@ fn packed_body_edits_keep_the_worker_bounded() {
     let mut active = Value::Null;
     let mut previous_root = None;
     let mut resident_image = None;
-    for (generation, owner) in ["local", "edited", "second"].into_iter().enumerate() {
-        fs::write(
-            &source,
-            original.replace("owner: \"local\"", &format!("owner: \"{owner}\"")),
-        )
-        .unwrap();
-        let image = dir.path().join(format!("gen-{generation}.mod"));
-        let args = json!([
-            "build",
-            ".",
-            "--backend",
-            "cranelift",
-            "--store",
-            dir.path().join("compiler"),
-            "--emit",
-            "module",
-            "--code-store",
-            dir.path().join("code"),
-            "--output",
-            image
-        ]);
+    for generation in 0..=EDITS {
+        if generation > 0 {
+            edit(&app, &originals, generation);
+        }
+        let image = dir.path().join("gen.mod");
+        let args = vec![
+            json!("build"),
+            json!("."),
+            json!("--backend"),
+            json!("cranelift"),
+            json!("--store"),
+            json!(dir.path().join("compiler")),
+            json!("--emit"),
+            json!("module"),
+            json!("--code-store"),
+            json!(dir.path().join("code")),
+            json!("--output"),
+            json!(image),
+        ];
         // The worker's `RequestKind::Build` names the resident image.
         writeln!(channel.get_mut(), "{}", json!([args, { "Build": active }])).unwrap();
         let mut reply = String::new();
@@ -83,47 +106,77 @@ fn packed_body_edits_keep_the_worker_bounded() {
             .get("Built")
             .unwrap_or_else(|| panic!("{reply}: {}", log_tail()));
         active = key.clone();
-        let bytes = fs::read(image).unwrap();
+        let bytes = fs::read(&image).unwrap();
         let module = hirsel_mod::Module::parse(&bytes).unwrap();
         assert_ne!(previous_root, Some(module.header.coreir));
         previous_root = Some(module.header.coreir);
         resident_image = Some(hirsel_mod::digest(&bytes));
+        // The worker's output is read; only its digest is compared later.
+        fs::remove_file(&image).unwrap();
     }
     channel.get_ref().shutdown(Shutdown::Write).unwrap();
     let peak = peak_rss(child);
     let log = fs::read_to_string(log).unwrap();
     // The worker's own resident bytes once each request settled, which it
-    // does after it replies.
+    // does after it replies: total, anonymous and file-backed.
     let settled = log
         .lines()
         .filter_map(|line| line.strip_prefix("hirsel-dev-settled "))
         .map(|line| {
-            serde_json::from_str::<Value>(line).unwrap()["resident_bytes"]
-                .as_u64()
-                .unwrap()
+            let settled = serde_json::from_str::<Value>(line).unwrap();
+            let bytes = |name: &str| settled[name].as_u64().unwrap();
+            [
+                bytes("resident_bytes"),
+                bytes("anonymous_bytes"),
+                bytes("file_bytes"),
+            ]
         })
         .collect::<Vec<_>>();
-    assert_eq!(settled.len(), 3, "{settled:?}");
-    assert!(
-        peak < 2560 << 20,
-        "worker peak {peak} bytes, idle {settled:?}"
+    assert_eq!(settled.len(), EDITS + 1);
+    let mib = |at: usize| settled[at].map(|bytes| bytes >> 20);
+    let summary = format!(
+        "peak {} MiB; settled MiB [total, anonymous, file] at edit 5 {:?}, at edit {EDITS} {:?}",
+        peak >> 20,
+        mib(5),
+        mib(EDITS)
     );
-    assert!(
-        settled[2] <= settled[1] + (32 << 20),
-        "idle RSS bytes {settled:?}"
-    );
+    assert!(peak < 2560 << 20, "{summary}");
+    // Nothing the worker keeps grows with the number of edits: after the
+    // fifth, every settled size stays within the slack of the fifth's.
+    for (kind, name) in ["total", "anonymous", "file-backed"]
+        .into_iter()
+        .enumerate()
+    {
+        let base = settled[5][kind];
+        for (generation, bytes) in settled.iter().enumerate().skip(5) {
+            assert!(
+                bytes[kind] <= base + SLACK,
+                "{name} bytes grew by {} MiB at edit {generation}; {summary}",
+                (bytes[kind] - base) >> 20
+            );
+        }
+    }
     // The full non-resident source table is the oracle for every relocated
-    // site word and byte emitted after the two edits.
+    // site word and byte emitted after the edits.
     let clean = dir.path().join("clean.mod");
+    let args = vec![
+        "build".into(),
+        ".".into(),
+        "--backend".into(),
+        "cranelift".into(),
+        "--store".into(),
+        dir.path().join("clean-compiler").into_os_string(),
+        "--emit".into(),
+        "module".into(),
+        "--code-store".into(),
+        dir.path().join("code").into_os_string(),
+        "--output".into(),
+        clean.clone().into_os_string(),
+    ];
     let result = Command::new(&hirsel)
         .current_dir(&app)
         .env("XDG_CACHE_HOME", dir.path().join("clean-cache"))
-        .args(["build", ".", "--backend", "cranelift", "--store"])
-        .arg(dir.path().join("clean-compiler"))
-        .args(["--emit", "module", "--code-store"])
-        .arg(dir.path().join("code"))
-        .arg("--output")
-        .arg(&clean)
+        .args(args)
         .output()
         .unwrap();
     assert!(
@@ -149,12 +202,17 @@ fn packed_body_edits_keep_the_worker_bounded() {
             compiled.push(count);
         }
     }
+    // Each edit rewrites one body, so each checks one body again.
+    assert_eq!(checks.len(), EDITS + 1, "{checks:?}");
     assert!(
-        matches!(checks.as_slice(), [cold, 1, 1] if *cold > 1),
+        checks[0] > 1 && checks[1..].iter().all(|&count| count == 1),
         "{checks:?}"
     );
+    assert_eq!(compiled.len(), EDITS + 1, "{compiled:?}");
     assert!(
-        matches!(compiled.as_slice(), [cold, first, second] if *first > 0 && *second > 0 && first < cold && second < cold),
+        compiled[1..]
+            .iter()
+            .all(|&count| count > 0 && count < compiled[0]),
         "{compiled:?}"
     );
 }
