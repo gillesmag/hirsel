@@ -70,6 +70,18 @@ struct StartTokens {
     places: Option<u64>,
 }
 
+/// The pack host `program`'s command: a helper's environment and the wake-phase sink.
+pub(in crate::launcher) fn command(program: &std::path::Path) -> Command {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    if hirsel_rt_kernel::wake_phases::enabled() {
+        command.arg(hirsel_rt_kernel::wake_phases::FLAG);
+        if let Some(value) = hirsel_rt_kernel::wake_phases::sink_env_value() {
+            command.env(hirsel_rt_kernel::wake_phases::ENV, value);
+        }
+    }
+    command
+}
+
 impl PackHost {
     pub(in crate::launcher) fn new(program: PathBuf, cwd: PathBuf, sinks: Option<Sinks>) -> Self {
         Self {
@@ -117,13 +129,7 @@ impl PackHost {
 
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = crate::child_env::command(&self.program, crate::child_env::Kind::Helper);
-        if hirsel_rt_kernel::wake_phases::enabled() {
-            command.arg(hirsel_rt_kernel::wake_phases::FLAG);
-            if let Some(value) = hirsel_rt_kernel::wake_phases::sink_env_value() {
-                command.env(hirsel_rt_kernel::wake_phases::ENV, value);
-            }
-        }
+        let mut command = command(&self.program);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Pack::Stdin),

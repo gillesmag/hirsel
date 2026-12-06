@@ -30,7 +30,7 @@ mod control;
 mod fixtures;
 mod front;
 mod listening;
-mod packed;
+pub(super) mod packed;
 mod pending;
 mod places;
 mod start;

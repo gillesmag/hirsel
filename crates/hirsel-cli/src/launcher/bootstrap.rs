@@ -132,6 +132,16 @@ pub(super) struct Bootstrap {
     stopped: Option<i32>,
 }
 
+/// The host `program`'s command: a helper's environment and the operator listener's
+/// designation for `uid`.
+pub(super) fn command(program: &std::path::Path, uid: u32) -> Command {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    // SAFETY: getpid has no failure.
+    let parent = unsafe { libc::getpid() };
+    command.env(OPERATOR_ENV, format!("{parent}:{OPERATOR_FD}:{uid}"));
+    command
+}
+
 impl Bootstrap {
     /// The host `program` run with `args` in `cwd` (the state directory), receiving
     /// `operator`, to be started on the launcher's first turn.
@@ -185,11 +195,8 @@ impl Bootstrap {
         if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_socket()) {
             std::fs::remove_file(&link)?;
         }
-        let mut command = crate::child_env::command(&self.program, crate::child_env::Kind::Helper);
+        let mut command = command(&self.program, self.uid);
         command.args(&self.args);
-        // SAFETY: getpid has no failure.
-        let parent = unsafe { libc::getpid() };
-        command.env(OPERATOR_ENV, format!("{parent}:{OPERATOR_FD}:{}", self.uid));
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Catalog::Stdin),

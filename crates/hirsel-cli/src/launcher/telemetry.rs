@@ -389,6 +389,16 @@ enum StopReason {
     RefusedSettings,
 }
 
+/// The telemetry image `image`'s command: a helper's environment and its designation.
+pub(super) fn command(image: &std::path::Path) -> Command {
+    let mut command = crate::child_env::command(image, crate::child_env::Kind::Helper);
+    command.env(
+        TELEMETRY_ENV,
+        ingress_designation(std::process::id() as i32, None),
+    );
+    command
+}
+
 impl Unit {
     /// The Unit of `plan`, built with `compiler` and run in `cwd` (the state directory)
     /// from the launcher's next turn.
@@ -477,12 +487,8 @@ impl Unit {
     fn start(&mut self, poll: &Readiness) -> io::Result<()> {
         let (mut start, rights) = IngressStart::pair()?;
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = crate::child_env::command(&self.image, crate::child_env::Kind::Helper);
+        let mut command = command(&self.image);
         command.args(&self.plan.args);
-        command.env(
-            TELEMETRY_ENV,
-            ingress_designation(std::process::id() as i32, None),
-        );
         let mut slots = Self::slots(&[
             (rights.as_raw_fd(), Telemetry::Rights),
             (theirs.as_raw_fd(), Telemetry::Control),

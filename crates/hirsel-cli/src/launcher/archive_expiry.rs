@@ -25,6 +25,13 @@ pub(super) struct Expiry {
     _work: tempfile::TempDir,
 }
 
+/// The expiry helper `program`'s command: a helper's environment and its `services`.
+pub(super) fn command(program: &Path, services: &hirsel_launch::Services) -> io::Result<Command> {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    services.designate(&mut command)?;
+    Ok(command)
+}
+
 impl Expiry {
     pub(super) fn start(
         poll: &Readiness,
@@ -61,8 +68,7 @@ impl Expiry {
         job_file.write_all(body)?;
         job_file.rewind()?;
         let scratch = File::open(work.path())?;
-        let mut cmd = crate::child_env::command(helper, crate::child_env::Kind::Helper);
-        services.designate(&mut cmd)?;
+        let mut cmd = command(&helper, &services)?;
         let mut slots = vec![
             (above_launch_slots(job_file.as_raw_fd())?, Slot::Stdin),
             (above_launch_slots(2)?, Slot::Stderr),

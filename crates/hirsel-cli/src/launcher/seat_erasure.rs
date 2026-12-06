@@ -30,6 +30,13 @@ pub(super) struct Erasures {
     running: BTreeMap<u64, Running>,
 }
 
+/// The eraser `program`'s command: a helper's environment and its `services`.
+pub(super) fn command(program: &Path, services: &hirsel_launch::Services) -> io::Result<Command> {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    services.designate(&mut command)?;
+    Ok(command)
+}
+
 impl Erasures {
     pub(super) fn new(state: &Path) -> Self {
         Self {
@@ -66,8 +73,7 @@ impl Erasures {
             policy: "text".into(),
             material: hirsel_core_ids::hex::encode(&claim).into_bytes().into(),
         });
-        let mut command = crate::child_env::command(&program, crate::child_env::Kind::Helper);
-        services.designate(&mut command)?;
+        let mut command = command(&program, &services)?;
         let null = File::options().read(true).write(true).open("/dev/null")?;
         let mut slots = Vec::new();
         for fd in [Eraser::Stdin, Eraser::Stdout, Eraser::Stderr] {

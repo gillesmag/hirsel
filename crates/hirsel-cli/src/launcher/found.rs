@@ -132,6 +132,12 @@ pub(super) struct Controller {
     seal: super::control_session::Conn,
     vault: crate::sealed_store::Vault,
 }
+/// The controller `helper`'s command: a helper's environment. The controller's
+/// recovery recipient, services and descriptors are its start's.
+pub(super) fn command(helper: &Path) -> Command {
+    crate::child_env::command(helper, crate::child_env::Kind::Helper)
+}
+
 impl Controller {
     pub(super) fn start(
         poll: &Readiness,
@@ -151,7 +157,7 @@ impl Controller {
         } else {
             "fleet_control"
         })?;
-        let mut cmd = crate::child_env::command(&helper, crate::child_env::Kind::Helper);
+        let mut cmd = command(&helper);
         cmd.arg(listen);
         let vault = crate::sealed_store::Vault::at(state);
         if state.join("sealed/host").try_exists()? {

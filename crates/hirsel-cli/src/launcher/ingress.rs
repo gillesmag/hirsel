@@ -243,6 +243,16 @@ pub(super) fn validate_edge_keks(keks: &[u32], state: &Path) -> io::Result<()> {
     load_edge_kek_rights(keks, state).map(drop)
 }
 
+/// The ingress helper `program`'s command: a helper's environment and its designation.
+pub(super) fn command(program: &std::path::Path, https: Option<bool>) -> std::process::Command {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    command.arg("ingress");
+    // SAFETY: getpid has no failure.
+    let parent = unsafe { libc::getpid() };
+    command.env(INGRESS_ENV, ingress_designation(parent, https));
+    command
+}
+
 impl Ingress {
     /// The platform host image at `program`, started on the launcher's next turn.
     pub(crate) fn new(
@@ -282,13 +292,9 @@ impl Ingress {
             .map_err(|error| wrap_error("create ingress rights socketpair", error))?;
         let (ours, theirs) = UnixStream::pair()
             .map_err(|error| wrap_error("create ingress control socketpair", error))?;
-        let mut command = crate::child_env::command(&self.program, crate::child_env::Kind::Helper);
-        command.arg("ingress");
-        // SAFETY: getpid has no failure.
-        let parent = unsafe { libc::getpid() };
-        command.env(
-            INGRESS_ENV,
-            ingress_designation(parent, self.edge.as_ref().map(|edge| edge.https.is_some())),
+        let mut command = command(
+            &self.program,
+            self.edge.as_ref().map(|edge| edge.https.is_some()),
         );
         let null = File::options()
             .read(true)

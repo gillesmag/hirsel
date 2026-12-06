@@ -180,6 +180,17 @@ pub(super) struct Journal {
     in_flight: BTreeMap<u64, InFlightOffer>,
 }
 
+/// The janitor `program`'s command: a helper's environment, its journal designation and
+/// its services.
+pub(super) fn command(program: &std::path::Path) -> io::Result<Command> {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    // SAFETY: getpid has no failure.
+    let parent = unsafe { libc::getpid() };
+    command.env(JOURNAL_ENV, journal_designation(parent));
+    hirsel_launch::services(program)?.designate(&mut command)?;
+    Ok(command)
+}
+
 impl Journal {
     pub(super) fn new(program: Option<(PathBuf, Config)>, cwd: PathBuf) -> Self {
         Self {
@@ -286,7 +297,7 @@ impl Journal {
         let mut catalog = UnixStream::connect(self.cwd.join("fleet-journal.sock"))?;
         catalog.write_all(&session.to_le_bytes())?;
         let (mut start, rights) = IngressStart::pair()?;
-        let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+        let mut command = command(program)?;
         command.args([
             config.plan.clone(),
             config.op_ms.to_string(),
@@ -294,10 +305,6 @@ impl Journal {
             config.lanes.1.to_string(),
             config.janitor_share.to_string(),
         ]);
-        // SAFETY: getpid has no failure.
-        let parent = unsafe { libc::getpid() };
-        command.env(JOURNAL_ENV, journal_designation(parent));
-        hirsel_launch::services(program)?.designate(&mut command)?;
         let mut resolver = hirsel_launch::resolver::Ceiling::default();
         let seat_rights = bucket_rights(seat, bucket, &mut resolver, &self.cwd)?;
         let null = File::options().read(true).open("/dev/null")?;

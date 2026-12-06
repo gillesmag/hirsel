@@ -30,6 +30,15 @@ pub(super) struct Link {
     running: Option<Running>,
 }
 
+/// The link helper `program`'s command: a helper's environment, its socket's
+/// designation and its services.
+pub(super) fn command(program: &std::path::Path) -> io::Result<Command> {
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    command.env(FLEET_UDP_ENV, std::process::id().to_string());
+    hirsel_launch::services(program)?.designate(&mut command)?;
+    Ok(command)
+}
+
 impl Link {
     pub(super) fn new(program: Option<(PathBuf, SocketAddr)>, cwd: PathBuf) -> Self {
         Self {
@@ -105,15 +114,13 @@ impl Link {
             ));
         }
         let udp = UdpSocket::bind(configured)?;
-        let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+        let mut command = command(program)?;
         command.args([
             listen.to_owned(),
             node.to_string(),
             incarnation.to_string(),
             hirsel_core_ids::hex::encode(roster),
         ]);
-        command.env(FLEET_UDP_ENV, std::process::id().to_string());
-        hirsel_launch::services(program)?.designate(&mut command)?;
         let null = File::options().read(true).open("/dev/null")?;
         let slots = vec![
             (above_launch_slots(udp.as_raw_fd())?, LinkSlot::Udp),

@@ -83,6 +83,16 @@ fn inherited(list: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
+/// The names of `seen` this process's environment holds: what a child's start sets for
+/// it is its own, not inherited.
+fn launchers(mut seen: BTreeSet<String>) -> BTreeSet<String> {
+    let ours: BTreeSet<String> = std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .collect();
+    seen.retain(|name| ours.contains(name));
+    seen
+}
+
 /// Fails naming only the unexpected and missing names, never a value.
 fn check(kind: &str, seen: BTreeSet<String>, wanted: BTreeSet<String>) {
     let extra: Vec<_> = seen.difference(&wanted).collect();
@@ -148,6 +158,10 @@ fn children_inherit_only_their_allowlist() {
         for prefix in RESERVED {
             law.env(format!("{prefix}{tag}"), "secret");
         }
+        // The activation names a socket-activated launcher holds.
+        law.env("LISTEN_FDS", "1")
+            .env("LISTEN_PID", "1")
+            .env("LISTEN_FDNAMES", "operator");
         for name in XDG {
             law.env(name, "/nonexistent/launcher");
         }
@@ -179,7 +193,6 @@ fn children_inherit_only_their_allowlist() {
     rig.bind();
     let mut install = inherited(&HELPER);
     install.extend(XDG.map(str::to_owned));
-    install.insert("HIRSEL_HOST_PID".into());
     let mut granted_install = install.clone();
     granted_install.insert(granted);
     // `*` covers every name of the launcher's but the reserved ones.
@@ -206,18 +219,34 @@ fn children_inherit_only_their_allowlist() {
             3,
             2,
             Mode::Install(3, InstallKind::Genesis, Vec::new()),
-            everything,
+            everything.clone(),
         ),
         (4, 2, Mode::Describe(attempt(4)), inherited(&INSPECTION)),
+        (
+            5,
+            2,
+            Mode::Preview(attempt(5), Vec::new()),
+            inherited(&INSPECTION),
+        ),
+        (
+            6,
+            2,
+            Mode::Prepare(attempt(6), "export-6".into(), Vec::new()),
+            everything.clone(),
+        ),
+        (7, 2, Mode::Serving(7, serve(7, None)), everything.clone()),
     ] {
         let (child, binds) = match mode {
             Mode::Install(g, ..) => (role(Role::Install(g)), true),
+            Mode::Serving(g, _) => (serving(g), true),
+            Mode::Prepare(a, ..) => (role(Role::Prepare(a)), true),
+            Mode::Preview(a, _) => (role(Role::Preview(a)), false),
             _ => (role(Role::Describe(attempt(4))), false),
         };
         let workdir = work.join(format!("app-{n}"));
         rig.ask(launch(image, &workdir, mode));
         rig.until(|e| ended(e, &child));
-        let seen = names(&fs::read(workdir.join("names")).unwrap());
+        let seen = launchers(names(&fs::read(workdir.join("names")).unwrap()));
         check(&format!("application {n}"), seen, wanted);
         if binds {
             let bases = String::from_utf8(fs::read(workdir.join("bases")).unwrap()).unwrap();
@@ -288,6 +317,32 @@ fn children_inherit_only_their_allowlist() {
     .unwrap();
     assert!(helper.status.success());
     check("store helper", names(&helper.stdout), inherited(&HELPER));
+
+    // Every helper the launcher starts, each through its own start's command.
+    let helpers: [(&str, fn(&Path) -> std::process::Command); 9] = [
+        ("pack host", |p| {
+            super::super::supervision::packed::command(p)
+        }),
+        ("bootstrap", |p| super::super::bootstrap::command(p, 0)),
+        ("ingress", |p| super::super::ingress::command(p, Some(true))),
+        ("journal", |p| super::super::journal::command(p).unwrap()),
+        ("link", |p| super::super::link::command(p).unwrap()),
+        ("found", |p| super::super::found::command(p)),
+        ("seat erasure", |p| {
+            super::super::seat_erasure::command(p, &Default::default()).unwrap()
+        }),
+        ("archive expiry", |p| {
+            super::super::archive_expiry::command(p, &Default::default()).unwrap()
+        }),
+        ("telemetry", |p| super::super::telemetry::command(p)),
+    ];
+    for (n, (kind, command)) in helpers.into_iter().enumerate() {
+        let ran = command(&script(work, &format!("helper-{n}"), NAMES))
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{kind}: {}", ran.status);
+        check(kind, launchers(names(&ran.stdout)), inherited(&HELPER));
+    }
 
     // The Fleet Bucket maintenance phase: the operator's S3 names, and its own phase and
     // sealing directory.
