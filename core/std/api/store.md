@@ -422,8 +422,8 @@ pub type Merge: codec { inputs: List[u32], into: u32, masks: bool, resume: Optio
 pub type Projection: codec { binding: Option[Binding], image: Option[Image], generations: List[Generation],
         pass: Option[Pass], merge: Option[Merge], retiring: List[u32], next: u32, again: bool }
 pub type Live { generations: List[Generation], position: u64 }
-pub type Cadence { tail: u64, ratio: u64 }
-pub fn cadence() -> Cadence                   // tail 1, ratio 1
+pub type Cadence { tail: u64, ratio: u64, generations: u64 }
+pub fn cadence() -> Cadence                   // tail 1, ratio 1, at most 16 generations
 pub type Source = Local | Follower(Follower)
 pub opaque type ProjectionDecl: shareable + inert + send
 pub type Delta[K, V] { generation: u32, at: u64, key: K, value: Option[V] }

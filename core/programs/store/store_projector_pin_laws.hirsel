@@ -38,7 +38,7 @@ fn whole_only_projector(mut db: Db) -> Result[ProjectionDecl, Error] waits {
         source_table,
         Local,
         whole_folds,
-        Cadence(tail: 18446744073709551615u64, ratio: 0),
+        Cadence(tail: 18446744073709551615u64, ratio: 0, generations: 18446744073709551615u64),
         PROJECTOR_LAW_STEPS,
     )?
     let _ = seal(mut db, take d)?
@@ -615,14 +615,14 @@ fn test_projector_pin_work_starves_no_projector(
     let mut decl = declare(db, Migrate)?
     let source_decl = declare_table(mut decl, "source", std.codec.key_u64(), std.codec.of_u64())?
     let source = finish(mut decl, take source_decl)?
-    let every = Cadence(tail: 1, ratio: 0)
+    let every = Cadence(tail: 1, ratio: 0, generations: 18446744073709551615u64)
     turn_projector(mut decl, source, "left", "left_image", every)?
     turn_projector(
         mut decl,
         source,
         "still",
         "still_image",
-        Cadence(tail: 18446744073709551615u64, ratio: 0),
+        Cadence(tail: 18446744073709551615u64, ratio: 0, generations: 18446744073709551615u64),
     )?
     turn_projector(mut decl, source, "right", "right_image", every)?
     let _ = seal(mut db, take decl)?

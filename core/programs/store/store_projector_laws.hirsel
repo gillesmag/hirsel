@@ -98,7 +98,7 @@ fn projector_declaration(
         source_table,
         Local,
         whole_folds,
-        Cadence(tail: 18446744073709551615u64, ratio: 0),
+        Cadence(tail: 18446744073709551615u64, ratio: 0, generations: 18446744073709551615u64),
         PROJECTOR_LAW_STEPS,
     )?
     Ok(ProjectorFixture(
@@ -449,7 +449,12 @@ fn bounded_put(mut db: Db, t: Table[u64, u64], k: u64, v: u64) -> Result[(), Err
 
 fn law_projector_memory(c: Clock) -> Result[(), Error] waits {
     let mut db = test_db(c, 1073741824)
-    let fixture = projector_fixture(mut db, Migrate, Own, Cadence(tail: 1, ratio: 1))?
+    let fixture = projector_fixture(
+        mut db,
+        Migrate,
+        Own,
+        Cadence(tail: 1, ratio: 1, generations: 16),
+    )?
     let source_binding = binding(fixture.source_table, main_branch(db))
     for key in 0u64 .. 20 {
         if !typed_put(mut db, fixture.source_table, key, key * 10) {
@@ -500,7 +505,7 @@ fn law_projector_memory(c: Clock) -> Result[(), Error] waits {
         return Error(MigrationFault)
     }
     // Below t a step leaves the changes in the tail, and the tail reads them.
-    let _ = projector_fixture(mut db, Open, Own, Cadence(tail: 4, ratio: 1))?
+    let _ = projector_fixture(mut db, Open, Own, Cadence(tail: 4, ratio: 1, generations: 16))?
     let before = live_view(db, fixture, fixture.decl)?.position
     let _ = run(
         mut db,
@@ -587,7 +592,7 @@ fn law_projector_disk(
         result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     }
     let narrow = Limits(rows: 1, byte_limit: 4096, postings: 4096)
-    let quick = Cadence(tail: 1, ratio: 1)
+    let quick = Cadence(tail: 1, ratio: 1, generations: 16)
     {
         let source = if tiered {
             l70_source_plan(options, 4096)
@@ -690,6 +695,48 @@ fn test_local_projector_laws(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resul
     law_projector_memory(c)?
     law_projector_disk(d, c, r, tasks, false)?
     law_projector_disk(d, c, r, tasks, true)
+}
+
+/// bug: a due tail always folds before a merge advances, so a commit before
+/// every quantum adds a generation per quantum and live generations, each
+/// paying its own derived rows, grow without bound while writes last.
+/// oracle: the cadence's `generations` cap (§1.14 "A merge"), read from the
+/// projection row after every quantum, and the rebuild oracle of L72.
+@test
+fn test_projector_generations_capped_under_constant_writes(c: Clock) -> Result[(), Error] waits {
+    let mut db = test_db(c, 1073741824)
+    let cap = 4u64
+    let fixture = projector_fixture(
+        mut db,
+        Migrate,
+        Own,
+        Cadence(tail: 1, ratio: 1, generations: cap),
+    )?
+    for key in 0u64 .. 20 {
+        if !typed_put(mut db, fixture.source_table, key, key * 10) {
+            return Error(MigrationFault)
+        }
+    }
+    let narrow = Limits(rows: 2, byte_limit: 1024, postings: 4096)
+    project_until_idle(mut db, narrow)?
+    let mut most = 0u64
+    let mut merged = false
+    for round in 0u64 .. 48 {
+        churn(mut db, fixture.source_table, round)?
+        if let Merged(_) = project_step_law(mut db, narrow)? {
+            merged = true
+        }
+        let held = list.len(read_projection(db, fixture.decl)?.generations)
+        most = order.max(most, held)
+        if held > cap || !projection_matches_rebuild(mut db, fixture, 32)? {
+            return Error(MigrationFault)
+        }
+    }
+    project_until_idle(mut db, narrow)?
+    if most < cap || !merged || !projection_matches_rebuild(mut db, fixture, 32)? {
+        return Error(MigrationFault)
+    }
+    Ok(())
 }
 
 @test
@@ -1309,7 +1356,7 @@ fn test_projector_redeclare_invalidates_pin_request(
         let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
         bounded_put(mut db, fixture.source_table, 3, 30)?
         let _ = step_until_pin_request(mut db, limits)?
-        let _ = projector_fixture(mut db, Open, Own, Cadence(tail: 100, ratio: 1))?
+        let _ = projector_fixture(mut db, Open, Own, Cadence(tail: 100, ratio: 1, generations: 16))?
         if option.is_some(db.tend.pin_request) {
             fail("same-name re-declaration left the old declaration's pin_request queued")
         }
@@ -1564,7 +1611,11 @@ fn law_reused_pin_outlives_its_release(
     }
     if in_flight {
         // A lazy registration queues the release and folds nothing.
-        let _ = single_projector_fixture(mut db, Open, Cadence(tail: 100, ratio: 1))?
+        let _ = single_projector_fixture(
+            mut db,
+            Open,
+            Cadence(tail: 100, ratio: 1, generations: 16),
+        )?
         let mut cut_pinned = false
         for _ in 0u64 .. 8 {
             let debt = tend(mut db, limits) ?=> projector_refusal
@@ -1817,7 +1868,7 @@ fn test_projector_pin_wait_takes_no_quanta(
     let directory = disk_test_directory(d)
     let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
     let narrow = Limits(rows: 2, byte_limit: 4096, postings: 4096)
-    let quick = Cadence(tail: 1, ratio: 1)
+    let quick = Cadence(tail: 1, ratio: 1, generations: 16)
     let mut db = open_funded(tasks, directory, c, r, options)?
     let fixture = projector_fixture(mut db, Migrate, Own, quick)?
     for key in 0u64 .. 12 {

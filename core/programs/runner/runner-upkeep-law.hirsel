@@ -657,7 +657,7 @@ fn test_head_steps_projector(
         t,
         Local,
         folds,
-        store.Cadence(tail: 1u64, ratio: 0u64),
+        store.Cadence(tail: 1u64, ratio: 0u64, generations: 18446744073709551615u64),
         16777216u64,
     )?
     let _ = store.seal(mut db, take declarations)?
@@ -775,7 +775,15 @@ fn projector_under_load(
         merge: code.describe(upkeep_law_merge),
         drop: code.describe(upkeep_law_drop),
     )
-    store.projector(mut d, decl, rows, Local, folds, store.Cadence(tail: 1, ratio: 0), 16777216)?
+    store.projector(
+        mut d,
+        decl,
+        rows,
+        Local,
+        folds,
+        store.Cadence(tail: 1, ratio: 0, generations: 18446744073709551615u64),
+        16777216,
+    )?
     let _ = store.seal(mut db, take d)?
     let source = store.binding(rows, store.main_branch(db))
     let definition = code.describe(upkeep_law_write)

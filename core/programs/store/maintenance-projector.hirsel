@@ -68,19 +68,39 @@ pub fn generations_contiguous(
 // The oldest generation whose rows are at most `ratio` times the rows of the
 // generations after it starts the run to merge; the run ends at the newest.
 // So each generation holds more than `ratio` times the rows of all newer ones
-// together, and the count stays logarithmic in the rows folded (§1.14).
-pub fn merge_start(m: u64, ratio: u64, rows: scoped[view] fn(u64) -> u64) -> Option[u64] {
+// together, and the count stays logarithmic in the rows folded (§1.14). With
+// `most` generations or more and none due, the run starts at the generation
+// closest to due: the least rows(k) / (rows after k), the oldest on a tie.
+pub fn merge_start(
+    m: u64,
+    ratio: u64,
+    most: u64,
+    rows: scoped[view] fn(u64) -> u64,
+) -> Option[u64] {
     if m < 2 {
         return None
     }
     let mut newer = 0u64
     let mut found: Option[u64] = None
+    let mut closest = m - 2
+    let mut closest_rows = 0u64
+    let mut closest_newer = 0u64
     for j in 0u64 .. m - 1 {
         let k = m - 2 - j
         newer = int.saturating_add(newer, rows(k + 1))
         if rows(k) <= int.saturating_mul(ratio, newer) {
             found = Some(k)
         }
+        if j == 0
+            || int.saturating_mul(rows(k), closest_newer)
+                <= int.saturating_mul(closest_rows, newer) {
+            closest = k
+            closest_rows = rows(k)
+            closest_newer = newer
+        }
+    }
+    if found == None && m >= most {
+        return Some(closest)
     }
     found
 }

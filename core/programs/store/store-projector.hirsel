@@ -63,14 +63,16 @@ pub type Live {
 // `tail` is t, the backlog a step folds into a new generation; a smaller one
 // stays in the tail. A merge starts at the oldest generation whose rows are at
 // most `ratio` times the rows of the generations after it (§1.14
-// "Calibration").
+// "Calibration"). `generations` is the most live generations: at that many a
+// due tail waits in the tail, and a merge runs even when none is due.
 pub type Cadence {
     tail: u64,
-    ratio: u64
+    ratio: u64,
+    generations: u64
 }
 
 pub fn cadence() -> Cadence {
-    Cadence(tail: 1, ratio: 1)
+    Cadence(tail: 1, ratio: 1, generations: 16)
 }
 
 pub type Source = Local | Follower(Follower)
@@ -248,6 +250,10 @@ pub fn projector[K, V, E: inert + send](
     c: Cadence,
     steps: u64,
 ) -> Result[(), Error] {
+    // A merge at the cap takes at least two generations.
+    if c.generations < 2 {
+        return Error(Missing("generations"))
+    }
     if let Follower = d.mode {
         let Local = from else {
             return Error(Foreign)
@@ -666,10 +672,11 @@ fn generations_contiguous(row: Projection) -> bool {
     )
 }
 
-fn merge_start(generations: List[Generation], ratio: u64) -> Option[u64] {
+fn merge_start(generations: List[Generation], c: Cadence) -> Option[u64] {
     maintenance.merge_start(
         list.len(generations),
-        ratio,
+        c.ratio,
+        c.generations,
         scoped fn(slot: u64) -> u64 {
             generations[slot].rows
         },
@@ -1165,8 +1172,8 @@ fn merge_projection[K, V, E: inert + send, A](
     }
 }
 
-// With the tail below t: an open or due merge, then a retired generation's
-// drop, else nothing to do.
+// With the tail below t, or at the cadence's most generations: an open or
+// due merge, then a retired generation's drop, else nothing to do.
 fn tend_projection[K, V, E: inert + send, A](
     mut p: Projector[K, V],
     mut db: Db,
@@ -1177,7 +1184,7 @@ fn tend_projection[K, V, E: inert + send, A](
     if row.merge != None {
         return merge_projection(mut p, mut db, row, 0, limits, fold)
     }
-    if let Some(start) = merge_start(row.generations, p.cadence.ratio) {
+    if let Some(start) = merge_start(row.generations, p.cadence) {
         return merge_projection(mut p, mut db, row, start, limits, fold)
     }
     if list.len(row.retiring) > 0 {
@@ -1247,7 +1254,10 @@ fn step_projector[K, V, E: inert + send, A](
                             None => list.len(page.changes) >= p.cadence.tail
                                 && list.len(page.changes) > 0,
                         }
-                        if !due {
+                        // At the most generations the tail waits for a merge
+                        // to publish, so writes between quanta cannot add a
+                        // generation per quantum.
+                        if !due || list.len(row.generations) >= p.cadence.generations {
                             return tend_projection(mut p, mut db, row, limits, fold)
                         }
                         if row.next == 4294967295u32 {

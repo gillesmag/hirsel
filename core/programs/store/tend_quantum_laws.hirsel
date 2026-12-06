@@ -415,7 +415,7 @@ fn owed_projector_declare(
             source,
             Local,
             folds,
-            Cadence(tail: 1, ratio: 1),
+            Cadence(tail: 1, ratio: 1, generations: 16),
             PROJECTOR_LAW_STEPS,
         )?
     }

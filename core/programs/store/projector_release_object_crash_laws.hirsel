@@ -12,7 +12,12 @@ const OBJECT_DROP_MARKER: String = "before-release"
 
 fn object_drop_steps(mut db: Db, s: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error] waits {
     let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
-    let fixture = projector_fixture(mut db, Migrate, Own, Cadence(tail: 1, ratio: 1))?
+    let fixture = projector_fixture(
+        mut db,
+        Migrate,
+        Own,
+        Cadence(tail: 1, ratio: 1, generations: 16),
+    )?
     for key in 0u64 .. 6 {
         bounded_put(mut db, fixture.source_table, key, key)?
     }

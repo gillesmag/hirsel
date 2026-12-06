@@ -434,7 +434,7 @@ fn o5_projector_point(tasks: Tasks, point: u64, attempt: u64) -> Result[bool, Er
     let r = provide.random(3700 + point)
     let mut options = csim_publication_options()
     let narrow = Limits(rows: 1, byte_limit: 4096, postings: 4096)
-    let quick = Cadence(tail: 1, ratio: 1)
+    let quick = Cadence(tail: 1, ratio: 1, generations: 16)
     let (
         root,
         server,
@@ -623,7 +623,7 @@ fn o5_release_cut_point(tasks: Tasks, point: u64) -> Result[bool, Error] waits {
     let r = provide.random(3900 + point)
     let mut options = csim_publication_options()
     let narrow = Limits(rows: 1, byte_limit: 4096, postings: 4096)
-    let quick = Cadence(tail: 1, ratio: 1)
+    let quick = Cadence(tail: 1, ratio: 1, generations: 16)
     let (
         root,
         server,
@@ -779,7 +779,7 @@ fn o5_drop_cut_point(tasks: Tasks, point: u64) -> Result[bool, Error] waits {
     let r = provide.random(3940 + point)
     let mut options = csim_publication_options()
     let narrow = Limits(rows: 1, byte_limit: 4096, postings: 4096)
-    let quick = Cadence(tail: 1, ratio: 1)
+    let quick = Cadence(tail: 1, ratio: 1, generations: 16)
     let (
         root,
         server,
