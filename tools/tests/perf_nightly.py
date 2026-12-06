@@ -379,6 +379,66 @@ class BoxLoopTest(unittest.TestCase):
                          ("infrastructure", "controller session lost", [1], 1))
 
 
+class Executor:
+    """kiln-executor as the probe sees it: systemctl, ss and a journal of (pid, message) entries."""
+
+    def __init__(self, pid, started):
+        self.pid, self.started = pid, started
+        self.entries = []
+        self.scans = []
+
+    def register(self, worker_id):
+        self.entries.append((self.pid, f"Worker registered with scheduler, worker_id: \"{worker_id}\""))
+        self.entries.append((self.pid, "heartbeat"))
+
+    def call(self, *args, **_):
+        if args[:2] == ("systemctl", "is-active"):
+            return "active\n"
+        if args[:2] == ("systemctl", "show"):
+            if "--value" in args:
+                return f"{self.pid}\n"
+            return f"MainPID={self.pid}\nExecMainStartTimestamp=@{self.started}\n"
+        if "ss" in args:
+            return f"ESTAB 0 0 10.0.0.1:50000 10.0.0.9:8444 users:((\"nativelink\",pid={self.pid},fd=9))\n"
+        assert "journalctl" in args, args
+        pid = int(next(arg for arg in args if arg.startswith("_PID="))[5:])
+        after = int(args[args.index("--after-cursor") + 1]) if "--after-cursor" in args else -1
+        self.scans.append((pid, args[args.index("--since") + 1] if "--since" in args else None, after))
+        scanned = [(index, message) for index, (owner, message) in enumerate(self.entries)
+                   if owner == pid and index > after]
+        lines = [message for _, message in scanned if "Worker registered with scheduler" in message]
+        if "-n" in args:
+            lines = lines[-1:]
+        # As on systemd 259: with nothing new after --after-cursor, the given cursor is shown again.
+        if "--show-cursor" in args and (scanned or after >= 0):
+            lines.append(f"-- cursor: {scanned[-1][0] if scanned else after}")
+        return "".join(line + "\n" for line in lines)
+
+
+class ProbeJournalTest(unittest.TestCase):
+    def test_r14_a_process_registration_is_scanned_from_its_start_once_and_follows_a_new_registration(self):
+        # Bug (night 2026-12-06): every probe scanned the executor's whole journal and timed out after 7 s on a
+        # 3.9 GB journal, 10 in a row, 0/41 measured. The fix must not pin the first ID either: the box's journal
+        # shows one process registering again under a new ID after it lost the scheduler.
+        first, second, third = (f"kiln-{HOST}-{uuid4()}" for _ in range(3))
+        box = Executor(pid=914_001, started=1_796_385_388)
+        box.register(first)
+        ids = []
+        with mock.patch.object(lease_tool, "call", box.call), \
+                mock.patch.dict(os.environ, {"HIRSEL_I9_SCHEDULER_ADDRESS": "10.0.0.9"}):
+            for _ in range(3):
+                ids.append(lease_tool.mainpid())
+            box.register(second)
+            ids.append(lease_tool.mainpid())
+            box.pid, box.started = 914_002, 1_796_400_000
+            box.register(third)
+            ids.append(lease_tool.mainpid())
+        old, new = 914_001, 914_002
+        self.assertEqual(ids, [(old, first)] * 3 + [(old, second), (new, third)])
+        whole = [(pid, since) for pid, since, after in box.scans if after < 0]
+        self.assertEqual(whole, [(old, "@1796385388"), (new, "@1796400000")])
+
+
 C3, D4, E5 = "c3" * 20, "d4" * 20, "e5" * 20
 RESERVATION = {"cpus": {"measure": [4]}, "hostname": HOST, "slice": "hirsel_perf.slice", "physical": True}
 
