@@ -477,8 +477,10 @@ fn index_release(
     st(store.put(mut tx, t.activations, (g.incarnation, activation), assembly))
 }
 
-// Apply the Roots rule to the two records from this attempt. Any unrelated
-// retained release keeps its existing root, including NEW if it predated this attempt.
+// Apply the Roots rule (launch.md "Durable publication"): the group keeps the selected
+// release and the previous one, and drops every older one. The previous release is OLD
+// when NEW is selected, NEW when the store installed it and OLD is selected, and otherwise
+// the one superseded last, which is NEW only if it was retained before this attempt.
 fn select_release(
     mut tx: store.Tx,
     t: Tables,
@@ -516,12 +518,28 @@ fn select_release(
     }
     let active: Bytes = clone(g.assembly)
     drop_retained(mut g, active)
-    if new {
-        retain_release(mut g, d.old_assembly)
+    let previous: Option[Bytes] = if new {
+        Some(clone(d.old_assembly))
     } else if installed {
-        retain_release(mut g, d.assembly)
-    } else if !d.new_retained {
-        drop_retained(mut g, d.assembly)
+        Some(clone(d.assembly))
+    } else {
+        // NEW never activated: the previous release is the one superseded last.
+        if !d.new_retained {
+            drop_retained(mut g, d.assembly)
+        }
+        let kept = list.len(g.retained)
+        if kept > 0u64 {
+            Some(clone(g.retained[kept - 1u64]))
+        } else {
+            None
+        }
+    }
+    // launch.md: a host roots current and previous only; every older one goes here.
+    g.retained = list.new()
+    if let Some(take root) = take previous {
+        if root != active {
+            list.push(mut g.retained, take root)
+        }
     }
     index_release(mut tx, t, g, activation, g.assembly)
 }

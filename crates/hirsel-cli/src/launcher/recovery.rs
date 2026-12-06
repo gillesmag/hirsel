@@ -23,6 +23,20 @@ pub(super) struct Verified {
     bucket_claim: Option<Vec<u8>>,
 }
 
+/// A record collection removed: a host keeps only its current and previous assemblies
+/// (launch.md "Durable publication"), and an older release's closure is the archive's.
+fn retained(found: io::Result<AssemblyRecord>) -> io::Result<AssemblyRecord> {
+    found.map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => io::Error::new(
+            io::ErrorKind::NotFound,
+            "no retained assembly for the restored release: this host keeps only its current \
+             and previous assemblies, and an older release needs its closure from the \
+             archive, which this host does not fetch yet",
+        ),
+        _ => error,
+    })
+}
+
 fn invalid(detail: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, detail)
 }
@@ -72,7 +86,7 @@ pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified
             .and_then(|text| hex::decode(text.trim()))
             .ok_or_else(|| invalid("invalid Bucket claim evidence"))?;
         return Ok(Verified {
-            record: records.assembly(ContentHash(assembly))?,
+            record: retained(records.assembly(ContentHash(assembly)))?,
             bucket_claim: Some(claim),
         });
     }
@@ -101,16 +115,16 @@ pub(super) fn inspect(plan: &Recovery, records: &Records) -> io::Result<Verified
         Some(hex::decode(text).ok_or_else(|| invalid("invalid saved Describe"))?)
     };
     let digest = saved.as_deref().map(image).transpose()?;
-    let record = if let Some(pin) = &plan.assembly {
+    let record = retained(if let Some(pin) = &plan.assembly {
         records.assembly(ContentHash(
             pin.as_slice()
                 .try_into()
                 .map_err(|_| invalid("assembly identity length"))?,
-        ))?
+        ))
     } else {
         records
-            .for_image(digest.ok_or_else(|| invalid("an unactivated child requires --assembly"))?)?
-    };
+            .for_image(digest.ok_or_else(|| invalid("an unactivated child requires --assembly"))?)
+    })?;
     if digest.is_some_and(|value| value != record.digest) {
         return Err(invalid(
             "retained assembly differs from the restored release",

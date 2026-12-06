@@ -1105,3 +1105,73 @@ fn refused_crash_relaunch_retries_on_tick(
     result.unwrap(store.close(close(take host4)))
     Ok(())
 }
+
+// A release of group g to `key` at activation `version`, through the ordinary cutover.
+fn release_g(mut r: Rig, id: u64, key: Bytes, version: u64) waits {
+    let root = stack_law_root_with(
+        r,
+        "g",
+        id,
+        clone(key),
+        b"[\"hirsel.deploy.desired.v1\",{\"v\":1}]",
+        list.new(),
+    )
+    let conn = stack_law_send(mut r, root)
+    let a = r.a
+    let verdict: List[
+        launcher.Event,
+    ] = [Admitted(a, clone(key), summary_of(1u64, 1u64, launcher.no_grants()), "")]
+    feed(mut r, take verdict)
+    let old = stack_law_prepare_after(mut r, "g", a, clone(key), version - 1u64)
+    answer(mut r, old, CutInstalled(version, true))
+    expect(is_installed(phase_on(r, conn)), "retention: a release did not install")
+    answer_opened(mut r, "g", version)
+    finish(mut r, old, Code(0i32), None)
+}
+
+// launch.md "Durable publication": a host roots the assembly records of the current and
+// previous activations only. After three releases the group retains exactly the previous
+// one, a collection names those two and neither older one, the previous activation still
+// resolves, and an older one is refused.
+@test
+fn host_keeps_current_and_previous_assemblies(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    let four = bytes_of(32u64, 13u8)
+    release_g(mut r, 801u64, image_two(), 2u64)
+    release_g(mut r, 802u64, image_three(), 3u64)
+    release_g(mut r, 803u64, clone(four), 4u64)
+    let kept = match group_row(r.h, "g") {
+        Ok(
+            Some(g),
+        ) => g.assembly == four
+            && list.len(g.retained) == 1u64
+            && g.retained[0u64] == image_three(),
+        _ => false
+    }
+    expect(kept, "retention: the group did not keep exactly the current and previous assemblies")
+    let roots = collected_roots(mut r)
+    expect(
+        names_root(roots, four)
+            && names_root(roots, image_three())
+            && !names_root(roots, image_two())
+            && !names_root(roots, image()),
+        "retention: a collection did not name exactly the current and previous assemblies",
+    )
+    match must(historical(r.h, "g", None, 3u64), "retention: previous activation") {
+        HistoricalAnswer(
+            _,
+            root,
+        ) => expect(
+            root == image_three(),
+            "retention: the previous activation resolved to another assembly",
+        ),
+        _ => fail("retention: the previous activation did not resolve"),
+    }
+    match must(historical(r.h, "g", None, 2u64), "retention: older activation") {
+        ErrorAnswer(UnknownActivationClass, _) => (),
+        _ => fail("retention: an activation older than previous still resolved"),
+    }
+    unplug(mut r)
+    Ok(())
+}
