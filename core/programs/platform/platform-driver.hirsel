@@ -193,7 +193,10 @@ pub fn timers(h: Host) -> Timers waits {
             },
         )
     }
-    Timers(wall_ms: wall, mono_ns: placement_timer(h, journal_timer(h, link_timer(h, mono))))
+    Timers(
+        wall_ms: wall,
+        mono_ns: store_retry_timer(h, placement_timer(h, journal_timer(h, link_timer(h, mono)))),
+    )
 }
 
 fn active_admission_deadline(adm: Admitting) -> Option[u64] {

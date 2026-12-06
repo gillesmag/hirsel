@@ -347,6 +347,7 @@ fn open_reserved(
         pending_placement: list.new(),
         placement_retry_at: None,
         placement_retry_count: 0u64,
+        store_retries: empty_store_retries(),
         routes_sent: None,
         listeners: map.new(),
         binding: map.new(),

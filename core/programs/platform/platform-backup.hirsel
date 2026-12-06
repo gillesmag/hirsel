@@ -23,6 +23,10 @@ fn empty_vol() -> Vol {
         cause: None,
         deposed: None,
         prep: None,
+        prep_retry_at: None,
+        prep_retry_count: 0u64,
+        retire_pending: None,
+        clean_pending: None,
         admit: None,
         backup: None,
     )

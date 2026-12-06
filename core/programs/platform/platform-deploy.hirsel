@@ -1,4 +1,404 @@
 // Module platform (hot-deploy cutover, admission request lifecycle, and recording pins).
+fn retryable_store_error(e: Refused) -> bool {
+    match e {
+        Store(Poisoned(_)) => false,
+        Store(_) => true,
+        Missing(what) => string.starts_with(what, "commit: "),
+        _ => false,
+    }
+}
+
+fn store_retry_delay_ns(policy: Policy, count: u64) -> u64 noalloc {
+    let attempt = if count == 0u64 {
+        2u64
+    } else {
+        int.saturating_add(count, 1u64)
+    }
+    order.max(1u64, backoff_ns(policy, attempt))
+}
+
+fn min_mono(a: Option[u64], b: Option[u64]) -> Option[u64] noalloc {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(order.min(x, y)),
+        (None, y) => y,
+        (x, None) => x,
+    }
+}
+
+fn empty_store_retries() -> StoreRetries {
+    StoreRetries(
+        retry_at: None,
+        count: 0u64,
+        store_deletes: list.new(),
+        seat_erases: list.new(),
+        class_drops: list.new(),
+        undecided_resumes: list.new(),
+    )
+}
+
+fn store_retry_timer(h: Host, mono: Option[u64]) -> Option[u64] {
+    let mut earliest = min_mono(mono, h.store_retries.retry_at)
+    for (_, v) in h.vol {
+        if let Some(cut) = view v.cut {
+            earliest = min_mono(earliest, cut.retry_at)
+        }
+        earliest = min_mono(earliest, v.prep_retry_at)
+        if let Some(pending) = view v.retire_pending {
+            earliest = min_mono(earliest, Some(pending.retry_at))
+        }
+        if let Some(pending) = view v.clean_pending {
+            earliest = min_mono(earliest, Some(pending.retry_at))
+        }
+    }
+    earliest
+}
+
+fn schedule_launch_retry(mut h: Host, name: String, now_ns: u64) {
+    let mut v = vol_read(h, name)
+    v.count = int.saturating_add(v.count, 1u64)
+    v.retry_at = Some(int.saturating_add(now_ns, store_retry_delay_ns(h.policy, v.count)))
+    vol_put(mut h, name, take v)
+}
+
+fn cut_is_open(cut: Cut) -> bool {
+    match cut.pending {
+        CutOpen => true,
+        _ => false,
+    }
+}
+
+fn defer_cut(
+    mut h: Host,
+    name: String,
+    take pending_cut: Cut,
+    take decision: CutPending,
+    now: Now,
+) {
+    let mut cut = take pending_cut
+    cut.pending = take decision
+    cut.retry_count = int.saturating_add(cut.retry_count, 1u64)
+    cut
+        .retry_at = Some(int.saturating_add(
+        now.mono_ns,
+        store_retry_delay_ns(h.policy, cut.retry_count),
+    ))
+    set_cut(mut h, name, Some(take cut))
+}
+
+fn ack_held_ends(name: String, cut: Cut, mut out: List[launcher.Request]) {
+    if cut.ack_old {
+        list.push(mut out, Acknowledge(deploy_owner(name, cut.incarnation, cut.old, cut.control)))
+    }
+    if cut.ack_new {
+        list.push(mut out, Acknowledge(child_of(name, cut.incarnation, cut.candidate)))
+    }
+}
+
+fn finish_clean_end(
+    mut h: Host,
+    name: String,
+    gen: u64,
+    next_due: Option[u64],
+    prior_count: u64,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    let made = {
+        let t = view h.t
+        store.run(
+            mut h.db,
+            None,
+            (gen, store.copy_env(name), store.copy_env(t), next_due),
+            fn(mut tx, call_env) -> Result[bool, Refused] {
+                mark_clean(mut tx, call_env.2, call_env.1, call_env.0, call_env.3)
+            },
+        )
+    }
+    match decided(mut h, take made) {
+        Ok(changed) => {
+            if option.is_some(vol_read(h, name).clean_pending) {
+                let mut v = vol_read(h, name)
+                v.clean_pending = None
+                vol_put(mut h, name, take v)
+            }
+            if changed {
+                retry_queue(mut h, now, mut out)
+            }
+        },
+        Error(err) => {
+            if retryable_store_error(err) {
+                let next_count = int.saturating_add(prior_count, 1u64)
+                let retry_at = int.saturating_add(
+                    now.mono_ns,
+                    store_retry_delay_ns(h.policy, next_count),
+                )
+                let mut v = vol_read(h, name)
+                v
+                    .clean_pending = Some(PendingClean(
+                    gen: gen,
+                    next_due: next_due,
+                    retry_at: retry_at,
+                    count: next_count,
+                ))
+                vol_put(mut h, name, take v)
+            } else if option.is_some(vol_read(h, name).clean_pending) {
+                let mut v = vol_read(h, name)
+                v.clean_pending = None
+                vol_put(mut h, name, take v)
+            }
+        },
+    }
+}
+
+fn arm_store_retries(mut h: Host) {
+    if option.is_none(h.store_retries.retry_at) {
+        h.store_retries.count = 1u64
+        h
+            .store_retries
+            .retry_at = Some(int.saturating_add(
+            h.observed_mono_ns,
+            store_retry_delay_ns(h.policy, 1u64),
+        ))
+    }
+}
+
+fn defer_store_delete(mut h: Host, name: String) {
+    let mut found = false
+    for existing in h.store_retries.store_deletes {
+        if existing == name {
+            found = true
+            break
+        }
+    }
+    if !found {
+        list.push(mut h.store_retries.store_deletes, string.from(name))
+    }
+    arm_store_retries(mut h)
+}
+
+fn defer_seat_erase(mut h: Host, place: u64, generation: u64, raw: Bytes) {
+    let mut found = false
+    for existing in h.store_retries.seat_erases {
+        if existing.place == place && existing.generation == generation && existing.raw == raw {
+            found = true
+            break
+        }
+    }
+    if !found {
+        list.push(
+            mut h.store_retries.seat_erases,
+            SeatErasePending(place: place, generation: generation, raw: clone(raw)),
+        )
+    }
+    arm_store_retries(mut h)
+}
+
+fn defer_class_drop(mut h: Host, hub: String) {
+    let mut found = false
+    for existing in h.store_retries.class_drops {
+        if existing == hub {
+            found = true
+            break
+        }
+    }
+    if !found {
+        list.push(mut h.store_retries.class_drops, string.from(hub))
+    }
+    arm_store_retries(mut h)
+}
+
+fn defer_undecided_resume(mut h: Host, name: String) {
+    let mut found = false
+    for existing in h.store_retries.undecided_resumes {
+        if existing == name {
+            found = true
+            break
+        }
+    }
+    if !found {
+        list.push(mut h.store_retries.undecided_resumes, string.from(name))
+    }
+    arm_store_retries(mut h)
+}
+
+fn retry_pending_vol_ops(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    let mut due_cuts: List[String] = list.new()
+    let mut due_preps: List[String] = list.new()
+    let mut due_retires: List[launcher.Group] = list.new()
+    let mut due_cleans: List[(String, u64, Option[u64], u64)] = list.new()
+    for (name, v) in h.vol {
+        if let Some(cut) = view v.cut {
+            if let Some(at) = cut.retry_at {
+                if at <= now.mono_ns && !cut_is_open(cut) {
+                    list.push(mut due_cuts, string.from(name))
+                }
+            }
+        }
+        if let Some(at) = v.prep_retry_at {
+            if at <= now.mono_ns && option.is_some(v.prep) {
+                list.push(mut due_preps, string.from(name))
+            }
+        }
+        if let Some(pending) = view v.retire_pending {
+            if pending.retry_at <= now.mono_ns {
+                list.push(mut due_retires, clone(pending.group))
+            }
+        }
+        if let Some(pending) = view v.clean_pending {
+            if pending.retry_at <= now.mono_ns {
+                list.push(
+                    mut due_cleans,
+                    (string.from(name), pending.gen, pending.next_due, pending.count),
+                )
+            }
+        }
+    }
+    for name in due_cuts {
+        let Some(take held_cut) = cut_of(h, name) else {
+            continue
+        }
+        let mut cut = take held_cut
+        let decision = replace(mut cut.pending, CutOpen)
+        cut.retry_at = None
+        match take decision {
+            CutOpen => set_cut(mut h, name, Some(take cut)),
+            CutCommit => commit_cut(mut h, name, take cut, now, mut out),
+            CutUndecided => undecided(mut h, name, take cut, now, mut out),
+            CutAbort(take why) => match group_row(h, name) {
+                Ok(Some(g)) => abort_cut(mut h, name, g, take cut, why, now, mut out),
+                Ok(None) => set_cut(mut h, name, None),
+                Error(err) => if retryable_store_error(err) {
+                    defer_cut(mut h, name, take cut, CutAbort(take why), now)
+                } else {
+                    set_cut(mut h, name, None)
+                },
+            },
+            CutDrift => match group_row(h, name) {
+                Ok(Some(g)) => drift(mut h, name, g, take cut, now, mut out),
+                Ok(None) => set_cut(mut h, name, None),
+                Error(err) => if retryable_store_error(err) {
+                    defer_cut(mut h, name, take cut, CutDrift, now)
+                } else {
+                    set_cut(mut h, name, None)
+                },
+            },
+        }
+    }
+    for name in due_preps {
+        let Some(take p) = prep_of(h, name) else {
+            continue
+        }
+        prep_finish(mut h, name, take p)
+    }
+    for grp in due_retires {
+        finish_retire(mut h, grp, now, mut out)
+    }
+    for (name, gen, next_due, count) in due_cleans {
+        finish_clean_end(mut h, name, gen, next_due, count, now, mut out)
+    }
+}
+
+fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    let Some(at) = h.store_retries.retry_at else {
+        return
+    }
+    if at > now.mono_ns {
+        return
+    }
+    let deletes = replace(mut h.store_retries.store_deletes, list.new())
+    let erases = replace(mut h.store_retries.seat_erases, list.new())
+    let drops = replace(mut h.store_retries.class_drops, list.new())
+    let resumes = replace(mut h.store_retries.undecided_resumes, list.new())
+    let prior_count = h.store_retries.count
+    h.store_retries.retry_at = None
+    h.store_retries.count = 0u64
+    let mut progressed = false
+    for name in deletes {
+        match store_deleted(mut h, string.from(name)) {
+            Ok(()) => {
+                progressed = true
+            },
+            Error(err) => if retryable_store_error(err) {
+                list.push(mut h.store_retries.store_deletes, string.from(name))
+            },
+        }
+    }
+    for item in erases {
+        match seat_erase_done(mut h, item.place, item.generation, clone(item.raw)) {
+            Ok(()) => {
+                progressed = true
+            },
+            Error(err) => if retryable_store_error(err) {
+                list.push(mut h.store_retries.seat_erases, clone(item))
+            },
+        }
+    }
+    for hub in drops {
+        let before = list.len(h.store_retries.class_drops)
+        resume_class_drop(mut h, hub, now, mut out)
+        if list.len(h.store_retries.class_drops) == before {
+            progressed = true
+        }
+    }
+    for name in resumes {
+        let made = {
+            let t = view h.t
+            store.run(
+                mut h.db,
+                None,
+                (store.copy_env(name), store.copy_env(t)),
+                fn(mut tx, call_env) -> Result[(), Refused] {
+                    let Some(found_d) = st(store.fetch(tx, call_env.1.deploys, call_env.0))? else {
+                        return Ok(())
+                    }
+                    let Pending = view found_d.outcome else {
+                        return Ok(())
+                    }
+                    let mut row = found_d
+                    row.outcome = Undecided(ProbeNew)
+                    put_deploy(mut tx, call_env.1, call_env.0, row, StoreClass)
+                },
+            )
+        }
+        match decided(mut h, take made) {
+            Ok(()) => {
+                progressed = true
+                if option.is_none(vol_read(h, name).run) && option.is_none(vol_read(h, name).cut) {
+                    if let Error(err) = launch_dirty(mut h, name, true, mut out) {
+                        if retryable_store_error(err) {
+                            schedule_launch_retry(mut h, name, now.mono_ns)
+                        }
+                    }
+                }
+            },
+            Error(err) => if retryable_store_error(err) {
+                list.push(mut h.store_retries.undecided_resumes, string.from(name))
+            },
+        }
+    }
+    let remaining = list.len(h.store_retries.store_deletes) > 0u64
+        || list.len(h.store_retries.seat_erases) > 0u64
+        || list.len(h.store_retries.class_drops) > 0u64
+        || list.len(h.store_retries.undecided_resumes) > 0u64
+    if remaining {
+        let next_count = if progressed {
+            1u64
+        } else {
+            int.saturating_add(prior_count, 1u64)
+        }
+        h.store_retries.count = next_count
+        h
+            .store_retries
+            .retry_at = Some(int.saturating_add(
+            now.mono_ns,
+            store_retry_delay_ns(h.policy, next_count),
+        ))
+    } else {
+        h.store_retries.retry_at = None
+        h.store_retries.count = 0u64
+    }
+}
+
 fn finish_ended_cut(
     mut h: Host,
     name: String,
@@ -6,31 +406,47 @@ fn finish_ended_cut(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
+    if !cut_is_open(cut) {
+        set_cut(mut h, name, Some(take cut))
+        return
+    }
     if cut.control && cut.old_ended && !cut.held {
-        undecided(mut h, name, take cut, mut out)
+        undecided(mut h, name, take cut, now, mut out)
     } else if !cut.control
         && cut.old_ended
         && option.is_none(cut.candidate_end)
         && candidate_waits_for_selection(h, name, cut.candidate) {
         // OLD ended before Fleet signed the candidate's archive selection: OLD was never
         // told to cut over, so the cutover aborts and OLD's end restarts it.
-        let Ok(Some(g)) = group_row(h, name) else {
-            set_cut(mut h, name, Some(take cut))
-            return
+        match group_row(h, name) {
+            Ok(
+                Some(g),
+            ) => abort_cut(
+                mut h,
+                name,
+                g,
+                take cut,
+                "OLD ended before the candidate's archive selection",
+                now,
+                mut out,
+            ),
+            Ok(None) => set_cut(mut h, name, None),
+            Error(err) => if retryable_store_error(err) {
+                defer_cut(
+                    mut h,
+                    name,
+                    take cut,
+                    CutAbort("OLD ended before the candidate's archive selection"),
+                    now,
+                )
+            } else {
+                set_cut(mut h, name, Some(take cut))
+            },
         }
-        abort_cut(
-            mut h,
-            name,
-            g,
-            take cut,
-            "OLD ended before the candidate's archive selection",
-            now,
-            mut out,
-        )
     } else if !cut.held && cut.old_ended && cut.opened {
         commit_cut(mut h, name, take cut, now, mut out)
     } else if !cut.held && cut.old_ended && option.is_some(cut.candidate_end) {
-        undecided(mut h, name, take cut, mut out)
+        undecided(mut h, name, take cut, now, mut out)
     } else {
         set_cut(mut h, name, Some(take cut))
     }
@@ -44,15 +460,16 @@ fn install_new(
     name: String,
     take g: GroupRow,
     take d: DeployRow,
-) -> Result[(), Refused] {
+) -> Result[GroupRow, Refused] {
     let mut grp = take g
     let mut row = take d
     select_release(mut tx, t, mut grp, row, row.activation, true, true)?
     select_upgrade(mut tx, t, name, mut grp, clone(row.request), true)?
     grp.recovery = None
-    st(store.put(mut tx, t.groups, name, grp))?
+    st(store.put(mut tx, t.groups, name, clone(grp)))?
     row.outcome = Installed
-    put_deploy(mut tx, t, name, row, StoreClass)
+    put_deploy(mut tx, t, name, row, StoreClass)?
+    Ok(take grp)
 }
 
 // §14.3 "Commit": OLD answered Installed(v), or the candidate opened the store at v and OLD
@@ -64,6 +481,19 @@ fn commit_cut(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
+    let cfg: Option[LiveLimits] = if cut.control {
+        match host_config(h) {
+            Ok(c) => Some(c),
+            Error(err) => {
+                if retryable_store_error(err) {
+                    defer_cut(mut h, name, take cut, CutCommit, now)
+                }
+                return
+            },
+        }
+    } else {
+        None
+    }
     let candidate = cut.candidate
     let hub_cut = option.is_some(active_upgrade(h, name))
     let made = {
@@ -72,7 +502,7 @@ fn commit_cut(
             mut h.db,
             None,
             (store.copy_env(name), store.copy_env(candidate), store.copy_env(t)),
-            fn(mut tx, call_env) -> Result[(), Refused] {
+            fn(mut tx, call_env) -> Result[(GroupRow, bool), Refused] {
                 let mut w = st(store.fetch(tx, call_env.2.wake, call_env.0))? ?=> |_| Unknown
                 let grp = st(store.fetch(tx, call_env.2.groups, call_env.0))? ?=> |_| Unknown
                 let d = st(store.fetch(tx, call_env.2.deploys, call_env.0))?
@@ -80,30 +510,40 @@ fn commit_cut(
                 w.wake = Dirty(call_env.1)
                 st(store.put(mut tx, call_env.2.wake, call_env.0, w))?
                 st(store.put(mut tx, call_env.2.dirty, call_env.0, call_env.1))?
-                install_new(mut tx, call_env.2, call_env.0, take grp, take d)
+                let installed = install_new(mut tx, call_env.2, call_env.0, take grp, take d)?
+                let template_held = match view installed.class_template {
+                    Some(recipe) => match view installed.class {
+                        Some(
+                            class,
+                        ) => class_holds(st(store.fetch(tx, call_env.2.classes, class))?, recipe),
+                        None => false,
+                    },
+                    None => true,
+                }
+                Ok((take installed, template_held))
             },
         )
     }
-    if let Error(_) = decided(mut h, take made) {
-        return
-    }
-    let Ok(Some(installed)) = group_row(h, name) else {
-        return
+    let (installed, template_held) = match decided(mut h, take made) {
+        Ok(pair) => pair,
+        Error(err) => {
+            if retryable_store_error(err) {
+                defer_cut(mut h, name, take cut, CutCommit, now)
+            }
+            return
+        },
     }
     let installed_child = child_of(name, cut.incarnation, candidate)
     let mut withheld = false
     let mut unselected = false
-    if cut.control {
-        let Ok(cfg) = host_config(h) else {
-            return
-        }
+    if let Some(limits) = cfg {
         let launch = serving_launch(
             name,
             installed,
             candidate,
             installed.activation,
             installed.assembly,
-            cfg.idle_ms,
+            limits.idle_ms,
             Some(cut.old),
             Some(cut.activation),
             (None, false),
@@ -121,7 +561,7 @@ fn commit_cut(
             }
         }
     }
-    let routable = !unselected && due_template_held(h, name) && option.is_none(installed.retiring)
+    let routable = !unselected && template_held && option.is_none(installed.retiring)
     if routable {
         if hub_cut && cut.opened {
             list.push(mut out, Command(clone(installed_child), HostStoreAccepted))
@@ -131,6 +571,7 @@ fn commit_cut(
         list.push(mut out, SuspendServing(clone(installed_child)))
     }
     list.push(mut out, cutover_ack(name, cut))
+    ack_held_ends(name, cut, mut out)
     let phase = if withheld {
         Requested
     } else if cut.opened && routable {
@@ -193,13 +634,16 @@ fn abort_cut(
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
-    if !fail_deploy(mut h, name, why) {
+    if let Error(err) = fail_deploy(mut h, name, why) {
+        if retryable_store_error(err) {
+            defer_cut(mut h, name, take cut, CutAbort(string.from(why)), now)
+        }
         return
     }
     discard_cut(mut h, name, g, take cut, now, mut out)
 }
 
-fn fail_deploy(mut h: Host, name: String, why: String) -> bool waits {
+fn fail_deploy(mut h: Host, name: String, why: String) -> Result[(), Refused] waits {
     let made = {
         let t = view h.t
         store.run(
@@ -214,10 +658,7 @@ fn fail_deploy(mut h: Host, name: String, why: String) -> bool waits {
             },
         )
     }
-    match decided(mut h, take made) {
-        Ok(_) => true,
-        Error(_) => false,
-    }
+    decided(mut h, take made)
 }
 
 // The failure is durable: OLD drops the attempt, and the candidate is stopped.
@@ -230,6 +671,7 @@ fn discard_cut(
     mut out: List[launcher.Request],
 ) waits {
     list.push(mut out, cutover_ack(name, cut))
+    ack_held_ends(name, cut, mut out)
     list.push(
         mut out,
         Command(
@@ -305,9 +747,15 @@ fn drift(
             discard_cut(mut h, name, g, take cut, now, mut out);
             return
         },
-        Error(_) => return,
+        Error(err) => {
+            if retryable_store_error(err) {
+                defer_cut(mut h, name, take cut, CutDrift, now)
+            }
+            return
+        },
     }
     list.push(mut out, cutover_ack(name, cut))
+    ack_held_ends(name, cut, mut out)
     let discarded = match cut.candidate_end {
         None if !cut.control => Some(cut.candidate),
         _ => None
@@ -361,13 +809,21 @@ fn drift(
     let mut v = vol_read(h, name)
     v.cut = None
     v.prep = Some(p)
+    v.prep_retry_at = None
+    v.prep_retry_count = 0u64
     vol_put(mut h, name, take v)
 }
 
 // §14.3 "Undecided": neither OLD's answer nor the candidate's open proves the install.
 // Both ends are discarded and the group is probed at a new generation, first with NEW's
 // assembly at the deploy's activation (`probe_pair`).
-fn undecided(mut h: Host, name: String, take cut: Cut, mut out: List[launcher.Request]) waits {
+fn undecided(
+    mut h: Host,
+    name: String,
+    take cut: Cut,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let made = {
         let t = view h.t
         store.run(
@@ -382,15 +838,23 @@ fn undecided(mut h: Host, name: String, take cut: Cut, mut out: List[launcher.Re
             },
         )
     }
-    if let Error(_) = decided(mut h, take made) {
+    if let Error(err) = decided(mut h, take made) {
+        if retryable_store_error(err) {
+            defer_cut(mut h, name, take cut, CutUndecided, now)
+        }
         return
     }
     list.push(mut out, cutover_ack(name, cut))
+    ack_held_ends(name, cut, mut out)
     let mut v = vol_read(h, name)
     v.cut = None
     v.run = None
     vol_put(mut h, name, take v)
-    let _ = launch_dirty(mut h, name, true, mut out)
+    if let Error(err) = launch_dirty(mut h, name, true, mut out) {
+        if retryable_store_error(err) {
+            schedule_launch_retry(mut h, name, now.mono_ns)
+        }
+    }
 }
 
 fn cutover_result(
@@ -417,12 +881,14 @@ fn cutover_result(
     if cut.control != control
         || gen != cut.old
         || attempt.hi != cut.attempt.hi
-        || attempt.lo != cut.attempt.lo {
+        || attempt.lo != cut.attempt.lo
+        || !cut_is_open(cut) {
         return
     }
-    let ack_old = cut.held && option.is_some(cut.old_end)
-    let ack_new = cut.held && option.is_some(cut.candidate_end)
-    let candidate = child_of(name, cut.incarnation, cut.candidate)
+    if cut.held {
+        cut.ack_old = cut.ack_old || option.is_some(cut.old_end)
+        cut.ack_new = cut.ack_new || option.is_some(cut.candidate_end)
+    }
     cut.held = false
     match reply {
         PlaceInstalled(v, _) => {
@@ -436,23 +902,25 @@ fn cutover_result(
         PlaceUncertain => {
             cut.old_ended = true
             if cut.control {
-                undecided(mut h, name, take cut, mut out)
+                undecided(mut h, name, take cut, now, mut out)
             } else {
                 finish_ended_cut(mut h, name, take cut, now, mut out)
             }
         },
         _ => return,
     }
-    if let Some(remaining) = cut_of(h, name) {
-        if remaining.held {
-            return
+    // When `PlaceUncertain` leaves the cut still open (waiting for the candidate to open or
+    // end), acknowledge any ends that were held while OLD's answer was pending. When a
+    // decision failed on a Store refusal, keep `ack_old`/`ack_new` on `v.cut` so they leave
+    // only after `CutoverAck` commits on `tick()`.
+    if let Some(take rem) = cut_of(h, name) {
+        let mut remaining = take rem
+        if !remaining.held && cut_is_open(remaining) && (remaining.ack_old || remaining.ack_new) {
+            ack_held_ends(name, remaining, mut out)
+            remaining.ack_old = false
+            remaining.ack_new = false
+            set_cut(mut h, name, Some(take remaining))
         }
-    }
-    if ack_old {
-        list.push(mut out, Acknowledge(clone(c)))
-    }
-    if ack_new {
-        list.push(mut out, Acknowledge(take candidate))
     }
 }
 

@@ -246,6 +246,36 @@ type Run {
     selected: launcher.Selection
 }
 
+type CutPending = CutOpen | CutCommit | CutUndecided | CutAbort(String) | CutDrift
+
+type PendingRetire {
+    group: launcher.Group,
+    retry_at: u64,
+    count: u64,
+}
+
+type PendingClean {
+    gen: u64,
+    next_due: Option[u64],
+    retry_at: u64,
+    count: u64,
+}
+
+type SeatErasePending {
+    place: u64,
+    generation: u64,
+    raw: Bytes,
+}
+
+type StoreRetries {
+    retry_at: Option[u64],
+    count: u64,
+    store_deletes: List[String],
+    seat_erases: List[SeatErasePending],
+    class_drops: List[String],
+    undecided_resumes: List[String],
+}
+
 type Cut {
     control: bool,
     attempt: launcher.Attempt,
@@ -262,6 +292,13 @@ type Cut {
     held: bool,
     // The release the preview reported for NEW: the candidate's open must report it.
     release: Bytes,
+    // Deferred cutover transition after a transient Store refusal, re-driven by `tick()`.
+    pending: CutPending,
+    retry_at: Option[u64],
+    retry_count: u64,
+    // Ends withheld while `held` was true; acknowledged only after `CutoverAck` commits.
+    ack_old: bool,
+    ack_new: bool,
 }
 
 type Vol {
@@ -283,6 +320,10 @@ type Vol {
     cause: Option[String],
     deposed: Option[(u64, Bytes)],
     prep: Option[Prep],
+    prep_retry_at: Option[u64],
+    prep_retry_count: u64,
+    retire_pending: Option[PendingRetire],
+    clean_pending: Option[PendingClean],
     admit: Option[Admitting],
     backup: Option[BackupWait]
 }
@@ -343,6 +384,7 @@ pub opaque type Host {
     pending_placement: List[PlacementCall],
     placement_retry_at: Option[u64],
     placement_retry_count: u64,
+    store_retries: StoreRetries,
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
     listeners: Map[String, (u64, String)],
@@ -879,6 +921,11 @@ fn wake_cause(
         return Error(Unknown)
     }
     if let Dirty(_) = w.wake {
+        if option.is_some(v.clean_pending) {
+            let mut cleared = vol_read(h, name)
+            cleared.clean_pending = None
+            vol_put(mut h, name, take cleared)
+        }
         return launch_dirty(mut h, name, true, mut out)
     }
     match activate(mut h, name, mut out) {
@@ -1009,7 +1056,11 @@ fn apply_end(
     }
     if v.reprobe {
         vol_put(mut h, name, take v)
-        let _ = launch_dirty(mut h, name, true, mut out)
+        if let Error(err) = launch_dirty(mut h, name, true, mut out) {
+            if retryable_store_error(err) {
+                schedule_launch_retry(mut h, name, now.mono_ns)
+            }
+        }
         return
     }
     match clean_report(e) {
@@ -1018,23 +1069,14 @@ fn apply_end(
             v.failing = false
             vol_put(mut h, name, take v)
             if e.readable {
-                let _ = launch_dirty(mut h, name, false, mut out)
+                if let Error(err) = launch_dirty(mut h, name, false, mut out) {
+                    if retryable_store_error(err) {
+                        schedule_launch_retry(mut h, name, now.mono_ns)
+                    }
+                }
                 return
             }
-            let made = {
-                let t = view h.t
-                store.run(
-                    mut h.db,
-                    None,
-                    (gen, store.copy_env(name), store.copy_env(t), next_due),
-                    fn(mut tx, call_env) -> Result[bool, Refused] {
-                        mark_clean(mut tx, call_env.2, call_env.1, call_env.0, call_env.3)
-                    },
-                )
-            }
-            if let Ok(true) = decided(mut h, take made) {
-                retry_queue(mut h, now, mut out)
-            }
+            finish_clean_end(mut h, name, gen, next_due, 0u64, now, mut out)
         },
         None => {
             let long = match ready_ns {
@@ -1286,10 +1328,18 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         Closed(g) => closed_listener(mut h, g),
         Retired(g) => finish_retire(mut h, g, now, mut out),
         SeatStoreDeleted(place, generation, raw) => {
-            let _ = seat_erase_done(mut h, place, generation, raw)
+            if let Error(err) = seat_erase_done(mut h, place, generation, clone(raw)) {
+                if retryable_store_error(err) {
+                    defer_seat_erase(mut h, place, generation, raw)
+                }
+            }
         },
         StoreDeleted(name) => {
-            let _ = store_deleted(mut h, name)
+            if let Error(err) = store_deleted(mut h, string.from(name)) {
+                if retryable_store_error(err) {
+                    defer_store_delete(mut h, name)
+                }
+            }
         },
         PlacesAsked(
             c,
@@ -1407,6 +1457,8 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
     retry_pending_placements(mut h, now.mono_ns)
+    retry_pending_vol_ops(mut h, now, mut out)
+    retry_pending_store_ops(mut h, now, mut out)
     capture_tick(mut h, now, mut out)
     let mut retry: List[String] = list.new()
     for (name, v) in h.vol {
@@ -1417,12 +1469,18 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         }
     }
     for name in retry {
-        let _ = launch_dirty(mut h, name, false, mut out)
+        if let Error(err) = launch_dirty(mut h, name, false, mut out) {
+            if retryable_store_error(err) {
+                schedule_launch_retry(mut h, name, now.mono_ns)
+            }
+        }
     }
     link_due(mut h, now.mono_ns, mut out)
     expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)
+    notify(mut h)
+    notify_upgrades(mut h, mut out)
     drain_later(mut h, mut out)
     turned(mut h, take out)
 }

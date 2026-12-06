@@ -236,3 +236,99 @@ fn retire_hub_ends_classes_first(c: Clock, rnd: Random) -> Result[(), ()] waits 
     expect(has_group(resumed, "hub"), "cascade: a dropped class took its Hub with it")
     Ok(())
 }
+
+// V-07: a transient Store refusal (Full(Journal)) in finish_retire or store_deleted must not
+// drop the launcher's one-shot Retired / StoreDeleted events; tick() must re-drive them once
+// Store room returns.
+@test
+fn retire_store_refusal_retries_via_tick(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let (take base, limit) = tight_journal_rig(d, c, rnd, tasks, "retire")
+    let mut r = take base
+    let spec = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "/work/g",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: "/stores/g",
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
+    let added = must(add_group(mut r.h, spec), "add g")
+    pump(mut r, take added)
+    op_wake(mut r, "g")
+    let serving = last(r, "g")
+    let reqs = must(remove(mut r.h, "g", Delete), "mark g retiring")
+    pump(mut r, take reqs)
+    // Exhaust catalog journal before the launcher reports Retired.
+    let claim1 = exhaust_catalog_journal(mut r.h.db, limit)
+    finish(mut r, serving, Code(0i32), None)
+    expect(!gone_row(r.h, "g"), "V-07 finish_retire: removed group despite Store refusal")
+    expect(deleting(r) == "", "V-07 finish_retire: asked DeleteStore before commit")
+    let Some(retry1) = timers(r.h).mono_ns else {
+        fail("V-07 finish_retire: Store refusal dropped Retired with no tick() retry timer")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut r.h.db, take claim1, b"done"))
+    at_mono(mut r, retry1)
+    expect(
+        gone_row(r.h, "g")
+            && owed(r) == "g"
+            && deleting(r) == "g=/stores/g"
+            && closed(r, "g")
+            && option.is_none(timers(r.h).mono_ns),
+        "V-07 finish_retire: tick() did not drop rows, ask DeleteStore, and Close group",
+    )
+    let Rig(h: take host1, ..) = take r
+    result.unwrap(store.close(close(take host1)))
+
+    // Now exhaust catalog journal before StoreDeleted arrives (class sibling).
+    let (take base2, limit2) = tight_journal_rig(d, c, rnd, tasks, "store-deleted")
+    let mut r2 = take base2
+    let spec2 = NewGroup(
+        name: "g",
+        tenant: "t",
+        workdir: "/work/g",
+        author: Trusted,
+        listen: "127.0.0.1:0",
+        fronts: list.new(),
+        store: "/stores/g",
+        memory: None,
+        assembly: image(),
+        activation: 1u64,
+        args: list.new(),
+        record: None,
+    )
+    let added2 = must(add_group(mut r2.h, spec2), "add g2")
+    pump(mut r2, take added2)
+    op_wake(mut r2, "g")
+    let serving2 = last(r2, "g")
+    let reqs2 = must(remove(mut r2.h, "g", Delete), "mark g2 retiring")
+    pump(mut r2, take reqs2)
+    finish(mut r2, serving2, Code(0i32), None)
+    expect(owed(r2) == "g", "V-07 store_deleted: setup did not owe store deletion")
+    let claim2 = exhaust_catalog_journal(mut r2.h.db, limit2)
+    feed(mut r2, [StoreDeleted("g")])
+    expect(owed(r2) == "g", "V-07 store_deleted: cleared debt despite Store refusal")
+    let Some(retry2) = timers(r2.h).mono_ns else {
+        fail("V-07 store_deleted: Store refusal dropped StoreDeleted with no tick() retry timer")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut r2.h.db, take claim2, b"done"))
+    at_mono(mut r2, retry2)
+    expect(
+        owed(r2) == "" && option.is_none(timers(r2.h).mono_ns),
+        "V-07 store_deleted: tick() did not clear the store deletion debt",
+    )
+    add(mut r2, "g", "t")
+    let Rig(h: take host2, ..) = take r2
+    result.unwrap(store.close(close(take host2)))
+    Ok(())
+}

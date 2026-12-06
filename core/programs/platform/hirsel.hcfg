@@ -226,6 +226,14 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(134217728)),
             ),
             (
+                "platform@1/platform/cutover_store_refusal_retries_via_tick",
+                TestRun(root_limit: Some(134217728)),
+            ),
+            (
+                "platform@1/platform/retire_store_refusal_retries_via_tick",
+                TestRun(root_limit: Some(134217728)),
+            ),
+            (
                 "platform@1/platform/class_rollout_approved_template",
                 TestRun(root_limit: Some(134217728)),
             ),

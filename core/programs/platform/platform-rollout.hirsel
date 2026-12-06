@@ -559,7 +559,7 @@ fn cold_class_reply(
                         return Error(Denied("class install activation did not advance"))
                     }
                     d.activation = at
-                    install_new(mut tx, env.0, name, take group, take d)?
+                    let _ = install_new(mut tx, env.0, name, take group, take d)?
                 } else {
                     d.outcome = Failed(string.from(env.4))
                     put_deploy(mut tx, env.0, name, d, InvalidClass)?

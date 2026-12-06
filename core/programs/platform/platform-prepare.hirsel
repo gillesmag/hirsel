@@ -358,11 +358,25 @@ fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
             },
         )
     }
-    if let Error(_) = decided(mut h, take made) {
-        set_prep(mut h, name, Some(take p));
+    if let Error(err) = decided(mut h, take made) {
+        let mut v = vol_read(h, name)
+        v.prep = Some(take p)
+        if retryable_store_error(err) {
+            v.prep_retry_count = int.saturating_add(v.prep_retry_count, 1u64)
+            v
+                .prep_retry_at = Some(int.saturating_add(
+                h.observed_mono_ns,
+                store_retry_delay_ns(h.policy, v.prep_retry_count),
+            ))
+        }
+        vol_put(mut h, name, take v)
         return
     }
-    set_prep(mut h, name, None)
+    let mut v = vol_read(h, name)
+    v.prep = None
+    v.prep_retry_at = None
+    v.prep_retry_count = 0u64
+    vol_put(mut h, name, take v)
 }
 
 fn prep_description(
@@ -1095,7 +1109,7 @@ fn prep_pending(
                 store.copy_env(t),
                 store.copy_env(q),
             ),
-            fn(mut tx, call_env) -> Result[(GroupRow, u64, bool, u64), Refused] {
+            fn(mut tx, call_env) -> Result[(GroupRow, u64, bool, u64, LiveLimits), Refused] {
                 let g = st(store.fetch(tx, call_env.4.groups, call_env.1))? ?=> |_| Unknown
                 if let Some(_) = g.retiring {
                     return Error(Retiring)
@@ -1147,12 +1161,13 @@ fn prep_pending(
                 pin_start(mut tx, call_env.4, g, c, d.assembly, call_env.3)?
                 let retried = option.is_some(d.retry_of) || option.is_some(d.row_history)
                 let pause_ms = d.cutover_pause_ms
+                let cfg = config_of(tx, call_env.4)?
                 put_deploy(mut tx, call_env.4, call_env.1, d, StoreClass)?
-                Ok((g, c, retried, pause_ms))
+                Ok((g, c, retried, pause_ms, cfg))
             },
         )
     }
-    let (g, c, retried, pause_ms) = match decided(mut h, take made) {
+    let (g, c, retried, pause_ms, cfg) = match decided(mut h, take made) {
         Ok(found) => found,
         Error(Denied(why)) => {
             prep_fail_as(mut h, name, take p, why, DeniedClass, true, mut out)
@@ -1162,9 +1177,6 @@ fn prep_pending(
             prep_fail(mut h, name, take p, "the group changed before the cutover", true, mut out);
             return
         }
-    }
-    let Ok(cfg) = host_config(h) else {
-        return
     }
     let cut = Cut(
         control: p.control,
@@ -1179,10 +1191,17 @@ fn prep_pending(
         candidate_end: None,
         held: false,
         release: clone(p.release),
+        pending: CutOpen,
+        retry_at: None,
+        retry_count: 0u64,
+        ack_old: false,
+        ack_new: false,
     )
     let mut v = vol_read(h, name)
     v.cut = Some(cut)
     v.prep = None
+    v.prep_retry_at = None
+    v.prep_retry_count = 0u64
     vol_put(mut h, name, take v)
     let cutover = cutover_command(
         name,

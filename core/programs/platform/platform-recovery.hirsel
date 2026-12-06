@@ -1062,6 +1062,17 @@ fn placed(
     match take found {
         Some(take outstanding) => {
             let mut cut = take outstanding
+            if !cut_is_open(cut) {
+                if gen == cut.candidate {
+                    if let PlaceOpened(ready) = reply {
+                        if ready.version == cut.activation && ready.release == cut.release {
+                            cut.opened = true
+                            set_cut(mut h, name, Some(take cut))
+                        }
+                    }
+                }
+                return
+            }
             if gen == cut.candidate {
                 match reply {
                     PlaceOpened(ready) => {
@@ -1247,6 +1258,7 @@ fn reconcile(
     for name in captures {
         capture_fail(mut h, name, ConflictClass, "launcher session changed", mut out)
     }
+    h.store_retries = empty_store_retries()
     let mut names: List[String] = list.new()
     for (name, _) in h.vol {
         list.push(mut names, string.from(name))
@@ -1259,6 +1271,10 @@ fn reconcile(
         v.class_install = None
         v.cut = None
         v.prep = None
+        v.prep_retry_at = None
+        v.prep_retry_count = 0u64
+        v.retire_pending = None
+        v.clean_pending = None
         v.reprobe = false
         v.cause = None
         v.deposed = None
@@ -1319,6 +1335,11 @@ fn reconcile(
                     candidate_end: None,
                     held: kept,
                     release: clone(d.release),
+                    pending: CutOpen,
+                    retry_at: None,
+                    retry_count: 0u64,
+                    ack_old: false,
+                    ack_new: false,
                 )
                 set_cut(mut h, name, Some(take cut))
             }
@@ -1449,6 +1470,11 @@ fn reconcile(
                 candidate_end: None,
                 held: kept,
                 release: clone(d.release),
+                pending: CutOpen,
+                retry_at: None,
+                retry_count: 0u64,
+                ack_old: false,
+                ack_new: false,
             )
             set_cut(mut h, name, Some(cut))
         } else {
@@ -1640,6 +1666,11 @@ fn resume_cuts(
                 candidate_end: None,
                 held: false,
                 release: clone(d.release),
+                pending: CutOpen,
+                retry_at: None,
+                retry_count: 0u64,
+                ack_old: false,
+                ack_new: false,
             )
             set_cut(mut h, name, Some(cut))
             let cutover = cutover_command(
@@ -1684,7 +1715,11 @@ fn resume_cuts(
                     },
                 )
             }
-            let _ = decided(mut h, take made)
+            if let Error(err) = decided(mut h, take made) {
+                if retryable_store_error(err) {
+                    defer_undecided_resume(mut h, name)
+                }
+            }
             continue
         }
         list.push(

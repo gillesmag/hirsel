@@ -629,3 +629,205 @@ fn row_renewal_and_interrupted_reset(c: Clock, rnd: Random) -> Result[(), ()] wa
     )
     Ok(())
 }
+
+fn tight_journal_rig(d: Dir, c: Clock, rnd: Random, tasks: Tasks, tag: String) -> (Rig, u64) waits {
+    let mut prefix = string.with_capacity(64u64)
+    string.push(mut prefix, "platform-v07-\(tag)-")
+    let directory = result.unwrap(host.mkdtemp(d, mut prefix))
+    let mut opts = store.default_settings()
+    let checkpoint = 262144u64
+    let frame = 69712u64
+    let limit = checkpoint + frame
+    opts.checkpoint_bytes = Some(checkpoint)
+    opts.journal_limit = Some(limit)
+    opts.limits = Some(store.StoreLimits(frame: frame, value: 4096u64, meta: 4096u64))
+    let opening = store.writer_opening(Directory, 1074790400u64, take opts)
+    let db = result.unwrap(store.open(tasks, directory, c, rnd, opening))
+    let r = rig_on(
+        take db,
+        rnd,
+        launcher.fake(),
+        settings(Some(4u64), Some(1000u64)),
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
+    (take r, limit)
+}
+
+fn tight_cut_case(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+    tag: String,
+) -> (Rig, u64, launcher.Child, List[launcher.Request]) waits {
+    let (take base, limit) = tight_journal_rig(d, c, rnd, tasks, tag)
+    let mut r = take base
+    add(mut r, "g", "t")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    let old = last(r, "g")
+    let go = prepared(mut r, old)
+    (take r, limit, old, take go)
+}
+
+// V-07: transient Store refusals (Full(Journal)) in commit_cut, undecided, abort_cut, and
+// mark_clean must never wedge v.cut or drop one-shot cutover/clean transitions; tick()
+// must re-drive them once Store room returns while preserving CutoverAck-before-Acknowledge.
+@test
+fn cutover_store_refusal_retries_via_tick(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    // 1) commit_cut under Store refusal with held=true and a pending OLD end: neither
+    // CutoverAck nor Acknowledge may leave until commit succeeds on tick(), in order.
+    let (take base1, limit1, old1, go1) = tight_cut_case(d, c, rnd, tasks, "commit")
+    let mut a = take base1
+    let deploy_conn = a.conn
+    pump(mut a, take go1)
+    let new1 = last(a, "g")
+    let _ = observed_cut(mut a, old1, CutInstalled(2u64, true))
+    let _ = launcher.end(mut a.f, old1, Code(0i32), Some(None))
+    let inv = launcher.handle(mut a.f, Hello)
+    let resume = apply(mut a, Got(clone(inv[0u64])))
+    list.clear(mut a.asked)
+    let claim1 = exhaust_catalog_journal(mut a.h.db, limit1)
+    pump(mut a, take resume)
+    for req in a.asked {
+        match req {
+            CutoverAck(_, _) => fail("V-07 commit_cut: emitted CutoverAck despite Store refusal"),
+            Acknowledge(child) if launcher.same_child(child, old1) => {
+                fail("V-07 commit_cut: acknowledged held OLD end before CutoverAck committed")
+            },
+            _ => (),
+        }
+    }
+    let Some(retry1) = timers(a.h).mono_ns else {
+        fail("V-07 commit_cut: Store refusal wedged v.cut with no tick() retry timer")
+    }
+    expect(is_dirty(a, "g", 1u64), "V-07 commit_cut: moved generation despite Store refusal")
+    // Tick while journal is still full: stays pending and backs off.
+    at_mono(mut a, retry1)
+    let Some(retry2) = timers(a.h).mono_ns else {
+        fail("V-07 commit_cut: lost pending commit while journal remained full")
+    }
+    expect(retry2 > retry1, "V-07 commit_cut: retry timer did not back off")
+    let _ = result.unwrap(store.conclude_claim(mut a.h.db, take claim1, b"done"))
+    list.clear(mut a.asked)
+    at_mono(mut a, retry2)
+    let mut saw_select = false
+    let mut acks = 0u64
+    for req in a.asked {
+        match req {
+            SelectServing(child, gen) if launcher.same_child(child, new1) && gen == 2u64 => {
+                saw_select = true
+            },
+            CutoverAck(_, _) => {
+                expect(acks == 0u64, "V-07 commit_cut: out-of-order CutoverAck")
+                acks += 1u64
+            },
+            Acknowledge(child) if launcher.same_child(child, old1) => {
+                expect(acks == 1u64, "V-07 commit_cut: Acknowledge arrived before CutoverAck")
+                acks += 1u64
+            },
+            _ => (),
+        }
+    }
+    expect(
+        saw_select
+            && acks == 2u64
+            && is_dirty(a, "g", 2u64)
+            && committed_once(a)
+            && option.is_none(cut_of(a.h, "g"))
+            && option.is_none(timers(a.h).mono_ns),
+        "V-07 commit_cut: tick() did not commit, select, ack in order, and clear v.cut",
+    )
+    expect(
+        is_installed(phase_on(a, deploy_conn)),
+        "V-07 commit_cut: tick() did not notify the attached operator of InstalledPhase",
+    )
+    let Rig(h: take host1, ..) = take a
+    result.unwrap(store.close(close(take host1)))
+
+    // 2) undecided under Store refusal: both OLD and candidate end while journal is full;
+    // tick() must commit Undecided(ProbeNew), clear v.cut, and launch the probe at gen 3.
+    let (take base2, limit2, old2, go2) = tight_cut_case(d, c, rnd, tasks, "undecided")
+    let mut b = take base2
+    pump(mut b, take go2)
+    let new2 = last(b, "g")
+    let claim2 = exhaust_catalog_journal(mut b.h.db, limit2)
+    finish(mut b, old2, Code(1i32), None)
+    finish(mut b, new2, Code(1i32), None)
+    let Some(u_retry) = timers(b.h).mono_ns else {
+        fail("V-07 undecided: Store refusal wedged v.cut with no tick() retry timer")
+    }
+    expect(
+        option.is_some(cut_of(b.h, "g")),
+        "V-07 undecided: cleared v.cut before commit succeeded",
+    )
+    let _ = result.unwrap(store.conclude_claim(mut b.h.db, take claim2, b"done"))
+    list.clear(mut b.asked)
+    at_mono(mut b, u_retry)
+    let is_undecided = match deploy_outcome(b.h, "g") {
+        Some(Undecided(ProbeNew)) => true,
+        _ => false,
+    }
+    expect(
+        is_undecided
+            && option.is_none(cut_of(b.h, "g"))
+            && is_dirty(b, "g", 3u64)
+            && option.is_none(timers(b.h).mono_ns),
+        "V-07 undecided: tick() did not record Undecided(ProbeNew), clear v.cut, and probe gen 3",
+    )
+    let Rig(h: take host2, ..) = take b
+    result.unwrap(store.close(close(take host2)))
+
+    // 3) abort_cut under Store refusal (class sibling): PlaceRefused while journal is full
+    // must retry via tick() and discard the cut cleanly.
+    let (take base3, limit3, old3, go3) = tight_cut_case(d, c, rnd, tasks, "abort")
+    let mut e = take base3
+    pump(mut e, take go3)
+    let claim3 = exhaust_catalog_journal(mut e.h.db, limit3)
+    answer(mut e, old3, CutRefused("refused by OLD"))
+    let Some(a_retry) = timers(e.h).mono_ns else {
+        fail("V-07 abort_cut: Store refusal wedged v.cut with no tick() retry timer")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut e.h.db, take claim3, b"done"))
+    at_mono(mut e, a_retry)
+    expect(
+        failed_with(e, "refused by OLD")
+            && option.is_none(cut_of(e.h, "g"))
+            && is_dirty(e, "g", 1u64)
+            && option.is_none(timers(e.h).mono_ns),
+        "V-07 abort_cut: tick() did not commit failure and clear v.cut",
+    )
+    let Rig(h: take host3, ..) = take e
+    result.unwrap(store.close(close(take host3)))
+
+    // 4) apply_end mark_clean under Store refusal (class sibling): clean stop with next_due
+    // while journal is full must retry via tick() and transition Dirty -> Clean(due).
+    let (take base4, limit4) = tight_journal_rig(d, c, rnd, tasks, "clean")
+    let mut m = take base4
+    add(mut m, "g", "t")
+    op_wake(mut m, "g")
+    answer_opened(mut m, "g", 1u64)
+    let claim4 = exhaust_catalog_journal(mut m.h.db, limit4)
+    let due_at = T0 + 60000u64
+    idle_stop(mut m, "g", Some(due_at))
+    let Some(c_retry) = timers(m.h).mono_ns else {
+        fail("V-07 mark_clean: Store refusal wedged Dirty group with no tick() retry timer")
+    }
+    expect(is_dirty(m, "g", 1u64), "V-07 mark_clean: marked clean despite Store refusal")
+    let _ = result.unwrap(store.conclude_claim(mut m.h.db, take claim4, b"done"))
+    at_mono(mut m, c_retry)
+    expect(
+        is_clean(m, "g")
+            && timers(m.h).wall_ms == Some(due_at)
+            && option.is_none(timers(m.h).mono_ns),
+        "V-07 mark_clean: tick() did not commit Clean(due) and arm due timer",
+    )
+    let Rig(h: take host4, ..) = take m
+    result.unwrap(store.close(close(take host4)))
+    Ok(())
+}

@@ -1156,8 +1156,8 @@ fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.
             },
         )
     }
-    if let Ok(()) = decided(mut h, take made) {
-        if option.is_some(owner_of(h, d)) {
+    match decided(mut h, take made) {
+        Ok(()) => if option.is_some(owner_of(h, d)) {
             open_input(
                 mut h,
                 hub,
@@ -1173,7 +1173,10 @@ fn resume_class_drop(mut h: Host, hub: String, now: Now, mut out: List[launcher.
                 now,
                 mut out,
             )
-        }
+        },
+        Error(err) => if retryable_store_error(err) {
+            defer_class_drop(mut h, hub)
+        },
     }
 }
 

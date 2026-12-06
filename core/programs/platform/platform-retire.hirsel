@@ -187,20 +187,39 @@ fn approve_retirement(
 }
 
 // The launcher answered `Retired`: the drained group's rows go in one transaction, with the
-// deletion its store owes (§14.5 "Removing a group", step 3).
+// deletion its store owes (§14.5 "Removing a group", step 3). On a transient Store refusal,
+// keep the one-shot retirement pending on `Vol` so `tick()` re-drives it.
 fn finish_retire(
     mut h: Host,
     grp: launcher.Group,
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
-    let Ok(Some(g)) = group_row(h, grp.name) else {
-        return
+    let prior_count = match vol_read(h, grp.name).retire_pending {
+        Some(p) => p.count,
+        None => 0u64,
+    }
+    let g = match group_row(h, grp.name) {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            clear_retire_pending(mut h, grp.name)
+            return
+        },
+        Error(err) => {
+            if retryable_store_error(err) {
+                defer_retire(mut h, grp, prior_count, now)
+            } else {
+                clear_retire_pending(mut h, grp.name)
+            }
+            return
+        },
     }
     if g.incarnation != grp.incarnation {
+        clear_retire_pending(mut h, grp.name)
         return
     }
     let Some(disposition) = g.retiring else {
+        clear_retire_pending(mut h, grp.name)
         return
     }
     let name = string.from(grp.name)
@@ -220,11 +239,18 @@ fn finish_retire(
             },
         )
     }
-    if let Error(_) = decided(mut h, take made) {
+    if let Error(err) = decided(mut h, take made) {
+        if retryable_store_error(err) {
+            defer_retire(mut h, grp, prior_count, now)
+        } else {
+            clear_retire_pending(mut h, name)
+        }
         return
     }
     let _ = map.remove(mut h.vol, name)
-    ask_deletion(h, name, mut out)
+    if let Delete = disposition {
+        list.push(mut out, DeleteStore(string.from(name), string.from(g.store)))
+    }
     list.push(mut out, Close(clone(grp)))
     if let Some(class) = g.class {
         if class_ending(h, class) {
@@ -233,6 +259,22 @@ fn finish_retire(
         }
     }
     retry_queue(mut h, now, mut out)
+}
+
+fn defer_retire(mut h: Host, grp: launcher.Group, prior_count: u64, now: Now) {
+    let next_count = int.saturating_add(prior_count, 1u64)
+    let retry_at = int.saturating_add(now.mono_ns, store_retry_delay_ns(h.policy, next_count))
+    let mut v = vol_read(h, grp.name)
+    v.retire_pending = Some(PendingRetire(group: clone(grp), retry_at: retry_at, count: next_count))
+    vol_put(mut h, grp.name, take v)
+}
+
+fn clear_retire_pending(mut h: Host, name: String) {
+    if option.is_some(vol_read(h, name).retire_pending) {
+        let mut v = vol_read(h, name)
+        v.retire_pending = None
+        vol_put(mut h, name, take v)
+    }
 }
 
 // A store a `Delete` retirement owes its deletion (§14.5 step 3).
