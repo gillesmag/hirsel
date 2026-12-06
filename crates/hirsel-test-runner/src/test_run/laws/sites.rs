@@ -19,10 +19,11 @@ impl Sites {
         test: &DefPath,
         limit: usize,
     ) -> Result<Self, NativeStop> {
-        let reached = product.reachable(test, limit)?;
+        let reached = product.reachable_compact(test, limit)?;
         let mut by_definition = BTreeMap::<(u64, DefPath), BTreeSet<u32>>::new();
         for identity in reached.require()? {
-            let module = reached.instance_ir(identity)?;
+            let module = reached.transient_instance_ir(identity)?;
+            let module: &Module = &module;
             for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
                 for (inst, anchor) in body.insts.iter().zip(&body.inst_anchors) {
                     let (Inst::Call { call }, Some(anchor)) = (inst, anchor) else {

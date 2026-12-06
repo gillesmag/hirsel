@@ -96,9 +96,14 @@ impl Reachable<'_> {
         self.materialized.has_decoded_modules()
     }
 
-    /// The retained native IR for an identity in this reach.
-    pub fn instance_ir(&self, identity: &Identity) -> io::Result<&Module> {
-        self.materialized.get(identity).ir()
+    /// The retained native IR for an identity in this reach, decoded for this
+    /// call only when the reach keeps compact recipes, so a caller visiting
+    /// every reached instance holds one decoding at a time.
+    pub fn transient_instance_ir(
+        &self,
+        identity: &Identity,
+    ) -> io::Result<std::borrow::Cow<'_, Module>> {
+        self.materialized.get(identity).transient_ir()
     }
 
     /// A published recipe owns the units it will assemble. Release the
@@ -145,7 +150,7 @@ impl Reachable<'_> {
         // site only, so cached call sites never outlive the current source.
         let fresh = if self.reach.is_some() || !self.materialized.hits.is_empty() {
             let limit = self.require()?.len() + self.materialized.foreign.len();
-            Some(product.reachable(entry, limit)?)
+            Some(product.reachable_compact(entry, limit)?)
         } else {
             None
         };
@@ -344,6 +349,16 @@ impl CheckProduct {
     pub fn reachable(&self, entry: &DefPath, limit: usize) -> io::Result<Reachable<'_>> {
         hirsel_core_ids::published::catch_io(|| {
             self.reachable_inner(entry, limit, None, None, false, None, false)
+        })
+    }
+
+    /// [`Self::reachable`] keeping each materialised instance as a compact
+    /// recipe (its normal-form bytes and source rows), for a caller that reads
+    /// each reached body once through [`Reachable::transient_instance_ir`]. A
+    /// test's reach can hold several GiB of decoded modules at once.
+    pub fn reachable_compact(&self, entry: &DefPath, limit: usize) -> io::Result<Reachable<'_>> {
+        hirsel_core_ids::published::catch_io(|| {
+            self.reachable_inner(entry, limit, None, None, true, None, false)
         })
     }
 

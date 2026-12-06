@@ -314,16 +314,6 @@ ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
 
-[reds."law:platform@1:infra"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
-owner = "Runtime"
-first_red = "934f8518"
-
-[reds."law:hirsel.ai/fleet@1:infra"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
-owner = "Runtime"
-first_red = "681e0fd9"
-
 [reds."//:core-driver-installed-exec-laws"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
 owner = "Compiler"
