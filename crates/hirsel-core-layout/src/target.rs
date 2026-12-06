@@ -106,6 +106,31 @@ impl BuildTarget {
         }
     }
 
+    pub const fn llvm_triple(self) -> &'static str {
+        match self {
+            Self::Native(target) => target.llvm_triple(),
+            Self::Wasm32 => "wasm32-unknown-unknown",
+        }
+    }
+
+    pub const fn cpu(self) -> &'static str {
+        match self {
+            Self::Native(target) => target.cpu(),
+            Self::Wasm32 => "mvp",
+        }
+    }
+
+    /// Wasm32 has one feature string for every partition, closing unit and
+    /// runtime member; `mvp` enables nothing beyond it.
+    pub fn llvm_features(self) -> String {
+        match self {
+            Self::Native(target) => target.llvm_features(),
+            Self::Wasm32 => {
+                "+sign-ext,+bulk-memory,+nontrapping-fptoint,+simd128,+tail-call".into()
+            }
+        }
+    }
+
     pub const fn physical_layout(self) -> crate::PhysicalLayout {
         match self {
             Self::Native(_) => crate::PhysicalLayout::Native64,

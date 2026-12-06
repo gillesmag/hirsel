@@ -55,6 +55,7 @@ SUITES = {
     "hirsel-llvm": ("--lib", (
         "core::target_tests::linux_c_results_execute_with_mixed_fields_padding_and_hfas",
         "core::target_tests::checked_arithmetic_preserves_status_context_and_cause_copies",
+        "core::target_tests::wasm32_object_requires_exactly_the_compute_features",
         "core::tests::cancelled_child_inside_isolate_passes_through_and_refunds_cell",
         "core::tests::c_results_and_indirect_calls_match_evaluator",
     )),

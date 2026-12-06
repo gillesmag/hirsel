@@ -27,7 +27,8 @@
 # For the engine stages, set CC and CXX to the matching bootstrap clangs and
 # provide their compiler-rt profile runtime. Use the same LLVM snapshot's
 # lld, TableGen and llvm-profdata beside clang. Configuration: Release without
-# assertions; targets X86 and AArch64, the only ones the compiler initialises (engine.c);
+# assertions; targets X86, AArch64 and WebAssembly, the ones the compiler initialises
+# (crates/hirsel-llvm/bridge/core_passes.cpp);
 # a dylib without RPATH or RUNPATH; -fno-semantic-interposition; zlib on; zstd, libxml2, libedit, terminfo, ffi, z3
 # and libpfm off. The result loads only libz, libstdc++, libm, libgcc_s and libc.
 #
@@ -149,7 +150,7 @@ package() {
   done
   cp -r "$here/../toolchain-dist/licenses/"almalinux-* "$stage/share/licenses/"
   tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cJf "$dir/llvm-bootstrap.tar.xz" -C "$stage" .
-  echo "bootstrap_llvm$record_suffix $(sha256sum "$dir/llvm-bootstrap.tar.xz" | cut -d ' ' -f 1) $(stat -c %s "$dir/llvm-bootstrap.tar.xz") llvm-$version-bootstrap-manylinux_2_28-$arch.tar.xz"
+  echo "bootstrap_llvm$record_suffix $(sha256sum "$dir/llvm-bootstrap.tar.xz" | cut -d ' ' -f 1) $(stat -c %s "$dir/llvm-bootstrap.tar.xz") llvm-$version-bootstrap-wasm-manylinux_2_28-$arch.tar.xz"
 }
 
 profile-runtime() {
@@ -321,7 +322,7 @@ guard() (
     python3 "$benchmark" guard "$dir/reference/usr/lib/$arch-linux-gnu" "$dir" "$dir/guard" \
     --artifacts "$artifacts" "${previous_args[@]}" \
     || fail "the engine library fails its guard (see $dir/guard/guard.json)"
-  echo "engine_llvm$record_suffix $(sha256sum "$dir/$soname" | cut -d ' ' -f 1) $(stat -c %s "$dir/$soname") libLLVM-$version-engine-$variant-manylinux_2_28-$arch.so"
+  echo "engine_llvm$record_suffix $(sha256sum "$dir/$soname" | cut -d ' ' -f 1) $(stat -c %s "$dir/$soname") libLLVM-$version-engine-$variant-wasm-manylinux_2_28-$arch.so"
 )
 
 plain() {

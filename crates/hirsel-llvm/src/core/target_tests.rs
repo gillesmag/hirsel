@@ -351,3 +351,83 @@ int main(void) {{
     }
     Ok(())
 }
+
+/// The `+`/`-` names of a Wasm object's `target_features` section. LLVM only
+/// warns on an unknown feature name, so the section is what the object requires.
+fn wasm_target_features(object: &[u8]) -> Vec<String> {
+    fn leb(bytes: &[u8], at: &mut usize) -> usize {
+        let (mut value, mut shift) = (0, 0);
+        loop {
+            let byte = bytes[*at];
+            *at += 1;
+            value |= usize::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return value;
+            }
+            shift += 7;
+        }
+    }
+    assert_eq!(&object[..8], b"\0asm\x01\0\0\0", "not a Wasm 1 module");
+    let mut at = 8;
+    while at < object.len() {
+        let id = object[at];
+        at += 1;
+        let end = leb(object, &mut at) + at;
+        if id == 0 && {
+            let name = leb(object, &mut at);
+            at += name;
+            &object[at - name..at] == b"target_features"
+        } {
+            let mut features = (0..leb(object, &mut at))
+                .map(|_| {
+                    let prefix = char::from(object[at]);
+                    at += 1;
+                    let len = leb(object, &mut at);
+                    at += len;
+                    format!(
+                        "{prefix}{}",
+                        std::str::from_utf8(&object[at - len..at]).unwrap()
+                    )
+                })
+                .collect::<Vec<_>>();
+            features.sort();
+            return features;
+        }
+        at = end;
+    }
+    panic!("the Wasm object has no target_features section");
+}
+
+#[test]
+fn wasm32_object_requires_exactly_the_compute_features() {
+    // A vector add needs simd128 and a guaranteed tail call needs tail-call;
+    // without them LLVM scalarises the add or refuses the call.
+    let ir = "define <4 x i32> @add(<4 x i32> %a, <4 x i32> %b) {
+  %sum = add <4 x i32> %a, %b
+  ret <4 x i32> %sum
+}
+declare i32 @land(i32)
+define i32 @hop(i32 %x) {
+  %r = musttail call i32 @land(i32 %x)
+  ret i32 %r
+}
+";
+    let machine = TargetMachine::core(hirsel_core_layout::BuildTarget::Wasm32, true).unwrap();
+    let context = Context::new();
+    let llvm = LlvmModule::parse(&context, "hirsel-compute", ir).unwrap();
+    llvm.set_target(&machine);
+    llvm.verify().unwrap();
+    let object = llvm.emit_object(&machine).unwrap();
+    // W12's five features; LLVM 23 implies bulk-memory-opt from bulk-memory.
+    assert_eq!(
+        wasm_target_features(&object),
+        [
+            "+bulk-memory",
+            "+bulk-memory-opt",
+            "+nontrapping-fptoint",
+            "+sign-ext",
+            "+simd128",
+            "+tail-call",
+        ]
+    );
+}

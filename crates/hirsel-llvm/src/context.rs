@@ -266,7 +266,11 @@ pub(crate) struct TargetMachine {
 }
 
 impl TargetMachine {
-    pub(crate) fn core(target: hirsel_core_layout::Target, optimize: bool) -> Result<Self, String> {
+    pub(crate) fn core(
+        target: impl Into<hirsel_core_layout::BuildTarget>,
+        optimize: bool,
+    ) -> Result<Self, String> {
+        let target = target.into();
         Self::with_settings(
             target.llvm_triple(),
             target.cpu(),

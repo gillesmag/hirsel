@@ -12,7 +12,7 @@ https://github.com/hirsel-lang/hirsel/releases/tag/toolchain-llvm-23.1.5.
   the build commands for the pinned source. `install --bolt-tools DIR` unpacks
   the verified post-link tools used to build the distribution.
 - `check [--prefix DIR]`: verify the LLVM version, shared library, headers,
-  X86 and AArch64 targets, clang and ld.lld versions, and the llvm-sys version
+  X86, AArch64 and WebAssembly targets, clang and ld.lld versions, and the llvm-sys version
   and checksum in Cargo.lock. Link and execute `fixtures/version.c` with the
   pinned tools.
 
@@ -70,7 +70,7 @@ require a shared libLLVM; binary archives are not a fallback.
 ## Engine libLLVM
 
 `build-libllvm` builds a libLLVM 23.1.5 for the compiler alone from the locked source
-archive with profile guidance, ThinLTO, X86, AArch64 and zlib. It starts
+archive with profile guidance, ThinLTO, X86, AArch64, WebAssembly and zlib. It starts
 with an IR-instrumented library,
 `engine_llvm.py train`, which builds the training programs through it (the LangArena
 suite, every M1 program and the documents layout family, all generated from the

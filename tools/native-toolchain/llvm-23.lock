@@ -28,23 +28,23 @@ llvm_sys_version 231.0.1
 llvm_sys_checksum 21cdb31b2047b57121a31a911af86e4bacb93d165843d27cea1e14e071ac2b4c
 prefix /usr/lib/llvm-23
 shared_library libLLVM-23.so
-targets X86 AArch64
+targets X86 AArch64 WebAssembly
 release_tag toolchain-llvm-23.1.5
 release_commit a738f2737189bcc1de75c25e8cd1d4b466c9526e
 source_url https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5/llvm-project-23.1.5.src.tar.xz
 source_sha256 51f5bf7d7af1c72e1b16eb48bf14872a6e7bf6be0dc3d3b5d6a04386e70e88d5
 asset_pool https://github.com/hirsel-lang/hirsel/releases/download/toolchain-llvm-23.1.5
-bootstrap_llvm 54b75c91673445cd61fbe8a552ade35a73244da9d138ac8d6e8e8e10a2d313f4 41391580 llvm-23.1.5-bootstrap-manylinux_2_28-x86_64.tar.xz
+bootstrap_llvm 5e708f35d833f1a7485a884862b55d4593f6500bbd125aeaa6cc55886ad29ea8 41650120 llvm-23.1.5-bootstrap-wasm-manylinux_2_28-x86_64.tar.xz
 bootstrap_llvm_aarch64 5f8619381bb7bb462c533cb80b6efdbc5c9a0245a1dbd7970a86e63d39f71ce5 38138256 llvm-23.1.5-bootstrap-manylinux_2_28-aarch64.tar.xz
 bolt_tools b108a9575324c8989c9ba5ca85796feeb8f26b59c08ac4b7f4f04a3817ab8311 12513160 llvm-bolt-23.1.5-manylinux_2_28-x86_64.tar.xz
 bolt_tools_aarch64 bf713f46ae076821648e2040d9b24ec831cb79f07994e9df90efe207bfe75d04 10652152 llvm-bolt-23.1.5-manylinux_2_28-aarch64.tar.xz
 static_lld 9866951352cf7a1cf3d4690908e630f4aaa0afdef26bbbdbf9b0b717f8093090 82716624 ld.lld-23.1.5-elf-macho-wasm-static-pie-manylinux_2_28-x86_64
 static_lld_aarch64 4279f5e42ec9b812293c8dbc144540665247318000e0dd0da90f8a4770ff03cb 73169672 ld.lld-23.1.5-elf-macho-wasm-static-pie-manylinux_2_28-aarch64-armgnu14
-engine_llvm 79f22f6dfa99adb6681e5850356e64d48f7f7d5c8e4a1f7c0d73ba7d3db87ad5 137286992 libLLVM-23.1.5-engine-bolt-manylinux_2_28-x86_64.so
+engine_llvm 84ea394632dd82115780ccf8cf387ca5a90c865c8f8c2049ecf4a744bdd98445 136518392 libLLVM-23.1.5-engine-bolt-wasm-manylinux_2_28-x86_64.so
 engine_llvm_aarch64 f87f165e94e61696801ba562f49f1d96d4cac5aa9bfc5e2b0584958925ea1b08 157396832 libLLVM-23.1.5-engine-bolt-manylinux_2_28-aarch64.so
 darwin_llvm 74e707d954698089a37c610e3d8f7c1fb7ceb2cb3130bda609f4cef74e107625 22388904 llvm-23.1.5-darwin-tools-macos26.0-arm64-objcopy-elf-macho-wasm.tar.xz
 darwin_clang aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff 1569733272 https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-macOS-ARM64.tar.xz
-engine_llvm_guard 0.6470
+engine_llvm_guard 0.6458
 engine_llvm_guard_aarch64 0.6591
 engine_llvm_guard_deb 3ac14e55c6349f3d7bf7ebc5fc6f753404c9fc592339306c1ddaa5683ca228a5 33737044 libllvm23_23.1.5.++20261028083854+a738f2737189-1.exp1.20261028203912.92_amd64.deb
 engine_llvm_guard_deb_aarch64 494e6073d08575a78e17751d40b7316b9099791352e3f471110b80299171429e 27569732 libllvm23_23.1.5-1_arm64.deb
