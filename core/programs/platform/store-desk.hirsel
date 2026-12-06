@@ -21,6 +21,8 @@ const RECORD_TEXT: u8 = 0
 
 const RECORD_ASK: u8 = 1
 
+const RECORD_ASK_FROM: u8 = 2
+
 /// One exchange with a source.
 type Ask = scoped fn(
     store.desk_frame.Request,
@@ -871,6 +873,24 @@ fn served(
         }
         Ok(store.desk_frame.decode_reply(raw) ?=> |_| Malformed)
     }
+    let ask_from = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+        let codec: std.codec.Codec[store.desk_frame.Request] = std.codec.of()
+        let mut body: Bytes = list.new()
+        std.codec.encode(codec, mut body, request) ?=> |_| Malformed
+        let mut held = cell.replace(buffer, list.new())
+        let answer = match record(out, RECORD_ASK_FROM, body) {
+            Ok(_) => reply_frame(input, mut held),
+            Error(_) => None,
+        }
+        cell.set(buffer, take held)
+        let Some(raw) = answer else {
+            cell.set(ended, true)
+            return Error(Store("Io"))
+        }
+        Ok(store.desk_frame.decode_reply(raw) ?=> |_| Malformed)
+    }
     let print = scoped fn(line: String) -> Result[(), Exit] waits {
         record(out, RECORD_TEXT, string.as_bytes(line))
     }
@@ -890,6 +910,10 @@ fn served(
     }
     if verb == "served-stats" {
         return stats(ask, print, complain)
+    }
+    if verb == "served-diff" {
+        let a = diff_args(argv, 1)?
+        return diff_print_with(ask_from, ask, true, a, print, complain)
     }
     if verb == "served-export" {
         let a = export_args(argv, 1)?

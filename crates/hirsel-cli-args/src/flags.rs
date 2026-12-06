@@ -265,6 +265,7 @@ flags! {
     DeskArchive ["--archive"] "@ARCHIVE" => "The archive a directory SOURCE is bound to, read for a selector other than latest.";
     DeskFrom ["--from"] "SELECTOR" => "The boundary the diff starts from, written as --at takes it.";
     DeskTo ["--to"] "SELECTOR" => "The boundary the diff ends at, written as --at takes it.";
+    DeskLast ["--last"] => "Compare the previous commit to the latest commit (head-1..head) on a dev source.";
     DeskKind ["--kind"] "KIND" => "Print only added, removed or changed lines. changed includes schema lines.";
     DeskExplain ["--explain"] => "Print the plan first: changes (one mount) or merge (two key-ordered scans).";
     DeskFormat ["--format"] "FORMAT" => "Write jsonl, csv or parquet.";

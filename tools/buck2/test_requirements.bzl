@@ -111,6 +111,7 @@ NATIVE_EXEC_TEST_CASES = [
 # even when the fixture's input and content stores come from the pool.
 DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
     "commit_law::dev_save_pack_commit_budget",
+    "diff_law::package_dev_store_diff_last_and_out_of_window_refusal",
     "place_starter::dev_compiles_guest_after_dependency_edit",
     "place_starter::dev_serves_new_mapped_asset_after_edit",
     "place_starter::generated_place_serves_authenticated_rows",

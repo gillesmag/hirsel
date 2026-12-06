@@ -19,8 +19,16 @@ type Error = Box<dyn std::error::Error>;
 
 const READ: &str = "HIRSEL_ARCHIVE_READ";
 
-/// A selector as the three operands the helpers take.
-fn operands(text: &str) -> Result<[String; 3], Error> {
+/// A selector as the three operands the helpers take. For `dev` sources, `version:V` is
+/// accepted as shorthand for `version:0,V`.
+fn operands(text: &str, dev_shorthand: bool) -> Result<[String; 3], Error> {
+    if dev_shorthand
+        && let Some(value) = text.strip_prefix("version:")
+        && !value.contains(',')
+        && let Ok(v) = value.parse::<u64>()
+    {
+        return Ok(["version".to_owned(), "0".to_owned(), v.to_string()]);
+    }
     let mut words = selector(text)
         .map_err(|_| {
             format!(
@@ -30,6 +38,25 @@ fn operands(text: &str) -> Result<[String; 3], Error> {
         .into_iter();
     let mut next = || words.next().unwrap_or_else(|| "-".to_owned());
     Ok([next(), next(), next()])
+}
+
+fn dev_boundary(
+    words: &[String; 3],
+    misuse: impl Fn() -> Error,
+) -> Result<Option<crate::launcher::session::DeskBoundary>, Error> {
+    use crate::launcher::session::DeskBoundary;
+    Ok(match words[0].as_str() {
+        "latest" => Some(DeskBoundary::Latest),
+        "version" => Some(DeskBoundary::Version(
+            words[1].parse().map_err(|_| misuse())?,
+            words[2].parse().map_err(|_| misuse())?,
+        )),
+        "at" => Some(DeskBoundary::At(
+            words[1].parse().map_err(|_| misuse())?,
+            words[2].parse().map_err(|_| misuse())?,
+        )),
+        _ => None,
+    })
 }
 
 pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
@@ -42,7 +69,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
             "store inspect SOURCE [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--schema]"
         }
         "diff" => {
-            "store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]"
+            "store diff SOURCE (--from SELECTOR --to SELECTOR | --last) [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]"
         }
         "export" => {
             "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]"
@@ -59,7 +86,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         ("export", _) => None,
         _ => return Err(misuse()),
     };
-    let (mut at, mut from, mut to, mut paired) = (None, None, None, None);
+    let (mut at, mut from, mut to, mut last, mut paired) = (None, None, None, false, None);
     let (mut kind, mut explain, mut json) = (None, false, false);
     let (mut state, mut context) = (None, None);
     let mut export_options = ExportOptions::default();
@@ -77,6 +104,10 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
             }
             O::DeskTo(text) => {
                 to = Some(text);
+                continue;
+            }
+            O::DeskLast => {
+                last = true;
                 continue;
             }
             O::DeskArchive(text) => {
@@ -133,19 +164,27 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     let Some(source) = invocation.positional.as_deref() else {
         return Err(misuse());
     };
+    let is_dev = source == "dev" || source.starts_with("dev:");
     let export = if verb == "export" {
         Some(Export::new(export_options, invocation.arguments, json)?)
     } else {
         None
     };
     let incremental = export.as_ref().is_some_and(Export::incremental);
+    if last && (verb != "diff" || !is_dev || from.is_some() || to.is_some()) {
+        return Err(misuse());
+    }
     let selectors = if verb == "diff" {
-        let (Some(from), Some(to)) = (from, to) else {
-            return Err(misuse());
-        };
-        vec![operands(&from)?, operands(&to)?]
+        if last {
+            Vec::new()
+        } else {
+            let (Some(from), Some(to)) = (from, to) else {
+                return Err(misuse());
+            };
+            vec![operands(&from, is_dev)?, operands(&to, is_dev)?]
+        }
     } else {
-        vec![operands(at.as_deref().unwrap_or("latest"))?]
+        vec![operands(at.as_deref().unwrap_or("latest"), is_dev)?]
     };
     if let Some(kind) = &kind
         && !matches!(kind.as_str(), "added" | "removed" | "changed")
@@ -154,8 +193,7 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
     }
     // `--memory` funds the helper's own capture of a directory at latest, and nothing else.
     if memory.is_some()
-        && (source == "dev"
-            || source.starts_with("dev:")
+        && (is_dev
             || source.starts_with("group:")
             || source.starts_with('@')
             || paired.is_some()
@@ -176,27 +214,42 @@ pub(crate) fn run(invocation: Request<O>) -> Result<i32, Error> {
         tail.extend(collection);
         tail.extend(flags);
     }
-    if source == "dev" || source.starts_with("dev:") {
-        if verb == "diff" || paired.is_some() || state.is_some() || context.is_some() {
+    if is_dev {
+        if paired.is_some() || state.is_some() || context.is_some() {
             return Err(misuse());
         }
         let dir = source
             .strip_prefix("dev:")
             .filter(|s| !s.is_empty())
             .unwrap_or(".");
-        let target = match selectors[0][0].as_str() {
-            "latest" => crate::launcher::session::DeskTarget::Latest,
-            "version" => crate::launcher::session::DeskTarget::Version(
-                selectors[0][1].parse().map_err(|_| misuse())?,
-                selectors[0][2].parse().map_err(|_| misuse())?,
-            ),
-            "at" => crate::launcher::session::DeskTarget::At(
-                selectors[0][1].parse().map_err(|_| misuse())?,
-                selectors[0][2].parse().map_err(|_| misuse())?,
-            ),
-            _ => {
-                eprintln!("hirsel store: refused: NoArchive");
-                return Ok(1);
+        let target = if verb == "diff" {
+            if last {
+                crate::launcher::session::DeskTarget::DiffLast
+            } else {
+                let (Some(from_b), Some(to_b)) = (
+                    dev_boundary(&selectors[0], misuse)?,
+                    dev_boundary(&selectors[1], misuse)?,
+                ) else {
+                    eprintln!("hirsel store: refused: NoArchive");
+                    return Ok(1);
+                };
+                crate::launcher::session::DeskTarget::Diff(from_b, to_b)
+            }
+        } else {
+            match selectors[0][0].as_str() {
+                "latest" => crate::launcher::session::DeskTarget::Latest,
+                "version" => crate::launcher::session::DeskTarget::Version(
+                    selectors[0][1].parse().map_err(|_| misuse())?,
+                    selectors[0][2].parse().map_err(|_| misuse())?,
+                ),
+                "at" => crate::launcher::session::DeskTarget::At(
+                    selectors[0][1].parse().map_err(|_| misuse())?,
+                    selectors[0][2].parse().map_err(|_| misuse())?,
+                ),
+                _ => {
+                    eprintln!("hirsel store: refused: NoArchive");
+                    return Ok(1);
+                }
             }
         };
         let mut argv = vec![format!("served-{verb}")];

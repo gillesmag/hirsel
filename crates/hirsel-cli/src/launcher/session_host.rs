@@ -4,12 +4,50 @@ use super::{
 };
 use std::io;
 
+/// `store.DeskBoundary`: one boundary of a two-boundary dev diff target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeskBoundary {
+    Latest,
+    Version(u32, u64),
+    At(u32, u64),
+}
+
+impl DeskBoundary {
+    fn put(self, w: &mut Writer) {
+        match self {
+            Self::Latest => w.u32(0),
+            Self::Version(branch, version) => {
+                w.u32(1);
+                w.u32(branch);
+                w.u64(version);
+            }
+            Self::At(branch, ms) => {
+                w.u32(2);
+                w.u32(branch);
+                w.u64(ms);
+            }
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        Ok(match r.u32()? {
+            0 => Self::Latest,
+            1 => Self::Version(r.u32()?, r.u64()?),
+            2 => Self::At(r.u32()?, r.u64()?),
+            _ => return Err(malformed("desk boundary tag")),
+        })
+    }
+}
+
 /// `store.DeskTarget`: snapshot target when taking a new served desk pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeskTarget {
     Latest,
     Version(u32, u64),
     At(u32, u64),
+    Diff(DeskBoundary, DeskBoundary),
+    DiffLast,
+    DiffBase,
 }
 
 /// `runner.DeskAsker`: the host's operator, or a Caller by issuer and subject.
@@ -126,6 +164,13 @@ impl Wire for HostCommand {
                         w.u32(*branch);
                         w.u64(*ms);
                     }
+                    DeskTarget::Diff(from, to) => {
+                        w.u32(3);
+                        from.put(w);
+                        to.put(w);
+                    }
+                    DeskTarget::DiffLast => w.u32(4),
+                    DeskTarget::DiffBase => w.u32(5),
                 }
                 w.bytes(frame);
             }
@@ -182,6 +227,9 @@ impl Wire for HostCommand {
                     0 => DeskTarget::Latest,
                     1 => DeskTarget::Version(r.u32()?, r.u64()?),
                     2 => DeskTarget::At(r.u32()?, r.u64()?),
+                    3 => DeskTarget::Diff(DeskBoundary::get(r)?, DeskBoundary::get(r)?),
+                    4 => DeskTarget::DiffLast,
+                    5 => DeskTarget::DiffBase,
                     _ => return Err(malformed("desk target tag")),
                 },
                 r.bytes()?,

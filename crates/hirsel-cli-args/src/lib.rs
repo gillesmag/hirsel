@@ -451,8 +451,8 @@ commands! {
     "store rows", "store rows SOURCE COLLECTION [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] [--key KEY] [--lo KEY] [--hi KEY] [--limit N] [--json]", "Print a collection's rows in key order, each decoded by the schema it was written with, read-only beside a live writer or at an archive boundary. SOURCE is a store directory, an archive descriptor, or group:NAME[@INCARNATION] for a group its host serves.";
         Store(StoreOption), Pair: HELP, DeskAt as Once, DeskArchive as Once, DeskKey as Once, DeskLo as Once, DeskHi as Once, DeskLimit as Once, Json as Once, HostState as Once, Context as Once;
         exits Finite [] forwards;
-    "store diff", "store diff SOURCE --from SELECTOR --to SELECTOR [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]", "Print the rows that differ between two boundaries of a store, in one collection or in every collection.";
-        Store(StoreOption), OneOrPair: HELP, DeskFrom as Once, DeskTo as Once, DeskArchive as Once, DeskKind as Once, DeskExplain as Once, Json as Once;
+    "store diff", "store diff SOURCE (--from SELECTOR --to SELECTOR | --last) [COLLECTION] [--archive @ARCHIVE] [--kind added|removed|changed] [--explain] [--json]", "Print the rows that differ between two boundaries of a store, in one collection or in every collection.";
+        Store(StoreOption), OneOrPair: HELP, DeskFrom as Once, DeskTo as Once, DeskLast as Once, DeskArchive as Once, DeskKind as Once, DeskExplain as Once, Json as Once;
         exits Finite [] forwards;
     "store export", "store export SOURCE [COLLECTION…] [--state DIR | --context NAME] [--at SELECTOR] [--archive @ARCHIVE] --format jsonl|csv|parquet --out DIR [--since MANIFEST] [--json]", "Export the selected collections at one read-only Store boundary.";
         Store(StoreOption), Many: HELP, DeskAt as Once, DeskArchive as Once, DeskFormat as Once, DeskOut as Once, DeskSince as Once, Json as Once, HostState as Once, Context as Once;

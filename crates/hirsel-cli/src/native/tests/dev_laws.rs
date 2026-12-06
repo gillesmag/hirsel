@@ -20,6 +20,8 @@ use std::{
 
 #[path = "dev_commit_law.rs"]
 mod commit_law;
+#[path = "dev_diff_law.rs"]
+mod diff_law;
 #[path = "place_starter.rs"]
 mod place_starter;
 #[path = "dev_receipt_law.rs"]

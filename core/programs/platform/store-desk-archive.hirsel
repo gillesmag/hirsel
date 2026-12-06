@@ -303,22 +303,36 @@ fn diff_args(argv: Args, first: u64) -> Result[DiffArgs, Exit] {
     ))
 }
 
-fn session_catalog(
-    session: store.DeskSession,
+fn ask_catalog(
+    ask: Ask,
     err: scoped fn(String) waits,
 ) -> Result[List[store.desk_frame.Collection], Exit] waits {
-    match store.desk_local(
-        session,
-        Catalog,
-        scoped fn() -> store.desk_frame.Reply {
-            Refused(Malformed)
-        },
-    ) {
+    match ask(Catalog) {
         Ok(Cataloged(_, take collections)) => Ok(take collections),
         Ok(Refused(take r)) => Error(desk_refusal(err, refusal_text(r))),
         Ok(_) => Error(desk_refusal(err, "Malformed")),
         Error(take r) => Error(desk_refusal(err, refusal_text(r))),
     }
+}
+
+fn session_catalog(
+    session: store.DeskSession,
+    err: scoped fn(String) waits,
+) -> Result[List[store.desk_frame.Collection], Exit] waits {
+    ask_catalog(
+        scoped fn(
+            request: store.desk_frame.Request,
+        ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+            store.desk_local(
+                session,
+                request,
+                scoped fn() -> store.desk_frame.Reply {
+                    Refused(Malformed)
+                },
+            )
+        },
+        err,
+    )
 }
 
 fn find_collection(
@@ -460,8 +474,43 @@ fn diff_print(
     out: scoped fn(String) -> Result[(), Exit] waits,
     err: scoped fn(String) waits,
 ) -> Result[(), Exit] waits {
-    let before = session_catalog(from, err)?
-    let after = session_catalog(to, err)?
+    let ask_from = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+        store.desk_local(
+            from,
+            request,
+            scoped fn() -> store.desk_frame.Reply {
+                Refused(Malformed)
+            },
+        )
+    }
+    let ask_to = scoped fn(
+        request: store.desk_frame.Request,
+    ) -> Result[store.desk_frame.Reply, store.desk_frame.Refusal] waits {
+        store.desk_local(
+            to,
+            request,
+            scoped fn() -> store.desk_frame.Reply {
+                Refused(Malformed)
+            },
+        )
+    }
+    diff_print_with(ask_from, ask_to, shared, a, out, err)
+}
+
+fn diff_print_with(
+    from: Ask,
+    to: Ask,
+    shared: bool,
+    a: DiffArgs,
+    out: scoped fn(String) -> Result[(), Exit] waits,
+    err: scoped fn(String) waits,
+) -> Result[(), Exit] waits {
+    // Query `to` first so a served diff pins both boundaries (and refuses out-of-window
+    // boundaries) on the very first frame before reading `from`.
+    let after = ask_catalog(to, err)?
+    let before = ask_catalog(from, err)?
     let mut names: List[String] = list.new()
     if let Some(one) = a.collection {
         list.push(mut names, clone(one))
@@ -536,7 +585,7 @@ fn diff_print(
         }
         let mut merged = !shared || !has_from || !has_to
         if !merged {
-            match store.desk_diff_changes(from, to, name, visit) {
+            match store.desk_diff_changes_with(from, to, name, visit) {
                 Ok(done) => {
                     merged = !done
                 },
@@ -547,7 +596,16 @@ fn diff_print(
                 continue
             }
         }
-        match store.desk_diff_merge(from, to, name, has_from, has_to, Unbounded, Unbounded, visit) {
+        match store.desk_diff_merge_with(
+            from,
+            to,
+            name,
+            has_from,
+            has_to,
+            Unbounded,
+            Unbounded,
+            visit,
+        ) {
             Ok(_) => {},
             Error(_) if !cell.get(printed) => return Error(Exit(status: 1u8)),
             Error(r) => return Error(desk_refusal(err, refusal_text(r))),

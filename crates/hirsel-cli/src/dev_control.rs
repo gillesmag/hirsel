@@ -27,6 +27,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "dev_control_desk.rs"]
+mod desk;
+pub(crate) use desk::desk_exchange;
+
 const RECEIPTS: usize = 64;
 const MESSAGE_BYTES: u64 = 8192;
 const DESK_PREFIX: &[u8] = b"desk ";
@@ -337,7 +341,7 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     let max_read = (crate::operator::MAX_FRAME as u64).max(MESSAGE_BYTES);
     (&mut peer).take(max_read).read_to_end(&mut request)?;
     if let Some(body) = request.strip_prefix(DESK_PREFIX) {
-        return serve_desk(peer, state, body);
+        return desk::serve(peer, state, body);
     }
     if request == served::REQUEST {
         let current = state.served.lock().unwrap().clone();
@@ -393,127 +397,6 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
     reply["addresses"] = (*state.addresses).clone();
     serde_json::to_writer(&mut peer, &reply)?;
     Ok(())
-}
-
-fn serve_desk(mut peer: UnixStream, state: &State, body: &[u8]) -> io::Result<()> {
-    use crate::launcher::session::DeskTarget;
-    if body.len() < DESK_HEADER_BYTES {
-        peer.write_all(&[1u8])?;
-        peer.write_all(b"Malformed: truncated dev desk request")?;
-        return Ok(());
-    }
-    let pin = u64::from_be_bytes(body[0..8].try_into().unwrap());
-    let branch = u32::from_be_bytes(body[9..13].try_into().unwrap());
-    let value = u64::from_be_bytes(body[13..21].try_into().unwrap());
-    let target = match body[8] {
-        0 => DeskTarget::Latest,
-        1 => DeskTarget::Version(branch, value),
-        2 => DeskTarget::At(branch, value),
-        _ => {
-            peer.write_all(&[1u8])?;
-            peer.write_all(b"Malformed: unknown dev desk target")?;
-            return Ok(());
-        }
-    };
-    let endpoint = state.desk.lock().unwrap().clone();
-    let Some(endpoint) = endpoint else {
-        peer.write_all(&[1u8])?;
-        peer.write_all(b"Conflict: no serving Place in dev session")?;
-        return Ok(());
-    };
-    let ask = state.desk_ask.fetch_add(1, Ordering::Relaxed) + 1;
-    let frame = body[DESK_HEADER_BYTES..].to_vec();
-    match endpoint.exchange(ask, pin, target, frame, IO_WAIT) {
-        Ok((answered, reply)) => {
-            peer.write_all(&[0u8])?;
-            peer.write_all(&answered.to_be_bytes())?;
-            peer.write_all(&reply)?;
-        }
-        Err(detail) => {
-            peer.write_all(&[1u8])?;
-            peer.write_all(detail.as_bytes())?;
-        }
-    }
-    Ok(())
-}
-
-/// Sends one `store.desk_frame` request to a live `hirsel dev` session's serving Place over
-/// its UID-verified control socket and returns `(pin, reply_bytes)`.
-pub(crate) fn desk_exchange(
-    directory: &str,
-    pin: u64,
-    target: crate::launcher::session::DeskTarget,
-    frame: &[u8],
-) -> Result<(u64, Vec<u8>), (String, i32)> {
-    use crate::launcher::session::DeskTarget;
-    const UNAVAILABLE: i32 = 75;
-    let project = fs::canonicalize(directory).map_err(|e| {
-        (
-            format!("refused: invalid dev directory {directory}: {e}"),
-            1,
-        )
-    })?;
-    let socket = socket_path(&project)
-        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
-    let mut stream = match at_socket(&socket, |p| UnixStream::connect(p)) {
-        Ok(stream) => stream,
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return Err((
-                format!(
-                    "temporarily unavailable: no live hirsel dev session for {}",
-                    project.display()
-                ),
-                UNAVAILABLE,
-            ));
-        }
-        Err(e) => return Err((format!("temporarily unavailable: {e}"), UNAVAILABLE)),
-    };
-    let peer = hirsel_host_tools::peer_uid(&stream)
-        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
-    if peer != crate::operator::operator_uid() {
-        return Err(("refused: dev socket has a different peer UID".into(), 1));
-    }
-    hirsel_host_tools::socket_option(stream.set_read_timeout(Some(IO_WAIT)))
-        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
-    hirsel_host_tools::socket_option(stream.set_write_timeout(Some(IO_WAIT)))
-        .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
-    let (tag, branch, value) = match target {
-        DeskTarget::Latest => (0u8, 0u32, 0u64),
-        DeskTarget::Version(b, v) => (1u8, b, v),
-        DeskTarget::At(b, ms) => (2u8, b, ms),
-    };
-    let mut payload = Vec::with_capacity(DESK_PREFIX.len() + DESK_HEADER_BYTES + frame.len());
-    payload.extend_from_slice(DESK_PREFIX);
-    payload.extend_from_slice(&pin.to_be_bytes());
-    payload.push(tag);
-    payload.extend_from_slice(&branch.to_be_bytes());
-    payload.extend_from_slice(&value.to_be_bytes());
-    payload.extend_from_slice(frame);
-    let mut response = Vec::new();
-    let max_reply = (crate::operator::MAX_FRAME as u64) + 16;
-    (|| -> io::Result<()> {
-        stream.write_all(&payload)?;
-        stream.shutdown(std::net::Shutdown::Write)?;
-        stream.take(max_reply).read_to_end(&mut response)?;
-        Ok(())
-    })()
-    .map_err(|e| (format!("temporarily unavailable: {e}"), UNAVAILABLE))?;
-    match response.split_first() {
-        Some((0, rest)) if rest.len() >= 8 => {
-            let answered = u64::from_be_bytes(rest[..8].try_into().unwrap());
-            Ok((answered, rest[8..].to_vec()))
-        }
-        Some((1, detail)) => Err((format!("refused: {}", String::from_utf8_lossy(detail)), 1)),
-        _ => Err((
-            "temporarily unavailable: dev session closed the desk connection".into(),
-            UNAVAILABLE,
-        )),
-    }
 }
 
 fn query(socket: &Path, request: &[u8]) -> Result<Option<Value>, Failure> {
@@ -800,7 +683,10 @@ mod tests {
     use super::*;
     use crate::launcher::{
         dev::DevEndpoint,
-        session::{DeskAsker, DeskNote, DeskTarget, HostCommand, HostReply, Wire, write_frame},
+        session::{
+            DeskAsker, DeskBoundary, DeskNote, DeskTarget, HostCommand, HostReply, Wire,
+            write_frame,
+        },
     };
 
     #[test]
@@ -879,6 +765,27 @@ mod tests {
                 DeskTarget::At(0, 1_700_000_000_000),
                 b"stats".to_vec(),
             ),
+            HostCommand::DeskAt(
+                10,
+                DeskAsker::Operator,
+                0,
+                DeskTarget::Diff(DeskBoundary::Version(0, 4), DeskBoundary::Version(0, 5)),
+                b"cat".to_vec(),
+            ),
+            HostCommand::DeskAt(
+                11,
+                DeskAsker::Operator,
+                0,
+                DeskTarget::DiffLast,
+                b"cat".to_vec(),
+            ),
+            HostCommand::DeskAt(
+                12,
+                DeskAsker::Operator,
+                99,
+                DeskTarget::DiffBase,
+                b"get".to_vec(),
+            ),
         ] {
             let encoded = cmd.encode();
             let decoded = HostCommand::decode(&encoded).unwrap();
@@ -904,7 +811,13 @@ mod tests {
         state.set_desk(Some(DeskEndpoint::Dedicated(endpoint)));
 
         let responder = thread::spawn(move || {
-            for expected_target in [DeskTarget::Version(0, 5), DeskTarget::Latest] {
+            for expected_target in [
+                DeskTarget::Version(0, 5),
+                DeskTarget::Latest,
+                DeskTarget::Diff(DeskBoundary::Version(0, 4), DeskBoundary::Latest),
+                DeskTarget::DiffLast,
+                DeskTarget::DiffBase,
+            ] {
                 let raw = read_test_frame(&mut theirs);
                 let HostCommand::DeskAt(ask, asker, pin, target, frame) =
                     HostCommand::decode(&raw).unwrap()
@@ -937,6 +850,24 @@ mod tests {
         let (pin2, reply2) = desk_exchange(path, pin, DeskTarget::Latest, b"p2").unwrap();
         assert_eq!(pin2, 99);
         assert_eq!(reply2, b"reply:p2");
+
+        let (pin3, reply3) = desk_exchange(
+            path,
+            0,
+            DeskTarget::Diff(DeskBoundary::Version(0, 4), DeskBoundary::Latest),
+            b"diff",
+        )
+        .unwrap();
+        assert_eq!(pin3, 99);
+        assert_eq!(reply3, b"reply:diff");
+
+        let (pin4, reply4) = desk_exchange(path, 0, DeskTarget::DiffLast, b"last").unwrap();
+        assert_eq!(pin4, 99);
+        assert_eq!(reply4, b"reply:last");
+
+        let (pin5, reply5) = desk_exchange(path, pin4, DeskTarget::DiffBase, b"base").unwrap();
+        assert_eq!(pin5, 99);
+        assert_eq!(reply5, b"reply:base");
 
         responder.join().unwrap();
         state.set_desk(None);

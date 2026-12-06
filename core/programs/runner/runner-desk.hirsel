@@ -30,12 +30,13 @@ pub type DeskNote: codec + send {
     refused: bool
 }
 
-/// The head's answer to a desk frame: the pin it reads at, a Reader, that pin's Snapshot
-/// and the Place's per-frame bounds.
+/// The head's answer to a desk frame: the pin it reads at, a Reader, that pin's Snapshot,
+/// an optional base Snapshot for two-boundary diffs, and the Place's per-frame bounds.
 pub type DeskGrant: send {
     pin: u64,
     reader: store.Reader,
     at: store.Snapshot,
+    base: Option[store.Snapshot],
     most: store.DeskBounds
 }
 
@@ -91,8 +92,15 @@ fn head_desk[G: send, H: shareable + inert + send](
     let (
         number,
         at,
+        base,
     ) = store.desk_lease_target(mut head.desk.pins, head.desk.timeline, head.db, pin, target)?
-    Ok(DeskGrant(pin: number, reader: take reader, at: take at, most: head.desk.most))
+    Ok(DeskGrant(
+        pin: number,
+        reader: take reader,
+        at: take at,
+        base: take base,
+        most: head.desk.most,
+    ))
 }
 
 fn host_desk(
@@ -209,12 +217,24 @@ pub fn desk_frame_at(
             Ok(DeskCommand(pin, target, take answer))
         },
     )
-    let DeskGrant(pin: leased_pin, reader: take reader, at: take at, most) = match take leased {
+    let DeskGrant(
+        pin: leased_pin,
+        reader: take reader,
+        at: take at,
+        base: take base,
+        most,
+    ) = match take leased {
         Some(Ok(take grant)) => take grant,
         Some(Error(take why)) => return desk_refused(take note, take why),
         None => return desk_refused(take note, Busy),
     }
-    let session = match store.desk_session_bounded(take reader, take at, most) {
+    let opened = match take base {
+        Some(
+            take from_snap,
+        ) => store.desk_session_from_bounded(take reader, take at, take from_snap, most),
+        None => store.desk_session_bounded(take reader, take at, most),
+    }
+    let session = match take opened {
         Ok(take s) => take s,
         Error(e) => {
             note.refused = true

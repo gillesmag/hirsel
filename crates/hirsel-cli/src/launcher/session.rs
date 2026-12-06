@@ -624,7 +624,7 @@ impl Wire for Launch {
 
 #[path = "session_host.rs"]
 mod session_host;
-pub(crate) use session_host::{DeskAsker, DeskNote, DeskTarget};
+pub(crate) use session_host::{DeskAsker, DeskBoundary, DeskNote, DeskTarget};
 
 #[path = "admission.rs"]
 mod admission;

@@ -21,6 +21,8 @@ const UNAVAILABLE: i32 = 75;
 const RECORD_TEXT: u8 = 0;
 /// A record holding one request frame's body.
 const RECORD_ASK: u8 = 1;
+/// A record holding one request frame's body for a two-boundary diff's base (`from`) snapshot.
+const RECORD_ASK_FROM: u8 = 2;
 
 /// Where the host is: a state directory on this machine, or a pinned context.
 enum Host {
@@ -138,7 +140,7 @@ pub(super) fn run_with_output(
     }
     run_helper(
         argv,
-        |pin, body| match host.ask(&Ask::Desk(name.clone(), incarnation, pin, body)) {
+        |pin, _from, body| match host.ask(&Ask::Desk(name.clone(), incarnation, pin, body)) {
             Ok(Answer::Desk(group, answered, reply)) => {
                 if group.name != name
                     || incarnation.is_some_and(|expected| group.incarnation != expected)
@@ -164,8 +166,13 @@ pub(crate) fn run_dev(
 ) -> Result<i32, Error> {
     run_helper(
         argv,
-        |pin, body| {
-            crate::request::launch::dev::control::desk_exchange(directory, pin, target, &body)
+        |pin, from, body| {
+            let effective = if from {
+                crate::launcher::session::DeskTarget::DiffBase
+            } else {
+                target
+            };
+            crate::request::launch::dev::control::desk_exchange(directory, pin, effective, &body)
                 .map_err(|(why, code)| Stop(why, code))
         },
         write_text,
@@ -174,7 +181,7 @@ pub(crate) fn run_dev(
 
 fn run_helper(
     argv: &[String],
-    mut exchange: impl FnMut(u64, Vec<u8>) -> Result<(u64, Vec<u8>), Stop>,
+    mut exchange: impl FnMut(u64, bool, Vec<u8>) -> Result<(u64, Vec<u8>), Stop>,
     mut output: impl FnMut(u8, &[u8]) -> Result<(), Error>,
 ) -> Result<i32, Error> {
     let slot = empty_slot()?;
@@ -191,8 +198,9 @@ fn run_helper(
     let mut output_error = None;
     while let Some((tag, body)) = read_record(&mut from_helper)? {
         match tag {
-            RECORD_ASK => {
-                let reply = match exchange(pin, body) {
+            RECORD_ASK | RECORD_ASK_FROM => {
+                let from = tag == RECORD_ASK_FROM;
+                let reply = match exchange(pin, from, body) {
                     Ok((answered, reply)) => {
                         if answered != 0 {
                             pin = answered;

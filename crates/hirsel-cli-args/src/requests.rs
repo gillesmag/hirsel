@@ -429,6 +429,7 @@ pub enum StoreOption {
     DeskArchive(String),
     DeskFrom(String),
     DeskTo(String),
+    DeskLast,
     DeskKind(String),
     DeskExplain,
     DeskFormat(String),
