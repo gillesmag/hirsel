@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the joining host's systemd installer on a fresh VM with a separate Fleet controller."""
+import base64
 import hashlib
 import hmac
 import itertools
@@ -50,17 +51,33 @@ def sealing_recipient(root):
     return x25519_base(hmac.digest(prk, b'secret recipient\x01', 'sha256'))
 
 
+HEX_PAIRS = re.compile(rb'(?:(?:0[xX]|\\x)?[0-9a-fA-F]{2}[\s:,;._-]{0,3}){32,}')
+BASE64 = re.compile(rb'[A-Za-z0-9+/_-]{43,}')
+
+
 def root_candidates(data):
-    """Every 32-byte value `data` holds raw, as hex, or as a JSON byte array."""
-    for at in range(len(data) - 31):
-        yield data[at:at + 32]
+    """Every 32-byte value `data` holds raw, as hex (with or without separators), as
+    base64 at any alignment, or as a JSON byte array."""
+    def windows(blob):
+        return (blob[at:at + 32] for at in range(len(blob) - 31))
+
+    yield from windows(data)
     for text in re.findall(rb'(?=([0-9a-fA-F]{64}))', data):
         yield bytes.fromhex(text.decode())
+    for run in HEX_PAIRS.findall(data):
+        for parity in (0, 1):
+            digits = re.sub(rb'0[xX]|\\x|[^0-9a-fA-F]', b'', run)[parity:]
+            yield from windows(bytes.fromhex(digits[:len(digits) & ~1].decode()))
+    for run in BASE64.findall(data):
+        standard = run.replace(b'-', b'+').replace(b'_', b'/')
+        for shift in range(4):
+            text = standard[shift:]
+            text = text[:len(text) - (len(text) % 4 == 1)]
+            yield from windows(base64.b64decode(text + b'=' * (-len(text) % 4)))
     for array in re.findall(rb'\[([0-9,\s]+)\]', data):
         values = [int(v) for v in array.split(b',') if v.strip()]
         if all(v < 256 for v in values):
-            for at in range(len(values) - 31):
-                yield bytes(values[at:at + 32])
+            yield from windows(bytes(values))
 
 
 def exercise(hirsel):
@@ -92,7 +109,8 @@ def exercise(hirsel):
             else:
                 assert result.returncode and refused in result.stderr, result.stderr
                 assert not STATE.exists() and not credentials.exists() and not any(UNITS.glob('hirsel*'))
-                assert not any(STATE.parent.glob('.hirsel-*')), list(STATE.parent.glob('.hirsel-*'))
+                left = [p for p in STATE.parent.glob('.hirsel-*') if p.name != '.hirsel-credentials.lock']
+                assert not left, left
 
         def interrupted(call, point, token):
             return subprocess.run(['strace', '-qq', '-o', '/dev/null', '-e', f'trace={call}',
@@ -224,25 +242,42 @@ def exercise(hirsel):
             assert any(not enrolled for *_, enrolled in committed), \
                 f'no kill landed between the controller commit and the enrollment record: {committed}'
 
-            # Kill the installer at each fsync until its pending state is published. No
-            # published or staged file may hold the host's sealing root in a readable form.
+            # Kill the installer at each fsync it makes, from the first through the one
+            # after which the host state is published. No file the installer has written
+            # by any of those points may hold the host's sealing root in a readable form.
             reset()
             token = invite()
-            for point in itertools.count(1):
+            seen = {}
+            # Each run starts from the phase the last kill left, so the count restarts
+            # there: every fsync of prepare, then of resume, is a kill point.
+            def phase():
+                return credentials.exists(), (credentials / 'pending-host/fleet/enrollment').exists()
+
+            start, point, kills = phase(), 0, 0
+            while True:
+                point = 1 if phase() != start else point + 1
+                start = phase()
                 killed = interrupted('fsync', point, token)
-                assert killed.returncode == -signal.SIGKILL, (point, killed.stderr)
-                if credentials.exists():
+                kills += 1
+                print(f'fsync {point} from {start}: exit {killed.returncode}', flush=True)
+                for top in [credentials, STATE, *STATE.parent.glob('.hirsel-*')]:
+                    for path in top.rglob('*') if top.is_dir() else [top]:
+                        if path.is_file():
+                            data = path.read_bytes()
+                            seen.setdefault(hashlib.sha256(data).digest(), (point, path, data))
+                if killed.returncode != -signal.SIGKILL or STATE.exists():
                     break
-            pending = {path: path.read_bytes() for top in [credentials, *STATE.parent.glob('.hirsel-*')]
-                       for path in top.rglob('*') if path.is_file()}
             up(token)
             status = run('runuser', '-u', 'hirsel', '--', hirsel, 'secret', 'status', '--state', STATE)
             recipient = bytes.fromhex(dict(v.split('=') for v in status.split())['recipient'])
-            print(f'scanning {sum(map(len, pending.values()))} bytes in {len(pending)} pending files'
-                  f' published at fsync {point}', flush=True)
-            for path, data in pending.items():
-                assert not any(sealing_recipient(v) == recipient for v in root_candidates(data)), \
-                    f'{path} holds the host sealing root'
+            print(f'scanning {sum(len(d) for *_, d in seen.values())} bytes in {len(seen)} distinct'
+                  f' files written across {kills} kills', flush=True)
+            checked = set()
+            for at, path, data in seen.values():
+                fresh = set(root_candidates(data)) - checked
+                assert not any(sealing_recipient(v) == recipient for v in fresh), \
+                    f'{path} holds the host sealing root at fsync {at}'
+                checked |= fresh
             reset()
             known = {n['node'] for n in roster()}
             unknown = invite()

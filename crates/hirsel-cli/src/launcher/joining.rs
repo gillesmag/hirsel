@@ -185,8 +185,17 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
         return Err("invalid Fleet join token".into());
     }
     let config = Path::new(super::up::KEY_CONFIG);
+    // `KEY_CONFIG` and its siblings have fixed names whatever `--units` names, so one
+    // fixed lock beside them serialises every join on this host.
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(sibling(config, "lock")?)?;
+    lock.lock()?;
     // A refusal killed while it removed the pending state left only this name.
-    clear(&sibling(config, "trash")?)?;
+    retire(&sibling(config, "trash")?)?;
     let invitation: [u8; 32] = Sha256::digest(token.as_bytes()).into();
     if state.try_exists()? {
         let known = Enrollment::read(state)
@@ -287,12 +296,9 @@ fn resume(config: &Path, state: &Path, token: &str, invitation: [u8; 32]) -> Res
             // rename retires all of it; a kill after that leaves only the trash, which the
             // next attempt sweeps.
             let trash = sibling(config, "trash")?;
-            let parent = config
-                .parent()
-                .ok_or("host sealing directory needs a parent")?;
             fs::rename(config, &trash)?;
-            sync_dir(parent)?;
-            clear(&trash)?;
+            sync_dir(parent(config)?)?;
+            retire(&trash)?;
             return Err(error);
         }
         response => response?,
@@ -339,6 +345,21 @@ fn finish(config: &Path, pending: &Path, state: &Path) -> Result<(), Error> {
     sync_dir(config)?;
     // Syncs both `parent` (the new name) and `config` (the old one).
     Ok(durable_publish_new(pending, state)?)
+}
+
+fn parent(path: &Path) -> io::Result<&Path> {
+    path.parent()
+        .ok_or_else(|| io::Error::other("host sealing directory needs a parent"))
+}
+
+// Delete a retired tree and sync its parent, so a power loss cannot bring back the host
+// key and sealed root it held.
+fn retire(trash: &Path) -> io::Result<()> {
+    if trash.symlink_metadata().is_ok() {
+        clear(trash)?;
+        sync_dir(parent(trash)?)?;
+    }
+    Ok(())
 }
 
 fn remove_file(path: &Path) -> io::Result<()> {
