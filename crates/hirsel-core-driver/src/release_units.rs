@@ -142,10 +142,7 @@ impl CheckProduct {
                         anchored: &[DefPath],
                         memo: ContentHash,
                         made: Option<Made>| UnitRow {
-            record: instance
-                .product
-                .as_ref()
-                .map_or_else(ContentHash::default, |product| product.record),
+            record: instance.product.as_ref().map(|product| product.record),
             body: instance.body,
             function: instance.function,
             values: instance.values.clone(),

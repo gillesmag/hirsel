@@ -26,7 +26,8 @@ pub(crate) struct ReleaseTable {
 /// body, function and value hashes, and the files its anchored items are in.
 /// Equal inputs make an equal annex, as sites resolve by file path and offset.
 pub(super) struct UnitRow {
-    pub(super) record: ContentHash,
+    /// None for a glue instance, which has no published definition.
+    pub(super) record: Option<ContentHash>,
     pub(super) body: ContentHash,
     pub(super) function: hirsel_core_ir::FuncId,
     pub(super) values: crate::instances::Bindings,
@@ -55,8 +56,9 @@ impl UnitRow {
         instance: &InstanceBody,
         request: &BTreeMap<&str, ContentHash>,
     ) -> bool {
-        self.record != ContentHash::default()
-            && record(instance) == Some(self.record)
+        // An unframed definition has no record yet to compare.
+        self.record != Some(ContentHash::default())
+            && record(instance) == self.record
             && instance.body == self.body
             && instance.function == self.function
             && instance.values == self.values
