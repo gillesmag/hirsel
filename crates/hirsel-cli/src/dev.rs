@@ -44,6 +44,11 @@ mod proxy;
 pub(crate) mod served;
 #[path = "dev_session.rs"]
 mod session;
+#[cfg(test)]
+#[path = "dev_session_tests.rs"]
+mod session_tests;
+#[path = "dev_sse.rs"]
+mod sse;
 #[path = "dev_telemetry.rs"]
 pub(crate) mod telemetry;
 #[path = "dev_transport.rs"]
@@ -155,6 +160,7 @@ struct Supervisor<'a> {
     current: session::Current,
     channel: channel::DevChannel,
     cycle_started: Option<std::time::Instant>,
+    last_describe: Option<Arc<Describe>>,
     active: Option<Serving>,
     locator: directory::Locator,
     announced: bool,
@@ -276,6 +282,13 @@ impl Supervisor<'_> {
         self.locator.pending = None;
         self.directory.save(&self.locator)?;
         let number = image.reference.number;
+        let schema_changed = match (self.last_describe.as_deref(), image.describe.as_deref()) {
+            (Some(old), Some(new)) => session::schema_changed(old, new),
+            _ => false,
+        };
+        if let Some(describe) = &image.describe {
+            self.last_describe = Some(Arc::clone(describe));
+        }
         let release = image
             .describe
             .clone()
@@ -331,6 +344,11 @@ impl Supervisor<'_> {
             .cycle_started
             .take()
             .map_or(0, |started| started.elapsed().as_millis() as u64);
+        if schema_changed {
+            // The open page holds the old codecs; this generation already serves.
+            self.channel.emit_schema_changed(number);
+            self.channel.emit_reload("schema-changed", Some(number));
+        }
         self.channel.emit_activated(number, elapsed_ms);
         self.lifecycle(
             "Serving",
@@ -912,6 +930,7 @@ fn serve_place(
         current,
         channel,
         cycle_started: None,
+        last_describe: None,
         active: None,
         locator,
         announced: false,

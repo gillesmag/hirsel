@@ -1,0 +1,500 @@
+use super::session::{self, Current, Release, Releases};
+use hirsel_client::{
+    codec::{decode, encode},
+    protocol::{
+        CallCredit, Caller, Entry, Fault, Frame, Outcome, Part, PartKind, Recovery, SUBPROTOCOL,
+        StoreId, Want, WindowWant,
+    },
+};
+use hirsel_sdk::{Describe, EntryKind, Exported, Schema};
+use std::{
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+
+fn upgrade_heads() -> (String, String) {
+    let request = format!(
+        "GET /hirsel HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
+    );
+    let switching = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
+         Sec-WebSocket-Protocol: {SUBPROTOCOL}\r\n\r\n"
+    );
+    (request, switching)
+}
+
+fn entry_id(sig: &str) -> Vec<u8> {
+    let mut out = vec![hirsel_core_ids::CODE_IDENTITY_VERSION];
+    out.extend_from_slice(sig.as_bytes());
+    out
+}
+
+fn exported(
+    kind: EntryKind,
+    sig: &str,
+    args_fp: u64,
+    result_fp: u64,
+    recovery: Option<hirsel_sdk::Recovery>,
+) -> Exported {
+    Exported {
+        kind,
+        identity: entry_id(sig),
+        args: Vec::new(),
+        result: Vec::new(),
+        recovery,
+        reply_max: 0,
+        reads: None,
+        args_fp,
+        result_fp,
+        revision: vec![1; 32],
+        slots: Vec::new(),
+        value: Vec::new(),
+    }
+}
+
+fn describe_with(exported: Vec<Exported>) -> Arc<Describe> {
+    Arc::new(Describe {
+        digest: vec![1; 32],
+        target: "x86_64-unknown-linux-gnu".into(),
+        n_place: 1024,
+        revision: vec![2; 32],
+        exported,
+        tables: Vec::new(),
+        bindings: Vec::new(),
+        hooks: Vec::new(),
+        bucket_cutover: false,
+        sizing: None,
+    })
+}
+
+fn write_ws_frame(stream: &mut TcpStream, masked: bool, opcode: u8, payload: &[u8]) {
+    let mut head = vec![0x80 | opcode];
+    let flag = if masked { 0x80 } else { 0 };
+    if payload.len() < 126 {
+        head.push(flag | payload.len() as u8);
+    } else {
+        head.push(flag | 126);
+        head.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    }
+    if masked {
+        head.extend_from_slice(&[0, 0, 0, 0]);
+    }
+    stream.write_all(&head).unwrap();
+    stream.write_all(payload).unwrap();
+}
+
+fn read_ws_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+    let mut h = [0u8; 2];
+    stream.read_exact(&mut h).unwrap();
+    let opcode = h[0] & 0x0f;
+    let masked = h[1] & 0x80 != 0;
+    let len = match h[1] & 0x7f {
+        126 => {
+            let mut ext = [0u8; 2];
+            stream.read_exact(&mut ext).unwrap();
+            u16::from_be_bytes(ext) as usize
+        }
+        127 => {
+            let mut ext = [0u8; 8];
+            stream.read_exact(&mut ext).unwrap();
+            u64::from_be_bytes(ext) as usize
+        }
+        n => n as usize,
+    };
+    let mask = if masked {
+        let mut m = [0u8; 4];
+        stream.read_exact(&mut m).unwrap();
+        Some(m)
+    } else {
+        None
+    };
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload).unwrap();
+    if let Some(m) = mask {
+        for (i, b) in payload.iter_mut().enumerate() {
+            *b ^= m[i % 4];
+        }
+    }
+    (opcode, payload)
+}
+
+fn welcome_frame() -> Frame {
+    Frame::Welcome(
+        Caller {
+            issuer: 1,
+            subject: b"local".to_vec(),
+        },
+        1,
+        CallCredit {
+            calls: 8,
+            byte_count: 65536,
+            share_calls: 4,
+            share_bytes: 32768,
+        },
+        65536,
+        65536,
+        vec![1; 32],
+        "x86_64-unknown-linux-gnu".into(),
+        1024,
+        0,
+        0,
+        StoreId { hi: 1, lo: 2 },
+        0,
+    )
+}
+
+#[test]
+fn rejoin_rebinds_room_transact_compute_preserves_set_and_ends_incompatible_subs() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (relay, _) = listener.accept().unwrap();
+    let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+    let backend_addr = backend.local_addr().unwrap();
+
+    let v1 = describe_with(vec![
+        exported(EntryKind::Query, "pkg/main/q(v1)", 10, 20, None),
+        exported(EntryKind::Room, "pkg/main/lobby(v1)", 30, 40, None),
+        exported(
+            EntryKind::Transact,
+            "pkg/main/write(v1)",
+            50,
+            60,
+            Some(hirsel_sdk::Recovery::Recovered),
+        ),
+        exported(EntryKind::Compute, "pkg/main/calc(v1)", 70, 80, None),
+    ]);
+    let v2 = describe_with(vec![
+        // Query result_fp changed (20 -> 21): incompatible, must not forge result_fp.
+        exported(EntryKind::Query, "pkg/main/q(v2)", 10, 21, None),
+        // Room, Transact, Compute changed identity suffix but kept exact fps + recovery.
+        exported(EntryKind::Room, "pkg/main/lobby(v2)", 30, 40, None),
+        exported(
+            EntryKind::Transact,
+            "pkg/main/write(v2)",
+            50,
+            60,
+            Some(hirsel_sdk::Recovery::Recovered),
+        ),
+        exported(EntryKind::Compute, "pkg/main/calc(v2)", 70, 80, None),
+    ]);
+    assert!(session::schema_changed(&v1, &v2));
+
+    let current = Releases::for_member("app");
+    current
+        .lock()
+        .unwrap()
+        .publish(Some(Release::Place(Arc::clone(&v1))));
+    let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
+    let serving = thread::spawn({
+        let current = Arc::clone(&current);
+        move || session::serve(relay, backend_addr, current, None, codec).map_err(|e| e.to_string())
+    });
+
+    let (request, switching) = upgrade_heads();
+    client.write_all(request.as_bytes()).unwrap();
+    let (mut place1, _) = backend.accept().unwrap();
+    for s in [&client, &place1] {
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    }
+    place1.read_exact(&mut vec![0; request.len()]).unwrap();
+    place1.write_all(switching.as_bytes()).unwrap();
+    client.read_exact(&mut vec![0; switching.len()]).unwrap();
+
+    // Client sends Hello with 4 wants, receives Welcome + 4 Ready, subscribes to q (sub 1, slot 0)
+    // and lobby (sub 2, slot 1), and sets room presence state on sub 2.
+    let hello = Frame::Hello(
+        vec![
+            Want {
+                identity: entry_id("pkg/main/q(v1)"),
+                args_fp: 10,
+                result_fp: 20,
+                recovery: None,
+            },
+            Want {
+                identity: entry_id("pkg/main/lobby(v1)"),
+                args_fp: 30,
+                result_fp: 40,
+                recovery: None,
+            },
+            Want {
+                identity: entry_id("pkg/main/write(v1)"),
+                args_fp: 50,
+                result_fp: 60,
+                recovery: Some(Recovery::Recovered),
+            },
+            Want {
+                identity: entry_id("pkg/main/calc(v1)"),
+                args_fp: 70,
+                result_fp: 80,
+                recovery: None,
+            },
+        ],
+        WindowWant {
+            calls: 4,
+            byte_count: 1024,
+            head_bytes: 256,
+        },
+        None,
+    );
+    write_ws_frame(&mut client, true, 2, &encode(&hello).unwrap());
+    let (_, raw_hello) = read_ws_frame(&mut place1);
+    assert!(matches!(
+        decode::<Frame>(&raw_hello).unwrap(),
+        Frame::Hello(..)
+    ));
+
+    write_ws_frame(&mut place1, false, 2, &encode(&welcome_frame()).unwrap());
+    for slot in 0..4u32 {
+        write_ws_frame(
+            &mut place1,
+            false,
+            2,
+            &encode(&Frame::Placed(Entry::Ready(slot))).unwrap(),
+        );
+    }
+    for _ in 0..5 {
+        let _ = read_ws_frame(&mut client);
+    }
+
+    // Subscribe to Query (sub 1, slot 0) and Room (sub 2, slot 1), plus Set presence on sub 2.
+    let sub_q = Frame::Subscribe(1, 0, vec![], None, None, None);
+    let sub_room = Frame::Subscribe(2, 1, vec![], None, None, None);
+    let set_room = Frame::Set(2, Some(vec![7, 9]));
+    for f in [&sub_q, &sub_room, &set_room] {
+        write_ws_frame(&mut client, true, 2, &encode(f).unwrap());
+        let _ = read_ws_frame(&mut place1);
+    }
+
+    // Simulate incompatible resident switch: Place closes with 1012 and v2 publishes.
+    current.lock().unwrap().switching(true);
+    write_ws_frame(&mut place1, false, 8, &1012u16.to_be_bytes());
+    let _ = read_ws_frame(&mut place1);
+    drop(place1);
+    current
+        .lock()
+        .unwrap()
+        .publish(Some(Release::Place(Arc::clone(&v2))));
+
+    // Second backend accepts rejoin.
+    let (mut place2, _) = backend.accept().unwrap();
+    place2
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    place2.read_exact(&mut vec![0; request.len()]).unwrap();
+    place2.write_all(switching.as_bytes()).unwrap();
+
+    // Verify replayed Hello: slot 0 kept old identity & result_fp=20 (NOT forged to 21!),
+    // while Room (slot 1), Transact (slot 2), Compute (slot 3) rebound to v2 identities.
+    let (_, raw_rejoin_hello) = read_ws_frame(&mut place2);
+    let Frame::Hello(wants, _, _) = decode::<Frame>(&raw_rejoin_hello).unwrap() else {
+        panic!("expected Hello on rejoin");
+    };
+    assert_eq!(wants[0].identity, entry_id("pkg/main/q(v1)"));
+    assert_eq!(wants[0].result_fp, 20);
+    assert_eq!(wants[1].identity, entry_id("pkg/main/lobby(v2)"));
+    assert_eq!(wants[2].identity, entry_id("pkg/main/write(v2)"));
+    assert_eq!(wants[3].identity, entry_id("pkg/main/calc(v2)"));
+
+    // Place2 answers Welcome, Gone for slot 0, Ready for slots 1..3.
+    write_ws_frame(&mut place2, false, 2, &encode(&welcome_frame()).unwrap());
+    write_ws_frame(
+        &mut place2,
+        false,
+        2,
+        &encode(&Frame::Placed(Entry::Gone)).unwrap(),
+    );
+    for slot in 1..4u32 {
+        write_ws_frame(
+            &mut place2,
+            false,
+            2,
+            &encode(&Frame::Placed(Entry::Ready(slot))).unwrap(),
+        );
+    }
+
+    // Client receives Ended(1, Failed(Gone)) for the incompatible Query sub.
+    let (_, raw_ended) = read_ws_frame(&mut client);
+    assert!(matches!(
+        decode::<Frame>(&raw_ended).unwrap(),
+        Frame::Ended(1, Outcome::Failed(Fault::Gone))
+    ));
+
+    // Place2 receives only Subscribe for Room (sub 2, slot 1) — not sub 1, and not Set yet.
+    let (_, raw_sub) = read_ws_frame(&mut place2);
+    assert!(matches!(
+        decode::<Frame>(&raw_sub).unwrap(),
+        Frame::Subscribe(2, 1, _, None, _, _)
+    ));
+    place2
+        .set_read_timeout(Some(Duration::from_millis(80)))
+        .unwrap();
+    let mut peek = [0u8; 1];
+    assert!(
+        place2.read(&mut peek).is_err(),
+        "Set must wait for Live(Complete(Some(_))) before replay"
+    );
+    place2
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    // Place2 delivers Live(Complete(Some(seat=5))) -> proxy forwards Live to client and replays Set.
+    let live = Frame::Live(vec![Part {
+        sub: 2,
+        kind: PartKind::Complete(Some(5)),
+        incarnation: (1, 0),
+        revision: 1,
+        snapshot: true,
+        joined: vec![(
+            5,
+            Caller {
+                issuer: 1,
+                subject: b"local".to_vec(),
+            },
+        )],
+        states: vec![],
+        msgs: vec![],
+        left: vec![],
+        gap: 0,
+        lost: 0,
+    }]);
+    write_ws_frame(&mut place2, false, 2, &encode(&live).unwrap());
+    let (_, raw_live) = read_ws_frame(&mut client);
+    assert!(matches!(
+        decode::<Frame>(&raw_live).unwrap(),
+        Frame::Live(_)
+    ));
+    let (_, raw_set) = read_ws_frame(&mut place2);
+    assert!(matches!(
+        decode::<Frame>(&raw_set).unwrap(),
+        Frame::Set(2, Some(ref bytes)) if bytes == &[7, 9]
+    ));
+
+    // Close client cleanly.
+    write_ws_frame(&mut client, true, 8, &1000u16.to_be_bytes());
+    serving.join().unwrap().unwrap();
+}
+
+#[test]
+fn sse_survives_a_swap_the_place_keeps_and_ends_with_retry_50_once_a_generation_is_ready() {
+    let backend = TcpListener::bind("127.0.0.1:0").unwrap();
+    let backend_addr = backend.local_addr().unwrap();
+    let public = TcpListener::bind("127.0.0.1:0").unwrap();
+    let public_addr = public.local_addr().unwrap();
+
+    let v1 = describe_with(vec![exported(
+        EntryKind::Query,
+        "pkg/main/q(v1)",
+        1,
+        2,
+        None,
+    )]);
+    let v2 = describe_with(vec![exported(
+        EntryKind::Query,
+        "pkg/main/q(v1)",
+        1,
+        2,
+        None,
+    )]);
+    let current: Current = Releases::for_member("app");
+    current
+        .lock()
+        .unwrap()
+        .publish(Some(Release::Place(Arc::clone(&v1))));
+
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let backend_task = thread::spawn(move || {
+        let (mut stream, _) = backend.accept().unwrap();
+        let mut req = [0u8; 1024];
+        let _ = stream.read(&mut req);
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n\
+                  d\r\ndata: first\n\n\r\n",
+            )
+            .unwrap();
+        stream.flush().unwrap();
+        ready_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+        stream.write_all(b"e\r\ndata: second\n\n\r\n").unwrap();
+        stream.flush().unwrap();
+        // Wait until the test triggers restart, then exit.
+        let _ = release_rx.recv();
+    });
+
+    let codec = Arc::new(Schema::read(hirsel_bundled::FRAME_SCHEMA).unwrap());
+    let server = thread::spawn({
+        let current = Arc::clone(&current);
+        move || {
+            let (stream, _) = public.accept().unwrap();
+            session::serve(stream, backend_addr, current, None, codec).unwrap();
+        }
+    });
+
+    let mut client = TcpStream::connect(public_addr).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client
+        .write_all(b"GET /stream HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n")
+        .unwrap();
+    ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    // Read response head + first de-chunked event.
+    let mut received = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !received.windows(13).any(|w| w == b"data: first\n\n") {
+        let n = client.read(&mut buf).unwrap();
+        assert!(n > 0);
+        received.extend_from_slice(&buf[..n]);
+    }
+    let head = String::from_utf8_lossy(&received);
+    assert!(
+        !head.to_ascii_lowercase().contains("transfer-encoding"),
+        "{head}"
+    );
+
+    // A swap that leaves the Place's stream open keeps the client's stream.
+    current
+        .lock()
+        .unwrap()
+        .publish(Some(Release::Place(Arc::clone(&v2))));
+    release_tx.send(()).unwrap();
+    while !received.windows(14).any(|w| w == b"data: second\n\n") {
+        let n = client.read(&mut buf).unwrap();
+        assert!(n > 0, "a swap closed an SSE stream the Place kept");
+        received.extend_from_slice(&buf[..n]);
+    }
+
+    // The Place ends the stream while no generation serves: the client is held.
+    current.lock().unwrap().publish(None);
+    let _ = release_tx.send(());
+    client
+        .set_read_timeout(Some(Duration::from_millis(150)))
+        .unwrap();
+    assert!(
+        client.read(&mut buf).is_err(),
+        "SSE must stay open while new generation is not Ready"
+    );
+
+    // A ready generation releases it with `retry: 50`, then the proxy closes.
+    current
+        .lock()
+        .unwrap()
+        .publish(Some(Release::Place(Arc::clone(&v2))));
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut tail = Vec::new();
+    client.read_to_end(&mut tail).unwrap();
+    assert_eq!(String::from_utf8(tail).unwrap(), "retry: 50\n\n");
+
+    backend_task.join().unwrap();
+    server.join().unwrap();
+}

@@ -12,7 +12,8 @@ use std::{
 use super::{
     CONTROL_POLL, Error,
     channel::{self, DevChannel},
-    stopped,
+    session::Current,
+    sse, stopped,
 };
 
 pub(super) enum DevChannelRoute {
@@ -100,8 +101,8 @@ fn rejoin_timeout() -> io::Error {
     )
 }
 
-struct Reader {
-    stream: TcpStream,
+pub(super) struct Reader {
+    pub(super) stream: TcpStream,
     buffered: Vec<u8>,
     /// A browser's client connection, which may stay idle before its request:
     /// reads wait until bytes arrive, the client closes, or dev stops. The
@@ -366,6 +367,10 @@ impl Sender {
 pub(super) struct Bell(mpsc::SyncSender<()>);
 
 impl Bell {
+    pub(super) fn new(sender: mpsc::SyncSender<()>) -> Self {
+        Self(sender)
+    }
+
     pub(super) fn ring(&self) {
         let _ = self.0.try_send(());
     }
@@ -502,13 +507,14 @@ impl Request {
     pub(super) fn forward(
         self,
         backend: SocketAddr,
+        current: &Current,
         inject_dev: bool,
     ) -> Result<Option<Upgrade>, Error> {
         let Self { mut reader, head } = self;
         if !is_websocket(&head) {
             let request = String::from_utf8(head)?;
-            if inject_dev && request.starts_with("GET ") {
-                relay_http_inject(reader, backend, request)?;
+            if request.starts_with("GET ") {
+                relay_http_inspect(reader, backend, request, current, inject_dev)?;
             } else {
                 relay_http(reader, backend, request)?;
             }
@@ -736,6 +742,13 @@ fn is_html_content_type(head: &[u8]) -> bool {
     })
 }
 
+fn is_sse_content_type(head: &[u8]) -> bool {
+    header_value(head, "Content-Type").is_some_and(|value| {
+        let mime = value.split(';').next().unwrap_or("").trim();
+        mime.eq_ignore_ascii_case("text/event-stream")
+    })
+}
+
 fn is_unencoded(head: &[u8]) -> bool {
     match header_value(head, "Content-Encoding") {
         None => true,
@@ -770,15 +783,22 @@ fn decode_chunked(mut raw: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn relay_http_inject(mut client: Reader, addr: SocketAddr, request: String) -> Result<(), Error> {
+fn relay_http_inspect(
+    mut client: Reader,
+    addr: SocketAddr,
+    request: String,
+    current: &Current,
+    inject_dev: bool,
+) -> Result<(), Error> {
     let mut server = TcpStream::connect_timeout(&addr, HANDSHAKE)?;
     hirsel_host_tools::socket_option(server.set_write_timeout(Some(HANDSHAKE)))?;
-    // One write: the injected body must stay rewritable, so neither
-    // keep-alive nor a content coding is negotiated with the Place.
+    // One write. An injected body must stay rewritable, so neither keep-alive
+    // nor (when injecting) a content coding is negotiated with the Place.
     let mut head = String::with_capacity(request.len() + 32);
     for line in request.split("\r\n").take_while(|line| !line.is_empty()) {
         if !line.split_once(':').is_some_and(|(name, _)| {
-            name.eq_ignore_ascii_case("Connection") || name.eq_ignore_ascii_case("Accept-Encoding")
+            name.eq_ignore_ascii_case("Connection")
+                || (inject_dev && name.eq_ignore_ascii_case("Accept-Encoding"))
         }) {
             head.push_str(line);
             head.push_str("\r\n");
@@ -822,7 +842,11 @@ fn relay_http_inject(mut client: Reader, addr: SocketAddr, request: String) -> R
     };
     let head = &head_buf[..head_end];
     let rest = &head_buf[head_end..];
-    if !head.starts_with(b"HTTP/1.1 200 ") || !is_html_content_type(head) || !is_unencoded(head) {
+    let ok = head.starts_with(b"HTTP/1.1 200 ");
+    if ok && is_sse_content_type(head) {
+        return sse::relay_sse(client, server, head, rest, is_chunked(head), current);
+    }
+    if !inject_dev || !ok || !is_html_content_type(head) || !is_unencoded(head) {
         client.stream.write_all(head)?;
         client.stream.write_all(rest)?;
         let download = copy_plain(&server, &client.stream);
@@ -932,7 +956,12 @@ mod tests {
         });
         let (stream, _) = front.accept().unwrap();
         let request = Request::read(stream).unwrap().expect("the request arrives");
-        assert!(request.forward(backend, false).unwrap().is_none());
+        assert!(
+            request
+                .forward(backend, &super::Current::default(), false)
+                .unwrap()
+                .is_none()
+        );
         place.join().unwrap();
         assert_eq!(
             browser.join().unwrap(),

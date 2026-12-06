@@ -353,7 +353,7 @@ impl DevChannel {
     }
 }
 
-fn peer_closed(stream: &TcpStream) -> bool {
+pub(super) fn peer_closed(stream: &TcpStream) -> bool {
     use std::os::fd::AsRawFd;
     let mut pfd = libc::pollfd {
         fd: stream.as_raw_fd(),

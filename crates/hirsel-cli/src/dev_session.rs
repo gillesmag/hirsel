@@ -20,6 +20,29 @@ pub(super) enum Release {
     Plain,
 }
 
+impl Release {
+    pub(super) fn describe(&self) -> Option<&Describe> {
+        match self {
+            Self::Place(describe) => Some(describe.as_ref()),
+            Self::Plain => None,
+        }
+    }
+}
+
+/// Whether a page built against `old` can no longer call every export it knew:
+/// one is gone or changed its arguments, result or recovery.
+pub(super) fn schema_changed(old: &Describe, new: &Describe) -> bool {
+    old.exported.iter().any(|prev| {
+        !new.exported.iter().any(|next| {
+            next.identity == prev.identity
+                && next.args_fp == prev.args_fp
+                && next.result_fp == prev.result_fp
+                && next.recovery.map(hirsel_sdk::Recovery::wire_name)
+                    == prev.recovery.map(hirsel_sdk::Recovery::wire_name)
+        })
+    })
+}
+
 pub(super) type Current = Arc<Mutex<Releases>>;
 
 #[derive(Default)]
@@ -40,9 +63,13 @@ impl Releases {
         }))
     }
 
-    fn watch(&mut self, bell: &Arc<Bell>) {
+    pub(super) fn watch(&mut self, bell: &Arc<Bell>) {
         self.sessions.retain(|session| session.strong_count() > 0);
         self.sessions.push(Arc::downgrade(bell));
+    }
+
+    pub(super) fn snapshot(&self) -> (Option<Arc<Release>>, bool) {
+        (self.active.clone(), self.switching)
     }
 
     pub(super) fn publish(&mut self, release: Option<Release>) {
@@ -109,6 +136,10 @@ fn plain(current: &Current) -> bool {
 struct Session {
     hello: Option<Value>,
     subs: BTreeMap<u32, Value>,
+    /// Latest non-empty raw `Set(sub, Some(_))` frame per active room subscription.
+    room_states: BTreeMap<u32, Vec<u8>>,
+    /// Room subscriptions waiting for `Live(Complete(Some(_)))` before replaying `Set`.
+    owed_room_states: BTreeSet<u32>,
     pending: BTreeSet<(u64, u64, u64)>,
     local: BTreeSet<u64>,
     welcomes: usize,
@@ -116,6 +147,21 @@ struct Session {
     /// The unanswered Ping and Latest, which a restarted Place must answer.
     ping: Option<Vec<u8>>,
     latest: Option<Vec<u8>>,
+}
+
+fn recovery_matches(entry: Option<hirsel_sdk::Recovery>, want: &Value) -> bool {
+    match (entry, want["tag"].as_str()) {
+        (None, Some("None")) => true,
+        (Some(recovery), Some("Some")) => {
+            let expected = match recovery {
+                hirsel_sdk::Recovery::Recovered => "Recovered",
+                hirsel_sdk::Recovery::Unrecovered => "Unrecovered",
+                hirsel_sdk::Recovery::Participating => "Participating",
+            };
+            want["value"]["tag"].as_str() == Some(expected)
+        }
+        _ => false,
+    }
 }
 
 fn number(value: &Value) -> Result<u32, Error> {
@@ -162,7 +208,19 @@ impl Session {
                 self.subs.insert(number(&values[0])?, frame);
             }
             Some("Unsubscribe") => {
-                self.subs.remove(&number(&frame["value"])?);
+                let sub = number(&frame["value"])?;
+                self.subs.remove(&sub);
+                self.room_states.remove(&sub);
+                self.owed_room_states.remove(&sub);
+            }
+            Some("Set") => {
+                let sub = number(&values[0])?;
+                if values[1]["tag"] == "Some" {
+                    self.room_states.insert(sub, raw.to_vec());
+                } else {
+                    self.room_states.remove(&sub);
+                    self.owed_room_states.remove(&sub);
+                }
             }
             Some("Call") => {
                 let calls = values[0].as_array().ok_or("missing stored calls")?;
@@ -201,9 +259,29 @@ impl Session {
         Ok(())
     }
 
-    fn from_server(&mut self, codec: &Schema, raw: &[u8], client: &Socket) -> Result<(), Error> {
-        self.observe_server(&decode(codec, raw)?)?;
-        client.send(raw)
+    fn from_server(
+        &mut self,
+        codec: &Schema,
+        raw: &[u8],
+        upstream: &Socket,
+        client: &Socket,
+    ) -> Result<(), Error> {
+        let frame = decode(codec, raw)?;
+        self.observe_server(&frame)?;
+        client.send(raw)?;
+        if frame["tag"] == "Live" {
+            for part in frame["value"].as_array().into_iter().flatten() {
+                if part["kind"]["tag"] == "Complete"
+                    && part["kind"]["value"]["tag"] == "Some"
+                    && let Ok(sub) = number(&part["sub"])
+                    && self.owed_room_states.remove(&sub)
+                    && let Some(set_raw) = self.room_states.get(&sub)
+                {
+                    upstream.send(set_raw)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn observe_server(&mut self, frame: &Value) -> Result<(), Error> {
@@ -223,9 +301,17 @@ impl Session {
                         self.local.remove(&id);
                     }
                 }
+                if frame["tag"] == "Reset" {
+                    self.subs.clear();
+                    self.room_states.clear();
+                    self.owed_room_states.clear();
+                }
             }
             Some("Ended") => {
-                self.subs.remove(&number(&values[0])?);
+                let sub = number(&values[0])?;
+                self.subs.remove(&sub);
+                self.room_states.remove(&sub);
+                self.owed_room_states.remove(&sub);
             }
             Some("Welcome" | "Placed") => {
                 self.welcomes += 1;
@@ -301,25 +387,35 @@ impl Session {
                 .as_u64()
                 .ok_or("missing result fingerprint")?;
             if describe.exported.iter().any(|entry| {
-                entry.identity == old && entry.args_fp == args_fp && entry.result_fp == result_fp
+                entry.identity == old
+                    && entry.args_fp == args_fp
+                    && entry.result_fp == result_fp
+                    && recovery_matches(entry.recovery, &want["recovery"])
             }) {
                 continue;
             }
             let Ok(path) = entry_path(&old) else { continue };
             let mut candidates = describe.exported.iter().filter(|entry| {
-                entry.kind == hirsel_sdk::EntryKind::Query
-                    && entry.args_fp == args_fp
+                matches!(
+                    entry.kind,
+                    hirsel_sdk::EntryKind::Query
+                        | hirsel_sdk::EntryKind::Room
+                        | hirsel_sdk::EntryKind::Transact
+                        | hirsel_sdk::EntryKind::Compute
+                ) && entry.args_fp == args_fp
+                    && entry.result_fp == result_fp
+                    && recovery_matches(entry.recovery, &want["recovery"])
                     && entry_path(&entry.identity).ok() == Some(path)
             });
             if let Some(entry) = candidates.next()
                 && candidates.next().is_none()
             {
                 want["identity"] = json!(hex::encode(&entry.identity));
-                want["result_fp"] = json!(entry.result_fp);
             }
         }
         let replies = 1 + wants.len();
         upstream.send_rejoin(&encode(codec, &hello)?, rejoin)?;
+        let mut gone_slots = BTreeSet::new();
         for i in 0..replies {
             let Incoming::Binary(raw) = rejoin.receive(upstream)? else {
                 return Err("Place closed while restoring a development session".into());
@@ -331,16 +427,38 @@ impl Session {
                     format!("expected {expected} when restoring a development session").into(),
                 );
             }
+            if i > 0 && frame["value"]["tag"] == "Gone" {
+                gone_slots.insert((i - 1) as u32);
+            }
             if i >= self.welcomes {
                 self.observe_server(&frame)?;
                 client.send_rejoin(&raw, rejoin)?;
             }
         }
-        for frame in self.subs.values() {
+        let mut ended = Vec::new();
+        for (&sub, frame) in &self.subs {
+            if gone_slots.contains(&number(&frame["values"][1])?) {
+                ended.push(sub);
+            }
+        }
+        for sub in ended {
+            self.subs.remove(&sub);
+            self.room_states.remove(&sub);
+            self.owed_room_states.remove(&sub);
+            let frame = json!({
+                "tag": "Ended",
+                "values": [sub, {"tag": "Failed", "value": {"tag": "Gone"}}],
+            });
+            client.send_rejoin(&encode(codec, &frame)?, rejoin)?;
+        }
+        for (&sub, frame) in &self.subs {
             let mut fresh = frame.clone();
             // The server must send a complete group even if the old group was resumable.
             fresh["values"][3] = json!({"tag":"None"});
             upstream.send_rejoin(&encode(codec, &fresh)?, rejoin)?;
+            if self.room_states.contains_key(&sub) {
+                self.owed_room_states.insert(sub);
+            }
         }
         for raw in self.ping.iter().chain(&self.latest) {
             upstream.send_rejoin(raw, rejoin)?;
@@ -413,13 +531,7 @@ fn serve_request(
         )
     };
     if let Some(head_only) = manifest {
-        return incoming.serve_manifest(
-            head_only,
-            joined.as_deref().and_then(|release| match release {
-                Release::Place(describe) => Some(describe.as_ref()),
-                Release::Plain => None,
-            }),
-        );
+        return incoming.serve_manifest(head_only, joined.as_deref().and_then(Release::describe));
     }
     let Some(Upgrade {
         client,
@@ -427,7 +539,7 @@ fn serve_request(
         request,
         bell,
         wait,
-    }) = incoming.forward(backend, channel.is_some())?
+    }) = incoming.forward(backend, &current, channel.is_some())?
     else {
         return Ok(());
     };
@@ -475,7 +587,9 @@ fn serve_request(
             let message = connected.incoming.try_recv();
             idle &= matches!(message, Err(TryRecvError::Empty));
             match message {
-                Ok(Incoming::Binary(raw)) => session.from_server(&codec, &raw, &client)?,
+                Ok(Incoming::Binary(raw)) => {
+                    session.from_server(&codec, &raw, connected, &client)?;
+                }
                 Ok(Incoming::Close(payload)) if authentication_close(&payload) => {
                     return client.close(&payload);
                 }

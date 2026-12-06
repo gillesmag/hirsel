@@ -144,6 +144,7 @@ DEV_TEST_CASES = ["native::tests::dev_laws::" + case for case in [
     "package_dev_watch_reports_progress_until_first_release_serves",
     "place_starter::public_proxy_recovers_a_slot_after_refusal",
     "zero_drop::dev_channel_css_error_overlay_loopback_token_and_no_reload",
+    "zero_drop::dev_leaf_edit_and_signature_change_zero_drop_laws",
 ]]
 
 def host_case_target(suite, requirement, case):

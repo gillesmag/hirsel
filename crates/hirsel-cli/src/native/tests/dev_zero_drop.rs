@@ -303,3 +303,245 @@ process.exit(0);
     );
     dev2.stop();
 }
+
+#[test]
+fn dev_leaf_edit_and_signature_change_zero_drop_laws() {
+    let law = PackageLaw::new();
+    let command = starter(&law);
+    let main_path = law.path("app/main.hirsel");
+    let starter_src = fs::read_to_string(&main_path).unwrap();
+
+    // Add a live Query (`greeting`) and a presence Room (`lobby`) to the starter Place.
+    let register_anchor = "    runner.allow_bucket_cutover(mut entries)";
+    assert_eq!(starter_src.matches(register_anchor).count(), 1);
+    let extra_reg = concat!(
+        "    runner.allow_bucket_cutover(mut entries)\n",
+        "    runner.query(mut entries, code.describe(greeting), runner.slots(), 65536u64, runner.DEFAULT_STEPS)?\n",
+        "    let cursor: std.codec.Codec[Cursor] = std.codec.of()\n",
+        "    let ping: std.codec.Codec[Bytes] = std.codec.of_bytes()\n",
+        "    runner.room(mut entries, code.describe(lobby), runner.slots(), cursor, ping, ",
+        "runner.RoomBounds(peers: 4u32, spokes: 0u32, state: 64u32, message: 64u32), ",
+        "65536u64, 1024u64, runner.DEFAULT_STEPS)?"
+    );
+    // A Room's roster lives in the session's relay grant.
+    let session_anchor =
+        "    let mut session = runner.wire_defaults(65536u64, std.http_origin.native_origin())\n";
+    assert_eq!(starter_src.matches(session_anchor).count(), 1);
+    let extra_defs = r#"
+type Cursor: codec + send {
+    x: u32,
+    y: u32,
+}
+
+fn lobby(
+    _tx: store.Tx,
+    _tables: Tables,
+    _caller: runner.Caller,
+    take _arg: (),
+) -> Result[runner.Answer[runner.Grant], Capacity] {
+    Ok(runner.Answer(value: Join, covers: runner.covers()))
+}
+
+fn greeting(
+    _tx: store.Tx,
+    _tables: Tables,
+    take _input: (),
+) -> Result[runner.Answer[String], Capacity] {
+    Ok(runner.Answer(value: "hello-v1", covers: runner.covers()))
+}
+"#;
+    let v1_src = format!(
+        "{}{extra_defs}",
+        starter_src
+            .replacen(register_anchor, extra_reg, 1)
+            .replacen(
+                session_anchor,
+                &format!("{session_anchor}    session.n_relay = 262144u64\n"),
+                1
+            )
+    );
+    fs::write(&main_path, &v1_src).unwrap();
+
+    let mut dev_cmd = command("dev");
+    dev_cmd.args(["--backend", "cranelift"]);
+    let mut dev = start_dev(&law, dev_cmd, false);
+    dev.wait_for("Sign in http://127.0.0.1:");
+    let output = fs::read_to_string(&dev.output).unwrap();
+    let sign_in_url = output
+        .lines()
+        .find(|line| line.starts_with("Sign in "))
+        .expect("Sign in URL")
+        .strip_prefix("Sign in ")
+        .unwrap()
+        .to_owned();
+
+    let node_script = r#"
+import assert from 'node:assert/strict';
+import {readFileSync, writeFileSync} from 'node:fs';
+
+const signInUrl = new URL(process.env.SIGN_IN_URL);
+const token = new URLSearchParams(signInUrl.hash.slice(1)).get('dev-token');
+const mainPath = process.env.MAIN_PATH;
+const origin = signInUrl.origin;
+globalThis.location = new URL(origin);
+
+const {openPlace} = await import('./app/web/dist/sdk/main/place.js');
+const {MemoryStorage} = await import('./app/web/dist/sdk/client/memory.js');
+const {Frame} = await import('./app/web/dist/sdk/client/protocol/frame.js');
+
+// Subscribe to /__hirsel_dev/events over HTTP fetch streaming.
+const devEvents = [];
+const sseAbort = new AbortController();
+const sseReady = new Promise((resolve, reject) => {
+  (async () => {
+    const res = await fetch(origin + '/__hirsel_dev/events', {signal: sseAbort.signal});
+    assert.equal(res.status, 200);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    let resolved = false;
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        if (!resolved && block.includes(': connected')) {
+          resolved = true;
+          resolve();
+          continue;
+        }
+        let name = null;
+        let data = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) name = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(5).trim();
+        }
+        if (name) devEvents.push({event: name, data: JSON.parse(data || '{}')});
+      }
+    }
+  })().catch(err => { if (err.name !== 'AbortError') reject(err); });
+});
+await sseReady;
+
+let socketOpens = 0;
+let socketCloses = 0;
+let resetFrames = 0;
+class ObservedSocket extends WebSocket {
+  constructor(endpoint, protocols) {
+    super(endpoint, protocols);
+    socketOpens += 1;
+    this.addEventListener('close', () => { socketCloses += 1; });
+    this.addEventListener('message', ({data}) => {
+      const frame = Frame.decode(new Uint8Array(data));
+      if (frame.tag === 'Reset') resetFrames += 1;
+    });
+  }
+}
+
+const place = await openPlace('/hirsel', {
+  profile: 'dev',
+  storage: new MemoryStorage(),
+  crashDurable: false,
+  credential: async () => new TextEncoder().encode(token),
+  socket: (endpoint, protocols) => new ObservedSocket(endpoint, protocols),
+});
+
+// An edit waits for a build, which a loaded test host may take minutes over.
+const waitFor = async (pred, label, timeoutMs = 300000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pred()) return;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  throw new Error('timed out waiting for: ' + label);
+};
+
+try {
+  await place.whenReady();
+  const greeting = place.subscribeDecoded.main.greeting(undefined);
+  const room = place.room.main.lobby(undefined, {});
+  await waitFor(() => greeting.value().tag === 'Ready', 'initial greeting');
+  assert.equal(greeting.value().value, 'hello-v1');
+  await waitFor(() => room.self !== undefined && room.peers().size === 1, 'initial room seat');
+  room.set({x: 7, y: 9});
+  await waitFor(
+    () => room.peers().get(room.self)?.state?.x === 7 && room.peers().get(room.self)?.state?.y === 9,
+    'initial room presence state',
+  );
+  assert.equal(socketOpens, 1);
+
+  // 1. Leaf edit: a Query body edit reaches the open socket (save -> delivery latency).
+  const v1 = readFileSync(mainPath, 'utf8');
+  const editStart = performance.now();
+  writeFileSync(mainPath, v1.replace('"hello-v1"', '"hello-v2"'));
+  await waitFor(
+    () => greeting.value().tag === 'Ready' && greeting.value().value === 'hello-v2',
+    'leaf edit updated greeting on same WS',
+  );
+  const leafLatencyMs = Math.round(performance.now() - editStart);
+  console.log(`LEAF_EDIT_LATENCY_MS=${leafLatencyMs}`);
+
+  // No reconnect, no Reset, and the Room keeps its presence count and state.
+  assert.equal(socketOpens, 1, 'leaf edit must not open a second WS');
+  assert.equal(socketCloses, 0, 'leaf edit must not close WS');
+  assert.equal(resetFrames, 0, 'leaf edit must not send Reset');
+  assert.equal(room.peers().size, 1, 'Room presence count unchanged');
+  assert.deepEqual(room.peers().get(room.self)?.state, {x: 7, y: 9});
+
+  await waitFor(
+    () => devEvents.some(e => e.event === 'activated' && e.data.generation >= 2),
+    'dev channel activated event after leaf edit',
+  );
+  assert(
+    !devEvents.some(e => e.event === 'schema-changed' || e.event === 'reload'),
+    'compatible leaf edit must not emit schema-changed or reload: ' + JSON.stringify(devEvents),
+  );
+
+  // 2. Signature change: greeting's result type String -> u32 changes its result_fp.
+  const v3 = v1
+    .replace('Result[runner.Answer[String], Capacity]', 'Result[runner.Answer[u32], Capacity]')
+    .replace('value: "hello-v1"', 'value: 42u32');
+  const eventsBefore = devEvents.length;
+  writeFileSync(mainPath, v3);
+
+  await waitFor(
+    () => {
+      const slice = devEvents.slice(eventsBefore);
+      const sc = slice.findIndex(e => e.event === 'schema-changed');
+      const rl = slice.findIndex(e => e.event === 'reload');
+      return sc >= 0 && rl > sc;
+    },
+    'schema-changed followed by reload on dev channel',
+  );
+  // Broken greeting sub ends cleanly (Gone) without sending incompatible codec bytes.
+  await waitFor(() => greeting.value().tag === 'Ended', 'incompatible greeting sub ended');
+  // The rejoin restores the Room seat and presence state.
+  await waitFor(
+    () =>
+      room.self !== undefined &&
+      room.peers().size === 1 &&
+      room.peers().get(room.self)?.state?.x === 7 &&
+      room.peers().get(room.self)?.state?.y === 9,
+    'Room seat and presence restored after signature-change rejoin',
+  );
+  assert.equal(socketOpens, 1, 'proxy rejoin kept client WS open without reconnect');
+} finally {
+  sseAbort.abort();
+  await place.close();
+}
+process.exit(0);
+"#;
+    law.write("check_zero_drop.mjs", node_script);
+    let node = input("HIRSEL_PLACE_TEST_NODE");
+    checked(
+        Command::new(&node)
+            .arg("check_zero_drop.mjs")
+            .env("SIGN_IN_URL", &sign_in_url)
+            .env("MAIN_PATH", &main_path)
+            .current_dir(law.dir.path()),
+    );
+    dev.stop();
+}

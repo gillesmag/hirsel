@@ -346,6 +346,7 @@ impl Supervisor<'_> {
             }
             Ok(ResultKind::Unchanged) => {
                 self.directory.discard(number)?;
+                self.channel.clear_error();
                 self.publish_sdk()?;
                 Ok(Cycle::Unchanged)
             }
