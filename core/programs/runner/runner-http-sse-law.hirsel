@@ -1196,11 +1196,6 @@ type SseLawProvider: send {
     network: Net
 }
 
-fn sse_law_sim_clock(take w: std.sim.world.World) waits {
-    let mut world = take w
-    std.sim.world.run(mut world)
-}
-
 fn sse_law_sim_net(take job: SseLawProvider) waits {
     let SseLawProvider(port: take port, clock, tasks, network) = take job
     let config = std.sim.net.Config(queue_bytes: 24u64, fragment_bytes: 24u64, latency_ns: 0u64)

@@ -1708,3 +1708,14 @@ fn http_invisible_retry_keeps_one_effect(
     result.unwrap(std.dir.remove_all(d, name))
     Ok(())
 }
+
+// Drives virtual time until the owner cancels this task. `std.sim.world.run`
+// returns at the first quiescence with no pending timer; a law whose next step
+// is a virtual sleep would then wait forever (test_l16 hung in
+// sse_law_partial_reset). step's clock.idle wait is a cancellation point.
+fn sse_law_sim_clock(take w: std.sim.world.World) waits {
+    let mut world = take w
+    loop {
+        let _ = std.sim.world.step(mut world)
+    }
+}
