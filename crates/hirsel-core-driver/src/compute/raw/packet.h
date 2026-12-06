@@ -58,8 +58,8 @@ static void drop_packet_owner(word ptr) {
         case PACKET_SEALER: hirsel_core_packet_sealer_release(item->handle); break;
         case PACKET_OPENER: hirsel_core_packet_opener_release(item->handle); break;
     }
-    if (item->ledger) free_owned(item->ledger, PACKET_LEDGER_BYTES);
-    free_owned((addr)ptr, owned_charge((addr)ptr));
+    if (item->ledger) free_owned(item->ledger);
+    free_owned((addr)ptr);
 }
 
 static PacketResult packet_result(word tag, word value, word available) {

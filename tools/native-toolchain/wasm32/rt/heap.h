@@ -243,23 +243,19 @@ static Lent **lent_entry(addr data) {
     return p;
 }
 
-static word owned_charge(addr data) {
-    if (data >= heap_start()) return owner(data)->charge;
-    return (*lent_entry(data))->charge;
-}
-
-static void free_owned(addr ptr, word refund) {
+// A free refunds the charge the block or lent record carries.
+static void free_owned(addr ptr) {
     if (!ptr) return;
     if (ptr < heap_start()) {
         Lent **link = lent_entry(ptr);
         Lent *entry = *link;
         *link = entry->next;
-        payer_of(&entry->payer)->room += refund;
+        payer_of(&entry->payer)->room += entry->charge;
         payer_release(entry->payer);
         return;
     }
     Block *b = owner(ptr);
-    payer_of(&b->payer)->room += refund;
+    payer_of(&b->payer)->room += b->charge;
     physical_free(b);
 }
 static unsigned enter_bytes(word bytes, word *available) {
@@ -301,17 +297,22 @@ static void frame_refund(FrameCharge *slot) {
     slot->active = 0;
 }
 
+// Move `moved` bytes of `src` into the fresh block `dst` of `size` bytes. A
+// move past the block, or a source past memory, stops the invocation.
+static unsigned move_into(addr dst, word size, addr src, word moved) {
+    if (moved > size || !fits(src, moved)) { invocation.status = 2; return 0; }
+    if (moved) __builtin_memcpy((void *)(uintptr_t)dst, (const void *)(uintptr_t)src, (size_t)moved);
+    return 1;
+}
+
 static addr grow(addr carrier, word charge, unsigned overflow, word size,
-                 unsigned alignment, word capacity, word moved, word refund,
-                 word *available) {
+                 unsigned alignment, word capacity, word moved, word *available) {
     addr old = load(carrier, sizeof(addr));
     addr ptr = allocate(charge, size, alignment, overflow, available);
-    if (!ptr) return 0;
-    if (moved > size || !fits(old,moved)) { invocation.status=2; return 0; }
-    if (moved) __builtin_memcpy((void *)(uintptr_t)ptr, (void *)(uintptr_t)old, (size_t)moved);
+    if (!ptr || !move_into(ptr, size, old, moved)) return 0;
     store(carrier, ptr, sizeof(addr));
     store(carrier + 16, capacity, 8);
-    free_owned(old, refund);
+    free_owned(old);
     return ptr;
 }
 
@@ -320,7 +321,7 @@ static addr grow(addr carrier, word charge, unsigned overflow, word size,
 static void drop_sequence(addr carrier) {
     if (load(carrier + 16, 8)) {
         addr ptr = load(carrier, sizeof(addr));
-        if (ptr) free_owned(ptr, owned_charge(ptr));
+        if (ptr) free_owned(ptr);
     }
 }
 
@@ -336,7 +337,7 @@ static void promote_frame(addr carrier, word stride) {
     addr copy = (uintptr_t)physical_alloc(size,8,payer);
     if (!copy) return;
     owner(copy)->charge = entry->charge;
-    if (prefix) __builtin_memcpy((void *)(uintptr_t)copy,(const void *)(uintptr_t)data,prefix);
+    if (!move_into(copy, size, data, prefix)) return;
     store(carrier,copy,4);
     *link = entry->next;
     payer_release(payer);
@@ -365,7 +366,7 @@ static addr region_alloc(addr reg, word charge, word size, unsigned align,
     if (!ptr) return 0;
     RegionNode *node = physical_alloc(sizeof(RegionNode), _Alignof(RegionNode), 0);
     if (!node) {
-        free_owned(ptr, charge);
+        free_owned(ptr);
         return 0;
     }
     Region *r = (Region *)(uintptr_t)reg;
@@ -390,7 +391,7 @@ static void region_close(addr reg) {
     RegionNode *n = r->head;
     while (n) {
         RegionNode *next = n->next;
-        free_owned(n->block, owned_charge(n->block));
+        free_owned(n->block);
         physical_free(owner((addr)(uintptr_t)n));
         n = next;
     }

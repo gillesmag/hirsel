@@ -117,7 +117,7 @@ pub const ENTRIES: &[Entry] = &[
         true,
     ),
     entry("hirsel_rt_lend", &[I32, I64, I64, I32], &[I32], true),
-    entry("hirsel_rt_free_value", &[I32, I64], &[], true),
+    entry("hirsel_rt_free_value", &[I32], &[], true),
     entry("hirsel_rt_promote_frame", &[I32, I64], &[], true),
     entry("hirsel_rt_grow", GROW, &[I32], true),
     entry("hirsel_rt_region_open", &[], &[I32], true),
@@ -220,8 +220,9 @@ pub const ENTRIES: &[Entry] = &[
     entry("hirsel_rt_packet_open_into", &[I64; 8], &[I64], true),
 ];
 
-/// `grow(carrier, charge, overflow, size, align, capacity, moved, refund)`.
-const GROW: &[Value] = &[I32, I64, I32, I64, I32, I64, I64, I64];
+/// `grow(carrier, charge, overflow, size, align, capacity, moved)`. A free
+/// refunds the charge its block records.
+const GROW: &[Value] = &[I32, I64, I32, I64, I32, I64, I64];
 /// Password, salt, key and data spans; memory KiB, passes, lanes; output length,
 /// output carrier, site.
 const ARGON2ID: &[Value] = &[

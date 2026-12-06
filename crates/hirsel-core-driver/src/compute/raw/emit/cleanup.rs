@@ -599,10 +599,10 @@ pub(super) fn emit_worklist(
     // DROP_FREE_RESOURCE / DROP_FINALIZER_END / DROP_FREE_SEQ / DROP_FREE_BOX / DROP_CAUSES / DROP_FROZEN_BYTES
     writeln!(
         out,
-        "case {DROP_FREE_RESOURCE}u: free_value(item.at, 0); break;\n\
+        "case {DROP_FREE_RESOURCE}u: free_value(item.at); break;\n\
          case {DROP_FINALIZER_END}u: finalizer_end(item.at); break;\n\
          case {DROP_FREE_SEQ}u: drop_sequence(item.at); break;\n\
-         case {DROP_FREE_BOX}u: free_owned(item.at, owned_charge(item.at)); break;\n\
+         case {DROP_FREE_BOX}u: free_owned(item.at); break;\n\
          case {DROP_CAUSES}u: drop_chain((Cell *)(uintptr_t)load(item.at, 4)); break;\n\
          #if HAS_PACKET_OPS\n\
          case {DROP_PACKET_OWNER}u: {{ word key = load(item.at, 8); if (!stopped() && key) drop_packet_owner(key); }} break;\n\
@@ -612,7 +612,7 @@ pub(super) fn emit_worklist(
              if (load(item.at + 16, 8)) {{\n\
                  word meta = load(item.at + 8, 8);\n\
                  addr blk = (meta & 1) ? (addr)(meta & ~1ull) : (addr)load(item.at, 4);\n\
-                 if (blk) free_owned(blk, owned_charge(blk));\n\
+                 if (blk) free_owned(blk);\n\
              }}\n\
          }} break;"
     )
@@ -639,7 +639,7 @@ pub(super) fn emit_worklist(
     }
     writeln!(
         out,
-        "default: free_owned(bp, owned_charge(bp)); break;\n\
+        "default: free_owned(bp); break;\n\
                  }}\n\
              }}\n\
          }} break;"
@@ -676,7 +676,7 @@ pub(super) fn emit_worklist(
     }
     writeln!(
         out,
-        "default: free_owned(node, owned_charge(node)); break;\n\
+        "default: free_owned(node); break;\n\
                          }}\n\
                      }}\n\
                  }}\n\
@@ -709,7 +709,7 @@ pub(super) fn emit_worklist(
     }
     writeln!(
         out,
-        "default: free_owned(env, owned_charge(env)); break;\n\
+        "default: free_owned(env); break;\n\
                      }}\n\
                  }}\n\
              }}\n\
@@ -911,7 +911,7 @@ impl Code<'_> {
         if !needs_drop(self.module, self.recipes, ty) {
             writeln!(
                 self.out,
-                "{{ addr n = (addr){}; if (n) {{ word c = load(n, 8); if (stopped()) return; c -= 1; store(n, c, 8); if (c == 0) free_owned(n, owned_charge(n)); }} }}",
+                "{{ addr n = (addr){}; if (n) {{ word c = load(n, 8); if (stopped()) return; c -= 1; store(n, c, 8); if (c == 0) free_owned(n); }} }}",
                 self.registers.value(node)
             )
             .unwrap();

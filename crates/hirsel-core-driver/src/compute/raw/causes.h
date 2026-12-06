@@ -72,9 +72,9 @@ static void drop_chain(Cell *cell) {
         Cell *next = cell->next;
         if (cell_kind(cell) == 4 && cell->value[2]) {
             addr ptr = cell->value[0];
-            free_owned(ptr, owned_charge(ptr));
+            free_owned(ptr);
         }
-        if (cell != &startup_cell) free_owned((uintptr_t)cell, CAUSE_CHARGE);
+        if (cell != &startup_cell) free_owned((uintptr_t)cell);
         cell = next;
     }
 }
@@ -95,7 +95,7 @@ static unsigned isolate_enter(word *available) {
 static void close_isolation(unsigned replace) {
     Isolation *scope = isolation;
     if (replace) *scope->obligation = scope->replacement;
-    else free_owned((uintptr_t)scope->replacement, CAUSE_CHARGE);
+    else free_owned((uintptr_t)scope->replacement);
     causes = scope->saved;
     isolation = scope->parent;
     invocation.stack_limit = scope->stack_limit;

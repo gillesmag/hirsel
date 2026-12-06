@@ -83,10 +83,10 @@ static uint32_t drop_run(DropFrame *d) {
             uint32_t hook = hirsel_drop_dispatch(item.aux, (uint32_t)(uintptr_t)d, item.at, item.index, item.limit);
             if (hook && !stopped()) return hook;
         } break;
-        case HIRSEL_DROP_FREE_RESOURCE: free_value(item.at, 0); break;
+        case HIRSEL_DROP_FREE_RESOURCE: free_value(item.at); break;
         case HIRSEL_DROP_FINALIZER_END: finalizer_end(item.at); break;
         case HIRSEL_DROP_FREE_SEQ: drop_sequence(item.at); break;
-        case HIRSEL_DROP_FREE_BOX: free_owned(item.at, owned_charge(item.at)); break;
+        case HIRSEL_DROP_FREE_BOX: free_owned(item.at); break;
         case HIRSEL_DROP_CAUSES: drop_chain((Cell *)(uintptr_t)load(item.at, 4)); break;
         case HIRSEL_DROP_PACKET_OWNER: {
             word key = load(item.at, 8);
@@ -100,7 +100,7 @@ static uint32_t drop_run(DropFrame *d) {
             if (load(item.at + 16, 8)) {
                 word meta = load(item.at + 8, 8);
                 addr block = (meta & 1) ? (addr)(meta & ~1ull) : (addr)load(item.at, 4);
-                if (block) free_owned(block, owned_charge(block));
+                if (block) free_owned(block);
             }
             break;
         // A box, a counted node and an environment free their block after the

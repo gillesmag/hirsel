@@ -144,8 +144,8 @@ addr hirsel_rt_lend(addr data, word size, word charge, uint32_t overflow) {
     return lend(data, size, charge, overflow, &invocation.result[0]);
 }
 
-void hirsel_rt_free_value(addr ptr, word refund) {
-    free_value(ptr, refund);
+void hirsel_rt_free_value(addr ptr) {
+    free_value(ptr);
 }
 
 void hirsel_rt_promote_frame(addr carrier, word stride) {
@@ -153,8 +153,8 @@ void hirsel_rt_promote_frame(addr carrier, word stride) {
 }
 
 addr hirsel_rt_grow(addr carrier, word charge, uint32_t overflow, word size, uint32_t align,
-                    word capacity, word moved, word refund) {
-    return grow(carrier, charge, overflow, size, align, capacity, moved, refund, &invocation.result[0]);
+                    word capacity, word moved) {
+    return grow(carrier, charge, overflow, size, align, capacity, moved, &invocation.result[0]);
 }
 
 addr hirsel_rt_region_open(void) {

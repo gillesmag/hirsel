@@ -402,13 +402,10 @@ impl Code<'_> {
             } => {
                 writeln!(self.out,"{} = allocate_resource({}, {}, {align}u, {grant}ull, &{}); if (stopped()) return;",self.registers.value(result),self.registers.value(charge),self.registers.value(size),self.registers.value(available)).unwrap();
             }
-            Inst::Free { block, charge } => writeln!(
-                self.out,
-                "free_value({},{});",
-                self.registers.value(block),
-                self.registers.value(charge)
-            )
-            .unwrap(),
+            // A free refunds the charge its block records.
+            Inst::Free { block, .. } => {
+                writeln!(self.out, "free_value({});", self.registers.value(block)).unwrap()
+            }
             Inst::FrameAdmit {
                 storage,
                 admitted,
@@ -449,11 +446,11 @@ impl Code<'_> {
                 align,
                 capacity,
                 moved,
-                refund,
+                ..
             } => {
                 writeln!(
                     self.out,
-                    "{} = grow({}, {}, {}, {}, {align}u, {}, {}, {}, &{});",
+                    "{} = grow({}, {}, {}, {}, {align}u, {}, {}, &{});",
                     self.registers.value(result),
                     self.registers.address(carrier),
                     self.registers.value(charge),
@@ -461,7 +458,6 @@ impl Code<'_> {
                     self.registers.value(size),
                     self.registers.value(capacity),
                     self.registers.value(moved),
-                    self.registers.value(refund),
                     self.registers.value(available)
                 )
                 .unwrap();

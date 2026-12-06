@@ -18,6 +18,7 @@ static addr allocate_resource(word charge, word size, unsigned alignment,
     *payer = (Payer){.room = grant};
     Cell *spare = physical_alloc(sizeof(Cell), _Alignof(Cell), current_bytes);
     if (!spare) return 0;
+    owner((uintptr_t)spare)->charge = CAUSE_CHARGE;
     *r = (Resource){.grant = payer, .spare = spare};
     Block *block = owner(ptr);
     block->charge -= grant + CAUSE_CHARGE;
@@ -41,16 +42,13 @@ static void finalizer_end(addr ptr) {
     r->grant = 0;
 }
 
-static void free_value(addr ptr, word refund) {
+static void free_value(addr ptr) {
     if (!ptr) return;
-    if (ptr < heap_start()) { free_owned(ptr,refund); return; }
-    Block *block = owner(ptr);
-    Resource *r = block->resource;
+    Resource *r = ptr < heap_start() ? 0 : owner(ptr)->resource;
     if (r) {
-        if (r->spare) free_owned((uintptr_t)r->spare, CAUSE_CHARGE);
-        if (r->grant) payer_close(r->grant, payer_of(&block->payer));
+        if (r->spare) free_owned((uintptr_t)r->spare);
+        if (r->grant) payer_close(r->grant, payer_of(&owner(ptr)->payer));
         physical_free(owner((uintptr_t)r));
-        refund = block->charge;
     }
-    free_owned(ptr, refund);
+    free_owned(ptr);
 }
