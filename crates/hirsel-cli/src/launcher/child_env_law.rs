@@ -1,0 +1,241 @@
+//! VS-03: a child's environment is built from its kind's allowlist, so a name the
+//! launcher's environment holds and no list names (a secret added tomorrow) never reaches it.
+use super::*;
+use std::collections::BTreeSet;
+
+const LAW: &str = "launcher::laws::child_env_law::children_inherit_only_their_allowlist";
+const ROLE: &str = "HIRSEL_LAW_CHILD_ENV_ROLE";
+
+/// Secret-bearing names no denylist ever named (deep audit VS-03).
+const SECRETS: [&str; 7] = [
+    "HIRSEL_SIGNING_KEY",
+    "HIRSEL_OWNER_KEY",
+    "HIRSEL_ID_TOKEN",
+    "HIRSEL_CHILD_TOKEN",
+    "HIRSEL_CHILD_SECRET",
+    "HIRSEL_ARCHIVE_SECRET",
+    "HIRSEL_DEPOT_TOKEN",
+];
+/// The names each kind may inherit (launch.md "Child environments").
+const APPLICATION: [&str; 6] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "HIRSEL_NETWORK_SETTINGS",
+];
+const HELPER: [&str; 1] = ["HIRSEL_NETWORK_SETTINGS"];
+const COMPILER: [&str; 11] = [
+    "HOME",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "HIRSEL_CACHE_DIR",
+    "HIRSEL_HOME",
+    "HIRSEL_OFFLINE",
+    "HIRSEL_JOBS",
+    "PATH",
+    "TMPDIR",
+];
+
+/// Writes the names of the shell's environment, one per line, sorted, less the `PWD` the
+/// shell sets itself.
+const NAMES: &str = "env -0 | sed -z 's/=.*//' | tr '\\0' '\\n' | grep -vx PWD | sort";
+
+fn names(bytes: &[u8]) -> BTreeSet<String> {
+    String::from_utf8(bytes.to_vec())
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// What `kind`'s list leaves of this process's environment.
+fn inherited(list: &[&str]) -> BTreeSet<String> {
+    std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| list.contains(&name.as_str()))
+        .collect()
+}
+
+/// Fails naming only the unexpected and missing names, never a value.
+fn check(kind: &str, seen: BTreeSet<String>, wanted: BTreeSet<String>) {
+    let extra: Vec<_> = seen.difference(&wanted).collect();
+    let missing: Vec<_> = wanted.difference(&seen).collect();
+    assert!(
+        extra.is_empty() && missing.is_empty(),
+        "{kind}: inherited {extra:?}, lacks {missing:?}"
+    );
+}
+
+/// Script images, of which image 1's recipe grants `Env=GRANTED_*,HIRSEL_*`.
+struct Granted(Scripts);
+
+impl Images for Granted {
+    fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
+        let mut image = self.0.resolve(assembly)?;
+        if assembly[0] == 1 {
+            image.env = hirsel_core_net::EnvPatterns::parse("GRANTED_*,HIRSEL_*");
+        }
+        Ok(image)
+    }
+
+    fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+        self.resolve(digest)
+    }
+
+    fn collect(
+        &self,
+        keep: &BTreeSet<[u8; 32]>,
+        reserved: &dyn Fn(hirsel_core_driver::code_admission::ObjectKey) -> bool,
+        checkpoint: &mut dyn FnMut(),
+    ) -> std::io::Result<u64> {
+        self.0.collect(keep, reserved, checkpoint)
+    }
+}
+
+#[test]
+fn children_inherit_only_their_allowlist() {
+    if std::env::var_os(ROLE).is_none() {
+        // The launcher is a fresh process whose environment holds the secrets, a random
+        // unlisted name, a random `HIRSEL_` name, and a name its `Env` grant covers.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos();
+        let tag = format!("{:X}X{nanos:X}", std::process::id());
+        let mut law = std::process::Command::new(std::env::current_exe().unwrap());
+        law.args(["--exact", LAW, "--nocapture"])
+            .env(ROLE, &tag)
+            .env(format!("UNLISTED_{tag}"), "secret")
+            .env(format!("HIRSEL_{tag}"), "secret")
+            .env(format!("GRANTED_{tag}"), "granted")
+            .env("HIRSEL_NETWORK_SETTINGS", "/nonexistent")
+            .env("XDG_CONFIG_HOME", "/nonexistent/config");
+        for secret in SECRETS {
+            law.env(secret, "secret");
+        }
+        let status = law.status().unwrap();
+        assert!(status.success(), "the launcher process failed: {status}");
+        return;
+    }
+    let tag = std::env::var(ROLE).unwrap();
+    let granted = format!("GRANTED_{tag}");
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+
+    // An application image without an `Env` grant, and one granting `GRANTED_*` and
+    // `HIRSEL_*`. Install binds the grants; Describe binds none.
+    let report = format!("{NAMES} > \"$PWD/names\"");
+    let state = super::super::private_dir(work.join("state")).unwrap();
+    let scripts = images(work, &[&report, &report]);
+    let launcher = Launcher::new(&state, Leader, || Ok(Granted(scripts))).unwrap();
+    let mut rig = Rig {
+        dir: tempfile::tempdir().unwrap(),
+        launcher,
+    };
+    rig.bind();
+    let mut install = inherited(&APPLICATION);
+    install.insert("HIRSEL_HOST_PID".into());
+    let mut granted_install = install.clone();
+    granted_install.insert(granted);
+    for (n, image, mode, wanted) in [
+        (
+            1,
+            0u8,
+            Mode::Install(1, InstallKind::Genesis, Vec::new()),
+            install,
+        ),
+        (
+            2,
+            1,
+            Mode::Install(2, InstallKind::Genesis, Vec::new()),
+            granted_install,
+        ),
+        (3, 1, Mode::Describe(attempt(3)), inherited(&APPLICATION)),
+    ] {
+        let child = role(match mode {
+            Mode::Install(g, ..) => Role::Install(g),
+            _ => Role::Describe(attempt(3)),
+        });
+        let workdir = work.join(format!("app-{n}"));
+        rig.ask(launch(image, &workdir, mode));
+        rig.until(|e| ended(e, &child));
+        let seen = names(&fs::read(workdir.join("names")).unwrap());
+        check(&format!("application {n}"), seen, wanted);
+    }
+
+    // The Store control helper.
+    let control_dir = work.join("control");
+    fs::create_dir_all(&control_dir).unwrap();
+    rig.launcher.supervisor.store_control = Some(script(
+        work,
+        "store-control",
+        &format!("{NAMES} > \"$PWD/names\""),
+    ));
+    let control = role(Role::StoreControl(1));
+    rig.ask(Request::Start(Launch {
+        group: group(),
+        assembly: vec![0; 32],
+        workdir: control_dir.to_str().unwrap().into(),
+        args: Vec::new(),
+        mode: Mode::StoreControl(
+            1,
+            StoreControl {
+                activation: 5,
+                store: (11, 12),
+                binding: [4; 32],
+                allowance: 32 << 20,
+                n_place: 1 << 16,
+                witness: None,
+            },
+        ),
+        recording: None,
+    }));
+    rig.until(|e| ended(e, &control));
+    check(
+        "store control",
+        names(&fs::read(control_dir.join("names")).unwrap()),
+        inherited(&HELPER),
+    );
+
+    // The CLI's describe child of an application image.
+    let described = crate::describe::preview_child(
+        &script(work, "described", NAMES),
+        1 << 16,
+        Duration::from_secs(10),
+        b"",
+    )
+    .unwrap();
+    check("describe", names(&described), inherited(&APPLICATION));
+
+    // A Store helper.
+    let directory = fs::File::open(work).unwrap();
+    let helper = crate::operator_cli::store_process::command_for(
+        &script(work, "helper", NAMES),
+        &directory,
+        &directory,
+    )
+    .unwrap()
+    .output()
+    .unwrap();
+    assert!(helper.status.success());
+    check("store helper", names(&helper.stdout), inherited(&HELPER));
+
+    // The compiler building submitted source.
+    let built = (crate::launcher::admit::compiler_at(script(work, "compiler", NAMES)))(&[])
+        .unwrap()
+        .output()
+        .unwrap();
+    assert!(built.status.success());
+    check("compiler", names(&built.stdout), inherited(&COMPILER));
+}

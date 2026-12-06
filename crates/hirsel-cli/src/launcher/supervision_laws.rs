@@ -34,6 +34,7 @@ impl Images for TestImages {
             prefix: Vec::new(),
             recording,
             edge: None,
+            env: None,
         })
     }
 

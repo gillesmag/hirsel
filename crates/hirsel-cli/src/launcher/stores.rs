@@ -67,6 +67,7 @@ impl Stores {
             recording: false,
             prefix: Vec::new(),
             edge: Some(edge.clone()),
+            env: None,
         })
     }
 }
@@ -117,6 +118,7 @@ impl Stores {
                 recording: false,
                 prefix: Vec::new(),
                 edge: None,
+                env: None,
             });
         }
         let verified = self
@@ -141,6 +143,7 @@ impl Stores {
             recording: record.recording,
             prefix: hirsel_core_driver::exec_launch::arguments(&recipe).collect(),
             edge: None,
+            env: env_grant(&recipe),
         })
     }
 }
@@ -237,4 +240,22 @@ impl Images for Stores {
 
 fn key_of(kind: ObjectKind, hash: ContentHash) -> ObjectKey {
     ObjectKey { kind, hash }
+}
+
+/// The patterns of `recipe`'s `Env` grant, as the image's entry binds them.
+fn env_grant(
+    recipe: &hirsel_core_ir::release_recipe::Recipe,
+) -> Option<hirsel_core_net::EnvPatterns> {
+    use hirsel_core_ir::release_recipe::GrantKind;
+    match recipe
+        .launch
+        .grants
+        .iter()
+        .find(|grant| grant.kind == GrantKind::Env)?
+        .values
+        .as_slice()
+    {
+        [patterns] => hirsel_core_net::EnvPatterns::parse(patterns),
+        _ => None,
+    }
 }

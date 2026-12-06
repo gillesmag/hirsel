@@ -32,6 +32,7 @@ macro_rules! eprintln {
 
 mod cache_cli;
 pub mod call;
+mod child_env;
 pub mod cli_tools;
 mod coverage;
 mod data_check;

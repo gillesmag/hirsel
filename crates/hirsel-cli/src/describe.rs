@@ -120,9 +120,8 @@ pub(crate) fn describe_packed_module(
 ) -> Result<Vec<u8>, DescribeError> {
     let pack_host = crate::operator_cli::installed("pack_host")
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let mut command = Command::new(pack_host);
+    let mut command = crate::child_env::command(pack_host, crate::child_env::Kind::Helper);
     command
-        .env_clear()
         .arg("--describe")
         .arg(code)
         .arg(recipe.to_string())
@@ -177,8 +176,11 @@ fn child(
     } else {
         ("--hirsel-describe", Stdio::null())
     };
-    let mut command = Command::new(std::path::absolute(executable)?);
-    crate::operator_cli::store_process::hide_credentials(&mut command);
+    // Describe and preview bind no grant, so an `Env` grant gives the child nothing here.
+    let mut command = crate::child_env::command(
+        std::path::absolute(executable)?,
+        crate::child_env::Kind::Application(None),
+    );
     if let Some(workdir) = workdir {
         command.current_dir(workdir);
     }
@@ -188,11 +190,7 @@ fn child(
         .arg(kind)
         .stdin(stdin)
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .env_remove("LISTEN_PID")
-        .env_remove("LISTEN_FDS")
-        .env_remove("LISTEN_FDNAMES")
-        .env_remove("LISTEN_PIDFDID");
+        .stderr(Stdio::inherit());
     if std::env::var_os("LISTEN_FDS").is_some() {
         // SAFETY: fcntl changes only the fd flags in the forked preview child.
         // The CLI normally sealed this fd at startup. This also covers the

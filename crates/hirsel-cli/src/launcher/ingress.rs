@@ -282,7 +282,7 @@ impl Ingress {
             .map_err(|error| wrap_error("create ingress rights socketpair", error))?;
         let (ours, theirs) = UnixStream::pair()
             .map_err(|error| wrap_error("create ingress control socketpair", error))?;
-        let mut command = Command::new(&self.program);
+        let mut command = crate::child_env::command(&self.program, crate::child_env::Kind::Helper);
         command.arg("ingress");
         // SAFETY: getpid has no failure.
         let parent = unsafe { libc::getpid() };
@@ -290,9 +290,6 @@ impl Ingress {
             INGRESS_ENV,
             ingress_designation(parent, self.edge.as_ref().map(|edge| edge.https.is_some())),
         );
-        command.env_remove(super::bootstrap::OPERATOR_ENV);
-        command.env_remove(secret_rights::SECRET_RIGHTS_ENV);
-        spawn::clear_activation(&mut command);
         let null = File::options()
             .read(true)
             .open("/dev/null")

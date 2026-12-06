@@ -46,23 +46,8 @@ pub(crate) fn retain_command(helper: &Path, store: &File) -> io::Result<Command>
     with_descriptors(helper, [store])
 }
 
-pub(crate) fn hide_credentials(command: &mut Command) {
-    command.env_remove("HIRSEL_TAPE_KEY_FILE");
-    for role in [
-        "HIRSEL_ARCHIVE_READ",
-        "HIRSEL_ARCHIVE_HOLD",
-        "HIRSEL_ARCHIVE_EXPIRY",
-        "HIRSEL_RESTORE_BUCKET",
-    ] {
-        for field in ["ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "SESSION_TOKEN"] {
-            command.env_remove(format!("{role}_{field}"));
-        }
-    }
-}
-
 fn with_descriptors<const N: usize>(helper: &Path, directories: [&File; N]) -> io::Result<Command> {
-    let mut command = Command::new(helper);
-    hide_credentials(&mut command);
+    let mut command = crate::child_env::command(helper, crate::child_env::Kind::Helper);
     command.stdin(Stdio::null());
     // Above every slot, so neither the launcher's descriptors nor another
     // directory's slot overwrites a source before it is placed.

@@ -195,10 +195,7 @@ fn program() -> io::Result<PathBuf> {
 impl Control {
     pub(super) fn start(poll: &Readiness, cwd: &Path) -> io::Result<Self> {
         let (stream, peer) = UnixStream::pair()?;
-        let mut cmd = Command::new(program()?);
-        for (key, _) in std::env::vars_os() {
-            cmd.env_remove(key);
-        }
+        let cmd = crate::child_env::command(program()?, crate::child_env::Kind::Helper);
         let slots = vec![
             (above_launch_slots(peer.as_raw_fd())?, Stdio::Stdin),
             (above_launch_slots(peer.as_raw_fd())?, Stdio::Stdout),

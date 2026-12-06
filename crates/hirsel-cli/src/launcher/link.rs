@@ -105,15 +105,13 @@ impl Link {
             ));
         }
         let udp = UdpSocket::bind(configured)?;
-        let mut command = Command::new(program);
+        let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
         command.args([
             listen.to_owned(),
             node.to_string(),
             incarnation.to_string(),
             hirsel_core_ids::hex::encode(roster),
         ]);
-        command.env_remove(super::bootstrap::OPERATOR_ENV);
-        spawn::clear_activation(&mut command);
         command.env(FLEET_UDP_ENV, std::process::id().to_string());
         hirsel_launch::services(program)?.designate(&mut command)?;
         let null = File::options().read(true).open("/dev/null")?;

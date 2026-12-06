@@ -3978,6 +3978,25 @@ An image that designates a compiler worker is the exception: it runs under the s
 with these grants. A raw `./image` whose grants need it does not start ("Launcher
 services"). See [NET-11](net.md#net-11-name-resolution).
 
+### Child environments
+
+A child's environment is built, never filtered from the launcher's: the launcher starts
+every child it runs (application images, Store control, Store helpers, pack and platform
+hosts, telemetry images, the compiler building submitted source) with an empty
+environment plus the names its kind reads, then the names that child's start sets itself
+(its descriptors, scratch, image, rights). Every Hirsel runtime child inherits
+`HIRSEL_NETWORK_SETTINGS` ([net](net.md)); an application image also inherits `HOME`
+and the `XDG_*_HOME` bases of its directory grants ("Launcher-resolved directories");
+the compiler inherits `HOME`, `PATH`, `TMPDIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`,
+`XDG_STATE_HOME`, `XDG_RUNTIME_DIR` and the `HIRSEL_CACHE_DIR`, `HIRSEL_HOME`,
+`HIRSEL_OFFLINE` and `HIRSEL_JOBS` settings ([cli](cli.md)). A child that binds the
+program's grants (install, prepare, serving) also inherits each name its `Env` grant
+covers, except names starting `HIRSEL_` or `LISTEN_`, which are the toolchain's and the
+activation's own. Describe and preview bind no grant and inherit none of them. So an
+operator credential in the launcher's environment reaches no child unless a list names
+it. `hirsel dev` runs the program in the developer's session and passes that session's
+environment, as `hirsel run` does.
+
 ### Launcher services
 
 Some grants are served by the launcher, never by the executable itself. The executable

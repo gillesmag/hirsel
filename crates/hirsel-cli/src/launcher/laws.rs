@@ -49,6 +49,7 @@ impl Images for Scripts {
             prefix: Vec::new(),
             recording: false,
             edge: self.edge.clone(),
+            env: None,
         })
     }
 
@@ -208,6 +209,8 @@ impl<I: Images> Rig<I> {
     }
 }
 
+#[path = "child_env_law.rs"]
+mod child_env_law;
 #[path = "store_control_law.rs"]
 mod store_control_law;
 

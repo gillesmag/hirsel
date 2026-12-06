@@ -153,10 +153,9 @@ impl Controller {
         } else {
             "fleet_control"
         })?;
-        let mut cmd = Command::new(&helper);
+        let mut cmd = crate::child_env::command(&helper, crate::child_env::Kind::Helper);
         cmd.arg(listen);
         let vault = crate::sealed_store::Vault::at(state);
-        cmd.env_remove("HIRSEL_FLEET_WORKER_RECOVERY");
         if state.join("sealed/host").try_exists()? {
             cmd.env(
                 "HIRSEL_FLEET_WORKER_RECOVERY",
@@ -165,7 +164,6 @@ impl Controller {
         }
         let services = hirsel_launch::services(&helper)?;
         services.designate(&mut cmd)?;
-        spawn::clear_activation(&mut cmd);
         // Only this controller inherits the worker sealer and clock observation channel.
         let (ours, theirs) = UnixStream::pair()?;
         let mut seal = super::control_session::Conn::new(poll, ours)?;

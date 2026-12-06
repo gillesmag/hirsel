@@ -66,9 +66,7 @@ impl Erasures {
             policy: "text".into(),
             material: hirsel_core_ids::hex::encode(&claim).into_bytes().into(),
         });
-        let mut command = Command::new(&program);
-        spawn::clear_activation(&mut command);
-        command.env_remove(super::bootstrap::OPERATOR_ENV);
+        let mut command = crate::child_env::command(&program, crate::child_env::Kind::Helper);
         services.designate(&mut command)?;
         let null = File::options().read(true).write(true).open("/dev/null")?;
         let mut slots = Vec::new();

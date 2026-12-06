@@ -401,7 +401,7 @@ pub(crate) fn command(
     predecessor: Option<[u8; 32]>,
     arguments: &[String],
 ) -> Command {
-    let mut command = Command::new(executable);
+    let mut command = session(executable);
     command.arg(format!("--hirsel-n-place={n_place}"));
     if let Some(generation) = generation {
         command.arg(format!("--hirsel-generation={generation}"));
@@ -420,8 +420,16 @@ pub(crate) fn command(
 }
 
 pub(crate) fn plain(executable: &Path, arguments: &[String]) -> Command {
-    let mut command = Command::new(executable);
+    let mut command = session(executable);
     command.args(arguments);
+    command
+}
+
+/// `hirsel dev` runs the program in the developer's own session, as `hirsel run` does, so
+/// it is given that session's environment: `spawn::start` passes only the names set here.
+fn session(executable: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command.envs(std::env::vars_os());
     command
 }
 
@@ -577,28 +585,6 @@ impl Image {
     /// Whether the image's run takes the `places` stream, which only a host answers.
     pub(crate) fn needs_places(&self) -> bool {
         self.services.needs_places()
-    }
-
-    /// Another handle on a packed image, for an `Images` that answers it more than once.
-    pub(crate) fn copy(&self) -> Option<Self> {
-        let Artifact::Packed(place) = &self.artifact else {
-            return None;
-        };
-        Some(Self {
-            sealed: Vec::new(),
-            artifact: Artifact::Packed(PackedRelease {
-                code: place.code.clone(),
-                root: place.root,
-                module: place.module.clone(),
-            }),
-            services: self.services.clone(),
-            digest: self.digest,
-            assembly: self.assembly,
-            n_place: self.n_place,
-            recording: self.recording,
-            prefix: self.prefix.clone(),
-            edge: self.edge.clone(),
-        })
     }
 }
 

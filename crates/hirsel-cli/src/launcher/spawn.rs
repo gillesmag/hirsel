@@ -37,14 +37,6 @@ pub(super) fn move_envelope(command: &mut Command, envelope: &[u8]) {
     }
 }
 
-pub(super) fn clear_activation(command: &mut Command) {
-    command
-        .env_remove("LISTEN_FDS")
-        .env_remove("LISTEN_PID")
-        .env_remove("LISTEN_FDNAMES")
-        .env_remove("LISTEN_PIDFDID");
-}
-
 pub(super) fn launch_arguments(
     command: &mut Command,
     boundary: impl AsRef<OsStr>,
@@ -90,14 +82,12 @@ fn prepare(command: &Command, layout: layout::FdTable) -> io::Result<Prepared> {
     let argv: Vec<_> = std::iter::once(Ok(program.clone()))
         .chain(command.get_args().map(cstring))
         .collect::<io::Result<_>>()?;
-    let mut environment: BTreeMap<_, _> = std::env::vars_os().collect();
-    for (key, value) in command.get_envs() {
-        if let Some(value) = value {
-            environment.insert(key.to_owned(), value.to_owned());
-        } else {
-            environment.remove(key);
-        }
-    }
+    // Only the names set on `command`: every child's environment is built
+    // (`crate::child_env`), never this process's.
+    let environment: BTreeMap<_, _> = command
+        .get_envs()
+        .filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned())))
+        .collect();
     let env: Vec<_> = environment
         .into_iter()
         .map(|(mut key, value)| {
@@ -274,10 +264,7 @@ pub(super) fn spawn_store_control(
             StoreControl::Scratch,
         ),
     ];
-    let mut command = Command::new(program);
-    for (name, _) in std::env::vars_os() {
-        command.env_remove(name);
-    }
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
     command.arg(hex::encode(&selected.encode()));
     let prepared = prepare(&command, FdTable::program(slots)?)?;
     let endpoint = Conn::new(poll, ours)?;
@@ -382,8 +369,12 @@ pub(super) fn spawn_child(
         std::fs::create_dir_all(&workdir)?;
     }
     let n_place = format!("--hirsel-n-place={}", image.n_place);
-    let mut command = Command::new(path);
-    crate::operator_cli::store_process::hide_credentials(&mut command);
+    // Only a child that binds the program's grants inherits what its `Env` grant covers.
+    let grants = !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..));
+    let mut command = crate::child_env::command(
+        path,
+        crate::child_env::Kind::Application(image.env.as_ref().filter(|_| grants)),
+    );
     let mut slots = Vec::new();
     let mut endpoint = None;
     let mut front = None;
@@ -395,13 +386,9 @@ pub(super) fn spawn_child(
     let mut secret_delivery = None;
     let host_pid = std::process::id();
     use hirsel_core_net::resolver::FRONT_REATTACH_ENV;
-    command.env_remove(FRONT_REATTACH_ENV);
     let reattach_front = matches!(&launch.mode, Mode::Serving(..))
         && launch.assembly == super::CERTS_ASSEMBLY
         && launch.recording.is_none();
-    command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
-    command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
-    command.env_remove(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV);
     image.services.designate(&mut command)?;
     move_envelope(&mut command, launch.mode.move_envelope());
     // Every child that binds the program's grants (install, prepare and serving; launch.md
@@ -655,16 +642,6 @@ pub(super) fn spawn_child(
         &mut command,
         &mut slots,
     )?;
-    if !serving && !matches!(launch.mode, Mode::Prepare(..)) {
-        command.env_remove("HIRSEL_SCRATCH");
-        command.env_remove("HIRSEL_CONTROL_FD");
-    }
-    clear_activation(&mut command);
-    if launch.recording.is_none() {
-        command
-            .env_remove("HIRSEL_RECORD")
-            .env_remove("HIRSEL_RECORD_ID");
-    }
     let verified_image = match file {
         ImageFile::Verified(file) => {
             let parent = std::process::id();
@@ -673,10 +650,7 @@ pub(super) fn spawn_child(
             Some(file)
         }
         #[cfg(test)]
-        ImageFile::Script => {
-            command.env_remove(LAUNCH_IMAGE_ENV);
-            None
-        }
+        ImageFile::Script => None,
     };
     let prepared = prepare(&command, FdTable::application(slots, verified_image)?)?;
     drop(stderr_write);
@@ -749,10 +723,7 @@ fn spawn_packed_inspection(
         None => crate::operator_cli::installed("pack_host")
             .map_err(|why| io::Error::other(format!("pack host helper: {why}")))?,
     };
-    let mut command = Command::new(&program);
-    for (name, _) in std::env::vars_os() {
-        command.env_remove(name);
-    }
+    let mut command = crate::child_env::command(&program, crate::child_env::Kind::Helper);
     let null = File::options().read(true).write(true).open("/dev/null")?;
     let (flag, input) = if let Mode::Preview(_, old) = &launch.mode {
         let mut input = tempfile::tempfile()?;

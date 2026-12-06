@@ -185,13 +185,11 @@ impl Bootstrap {
         if std::fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_socket()) {
             std::fs::remove_file(&link)?;
         }
-        let mut command = Command::new(&self.program);
+        let mut command = crate::child_env::command(&self.program, crate::child_env::Kind::Helper);
         command.args(&self.args);
         // SAFETY: getpid has no failure.
         let parent = unsafe { libc::getpid() };
         command.env(OPERATOR_ENV, format!("{parent}:{OPERATOR_FD}:{}", self.uid));
-        spawn::clear_activation(&mut command);
-        command.env_remove(secret_rights::SECRET_RIGHTS_ENV);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Catalog::Stdin),

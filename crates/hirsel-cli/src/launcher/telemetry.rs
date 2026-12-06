@@ -447,25 +447,14 @@ impl Unit {
         Ok(slots)
     }
 
-    fn clean(command: &mut Command) {
-        command
-            .env_remove(super::bootstrap::OPERATOR_ENV)
-            .env_remove(hirsel_core_net::ingress::INGRESS_ENV)
-            .env_remove(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV)
-            .env_remove(TELEMETRY_ENV)
-            .env_remove(TELEMETRY_SINK_ENV)
-            .env_remove(hirsel_core_ids::launch::LAUNCH_IMAGE_ENV);
-        spawn::clear_activation(command);
-    }
-
     /// Build the image, unless an earlier start built it from the same settings.
     fn build(&mut self, poll: &Readiness) -> io::Result<()> {
         let directory = self.image.parent().expect("under the state directory");
         std::fs::create_dir_all(directory)?;
         let part = self.image.with_extension("part");
-        let mut command = Command::new(&self.compiler);
+        let mut command =
+            crate::child_env::command(&self.compiler, crate::child_env::Kind::Compiler);
         command.args(&self.plan.build).arg("-o").arg(&part);
-        Self::clean(&mut command);
         let slots = Self::slots(&[])?;
         let process = spawn::start(&command, &self.cwd, slots, None, false)?;
         match poll.watch_exit(&process) {
@@ -488,9 +477,8 @@ impl Unit {
     fn start(&mut self, poll: &Readiness) -> io::Result<()> {
         let (mut start, rights) = IngressStart::pair()?;
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = Command::new(&self.image);
+        let mut command = crate::child_env::command(&self.image, crate::child_env::Kind::Helper);
         command.args(&self.plan.args);
-        Self::clean(&mut command);
         command.env(
             TELEMETRY_ENV,
             ingress_designation(std::process::id() as i32, None),

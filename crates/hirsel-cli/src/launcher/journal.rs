@@ -286,7 +286,7 @@ impl Journal {
         let mut catalog = UnixStream::connect(self.cwd.join("fleet-journal.sock"))?;
         catalog.write_all(&session.to_le_bytes())?;
         let (mut start, rights) = IngressStart::pair()?;
-        let mut command = Command::new(program);
+        let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
         command.args([
             config.plan.clone(),
             config.op_ms.to_string(),
@@ -294,13 +294,6 @@ impl Journal {
             config.lanes.1.to_string(),
             config.janitor_share.to_string(),
         ]);
-        command.env_remove(super::bootstrap::OPERATOR_ENV);
-        command.env_remove(SECRET_RIGHTS_ENV);
-        command.env_remove(INGRESS_ENV);
-        command.env_remove(TELEMETRY_ENV);
-        command.env_remove(FLEET_UDP_ENV);
-        command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
-        spawn::clear_activation(&mut command);
         // SAFETY: getpid has no failure.
         let parent = unsafe { libc::getpid() };
         command.env(JOURNAL_ENV, journal_designation(parent));

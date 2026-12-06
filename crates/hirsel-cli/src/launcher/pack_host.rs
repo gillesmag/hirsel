@@ -47,6 +47,29 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 impl super::Image {
+    /// Another handle on a packed image, for an `Images` that answers it more than once.
+    pub(crate) fn copy(&self) -> Option<Self> {
+        let super::Artifact::Packed(place) = &self.artifact else {
+            return None;
+        };
+        Some(Self {
+            sealed: Vec::new(),
+            artifact: super::Artifact::Packed(super::PackedRelease {
+                code: place.code.clone(),
+                root: place.root,
+                module: place.module.clone(),
+            }),
+            services: self.services.clone(),
+            digest: self.digest,
+            assembly: self.assembly,
+            n_place: self.n_place,
+            recording: self.recording,
+            prefix: self.prefix.clone(),
+            edge: self.edge.clone(),
+            env: self.env.clone(),
+        })
+    }
+
     /// Admit dev's Place module and retain its code store, root and exact digest for
     /// the pack host's Start and Stage orders. Dev keys its assembly by that digest.
     pub(crate) fn packed(
@@ -81,6 +104,7 @@ impl super::Image {
             recording: false,
             prefix: Vec::new(),
             edge: None,
+            env: None,
         };
         Ok((image, recipe.factory.revision.0.to_vec(), plan.target))
     }

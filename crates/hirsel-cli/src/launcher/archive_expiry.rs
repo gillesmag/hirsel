@@ -61,9 +61,8 @@ impl Expiry {
         job_file.write_all(body)?;
         job_file.rewind()?;
         let scratch = File::open(work.path())?;
-        let mut cmd = Command::new(helper);
+        let mut cmd = crate::child_env::command(helper, crate::child_env::Kind::Helper);
         services.designate(&mut cmd)?;
-        spawn::clear_activation(&mut cmd);
         let mut slots = vec![
             (above_launch_slots(job_file.as_raw_fd())?, Slot::Stdin),
             (above_launch_slots(2)?, Slot::Stderr),

@@ -117,10 +117,7 @@ impl PackHost {
 
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = Command::new(&self.program);
-        for (key, _) in std::env::vars_os() {
-            command.env_remove(key);
-        }
+        let mut command = crate::child_env::command(&self.program, crate::child_env::Kind::Helper);
         if hirsel_rt_kernel::wake_phases::enabled() {
             command.arg(hirsel_rt_kernel::wake_phases::FLAG);
             if let Some(value) = hirsel_rt_kernel::wake_phases::sink_env_value() {

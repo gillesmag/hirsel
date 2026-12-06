@@ -24,10 +24,7 @@ pub(super) fn spawn(
         None => crate::operator_cli::installed("pack_host")
             .map_err(|why| io::Error::other(format!("pack host helper: {why}")))?,
     };
-    let mut command = Command::new(program);
-    for (name, _) in std::env::vars_os() {
-        command.env_remove(name);
-    }
+    let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
     command
         .arg("--prepare")
         .arg(&packed.code)

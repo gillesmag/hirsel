@@ -53,10 +53,14 @@ pub(crate) fn deploy_foreign_lines(recipe: &Recipe, root: ContentHash) -> String
 /// given arguments. The launcher runs its own executable, which is `hirsel`.
 pub(crate) type Compiler = Arc<dyn Fn(&[String]) -> io::Result<Command> + Send + Sync>;
 
-fn own_compiler() -> Compiler {
-    Arc::new(|args| {
-        let mut command = Command::new(std::env::current_exe()?);
-        crate::operator_cli::store_process::hide_credentials(&mut command);
+fn own_compiler() -> io::Result<Compiler> {
+    Ok(compiler_at(std::env::current_exe()?))
+}
+
+/// The compiler at `program`, with the compiler's environment (`crate::child_env`).
+pub(super) fn compiler_at(program: PathBuf) -> Compiler {
+    Arc::new(move |args| {
+        let mut command = crate::child_env::command(&program, crate::child_env::Kind::Compiler);
         command.args(args);
         Ok(command)
     })
@@ -127,7 +131,7 @@ impl Admission {
             records,
             state: state.to_owned(),
             limits,
-            compiler: own_compiler(),
+            compiler: own_compiler()?,
             toolchain: None,
             publish: Mutex::new(()),
         })

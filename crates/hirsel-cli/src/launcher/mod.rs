@@ -141,6 +141,9 @@ pub(crate) struct Image {
     /// Set for the `certs@1` host: where it runs and the `host.edge` sources its secret
     /// rights are read from at each serving start.
     edge: Option<Arc<EdgeHost>>,
+    /// The patterns of the recipe's `Env` grant: the launcher's names a child that binds
+    /// grants inherits beyond its kind's list (`crate::child_env`).
+    env: Option<hirsel_core_net::EnvPatterns>,
 }
 
 /// The code an image runs.
