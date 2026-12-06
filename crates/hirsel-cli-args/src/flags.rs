@@ -222,6 +222,7 @@ flags! {
     FleetPlaces ["--places"] "P" => "Number of simulated durable Places.";
     FleetPartitions ["--partitions"] "K" => "Number of keyspace-partitioned Directory[K] Places.";
     FleetPlacement ["--placement"] => "Run the logical-worker placement gate.";
+    FleetScript ["--script"] "SCRIPT" => "Draw every simulated fault from this std.sim.world Script, as `Script(3056, [[], [0, 9]])`.";
     Release ["--release"] => "Optimize native code; defaults to LLVM.";
     DebugLines ["--debug-lines"] "on|off" => "Embed DWARF in the executable (default off). Builds also write detached DWARF. Failure positions stay enabled.";
     Backend ["--backend"] "cranelift|llvm" => "Select the native engine (dev defaults to Cranelift). Both include unwind tables with fiber boundaries.";

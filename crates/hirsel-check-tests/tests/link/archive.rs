@@ -79,8 +79,8 @@ fn installed_fleet_sim_matches_source() {
         command
     };
     let options = [
-        "--seed",
-        "6036",
+        "--script",
+        "Script(6036, [])",
         "--hosts",
         "5",
         "--rounds",
@@ -93,13 +93,13 @@ fn installed_fleet_sim_matches_source() {
     ];
     let digest = |output: &[u8]| {
         let mut report: serde_json::Value = serde_json::from_slice(output).unwrap();
-        assert_eq!(report["seed"], 6036);
+        assert_eq!(report["script"], "Script(6036, [])");
         assert_eq!(report["hosts"], 5);
         assert_eq!(report["rounds"], 24);
         assert_eq!(report["places"], 12);
         assert_eq!(report["partitions"], 3);
         assert!(report["sm1_rows"].as_u64().unwrap() > 0);
-        // Wall time measures the real clock and is outside the seeded result.
+        // Wall time measures the real clock and is outside the scripted result.
         assert!(report.as_object_mut().unwrap().remove("wall_ms").is_some());
         hirsel_core_ids::ContentHash(Sha256::digest(serde_json::to_vec(&report).unwrap()).into())
     };

@@ -546,6 +546,7 @@ pub enum CompilerOption {
     FleetPlacement,
     FleetPlaces(String),
     FleetRounds(String),
+    FleetScript(String),
     ForeignAbi(String),
     ForeignHeader(String),
     Frozen,

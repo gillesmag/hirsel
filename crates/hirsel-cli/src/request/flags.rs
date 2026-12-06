@@ -318,6 +318,7 @@ impl CompilerFlags {
                 | Opt::FleetPlacement
                 | Opt::FleetPlaces(_)
                 | Opt::FleetRounds(_)
+                | Opt::FleetScript(_)
                 | Opt::ForeignAbi(_)
                 | Opt::ForeignHeader(_)
                 | Opt::Frozen

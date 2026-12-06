@@ -11,6 +11,13 @@ const PRINCIPAL: u64 = 1
 
 const RUN: u64 = 1
 
+// The Script providers the workload and the post-heal faults draw from.
+const ARRIVAL_DRAWS: u64 = 1
+
+const LIFETIME_DRAWS: u64 = 2
+
+const POST_HEAL_DRAWS: u64 = 3
+
 const SESSION: compute.worker.Session = compute.worker.Session(
     caller: 1,
     principal: PRINCIPAL,
@@ -629,8 +636,10 @@ fn erlang_b(capacity: u64, traffic: f64) -> f64 {
 }
 
 // Inverse CDF for the exponential distribution, rounded to microseconds.
-fn exponential(mut random: std.rand.Pcg, mean: f64) -> u64 {
-    let u = std.rand.float64(mut random)
+// The draw is a uniform 53-bit fraction in [0, 1).
+fn exponential(mut draws: std.sim.world.Plan, mean: f64) -> u64 {
+    let fraction: f64 = float.from_int(std.sim.world.pick(mut draws, 1u64 << 53))
+    let u = fraction * (1.0 / 9007199254740992.0)
     let delay: Result[u64, FloatError] = float.to_int(-mean * float.log1p(-u) + 0.5)
     result.unwrap(delay)
 }
@@ -669,7 +678,7 @@ fn started(
     }
 }
 
-fn trial(cfg: Config, seed: u64) -> Trial {
+fn trial(cfg: Config, script: std.sim.world.Script) -> Trial {
     let mut world = new_world(cfg.workers, cfg.per_worker, cfg.dispatchers, false, None)
     let capacity = cfg.workers * cfg.per_worker
     let mut q: Queue[Event] = Queue(times: heap.new(), events: map.new(), sequence: 0)
@@ -688,8 +697,8 @@ fn trial(cfg: Config, seed: u64) -> Trial {
     )
     let load_percent: f64 = float.from_int(capacity * cfg.load)
     let traffic = load_percent / 100.0
-    let mut arrivals = std.rand.new(seed, 1)
-    let mut lifetimes = std.rand.new(seed, 2)
+    let mut arrivals = std.sim.world.plan_from(script, ARRIVAL_DRAWS)
+    let mut lifetimes = std.sim.world.plan_from(script, LIFETIME_DRAWS)
     let mut caller_session = compute.dispatcher.open_session(
         SESSION.caller,
         SESSION.principal,
@@ -869,7 +878,8 @@ pub type RecoveryInput: codec =
     | Deadline
 
 pub type RecoveryFailure: codec {
-    seed: u64,
+    // The drawn faults that reproduce the failure.
+    prefix: FaultPrefix,
     step: u64,
     at_us: u64,
     reason: String,
@@ -878,7 +888,7 @@ pub type RecoveryFailure: codec {
 }
 
 type RecoveryAudit {
-    seed: u64,
+    prefix: FaultPrefix,
     step: u64,
     now: u64,
     pending: Option[ReofferObligation],
@@ -896,7 +906,7 @@ fn recovery_failure(
     take input: RecoveryInput,
 ) -> RecoveryFailure {
     RecoveryFailure(
-        seed: audit.seed,
+        prefix: clone(audit.prefix),
         step: audit.step,
         at_us: audit.now,
         reason: take reason,
@@ -908,7 +918,8 @@ fn recovery_failure(
 pub fn recovery_diagnostic(failure: RecoveryFailure) -> String {
     let mut capture: Option[
         std.sim.trace.Tape[RecoveryFailure, Never, ()],
-    ] = Some(result.unwrap(std.sim.trace.start(failure.seed)))
+        // The event's FaultPrefix reproduces the failure; the run has no seed.
+    ] = Some(result.unwrap(std.sim.trace.start(0)))
     result.unwrap(std.sim.trace.record(mut capture, failure, list.new(), ()))
     let tape = option.unwrap(take capture)
     let mut text = string.new()
@@ -1074,20 +1085,16 @@ fn missed_reoffer(mut world: World, obligation: ReofferObligation) -> RecoveryFa
     take failure
 }
 
-type OriginalCreate = LostCreate | DeliveredCreate(u64)
+pub type OriginalCreate: codec = LostCreate | DeliveredCreate(u64)
 
-type FaultPrefix {
+pub type FaultPrefix: codec {
     duplicate_offers: u64,
     original_create: OriginalCreate
 }
 
-fn recover_desk(
-    seed: u64,
-    prefix: FaultPrefix,
-    suppress_reoffer: bool,
-) -> Result[Recovery, RecoveryFailure] {
+fn recover_desk(prefix: FaultPrefix, suppress_reoffer: bool) -> Result[Recovery, RecoveryFailure] {
     let initial_audit = RecoveryAudit(
-        seed: seed,
+        prefix: clone(prefix),
         step: 0,
         now: 0,
         pending: None,
@@ -1268,17 +1275,21 @@ fn recover_desk(
     Ok(r)
 }
 
-pub fn check_post_heal(seed: u64, suppress_reoffer: bool) -> Result[Recovery, RecoveryFailure] {
-    let mut random = std.rand.new(seed, 3429)
-    let duplicate_offers = std.rand.below(mut random, 4)
-    let held_replays = std.rand.below(mut random, 4)
-    let original_create: OriginalCreate = if seed % 2 == 0 {
+/// Draws the duplicate offers, the held replays and whether the original
+/// create is lost, in that order, each word picking index 0 at 0.
+pub fn check_post_heal(
+    script: std.sim.world.Script,
+    suppress_reoffer: bool,
+) -> Result[Recovery, RecoveryFailure] {
+    let mut draws = std.sim.world.plan_from(script, POST_HEAL_DRAWS)
+    let duplicate_offers = std.sim.world.pick(mut draws, 4)
+    let held_replays = std.sim.world.pick(mut draws, 4)
+    let original_create: OriginalCreate = if std.sim.world.pick(mut draws, 2) == 0 {
         LostCreate
     } else {
         DeliveredCreate(held_replays)
     }
     recover_desk(
-        seed,
         FaultPrefix(duplicate_offers: duplicate_offers, original_create: original_create),
         suppress_reoffer,
     )
@@ -1410,16 +1421,17 @@ pub type Scenario: codec + key + send {
 
 pub type Gate: codec + key + send {
     hosts: u64,
-    seed: u64,
+    // The run's Script as `std.sim.world.show_script` prints it.
+    script: String,
     cases: List[Scenario],
     desk_recovery: Recovery
 }
 
-fn scenario(take name: String, cfg: Config, seed: u64) -> Scenario {
-    Scenario(name: take name, desk: trial(cfg, seed))
+fn scenario(take name: String, cfg: Config, script: std.sim.world.Script) -> Scenario {
+    Scenario(name: take name, desk: trial(cfg, script))
 }
 
-pub fn run(hosts: u64, seed: u64) -> Gate {
+pub fn run(hosts: u64, script: std.sim.world.Script) -> Gate {
     if hosts < 5 {
         fail("fleet placement needs at least five logical workers")
     }
@@ -1438,7 +1450,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 64,
                 workload: Burst,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1454,7 +1466,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 64,
                 workload: Burst,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1470,7 +1482,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 2,
                 workload: Burst,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1486,7 +1498,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 64,
                 workload: Burst,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1502,7 +1514,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 64,
                 workload: Burst,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1518,7 +1530,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 1,
                 workload: Poisson,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1534,7 +1546,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 1,
                 workload: Poisson,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1550,7 +1562,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 1,
                 workload: Sparse,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1566,7 +1578,7 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 1,
                 workload: Sparse,
             ),
-            seed,
+            script,
         ),
     )
     list.push(
@@ -1582,16 +1594,17 @@ pub fn run(hosts: u64, seed: u64) -> Gate {
                 dispatchers: 1,
                 workload: Sparse,
             ),
-            seed,
+            script,
         ),
     )
     list.push(mut cases, Scenario(name: "mixed_classes_3_hosts", desk: mixed_classes()))
+    let mut script_text = string.new()
+    std.sim.world.show_script(script, mut script_text)
     Gate(
         hosts: hosts,
-        seed: seed,
+        script: take script_text,
         cases: take cases,
         desk_recovery: require_reoffer(recover_desk(
-            seed,
             FaultPrefix(duplicate_offers: 0, original_create: LostCreate),
             false,
         )),

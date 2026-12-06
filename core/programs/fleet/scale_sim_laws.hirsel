@@ -1,12 +1,15 @@
 // Scale fleet simulation laws at 50 and 1,000 simulated hosts (docs/spec/fleet.md FLT-8).
 // Exercises fleet@1 move_kernel, K10 advisory lattice, and partitioned Directory[u64] Places
 // under message hold, clock pause, controller kill mid-move, and zone isolation, checking
-// kernel invariants at each Place transition and Directory[K] and SM1 traces at seed end.
+// kernel invariants at each Place transition and Directory[K] and SM1 traces at run end.
 /// bug: Violate move_kernel safety, Directory[K] lease exclusivity/quarantine/drift bounds, or SM1 trace integrity at 50 simulated hosts under combined faults.
-/// oracle: docs/spec/fleet.md FLT-2..FLT-8 end-of-seed invariants and SM1 NDJSON/ITF traces at 50 hosts.
+/// oracle: docs/spec/fleet.md FLT-2..FLT-8 end-of-run invariants and SM1 NDJSON/ITF traces at 50 hosts.
 @test
 fn sim_fleet_scale_50_hosts(tasks: Tasks) -> Result[(), ()] waits {
-    let cfg = scale_sim.default_config(50u64, 3056050u64)
+    let cfg = scale_sim.default_config(
+        50u64,
+        std.sim.world.Script(tail: Some(3056050), streams: []),
+    )
     let rep = result.unwrap(scale_sim.run_scale_sim(cfg, tasks))
     if rep.hosts != 50
         || rep.moves_completed == 0
@@ -22,10 +25,13 @@ fn sim_fleet_scale_50_hosts(tasks: Tasks) -> Result[(), ()] waits {
 }
 
 /// bug: Violate move_kernel safety, Directory[K] lease exclusivity/quarantine/drift bounds, or SM1 trace integrity at 1,000 simulated hosts under combined faults.
-/// oracle: docs/spec/fleet.md FLT-2..FLT-8 end-of-seed invariants and SM1 NDJSON/ITF traces at 1,000 hosts.
+/// oracle: docs/spec/fleet.md FLT-2..FLT-8 end-of-run invariants and SM1 NDJSON/ITF traces at 1,000 hosts.
 @test
 fn sim_fleet_scale_1000_hosts(tasks: Tasks) -> Result[(), ()] waits {
-    let cfg = scale_sim.default_config(1000u64, 30561000u64)
+    let cfg = scale_sim.default_config(
+        1000u64,
+        std.sim.world.Script(tail: Some(30561000), streams: []),
+    )
     let rep = result.unwrap(scale_sim.run_scale_sim(cfg, tasks))
     if rep.hosts != 1000
         || rep.moves_completed == 0
@@ -55,7 +61,7 @@ fn sim_fleet_credit_desk_gate() -> Result[(), ()] {
     grant_exclusive_and_abandon()
     weighted_desk()
     total_outcome()
-    let gate = placement_sim.run(1000, 3087)
+    let gate = placement_sim.run(1000, std.sim.world.Script(tail: Some(3087), streams: []))
     for scenario in gate.cases {
         let trial = scenario.desk
         if trial.false_overload * 1000 > trial.offered {
@@ -90,29 +96,50 @@ fn sim_fleet_credit_desk_gate() -> Result[(), ()] {
 /// oracle: COMP-3 and COMP-9. A stranded offer needs detection, a hold and three links. An occupied slot first needs its matching retirement receipt.
 @test
 fn sim_fleet_post_heal_reoffer() -> Result[(), ()] {
-    for seed in 0u64 .. 16 {
-        let recovery = placement_sim.require_reoffer(placement_sim.check_post_heal(seed, false))
-        let reoffer_bound: u64 = if seed % 2 == 0 {
-            6150
-        } else {
-            1050
-        }
-        if recovery.bound_us != reoffer_bound
-            || recovery.reoffered_us == 0
-            || recovery.reoffered_us > reoffer_bound
-            || recovery.double_redemptions != 0 {
-            fail("post-heal recovery missed the bound for its starting state")
+    for duplicates in 0u64 .. 4 {
+        for replays in 0u64 .. 4 {
+            for delivered in 0u64 .. 2 {
+                let script = post_heal_script(duplicates, replays, delivered)
+                let recovery = placement_sim
+                    .require_reoffer(placement_sim.check_post_heal(script, false))
+                let reoffer_bound: u64 = if delivered == 0 {
+                    6150
+                } else {
+                    1050
+                }
+                if recovery.bound_us != reoffer_bound
+                    || recovery.reoffered_us == 0
+                    || recovery.reoffered_us > reoffer_bound
+                    || recovery.double_redemptions != 0 {
+                    fail("post-heal recovery missed the bound for its starting state")
+                }
+            }
         }
     }
     Ok(())
+}
+
+// Scripts check_post_heal's three draws: pick(4) takes index k from k << 62
+// and pick(2) takes index c from c << 63. Provider 3 is its stream.
+fn post_heal_script(duplicates: u64, replays: u64, delivered: u64) -> std.sim.world.Script {
+    std.sim.world.Script(
+        tail: None,
+        streams: [
+            list.new(),
+            list.new(),
+            list.new(),
+            [duplicates << 62, replays << 62, delivered << 63],
+        ],
+    )
 }
 
 /// bug: The safety checks pass and the event queue drains even though the standby never gets a reoffer.
 /// oracle: COMP-9 ReOffer. The heal-time obligation must expire with a reproducible deadline input even when no future deliveries remain.
 @test
 fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
-    let seed: u64 = 3429 * 2
-    let Error(failure) = placement_sim.check_post_heal(seed, true) else {
+    // A quiet Script draws no duplicates, no replays and a lost create.
+    let script = std.sim.world.Script(tail: None, streams: [])
+    let Error(failure) = placement_sim.check_post_heal(script, true) else {
         fail("suppressing the reoffer escaped the liveness checker")
     }
     let observed: placement_sim.RecoveryInput = clone(failure.first_failing_input)
@@ -123,7 +150,7 @@ fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
     let Some(obligation) = take pending else {
         fail(placement_sim.recovery_diagnostic(failure))
     }
-    if failure.seed != seed
+    if failure.prefix.duplicate_offers != 0
         || failure.reason != "reoffer deadline expired"
         || failure.at_us != obligation.deadline_us
         || obligation.deadline_us - obligation.started_us != 6150
@@ -134,7 +161,8 @@ fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
     let diagnostic = placement_sim.recovery_diagnostic(failure)
     region doc {
         let json = result.unwrap(std.json.parse(doc, diagnostic))
-        let encoded_seed = option.unwrap(std.json.pointer(json, "/seed"))
+        let encoded_duplicates = option
+            .unwrap(std.json.pointer(json, "/event/prefix/duplicate_offers"))
         let input_tag_text = match std.json.pointer(json, "/event/first_failing_input/tag") {
             Some(node) => std.json.as_text(node),
             None => None,
@@ -143,7 +171,7 @@ fn sim_fleet_post_heal_reoffer_suppressed() -> Result[(), ()] {
             fail(take diagnostic)
         }
         let _ = option.unwrap(std.json.pointer(json, "/event/oldest_pending_obligation"))
-        if std.json.as_u64(encoded_seed) != Some(seed) || input_tag != "Deadline" {
+        if std.json.as_u64(encoded_duplicates) != Some(0) || input_tag != "Deadline" {
             fail(take diagnostic)
         }
     }

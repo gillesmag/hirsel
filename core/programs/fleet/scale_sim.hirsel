@@ -1,13 +1,13 @@
 // Scale simulation engine for `hirsel fleet sim` (docs/spec/fleet.md FLT-2, FLT-3, FLT-4, FLT-5, FLT-8).
 // Drives the production `fleet@1` move_kernel, K10 advisory lattice, and partitioned `Directory[u64]`
 // Places inside `std.sim` at arbitrary host counts (qualified at 50 and 1,000 simulated hosts).
-// Injects four deterministic seeded faults:
+// Injects four faults, drawing their targets from the config's Script:
 //   1. Message hold (`std.sim.message.hold_until` / `fire`) + stale-open races & lost-H settlement.
 //   2. Clock pause (`std.sim.world.drifting` / `pause_at` / `drive`) + Directory[K] boot_ns exclusivity,
 //      takeover quarantine wait W, and out-of-bound drift refusal.
 //   3. Controller kill mid-move (`Crash` -> `ControllerTakeover` + scoped takeover barrier + Sieve check).
 //   4. Zone isolation (correlated-disruption circuit breaker `DisruptionFreeze` + Directory[K] independence).
-// Checks Place invariants at each transition and validates Directory[K] and SM1 output at seed end.
+// Checks Place invariants at each transition and validates Directory[K] and SM1 output at run end.
 const NS_PER_MS: u64 = 1000000
 
 const NUM_ZONES: u64 = 5
@@ -16,15 +16,18 @@ const SIM_LEASE_NS: u64 = 1000000000
 
 const SIM_DRIFT_PPM: u64 = 200
 
-pub type SimConfig: codec + key + send {
+// The Script provider every scale draw comes from.
+const SCALE_PROVIDER: u64 = 0
+
+pub type SimConfig: send {
     hosts: u64,
     places: u64,
     partitions: u64,
     rounds: u64,
-    seed: u64
+    script: std.sim.world.Script
 }
 
-pub fn default_config(hosts: u64, seed: u64) -> SimConfig {
+pub fn default_config(hosts: u64, take script: std.sim.world.Script) -> SimConfig {
     let partitions = if hosts >= 200 {
         8u64
     } else if hosts >= 20 {
@@ -32,7 +35,13 @@ pub fn default_config(hosts: u64, seed: u64) -> SimConfig {
     } else {
         2u64
     }
-    SimConfig(hosts: hosts, places: hosts, partitions: partitions, rounds: 12u64, seed: seed)
+    SimConfig(
+        hosts: hosts,
+        places: hosts,
+        partitions: partitions,
+        rounds: 12u64,
+        script: take script,
+    )
 }
 
 pub type SimReport: codec + key + send {
@@ -40,7 +49,8 @@ pub type SimReport: codec + key + send {
     places: u64,
     partitions: u64,
     rounds: u64,
-    seed: u64,
+    // The run's Script as `std.sim.world.show_script` prints it.
+    script: String,
     moves_completed: u64,
     stale_races_blocked: u64,
     lost_h_settled: u64,
@@ -259,7 +269,7 @@ fn record_sm1(
 }
 
 type PlaceChecks {
-    seed: u64,
+    script: String,
     steps: u64
 }
 
@@ -291,7 +301,7 @@ fn check_place_step[T: codec](mut checks: PlaceChecks, p: SimPlace, input: T) {
         let format: std.json.Format[T] = result.unwrap(std.json.interop())
         let mut msg = "scale_sim invariant: "
         string.push(
-            mut msg, "\(reason) seed=\(checks.seed) step=\(checks.steps) place=\(p.place_id) input=",
+            mut msg, "\(reason) script=\(checks.script) step=\(checks.steps) place=\(p.place_id) input=",
         )
         let mut scratch: Bytes = list.new()
         result.unwrap(std.json.push_typed(mut msg, format, input, mut scratch))
@@ -321,13 +331,13 @@ fn step_cas(
 }
 
 fn pick_healthy_target(
-    mut world: std.sim.world.World,
+    mut plan: std.sim.world.Plan,
     hosts: List[SimHost],
     exclude_a: u64,
     exclude_b: u64,
 ) -> u64 {
     let n = list.len(hosts)
-    let start = std.sim.world.choose(mut world, n)
+    let start = std.sim.world.pick(mut plan, n)
     for offset in 0u64 .. n {
         let idx = (start + offset) % n
         let h = hosts[idx]
@@ -363,8 +373,18 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     if cfg.hosts < 5 || cfg.places == 0 || cfg.partitions == 0 || cfg.rounds == 0 {
         fail("scale_sim: invalid SimConfig")
     }
-    let (take world_in, clk_world) = std.sim.world.new(cfg.seed, 0, 0)
+    // The world only keeps the clocks; every draw comes from the Script.
+    let (take world_in, clk_world) = std.sim.world.new(0, 0, 0)
     let mut world = take world_in
+    let mut plan = std.sim.world.plan_from(cfg.script, SCALE_PROVIDER)
+    let isolated_zone = std.sim.world.pick(mut plan, NUM_ZONES)
+    let mut script_text = string.new()
+    std.sim.world.show_script(cfg.script, mut script_text)
+    // SM1 rows carry the Script's tail seed, 0 for a quiet tail.
+    let trace_seed = match cfg.script.tail {
+        Some(seed) => seed,
+        None => 0u64,
+    }
     let mut clocks = std.sim.world.clocks(mut world)
     // Register real std.sim.world.drifting clocks for:
     //   - 2 controllers (active + standby)
@@ -394,7 +414,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     for i in 0u64 .. cfg.hosts {
         let node_id = i + 1u64
         let zone = i % NUM_ZONES
-        let draw_ppm = std.sim.world.choose(mut world, 401u64)
+        let draw_ppm = std.sim.world.pick(mut plan, 401u64)
         let rate_ppm: i64 = if draw_ppm >= 200u64 {
             let d: u32 = int.truncate(draw_ppm - 200u64)
             int.widen(d)
@@ -470,8 +490,8 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let mut msg_q: std.sim.message.Queue[SimWire] = std.sim.message.new()
     let mut capture: Option[
         std.sim.trace.Tape[ScaleSm1Event, fleet_kernel.move_kernel.Action, ScaleSm1State],
-    ] = Some(result.unwrap(std.sim.trace.start(cfg.seed)))
-    let mut checks = PlaceChecks(seed: cfg.seed, steps: 0)
+    ] = Some(result.unwrap(std.sim.trace.start(trace_seed)))
+    let mut checks = PlaceChecks(script: clone(script_text), steps: 0)
     let mut sm1_count: u64 = 0u64
     let no_acts: List[fleet_kernel.move_kernel.Action] = list.new()
     // Counters for the report.
@@ -566,13 +586,13 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     // ---- PHASE A: Fault 1 (Message Hold + Stale-Open Races + Lost-H Read-Only Settlement) ----
     let race_count = order.min(cfg.places, 8u64)
     for r_i in 0u64 .. race_count {
-        let p_idx = std.sim.world.choose(mut world, cfg.places)
+        let p_idx = std.sim.world.pick(mut plan, cfg.places)
         if list.len(places[p_idx].state.open_permits) != 0 {
             continue
         }
         let inc = places[p_idx].state.incumbent_node
-        let target_b = pick_healthy_target(mut world, hosts, inc, inc)
-        let target_c = pick_healthy_target(mut world, hosts, inc, target_b)
+        let target_b = pick_healthy_target(mut plan, hosts, inc, inc)
+        let target_c = pick_healthy_target(mut plan, hosts, inc, target_b)
         // K12 keys check before stepping.
         let ks = fleet_kernel.move_kernel.keys(
             places[p_idx].place_id,
@@ -718,7 +738,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             continue
         }
         let inc = places[idx].state.incumbent_node
-        let tgt = pick_healthy_target(mut world, hosts, inc, inc)
+        let tgt = pick_healthy_target(mut plan, hosts, inc, inc)
         let acts1 = step_place(mut places[idx], RequestMove(tgt, 1u64, 2u64, 1u64), mut checks)
         if let Some(auth) = find_claim_action(acts1) {
             map.insert(
@@ -762,7 +782,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             let inc = places[idx].state.incumbent_node
             let head = places[idx].reg.head
             let _ = step_place(mut places[idx], IncumbentProbeOk(inc, 1u64, head, 1u64), mut checks)
-            let tgt = pick_healthy_target(mut world, hosts, inc, inc)
+            let tgt = pick_healthy_target(mut plan, hosts, inc, inc)
             let try_acts = step_place(
                 mut places[idx],
                 RequestMove(tgt, 1u64, 3u64, 1u64),
@@ -793,7 +813,6 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         }
     }
     // ---- PHASE C: Fault 4 (Zone Isolation + Correlated-Disruption Circuit Breaker + Directory[K] Independence) ----
-    let isolated_zone = cfg.seed % NUM_ZONES
     for i in 0u64 .. cfg.hosts {
         if hosts[i].zone == isolated_zone {
             hosts[i].isolated = true
@@ -808,7 +827,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         // Discretionary move attempts during freeze MUST be refused!
         if idx < 32u64 {
             let inc = places[idx].state.incumbent_node
-            let tgt = pick_healthy_target(mut world, hosts, inc, inc)
+            let tgt = pick_healthy_target(mut plan, hosts, inc, inc)
             let m_acts = step_place(mut places[idx], RequestMove(tgt, 1u64, 4u64, 1u64), mut checks)
             if !has_move_refused(m_acts) || find_claim_action(m_acts) != None {
                 fail(
@@ -1001,12 +1020,12 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
     let moves_per_round = order.max(cfg.places / 10u64, 5u64)
     for round in 0u64 .. cfg.rounds {
         for _ in 0u64 .. moves_per_round {
-            let p_idx = std.sim.world.choose(mut world, cfg.places)
+            let p_idx = std.sim.world.pick(mut plan, cfg.places)
             if list.len(places[p_idx].state.open_permits) != 0 {
                 continue
             }
             let inc = places[p_idx].state.incumbent_node
-            let tgt = pick_healthy_target(mut world, hosts, inc, inc)
+            let tgt = pick_healthy_target(mut plan, hosts, inc, inc)
             let gen = places[p_idx].state.desired_generation + 1u64
             let _ = step_place(mut places[p_idx], DesiredEdit(tgt, gen), mut checks)
             let domain = (p_idx % NUM_ZONES) + 1u64
@@ -1071,7 +1090,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         || !fleet_kernel.advisory.equal(fleet_kernel.advisory.merge(adv_a, adv_a), adv_a) {
         fail("scale_sim invariant: K10 advisory lattice violation")
     }
-    // ---- PHASE F: End-of-seed kernel invariants + Directory[K] invariants + SM1 trace verification ----
+    // ---- PHASE F: End-of-run kernel invariants + Directory[K] invariants + SM1 trace verification ----
     for idx in 0u64 .. cfg.places {
         if list.len(places[idx].state.open_permits) != 0 {
             fail("scale_sim end invariant: unsettled open permit")
@@ -1103,7 +1122,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
                 let Some(seed_v) = std.json.pointer(doc, "/seed") else {
                     fail("scale_sim SM1 NDJSON missing /seed")
                 }
-                if std.json.as_u64(seed_v) != Some(cfg.seed) {
+                if std.json.as_u64(seed_v) != Some(trace_seed) {
                     fail("scale_sim SM1 NDJSON seed mismatch")
                 }
                 let Some(idx_v) = std.json.pointer(doc, "/index") else {
@@ -1129,7 +1148,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
             fail("scale_sim SM1 ITF missing /#meta/seed/#bigint")
         }
         let mut expected_seed: String = ""
-        string.push_u64(mut expected_seed, cfg.seed)
+        string.push_u64(mut expected_seed, trace_seed)
         if seed_s != expected_seed {
             fail("scale_sim SM1 ITF seed mismatch")
         }
@@ -1139,7 +1158,7 @@ pub fn run_scale_sim(cfg: SimConfig, tasks: Tasks) -> Result[SimReport, ()] wait
         places: cfg.places,
         partitions: cfg.partitions,
         rounds: cfg.rounds,
-        seed: cfg.seed,
+        script: take script_text,
         moves_completed: moves_completed,
         stale_races_blocked: stale_races_blocked,
         lost_h_settled: lost_h_settled,

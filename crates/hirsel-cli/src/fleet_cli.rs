@@ -21,9 +21,8 @@ pub(crate) fn prepare(
                 forwarded.push("--hosts".to_owned());
                 forwarded.push(v);
             }
-            Opt::SimSeed(v) => {
-                v.parse::<u64>().map_err(|_| "--seed expects a u64")?;
-                forwarded.push("--seed".to_owned());
+            Opt::FleetScript(v) => {
+                forwarded.push("--script".to_owned());
                 forwarded.push(v);
             }
             Opt::FleetRounds(v) => {

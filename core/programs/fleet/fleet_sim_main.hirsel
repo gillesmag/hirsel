@@ -1,12 +1,12 @@
 // CLI entry point for `hirsel fleet sim` (docs/spec/fleet.md FLT-8).
-// Parses `--hosts`, `--seed`, `--rounds`, `--places`, `--partitions`, `--json` (refusing unknown flags),
+// Parses `--hosts`, `--script`, `--rounds`, `--places`, `--partitions`, `--json` (refusing unknown flags),
 // runs `scale_sim.run_scale_sim`, and reports wall time and verified invariant counts.
 type CliOpts {
     hosts: u64,
     places: Option[u64],
     partitions: Option[u64],
     rounds: Option[u64],
-    seed: u64,
+    script: std.sim.world.Script,
     json: bool,
     placement: bool
 }
@@ -25,12 +25,61 @@ fn parse_u64_arg(name: String, raw: String) -> Result[u64, String] {
     }
 }
 
+// Reads a Script as `std.sim.world.show_script` prints it, such as
+// `Script(quiet, [[], [0, 4611686018427387904]])`.
+fn parse_script(text: String) -> Option[std.sim.world.Script] {
+    let Some(body) = string.strip_prefix(text, "Script(") else {
+        return None
+    }
+    let Some(inner) = string.strip_suffix(body, "])") else {
+        return None
+    }
+    let Some((tail_text, streams_text)) = string.split_once(inner, ", [") else {
+        return None
+    }
+    let mut tail: Option[u64] = None
+    if tail_text != "quiet" {
+        let Ok(seed) = int.parse_uint(tail_text, 10u32) else {
+            return None
+        }
+        tail = Some(seed)
+    }
+    let mut streams: List[List[u64]] = list.new()
+    if streams_text != "" {
+        let Some(opened) = string.strip_prefix(streams_text, "[") else {
+            return None
+        }
+        let Some(listed) = string.strip_suffix(opened, "]") else {
+            return None
+        }
+        let mut at = 0u64
+        while let Some((stream_text, next)) = string.next_split(listed, at, "], [") {
+            let mut words: List[u64] = list.new()
+            if stream_text != "" {
+                let mut word_at = 0u64
+                while let Some(
+                    (word_text, word_next),
+                ) = string.next_split(stream_text, word_at, ", ") {
+                    let Ok(word) = int.parse_uint(word_text, 10u32) else {
+                        return None
+                    }
+                    list.push(mut words, word)
+                    word_at = word_next
+                }
+            }
+            list.push(mut streams, take words)
+            at = next
+        }
+    }
+    Some(std.sim.world.Script(tail, streams: take streams))
+}
+
 fn parse_cli(a: Args) -> Result[CliOpts, String] {
     let mut hosts: u64 = 50u64
     let mut places: Option[u64] = None
     let mut partitions: Option[u64] = None
     let mut rounds: Option[u64] = None
-    let mut seed: u64 = 3056u64
+    let mut script = std.sim.world.Script(tail: Some(3056), streams: [])
     let mut json = false
     let mut placement = false
     let mut i: u64 = 0u64
@@ -46,11 +95,20 @@ fn parse_cli(a: Args) -> Result[CliOpts, String] {
             i += 1u64
             continue
         }
-        if flag == "--hosts"
-            || flag == "--seed"
-            || flag == "--rounds"
-            || flag == "--places"
-            || flag == "--partitions" {
+        if flag == "--script" {
+            let Some(val) = args.get(a, i + 1u64) else {
+                return Error("--script requires a value")
+            }
+            let Some(parsed) = parse_script(val) else {
+                return Error(
+                    "--script expects a Script such as `Script(3056, [[], [0, 9]])`: \(val)",
+                )
+            }
+            script = take parsed
+            i += 2u64
+            continue
+        }
+        if flag == "--hosts" || flag == "--rounds" || flag == "--places" || flag == "--partitions" {
             let Some(val) = args.get(a, i + 1u64) else {
                 let mut msg: String = clone(flag)
                 string.push(mut msg, " requires a value")
@@ -59,8 +117,6 @@ fn parse_cli(a: Args) -> Result[CliOpts, String] {
             let n = parse_u64_arg(flag, val)?
             if flag == "--hosts" {
                 hosts = n
-            } else if flag == "--seed" {
-                seed = n
             } else if flag == "--rounds" {
                 rounds = Some(n)
             } else if flag == "--places" {
@@ -80,7 +136,7 @@ fn parse_cli(a: Args) -> Result[CliOpts, String] {
         places: places,
         partitions: partitions,
         rounds: rounds,
-        seed: seed,
+        script: take script,
         json: json,
         placement: placement,
     ))
@@ -104,7 +160,8 @@ fn format_report(rep: scale_sim.SimReport, wall_ms: u64, as_json: bool) -> Strin
         push_kv(mut out, "places", rep.places, true)
         push_kv(mut out, "partitions", rep.partitions, true)
         push_kv(mut out, "rounds", rep.rounds, true)
-        push_kv(mut out, "seed", rep.seed, true)
+        // show_script prints no quote or backslash, so the text needs no escaping.
+        string.push(mut out, "\"script\":\"\(rep.script)\",")
         push_kv(mut out, "wall_ms", wall_ms, true)
         push_kv(mut out, "moves_completed", rep.moves_completed, true)
         push_kv(mut out, "stale_races_blocked", rep.stale_races_blocked, true)
@@ -125,7 +182,7 @@ fn format_report(rep: scale_sim.SimReport, wall_ms: u64, as_json: bool) -> Strin
         return take out
     }
     string.push(
-        mut out, "fleet sim OK hosts=\(rep.hosts) places=\(rep.places) partitions=\(rep.partitions) seed=\(rep.seed) wall_ms=\(wall_ms) moves=\(rep.moves_completed)",
+        mut out, "fleet sim OK hosts=\(rep.hosts) places=\(rep.places) partitions=\(rep.partitions) script=\(rep.script) wall_ms=\(wall_ms) moves=\(rep.moves_completed)",
     )
     string.push(
         mut out, " stale_blocked=\(rep.stale_races_blocked) lost_h=\(rep.lost_h_settled) ctrl_kills=\(rep.controller_kills) barrier_blocks=\(rep.barrier_blocks)",
@@ -156,7 +213,7 @@ pub fn main(
             return Error(Exit(status: 2u8))
         },
     }
-    let mut cfg = scale_sim.default_config(opts.hosts, opts.seed)
+    let mut cfg = scale_sim.default_config(opts.hosts, clone(opts.script))
     if let Some(p) = opts.places {
         cfg.places = p
     }
@@ -170,11 +227,11 @@ pub fn main(
         if opts.places != None || opts.partitions != None || opts.rounds != None {
             let _ = stderr.write(
                 err,
-                "hirsel fleet sim: --placement takes --hosts and --seed, and always emits JSON\n",
+                "hirsel fleet sim: --placement takes --hosts and --script, and always emits JSON\n",
             )
             return Error(Exit(status: 2u8))
         }
-        let rep = placement_sim.run(cfg.hosts, cfg.seed)
+        let rep = placement_sim.run(cfg.hosts, cfg.script)
         let format: std.json.Format[placement_sim.Gate] = result.unwrap(std.json.interop())
         let mut text_out = string.new()
         let mut scratch: Bytes = list.new()
