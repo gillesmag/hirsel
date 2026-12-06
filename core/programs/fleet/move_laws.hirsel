@@ -37,8 +37,10 @@ type MoveCluster {
     // Every order host 1 received, and the answer it gives to each, if any.
     orders1: List[Ordered],
     answer1: Option[live.Outcome],
-    // Every signed move host 1 received.
+    // Every signed move host 1 received, and every other controller message it was sent.
     moves1: List[MovedOrder],
+    wires1: List[live.Wire],
+    frames1: live.StreamFrames,
     w1: live.Worker,
     w2: live.Worker,
     // Node 2's platform host, when it runs one. Worker 2 then opens a Place only under the
@@ -53,6 +55,8 @@ type MoveCluster {
     replies: List[Reply],
     nonce: u64,
     pump_moves: bool,
+    // Whether each step runs a Placement turn over the hosts' held wants.
+    pump_wants: bool,
     offline1: bool,
     spare_key: quic.handshake.Identity,
     initial: fleet_kernel.roster.Roster
@@ -301,6 +305,8 @@ fn move_cluster_offering(
         orders1: list.new(),
         answer1: None,
         moves1: list.new(),
+        wires1: list.new(),
+        frames1: live.stream_frames(),
         w1: take w1,
         w2: take w2,
         host2: None,
@@ -312,6 +318,7 @@ fn move_cluster_offering(
         replies: list.new(),
         nonce: 0,
         pump_moves: true,
+        pump_wants: true,
         offline1: false,
         spare_key: take spare_key,
         initial: take initial,
@@ -526,13 +533,17 @@ fn move_step(mut cl: MoveCluster, clock: Clock, random: Random) waits {
     result.unwrap(live.erase_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     result.unwrap(live.fence_pump(mut cl.control, cl.deliveries, mut cl.db, mut cl.root.hub, clock))
     pump_deliveries(mut cl, clock)
+    if cl.pump_wants {
+        want_turn(mut cl, clock)
+    }
     if !cl.offline1 {
         tick(mut cl.b, clock)
         for e in cl.b.incoming {
             if let PlaceMessage(node: from, incarnation: inc, nonce: id, msg: msg) = e {
                 result.unwrap(live.worker_place(mut cl.w1, mut cl.b.hub, clock, from, inc, id, msg))
             }
-            if let Message(node: from, data: data, ..) = e {
+            if let Message(node: from, incarnation: inc, data: data, ..) = e {
+                capture1(mut cl.frames1, mut cl.wires1, from, inc, data)
                 result
                     .unwrap(live.worker_message(mut cl.w1, mut cl.b.hub, clock, random, from, data))
                 if let Some(
@@ -763,36 +774,6 @@ fn check_acked(
             fail("acknowledged key changed across the move")
         }
     }
-}
-
-fn nondecreasing(epochs: List[u64], first: u64, last: u64) -> bool {
-    if list.len(epochs) == 0 || epochs[0] != first || epochs[list.len(epochs) - 1] != last {
-        return false
-    }
-    for i in 1u64 .. list.len(epochs) {
-        if epochs[i] < epochs[i - 1] {
-            return false
-        }
-    }
-    true
-}
-
-// The controller's rows and the head pair of each of the first `places` Places.
-fn durable_bytes(
-    cl: MoveCluster,
-    network: Net,
-    clock: Clock,
-    random: Random,
-    places: u64,
-) -> Bytes waits {
-    let mut out = result.unwrap(live.control_bytes(cl.db, cl.control))
-    for place in 1u64 .. places + 1 {
-        let head = head_of(cl, network, clock, random, place)
-        list.put_word_le(mut out, head.pair.epoch)
-        list.put_word_le(mut out, head.pair.holder.hi)
-        list.put_word_le(mut out, head.pair.holder.lo)
-    }
-    take out
 }
 
 // Hand worker 1 a move datagram as if the link had delivered it from `from`.

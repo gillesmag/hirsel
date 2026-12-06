@@ -1147,6 +1147,55 @@ host, which drifts, and an unsigned source for the one value that decides which 
 claim lands on); reading the unsigned Place number from the datagram (the relay is
 untrusted).
 
+### A class child asks for its Place
+
+A host's catalog asks the controller for the Place of a class child it is about to seat.
+The want is `PlaceWant { request, place, group, group_incarnation, hub, node,
+incarnation, stream, signature }`, signed by the host's enrolled catalog key, and travels
+as `PlaceAsk` on the host's stream link. The controller's own node hands its wants over
+the local catalog exchange (`PlaceNeedAsk`), as many as `fleet.place.batch` per turn.
+
+- **The number.** `request` is the first 16 bytes of SHA-256 over
+  `"hirsel.place.request.v1"`, the Fleet public key, the node, the group name (u32
+  length, then bytes), the group incarnation and an attempt (u32). `place` is the first
+  8 bytes, little-endian, of SHA-256 over `"hirsel.place.number.v1"` and `request`. Both
+  are `platform/operator.hirsel`'s `place_request` and `place_number`. The want does not
+  carry the attempt; the controller searches attempts `0..PLACE_ATTEMPT_SPAN` (1,024).
+- **Dropped, with no answer and no write.** A want whose `node` or `incarnation` is not
+  the link's; a request not 16 bytes, a `place` of 0 or other than `place_number(request)`;
+  a request no attempt makes for the node, group and group incarnation; a group or hub
+  name empty or over the group-name bound; a stream root that is not its own
+  `stream_root_dir`; a signature that does not verify under the node's catalog key.
+- **The decision reads rows only**, in this order: a `removals` row for `place` is
+  `Taken`; a Place row whose `fleet.host_requested[place]` is this node and request is a
+  repeat; any other Place row is `Taken`; a node that is not a `Serving` member at the
+  want's incarnation is `NotServing`; a Fleet bucket that keeps no versions is
+  `Unprotected`; a node whose `fleet.host_request_counts` has reached
+  `fleet.place.host_max` is `Full`. A refusal is `PlaceRefusal { request, why,
+  signature }`, signed by the Fleet key, and records nothing, so a want refused `Full`
+  is issued once the cap allows it. A repeat sends the grant and the Order again while
+  the delivery is unanswered, and nothing once the host has answered.
+- **Issued, in one transaction.** The Place row and the delivery of its Order to the
+  node at the want's incarnation, at generation 1 (or one above an Order a freed
+  operator Place left at that number); `host_requested[place] = (node, request)`;
+  `host_request_counts[node] + 1`, read in the transaction; and the Place's stream
+  grant at the Order's generation, written by the same body a polled grant runs.
+- **Answered only after the turn is durable.** Wants and operator Placements of one
+  controller turn commit one transaction each, wait once for durability, are published
+  in commit order, and only then answered. The host receives `StreamGranted`, then
+  `Assign`; the delivery pump resends the Order until the host answers.
+- **The count falls at `Removed`.** `host_request_counts[node]` is lowered in the
+  transaction that records the removal of a host-requested Place as `Removed`, and the
+  `host_requested` row is kept, so a host cannot free its slots by refusing its Orders.
+- **A refused Order removes the Place.** When the host finally refuses the Order of a
+  host-requested Place (`order_refusal_final`), the controller starts that Place's
+  removal instead of freeing it (see "Removing a Place"). The number stays `Taken`.
+
+An enrolled catalog key can therefore create, on its own node only, up to
+`fleet.place.host_max` Places not yet `Removed`, each a fresh prefix at a number the
+controller recomputes. It cannot name another node, another group's Place, or a number
+already issued or removed.
+
 ### The bucket's coordinates are pinned at enrollment
 
 The bucket's coordinates are public and have one source, the Fleet.
@@ -1449,11 +1498,15 @@ The removal consumes P permanently.
   catalog creation, can establish that a number never had a seat, assignment or
   Bucket publication authority. Fleet can retire such an unused number directly.
   An issued assignment with no observed genesis takes the tombstone path.
+- **A refused Order of a host-requested Place.** A final refusal of the Order of a
+  Place the host asked for starts that Place's removal, as `RemovePlace(P)` does, in
+  place of freeing it; an operator-placed Place nothing touched is freed as before.
 - **Who could hold a pin.** The controller owns a ledger in `fleet@1`, outside the
   Place and its stream roots. Before the catalog can give a seated writer or janitor
   access to a stream for P, it needs a controller-signed grant for P, the assigned
   node and incarnation, assignment generation, and exact stream root and
-  `HostStreamId`. The controller commits the grant before releasing it. It
+  `HostStreamId`. The controller commits the grant before releasing it; a host-requested
+  Place's first grant commits in the transaction that issues the Place. It
   checks the Place's complete grant history and refuses a different root or
   mixed historical roots. One inventory entry per (P, node, incarnation,
   root, stream ID) covers its grants.

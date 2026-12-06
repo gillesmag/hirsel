@@ -1,18 +1,32 @@
-// Laws of the controller's Placement turn: every Placement of a turn is committed, the
-// turn waits once for durability, and only then is any of it published (9424 SPEC §2.5).
+// Laws of the controller's Placement round: every Placement and want of a round is committed,
+// the round waits once for durability, and only then is any of it published (9424 SPEC §2.5).
 
-fn stage(mut cl: MoveCluster, mut turn: live.PlaceTurn, id: u8, place: u64, node: u64) waits {
+// The loop's handling of an operator's Placement of Place `place` on `node`, its answer held
+// under `id`. Nothing may be answered yet: the round names no earlier command for the Place.
+fn stage(
+    mut cl: MoveCluster,
+    clock: Clock,
+    mut round: live.PlaceRound[u8],
+    id: u8,
+    place: u64,
+    node: u64,
+) waits {
     let mut group = string.from("g")
     string.push_u64(mut group, place)
-    result
-        .unwrap(live.place_stage(
+    let answered = result
+        .unwrap(live.round_command(
         mut cl.control,
-        cl.deliveries,
+        mut cl.deliveries,
         mut cl.db,
-        cl.root.hub,
-        mut turn,
+        mut cl.root.hub,
+        clock,
+        mut round,
         placement(id, place, Some(node), group, false),
+        id,
     ))
+    if list.len(answered) != 0 {
+        fail("an operator was answered before its round was durable")
+    }
 }
 
 // Whether the controller's status lists `place` on any node.
@@ -30,8 +44,8 @@ fn status_lists(mut cl: MoveCluster, place: u64) -> bool waits {
     false
 }
 
-/// bug: A Placement of a batched turn names its Place outside the controller before the turn's one durable wait, so a controller that crashes in the wait loses a Place a host was sent or a status listed; or a later Placement of the turn reads capacity from the published rows and is admitted to a node an earlier one of the turn filled.
-/// oracle: 9424 SPEC §7 law 20 (operator form) and §2.5 "Commit and publish". Node 2 offers 1 slot. One turn stages Place 1 for node 1, then Places 2 and 3 for node 2. Before `place_finish`, `DeployRecord` of Places 1 and 2 answers `NoDeploy`, so the delivery pump, which sends only recorded deliveries, has no Order to send, and the status lists neither. `place_finish` answers in commit order `Ok((1, 6))`, `Ok((2, 7))` and `Error(TargetFull)`, node 2's one slot having gone to Place 2. The status then lists Places 1 and 2 and not 3, and host 1 receives Order (g1, Place 1, node 1, incarnation 6, generation 1).
+/// bug: A Placement or a host's want of a batched turn is named outside the controller before the turn's one durable wait, so a controller that crashes in the wait loses a Place a host was sent, granted or listed; a later Placement of the turn reads capacity from the published rows and is admitted to a node an earlier one filled; or a restart before the wait issues a want's Place a second time.
+/// oracle: 9424 SPEC §7 law 20 and §2.5 "Commit and publish". Node 2 offers 1 slot. One round of the controller loop's own `round_open` and `round_command` takes host 1's wants for kid-a and kid-b and Placements of Places 1 and 2 on node 2, answering neither operator. Before `round_close`, `DeployRecord` of each answers `NoDeploy`, the status lists none, and stepping the cluster sends host 1 no grant and no Order. `round_close` answers operator 1 `PlacementAccepted(2, 7)` and then operator 2 `PlacementDenied(FullClass)`, node 2's one slot having gone to Place 1; host 1 then receives a grant for each want at the hand-computed numbers and the Orders (kid-a, 301078693341802122) and (kid-b, 18353592387764345594) at node 1, incarnation 6, generation 1, and the status lists both and Place 1, not Place 2. A second round takes the wants for kid-c and kid-d and the controller restarts before it closes: sent again, each is granted once at its hand-computed number, ordered at generation 1, and node 1 holds 4 host-requested Places.
 @test
 fn fleet_answers_no_placement_before_its_batch_is_durable(
     network: Net,
@@ -40,11 +54,18 @@ fn fleet_answers_no_placement_before_its_batch_is_durable(
     tasks: Tasks,
 ) -> Result[(), ()] waits {
     let mut cl = move_cluster_offering(network, clock, random, tasks, 1)
-    let mut turn = live.place_turn()
-    stage(mut cl, mut turn, 1, 1, 1)
-    stage(mut cl, mut turn, 2, 2, 2)
-    stage(mut cl, mut turn, 3, 3, 2)
-    for place in 1u64 .. 3 {
+    cl.pump_wants = false
+    let key = want_key(mut cl, random)
+    send_want(mut cl, signed_want(key, random, "kid-a", KID_A, KID_A_PLACE))
+    send_want(mut cl, signed_want(key, random, "kid-b", KID_B, KID_B_PLACE))
+    await_queued(mut cl, clock, random, 2)
+    let mut round: live.PlaceRound[
+        u8,
+    ] = result.unwrap(live.round_open(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub))
+    stage(mut cl, clock, mut round, 1, 1, 2)
+    stage(mut cl, clock, mut round, 2, 2, 2)
+    let places = [KID_A_PLACE, KID_B_PLACE, 1u64, 2u64]
+    for place in places {
         let NoDeploy(_) = operator_ask(mut cl, DeployRecord(place)) else {
             fail("a Placement read as deployed before its turn was durable")
         }
@@ -52,26 +73,108 @@ fn fleet_answers_no_placement_before_its_batch_is_durable(
             fail("the status listed a Place before its turn was durable")
         }
     }
-    let verdicts = result
-        .unwrap(live.place_finish(mut cl.control, mut cl.deliveries, mut cl.db, take turn))
-    let mut wanted: List[Result[(u64, u64), live.MoveError]] = list.new()
-    list.push(mut wanted, Ok((1u64, 6u64)))
-    list.push(mut wanted, Ok((2u64, 7u64)))
-    list.push(mut wanted, Error(TargetFull))
-    if verdicts != wanted {
-        fail("the turn's verdicts are not node 1, node 2 and TargetFull in commit order")
+    idle_until(mut cl, clock, random, TEN_RESENDS_NS)
+    if list.len(cl.wires1) != 0 || list.len(cl.orders1) != 0 {
+        fail("host 1 was sent a grant or an Order before its turn was durable")
     }
-    if !status_lists(mut cl, 1) || !status_lists(mut cl, 2) || status_lists(mut cl, 3) {
+    let answered = result
+        .unwrap(live.round_close(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        clock,
+        mut round,
+    ))
+    if list.len(answered) != 2 {
+        fail("the round did not answer both operator Placements")
+    }
+    let (1u8, PlacementAnswer(_, PlacementAccepted(2u64, 7u64))) = answered[0] else {
+        fail("Place 1 was not answered first, accepted on node 2 at incarnation 7")
+    }
+    let (2u8, PlacementAnswer(_, PlacementDenied(FullClass, _))) = answered[1] else {
+        fail("Place 2 was not answered second, denied Full")
+    }
+    if !status_lists(mut cl, KID_A_PLACE)
+        || !status_lists(mut cl, KID_B_PLACE)
+        || !status_lists(mut cl, 1)
+        || status_lists(mut cl, 2) {
         fail("the status does not list exactly the published Places")
     }
-    let start = host.mono_ns(clock)
-    while list.len(cl.orders1) == 0 {
-        move_step(mut cl, clock, random)
-        check_time(clock, start, "the published Order did not reach its host")
-    }
-    let order = live.Order(group: "g1", place: 1, node: 1, incarnation: 6, generation: 1)
-    if cl.orders1[0].place != 1 || cl.orders1[0].order != order {
-        fail("host 1 received another Order")
+    await_grants(mut cl, clock, random, KID_A_PLACE, 1)
+    await_grants(mut cl, clock, random, KID_B_PLACE, 1)
+    await_order(mut cl, clock, random, "kid-a", KID_A_PLACE)
+    await_order(mut cl, clock, random, "kid-b", KID_B_PLACE)
+    send_want(mut cl, signed_want(key, random, "kid-c", KID_C, KID_C_PLACE))
+    send_want(mut cl, signed_want(key, random, "kid-d", KID_D, KID_D_PLACE))
+    await_queued(mut cl, clock, random, 2)
+    let mut lost: live.PlaceRound[
+        u8,
+    ] = result.unwrap(live.round_open(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub))
+    reopen_controller(mut cl, random)
+    cl.pump_wants = true
+    send_want(mut cl, signed_want(key, random, "kid-c", KID_C, KID_C_PLACE))
+    send_want(mut cl, signed_want(key, random, "kid-d", KID_D, KID_D_PLACE))
+    await_grants(mut cl, clock, random, KID_C_PLACE, 1)
+    await_grants(mut cl, clock, random, KID_D_PLACE, 1)
+    await_order(mut cl, clock, random, "kid-c", KID_C_PLACE)
+    await_order(mut cl, clock, random, "kid-d", KID_D_PLACE)
+    if held_count(cl) != 4
+        || stored_generations(cl, KID_C_PLACE) != (1u64, 1u64)
+        || stored_generations(cl, KID_D_PLACE) != (1u64, 1u64) {
+        fail("a want restarted before its turn's release was not issued once at generation 1")
     }
     move_done(take cl)
+}
+
+// Step the cluster until the controller holds `count` wants for its next turn.
+fn await_queued(mut cl: MoveCluster, clock: Clock, random: Random, count: u64) waits {
+    let start = host.mono_ns(clock)
+    while list.len(cl.deliveries.wants) < count {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "host 1's wants did not reach the controller")
+    }
+}
+
+// Step the cluster until host 1 holds the Order (group, place, node 1, incarnation 6,
+// generation 1), and no other Order for `place`.
+fn await_order(mut cl: MoveCluster, clock: Clock, random: Random, group: String, place: u64) waits {
+    let start = host.mono_ns(clock)
+    while orders_for(cl, group, place) == 0 {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "host 1 received no Order for its want")
+    }
+}
+
+// The controller restarts from its Store: the turn it held is gone with its memory.
+fn reopen_controller(mut cl: MoveCluster, random: Random) waits {
+    let mut clients: List[(u64, s3.Client)] = list.new()
+    for place in 1u64 .. PLACES + 1 {
+        if let Some(take client) = map.remove(mut cl.control.heads, place) {
+            list.push(mut clients, (place, take client))
+        }
+    }
+    cl
+        .control = result
+        .unwrap(live.control_open(
+        cl.db,
+        0,
+        clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+    ))
+    while let Some((place, take client)) = list.pop(mut clients) {
+        result.unwrap(live.control_attach(mut cl.control, place, take client))
+    }
+    cl
+        .deliveries = result
+        .unwrap(live.delivery_open(
+        cl.db,
+        cl.control.tables.removals,
+        clone(cl.deliveries.tables),
+        fleet_signer(random),
+    ))
 }

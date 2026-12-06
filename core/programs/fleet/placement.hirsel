@@ -145,34 +145,68 @@ fn plan_placement(
     Ok(PlacementEdit(row: take row, delivery: Some(take sent), target))
 }
 
+/// A host's want as its link delivered it: `from` and `incarnation` are link-pinned.
+pub type QueuedWant {
+    from: u64,
+    incarnation: u64,
+    want: platform.operator.PlaceWant
+}
+
+/// How a turn answers a want once it is durable: the Place and its grant, the Place it
+/// already issued for the same request, or a signed refusal.
+pub type WantReply = Granted | Repeated | Refused(platform.operator.PlaceWhy)
+
+/// One want's answer, held until its turn is durable and published.
+pub type WantAnswer {
+    from: u64,
+    entry: platform.operator.StreamEntry,
+    request: Bytes,
+    reply: WantReply
+}
+
 // One Placement committed in a turn: its ticket, when it wrote anything, and the rows
-// the maps take when it is published.
+// the maps take when it is published. `want` is set for a host's want and None for an
+// operator's Placement.
 type Placed {
     ticket: Option[store.Ticket],
     place: u64,
     edit: Option[PlacementEdit],
-    verdict: Result[(u64, u64), MoveError]
+    verdict: Result[(u64, u64), MoveError],
+    want: Option[WantAnswer]
 }
 
-/// The operator Placements of one controller turn, committed in order and neither
-/// durable nor published. `place_finish` waits once for all of them and publishes them.
-pub type PlaceTurn {
+// The operator Placements and host wants of one controller turn, committed in order and
+// neither durable nor published. `place_finish` waits once for all of them and publishes
+// them; `place_answer` then releases the wants' answers.
+type PlaceTurn {
     placed: List[Placed]
 }
 
-pub fn place_turn() -> PlaceTurn {
+// What a finished turn releases: the operator Placements' verdicts and the wants' answers,
+// each in commit order.
+type TurnDone {
+    verdicts: List[Result[(u64, u64), MoveError]],
+    answers: List[WantAnswer]
+}
+
+fn place_turn() -> PlaceTurn {
     PlaceTurn(placed: list.new())
 }
 
-/// Whether a Placement of the turn names `place`. A later command for the same Place
-/// reads the earlier one's row from the maps, so it waits for the next turn.
-pub fn turn_names(turn: PlaceTurn, place: u64) -> bool noalloc {
+/// Whether a Placement or want of the turn names `place`. A later command for the same
+/// Place reads the earlier one's row from the maps, so it waits for the next turn.
+fn turn_names(turn: PlaceTurn, place: u64) -> bool noalloc {
     for p in turn.placed {
         if p.place == place {
             return true
         }
     }
     false
+}
+
+/// Whether the turn holds anything to finish.
+fn turn_staged(turn: PlaceTurn) -> bool noalloc {
+    list.len(turn.placed) > 0
 }
 
 // Commit one Placement and its receipt, without waiting for durability. Only a storage
@@ -190,6 +224,7 @@ fn placement_commit(
             place: command.place,
             edit: None,
             verdict: Error(InvalidRequest),
+            want: None,
         ))
     }
     let reader = store.reader(db) ?=> |_| Storage
@@ -201,7 +236,13 @@ fn placement_commit(
         } else {
             clone(earlier.verdict)
         }
-        return Ok(Placed(ticket: None, place: command.place, edit: None, verdict: take verdict))
+        return Ok(Placed(
+            ticket: None,
+            place: command.place,
+            edit: None,
+            verdict: take verdict,
+            want: None,
+        ))
     }
     if c.bucket != None
         && store.get(reader, store.snapshot(db), d.tables.catalog_keys, c.me) ?=> |_| Storage
@@ -249,7 +290,13 @@ fn placement_commit(
             store.put(mut tx, e.0.placements, e.2.command.request, clone(e.2))
         },
     )?
-    Ok(Placed(ticket: Some(ticket), place: command.place, edit: take edit, verdict: take verdict))
+    Ok(Placed(
+        ticket: Some(ticket),
+        place: command.place,
+        edit: take edit,
+        verdict: take verdict,
+        want: None,
+    ))
 }
 
 // The one place a new Place enters the maps, once its commit is durable.
@@ -275,7 +322,7 @@ fn placement_publish(
 
 /// Commit an operator Placement into the turn. Nothing names it outside the controller
 /// until `place_finish`. Only a storage failure is an error.
-pub fn place_stage(
+fn place_stage(
     mut c: Control,
     d: Deliveries,
     mut db: store.Db,
@@ -288,14 +335,15 @@ pub fn place_stage(
     Ok(())
 }
 
-/// Wait once for the turn's last commit to be durable, then publish its Placements in
-/// commit order and return their verdicts in that order.
-pub fn place_finish(
+// Wait once for the turn's last commit to be durable, then publish its Placements and wants
+// in commit order. Returns the operator Placements' verdicts and the wants' answers, each in
+// commit order; nothing of either has left the controller yet.
+fn place_finish(
     mut c: Control,
     mut d: Deliveries,
     mut db: store.Db,
     take turn: PlaceTurn,
-) -> Result[List[Result[(u64, u64), MoveError]], MoveError] waits {
+) -> Result[TurnDone, MoveError] waits {
     let PlaceTurn(placed: take placed) = take turn
     let mut last: Option[store.Ticket] = None
     for p in placed {
@@ -307,14 +355,137 @@ pub fn place_finish(
         store.durable(mut db, ticket) ?=> |_| Storage
     }
     let mut verdicts: List[Result[(u64, u64), MoveError]] = list.new()
+    let mut answers: List[WantAnswer] = list.new()
     for take p in take placed {
+        let want = clone(p.want)
         let verdict = placement_publish(mut c, mut d, mut db, take p)
         if let Error(Storage) = verdict {
             return Error(Storage)
         }
-        list.push(mut verdicts, take verdict)
+        match take want {
+            Some(take answer) => list.push(mut answers, take answer),
+            None => list.push(mut verdicts, take verdict),
+        }
     }
+    Ok(TurnDone(verdicts: take verdicts, answers: take answers))
+}
+
+// End a turn: wait once for its last commit to be durable, publish its wants and
+// Placements in commit order, and only then send the wants' answers. Returns the operator
+// Placements' verdicts in commit order, for the caller to answer after.
+fn place_release(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    take turn: PlaceTurn,
+) -> Result[List[Result[(u64, u64), MoveError]], MoveError] waits {
+    let TurnDone(
+        verdicts: take verdicts,
+        answers: take answers,
+    ) = place_finish(mut c, mut d, mut db, take turn)?
+    place_answer(mut d, db, mut hub, clock, take answers)?
     Ok(take verdicts)
+}
+
+/// One turn of the controller's loop (9424 SPEC §2.5 "Commit and publish"): the hosts'
+/// wants it takes when it opens, then operator Placements, each held with the handle `R`
+/// its answer goes to. Nothing of the round leaves the controller before `round_close`.
+pub type PlaceRound[R] {
+    turn: PlaceTurn,
+    held: List[(Bytes, R)]
+}
+
+/// Open a round: commit the held wants it takes, one transaction each, without waiting.
+pub fn round_open[R](
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+) -> Result[PlaceRound[R], MoveError] waits {
+    let mut turn = place_turn()
+    place_wants(mut c, mut d, mut db, hub, mut turn)?
+    Ok(PlaceRound(turn: take turn, held: list.new()))
+}
+
+/// Commit an operator's Placement into the round and hold `reply` for its answer. A command
+/// for a Place the round already names reads the earlier one's row from the maps, so the
+/// round is closed first and its answers returned. An Unprotected Fleet (G-82) stages
+/// nothing and answers the command at once with the bucket rule's text.
+pub fn round_command[R](
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    mut round: PlaceRound[R],
+    command: platform.operator.Placement,
+    take reply: R,
+) -> Result[List[(R, platform.operator.Answer)], MoveError] waits {
+    let mut out: List[(R, platform.operator.Answer)] = list.new()
+    if turn_names(round.turn, command.place) {
+        out = round_close(mut c, mut d, mut db, mut hub, clock, mut round)?
+    }
+    if let Some(why) = c.unprotected {
+        let denied: platform.operator.PlacementResult = PlacementDenied(BusyClass, clone(why))
+        let wire: platform.operator.Answer = PlacementAnswer(clone(command.request), take denied)
+        list.push(mut out, (take reply, take wire))
+        return Ok(take out)
+    }
+    place_stage(mut c, d, mut db, hub, mut round.turn, command)?
+    list.push(mut round.held, (clone(command.request), take reply))
+    Ok(take out)
+}
+
+/// Close the round: wait once for its last commit to be durable, publish it in commit
+/// order, send the wants' answers, and return each held operator's answer in commit order.
+/// The round is left open and empty.
+pub fn round_close[R](
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    mut round: PlaceRound[R],
+) -> Result[List[(R, platform.operator.Answer)], MoveError] waits {
+    let mut out: List[(R, platform.operator.Answer)] = list.new()
+    if !turn_staged(round.turn) {
+        return Ok(take out)
+    }
+    let turn = replace(mut round.turn, place_turn())
+    let held = replace(mut round.held, list.new())
+    let verdicts = place_release(mut c, mut d, mut db, mut hub, clock, take turn)?
+    let mut i = 0u64
+    for take pending in take held {
+        let (take request, take reply) = take pending
+        let wire: platform.operator.Answer = PlacementAnswer(
+            take request,
+            placement_result(verdicts[i]),
+        )
+        list.push(mut out, (take reply, take wire))
+        i += 1
+    }
+    Ok(take out)
+}
+
+// The operator's answer to a Placement's verdict.
+fn placement_result(verdict: Result[(u64, u64), MoveError]) -> platform.operator.PlacementResult {
+    let result: platform.operator.PlacementResult = match verdict {
+        Ok((node, incarnation)) => PlacementAccepted(node, incarnation),
+        Error(UnknownPlace) => PlacementDenied(InvalidClass, "UnknownPlace"),
+        Error(TargetNotServing) => PlacementDenied(BusyClass, "TargetNotServing"),
+        Error(TargetUnhealthy) => PlacementDenied(BusyClass, "TargetUnhealthy"),
+        Error(TargetFull) => PlacementDenied(FullClass, "TargetFull"),
+        Error(Busy) => PlacementDenied(BusyClass, "Busy"),
+        Error(NoHead) => PlacementDenied(BusyClass, "NoHead"),
+        Error(GroupName) => PlacementDenied(InvalidClass, "GroupName"),
+        Error(InvalidRequest) => PlacementDenied(InvalidClass, "InvalidRequest"),
+        Error(PlacementConflict) => PlacementDenied(ConflictClass, "PlacementConflict"),
+        Error(MoveSetting(name)) => PlacementDenied(InvalidClass, clone(name)),
+        _ => PlacementDenied(StoreClass, "Storage"),
+    }
+    result
 }
 
 pub fn place_command(
@@ -326,6 +497,411 @@ pub fn place_command(
 ) -> Result[(u64, u64), MoveError] waits {
     let mut turn = place_turn()
     place_stage(mut c, d, mut db, hub, mut turn, command)?
-    let mut verdicts = place_finish(mut c, mut d, mut db, take turn)?
-    list.remove(mut verdicts, 0)
+    let mut done = place_finish(mut c, mut d, mut db, take turn)?
+    list.remove(mut done.verdicts, 0)
+}
+
+/// Hold a host's want until a turn takes it. A want for a request already held replaces
+/// it; past `fleet.place.batch` held wants of one host a further one is dropped, and the
+/// host sends it again.
+pub fn queue_want(
+    mut d: Deliveries,
+    c: Control,
+    from: u64,
+    incarnation: u64,
+    take want: platform.operator.PlaceWant,
+) {
+    let mut held = 0u64
+    let mut i = 0u64
+    while i < list.len(d.wants) {
+        if d.wants[i].from == from {
+            if d.wants[i].want.request == want.request {
+                d.wants[i] = QueuedWant(from, incarnation, want: take want)
+                return
+            }
+            held += 1
+        }
+        i += 1
+    }
+    if held < c.place_batch {
+        list.push(mut d.wants, QueuedWant(from, incarnation, want: take want))
+    }
+}
+
+/// Commit up to `fleet.place.batch` held wants into the turn, one per host in each round
+/// so a busy host cannot starve another. A want for a Place the turn already names waits
+/// for the next turn. A want that cannot be recomputed is dropped with no answer.
+fn place_wants(
+    mut c: Control,
+    mut d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    mut turn: PlaceTurn,
+) -> Result[(), MoveError] waits {
+    let mut taken = 0u64
+    while taken < c.place_batch {
+        let mut round: Map[u64, bool] = map.new()
+        let mut i = 0u64
+        while i < list.len(d.wants) && taken < c.place_batch {
+            if map.contains(round, d.wants[i].from) || turn_names(turn, d.wants[i].want.place) {
+                i += 1
+                continue
+            }
+            let queued = list.remove(mut d.wants, i)
+            map.insert(mut round, queued.from, true)
+            taken += 1
+            if let Some(take placed) = want_commit(mut c, d, mut db, hub, take queued)? {
+                list.push(mut turn.placed, take placed)
+            }
+        }
+        if map.len(round) == 0 {
+            break
+        }
+    }
+    Ok(())
+}
+
+// Whether the want is the one its catalog signed for its own node, at a number the
+// controller recomputes from the request, and for a request this group incarnation could
+// have made (fleet.md FLT-10 "A class child asks for its Place"). Cheapest test first.
+fn want_valid(
+    c: Control,
+    d: Deliveries,
+    db: store.Db,
+    from: u64,
+    incarnation: u64,
+    want: platform.operator.PlaceWant,
+) -> Result[bool, MoveError] waits {
+    if want.node != from || want.incarnation != incarnation || incarnation == 0 {
+        return Ok(false)
+    }
+    if list.len(want.request) != 16
+        || want.place == 0
+        || list.len(want.signature) != 64
+        || string.byte_len(want.group) == 0
+        || string.byte_len(want.group) > GROUP_BYTES
+        || string.byte_len(want.hub) == 0
+        || string.byte_len(want.hub) > GROUP_BYTES {
+        return Ok(false)
+    }
+    if want.place != platform.operator.place_number(want.request) {
+        return Ok(false)
+    }
+    if want.stream.0 != store.host_stream.stream_root_dir(want.stream.0) {
+        return Ok(false)
+    }
+    let reader = store.reader(db) ?=> |_| Storage
+    let Some(
+        key,
+    ) = store.get(reader, store.snapshot(db), d.tables.catalog_keys, from) ?=> |_| Storage else {
+        return Ok(false)
+    }
+    if !ed25519.verify(key, platform.operator.place_want_message(want), want.signature) {
+        return Ok(false)
+    }
+    let fleet = fleet_key(d)
+    let mut attempt = 0u32
+    while attempt < platform.operator.PLACE_ATTEMPT_SPAN {
+        let made = platform.operator.place_request(
+            fleet,
+            from,
+            want.group,
+            want.group_incarnation,
+            attempt,
+        )
+        if made == want.request {
+            return Ok(true)
+        }
+        attempt += 1u32
+    }
+    Ok(false)
+}
+
+// What the controller answers a valid want, from the Store's rows alone (D13): a spent number
+// is `Taken`, the Place already issued for this request is a repeat, and only a Serving
+// member under its cap is issued one. None issues.
+fn want_decision(
+    c: Control,
+    db: store.Db,
+    hub: host_links.HostLinks,
+    queued: QueuedWant,
+) -> Result[Option[WantReply], MoveError] waits {
+    let place = queued.want.place
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    if let Some(_) = store.get(reader, snap, c.tables.removals, place) ?=> |_| Storage {
+        return Ok(Some(Refused(Taken)))
+    }
+    if let Some(_) = store.get(reader, snap, c.tables.places, place) ?=> |_| Storage {
+        let asked = HostRequest(node: queued.from, request: clone(queued.want.request))
+        if store.get(reader, snap, c.tables.host_requested, place) ?=> |_| Storage == Some(asked) {
+            return Ok(Some(Repeated))
+        }
+        return Ok(Some(Refused(Taken)))
+    }
+    let Some(m) = host_links.member(hub, queued.from) else {
+        return Ok(Some(Refused(NotServing)))
+    }
+    if m.status != Serving || placement_incarnation(c, m) != queued.incarnation {
+        return Ok(Some(Refused(NotServing)))
+    }
+    if c.unprotected != None {
+        return Ok(Some(Refused(Unprotected)))
+    }
+    let held = match store.get(reader, snap, c.tables.host_request_counts, queued.from)
+        ?=> |_| Storage {
+        Some(n) => n,
+        None => 0u64,
+    }
+    if held >= c.place_host_max {
+        return Ok(Some(Refused(Full)))
+    }
+    Ok(None)
+}
+
+fn want_answer(
+    queued: QueuedWant,
+    entry: platform.operator.StreamEntry,
+    take reply: WantReply,
+) -> WantAnswer {
+    WantAnswer(
+        from: queued.from,
+        entry: clone(entry),
+        request: clone(queued.want.request),
+        reply: take reply,
+    )
+}
+
+fn want_entry(queued: QueuedWant) -> platform.operator.StreamEntry {
+    platform.operator.StreamEntry(
+        place: queued.want.place,
+        node: queued.from,
+        incarnation: queued.incarnation,
+        root: clone(queued.want.stream.0),
+        stream_hi: queued.want.stream.1,
+        stream_lo: queued.want.stream.2,
+    )
+}
+
+// Commit one want into the turn without waiting for durability. An issued want writes, in
+// one transaction, the Place row, its signed Order with the genesis recipient, the
+// `host_requested` record, the node's raised count, and the stream grant `grant_stream`
+// writes. None drops the want: it is not valid, or its Place cannot be prepared now.
+fn want_commit(
+    mut c: Control,
+    d: Deliveries,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    take queued: QueuedWant,
+) -> Result[Option[Placed], MoveError] waits {
+    if !want_valid(c, d, db, queued.from, queued.incarnation, queued.want)? {
+        return Ok(None)
+    }
+    let place = queued.want.place
+    let entry = want_entry(queued)
+    if let Some(take reply) = want_decision(c, db, hub, queued)? {
+        return Ok(Some(Placed(
+            ticket: None,
+            place,
+            edit: None,
+            verdict: Error(Busy),
+            want: Some(want_answer(queued, entry, take reply)),
+        )))
+    }
+    let prepared = assignment_rows(
+        mut c,
+        d,
+        place,
+        queued.want.group,
+        queued.from,
+        queued.incarnation,
+    )
+    let (take row, take sent) = match take prepared {
+        Ok(take rows) => take rows,
+        Error(Storage) => return Error(Storage),
+        Error(_) => return Ok(None),
+    }
+    let generation = sent.order.generation
+    let env = (
+        store.copy_env(c.tables),
+        store.copy_env(d.tables),
+        store.copy_env(sent),
+        HostRequest(node: queued.from, request: clone(queued.want.request)),
+        clone(entry),
+        generation,
+    )
+    let (
+        ticket,
+        _,
+    ) = commit_place(
+        mut c,
+        mut db,
+        place,
+        Put(clone(row)),
+        take env,
+        fn(mut tx, e) -> Result[bool, store.Error] {
+            put_delivery(mut tx, e.1, e.2)?
+            store.put(mut tx, e.0.host_requested, e.2.order.place, clone(e.3))?
+            let held = match store.fetch(tx, e.0.host_request_counts, e.3.node)? {
+                Some(n) => n,
+                None => 0u64,
+            }
+            store.put(mut tx, e.0.host_request_counts, e.3.node, held + 1)?
+            grant_entry(mut tx, e.0, e.1, e.4, e.5)
+        },
+    )?
+    let target = (queued.from, queued.incarnation)
+    Ok(Some(Placed(
+        ticket: Some(ticket),
+        place,
+        edit: Some(PlacementEdit(row: take row, delivery: Some(take sent), target)),
+        verdict: Ok(target),
+        want: Some(want_answer(queued, entry, Granted)),
+    )))
+}
+
+// Release a finished turn's want answers in commit order. A refusal is signed under the
+// Fleet key. An issued or repeated want is answered with its signed stream grant and then
+// its Order, only while the Place's Order is unanswered and names the asking host; once
+// the host answered, a repeat gets nothing. The controller's own node is answered over its
+// catalog's operator socket, and its Order then goes by `delivery_pump`.
+fn place_answer(
+    mut d: Deliveries,
+    db: store.Db,
+    mut hub: host_links.HostLinks,
+    clock: Clock,
+    take answers: List[WantAnswer],
+) -> Result[(), MoveError] waits {
+    let now = host.mono_ns(clock)
+    let local = host_links.local_node(hub)
+    let reader = store.reader(db) ?=> |_| Storage
+    let snap = store.snapshot(db)
+    for take a in take answers {
+        let WantAnswer(
+            from: from,
+            entry: take entry,
+            request: take request,
+            reply: take reply,
+        ) = take a
+        if let Refused(why) = reply {
+            let Some(
+                take signature,
+            ) = sign_bytes(d.signer, platform.operator.place_refusal_message(request, why)) else {
+                return Error(Storage)
+            }
+            let refusal = platform.operator.PlaceRefusal(
+                request: take request,
+                why,
+                signature: take signature,
+            )
+            if from == local {
+                if let Some(net) = d.local_catalog_net {
+                    let _ = platform.operator.exchange(
+                        net,
+                        "fleet",
+                        "operator.sock",
+                        PlaceRefusedAsk(take refusal),
+                        REGISTRATION_FRAME,
+                        At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
+                    )
+                }
+            } else {
+                send_stream(mut hub, from, PlaceRefused(take refusal))
+            }
+            continue
+        }
+        let Some(row) = delivery(d, entry.place) else {
+            continue
+        }
+        if row.outcome != None
+            || row.order.node != from
+            || row.order.incarnation != entry.incarnation {
+            continue
+        }
+        let grant = match store.get(reader, snap, d.tables.streams, entry) ?=> |_| Storage {
+            Some(generation) => {
+                let Some(
+                    take signature,
+                ) = sign_bytes(
+                    d.signer,
+                    platform.operator.stream_grant_message(entry, generation),
+                ) else {
+                    return Error(Storage)
+                }
+                Some(platform.operator.StreamGrant(
+                    entry: clone(entry),
+                    generation,
+                    signature: take signature,
+                ))
+            },
+            None => None,
+        }
+        if from == local {
+            if let Some(net) = d.local_catalog_net {
+                if let Some(take granted) = take grant {
+                    let _ = platform.operator.exchange(
+                        net,
+                        "fleet",
+                        "operator.sock",
+                        StreamGrantAsk(take granted),
+                        REGISTRATION_FRAME,
+                        At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
+                    )
+                }
+            }
+            map.insert(mut d.sent_at, entry.place, 0)
+            continue
+        }
+        if let Some(take granted) = take grant {
+            send_stream(mut hub, from, StreamGranted(take granted))
+        }
+        send(mut hub, from, 0, Assign(entry.place, clone(row.order), clone(row.signature)))
+        map.insert(mut d.sent_at, entry.place, now)
+    }
+    Ok(())
+}
+
+/// The controller's own node has no link. Ask its catalog for up to `fleet.place.batch` due
+/// wants, rate-limited as the stream pump is, and hold them as one more host's.
+pub fn place_pump(
+    mut d: Deliveries,
+    mut c: Control,
+    mut db: store.Db,
+    hub: host_links.HostLinks,
+    clock: Clock,
+) -> Result[(), MoveError] waits {
+    let now = host.mono_ns(clock)
+    let Some(net) = d.local_catalog_net else {
+        return Ok(())
+    }
+    if now - d.place_asked_ns < ASSIGN_RESEND_NS {
+        return Ok(())
+    }
+    d.place_asked_ns = now
+    if c.founder == None {
+        let _ = founder_enroll(mut c, d, mut db, hub)
+    }
+    let Some((incarnation, _)) = c.founder else {
+        return Ok(())
+    }
+    let me = host_links.local_node(hub)
+    let mut after = 0u64
+    let mut asked = 0u64
+    while asked < c.place_batch {
+        asked += 1
+        let answer = platform.operator.exchange(
+            net,
+            "fleet",
+            "operator.sock",
+            PlaceNeedAsk(after),
+            REGISTRATION_FRAME,
+            At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
+        )
+        let Some(PlaceNeedAnswer(Some((sequence, take want)))) = take answer else {
+            break
+        }
+        after = sequence
+        queue_want(mut d, c, me, incarnation, take want)
+    }
+    Ok(())
 }

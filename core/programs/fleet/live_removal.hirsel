@@ -56,29 +56,29 @@ fn declare_streams(
     store.finish(mut d, take table)
 }
 
-// Whether the controller ever assigned `request`'s Place to its node incarnation at its
-// generation: the deployed order, the serving incumbent, or an open move's destination.
+// Whether the controller ever assigned `entry`'s Place to its node incarnation at `granted`:
+// the deployed order, the serving incumbent, or an open move's destination.
 fn stream_assigned(
     tx: store.Tx,
     control: ControlTables,
     orders: DeliveryTables,
-    request: platform.operator.StreamGrant,
+    entry: platform.operator.StreamEntry,
+    granted: u64,
 ) -> Result[bool, store.Error] {
-    let entry = view request.entry
     let Some(row) = store.fetch(tx, control.places, entry.place)? else {
         return Ok(false)
     }
     let k = view row.kernel
     if k.incumbent_node == entry.node && k.incumbent_incarnation == entry.incarnation {
-        if let Some(generation) = store.fetch(tx, control.incumbent_generations, entry.place)? {
-            if generation == request.generation {
+        if let Some(held) = store.fetch(tx, control.incumbent_generations, entry.place)? {
+            if held == granted {
                 return Ok(true)
             }
         } else if let Some(sent) = store.fetch(tx, orders.orders, entry.place)? {
             let o = view sent.order
             if o.node == entry.node
                 && o.incarnation == entry.incarnation
-                && o.generation == request.generation {
+                && o.generation == granted {
                 return Ok(true)
             }
         }
@@ -86,7 +86,7 @@ fn stream_assigned(
     for permit in k.open_permits {
         if permit.target_node == entry.node
             && permit.target_incarnation == entry.incarnation
-            && permit.generation == request.generation {
+            && permit.generation == granted {
             return Ok(true)
         }
     }
@@ -117,6 +117,33 @@ fn stream_root_matches(
             return Ok(false)
         }
     }
+    Ok(true)
+}
+
+/// The grant's writes, inside the caller's transaction: the entry's `streams` row at the
+/// assignment `generation`, when the Place has no removal row, the controller assigned the
+/// entry's node incarnation at that generation, and the entry's root is the Place's one root.
+/// A polled grant and a host's want (fleet.md FLT-10 "A class child asks for its Place")
+/// both write it here. False writes nothing.
+fn grant_entry(
+    mut tx: store.Tx,
+    control: ControlTables,
+    orders: DeliveryTables,
+    entry: platform.operator.StreamEntry,
+    generation: u64,
+) -> Result[bool, store.Error] {
+    if let Some(_) = store.fetch(tx, control.removals, entry.place)? {
+        return Ok(false)
+    }
+    if !stream_assigned(tx, control, orders, entry, generation)?
+        || !stream_root_matches(tx, orders, entry)? {
+        return Ok(false)
+    }
+    let prior = match store.fetch(tx, orders.streams, clone(entry))? {
+        Some(held) => held,
+        None => 0u64,
+    }
+    store.put(mut tx, orders.streams, clone(entry), std.order.max(prior, generation))?
     Ok(true)
 }
 
@@ -166,18 +193,7 @@ pub fn grant_stream(
             (clone(request) : platform.operator.StreamGrant),
         ),
         fn(mut tx, e) -> Result[bool, store.Error] {
-            if let Some(_) = store.fetch(tx, e.0.removals, e.2.entry.place)? {
-                return Ok(false)
-            }
-            if !stream_assigned(tx, e.0, e.1, e.2)? || !stream_root_matches(tx, e.1, e.2.entry)? {
-                return Ok(false)
-            }
-            let prior = match store.fetch(tx, e.1.streams, clone(e.2.entry))? {
-                Some(generation) => generation,
-                None => 0u64,
-            }
-            store.put(mut tx, e.1.streams, clone(e.2.entry), std.order.max(prior, e.2.generation))?
-            Ok(true)
+            grant_entry(mut tx, e.0, e.1, e.2.entry, e.2.generation)
         },
     )
         ?=> |_| Storage
@@ -200,7 +216,8 @@ pub fn grant_stream(
     )))
 }
 
-/// A catalog's stream grant request from its link. Only the entry's own node is heard.
+/// A catalog's stream grant request or Place want from its link. Only the entry's own node
+/// is heard; a want waits for the next turn.
 pub fn stream_message(
     mut d: Deliveries,
     c: Control,
@@ -213,6 +230,10 @@ pub fn stream_message(
     let decoded = stream_frame(mut d.frames, from, incarnation, data)
     if let Some(StreamUnused(coverage, sig)) = decoded {
         let _ = record_nonuse(mut db, c.tables, d, from, coverage, sig)?
+        return Ok(())
+    }
+    if let Some(PlaceAsk(want)) = decoded {
+        queue_want(mut d, c, from, incarnation, clone(want))
         return Ok(())
     }
     let Some(StreamAsk(take request)) = take decoded else {
@@ -535,7 +556,7 @@ pub fn record_removal(
         Removed
     }
     let record = Removal(generation, phase, outstanding: count)
-    let env = (store.copy_env(control.removals), place, take record)
+    let env = (store.copy_env(control), place, take record)
     let (
         ticket,
         _,
@@ -546,7 +567,11 @@ pub fn record_removal(
         Ended,
         take env,
         fn(mut tx, e) -> Result[(), store.Error] {
-            store.put(mut tx, e.0, e.1, clone(e.2))
+            store.put(mut tx, e.0.removals, e.1, clone(e.2))?
+            if e.2.phase == Removed {
+                release_host_slot(mut tx, e.0, e.1)?
+            }
+            Ok(())
         },
     )?
     let _ = store.durable(mut db, ticket) ?=> |_| Storage
@@ -851,6 +876,7 @@ fn settle_erased(
                 return Ok(false)
             }
             store.put(mut tx, e.0.removals, e.1, clone(e.2))?
+            release_host_slot(mut tx, e.0, e.1)?
             Ok(true)
         },
     )
@@ -863,6 +889,27 @@ fn settle_erased(
         let _ = map.remove(mut c.erases, place)
     }
     Ok(done.value)
+}
+
+// A host-requested Place holds one of its node's `fleet.place.host_max` slots until its
+// removal reaches `Removed`, in whose transaction this runs. Its `host_requested` row stays.
+fn release_host_slot(
+    mut tx: store.Tx,
+    control: ControlTables,
+    place: u64,
+) -> Result[(), store.Error] {
+    let Some(asked) = store.fetch(tx, control.host_requested, place)? else {
+        return Ok(())
+    }
+    let held = match store.fetch(tx, control.host_request_counts, asked.node)? {
+        Some(n) => n,
+        None => 0u64,
+    }
+    if held <= 1 {
+        let _ = store.delete(mut tx, control.host_request_counts, asked.node)?
+        return Ok(())
+    }
+    store.put(mut tx, control.host_request_counts, asked.node, held - 1)
 }
 
 pub type EraseDelivery: codec + send {

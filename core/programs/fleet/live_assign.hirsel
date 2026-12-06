@@ -72,6 +72,9 @@ pub type Deliveries {
     frames: StreamFrames,
     stream_cursor: u64,
     stream_asked_ns: u64,
+    // Hosts' Place wants not yet taken by a turn, and when the local catalog was last asked.
+    wants: List[QueuedWant],
+    place_asked_ns: u64,
     rows: Map[u64, Delivery],
     sent_at: Map[u64, u64],
     // When each Place's open move was last sent to its destination host.
@@ -210,6 +213,8 @@ pub fn delivery_open(
         frames: stream_frames(),
         stream_cursor: 0,
         stream_asked_ns: 0,
+        wants: list.new(),
+        place_asked_ns: 0,
         rows: take rows,
         sent_at: map.new(),
         moved_at: map.new(),
@@ -460,19 +465,27 @@ pub fn delivery_pump(
                     clone(row.signature),
                 ),
             }
-            if let Some(
-                NodeAnswer(node),
-            ) = platform.operator.exchange(
+            let answer = platform.operator.exchange(
                 net,
                 "fleet",
                 "operator.sock",
                 ask,
                 REGISTRATION_FRAME,
                 At(clock, std.clock.deadline_after_ms(now, HEAD_OP_MS)),
-            ) {
+            )
+            if let Some(NodeAnswer(node)) = answer {
                 if node.enrolled == Some(m.node) && node.incarnation == incarnation {
                     row.outcome = Some(Taken)
                     save_delivery(mut d, mut db, place, take row)?
+                }
+            } else if let Some(ErrorAnswer(class, words)) = answer {
+                // The link helper relays only a final refusal; the local catalog answers
+                // every one, so finality is read here by the same rule. Only a
+                // host-requested Place ends on it: its host has spent the number.
+                if platform.operator.order_refusal_final(class)
+                    && host_requested_place(c, db, place)? {
+                    row.outcome = Some(Refusal(clone(words)))
+                    order_refused(mut d, mut c, mut db, place, take row)?
                 }
             }
         } else if let Some(seat) = view row.restored {
@@ -550,9 +563,11 @@ fn untouched(row: PlaceRow, order: Order) -> bool {
 }
 
 /// Record the host's answer to its order. `from` and `incarnation` are link-pinned, and
-/// only the ordered host at the ordered incarnation and generation is heard. A refusal
-/// also removes the Place's row in the same transaction when no Store was ever found for
-/// it, so the host's slot is free and the Place can be deployed again.
+/// only the ordered host at the ordered incarnation and generation is heard. A refusal of
+/// a host-requested Place starts its removal, so its number stays spent: its host has
+/// moved on to its next request. A refusal of an operator's Place no Store was ever found
+/// for removes its row in the answer's transaction, so the host's slot is free and the
+/// Place can be deployed again.
 pub fn delivery_message(
     mut d: Deliveries,
     mut c: Control,
@@ -602,7 +617,43 @@ pub fn delivery_message(
         restored: clone(row.restored),
         outcome: Some(take outcome),
     )
+    if refused && host_requested_place(c, db, place)? {
+        return order_refused(mut d, mut c, mut db, place, take answered)
+    }
     if !frees {
+        return save_delivery(mut d, mut db, place, take answered)
+    }
+    order_refused(mut d, mut c, mut db, place, take answered)
+}
+
+/// Whether `place` was issued for a host's want (fleet.md FLT-10 "A class child asks for its
+/// Place").
+fn host_requested_place(c: Control, db: store.Db, place: u64) -> Result[bool, MoveError] waits {
+    let reader = store.reader(db) ?=> |_| Storage
+    let found = store.get(reader, store.snapshot(db), c.tables.host_requested, place)
+        ?=> |_| Storage
+    Ok(found != None)
+}
+
+// The host finally refused the Place's Order. A host-requested Place is removed: the host
+// may hold a grant for it, and its number stays spent through the `removals` row (fleet.md
+// FLT-10 "Removing a Place"). An operator's Place, which nothing touched since its deploy,
+// is freed, so its host's slot returns and it can be placed again.
+fn order_refused(
+    mut d: Deliveries,
+    mut c: Control,
+    mut db: store.Db,
+    place: u64,
+    take answered: Delivery,
+) -> Result[(), MoveError] waits {
+    if host_requested_place(c, db, place)? {
+        let removal = begin_removal(mut c, mut d, mut db, place)
+        if let Ok(RemovalRecorded(..)) = removal {
+            return Ok(())
+        }
+        if let Error(Storage) = removal {
+            return Error(Storage)
+        }
         return save_delivery(mut d, mut db, place, take answered)
     }
     let env = (store.copy_env(d.tables.orders), place, store.copy_env(answered))

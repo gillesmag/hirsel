@@ -108,7 +108,24 @@ pub type Control {
     // G-82 (SPEC 9424 §12.2 "In flight"): the rule text of the last definite failure of
     // the bucket check, until a check passes. While set, `hirsel fleet status` shows it
     // first, operator Placements are refused with it, and wants are refused `Unprotected`.
-    unprotected: Option[String]
+    unprotected: Option[String],
+    // `fleet.place.host_max`: host-requested Places a node may hold that are not `Removed`.
+    place_host_max: u64,
+    // `fleet.place.batch`: wants one turn takes, and wants kept waiting per host.
+    place_batch: u64
+}
+
+/// `fleet.place.host_max`'s default until the controller's cost per Place falls (C1).
+pub const PLACE_HOST_MAX: u64 = 64
+
+/// `fleet.place.batch`'s default.
+pub const PLACE_BATCH: u64 = 64
+
+/// The node and request a host-requested Place was issued for (fleet.md FLT-10 "A class
+/// child asks for its Place"). It outlives the Place beside its `removals` row.
+pub type HostRequest: codec + key + send {
+    node: u64,
+    request: Bytes
 }
 
 /// One node's share of the live Place rows: a row is live while no `removals` row ends it.
@@ -260,7 +277,9 @@ pub type ControlTables {
     revoked_buckets: store.Table[u64, u64],
     class_seats: store.Table[u64, platform.operator.SignedClassSeat],
     class_removal_requests: store.Table[u64, platform.operator.SignedClassSeat],
-    registrations: store.Table[Bytes, RegisteredRow]
+    registrations: store.Table[Bytes, RegisteredRow],
+    host_requested: store.Table[u64, HostRequest],
+    host_request_counts: store.Table[u64, u64]
 }
 
 pub type RegisteredRow: codec + send {
@@ -330,6 +349,19 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         std.codec.key_u64(),
         take request_codec,
     )?
+    let request_row: std.codec.Codec[HostRequest] = std.codec.of()
+    let host_requested = store.declare_table(
+        mut d,
+        "fleet.host_requested",
+        std.codec.key_u64(),
+        take request_row,
+    )?
+    let host_request_counts = store.declare_table(
+        mut d,
+        "fleet.host_request_counts",
+        std.codec.key_u64(),
+        std.codec.of_u64(),
+    )?
     Ok(ControlTables(
         places,
         incumbent_generations: store.finish(mut d, take generations)?,
@@ -341,6 +373,8 @@ pub fn control_declare(mut d: store.Declare) -> Result[ControlTables, store.Erro
         class_seats: store.finish(mut d, take class_seats)?,
         class_removal_requests: store.finish(mut d, take class_removal_requests)?,
         registrations: store.finish(mut d, take reg)?,
+        host_requested: store.finish(mut d, take host_requested)?,
+        host_request_counts: store.finish(mut d, take host_request_counts)?,
     ))
 }
 
@@ -441,6 +475,8 @@ pub fn control_open(
         load: take load,
         bucket: None,
         unprotected: None,
+        place_host_max: PLACE_HOST_MAX,
+        place_batch: PLACE_BATCH,
     ))
 }
 

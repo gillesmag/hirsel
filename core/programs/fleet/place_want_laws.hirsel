@@ -1,0 +1,431 @@
+// Laws of a host's want for a class child's Place (9424 SPEC §2.5, §2.8; fleet.md FLT-10 "A
+// class child asks for its Place"). Host 1 (node 1, incarnation 6) asks; its catalog key is
+// enrolled by the law. Each request and Place number below is SPEC §2.2's formula worked by
+// hand (Python hashlib) for the Fleet key FLEET_PUBLIC, node 1, group incarnation 1 and
+// attempt 0.
+
+const KID_A: String = "6d261f87318c02ac103d45e916088bda"
+
+const KID_A_PLACE: u64 = 301078693341802122
+
+const KID_B: String = "7e3ff116af0e3182883de8a83a43a4ce"
+
+const KID_B_PLACE: u64 = 18353592387764345594
+
+const KID_C: String = "c96ab711cfa4a1b3c4ba6d2a180dc1ee"
+
+const KID_C_PLACE: u64 = 483286299483628843
+
+const KID_D: String = "d08e4bfc65a2ee86f4993abfe8a88fa1"
+
+const KID_D_PLACE: u64 = 6978329651286745448
+
+// Ten of the controller's 50 ms resend periods.
+const TEN_RESENDS_NS: u64 = 500000000
+
+// One round of the controller's loop with no operator command: it takes the held wants and
+// closes, as the loop does after its pumps.
+fn want_turn(mut cl: MoveCluster, clock: Clock) waits {
+    let mut round: live.PlaceRound[
+        u8,
+    ] = result.unwrap(live.round_open(mut cl.control, mut cl.deliveries, mut cl.db, cl.root.hub))
+    let _ = result
+        .unwrap(live.round_close(
+        mut cl.control,
+        mut cl.deliveries,
+        mut cl.db,
+        mut cl.root.hub,
+        clock,
+        mut round,
+    ))
+}
+
+// Keep each grant, refusal and genesis fence the controller sent host 1.
+fn capture1(
+    mut frames: live.StreamFrames,
+    mut wires: List[live.Wire],
+    from: u64,
+    incarnation: u64,
+    data: Bytes,
+) {
+    let Some(take wire) = live.stream_frame(mut frames, from, incarnation, data) else {
+        return
+    }
+    match wire {
+        StreamGranted(_) | PlaceRefused(_) | FenceGenesis(..) => list.push(mut wires, take wire),
+        _ => (),
+    }
+}
+
+// Enroll a fresh catalog attestation key for node 1 and return it.
+fn want_key(mut cl: MoveCluster, random: Random) -> Secret waits {
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    law_enroll_catalog(mut cl, 1, take public)
+    take key
+}
+
+// Host 1's want for `group` at `request` and `place`, naming `node`, signed by `key`.
+fn want_of(
+    key: Secret,
+    random: Random,
+    group: String,
+    request: String,
+    place: u64,
+    node: u64,
+) -> platform.operator.PlaceWant {
+    let mut asked = platform.operator.PlaceWant(
+        request: unhex(request),
+        place,
+        group: clone(group),
+        group_incarnation: 1,
+        hub: "hub",
+        node,
+        incarnation: 6,
+        stream: ("streams/", 0u64, 1u64),
+        signature: list.new(),
+    )
+    let mut signature: Bytes = list.with_capacity(64)
+    let _ = result
+        .unwrap(secret.sign(
+        key,
+        Ed25519,
+        random,
+        platform.operator.place_want_message(asked),
+        mut signature,
+    ))
+    asked.signature = take signature
+    take asked
+}
+
+fn signed_want(
+    key: Secret,
+    random: Random,
+    group: String,
+    request: String,
+    place: u64,
+) -> platform.operator.PlaceWant {
+    want_of(key, random, group, request, place, 1)
+}
+
+// Host 1 sends the want over its link, as its helper does.
+fn send_want(mut cl: MoveCluster, w: platform.operator.PlaceWant) {
+    live.send_stream(mut cl.b.hub, 0, PlaceAsk(clone(w)))
+}
+
+// The stream entry host 1's wants name for `place`.
+fn entry_of(place: u64) -> platform.operator.StreamEntry {
+    platform.operator.StreamEntry(
+        place,
+        node: 1,
+        incarnation: 6,
+        root: "streams/",
+        stream_hi: 0,
+        stream_lo: 1,
+    )
+}
+
+// The grants host 1 received for `place`. Each must verify under the Fleet key, at
+// generation 1, for host 1's own entry.
+fn grants_for(cl: MoveCluster, place: u64) -> List[platform.operator.StreamGrant] {
+    let mut out: List[platform.operator.StreamGrant] = list.new()
+    for wire in cl.wires1 {
+        if let StreamGranted(grant) = wire {
+            if grant.entry.place != place {
+                continue
+            }
+            if grant.entry != entry_of(place)
+                || grant.generation != 1
+                || !ed25519.verify(
+                    unhex(FLEET_PUBLIC),
+                    platform.operator.stream_grant_message(grant.entry, grant.generation),
+                    grant.signature,
+                ) {
+                fail("host 1 received a grant that is not its entry's at generation 1")
+            }
+            list.push(mut out, clone(grant))
+        }
+    }
+    out
+}
+
+// The reasons of the refusals host 1 received for `request`. Each must verify under the
+// Fleet key.
+fn refusals_of(cl: MoveCluster, request: String) -> List[platform.operator.PlaceWhy] {
+    let mut out: List[platform.operator.PlaceWhy] = list.new()
+    for wire in cl.wires1 {
+        if let PlaceRefused(refusal) = wire {
+            if refusal.request != unhex(request) {
+                continue
+            }
+            if !ed25519.verify(
+                unhex(FLEET_PUBLIC),
+                platform.operator.place_refusal_message(refusal.request, refusal.why),
+                refusal.signature,
+            ) {
+                fail("host 1 received a refusal the Fleet key did not sign")
+            }
+            list.push(mut out, refusal.why)
+        }
+    }
+    out
+}
+
+// Step the cluster until host 1 holds `count` grants for `place`.
+fn await_grants(mut cl: MoveCluster, clock: Clock, random: Random, place: u64, count: u64) waits {
+    let start = host.mono_ns(clock)
+    while list.len(grants_for(cl, place)) < count {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "host 1 was not granted its want")
+    }
+}
+
+// Step the cluster until host 1 holds a refusal of `request`, and return its reason.
+fn await_refusal(
+    mut cl: MoveCluster,
+    clock: Clock,
+    random: Random,
+    request: String,
+) -> platform.operator.PlaceWhy waits {
+    let start = host.mono_ns(clock)
+    while list.len(refusals_of(cl, request)) == 0 {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "host 1's want was not refused")
+    }
+    refusals_of(cl, request)[0]
+}
+
+// Whether the controller's Store holds a Place row, and a `host_requested` row, for `place`.
+fn issued_rows(cl: MoveCluster, place: u64) -> (bool, bool) waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let snap = store.snapshot(cl.db)
+    let row = result.unwrap(store.get(reader, snap, cl.control.tables.places, place))
+    let asked = result.unwrap(store.get(reader, snap, cl.control.tables.host_requested, place))
+    (row != None, asked != None)
+}
+
+// Node 1's count of host-requested Places not yet `Removed`.
+fn held_count(cl: MoveCluster) -> u64 waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let snap = store.snapshot(cl.db)
+    match result.unwrap(store.get(reader, snap, cl.control.tables.host_request_counts, 1u64)) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+// The Order the controller stored for `place`, its generation and its stream grant's.
+fn stored_generations(cl: MoveCluster, place: u64) -> (u64, u64) waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let snap = store.snapshot(cl.db)
+    let Some(
+        sent,
+    ) = result.unwrap(store.get(reader, snap, cl.deliveries.tables.orders, place)) else {
+        fail("the controller stored no Order for the Place")
+    }
+    let Some(
+        granted,
+    ) = result.unwrap(store.get(reader, snap, cl.deliveries.tables.streams, entry_of(place))) else {
+        fail("the controller stored no stream grant for the Place")
+    }
+    (sent.order.generation, granted)
+}
+
+// How many Orders host 1 received for `place`; each must be (group, place, node 1,
+// incarnation 6, generation 1).
+fn orders_for(cl: MoveCluster, group: String, place: u64) -> u64 {
+    let mut n = 0u64
+    for o in cl.orders1 {
+        if o.place == place {
+            if o.order
+                != live.Order(group: clone(group), place, node: 1, incarnation: 6, generation: 1) {
+                fail("host 1 received another Order for its Place")
+            }
+            n += 1
+        }
+    }
+    n
+}
+
+/// bug: A repeated want creates a second Place or a second Order for the same request, the stream grant is missing from the Placement, or a want is answered again after its host took the Order.
+/// oracle: 9424 SPEC §7 law 16, §2.2 and §2.5. Host 1 sends the want for kid-a twice. The controller holds one Place row at the hand-computed number 301078693341802122, its Order at generation 1, its `streams` row at generation 1 and a node count of 1; host 1 receives two equal grants that verify under the Fleet key for its entry at generation 1, and the Order (kid-a, that Place, node 1, incarnation 6, generation 1). Once host 1 answers `Taken`, the same want sent a third time is answered nothing over ten resend periods.
+@test
+fn fleet_places_a_class_child_at_its_requested_number_once(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let key = want_key(mut cl, random)
+    let a = signed_want(key, random, "kid-a", KID_A, KID_A_PLACE)
+    send_want(mut cl, a)
+    await_grants(mut cl, clock, random, KID_A_PLACE, 1)
+    send_want(mut cl, a)
+    await_grants(mut cl, clock, random, KID_A_PLACE, 2)
+    let answers = grants_for(cl, KID_A_PLACE)
+    if answers[0] != answers[1] {
+        fail("the repeated want was answered another grant")
+    }
+    let start = host.mono_ns(clock)
+    while orders_for(cl, "kid-a", KID_A_PLACE) == 0 {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "host 1 received no Order for its want")
+    }
+    if issued_rows(cl, KID_A_PLACE) != (true, true)
+        || stored_generations(cl, KID_A_PLACE) != (1u64, 1u64)
+        || held_count(cl) != 1 {
+        fail("the repeated want did not leave one Place, its Order and grant at generation 1")
+    }
+    cl.answer1 = Some(Taken)
+    while !answered_taken(cl, KID_A_PLACE) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "host 1's answer was not recorded")
+    }
+    list.clear(mut cl.wires1)
+    send_want(mut cl, a)
+    idle_until(mut cl, clock, random, TEN_RESENDS_NS)
+    if list.len(grants_for(cl, KID_A_PLACE)) != 0 || list.len(refusals_of(cl, KID_A)) != 0 {
+        fail("a want was answered after its host took the Order")
+    }
+    move_done(take cl)
+}
+
+/// bug: A host names a Place number of its choosing, another node, or a request it did not derive, and takes an operator's or another host's number; or a want its catalog did not sign is issued.
+/// oracle: 9424 SPEC §7 law 17 and §2.5's drop list. Four wants from host 1's link: kid-a's request at kid-b's number; kid-a's naming node 2; kid-a signed by a key that is not node 1's; and kid-b's request under the group name kid-a, whose number is kid-b's (no attempt of kid-a makes it). Over ten resend periods none leaves a Place or `host_requested` row at either number, raises node 1's count or is answered. kid-a's own want, sent after, is granted at its number.
+@test
+fn fleet_refuses_a_place_want_it_cannot_recompute(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let key = want_key(mut cl, random)
+    let mut other: Bytes = list.with_capacity(32)
+    let stranger = law_attestation(random, mut other)
+    // Each in a window of its own: wants of one request held together keep only the last.
+    for bad in [
+        signed_want(key, random, "kid-a", KID_A, KID_B_PLACE),
+        want_of(key, random, "kid-a", KID_A, KID_A_PLACE, 2),
+        signed_want(stranger, random, "kid-a", KID_A, KID_A_PLACE),
+        signed_want(key, random, "kid-a", KID_B, KID_B_PLACE),
+    ] {
+        send_want(mut cl, bad)
+        idle_until(mut cl, clock, random, TEN_RESENDS_NS)
+    }
+    if issued_rows(cl, KID_A_PLACE) != (false, false)
+        || issued_rows(cl, KID_B_PLACE) != (false, false)
+        || held_count(cl) != 0
+        || list.len(cl.wires1) != 0 {
+        fail("a want the controller cannot recompute was issued or answered")
+    }
+    send_want(mut cl, signed_want(key, random, "kid-a", KID_A, KID_A_PLACE))
+    await_grants(mut cl, clock, random, KID_A_PLACE, 1)
+    move_done(take cl)
+}
+
+/// bug: A runaway or hostile host key mints Places without bound, a `Full` is recorded so the same want stays refused after the cap rises, or a host frees its slots by refusing its own Orders.
+/// oracle: 9424 SPEC §7 law 18, D13 and D17. With `fleet.place.host_max` 2, kid-a and kid-b are granted and kid-c is answered a refusal that verifies under the Fleet key with `Full`, leaving no Place or `host_requested` row. With the cap at 3 the same kid-c want is granted. Host 1 then refuses its Orders: each Place gets a `removals` row, and kid-d's want is still answered `Full` with node 1's count at 3.
+@test
+fn fleet_caps_the_places_a_host_may_request(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    cl.control.place_host_max = 2
+    let key = want_key(mut cl, random)
+    let c = signed_want(key, random, "kid-c", KID_C, KID_C_PLACE)
+    send_want(mut cl, signed_want(key, random, "kid-a", KID_A, KID_A_PLACE))
+    send_want(mut cl, signed_want(key, random, "kid-b", KID_B, KID_B_PLACE))
+    send_want(mut cl, c)
+    await_grants(mut cl, clock, random, KID_A_PLACE, 1)
+    await_grants(mut cl, clock, random, KID_B_PLACE, 1)
+    if await_refusal(mut cl, clock, random, KID_C) != Full
+        || issued_rows(cl, KID_C_PLACE) != (false, false) {
+        fail("the want past the cap was not refused Full with nothing written")
+    }
+    cl.control.place_host_max = 3
+    send_want(mut cl, c)
+    await_grants(mut cl, clock, random, KID_C_PLACE, 1)
+    cl.answer1 = Some(Refusal("no Placement was requested for this Place"))
+    let start = host.mono_ns(clock)
+    for place in [KID_A_PLACE, KID_B_PLACE, KID_C_PLACE] {
+        while !removing(cl, place) {
+            move_step(mut cl, clock, random)
+            check_time(clock, start, "a refused host-requested Place was not removed")
+        }
+    }
+    send_want(mut cl, signed_want(key, random, "kid-d", KID_D, KID_D_PLACE))
+    if await_refusal(mut cl, clock, random, KID_D) != Full || held_count(cl) != 3 {
+        fail("refusing its Orders freed the host's slots before their removals ended")
+    }
+    move_done(take cl)
+}
+
+// Whether the controller's Store holds a `removals` row for `place`.
+fn removing(cl: MoveCluster, place: u64) -> bool waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    let Some(
+        _,
+    ) = result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.removals, place)) else {
+        return false
+    }
+    true
+}
+
+// Whether the controller recorded host 1's `Taken` for `place`.
+fn answered_taken(cl: MoveCluster, place: u64) -> bool {
+    let Some(sent) = live.delivery(cl.deliveries, place) else {
+        return false
+    }
+    sent.outcome == Some(Taken)
+}
+
+/// bug: A host-requested Place whose Order its host finally refused is freed, so its number can be issued again at generation 1 under the host's genesis floor, or its Order is resent for ever.
+/// oracle: 9424 SPEC §7 law 19, D14 and §2.8. Host 1 is granted kid-a and refuses its Order. The controller writes a `removals` row for the Place and sends host 1 a `FenceGenesis` for it; over ten resend periods after, host 1 receives no further Order for it; and kid-a's want sent again is answered a refusal that verifies under the Fleet key with `Taken`.
+@test
+fn fleet_removes_a_place_its_host_did_not_want(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let key = want_key(mut cl, random)
+    let a = signed_want(key, random, "kid-a", KID_A, KID_A_PLACE)
+    send_want(mut cl, a)
+    await_grants(mut cl, clock, random, KID_A_PLACE, 1)
+    cl.answer1 = Some(Refusal("no Placement was requested for this Place"))
+    let start = host.mono_ns(clock)
+    while !removing(cl, KID_A_PLACE) || !fenced1(cl, KID_A_PLACE) {
+        move_step(mut cl, clock, random)
+        check_time(clock, start, "the refused Place was not removed and fenced")
+    }
+    let sent = orders_for(cl, "kid-a", KID_A_PLACE)
+    idle_until(mut cl, clock, random, TEN_RESENDS_NS)
+    if orders_for(cl, "kid-a", KID_A_PLACE) != sent {
+        fail("the Order of a refused host-requested Place was sent again")
+    }
+    list.clear(mut cl.wires1)
+    send_want(mut cl, a)
+    if await_refusal(mut cl, clock, random, KID_A) != Taken {
+        fail("a removed Place's number was not answered Taken")
+    }
+    move_done(take cl)
+}
+
+// Whether host 1 was sent a genesis fence for `place`.
+fn fenced1(cl: MoveCluster, place: u64) -> bool {
+    for wire in cl.wires1 {
+        if let FenceGenesis(who, _, _) = wire {
+            if who.place == place && who.node == 1 {
+                return true
+            }
+        }
+    }
+    false
+}
