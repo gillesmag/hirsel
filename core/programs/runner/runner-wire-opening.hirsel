@@ -293,3 +293,79 @@ fn begin_wire_opening[C: send](
         service: take service,
     ))))
 }
+
+resource type ExchangeCompletion: send {
+    completed: Sender[u64],
+    wake: Sender[ServeInput],
+    id: u64,
+} drop(completion) {
+    // try_send-drop-ok: dedicated completion channel strictly sized to max_sessions + 16
+    // (at most max_sessions site_workers plus the 16-slot refusing pool in
+    // start_socket_refusal); neither slot is freed until RowEnded drains this channel.
+    let _ = channel.try_send(completion.completed, completion.id)
+    // wake-only: if the shared ServeInput inbox is full, its queued input already wakes
+    // the serve loop to drain completed_rx.
+    let _ = channel.try_send(completion.wake, ServeWake)
+}
+
+fn drain_exchange_completions(completed: Receiver[u64], mut effects: Deque[ServeInput]) {
+    while let Ok(id) = channel.try_receive(completed) {
+        deque.push_back(mut effects, RowEnded(id, 0u64))
+    }
+}
+
+type ManagedRefusal: send {
+    socket: Socket,
+    clock: Clock,
+    until: u64,
+    completion: ExchangeCompletion
+}
+
+fn refuse_managed_socket(take seed: ManagedRefusal) -> () waits {
+    let ManagedRefusal(
+        socket: take socket,
+        clock: clock,
+        until: until,
+        completion: take completion,
+    ) = take seed
+    let _ = std.wsock.refuse_socket(take socket, 503u16, At(clock, until))
+    let _ = take completion
+}
+
+fn start_socket_refusal(
+    tasks: Tasks,
+    take arrival: Arrival,
+    clock: Clock,
+    at: u64,
+    config: WireConfig,
+    completed: Sender[u64],
+    to: Sender[ServeInput],
+    id: u64,
+    mut refusing: Map[u64, Task[()]],
+) {
+    // A dial is answered at once: its answer connection holds one item, so the send
+    // never waits. A socket's 503 is written by a refusal task, at most SERVE_REFUSALS
+    // (16) at a time.
+    let socket = match take arrival {
+        Web(std.http.Exchange(stream: take stream, ..)) => take stream,
+        FrontDial(_) => return,
+    }
+    if map.len(refusing) >= SERVE_REFUSALS {
+        return
+    }
+    if let Ok(
+        take completion,
+    ) = ExchangeCompletion(completed: channel.sender(completed), wake: channel.sender(to), id: id) {
+        let job = ManagedRefusal(
+            socket: take socket,
+            clock: clock,
+            until: std.clock.deadline_after_ms(at, config.socket.upgrade_ms),
+            completion: take completion,
+        )
+        let _ = map.insert(
+            mut refusing,
+            id,
+            task.spawn(tasks, bytes 16384u64, take job, refuse_managed_socket),
+        )
+    }
+}

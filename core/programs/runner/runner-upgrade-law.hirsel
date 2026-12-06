@@ -260,3 +260,387 @@ fn pending_handshakes_leave_seated_rows_runnable(tasks: Tasks) -> Result[(), Str
     }
     Ok(())
 }
+
+fn completion_law_reader(take job: (FrontInput, Sender[FrontOut])) waits {
+    let (take read, take out) = take job
+    let mut input = take read
+    while let Some(take raw) = next_front_frame(mut input, 65536u64) {
+        let Some(take msg) = decode_front_output(raw) else {
+            return
+        }
+        if let Error(_) = channel.send(out, take msg) {
+            return
+        }
+    }
+}
+
+fn completion_law_keepalive(take job: (Clock, u64)) waits {
+    let (time, until) = take job
+    host.sleep_until(time, until)
+}
+
+fn completion_law_next(out: Receiver[FrontOut], label: String) -> Result[FrontOut, String] waits {
+    match channel.receive(out) {
+        Ok(take msg) => Ok(take msg),
+        Error(_) => Error("front link closed at \(label)"),
+    }
+}
+
+fn completion_law_serve(
+    take job: (
+        PlaceFront,
+        WireConfig,
+        Tasks,
+        Clock,
+        u64,
+        PublisherPost,
+        Receiver[ServeInput],
+        Sender[ServeInput],
+        Sender[LifeEvent],
+        Sender[HeadInput],
+        Latest[Option[DrainWindow]],
+        Latest[Status],
+    ),
+) waits {
+    let (
+        take place,
+        take config,
+        tasks,
+        clock,
+        limit,
+        take pub_to,
+        take inbox,
+        take to,
+        take events,
+        take head,
+        take window,
+        take status,
+    ) = take job
+    let transport = ServeTransport(
+        listener: take place,
+        config: take config,
+        window: operator.call_window(operator.defaults()),
+        tasks,
+        clock,
+        limit,
+        room_owner_bytes: 0u64,
+        bind_owner_bytes: 0u64,
+        proxies: list.new(),
+        publisher: take pub_to,
+        inbox: take inbox,
+        to: take to,
+        only: None,
+    )
+    let make: scoped[view] fn(bool) -> Service[bool] = fn(_ingress: bool) -> Service[bool] {
+        Service(
+            context: false,
+            step: opening_law_step,
+            ready: fn(_s: bool) -> bool {
+                true
+            },
+            finish: fn(mut _s: bool) -> Option[PubIn] {
+                None
+            },
+            check: fn(_s: bool, _frame: Frame) -> Option[u16] {
+                None
+            },
+            retirement: None,
+            flush_subscriptions: fn(mut _s: bool, mut _w: WireWork) -> List[PubIn] {
+                list.new()
+            },
+        )
+    }
+    let _ = serve_sockets(
+        take transport,
+        Some(ServeDrain(
+            events: take events,
+            head: take head,
+            replace_front: false,
+            window: take window,
+            status: take status,
+            idle: None,
+            first_write: None,
+            report: None,
+            wake_phase: None,
+            measure_charge: false,
+        )),
+        make,
+        fn(mut _s: bool, take _a: ServiceAllocation) -> Result[ServicePlan, u16] {
+            Error(1011u16)
+        },
+        None,
+        None,
+    )
+}
+
+/// bug: ExchangeCompletion::drop sends RowEnded via try_send into the shared ServeInput inbox,
+/// so completions arriving while the serve loop is busy with a full inbox are silently dropped,
+/// permanently leaking max_sessions seats and the 16-slot refusal pool.
+/// oracle: Fill all max_sessions seats with site workers and all 16 refusal-pool slots, pause
+/// the serve loop, fill ServeInput to capacity, complete all max_sessions + 16 workers, then
+/// unblock the loop and confirm every seat and refusal slot is returned and new sessions admit.
+@test
+fn exchange_completions_release_seats_and_refusals_under_full_inbox(
+    d: Dir,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let (time, take timer) = provide.clock(0u64, 0u64)
+    let mut ticks = take timer
+    let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
+    config.socket.max_frame = 65536u64
+    config.socket.pending_max = 4u64
+    config.n_pool = 8388608u64
+    config
+        .site = Some(SiteMount(
+        dir: d,
+        path: "site",
+        sdk: false,
+        lookup: FixedLookup(no_site_asset),
+    ))
+    let limit = 4u64
+    let front_slots = limit + SERVE_REFUSALS + 8u64
+    let expired = std.clock.deadline_after_ms(0u64, config.socket.upgrade_ms) + 1u64
+    // Keep one far-future timer armed so `clock.idle` settles runnable tasks without
+    // triggering global quiescence on the virtual Front's `provide.next` port.
+    let keepalive = task.spawn(
+        tasks,
+        bytes 4096u64,
+        (time, expired + 60000000000u64),
+        completion_law_keepalive,
+    )
+    let (take guest, take link) = local_front_link()
+    let (take read, take write) = split_front_link(take guest)
+    let (out_tx, out_rx): (Sender[FrontOut], Receiver[FrontOut]) = channel.new(128u64)
+    let reader = task.spawn(tasks, bytes 262144u64, (take read, take out_tx), completion_law_reader)
+    let mut output = take write
+    let (
+        take place,
+        take _handles,
+    ) = result
+        .unwrap(start_front_sessions(
+        take link,
+        tasks,
+        1u64,
+        front_slots,
+        result.unwrap(wire_front_funding(front_slots, 65536u64, false)),
+    ))
+    let (
+        to,
+        inbox,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(serve_inbox_capacity(limit))
+    let (events_tx, events_rx): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(1u64)
+    let (head_tx, _head_rx): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(1u64)
+    let no_drain: Option[DrainWindow] = None
+    let drain: Latest[Option[DrainWindow]] = latest.new(arc.new(no_drain))
+    let status = result.unwrap(status_root())
+    let (pub_to, _rounds) = publisher_channel(4u64, WithEvents)
+    let server = task.spawn(
+        tasks,
+        bytes 20971520u64,
+        (
+            take place,
+            clone(config),
+            tasks,
+            time,
+            limit,
+            take pub_to,
+            take inbox,
+            channel.sender(to),
+            take events_tx,
+            take head_tx,
+            take drain,
+            take status,
+        ),
+        completion_law_serve,
+    )
+    if let Ok(ServePrepared) = channel.receive(events_rx) {} else {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take reader)
+        let _ = task.cancel_join(take keepalive)
+        return Error("missing ServePrepared")
+    }
+    result.unwrap(channel.send(to, ServeStart))
+    let Routes(_) = completion_law_next(out_rx, "routes")? else {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take reader)
+        let _ = task.cancel_join(take keepalive)
+        return Error("missing Wire routes")
+    }
+    let peer = std.net.localhost(3031u16)
+    // Fill every seat (max_sessions = 4) with passing site exchanges.
+    for id in 1u64 .. limit + 1u64 {
+        opening_law_send(
+            mut output,
+            Open(
+                session: id,
+                peer: host_front_peer(peer),
+                method: b"GET",
+                uri: b"/site",
+                route_key: Some(5u64),
+                accepted_ns: 0u64,
+                trace: None,
+                caller: None,
+                credential: list.new(),
+            ),
+        )
+        loop {
+            if let Credit(session, _) = completion_law_next(out_rx, "site credit \(id)")? {
+                if session == id {
+                    break
+                }
+            }
+        }
+    }
+    // One arrival beyond max_sessions parks while passing exchanges hold seats; the next 16
+    // fill every slot of the refusing pool.
+    let parked_id = limit + 1u64
+    opening_law_send(
+        mut output,
+        Open(
+            session: parked_id,
+            peer: host_front_peer(peer),
+            method: b"GET",
+            uri: b"/site",
+            route_key: Some(5u64),
+            accepted_ns: 0u64,
+            trace: None,
+            caller: None,
+            credential: list.new(),
+        ),
+    )
+    for offset in 1u64 .. SERVE_REFUSALS + 1u64 {
+        let id = parked_id + offset
+        opening_law_send(
+            mut output,
+            Open(
+                session: id,
+                peer: host_front_peer(peer),
+                method: b"GET",
+                uri: b"/site",
+                route_key: Some(5u64),
+                accepted_ns: 0u64,
+                trace: None,
+                caller: None,
+                credential: list.new(),
+            ),
+        )
+        loop {
+            if let Frames(take spans, _) = completion_law_next(out_rx, "refusal \(id)")? {
+                if list.len(spans) == 1u64 && spans[0u64].0 == id {
+                    break
+                }
+            }
+        }
+    }
+    let (before_reply, before_count): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    result.unwrap(channel.send(to, OpeningWorkers(take before_reply)))
+    let live_before = result.unwrap(channel.receive(before_count))
+    if live_before != limit + SERVE_REFUSALS {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take reader)
+        let _ = task.cancel_join(take keepalive)
+        return Error("expected \(limit + SERVE_REFUSALS) live opening workers, got \(live_before)")
+    }
+    // Pause the serve loop deterministically on a full capacity-1 LifeEvent channel.
+    result.unwrap(channel.send(to, CheckServeIdle))
+    result.unwrap(channel.send(to, CheckServeIdle))
+    let _ = clock.idle(mut ticks)
+    // Fill the shared ServeInput inbox to capacity so any try_send into it fails with Full.
+    let mut stuffed = 0u64
+    while let Ok(()) = channel.try_send(to, ServeWake) {
+        stuffed += 1u64
+    }
+    if stuffed == 0u64 {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take reader)
+        let _ = task.cancel_join(take keepalive)
+        return Error("expected ServeInput inbox to accept filler wakes")
+    }
+    // Complete all limit site_workers and all 16 refusing tasks simultaneously while the
+    // serve loop is busy and ServeInput is completely full.
+    clock.advance_to(mut ticks, expired)
+    let _ = clock.idle(mut ticks)
+    // Unblock the serve loop so it drains both ServeInput and completed completions.
+    for _ in 0u64 .. 2u64 {
+        if let Ok(ServeIdleChecked(None)) = channel.receive(events_rx) {} else {
+            let _ = task.cancel_join(take server)
+            let _ = task.cancel_join(take reader)
+            let _ = task.cancel_join(take keepalive)
+            return Error("missing ServeIdleChecked")
+        }
+    }
+    let _ = clock.idle(mut ticks)
+    let (after_reply, after_count): (Sender[u64], Receiver[u64]) = channel.new(1u64)
+    result.unwrap(channel.send(to, OpeningWorkers(take after_reply)))
+    let live_after = result.unwrap(channel.receive(after_count))
+    if live_after != 0u64 {
+        let _ = task.cancel_join(take server)
+        let _ = task.cancel_join(take reader)
+        let _ = task.cancel_join(take keepalive)
+        return Error("completions leaked opening workers under full inbox: \(live_after)")
+    }
+    // Confirm every seat is free and admits a new session.
+    let first_new = parked_id + SERVE_REFUSALS + 1u64
+    for offset in 0u64 .. limit {
+        let id = first_new + offset
+        opening_law_send(
+            mut output,
+            Open(
+                session: id,
+                peer: Local,
+                method: b"GET",
+                uri: b"/hirsel",
+                route_key: Some(0u64),
+                accepted_ns: expired,
+                trace: None,
+                caller: None,
+                credential: b"Bearer opening-law",
+            ),
+        )
+        loop {
+            if let Framed(session, ..) = completion_law_next(out_rx, "admit \(id)")? {
+                if session == id {
+                    break
+                }
+            }
+        }
+    }
+    // Confirm the refusal pool is also free: an overflow arrival receives a real 503.
+    let overflow_id = first_new + limit
+    opening_law_send(
+        mut output,
+        Open(
+            session: overflow_id,
+            peer: host_front_peer(peer),
+            method: b"GET",
+            uri: b"/hirsel",
+            route_key: Some(0u64),
+            accepted_ns: expired,
+            trace: None,
+            caller: None,
+            credential: list.new(),
+        ),
+    )
+    loop {
+        match completion_law_next(out_rx, "overflow \(overflow_id)")? {
+            Frames(
+                take spans,
+                take response,
+            ) if list.len(spans) == 1u64 && spans[0u64].0 == overflow_id => {
+                if response
+                    != b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n" {
+                    let _ = task.cancel_join(take server)
+                    let _ = task.cancel_join(take reader)
+                    let _ = task.cancel_join(take keepalive)
+                    return Error("wrong overflow 503 after refusal pool drained")
+                }
+                break
+            },
+            _ => (),
+        }
+    }
+    let _ = task.cancel_join(take server)
+    let _ = task.cancel_join(take reader)
+    let _ = task.cancel_join(take keepalive)
+    Ok(())
+}

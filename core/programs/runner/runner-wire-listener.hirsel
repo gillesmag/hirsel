@@ -3,7 +3,9 @@
 type Arrival: send = Web(std.http.Exchange) | FrontDial(FrontLocalExchange)
 
 // What the Place's session task takes. RowDue never crosses a channel: the task makes it
-// from its deadline heap. WallDue is its wall alarm reaching a binding's expiry.
+// from its deadline heap. RowEnded never crosses the ServeInput channel either: worker
+// completions arrive on their dedicated completed channel and drain into effects. WallDue
+// is its wall alarm reaching a binding's expiry.
 type ServeInput: send =
     Arrived(Box[Arrival], u64, bool)
     | AcceptEnded
@@ -53,31 +55,6 @@ fn copy_write_notice(notice: Option[Sender[u64]]) -> Option[Sender[u64]] {
         Some(to) => Some(channel.sender(to)),
         None => None
     }
-}
-
-resource type ExchangeCompletion: send {
-    to: Sender[ServeInput],
-    id: u64,
-} drop(completion) {
-    let _ = channel.try_send(completion.to, RowEnded(completion.id, 0u64))
-}
-
-type ManagedRefusal: send {
-    socket: Socket,
-    clock: Clock,
-    until: u64,
-    completion: ExchangeCompletion
-}
-
-fn refuse_managed_socket(take seed: ManagedRefusal) -> () waits {
-    let ManagedRefusal(
-        socket: take socket,
-        clock: clock,
-        until: until,
-        completion: take completion,
-    ) = take seed
-    let _ = std.wsock.refuse_socket(take socket, 503u16, At(clock, until))
-    let _ = take completion
 }
 
 // Only the Wire route upgrades. An exchange on any other route is answered within its
@@ -1169,6 +1146,13 @@ fn serve_rows_loop(
         after_due - after_tables,
     ]
     let mut wall_alarm: Option[(u64, Task[()])] = None
+    // Strictly max_sessions + 16: at most max_sessions site_workers (each occupies one of
+    // the limit seats) plus at most SERVE_REFUSALS (16) concurrent refusing tasks capped by
+    // start_socket_refusal. Neither slot is freed until RowEnded drains this channel.
+    let (
+        completed_tx,
+        completed_rx,
+    ): (Sender[u64], Receiver[u64]) = channel.new(limit + SERVE_REFUSALS)
     let mut site_workers: Map[u64, Task[()]] = map.new()
     let mut site_lookup = initial_lookup
     let mut refusing: Map[u64, Task[()]] = map.new()
@@ -1193,6 +1177,7 @@ fn serve_rows_loop(
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(Arrival, u64)] = None
     loop {
+        drain_exchange_completions(completed_rx, mut effects)
         let active_owners = serve_row_count(
             step_ops(front_fence, OwnersCount, mut due, mut wall_due, mut effects, mut ready)?,
         )
@@ -1366,10 +1351,11 @@ fn serve_rows_loop(
             ) {
             renew_settle(mut renewing, Some(APP_HTTP_HOLDER))
         }
-        let message = match replace(mut deferred, None) {
-            Some(take queued) => take queued,
-            None => match deque.pop_front(mut effects) {
-                Some(take owed) => take owed,
+        drain_exchange_completions(completed_rx, mut effects)
+        let message = match deque.pop_front(mut effects) {
+            Some(take owed) => take owed,
+            None => match replace(mut deferred, None) {
+                Some(take queued) => take queued,
                 None => {
                     effects = deque.new()
                     match serve_next(inbox, time, mut due) {
@@ -1787,6 +1773,7 @@ fn serve_rows_loop(
                                 time,
                                 at,
                                 config,
+                                completed_tx,
                                 to,
                                 id,
                                 mut refusing,
@@ -1813,6 +1800,7 @@ fn serve_rows_loop(
                             time,
                             at,
                             config,
+                            completed_tx,
                             to,
                             id,
                             mut refusing,
@@ -1840,6 +1828,7 @@ fn serve_rows_loop(
                         time,
                         at,
                         config,
+                        completed_tx,
                         to,
                         id,
                         mut refusing,
@@ -1853,7 +1842,11 @@ fn serve_rows_loop(
                         if let (true, Some(files)) = (brief, view config.site) {
                             let Ok(
                                 take completion,
-                            ) = ExchangeCompletion(to: channel.sender(to), id) else {
+                            ) = ExchangeCompletion(
+                                completed: channel.sender(completed_tx),
+                                wake: channel.sender(to),
+                                id,
+                            ) else {
                                 let _ = step_ops(
                                     front_fence,
                                     DropPreparedService,
@@ -2402,40 +2395,6 @@ fn owner_control(
             first_write: copy_write_notice(life.first_write),
         )),
         _ => None,
-    }
-}
-
-fn start_socket_refusal(
-    tasks: Tasks,
-    take arrival: Arrival,
-    clock: Clock,
-    at: u64,
-    config: WireConfig,
-    to: Sender[ServeInput],
-    id: u64,
-    mut refusing: Map[u64, Task[()]],
-) {
-    // A dial is answered at once: its answer connection holds one item, so the send
-    // never waits. A socket's 503 is written by a refusal task, at most 16 at a time.
-    let socket = match take arrival {
-        Web(std.http.Exchange(stream: take stream, ..)) => take stream,
-        FrontDial(_) => return,
-    }
-    if map.len(refusing) >= 16u64 {
-        return
-    }
-    if let Ok(take completion) = ExchangeCompletion(to: channel.sender(to), id: id) {
-        let job = ManagedRefusal(
-            socket: take socket,
-            clock: clock,
-            until: std.clock.deadline_after_ms(at, config.socket.upgrade_ms),
-            completion: take completion,
-        )
-        let _ = map.insert(
-            mut refusing,
-            id,
-            task.spawn(tasks, bytes 16384u64, take job, refuse_managed_socket),
-        )
     }
 }
 

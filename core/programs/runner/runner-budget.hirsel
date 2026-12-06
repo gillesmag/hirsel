@@ -228,6 +228,7 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
         return Error(Capacity(requested: c.socket.pending_max, available: 1024u64))
     }
     let inbox = option.unwrap(charge.channel(bytes[ServeInput], serve_inbox_capacity(owners)))
+    let completed = option.unwrap(charge.channel(bytes[u64], owners + SERVE_REFUSALS))
     let refusals = if sockets {
         SERVE_REFUSALS * charged_task(SERVE_REFUSAL_BYTES)
     } else {
@@ -236,7 +237,10 @@ fn serve_supervisor_bytes(c: WireConfig, owners: u64, sockets: bool) -> Result[u
     let steps = option.unwrap(charge.channel(bytes[WireStepJob[()]], 1u64))
     let limits = option.unwrap(charge.counted(bytes[WireLoopLimits]))
     let relay = option.unwrap(charge.channel(bytes[()], 1u64))
-    let channels = add_place_bytes(add_place_bytes(pending, inbox)?, steps + limits + relay)?
+    let channels = add_place_bytes(
+        add_place_bytes(add_place_bytes(pending, inbox)?, completed)?,
+        steps + limits + relay,
+    )?
     let tasks = add_place_bytes(
         add_place_bytes(charged_task(SERVE_TRANSPORT_BYTES), refusals)?,
         charged_task(0u64),

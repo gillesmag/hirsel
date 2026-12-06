@@ -45,7 +45,6 @@ try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(roo
 try-send-drop	core/programs/runner/runner-room-relay.hirsel	channel.try_send(out, ClosedDesk(take removed))	S&R: ClosedDesk: the owner never learns a desk closed
 try-send-drop	core/programs/runner/runner-wire-io.hirsel	channel.try_send(note, value)	S&R: note value: the caller misses a wire note
 try-send-drop	core/programs/runner/runner-wire-io.hirsel	channel.try_send(note, value)	S&R: note value: the caller misses a wire note
-try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(completion.to, RowEnded(completion.id, 0u64))	Runtime (V-B3 in flight): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(taken, ())	Runtime (V-B3 in flight): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( control.head, HoldReaderCapture(box.new(ReaderHoldAdmission(request: take request))), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( reply, (place_charge_free(), table_charge, owner_count, quiet), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
