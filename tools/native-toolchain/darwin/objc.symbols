@@ -13,6 +13,7 @@
     "_objc_autoreleasePoolPop": {"kind":"function"},
     "_objc_autoreleasePoolPush": {"kind":"function"},
     "_objc_autoreleaseReturnValue": {"kind":"function"},
+    "_objc_claimAutoreleasedReturnValue": {"kind":"function"},
     "_objc_copyWeak": {"kind":"function"},
     "_objc_destroyWeak": {"kind":"function"},
     "_objc_enumerationMutation": {"kind":"function"},

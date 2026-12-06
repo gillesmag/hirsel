@@ -642,6 +642,19 @@ fn system_library_list_enters_the_package_root() {
             .unwrap(),
         "system libraries out of order at vulkan"
     );
+    // The capture, media and input libraries are Darwin's: a Darwin row may declare them
+    // and a Linux row may not.
+    let capture = r#"system: Some(["ApplicationServices", "Carbon", "CoreMedia", "CoreServices", "ScreenCaptureKit"]),"#;
+    write_manifest("aarch64-apple-darwin", capture);
+    assert!(Workspace::discover(dir.path()).is_ok());
+    write_manifest("x86_64-unknown-linux-gnu", capture);
+    assert_eq!(
+        Workspace::discover(dir.path()).err().unwrap().to_string(),
+        format!(
+            "{}: foreign.native: ApplicationServices is not a system library of x86_64-unknown-linux-gnu",
+            dir.path().join(crate::package_dir::MANIFEST).display(),
+        ),
+    );
     write_manifest("aarch64-apple-darwin", r#"system: Some(["Cocoa"]),"#);
     assert_eq!(
         Workspace::discover(dir.path()).err().unwrap().to_string(),

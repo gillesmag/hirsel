@@ -18,6 +18,7 @@
     "_IOHIDManagerUnscheduleFromRunLoop": {"kind":"function"},
     "_IOObjectRelease": {"kind":"function"},
     "_IOPMAssertionCreateWithName": {"kind":"function"},
+    "_IOPMAssertionDeclareUserActivity": {"kind":"function"},
     "_IOPMAssertionRelease": {"kind":"function"}
   }
 }

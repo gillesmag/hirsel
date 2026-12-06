@@ -674,6 +674,11 @@ fn system_library(target: &str, name: &str) -> bool {
         "AudioToolbox",
         "IOKit",
         "GameController",
+        "ApplicationServices",
+        "Carbon",
+        "CoreMedia",
+        "CoreServices",
+        "ScreenCaptureKit",
     ];
     const LINUX: &[&str] = &["vulkan", "wayland-client", "xkbcommon", "pipewire-0.3"];
     const LIBRARIES: &[(&str, &[&str])] = &[

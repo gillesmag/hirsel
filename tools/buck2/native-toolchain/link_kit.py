@@ -82,8 +82,9 @@ DARWIN_LIBRARIES = {
     **{
         name: f"/System/Library/Frameworks/{name}.framework/Versions/{letter}/{name}"
         for letter, names in (
-            ("A", ("AudioToolbox", "CoreAudio", "CoreFoundation", "CoreGraphics",
-                   "CoreVideo", "GameController", "IOKit", "Metal", "QuartzCore", "Security")),
+            ("A", ("ApplicationServices", "AudioToolbox", "Carbon", "CoreAudio", "CoreFoundation",
+                   "CoreGraphics", "CoreMedia", "CoreServices", "CoreVideo", "GameController",
+                   "IOKit", "Metal", "QuartzCore", "ScreenCaptureKit", "Security")),
             ("C", ("AppKit", "Foundation")),
         )
         for name in names

@@ -320,6 +320,11 @@ The initial lists are these. A manifest row names a library by the first column.
 | | `AudioToolbox` | `AudioToolbox.framework` | audio units and their render callbacks |
 | | `IOKit` | `IOKit.framework` | HID devices and power assertions |
 | | `GameController` | `GameController.framework` | game controllers |
+| | `ScreenCaptureKit` | `ScreenCaptureKit.framework` | display capture streams and their frame attachments |
+| | `CoreMedia` | `CoreMedia.framework` | sample buffers and their audio and image contents |
+| | `ApplicationServices` | `ApplicationServices.framework` | the Accessibility trust check |
+| | `Carbon` | `Carbon.framework` | the current keyboard layout (Text Input Sources) |
+| | `CoreServices` | `CoreServices.framework` | `UCKeyTranslate` |
 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | `vulkan` | `libvulkan.so.1` | the Vulkan loader's instance bootstrap and its two `vkGet*ProcAddr` lookups |
 | | `wayland-client` | `libwayland-client.so.0` | the display connection, proxies, and the core protocol's `wl_*_interface` data objects |
 | | `xkbcommon` | `libxkbcommon.so.0` | keymaps and key state, with the library's symbol versions |

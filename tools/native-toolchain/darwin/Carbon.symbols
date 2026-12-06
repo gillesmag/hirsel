@@ -1,0 +1,10 @@
+{
+  "install_name": "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
+  "floor": "26.0",
+  "symbols": {
+    "_LMGetKbdType": {"kind":"function"},
+    "_TISCopyCurrentKeyboardLayoutInputSource": {"kind":"function"},
+    "_TISGetInputSourceProperty": {"kind":"function"},
+    "_kTISPropertyUnicodeKeyLayoutData": {"kind":"object"}
+  }
+}

@@ -32,6 +32,11 @@ def darwin_symbols(clang, lld, kit, work):
         ("Foundation", "_OBJC_CLASS_$_NSOperationQueue"),
         ("AudioToolbox", "_AudioUnitRender"),
         ("CoreFoundation", "_NSRunLoopCommonModes"),
+        ("ScreenCaptureKit", "_OBJC_CLASS_$_SCStream"),
+        ("CoreMedia", "_CMSampleBufferGetImageBuffer"),
+        ("ApplicationServices", "_AXIsProcessTrusted"),
+        ("Carbon", "_TISCopyCurrentKeyboardLayoutInputSource"),
+        ("CoreServices", "_UCKeyTranslate"),
     ):
         outcome = link(library, symbol)
         if outcome.returncode:
@@ -39,6 +44,7 @@ def darwin_symbols(clang, lld, kit, work):
     for library, symbol in (
         ("QuartzCore", "_OBJC_METACLASS_$_CAMetalLayer"),
         ("Foundation", "_NSRunLoopCommonModes"),
+        ("ApplicationServices", "_CGEventPost"),
     ):
         outcome = link(library, symbol)
         if not outcome.returncode or f"undefined symbol: {symbol}" not in outcome.stderr:

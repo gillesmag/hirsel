@@ -1,0 +1,8 @@
+{
+  "install_name": "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+  "floor": "26.0",
+  "symbols": {
+    "_AXIsProcessTrusted": {"kind":"function"},
+    "_AXIsProcessTrustedWithOptions": {"kind":"function"}
+  }
+}

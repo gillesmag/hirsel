@@ -1,0 +1,12 @@
+{
+  "install_name": "/System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit",
+  "floor": "26.0",
+  "symbols": {
+    "_OBJC_CLASS_$_SCContentFilter": {"kind":"object"},
+    "_OBJC_CLASS_$_SCShareableContent": {"kind":"object"},
+    "_OBJC_CLASS_$_SCStream": {"kind":"object"},
+    "_OBJC_CLASS_$_SCStreamConfiguration": {"kind":"object"},
+    "_SCStreamFrameInfoDirtyRects": {"kind":"object"},
+    "_SCStreamFrameInfoStatus": {"kind":"object"}
+  }
+}

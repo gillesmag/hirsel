@@ -119,9 +119,21 @@ impl SystemInputs {
                             ),
                         ),
                         (
+                            "ApplicationServices",
+                            include_str!(
+                                "../../../../tools/native-toolchain/darwin/ApplicationServices.symbols"
+                            ),
+                        ),
+                        (
                             "AudioToolbox",
                             include_str!(
                                 "../../../../tools/native-toolchain/darwin/AudioToolbox.symbols"
+                            ),
+                        ),
+                        (
+                            "Carbon",
+                            include_str!(
+                                "../../../../tools/native-toolchain/darwin/Carbon.symbols"
                             ),
                         ),
                         (
@@ -140,6 +152,18 @@ impl SystemInputs {
                             "CoreGraphics",
                             include_str!(
                                 "../../../../tools/native-toolchain/darwin/CoreGraphics.symbols"
+                            ),
+                        ),
+                        (
+                            "CoreMedia",
+                            include_str!(
+                                "../../../../tools/native-toolchain/darwin/CoreMedia.symbols"
+                            ),
+                        ),
+                        (
+                            "CoreServices",
+                            include_str!(
+                                "../../../../tools/native-toolchain/darwin/CoreServices.symbols"
                             ),
                         ),
                         (
@@ -172,6 +196,12 @@ impl SystemInputs {
                             "QuartzCore",
                             include_str!(
                                 "../../../../tools/native-toolchain/darwin/QuartzCore.symbols"
+                            ),
+                        ),
+                        (
+                            "ScreenCaptureKit",
+                            include_str!(
+                                "../../../../tools/native-toolchain/darwin/ScreenCaptureKit.symbols"
                             ),
                         ),
                         (

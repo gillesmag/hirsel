@@ -7,6 +7,8 @@
     "_CFArrayGetValueAtIndex": {"kind":"function"},
     "_CFDataGetBytePtr": {"kind":"function"},
     "_CFDataGetLength": {"kind":"function"},
+    "_CFDictionaryCreate": {"kind":"function"},
+    "_CFDictionaryGetValue": {"kind":"function"},
     "_CFDictionaryGetValueIfPresent": {"kind":"function"},
     "_CFEqual": {"kind":"function"},
     "_CFNumberGetValue": {"kind":"function"},
@@ -18,8 +20,10 @@
     "_CFRunLoopRunInMode": {"kind":"function"},
     "_CFRunLoopSourceCreate": {"kind":"function"},
     "_CFRunLoopSourceSignal": {"kind":"function"},
+    "_CFStringCreateWithBytes": {"kind":"function"},
     "_CFStringCreateWithBytesNoCopy": {"kind":"function"},
     "_CFStringGetBytes": {"kind":"function"},
+    "_CFStringGetCString": {"kind":"function"},
     "_CFStringGetCStringPtr": {"kind":"function"},
     "_CFStringGetLength": {"kind":"function"},
     "_NSDefaultRunLoopMode": {"kind":"object"},
@@ -31,9 +35,14 @@
     "_OBJC_CLASS_$_NSRunLoop": {"kind":"object"},
     "_OBJC_CLASS_$_NSURL": {"kind":"object"},
     "___CFConstantStringClassReference": {"kind":"object"},
+    "___NSArray0__struct": {"kind":"object"},
+    "___NSDictionary0__struct": {"kind":"object"},
     "_kCFAllocatorDefault": {"kind":"object"},
     "_kCFAllocatorNull": {"kind":"object"},
+    "_kCFBooleanTrue": {"kind":"object"},
     "_kCFRunLoopDefaultMode": {"kind":"object"},
-    "_kCFTypeArrayCallBacks": {"kind":"object"}
+    "_kCFTypeArrayCallBacks": {"kind":"object"},
+    "_kCFTypeDictionaryKeyCallBacks": {"kind":"object"},
+    "_kCFTypeDictionaryValueCallBacks": {"kind":"object"}
   }
 }

@@ -14,8 +14,9 @@ load("@toolchains//:apple.bzl", "APPLE_TARGETS")
 
 LIBRARIES = ["libSystem", "CoreFoundation", "Security"]
 DARWIN_LIBRARIES = LIBRARIES + [
-    "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreVideo", "Foundation",
-    "GameController", "IOKit", "Metal", "QuartzCore", "objc",
+    "AppKit", "ApplicationServices", "AudioToolbox", "Carbon", "CoreAudio", "CoreGraphics",
+    "CoreMedia", "CoreServices", "CoreVideo", "Foundation", "GameController", "IOKit", "Metal",
+    "QuartzCore", "ScreenCaptureKit", "objc",
 ]
 LINUX_LIBRARIES = ["glibc", "pipewire-0.3", "vulkan", "wayland-client", "xkbcommon"]
 DARWIN_SYMBOLS = {library: "root//:darwin-{}-symbols".format(library.lower()) for library in DARWIN_LIBRARIES}

@@ -9,6 +9,15 @@
     "_CVDisplayLinkStart": {"kind":"function"},
     "_CVDisplayLinkStop": {"kind":"function"},
     "_CVGetCurrentHostTime": {"kind":"function"},
-    "_CVGetHostClockFrequency": {"kind":"function"}
+    "_CVGetHostClockFrequency": {"kind":"function"},
+    "_CVPixelBufferGetBaseAddressOfPlane": {"kind":"function"},
+    "_CVPixelBufferGetBytesPerRowOfPlane": {"kind":"function"},
+    "_CVPixelBufferGetHeight": {"kind":"function"},
+    "_CVPixelBufferGetPlaneCount": {"kind":"function"},
+    "_CVPixelBufferGetWidth": {"kind":"function"},
+    "_CVPixelBufferLockBaseAddress": {"kind":"function"},
+    "_CVPixelBufferRelease": {"kind":"function"},
+    "_CVPixelBufferRetain": {"kind":"function"},
+    "_CVPixelBufferUnlockBaseAddress": {"kind":"function"}
   }
 }

@@ -1,0 +1,7 @@
+{
+  "install_name": "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+  "floor": "26.0",
+  "symbols": {
+    "_UCKeyTranslate": {"kind":"function"}
+  }
+}

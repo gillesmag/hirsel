@@ -1,0 +1,13 @@
+{
+  "install_name": "/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia",
+  "floor": "26.0",
+  "symbols": {
+    "_CMAudioFormatDescriptionGetStreamBasicDescription": {"kind":"function"},
+    "_CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer": {"kind":"function"},
+    "_CMSampleBufferGetFormatDescription": {"kind":"function"},
+    "_CMSampleBufferGetImageBuffer": {"kind":"function"},
+    "_CMSampleBufferGetSampleAttachmentsArray": {"kind":"function"},
+    "_CMSampleBufferIsValid": {"kind":"function"},
+    "_CMTimeMake": {"kind":"function"}
+  }
+}
