@@ -1016,6 +1016,10 @@ type EdgeEvent: send =
     | EdgeStopSignal(u64)
     | EdgeStopExpired
 
+// Backoff after transient descriptor/buffer exhaustion (`EMFILE`/`ENFILE`/`ENOBUFS`/`ENOMEM`)
+// so an accept loop does not spin or tear down its listener.
+const EDGE_ACCEPT_EXHAUSTED_BACKOFF_NS: u64 = 50000000u64
+
 type EdgeAcceptJob: send {
     listener: Listener,
     clock: Clock,
@@ -1032,6 +1036,12 @@ fn accept_edge_https(take job: EdgeAcceptJob) waits {
                 if let Error(_) = channel.send(events, EdgeAccepted(take socket, peer, accepted)) {
                     return
                 }
+            },
+            Error(Exhausted) => {
+                host.sleep_until(
+                    clock,
+                    int.saturating_add(host.mono_ns(clock), EDGE_ACCEPT_EXHAUSTED_BACKOFF_NS),
+                )
             },
             Error(_) => {
                 let _ = channel.send(events, EdgeListenerEnded)
@@ -1868,6 +1878,12 @@ fn accept_edge_http(take job: HttpAcceptJob) waits {
                 if let Error(_) = channel.send(events, HttpAccepted(take socket, peer, accepted)) {
                     return
                 }
+            },
+            Error(Exhausted) => {
+                host.sleep_until(
+                    clock,
+                    int.saturating_add(host.mono_ns(clock), EDGE_ACCEPT_EXHAUSTED_BACKOFF_NS),
+                )
             },
             Error(_) => {
                 let _ = channel.send(events, HttpListenerEnded)

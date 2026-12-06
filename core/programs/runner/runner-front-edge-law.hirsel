@@ -2546,3 +2546,383 @@ fn front_h2_status_101_resets_stream_only_and_keeps_siblings(
     let _ = task.cancel_join(take sim_ticker)
     Ok(())
 }
+
+type AcceptFaultNetJob: send {
+    served: Served[NetOp],
+    clock: Clock,
+    exhausted_count: u64,
+    request_bytes: Bytes,
+    accept_tx: Sender[u64],
+    write_tx: Sender[Bytes],
+}
+
+fn run_accept_fault_net(take job: AcceptFaultNetJob) waits {
+    let AcceptFaultNetJob(
+        served: take served0,
+        clock,
+        exhausted_count,
+        request_bytes: take req_bytes,
+        accept_tx: take accept_tx,
+        write_tx: take write_tx,
+    ) = take job
+    let mut port = take served0
+    let mut listen_addr = std.net.localhost(80u16)
+    let peer_addr = std.net.localhost(40001u16)
+    let mut exhausted_left = exhausted_count
+    let mut sock_handed = false
+    let mut sock_done = false
+    let mut held_accept: Option[Call[NetOp]] = None
+    let mut req_sent = false
+    while let Some(take net_call) = provide.next(mut port) {
+        match provide.net_op(net_call) {
+            Listen(addr: addr, ..) => {
+                listen_addr = addr
+                let _ = provide.reply(
+                    mut port,
+                    take net_call,
+                    provide.net_reply(Listener(1u64, addr)),
+                )
+            },
+            Accept(..) => {
+                let _ = channel.try_send(accept_tx, host.mono_ns(clock))
+                if exhausted_left > 0u64 {
+                    exhausted_left -= 1u64
+                    let _ = provide.reply(
+                        mut port,
+                        take net_call,
+                        provide.net_reply(Failed(Exhausted)),
+                    )
+                } else if !sock_handed {
+                    sock_handed = true
+                    let _ = provide.reply(
+                        mut port,
+                        take net_call,
+                        provide.net_reply(Socket(2u64, peer_addr)),
+                    )
+                } else if sock_done {
+                    let _ = provide.reply(mut port, take net_call, provide.net_reply(Failed(Reset)))
+                } else {
+                    held_accept = Some(take net_call)
+                }
+            },
+            LocalAddr(..) => {
+                let _ = provide.reply(
+                    mut port,
+                    take net_call,
+                    provide.net_reply(Address(listen_addr)),
+                )
+            },
+            PeerAddr(..) => {
+                let _ = provide.reply(
+                    mut port,
+                    take net_call,
+                    provide.net_reply(Address(peer_addr)),
+                )
+            },
+            Ready(..) => {
+                let _ = provide.reply(mut port, take net_call, provide.net_reply(Done))
+            },
+            Hello(..) => {
+                let mut c = take net_call
+                let _ = provide.fill(mut port, mut c, b"web.test\x08http/1.1")
+                let _ = provide.reply(mut port, take c, provide.net_reply(Count(8u64)))
+            },
+            Serve(..) => {
+                let _ = provide.reply(
+                    mut port,
+                    take net_call,
+                    provide.net_reply(Accepted(protocol: Some(1u64))),
+                )
+            },
+            Recv(..) => {
+                let mut c = take net_call
+                if !req_sent && list.len(req_bytes) > 0u64 {
+                    req_sent = true
+                    let _ = provide.fill(mut port, mut c, req_bytes)
+                    let _ = provide.reply(
+                        mut port,
+                        take c,
+                        provide.net_reply(Count(list.len(req_bytes))),
+                    )
+                } else {
+                    let _ = provide.reply(mut port, take c, provide.net_reply(Count(0u64)))
+                }
+            },
+            Send(prefix: prefix, tail: tail, ..) => {
+                let mut sent: Bytes = list.with_capacity(prefix + tail)
+                if prefix > 0u64 {
+                    provide.payload(net_call, 1u64, mut sent)
+                }
+                if tail > 0u64 {
+                    let mut rest: Bytes = list.with_capacity(tail)
+                    provide.payload(net_call, 2u64, mut rest)
+                    list.append(mut sent, rest)
+                }
+                let _ = channel.try_send(write_tx, take sent)
+                let _ = provide.reply(
+                    mut port,
+                    take net_call,
+                    provide.net_reply(Count(prefix + tail)),
+                )
+            },
+            Released(id: id, part: part) => {
+                let _ = provide.reply(mut port, take net_call, provide.net_reply(Done))
+                let write_gone = match part {
+                    Read => false,
+                    _ => true,
+                }
+                if id == 2u64 && write_gone {
+                    sock_done = true
+                    if let Some(take pending_acc) = replace(mut held_accept, None) {
+                        let _ = provide.reply(
+                            mut port,
+                            take pending_acc,
+                            provide.net_reply(Failed(Reset)),
+                        )
+                    }
+                }
+            },
+            _ => {
+                let _ = provide.reply(mut port, take net_call, provide.net_reply(Failed(Denied)))
+            },
+        }
+    }
+}
+
+fn accept_fault_drain_times(rx: Receiver[u64]) -> List[u64] {
+    let mut out: List[u64] = list.new()
+    while let Ok(ts) = channel.try_receive(rx) {
+        list.push(mut out, ts)
+    }
+    take out
+}
+
+fn accept_fault_check_backoff(times: List[u64], label: String) -> Result[(), String] {
+    if list.len(times) < 4u64 {
+        return Error("\(label): expected >= 4 accepts after 3 Exhausted, got \(list.len(times))")
+    }
+    for i in 1u64 .. 4u64 {
+        if int.saturating_sub(times[i], times[i - 1u64]) < 50000000u64 {
+            return Error("\(label): accept retry \(i) did not back off >= 50ms")
+        }
+    }
+    Ok(())
+}
+
+// V-B2: Edge HTTP, Edge HTTPS, and Front ingress accept loops survive repeated
+// `Error(Exhausted)` (EMFILE/ENFILE/ENOBUFS/ENOMEM) with ~50ms backoff and still
+// serve subsequent connections, while non-Exhausted accept errors still tear down.
+@test
+fn edge_and_front_accept_survive_exhausted_backoff(
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    // 1. accept_edge_http (serve_edge_http)
+    let (clock1, take hand1_0) = provide.clock(1000000000u64, 1700000000000u64)
+    let mut hand1 = take hand1_0
+    let (n1, take served1) = provide.net(bytes 262144u64)
+    let (acc_tx1, acc_rx1): (Sender[u64], Receiver[u64]) = channel.new(16u64)
+    let (wr_tx1, wr_rx1): (Sender[Bytes], Receiver[Bytes]) = channel.new(16u64)
+    let drv1 = task.spawn(
+        tasks,
+        bytes 262144u64,
+        AcceptFaultNetJob(
+            served: take served1,
+            clock: clock1,
+            exhausted_count: 3u64,
+            request_bytes: clone(b"GET /after-emfile HTTP/1.1\r\nHost: web.test\r\n\r\n"),
+            accept_tx: take acc_tx1,
+            write_tx: take wr_tx1,
+        ),
+        run_accept_fault_net,
+    )
+    let (take dir1, take dir_task1) = result.unwrap(front_directory(tasks, None))
+    let limits1 = EdgeLimits(connections_max: 2u64, handshakes_max: 2u64)
+    let (take l1, _) = result.unwrap(host.listen(n1, std.net.localhost(80u16), 8u16))
+    let http_srv = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_http_task_bytes(limits1)),
+        EdgeLawHttpJob(
+            listener: take l1,
+            directory: share_directory(dir1),
+            limits: limits1,
+            stop: None,
+            clock: clock1,
+            tasks,
+        ),
+        run_edge_law_http,
+    )
+    for _ in 0u64 .. 8u64 {
+        let Some(next) = core.clock.idle(mut hand1) else {
+            break
+        }
+        core.clock.advance_to(mut hand1, next)
+    }
+    let _ = task.join(take http_srv)
+    let _ = take dir1
+    let _ = task.cancel_join(take dir_task1)
+    let _ = task.cancel_join(take drv1)
+    accept_fault_check_backoff(accept_fault_drain_times(acc_rx1), "accept_edge_http")?
+    let mut http_bytes: Bytes = list.new()
+    while let Ok(chunk) = channel.try_receive(wr_rx1) {
+        list.append(mut http_bytes, chunk)
+    }
+    if !edge_law_has(http_bytes, b"HTTP/1.1 308 Permanent Redirect\r\n")
+        || !edge_law_has(http_bytes, b"https://web.test/after-emfile") {
+        return Error("accept_edge_http did not serve the connection after Exhausted backoff")
+    }
+    // 2. accept_edge_https (serve_edge_https)
+    let (clock2, take hand2_0) = provide.clock(1000000000u64, 1700000000000u64)
+    let mut hand2 = take hand2_0
+    let (n2, take served2) = provide.net(bytes 262144u64)
+    let (acc_tx2, acc_rx2): (Sender[u64], Receiver[u64]) = channel.new(16u64)
+    let (wr_tx2, _wr_rx2): (Sender[Bytes], Receiver[Bytes]) = channel.new(16u64)
+    let drv2 = task.spawn(
+        tasks,
+        bytes 262144u64,
+        AcceptFaultNetJob(
+            served: take served2,
+            clock: clock2,
+            exhausted_count: 3u64,
+            request_bytes: list.new(),
+            accept_tx: take acc_tx2,
+            write_tx: take wr_tx2,
+        ),
+        run_accept_fault_net,
+    )
+    let (take edge2, _roots2) = edge_law_setup(r)
+    let (take dir2, take dir_task2) = result.unwrap(front_directory(tasks, None))
+    let (handoff2, arrivals2): (Sender[EdgeArrival], Receiver[EdgeArrival]) = channel.new(4u64)
+    let limits2 = EdgeLimits(connections_max: 2u64, handshakes_max: 2u64)
+    let (take l2, _) = result.unwrap(host.listen(n2, std.net.localhost(443u16), 8u16))
+    let https_srv = task.spawn(
+        tasks,
+        bytes option.unwrap(edge_https_task_bytes(limits2)),
+        EdgeLawHttpsJob(
+            listener: take l2,
+            edge: share_edge(edge2),
+            directory: share_directory(dir2),
+            handoff: take handoff2,
+            limits: limits2,
+            stop: None,
+            n: n2,
+            r,
+            clock: clock2,
+            tasks,
+        ),
+        run_edge_law_https,
+    )
+    let mut got_arrival: Option[EdgeArrival] = None
+    for _ in 0u64 .. 8u64 {
+        let next = core.clock.idle(mut hand2)
+        if option.is_none(got_arrival) {
+            if let Ok(take arr) = channel.try_receive(arrivals2) {
+                got_arrival = Some(take arr)
+                break
+            }
+        }
+        let Some(at) = next else {
+            break
+        }
+        core.clock.advance_to(mut hand2, at)
+    }
+    if option.is_none(got_arrival) {
+        if let Ok(take arr) = channel.try_receive(arrivals2) {
+            got_arrival = Some(take arr)
+        }
+    }
+    let Some(take arr2) = take got_arrival else {
+        let _ = task.cancel_join(take https_srv)
+        let _ = take dir2
+        let _ = task.cancel_join(take dir_task2)
+        let _ = task.cancel_join(take drv2)
+        return Error("accept_edge_https did not hand off connection after Exhausted backoff")
+    }
+    let owner_ok = arr2.lease.binding.owner == b"web"
+    let _ = take arr2
+    for _ in 0u64 .. 4u64 {
+        let Some(at) = core.clock.idle(mut hand2) else {
+            break
+        }
+        core.clock.advance_to(mut hand2, at)
+    }
+    let _ = task.join(take https_srv)
+    let _ = take dir2
+    let _ = task.cancel_join(take dir_task2)
+    let _ = task.cancel_join(take drv2)
+    if !owner_ok {
+        return Error("accept_edge_https handed off wrong route owner")
+    }
+    accept_fault_check_backoff(accept_fault_drain_times(acc_rx2), "accept_edge_https")?
+    // 3. front_accept (run_front_group)
+    let (clock3, take hand3_0) = provide.clock(1000000000u64, 1700000000000u64)
+    let mut hand3 = take hand3_0
+    let (n3, take served3) = provide.net(bytes 262144u64)
+    let (acc_tx3, acc_rx3): (Sender[u64], Receiver[u64]) = channel.new(16u64)
+    let (wr_tx3, _wr_rx3): (Sender[Bytes], Receiver[Bytes]) = channel.new(16u64)
+    let drv3 = task.spawn(
+        tasks,
+        bytes 262144u64,
+        AcceptFaultNetJob(
+            served: take served3,
+            clock: clock3,
+            exhausted_count: 3u64,
+            request_bytes: clone(b"GET /hirsel/status HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+            accept_tx: take acc_tx3,
+            write_tx: take wr_tx3,
+        ),
+        run_accept_fault_net,
+    )
+    let (take dir3, take dir_task3) = result.unwrap(front_directory(tasks, None))
+    let place3 = route_law_start(n3, clock3, tasks, dir3, 1u64, None, HolderRoute)
+    let RouteLawPlace(
+        input: take p3_in0,
+        output: take p3_out0,
+        group: take p3_group,
+        ..,
+    ) = take place3
+    let (got_open_tx, got_open_rx): (Sender[Bytes], Receiver[Bytes]) = channel.new(4u64)
+    let p3_reader = task.spawn(
+        tasks,
+        bytes 65536u64,
+        (take p3_in0, take got_open_tx),
+        fn(take job: (FrontInput, Sender[Bytes])) waits {
+            let (take inp0, take tx) = take job
+            let mut inp = take inp0
+            while let Some(take raw) = next_front_frame(mut inp, 16384u64) {
+                if let Some(Open(uri: take uri, ..)) = decode_front_input(raw) {
+                    let _ = channel.try_send(tx, take uri)
+                    return
+                }
+            }
+        },
+    )
+    let mut opened_uri: Option[Bytes] = None
+    for _ in 0u64 .. 8u64 {
+        let next = core.clock.idle(mut hand3)
+        if let Ok(take u) = channel.try_receive(got_open_rx) {
+            opened_uri = Some(take u)
+            break
+        }
+        let Some(at) = next else {
+            break
+        }
+        core.clock.advance_to(mut hand3, at)
+    }
+    if option.is_none(opened_uri) {
+        if let Ok(take u) = channel.try_receive(got_open_rx) {
+            opened_uri = Some(take u)
+        }
+    }
+    let _ = take p3_out0
+    let _ = task.cancel_join(take p3_reader)
+    let _ = task.cancel_join(take p3_group)
+    let _ = take dir3
+    let _ = task.cancel_join(take dir_task3)
+    let _ = task.cancel_join(take drv3)
+    if opened_uri != Some(clone(b"/hirsel/status")) {
+        return Error("front_accept did not deliver request Open after Exhausted backoff")
+    }
+    accept_fault_check_backoff(accept_fault_drain_times(acc_rx3), "front_accept")?
+    Ok(())
+}

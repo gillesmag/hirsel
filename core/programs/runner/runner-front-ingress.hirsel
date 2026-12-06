@@ -1204,6 +1204,10 @@ type FrontAcceptJob: send {
     events: Sender[FrontEvent],
 }
 
+// Backoff after transient descriptor/buffer exhaustion (`EMFILE`/`ENFILE`/`ENOBUFS`/`ENOMEM`)
+// so `front_accept` retries without spinning or tearing down its listener.
+const FRONT_ACCEPT_EXHAUSTED_BACKOFF_NS: u64 = 50000000u64
+
 fn front_accept(take job: FrontAcceptJob) waits {
     let FrontAcceptJob(
         intake: take held,
@@ -1223,12 +1227,32 @@ fn front_accept(take job: FrontAcceptJob) waits {
             },
         }
         let arrival_event: FrontEvent = match intake {
-            NetworkListener(mut listener) => match host.accept(mut listener, until) {
-                Ok(
-                    (take client, peer),
-                ) => AcceptedClient(NetworkClient(take client, peer), host.mono_ns(clock)),
-                Error(TimedOut) => AcceptInterrupted,
-                Error(_) => break,
+            NetworkListener(mut listener) => loop {
+                match host.accept(mut listener, until) {
+                    Ok(
+                        (take client, peer),
+                    ) => break AcceptedClient(
+                        NetworkClient(take client, peer),
+                        host.mono_ns(clock),
+                    ),
+                    Error(TimedOut) => break AcceptInterrupted,
+                    Error(Exhausted) => {
+                        host.sleep_until(
+                            clock,
+                            int.saturating_add(
+                                host.mono_ns(clock),
+                                FRONT_ACCEPT_EXHAUSTED_BACKOFF_NS,
+                            ),
+                        )
+                        if host.mono_ns(interrupt) >= at {
+                            break AcceptInterrupted
+                        }
+                    },
+                    Error(_) => {
+                        let _ = channel.send(events, ListenerEnded)
+                        return
+                    },
+                }
             },
             LocalDials(dials, cfg) => match conn.receive_until(dials, until) {
                 Ok(

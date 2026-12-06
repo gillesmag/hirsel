@@ -50,14 +50,14 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-front-edge-law.hirsel": {
-    "lines": 2548,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2928,
+    "raise_revision": 2,
+    "reason": "30380: V-B2 accept Exhausted backoff law across edge HTTP, HTTPS, and Front"
   },
   "core/programs/runner/runner-front-edge.hirsel": {
-    "lines": 2418,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2434,
+    "raise_revision": 2,
+    "reason": "30380: V-B2 accept_edge_https and accept_edge_http Exhausted backoff"
   },
   "core/programs/runner/runner-front-h2-law.hirsel": {
     "lines": 3180,
