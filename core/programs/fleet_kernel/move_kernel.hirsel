@@ -513,10 +513,13 @@ pub fn step_with(policy: Policy, state: State, ev: Event) -> (State, List[Action
             }
         },
         OrderResigned(node, from_incarnation, to_incarnation, generation) => {
-            // The shell signed the Order seating `node` at `from_incarnation` again for the
-            // host's later incarnation: the kernel seats that incarnation and desires the
-            // Order's generation, so the seat the new Order names is the one it holds.
+            // The shell signs the Order seating `node` at `from_incarnation` again for the
+            // host's later incarnation only when the kernel takes it: the kernel then seats
+            // that incarnation and desires the Order's generation, so the seat the new Order
+            // names is the one it holds and desires. A kernel with a move open, or seating
+            // another node, refuses: the Order would name a seat the kernel is leaving.
             if node == s.incumbent_node
+                && list.len(s.open_permits) == 0
                 && from_incarnation == s.incumbent_incarnation
                 && to_incarnation > from_incarnation {
                 s.incumbent_incarnation = to_incarnation

@@ -653,7 +653,20 @@ fn sim_acto_desired_state_edits_and_conformance() -> Result[(), ()] {
     st = take s11b
     // Rollback edit (desired_node = 1, gen 4) converges back to node 1 cleanly.
     let (s12, _) = move_kernel.step(take st, DesiredEdit(1, 4))
+    // Node 3's Order signed again while the kernel desires node 1 but no move is open takes
+    // the seat back to node 3 above the desired generation. While the rollback's move is
+    // open it is refused: the Order would name a seat the kernel is leaving.
+    let (resigned, _) = move_kernel.step(clone(s12), OrderResigned(3, 2, 3, 5))
+    if resigned.incumbent_incarnation != 3
+        || resigned.desired_node != 3
+        || resigned.desired_generation != 5 {
+        fail("a re-signed Order did not take the desired seat above another node's")
+    }
     let (s13, acts13) = move_kernel.step(take s12, RequestMove(1, 1, 4, 1))
+    let (moving, _) = move_kernel.step(clone(s13), OrderResigned(3, 2, 3, 6))
+    if moving != s13 {
+        fail("an Order was signed again for a seat the kernel is moving away")
+    }
     st = take s13
     let Some(auth3) = find_issued_claim(acts13) else {
         fail("Acto rollback edit failed to authorize")

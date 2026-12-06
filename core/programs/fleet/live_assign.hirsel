@@ -317,10 +317,12 @@ fn assignment_rows(
 
 /// Repeat the order of every unanswered delivery to its host. When the host has since
 /// joined under a later incarnation, no order signed for the earlier one can be
-/// accepted, so the order is signed again for the roster's incarnation at the next
-/// generation and committed before it is sent. A Place row whose kernel still seats the
-/// earlier order steps `OrderResigned` to the new incarnation and generation, committed
-/// in the same transaction, so the seat the new order names is the one the kernel holds.
+/// accepted, so the order is signed again for the roster's incarnation and committed
+/// before it is sent. A Place row's kernel first steps `OrderResigned` at a generation
+/// above both the order's and the kernel's desired one, and the edited row commits in the
+/// same transaction, so the seat the new order names is the one the kernel holds and
+/// desires. When the kernel refuses (a move is open, or it seats another node), the
+/// order is not signed again.
 pub fn delivery_pump(
     mut d: Deliveries,
     mut c: Control,
@@ -367,24 +369,16 @@ pub fn delivery_pump(
             m.incarnation
         }
         if incarnation > row.order.incarnation {
-            let order = Order(
-                group: clone(row.order.group),
-                place,
-                node: m.node,
-                incarnation,
-                generation: row.order.generation + 1,
-            )
-            let message = match row.restored {
-                Some(
-                    seat,
-                ) => platform.operator.restored_assignment_message(restored_order(order, seat)),
-                None => order_message(order),
-            }
-            let Some(take signature) = sign_bytes(d.signer, message) else {
-                return Error(Storage)
-            }
-            let seat: Option[PlaceRow] = match map.get(c.rows, place) {
+            // A Place row's kernel takes the re-sign first, above both the Order's and its
+            // own desired generation, so it moves with the Order; when it refuses (a move is
+            // open, or it seats another node) no Order is signed.
+            let mut generation = row.order.generation
+            let seated: Option[PlaceRow] = match map.get(c.rows, place) {
                 Some(held) => {
+                    if held.kernel.desired_generation > generation {
+                        generation = held.kernel.desired_generation
+                    }
+                    generation += 1
                     let (
                         take edited,
                         _,
@@ -395,16 +389,34 @@ pub fn delivery_pump(
                             row.order.node,
                             row.order.incarnation,
                             incarnation,
-                            order.generation,
+                            generation,
                         ),
                     )
-                    if edited.incumbent_incarnation != held.kernel.incumbent_incarnation {
-                        Some(PlaceRow(kernel: take edited, head_store: held.head_store))
-                    } else {
-                        None
+                    if edited.incumbent_incarnation == held.kernel.incumbent_incarnation {
+                        continue
                     }
+                    Some(PlaceRow(kernel: take edited, head_store: held.head_store))
                 },
-                None => None,
+                None => {
+                    generation += 1
+                    None
+                },
+            }
+            let order = Order(
+                group: clone(row.order.group),
+                place,
+                node: m.node,
+                incarnation,
+                generation,
+            )
+            let message = match row.restored {
+                Some(
+                    seat,
+                ) => platform.operator.restored_assignment_message(restored_order(order, seat)),
+                None => order_message(order),
+            }
+            let Some(take signature) = sign_bytes(d.signer, message) else {
+                return Error(Storage)
             }
             row = Delivery(
                 order: take order,
@@ -412,7 +424,7 @@ pub fn delivery_pump(
                 restored: clone(row.restored),
                 outcome: None,
             )
-            let write: PlaceWrite = match seat {
+            let write: PlaceWrite = match seated {
                 Some(kept) => Put(clone(kept)),
                 None => Untouched,
             }
@@ -431,8 +443,8 @@ pub fn delivery_pump(
                 },
             )?
             let _ = store.durable(mut db, ticket) ?=> |_| Storage
-            if let Some(take kept) = take seat {
-                map.insert(mut c.rows, place, take kept)
+            if let Some(take edited) = take seated {
+                map.insert(mut c.rows, place, take edited)
             }
             map.insert(mut d.rows, place, clone(row))
             map.insert(mut d.sent_at, place, 0)

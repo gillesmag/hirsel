@@ -981,34 +981,12 @@ fn pump_deliveries(mut cl: MoveCluster, clock: Clock) waits {
 // Rewind Place 1 to an unanswered Order its host was sent at `incarnation`, the Place
 // kernel seating it there, as both stood before that host restarted.
 fn law_unanswered_at(mut cl: MoveCluster, a: LawArchive, incarnation: u64) waits {
-    let order = law_order(a, incarnation, None)
     let mut row: live.PlaceRow = match map.get(cl.control.rows, 1u64) {
         Some(held) => clone(held),
         None => fail("fixture: Place 1 has no row"),
     }
     row.kernel.incumbent_incarnation = incarnation
-    let ran = result
-        .unwrap(store.run(
-        mut cl.db,
-        None,
-        (
-            store.copy_env(cl.control.tables.places),
-            store.copy_env(cl.deliveries.tables.orders),
-            store.copy_env(row),
-            store.copy_env(order),
-        ),
-        fn(mut tx, e) -> Result[(), store.Error] {
-            store.put(mut tx, e.0, 1u64, clone(e.2))?
-            store.put(mut tx, e.1, 1u64, clone(e.3))
-        },
-    ))
-    let Committed(done) = ran else {
-        fail("fixture: the rewound seat did not commit")
-    }
-    result.unwrap(store.durable(mut cl.db, done.ticket))
-    map.insert(mut cl.control.rows, 1u64, take row)
-    map.insert(mut cl.deliveries.rows, 1u64, take order)
-    map.insert(mut cl.deliveries.sent_at, 1u64, 0u64)
+    law_put_seat(mut cl, take row, law_order(a, incarnation, None))
 }
 
 /// bug: The founder's Catalog restarts before it answers its Order, so the delivery pump signs the Order again at the new incarnation and the next generation but leaves the Place kernel at the old incarnation and generation; every later archive selection and decision is refused and the Place never starts.
@@ -1051,4 +1029,109 @@ fn fleet_archive_seat_follows_a_re_signed_order(
     }
     let _ = task.cancel_join(take server)
     move_done(take cl)
+}
+
+/// bug: A move from the seat's node is authorized after the Order and before its host answers, and the host then restarts. The delivery pump signs the Order again for that node at the Order's generation plus one, which is the move permit's generation, so a signed Order and the move name two seats at one generation, and once the move dies the kernel still desires the target there and the Order's seat is refused.
+/// oracle: fleet.md FLT-2 "the group assigned to the permitted host incarnation at the permit's generation" and FLT-4 "Deploy delivery" (each order of a Place takes a generation after its last). Hand-derived: Place 1 sits on node 1 at generation g with an unanswered Order (node 1, incarnation i - 1, g); request_move(1, 2) opens a permit at g + 1, the generation of node 2's seat. While it is open the pump leaves the Order as it was. Once the permit closes unsettled, node 1 still holds the seat and the kernel still desires (node 2, g + 1), so the pump signs (node 1, i, g + 2) and the kernel seats incarnation i and desires (node 1, g + 2).
+@test
+fn fleet_re_signed_order_follows_the_kernel_seat(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let Some(m) = host_links.member(cl.root.hub, 1) else {
+        fail("fixture: node 1 is not on the roster")
+    }
+    let now = m.incarnation
+    if now == 0 || m.node == host_links.local_node(cl.root.hub) {
+        fail("fixture: node 1 is not a remote host past its first incarnation")
+    }
+    let mut row: live.PlaceRow = match map.get(cl.control.rows, 1u64) {
+        Some(held) => clone(held),
+        None => fail("fixture: Place 1 has no row"),
+    }
+    let g = row.kernel.desired_generation
+    if row.kernel.incumbent_node != 1 || row.kernel.desired_node != 1 {
+        fail("fixture: Place 1 is not held by node 1")
+    }
+    // The Order was sent to node 1 before its host restarted; the kernel seats it there.
+    row.kernel.incumbent_incarnation = now - 1
+    let order = live.Delivery(
+        order: live.Order(group: "a", place: 1, node: 1, incarnation: now - 1, generation: g),
+        signature: list.new(),
+        restored: None,
+        outcome: None,
+    )
+    law_put_seat(mut cl, take row, clone(order))
+    let _ = result.unwrap(live.request_move(mut cl.control, mut cl.db, cl.root.hub, 1, 2))
+    pump_deliveries(mut cl, clock)
+    let unsent: Option[live.Order] = match map.get(cl.deliveries.rows, 1u64) {
+        Some(sent) => Some(clone(sent.order)),
+        None => None,
+    }
+    if unsent != Some(clone(order.order)) {
+        fail("an Order was signed again for a seat whose kernel is moving it to another node")
+    }
+    // The permit closes unsettled, as when every contender dies: node 1 keeps the seat
+    // and the kernel still desires node 2 at the permit's generation.
+    let mut back: live.PlaceRow = match map.get(cl.control.rows, 1u64) {
+        Some(held) => clone(held),
+        None => fail("fixture: Place 1 has no row"),
+    }
+    if back.kernel.desired_node != 2 || back.kernel.desired_generation != g + 1 {
+        fail("fixture: the move did not desire node 2 at the next generation")
+    }
+    back.kernel.open_permits = list.new()
+    law_put_seat(mut cl, take back, clone(order))
+    pump_deliveries(mut cl, clock)
+    let resent: Option[(u64, u64, u64)] = match map.get(cl.deliveries.rows, 1u64) {
+        Some(sent) => Some((sent.order.node, sent.order.incarnation, sent.order.generation)),
+        None => None,
+    }
+    if resent != Some((1, now, g + 2)) {
+        fail("the Order was not signed again above the kernel's desired generation")
+    }
+    let seat: Option[(u64, u64, u64)] = match map.get(cl.control.rows, 1u64) {
+        Some(
+            r,
+        ) => Some((
+            r.kernel.incumbent_incarnation,
+            r.kernel.desired_node,
+            r.kernel.desired_generation,
+        )),
+        None => None,
+    }
+    if seat != Some((now, 1, g + 2)) {
+        fail("the re-signed Order names a seat the kernel does not hold and desire")
+    }
+    move_done(take cl)
+}
+
+// Commit Place 1's row and unanswered Order as the law sets them, unsent.
+fn law_put_seat(mut cl: MoveCluster, take row: live.PlaceRow, take order: live.Delivery) waits {
+    let ran = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (
+            store.copy_env(cl.control.tables.places),
+            store.copy_env(cl.deliveries.tables.orders),
+            store.copy_env(row),
+            store.copy_env(order),
+        ),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0, 1u64, clone(e.2))?
+            store.put(mut tx, e.1, 1u64, clone(e.3))
+        },
+    ))
+    let Committed(done) = ran else {
+        fail("fixture: the law's seat did not commit")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+    map.insert(mut cl.control.rows, 1u64, take row)
+    map.insert(mut cl.deliveries.rows, 1u64, take order)
+    map.insert(mut cl.deliveries.sent_at, 1u64, 0u64)
 }

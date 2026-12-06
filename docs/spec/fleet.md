@@ -580,7 +580,11 @@ can request local founder placement, which also verifies its Catalog attestation
   transaction, so the host's slot is free and the Place can be deployed again. Each deploy
   of a Place takes the generation after its last order. When the ordered host joins under
   a later incarnation before it answers, the controller signs the order again for that
-  incarnation at the next generation and commits it before sending. A fifth request reads
+  incarnation at the generation after both the order's and the Place kernel's desired
+  one, and commits it before sending. The kernel takes the re-sign first as the event
+  `OrderResigned`, which writes the kernel's incumbent incarnation and desired seat
+  (node and generation) to the new order's; it refuses when a move of the Place is open
+  or the kernel seats another node, and then no order is signed. A fifth request reads
   a Place's order and its answer; with no answer the order is still pending. Law
   `fleet_deploy_delivers_signed_order`.
 - **Invitations.** Minting an `hj1_` token commits its public verifier and expiry.
@@ -1824,9 +1828,10 @@ that declares `recordings_days`.
    assignment holds when the stored order names the cut's Catalog incarnation,
    or names an earlier one and was answered `Taken`: a seat outlives a restart
    of the host that took it, so a Catalog restart needs no new order. The
-   Place's kernel must also name the order's incarnation and generation: when
-   Fleet signs an unanswered order again for a host's later incarnation, it
-   moves the kernel to that incarnation and generation in the same commit. A
+   Place's kernel must also name the order's incarnation and generation: Fleet
+   signs an unanswered order again for a host's later incarnation only when the
+   kernel takes `OrderResigned` (see "Deploy delivery"), and commits the kernel's
+   new incumbent incarnation and desired seat in the same transaction. A
    cut below the order's incarnation, above an order not taken, or under a
    kernel at another incarnation is refused, and the policy decision's cut is
    checked the same way.
