@@ -3,15 +3,17 @@
 //! of a 65536-page memory, so without the proof an overflow writes over the heap
 //! instead of trapping. The modules are hand-encoded because Hirsel source no
 //! longer produces such frames; each expected byte count is the hand sum.
-use hirsel_core_contained::compile::{C_STACK_BYTES, StackRefusal, check_compute};
+use hirsel_core_contained::compile::{
+    C_STACK_BYTES, ENGINE_STACK_BUDGET, StackRefusal, check_compute,
+};
 
 const PAGES: u32 = 65536;
 
 /// One `() -> ()` function: its frame, its direct callees, and whether it calls
 /// table slot 0 indirectly.
-struct Function {
+struct Function<'a> {
     frame: Option<i32>,
-    calls: &'static [u32],
+    calls: &'a [u32],
     indirect: bool,
 }
 
@@ -159,12 +161,58 @@ fn c_stack_paths_past_the_placed_stack_are_refused() {
                 let functions: Vec<_> = path.iter().map(|step| step.functions.clone()).collect();
                 assert_eq!(functions, [vec![0], vec![1]]);
             }
-            StackRefusal::Cycle(members) => panic!("unexpected cycle {members:?}"),
+            refusal => panic!("unexpected {refusal:?}"),
         }
     }
-    // Recursion through the table has no bound unless it is declared.
+    // Recursion through the table has no bound unless it is declared, and none
+    // on the engine stack (S2): no call in it is a tail call.
     let cycle = module(&[f(16, &[], true), f(16, &[0], false)], 1, framed);
     assert!(matches!(deepest(&cycle), StackRefusal::Cycle(members) if members == [0, 1]));
+    let engine = check_compute(&cycle, PAGES).unwrap().engine(|_| None);
+    assert!(matches!(engine, Err(StackRefusal::Cycle(members)) if members == [0, 1]));
+    // S2 charges every activation even with no C stack frame: `framed` has one
+    // local and an operand height of two, so 672 + 16 * 3 = 720 bytes each, and
+    // 129 fit the 93,184-byte budget where 130 do not.
+    let next: Vec<[u32; 1]> = (1..130).map(|i| [i]).collect();
+    let chain = |n: usize| {
+        let functions: Vec<_> = (0..n)
+            .map(|i| f(0, if i + 1 < n { &next[i][..] } else { &[] }, false))
+            .collect();
+        check_compute(&module(&functions, 0, framed), PAGES)
+            .unwrap()
+            .engine(|_| None)
+            .map(|engine| engine.bytes)
+    };
+    assert_eq!(ENGINE_STACK_BUDGET, 93_184);
+    assert_eq!(chain(129).unwrap(), 129 * 720);
+    match chain(130) {
+        Err(StackRefusal::Engine { bytes, path }) => {
+            assert_eq!(bytes, 130 * 720);
+            assert_eq!(path.len(), 130);
+        }
+        other => panic!("unexpected {:?}", other.map_err(|r| format!("{r:?}"))),
+    }
+    // A red-zone leaf keeps the pointer in a local and never writes it back; its
+    // frame still counts, and any other use of the kept pointer is refused.
+    let red_zone = |rest: &'static [u8]| {
+        move |_: &Function| {
+            let mut code = vec![1, 1, 0x7f, 0x23, 0, 0x21, 0, 0x20, 0];
+            code.extend_from_slice(rest);
+            code
+        }
+    };
+    let leaf = [f(0, &[], false)];
+    let frame = module(
+        &leaf,
+        0,
+        red_zone(&[0x41, 0xf0, 0xa2, 0x04, 0x6b, 0x1a, 0x0b]),
+    );
+    assert!(matches!(
+        deepest(&frame),
+        StackRefusal::Deep { bytes: 70_000, .. }
+    ));
+    let escaped = module(&leaf, 0, red_zone(&[0x1a, 0x0b]));
+    assert!(check_compute(&escaped, PAGES).is_err());
     // A frame sized at run time cannot be summed.
     let dynamic = module(&[f(0, &[], false)], 0, |_| {
         vec![1, 1, 0x7f, 0x23, 0, 0x20, 0, 0x6b, 0x24, 0, 0x0b]

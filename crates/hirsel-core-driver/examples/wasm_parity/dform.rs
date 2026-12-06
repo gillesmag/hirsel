@@ -5,7 +5,9 @@ use super::exec::{CallSpec, MAP_KEY_HI, MAP_KEY_LO, Outcome};
 use hirsel_core_contained::wasmtime::{
     Engine, Instance, Memory, Module as WasmModule, Store, TypedFunc,
 };
-use hirsel_core_driver::compute::{ComputeKit, ComputeProfile, dform_has_f, link_dform};
+use hirsel_core_driver::compute::{
+    ComputeKit, ComputeProfile, EngineDepth, dform_has_f, link_dform,
+};
 use hirsel_core_eval as eval;
 use hirsel_core_ir::{Callee, Identity, Inst, Module as IrModule, Terminator, Ty};
 use std::{collections::BTreeMap, error::Error, sync::Mutex};
@@ -18,6 +20,49 @@ pub struct Census {
     pub modules: BTreeMap<String, usize>,
     pub insts: BTreeMap<String, usize>,
     pub outcomes: BTreeMap<String, usize>,
+    /// S4: D functions by their proven engine depth over the classifier's estimate.
+    pub engine: BTreeMap<String, usize>,
+    /// The largest of those ratios and the function it was read on.
+    pub engine_max: Option<(f64, String)>,
+    /// The largest proven depth less its estimate: the callee tail W2.3 omits.
+    pub engine_gap: Option<(u64, String)>,
+}
+
+/// Bucket each D function's S2 depth against the W2.3 estimate.
+fn engine_census(module: &IrModule, depths: &[EngineDepth]) {
+    let mut guard = CENSUS.lock().unwrap();
+    let c = guard.get_or_insert_with(Census::default);
+    let bodies = module.functions.iter().filter(|f| f.body.is_some()).count();
+    *c.engine
+        .entry("no linked body or no estimate".to_owned())
+        .or_default() += bodies - depths.len();
+    for d in depths {
+        let ratio = d.proven as f64 / d.estimate.max(1) as f64;
+        let bucket = match ratio {
+            r if r < 1.0 => "ratio < 1",
+            r if r < 2.0 => "ratio 1..2",
+            r if r < 4.0 => "ratio 2..4",
+            r if r < 8.0 => "ratio 4..8",
+            _ => "ratio >= 8",
+        };
+        tally(&mut c.engine, bucket.to_owned());
+        let f = &module.functions[d.function.index()];
+        let name = || {
+            format!(
+                "{} ({} over {} bytes)",
+                module.render_instance(f.instance),
+                d.proven,
+                d.estimate
+            )
+        };
+        if c.engine_max.as_ref().is_none_or(|(max, _)| ratio > *max) {
+            c.engine_max = Some((ratio, name()));
+        }
+        let gap = d.proven.saturating_sub(d.estimate);
+        if c.engine_gap.as_ref().is_none_or(|(max, _)| gap > *max) {
+            c.engine_gap = Some((gap, name()));
+        }
+    }
 }
 
 pub static CENSUS: Mutex<Option<Census>> = Mutex::new(None);
@@ -231,7 +276,9 @@ fn run_lowered(
     kit: &ComputeKit,
     profile: ComputeProfile,
 ) -> Result<Vec<Outcome>, Box<dyn Error>> {
-    let wasm = link_dform(module, exports, kit, profile)?;
+    let link = link_dform(module, exports, kit, profile)?;
+    engine_census(module, &link.depths);
+    let wasm = link.wasm;
     let mut hc = Hc::new(&wasm)?;
     let export_ids: BTreeMap<Identity, u32> = exports.iter().cloned().zip(0..).collect();
     let mut out = Vec::with_capacity(calls.len());

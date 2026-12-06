@@ -1,12 +1,15 @@
 //! Shape and feature policy on the bytes produced by LTO and section GC.
 use std::collections::HashMap;
 use wasmparser::{
-    ConstExpr, DataKind, ElementItems, ElementKind, ExternalKind, Operator, Parser, Payload,
-    RefType, ValType, Validator, WasmFeatures,
+    ConstExpr, DataKind, ElementItems, ElementKind, ExternalKind, FuncValidatorAllocations,
+    Operator, Parser, Payload, RefType, ValType, ValidPayload, Validator, WasmFeatures,
 };
 
 mod stack;
-pub use stack::{C_STACK_BYTES, CallGraph, StackRefusal, StackStep};
+pub use stack::{
+    C_STACK_BYTES, CallGraph, ENGINE_FRAME_BYTES, ENGINE_SLOT_BYTES, ENGINE_STACK_BUDGET,
+    EngineStack, StackRefusal, StackStep,
+};
 
 /// Check a linked compute module and read its C stack call graph.
 pub fn check_compute(bytes: &[u8], pages: u32) -> Result<CallGraph, String> {
@@ -39,13 +42,15 @@ fn check(
     framed: bool,
     packet_fixture: bool,
 ) -> Result<CallGraph, String> {
+    // The runtime archive's features (`compute-rt.json`). Tail calls stay out: F
+    // transfers run on the loop (W12), so no call shrinks the engine stack (S2).
     let features = WasmFeatures::WASM1
         | WasmFeatures::SIGN_EXTENSION
         | WasmFeatures::BULK_MEMORY
-        | WasmFeatures::SATURATING_FLOAT_TO_INT;
-    Validator::new_with_features(features)
-        .validate_all(bytes)
-        .map_err(|e| e.to_string())?;
+        | WasmFeatures::SATURATING_FLOAT_TO_INT
+        | WasmFeatures::SIMD;
+    let mut validator = Validator::new_with_features(features);
+    let mut allocations = FuncValidatorAllocations::default();
     let mut memories = 0;
     let mut exports = Vec::new();
     let mut types = Vec::new();
@@ -54,10 +59,37 @@ fn check(
     let mut globals = 0;
     let mut table = Vec::new();
     let mut frames = Vec::new();
+    let mut engine = Vec::new();
     let mut direct = Vec::new();
     let mut indirect = Vec::new();
     for item in Parser::new(0).parse_all(bytes) {
-        match item.map_err(|e| e.to_string())? {
+        let payload = item.map_err(|e| e.to_string())?;
+        // Each body is validated one operator at a time to read its S2.1 weight.
+        if let ValidPayload::Func(func, body) =
+            validator.payload(&payload).map_err(|e| e.to_string())?
+        {
+            let mut func = func.into_validator(std::mem::take(&mut allocations));
+            func.read_locals(&mut body.get_binary_reader())
+                .map_err(|e| e.to_string())?;
+            let mut reader = body.get_operators_reader().map_err(|e| e.to_string())?;
+            let (mut ops, mut height) = (Vec::new(), 0);
+            while !reader.eof() {
+                let offset = reader.original_position();
+                let op = reader.read().map_err(|e| e.to_string())?;
+                func.op(offset, &op).map_err(|e| e.to_string())?;
+                height = height.max(func.operand_stack_height());
+                ops.push(op);
+            }
+            reader.finish().map_err(|e| e.to_string())?;
+            engine.push(stack::engine_weight(func.len_locals(), height));
+            allocations = func.into_allocations();
+            let (frame, calls, types) = stack::function(&ops, stack_pointer)
+                .map_err(|e| format!("compute function {}: {e}", frames.len()))?;
+            frames.push(frame);
+            direct.push(calls);
+            indirect.push(types);
+        }
+        match payload {
             Payload::TypeSection(section) => {
                 types = section
                     .into_iter_err_on_gc_types()
@@ -160,19 +192,6 @@ fn check(
                     exports.push((e.name, e.kind, e.index));
                 }
             }
-            Payload::CodeSectionEntry(body) => {
-                let ops = body
-                    .get_operators_reader()
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|e| e.to_string())?;
-                let (frame, calls, types) = stack::function(&ops, stack_pointer)
-                    .map_err(|e| format!("compute function {}: {e}", frames.len()))?;
-                frames.push(frame);
-                direct.push(calls);
-                indirect.push(types);
-            }
             _ => {}
         }
     }
@@ -248,7 +267,7 @@ fn check(
         callees.sort_unstable();
         callees.dedup();
     }
-    Ok(CallGraph::new(frames, calls, roots))
+    Ok(CallGraph::new(frames, engine, calls, roots))
 }
 
 /// Read the canonical compute descriptor for SDK generation.

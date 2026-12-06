@@ -23,17 +23,24 @@ pub struct RetainedSymbol {
 
 const HEADER: &str = "    Addr      Off     Size Out     In      Symbol";
 
-/// The Hirsel definition an emitted `step<N>` or `enter<N>` function lowers.
+/// The Hirsel definition an emitted `step<N>`, `enter<N>` or D path `d<N>`
+/// function lowers.
 pub(super) fn definition(name: &str, module: &Module) -> Option<String> {
-    name.strip_prefix("step")
-        .or_else(|| name.strip_prefix("enter"))
-        .and_then(|index| index.parse::<usize>().ok())
+    function(name)
         .and_then(|index| module.functions.get(index))
         .map(|function| {
             module.instances[function.instance.index()]
                 .definition
                 .to_string()
         })
+}
+
+/// The module function index an emitted function's name carries.
+pub(super) fn function(name: &str) -> Option<usize> {
+    name.strip_prefix("step")
+        .or_else(|| name.strip_prefix("enter"))
+        .or_else(|| name.strip_prefix('d'))
+        .and_then(|index| index.parse().ok())
 }
 
 /// The input function each code body came from, in function index order. LLD

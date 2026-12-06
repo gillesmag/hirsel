@@ -375,6 +375,22 @@ pub fn link_module(
     )
 }
 
+/// A module the D path linked and S1 and S2 admitted.
+#[doc(hidden)]
+pub struct DformLink {
+    pub wasm: Vec<u8>,
+    /// S4: each D function's proven engine depth beside the classifier's W2.3
+    /// estimate, for the functions the classifier estimated.
+    pub depths: Vec<EngineDepth>,
+}
+
+#[doc(hidden)]
+pub struct EngineDepth {
+    pub function: hirsel_core_ir::FuncId,
+    pub proven: u64,
+    pub estimate: u64,
+}
+
 /// V2: lower a closed module whose functions are all D through LLVM (W3, P5)
 /// and link it with the V2 runtime archive. Only the gate harnesses reach it
 /// until it replaces [`link_module`]. A module the D path does not lower yet
@@ -385,7 +401,7 @@ pub fn link_dform(
     exports: &[Identity],
     kit: &ComputeKit,
     profile: ComputeProfile,
-) -> io::Result<Vec<u8>> {
+) -> io::Result<DformLink> {
     use hirsel_llvm_lazy::core::compute;
     profile.admit(0)?;
     let recipes = hirsel_core_layout::PhysicalLayout::Wasm32
@@ -448,10 +464,36 @@ pub fn link_dform(
         .arg(kit.input("compute-rt.a")?)
         .arg("-o")
         .arg(&binary);
+    let map = dir.path().join("compute.map");
+    command.arg("--Map").arg(&map);
     execute_link(&linker, &mut command)?;
-    // `check_compute_abi` waits for L3e: the runtime archive and the W12
-    // features use simd128, which its validator does not admit yet (S1).
-    std::fs::read(binary)
+    let wasm = std::fs::read(binary)?;
+    let graph = hirsel_core_contained::compile::check_compute_abi(&wasm, profile.memory_pages)
+        .map_err(io::Error::other)?;
+    let names = attribution::code_functions(&std::fs::read_to_string(map)?)?;
+    if names.len() != graph.functions() {
+        return Err(io::Error::other(
+            "compute linker map differs from the linked code",
+        ));
+    }
+    let refused = |refusal| io::Error::other(stack_refusal(refusal, &names, module));
+    // S1 on the machine stack, then S2 on the engine's.
+    graph.deepest(abort(&names)).map_err(refused)?;
+    let engine = graph.engine(abort(&names)).map_err(refused)?;
+    let estimate = compute::classify::classify(module, compute::g0_options()).depth;
+    let depths = names
+        .iter()
+        .zip(engine.depth)
+        .filter_map(|(name, proven)| {
+            let function = hirsel_core_ir::FuncId(attribution::function(base(name))? as u32);
+            Some(EngineDepth {
+                function,
+                proven,
+                estimate: *estimate.get(&function)?,
+            })
+        })
+        .collect();
+    Ok(DformLink { wasm, depths })
 }
 
 /// Whether any function of `module` is F (W2): G1 gates the D path on the
@@ -550,19 +592,24 @@ pub(super) fn link(
             "compute linker map differs from the linked code",
         ));
     }
-    let abort = |members: &[u32]| {
-        members
-            .iter()
-            .all(|&f| matches!(base(&names[f as usize]), "abort_value" | "abort_parts"))
-            .then_some(ABORT_DEPTH + 1)
-    };
     graph
-        .deepest(abort)
+        .deepest(abort(&names))
         .map_err(|refusal| io::Error::other(stack_refusal(refusal, &names, module)))?;
     if let Some(symbols) = symbols {
         *symbols = attribution::symbols(&map, module, wasm.len())?;
     }
     Ok(wasm)
+}
+
+/// The one recursion a compute module may hold: the runtime abort renderer,
+/// which stops at `HIRSEL_ABORT_DEPTH` levels.
+fn abort(names: &[String]) -> impl Fn(&[u32]) -> Option<u32> + '_ {
+    |members: &[u32]| {
+        members
+            .iter()
+            .all(|&f| matches!(base(&names[f as usize]), "abort_value" | "abort_parts"))
+            .then_some(ABORT_DEPTH + 1)
+    }
 }
 
 /// A linked function's source name, without the suffix LTO gives a copy.
@@ -576,7 +623,7 @@ fn stack_refusal(
     names: &[String],
     module: &Module,
 ) -> String {
-    use hirsel_core_contained::compile::StackRefusal;
+    use hirsel_core_contained::compile::{ENGINE_STACK_BUDGET, StackRefusal};
     let name = |f: u32| {
         let base = base(&names[f as usize]);
         match attribution::definition(base, module) {
@@ -592,20 +639,24 @@ fn stack_refusal(
             .collect::<Vec<_>>()
             .join(" and ")
     };
+    let steps = |path: &[hirsel_core_contained::compile::StackStep]| {
+        path.iter()
+            .map(|step| format!("{} ({} bytes)", names(&step.functions), step.bytes))
+            .collect::<Vec<_>>()
+            .join(" -> ")
+    };
     match refusal {
-        StackRefusal::Deep { bytes, path } => {
-            let path = path
-                .iter()
-                .map(|step| format!("{} ({} bytes)", names(&step.functions), step.bytes))
-                .collect::<Vec<_>>()
-                .join(" -> ");
-            format!(
-                "compute needs {bytes} bytes of Wasm32 machine stack, more than its fixed {C_STACK_BYTES}: {path}"
-            )
-        }
+        StackRefusal::Deep { bytes, path } => format!(
+            "compute needs {bytes} bytes of Wasm32 machine stack, more than its fixed {C_STACK_BYTES}: {}",
+            steps(&path)
+        ),
         StackRefusal::Cycle(members) => format!(
             "compute recursion has no stack bound: {} call each other",
             names(&members)
+        ),
+        StackRefusal::Engine { bytes, path } => format!(
+            "compute.engine_stack: compute needs {bytes} bytes of engine stack, more than its {ENGINE_STACK_BUDGET}: {}",
+            steps(&path)
         ),
     }
 }

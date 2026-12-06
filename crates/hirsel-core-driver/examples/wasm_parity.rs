@@ -181,11 +181,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             ("modules", &census.modules),
             ("lowered instructions", &census.insts),
             ("compared outcomes", &census.outcomes),
+            ("engine depth over estimate (S4)", &census.engine),
         ] {
             println!("dform {title}:");
             for (key, n) in map {
                 println!("  {n:6} {key}");
             }
+        }
+        if let Some((ratio, function)) = &census.engine_max {
+            println!("dform largest engine ratio: {ratio:.2} at {function}");
+        }
+        if let Some((gap, function)) = &census.engine_gap {
+            println!("dform largest engine depth past estimate: {gap} bytes at {function}");
         }
     }
 
