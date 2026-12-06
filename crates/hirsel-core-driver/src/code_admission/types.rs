@@ -388,13 +388,18 @@ impl BodySource {
         };
         match &self.backend {
             BodySourceBackend::Store { store, prepared } => {
-                match read_stored_object(store, kind, object, &Debit::unlimited()) {
+                match read_stored_object(
+                    store,
+                    kind,
+                    object,
+                    &crate::code_admission::limits::local_budget().debit(),
+                ) {
                     Ok(bytes) => Ok(bytes),
                     Err(AdmissionError::Missing(_)) if prepared.is_some() => read_stored_object(
                         prepared.as_ref().unwrap(),
                         kind,
                         object,
-                        &Debit::unlimited(),
+                        &crate::code_admission::limits::local_budget().debit(),
                     ),
                     Err(err) => Err(err),
                 }
@@ -418,13 +423,28 @@ impl BodySource {
                     && let Ok(file) = std::fs::File::open(path)
                 {
                     let file = Object::file(file).map_err(|e| object_error(object.hash, e))?;
-                    read_verified(file, kind, object, &Debit::unlimited())
+                    read_verified(
+                        file,
+                        kind,
+                        object,
+                        &crate::code_admission::limits::local_budget().debit(),
+                    )
                 } else if let Ok(file) = store.open(kind, object.hash) {
-                    read_verified(file, kind, object, &Debit::unlimited())
+                    read_verified(
+                        file,
+                        kind,
+                        object,
+                        &crate::code_admission::limits::local_budget().debit(),
+                    )
                 } else if let Some(prepared) = prepared
                     && let Ok(file) = prepared.open(kind, object.hash)
                 {
-                    read_verified(file, kind, object, &Debit::unlimited())
+                    read_verified(
+                        file,
+                        kind,
+                        object,
+                        &crate::code_admission::limits::local_budget().debit(),
+                    )
                 } else {
                     Err(AdmissionError::Missing(object.hash))
                 }
@@ -496,13 +516,13 @@ impl BodySource {
             let compressed = self.read_held(
                 ObjectKind::Body,
                 pack_ref,
-                &Debit::unlimited(),
+                &crate::code_admission::limits::local_budget().debit(),
                 |kind, object, _| self.read_verified(kind, object),
             )?;
             let decoded = Arc::new(packed::decode_pack(
                 &compressed,
                 pack_ref.hash,
-                &Debit::unlimited(),
+                &crate::code_admission::limits::local_budget().debit(),
             )?);
             if let Some(request) = &mut *self.request.lock().unwrap() {
                 request.bytes.remove(&pack_ref.hash);
@@ -523,7 +543,7 @@ impl BodySource {
         let decoded = Arc::new(packed::decode_pack(
             &compressed,
             pack_ref.hash,
-            &Debit::unlimited(),
+            &crate::code_admission::limits::local_budget().debit(),
         )?);
         *loaded = Some(Arc::clone(&decoded));
         Ok(decoded)
@@ -552,8 +572,12 @@ impl BodySource {
         let entry = pack
             .find_body(pair.body.hash)
             .ok_or(AdmissionError::Missing(pair.body.hash))?;
-        pack.unpack_body(entry, pair.body.len, &Debit::unlimited())?
-            .ok_or(AdmissionError::Hash(pair.body.hash))
+        pack.unpack_body(
+            entry,
+            pair.body.len,
+            &crate::code_admission::limits::local_budget().debit(),
+        )?
+        .ok_or(AdmissionError::Hash(pair.body.hash))
     }
 
     pub(crate) fn read_annex(&self, pair: &BodyRef) -> Result<Vec<u8>, AdmissionError> {

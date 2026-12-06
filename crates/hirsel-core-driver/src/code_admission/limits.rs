@@ -18,6 +18,13 @@ pub fn local_admission_limits() -> AdmissionLimits {
     }
 }
 
+/// The budget for re-reading code this host already holds. The admission envelope
+/// governs only new admissions (launch.md), so a re-read is bounded by the decoder
+/// nesting, each object's listed length and the process allowance.
+pub(crate) fn local_budget() -> DecodeBudget {
+    budget(&local_admission_limits(), None)
+}
+
 // Keep decoder stack use bounded independently of the launcher's byte and work grants.
 pub const DECODER_NESTING: usize = 512;
 

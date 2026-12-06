@@ -139,8 +139,12 @@ impl AdmittedAnnex {
             .read_annex(code)
             .expect("verified annex present in BodySource");
         Arc::new(
-            Annex::read_frame(&raw, functions, &Debit::unlimited())
-                .expect("verified annex decodes"),
+            Annex::read_frame(
+                &raw,
+                functions,
+                &crate::code_admission::limits::local_budget().debit(),
+            )
+            .expect("verified annex decodes"),
         )
     }
 
@@ -220,8 +224,8 @@ impl VerifiedRelease {
     }
 
     pub(crate) fn place_bodies(&self) -> Option<Vec<ContentHash>> {
-        self.place_bodies_with(&Debit::unlimited())
-            .expect("unlimited verified projection")
+        self.place_bodies_with(&crate::code_admission::limits::local_budget().debit())
+            .expect("a verified projection fits the local limits")
     }
 
     fn runtime_place(&self, held: &Debit<'_>) -> Result<Option<RuntimePlace>, AdmissionError> {

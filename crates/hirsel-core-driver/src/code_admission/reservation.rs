@@ -277,7 +277,11 @@ impl Reservation<'_> {
                 len: row.len,
             };
             let bytes = self
-                .read(key.kind, &object, &Debit::unlimited())
+                .read(
+                    key.kind,
+                    &object,
+                    &crate::code_admission::limits::local_budget().debit(),
+                )
                 .map_err(io::Error::other)?;
             store.put_addressed(key.kind, key.hash, &bytes)?;
         }

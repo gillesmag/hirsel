@@ -16,7 +16,10 @@ pub(super) fn write(records: &[(ContentHash, Vec<u8>)], index: &mut Vec<u8>) -> 
     let mut closures = vec![Vec::<u32>::new(); records.len()];
     for (hash, bytes) in records {
         let here = positions[hash];
-        let group = Group::decode(bytes, &Debit::unlimited())?;
+        let group = Group::decode(
+            bytes,
+            &crate::code_admission::limits::local_budget().debit(),
+        )?;
         let mut reached = std::collections::BTreeSet::new();
         for (i, row) in group.members.iter().enumerate() {
             members.insert(Group::member_address(*hash, i as u32), here);

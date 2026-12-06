@@ -43,7 +43,8 @@ impl PreparedLibrary {
         code: &Arc<[u8]>,
         annex: Vec<u8>,
     ) -> Result<(), AdmissionError> {
-        let budget = Debit::unlimited();
+        let budget_budget = crate::code_admission::limits::local_budget();
+        let budget = budget_budget.debit();
         let mut decoded = normal::decode(code, &budget)?;
         if decoded.constant_slots.is_empty() {
             hirsel_core_ir::wf::metering_with_budget(&decoded.module, &budget)?;

@@ -329,13 +329,16 @@ impl Memos {
             ))
         };
         let body = read(ObjectKind::Body, memo.body)?;
-        let mut module = normal::decode(&body, &Debit::unlimited())
-            .map_err(refused)?
-            .module;
+        let mut module = normal::decode(
+            &body,
+            &crate::code_admission::limits::local_budget().debit(),
+        )
+        .map_err(refused)?
+        .module;
         let annex = Annex::decode(
             &read(ObjectKind::Annex, memo.annex)?,
             &module,
-            &Debit::unlimited(),
+            &crate::code_admission::limits::local_budget().debit(),
         )
         .map_err(refused)?;
         crate::instances::bind_values(&mut module, &memo.values);

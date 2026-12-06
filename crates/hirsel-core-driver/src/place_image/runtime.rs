@@ -188,7 +188,11 @@ pub(super) fn project_place(
     for (identity, unit) in ordered {
         addresses.insert(identity.clone(), serving.addresses[identity]);
         let bytes = source.read_body(&unit.code)?;
-        let decoded = normal::decode(&bytes, &Debit::unlimited()).map_err(AdmissionError::from)?;
+        let decoded = normal::decode(
+            &bytes,
+            &crate::code_admission::limits::local_budget().debit(),
+        )
+        .map_err(AdmissionError::from)?;
         for slot in decoded.slots {
             if let normal::Slot::Builtin(definition) = slot {
                 let target = Identity::plain(definition);
@@ -270,9 +274,15 @@ pub fn read_packed_launch(
     if serving_executor(true, &plan) != ServingExecutor::Packed {
         return Err("the release serves in a dedicated process".into());
     }
-    let serving =
-        serving_recipe_from_root(root, &recipe, placement, &body, &annex, &Debit::unlimited())
-            .map_err(|error| error.to_string())?;
+    let serving = serving_recipe_from_root(
+        root,
+        &recipe,
+        placement,
+        &body,
+        &annex,
+        &crate::code_admission::limits::local_budget().debit(),
+    )
+    .map_err(|error| error.to_string())?;
     Ok((serving, plan))
 }
 
@@ -286,10 +296,18 @@ fn read_serve_entry(code: &CodeStore, recipe: &Recipe) -> Result<(Module, Annex)
         .map_err(|_| format!("recipe lacks Serve body {body_hash}"))?;
     let source = crate::code_admission::BodySource::store(code.clone(), None, &recipe.packs);
     let body_bytes = source.read_body(pair).map_err(|e| e.to_string())?;
-    let decoded = normal::decode(&body_bytes, &Debit::unlimited()).map_err(|e| e.to_string())?;
+    let decoded = normal::decode(
+        &body_bytes,
+        &crate::code_admission::limits::local_budget().debit(),
+    )
+    .map_err(|e| e.to_string())?;
     let annex_bytes = source.read_annex(pair).map_err(|e| e.to_string())?;
-    let annex = Annex::decode(&annex_bytes, &decoded.module, &Debit::unlimited())
-        .map_err(|e| e.to_string())?;
+    let annex = Annex::decode(
+        &annex_bytes,
+        &decoded.module,
+        &crate::code_admission::limits::local_budget().debit(),
+    )
+    .map_err(|e| e.to_string())?;
     Ok((decoded.module, annex))
 }
 
@@ -326,10 +344,14 @@ fn find_member_body(
             code,
             ObjectKind::Group,
             group_ref,
-            &Debit::unlimited(),
+            &crate::code_admission::limits::local_budget().debit(),
         )
         .map_err(|e| e.to_string())?;
-        Group::decode(&bytes, &Debit::unlimited()).map_err(|e| e.to_string())
+        Group::decode(
+            &bytes,
+            &crate::code_admission::limits::local_budget().debit(),
+        )
+        .map_err(|e| e.to_string())
     };
     if let Some(group_ref) = recipe
         .groups

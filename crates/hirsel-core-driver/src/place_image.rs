@@ -160,7 +160,7 @@ impl VerifiedRelease {
     }
 
     pub fn serving_recipe(&self) -> Result<Option<hirsel_mod::ServingRecipe>, AdmissionError> {
-        self.serving_recipe_with_budget(&Debit::unlimited())
+        self.serving_recipe_with_budget(&crate::code_admission::limits::local_budget().debit())
     }
 
     pub(crate) fn serving_recipe_with_budget(
@@ -413,7 +413,7 @@ fn assemble_place_closure(
     let registration = crate::placement::activation_registration(
         binder,
         |p| toolchain.binary_search(p).is_ok(),
-        &Debit::unlimited(),
+        &crate::code_admission::limits::local_budget().debit(),
     )
     .map_err(AdmissionError::from)?
     .expect("verified activation");

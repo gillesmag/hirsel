@@ -53,7 +53,7 @@ impl PendingUnit<'_> {
         let annex = Annex::read_frame(
             &source.read_annex(&code)?,
             module.functions.len(),
-            &Debit::unlimited(),
+            &crate::code_admission::limits::local_budget().debit(),
         )
         .map_err(AdmissionError::from)?;
         Ok((module, Arc::new(annex), code))
