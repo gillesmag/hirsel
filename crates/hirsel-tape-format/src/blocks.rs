@@ -132,9 +132,6 @@ fn read_net_rules(c: &mut Cursor<'_>) -> Result<Vec<GrantRule>, Corrupt> {
             }
         }
     }
-    if count == 0 {
-        return Err(Corrupt);
-    }
     Ok(rules)
 }
 
@@ -150,12 +147,7 @@ fn write_net_rules(rules: &[GrantRule]) -> Result<Vec<u8>, HeaderTooLarge> {
 /// The rules a [`net_snapshot`] holds, which a narrowing may leave empty.
 pub fn read_net_snapshot(bytes: &[u8]) -> Result<Vec<GrantRule>, Corrupt> {
     let mut c = Cursor::new(bytes);
-    let rules = if bytes.first() == Some(&0) {
-        c.varint()?;
-        Vec::new()
-    } else {
-        read_net_rules(&mut c)?
-    };
+    let rules = read_net_rules(&mut c)?;
     if !c.done() {
         return Err(Corrupt);
     }
@@ -410,7 +402,13 @@ impl Header {
         let mut grants = Cursor::new(grants);
         let net_rules = if grants.bytes.first() == Some(&NET_KIND) {
             grants.u8()?;
-            read_net_rules(&mut grants)?
+            // A header grants no empty Net: `write_net_rules` writes no kind
+            // byte for one.
+            let rules = read_net_rules(&mut grants)?;
+            if rules.is_empty() {
+                return Err(Corrupt);
+            }
+            rules
         } else {
             vec![]
         };
@@ -715,9 +713,7 @@ pub(super) fn sequence(bytes: &[u8]) -> u64 {
 pub(super) fn capability_snapshot(kind: u8, bytes: &[u8]) -> Result<(), Corrupt> {
     let mut c = Cursor::new(bytes);
     match kind {
-        NET_KIND => {
-            read_net_rules(&mut c)?;
-        }
+        NET_KIND => return read_net_snapshot(bytes).map(|_| ()),
         ENV_KIND => {
             read_env(&mut c)?;
         }

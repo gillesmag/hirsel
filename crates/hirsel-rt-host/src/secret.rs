@@ -485,6 +485,10 @@ impl Secrets {
     }
 
     #[cfg(feature = "unit-check")]
+    #[expect(
+        clippy::expect_used,
+        reason = "unit checks name only slots they granted"
+    )]
     pub fn entry(&mut self, handle: u64) -> &mut Entry {
         self.try_entry(handle).expect("test secret slot")
     }

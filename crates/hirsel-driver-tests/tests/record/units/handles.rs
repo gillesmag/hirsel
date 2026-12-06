@@ -8,8 +8,8 @@ use hirsel_test_platform::imds::fake_imds;
 // recording_units_native.rs, whose helpers it uses.
 
 /// The root narrows its Net, sends the granted Net and the narrowing to
-/// itself, listens through the narrowing it takes, and moves the narrowing
-/// into a helper's entry.
+/// itself, then a narrowing that keeps no rule, listens through the
+/// narrowing it takes, and moves the narrowing into a helper's entry.
 const RL9_NET: &str = r#"
 fn holder(take n: Net) -> u64 {
     7
@@ -25,6 +25,11 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
     result.unwrap(conn.try_send(c, narrowed))
     let granted = result.unwrap(conn.try_receive(i))
     let taken = result.unwrap(conn.try_receive(i))
+    let mut apart: List[Rule] = list.new()
+    list.push(mut apart, Rule(dir: Listen, prefix: V4(10, 0, 0, 1), bits: 32, ports: (0, 65535), reach: Any))
+    let empty = result.unwrap(net.narrow(n, apart))
+    result.unwrap(conn.try_send(c, empty))
+    let none = result.unwrap(conn.try_receive(i))
     let (listener, _) = result.unwrap(host.listen(taken, Addr(ip: ip, port: 0), 1))
     let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, narrowed, holder))
     if result.unwrap(task.join(take h)) != 7 { return Error(Exit(status: 3)) }
@@ -43,11 +48,15 @@ pub fn main(n: Net, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 ///   bytes: direction (Listen 1), family (IPv4 0), `hi` 0 as a `u64`, `lo`
 ///   the IPv4 address as a `u64`, the prefix bits, and the ports as two
 ///   `u16`s. So the stored bytes are 24: count 1 and the rule.
+/// - Narrowing to `Listen 10.0.0.1/32` meets no granted rule, so that Net
+///   keeps none; its stored bytes are the count 0 alone (VA-01: unit
+///   validation once refused this legal snapshot as corrupt).
 /// - An item holding a Net is 8 plain bytes (the zeroed capability word), one
 ///   part, a handle (1): tag 5, its ordinal, kind 1, then the stored bytes.
 /// - The root's grants are g GRANT frames; the narrowing takes ordinal g+1
 ///   with no frame, the connection g+2 and its client g+3; the granted Net
-///   arrives as g+4 and the narrowing as g+5. Both takes name inbox g+2.
+///   arrives as g+4 and the narrowing as g+5. The empty narrowing takes
+///   g+6 and arrives as g+7. Every take names inbox g+2.
 /// - `host.listen` through the narrowing that arrived names g+5.
 /// - The helper's entry holds the narrowing as its ordinal 1.
 ///
@@ -67,18 +76,19 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
         ]
         .concat()
     };
-    let granted = rule(0, 8);
-    let narrowed = rule(1, 32);
-    let net = |ordinal: u8, rule: &[u8]| -> Vec<u8> {
+    let granted = [vec![1], rule(0, 8)].concat();
+    let narrowed = [vec![1], rule(1, 32)].concat();
+    let empty = vec![0];
+    let net = |ordinal: u8, stored: &[u8]| -> Vec<u8> {
         [
             vec![8],
             vec![0; 8],
-            vec![1, 1, 5, ordinal, 1, 24, 1],
-            rule.to_vec(),
+            vec![1, 1, 5, ordinal, 1, stored.len() as u8],
+            stored.to_vec(),
         ]
         .concat()
     };
-    let canonical = |rule: &[u8]| Value::decode(&net(1, rule)).unwrap().canonical();
+    let canonical = |stored: &[u8]| Value::decode(&net(1, stored)).unwrap().canonical();
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let path = rl9_record_net(
@@ -118,6 +128,7 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
             [
                 [vec![0, g + 2], net(g + 4, &granted)].concat(),
                 [vec![0, g + 2], net(g + 5, &narrowed)].concat(),
+                [vec![0, g + 2], net(g + 7, &empty)].concat(),
             ],
             "{backend:?}: takes"
         );
@@ -133,6 +144,7 @@ fn rl9_net_crosses_in_an_item_and_an_entry() {
             [
                 Args::of_parts(&[&canonical(&granted)]),
                 Args::of_parts(&[&canonical(&narrowed)]),
+                Args::of_parts(&[&canonical(&empty)]),
             ],
             "{backend:?}: sends"
         );
