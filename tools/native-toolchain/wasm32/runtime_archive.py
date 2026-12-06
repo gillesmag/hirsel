@@ -14,6 +14,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 UNITS = ("float", "sha", "crc", "xxh3", "argon2", "verify", "packet")
 BUILTINS = ("multi3", "ashlti3", "lshrti3")
+# The runtime's own members. Their non-hidden symbols are the surface; the packet
+# member is linked only by a module that names a packet entry.
+RUNTIME = ("runtime", "packet_rt")
 RUNTIME_SOURCE = HERE / "rt"
 SURFACE = RUNTIME_SOURCE / "compute-rt.json"
 ABORT_SOURCE = HERE.parents[2] / "crates/hirsel-core-layout/src/show"
@@ -106,12 +109,16 @@ def build_runtime(tree, tools, output, jobs=1):
         (include / "layout.h").write_text(layout_header(surface))
         prefix = [f"-ffile-prefix-map={work}=build", f"-ffile-prefix-map={tree}=llvm"]
         commands, members = [], []
-        commands.append(([
-            tools / "clang", *flags, *prefix, "-std=c11", "-Wno-unused-function", "-I", include,
-            "-I", ".", "-I", ABORT_SOURCE.relative_to(RUNTIME_SOURCE, walk_up=True),
-            "runtime.c", "-o", work / "runtime.bc",
-        ], RUNTIME_SOURCE))
-        members.append("runtime")
+        # The wasm32 target hides every symbol by default; the runtime members
+        # show theirs, so the hidden ones are exactly runtime.o's services.
+        for name in RUNTIME:
+            commands.append(([
+                tools / "clang", *flags, *prefix, "-std=c11", "-fvisibility=default", "-Wno-unused-function",
+                "-I", include,
+                "-I", ".", "-I", ABORT_SOURCE.relative_to(RUNTIME_SOURCE, walk_up=True),
+                name + ".c", "-o", work / (name + ".bc"),
+            ], RUNTIME_SOURCE))
+            members.append(name)
         for name in UNITS:
             commands.append(([
                 tools / "clang", "--driver-mode=g++", *flags, *prefix, "-std=c++17", "-fno-exceptions",
@@ -228,20 +235,21 @@ def audit(kit):
                 defined[symbol.name] = (name, symbol)
             else:
                 undefined.add(symbol.name)
-    runtime = objects["runtime.o"]
     functions = {f["name"]: f for f in surface["entries"] + surface["exports"]}
     surface_names = set(functions) | set(surface["data"])
-    public = {s.name for s in runtime.symbols if s.defined and not s.local and s.name}
+    public = {s.name for member in RUNTIME for s in objects[member + ".o"].symbols
+              if s.defined and not s.local and not s.hidden and s.name}
     if public != surface_names:
-        problems.append(f"runtime.o: symbols outside the surface {sorted(public - surface_names)}, "
+        problems.append(f"runtime members: symbols outside the surface {sorted(public - surface_names)}, "
                         f"missing {sorted(surface_names - public)}")
     for name, function in functions.items():
-        symbol = next((s for s in runtime.symbols if s.name == name and s.defined), None)
+        member, symbol = defined.get(name, (None, None))
         if symbol is None or symbol.kind != wasm_object.FUNCTION:
             continue
         signature = (tuple(function["params"]), tuple(function["results"]))
-        if runtime.signature(symbol.index) != signature:
-            problems.append(f"{name}: signature {runtime.signature(symbol.index)}, surface {signature}")
+        found = objects[member].signature(symbol.index)
+        if found != signature:
+            problems.append(f"{name}: signature {found} in {member}, surface {signature}")
     imports = {f["name"] for f in surface["imports"]} | set(surface["imported_data"])
     outside = undefined - set(defined) - LINKER_SYMBOLS
     if outside != imports:

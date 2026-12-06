@@ -1,9 +1,11 @@
-// The Wasm32 compute runtime (V2 R1-R6): one translation unit whose non-static
-// symbols are exactly the surface of `compute-rt.json`, which `layout.h` is
-// generated from. Generated code names the fixed words and the `hirsel_rt_*`
-// entries; the host names the `hc_*` exports; the closing unit of each module
-// defines `hirsel_profile` and `hirsel_entry_run`. The runtime makes no
-// indirect call: frames run in the closing unit's loop.
+// The Wasm32 compute runtime (V2 R1-R6): this translation unit and the packet
+// member packet_rt.c, whose non-hidden symbols together are exactly the surface
+// of `compute-rt.json`, which `layout.h` is generated from. Generated code names
+// the fixed words and the `hirsel_rt_*` entries; the host names the `hc_*`
+// exports; the closing unit of each module defines `hirsel_profile` and
+// `hirsel_entry_run`. The hidden `hirsel_runtime_*` services lend runtime.o's
+// state to the packet member and are no part of the surface. The runtime makes
+// no indirect call: frames run in the closing unit's loop.
 #include "layout.h"
 
 #define CAUSE_KIND_START ((word)HIRSEL_CAUSE_KIND_START)
@@ -12,6 +14,7 @@
 #define MAP_MIX HIRSEL_MAP_MIX
 
 #include "runtime.h"
+Invocation hirsel_invocation;
 #include "map.h"
 #include "heap.h"
 

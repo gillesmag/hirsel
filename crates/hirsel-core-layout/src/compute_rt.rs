@@ -201,6 +201,23 @@ pub const ENTRIES: &[Entry] = &[
         true,
     ),
     entry("hirsel_rt_rsa_verify_pss_sha256", RSA_VERIFY, &[I64], true),
+    // The packet entries live in their own member, so that only a module that
+    // names one links the packet provider. Each returns the value with tag, code
+    // and available in `result[0..2]`; the caller tests for a stop, then raises
+    // cause 1 at its own site on tag 255.
+    entry("hirsel_rt_packet_import", &[I64, I64, I64], &[I64], true),
+    entry(
+        "hirsel_rt_packet_sealer",
+        &[I64, I64, I64, I64],
+        &[I64],
+        true,
+    ),
+    entry("hirsel_rt_packet_opener", &[I64, I64], &[I64], true),
+    entry("hirsel_rt_packet_retire", &[I64, I64], &[I64], true),
+    // `(sealer, sequence, plain, from, out, header_at, extra)`.
+    entry("hirsel_rt_packet_seal_into", &[I64; 7], &[I64], true),
+    // `(opener, domain, sequence, sealed, header_at, at, extra, out)`.
+    entry("hirsel_rt_packet_open_into", &[I64; 8], &[I64], true),
 ];
 
 /// `grow(carrier, charge, overflow, size, align, capacity, moved, refund)`.

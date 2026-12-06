@@ -76,7 +76,13 @@
     {"name": "hirsel_rt_p384_verify", "params": ["i32", "i64", "i32", "i64", "i32", "i64"], "results": ["i64"], "neutral": true},
     {"name": "hirsel_rt_p384_verify_der", "params": ["i32", "i64", "i32", "i64", "i32", "i64"], "results": ["i64"], "neutral": true},
     {"name": "hirsel_rt_rsa_verify_pkcs1_sha256", "params": ["i32", "i64", "i32", "i64", "i32", "i64", "i32", "i64"], "results": ["i64"], "neutral": true},
-    {"name": "hirsel_rt_rsa_verify_pss_sha256", "params": ["i32", "i64", "i32", "i64", "i32", "i64", "i32", "i64"], "results": ["i64"], "neutral": true}
+    {"name": "hirsel_rt_rsa_verify_pss_sha256", "params": ["i32", "i64", "i32", "i64", "i32", "i64", "i32", "i64"], "results": ["i64"], "neutral": true},
+    {"name": "hirsel_rt_packet_import", "params": ["i64", "i64", "i64"], "results": ["i64"], "neutral": true},
+    {"name": "hirsel_rt_packet_sealer", "params": ["i64", "i64", "i64", "i64"], "results": ["i64"], "neutral": true},
+    {"name": "hirsel_rt_packet_opener", "params": ["i64", "i64"], "results": ["i64"], "neutral": true},
+    {"name": "hirsel_rt_packet_retire", "params": ["i64", "i64"], "results": ["i64"], "neutral": true},
+    {"name": "hirsel_rt_packet_seal_into", "params": ["i64", "i64", "i64", "i64", "i64", "i64", "i64"], "results": ["i64"], "neutral": true},
+    {"name": "hirsel_rt_packet_open_into", "params": ["i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"], "results": ["i64"], "neutral": true}
   ],
   "imports": [
     {"name": "hirsel_entry_run", "params": ["i32", "i64"], "results": []},

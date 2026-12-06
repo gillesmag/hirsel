@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 VALUE_TYPES = {0x7F: "i32", 0x7E: "i64", 0x7D: "f32", 0x7C: "f64", 0x7B: "v128"}
 CALL_INDIRECT, RETURN_CALL, RETURN_CALL_INDIRECT = 0x11, 0x12, 0x13
 FUNCTION, DATA, GLOBAL = 0, 1, 2
-BINDING_LOCAL, UNDEFINED, EXPLICIT_NAME = 0x2, 0x10, 0x40
+BINDING_LOCAL, VISIBILITY_HIDDEN, UNDEFINED, EXPLICIT_NAME = 0x2, 0x4, 0x10, 0x40
 # Relocation types (tools-conventions Linking.md) that carry an addend.
 ADDEND = frozenset({3, 4, 5, 8, 9, 11, 14, 15, 16, 17, 21, 22, 23, 25})
 FUNCTION_INDEX = frozenset({0, 26})
@@ -70,6 +70,10 @@ class Symbol:
     @property
     def local(self):
         return bool(self.flags & BINDING_LOCAL)
+
+    @property
+    def hidden(self):
+        return bool(self.flags & VISIBILITY_HIDDEN)
 
 
 @dataclass

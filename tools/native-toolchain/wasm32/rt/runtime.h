@@ -1,3 +1,4 @@
+// The runtime members share these declarations; runtime.c defines the state.
 // One instance owns all of these objects. Only the compute ABI resets them.
 #include <stdint.h>
 #include <stddef.h>
@@ -34,7 +35,7 @@ _Static_assert(offsetof(Invocation, failed) == HIRSEL_INVOCATION_FAILED, "invoca
 _Static_assert(offsetof(Invocation, stack_limit) == HIRSEL_INVOCATION_STACK_LIMIT, "invocation.stack_limit");
 _Static_assert(offsetof(Invocation, result) == HIRSEL_INVOCATION_RESULT, "invocation.result");
 _Static_assert(offsetof(Invocation, next_dest_id) == HIRSEL_INVOCATION_BYTES, "invocation's fixed words");
-Invocation hirsel_invocation;
+extern Invocation hirsel_invocation;
 #define invocation hirsel_invocation
 
 // What the closing unit fixes for its module.
