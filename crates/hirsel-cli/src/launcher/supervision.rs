@@ -26,6 +26,8 @@ pub(super) enum GroupAdmitState {
 }
 
 mod control;
+#[cfg(test)]
+mod fixtures;
 mod front;
 mod listening;
 mod packed;
@@ -140,6 +142,8 @@ pub(super) struct ChildSupervisor {
     pub(super) sinks: Option<super::telemetry::Sinks>,
 }
 
+#[cfg(test)]
+pub(in crate::launcher) use control::Unanswered;
 pub(in crate::launcher) use control::{Collection, CollectionDecision};
 
 impl ChildSupervisor {
@@ -522,9 +526,10 @@ impl ChildSupervisor {
             return;
         }
         if let Some(entry) = self.pending.get(child) {
-            if let Some(control::Effect::Signal(sig)) = self.control.dispatch(
+            if let Some(control::Effect::Signal(sig)) = self.control.dispatch_until(
                 entry.op,
                 control::Input::Signalled(control::Signal::requested(signal)),
+                cgroup::drain_deadline(),
             ) && let Some(spawn) = &entry.spawn
             {
                 let _ = spawn.signal(sig.number().expect("signal effect"));
@@ -532,9 +537,10 @@ impl ChildSupervisor {
             return;
         }
         if self.start_queue.contains_key(child) {
-            self.control.dispatch(
+            self.control.dispatch_until(
                 0,
                 control::Input::SignalQueued(child, control::Signal::requested(signal)),
+                cgroup::drain_deadline(),
             );
         }
     }
@@ -970,31 +976,5 @@ impl ChildSupervisor {
         notices.push(ChildNotice::Event(Event::Ended(child.clone(), end)));
         self.check_retired(&child.group, notices);
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(super) fn pending_cgroup_fixture(&mut self, child: &Child, group: cgroup::Group) {
-        self.pending.get_mut(child).unwrap().prepared.cgroup = Some(group);
-    }
-
-    #[cfg(test)]
-    pub(super) fn has_pending_starts(&self) -> bool {
-        !self.pending.is_empty() || !self.start_queue.is_empty()
-    }
-
-    #[cfg(test)]
-    pub(super) fn has_cgroup_root(&self) -> bool {
-        self.cgroup_root.is_some()
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_child_live(&self, child: &Child) -> bool {
-        self.children
-            .get(child)
-            .is_some_and(|kept| kept.process.is_some())
-            || self.draining.contains_key(child)
-            || self.failed_cleanup.contains_key(child)
-            || self.pending.contains_key(child)
-            || self.start_queue.contains_key(child)
     }
 }

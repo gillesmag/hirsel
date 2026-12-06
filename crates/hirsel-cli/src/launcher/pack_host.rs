@@ -10,7 +10,11 @@
 //! replacement whose launch plan names other grants than its head's Execution
 //! was opened with is refused at Stage; the launcher replaces that Place cold.
 mod describe;
+mod notices;
 pub use describe::inspect_packed_place;
+use notices::Board;
+#[cfg(test)]
+use notices::NoticesStalled;
 mod prepare;
 pub use prepare::run_packed_prepare;
 #[cfg(test)]
@@ -21,7 +25,9 @@ mod prepare_law;
 pub(super) mod retirement_law;
 
 use super::session::{Child, Launch, Mode, Reader, Status, Wire, Writer, malformed};
-use crate::resident::wire::{read_message, write_message};
+use crate::resident::wire::read_message;
+#[cfg(test)]
+use crate::resident::wire::write_message;
 use hirsel_core_driver::code_admission::{
     NativeSemantics, VerifiedRelease, admit_local_serving, limits::local_admission_limits,
 };
@@ -412,21 +418,6 @@ enum Phase {
     },
 }
 
-/// The notice stream and the Places it reports on. An end is reported from a
-/// pool worker, so every notice is written under this one lock, and no pool
-/// call is made while it is held.
-struct Board {
-    notices: UnixStream,
-    places: BTreeMap<Child, Phase>,
-}
-
-impl Board {
-    fn tell(&mut self, notice: Notice) {
-        // A launcher that has gone ends this host at its next order read.
-        let _ = write_message(&mut self.notices, &notice.encode(), &[]);
-    }
-}
-
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 fn null() -> io::Result<OwnedFd> {
@@ -772,10 +763,16 @@ impl Host<'_> {
 
     fn orders(&mut self, runtime: &mut ContainedWorker, mut orders: UnixStream) -> io::Result<()> {
         loop {
+            self.board.lock().unwrap().check()?;
             let (bytes, rights) = match read_message(&mut orders) {
                 Ok(message) => message,
-                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
-                Err(error) => return Err(error),
+                Err(error) => {
+                    self.board.lock().unwrap().check()?;
+                    if error.kind() == io::ErrorKind::UnexpectedEof {
+                        return Ok(());
+                    }
+                    return Err(error);
+                }
             };
             {
                 let board = self.board.lock().unwrap();
@@ -956,10 +953,8 @@ pub unsafe fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
             hirsel_compiler::DEFAULT_RETIRED_BYTES,
         ))
         .map_err(|refused| format!("{refused:?}"))?;
-        let board = Arc::new(Mutex::new(Board {
-            notices: orders.try_clone().map_err(|e| e.to_string())?,
-            places: BTreeMap::new(),
-        }));
+        let notices = orders.try_clone().and_then(Board::new);
+        let board = Arc::new(Mutex::new(notices.map_err(|e| e.to_string())?));
         let mut host = Host {
             compiler,
             pool,

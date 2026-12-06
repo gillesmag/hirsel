@@ -28,6 +28,66 @@ fn packed_template_refuses_a_parent_directory_binding() {
     ));
 }
 
+/// Invariant C (VN-04): a launcher that stops reading notices does not freeze
+/// the host under `board`. Once more notices wait than the socket and the
+/// backlog hold, the host closes with `NoticesStalled` at its next order.
+#[test]
+fn unread_notices_close_the_host_instead_of_hanging() {
+    let (notices, launcher) = UnixStream::pair().unwrap();
+    // Without the backlog an order parks in its notice write and never returns;
+    // shutting the reader down then lets that run fail instead of hanging.
+    let reader = launcher.try_clone().unwrap();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let waited = finished.recv_timeout(Duration::from_secs(60));
+        if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let _ = reader.shutdown(std::net::Shutdown::Both);
+        }
+    });
+    let child = Child {
+        group: super::super::laws::group(),
+        role: Role::Serving(1),
+    };
+    let closed = HostPool::scope(2, POOL_BYTES, |pool| {
+        let mut host = Host {
+            compiler: hirsel_compiler_id::IDENTITY,
+            pool,
+            installer: hirsel_pack::start_serving(hirsel_pack::config(
+                0,
+                hirsel_mod::Mask::PROVIDER,
+                BAND_BYTES,
+                INSTALLED_BYTES,
+                hirsel_compiler::DEFAULT_RETIRED_BYTES,
+            ))
+            .unwrap(),
+            board: Arc::new(Mutex::new(Board::new(notices).unwrap())),
+            places: BTreeMap::new(),
+            admitted: None,
+        };
+        ContainedWorker::scope(|runtime| {
+            // Each Publish of a Place the host does not serve completes with
+            // one `Unstaged` notice that nobody reads.
+            (0..1 << 16).find_map(|_| {
+                let (mut ours, theirs) = UnixStream::pair().unwrap();
+                write_message(&mut ours, &Order::Publish(child.clone()).encode(), &[]).unwrap();
+                ours.shutdown(std::net::Shutdown::Write).unwrap();
+                host.orders(runtime, theirs).err()
+            })
+        })
+        .unwrap()
+    })
+    .unwrap();
+    drop(done);
+    let error = closed.expect("the host closed while its notices went unread");
+    assert!(
+        error
+            .get_ref()
+            .is_some_and(|why| why.is::<NoticesStalled>()),
+        "{error}"
+    );
+    drop(launcher);
+}
+
 #[test]
 fn packed_open_place_serves_with_store_authority_only() {
     packed_open_place_serves("cranelift", false);
@@ -313,10 +373,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             compiler,
             pool,
             installer,
-            board: Arc::new(Mutex::new(Board {
-                notices,
-                places: BTreeMap::new(),
-            })),
+            board: Arc::new(Mutex::new(Board::new(notices).unwrap())),
             places: BTreeMap::new(),
             admitted: None,
         };

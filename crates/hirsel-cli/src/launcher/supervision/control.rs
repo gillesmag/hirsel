@@ -6,13 +6,43 @@ use crate::launcher::session::{
     Writer, malformed,
 };
 use crate::launcher::spawn::layout::Stdio;
-use crate::launcher::{above_launch_slots, spawn, wait_pid};
+use crate::launcher::{above_launch_slots, spawn, wait_pid, wait_pid_until};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long an ordinary exchange, the greeting included, waits for the
+/// supervisor's answer. Stop and kill wait only until the drain deadline.
+const ANSWER_BUDGET: Duration = Duration::from_secs(10);
+
+pub(super) fn answer_deadline() -> Instant {
+    Instant::now() + ANSWER_BUDGET
+}
+
+/// The supervisor did not answer an exchange by its deadline. It has been
+/// killed and reaped, and the launcher's next turn fails with this error.
+#[derive(Debug)]
+pub(in crate::launcher) struct Unanswered;
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the launcher supervisor did not answer by its deadline")
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+fn unanswered() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, Unanswered)
+}
+
+fn is_unanswered(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.downcast_ref::<Unanswered>().is_some())
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Signal {
@@ -173,9 +203,8 @@ pub(super) enum Effect {
 }
 
 pub(super) struct Control {
-    watch: Watch,
-    process: spawn::Spawned,
-    stream: UnixStream,
+    /// Taken when the supervisor misses a deadline; its drop kills and reaps it.
+    helper: Option<Helper>,
     sequence: u64,
     epoch: Instant,
     fault: Option<io::Error>,
@@ -208,14 +237,19 @@ impl Control {
             let _ = wait_pid(process.pid());
         })?;
         let mut control = Self {
-            watch,
-            process,
-            stream,
+            helper: Some(Helper {
+                watch,
+                process,
+                stream,
+            }),
             sequence: 0,
             epoch: Instant::now(),
             fault: None,
         };
-        if !matches!(control.exchange(0, Input::Hello)?, Effect::None) {
+        if !matches!(
+            control.exchange(0, Input::Hello, answer_deadline())?,
+            Effect::None
+        ) {
             return Err(malformed("unexpected supervisor greeting"));
         }
         Ok(control)
@@ -225,17 +259,30 @@ impl Control {
         if let Some(error) = self.fault.take() {
             return Err(error);
         }
-        if self.watch.fired(events) {
+        if self
+            .helper
+            .as_ref()
+            .is_some_and(|helper| helper.watch.fired(events))
+        {
             return Err(io::Error::other("launcher supervisor ended"));
         }
         Ok(())
     }
 
     pub(super) fn dispatch(&mut self, op: u64, input: Input<'_>) -> Option<Effect> {
+        self.dispatch_until(op, input, answer_deadline())
+    }
+
+    pub(super) fn dispatch_until(
+        &mut self,
+        op: u64,
+        input: Input<'_>,
+        deadline: Instant,
+    ) -> Option<Effect> {
         if self.fault.is_some() {
             return None;
         }
-        match self.exchange(op, input) {
+        match self.exchange(op, input, deadline) {
             Ok(effect) => Some(effect),
             Err(error) => {
                 self.fault = Some(error);
@@ -301,7 +348,24 @@ impl Control {
         self.dispatch(0, Input::Open(action))
     }
 
-    pub(super) fn exchange(&mut self, op: u64, input: Input<'_>) -> io::Result<Effect> {
+    /// The supervisor's answer to `input`. One that has not arrived by
+    /// `deadline` fails with [`Unanswered`] and ends the supervisor.
+    pub(super) fn exchange(
+        &mut self,
+        op: u64,
+        input: Input<'_>,
+        deadline: Instant,
+    ) -> io::Result<Effect> {
+        let answer = self.ask(op, input, deadline);
+        if let Err(error) = &answer
+            && is_unanswered(error)
+        {
+            self.helper = None;
+        }
+        answer
+    }
+
+    fn ask(&mut self, op: u64, input: Input<'_>, deadline: Instant) -> io::Result<Effect> {
         self.sequence = self
             .sequence
             .checked_add(1)
@@ -320,11 +384,11 @@ impl Control {
             Self::put_operation(&mut w, op, input);
             None
         };
-        self.send_frame(&w.0)?;
+        self.send_frame(&w.0, deadline)?;
         if let Some(ready) = proof {
-            self.send_frame(&ready.encode())?;
+            self.send_frame(&ready.encode(), deadline)?;
         }
-        let body = self.read_frame()?;
+        let body = self.read_frame(deadline)?;
         let mut r = Reader::new(&body);
         if r.u32()? != 2 || r.u64()? != self.sequence {
             return Err(malformed("supervision reply sequence"));
@@ -357,7 +421,7 @@ impl Control {
                     }),
                     10 => Effect::AcceptStore(r.option(|r| r.u64())?),
                     11 => Effect::Replay(if r.bool()? {
-                        Some(PlaceReady::decode(&self.read_frame()?)?)
+                        Some(PlaceReady::decode(&self.read_frame(deadline)?)?)
                     } else {
                         None
                     }),
@@ -384,24 +448,63 @@ impl Control {
         }
         Ok(effect)
     }
-    fn send_frame(&mut self, body: &[u8]) -> io::Result<()> {
+    fn stream(&mut self) -> io::Result<&mut UnixStream> {
+        match &mut self.helper {
+            Some(helper) => Ok(&mut helper.stream),
+            None => Err(unanswered()),
+        }
+    }
+
+    fn send_frame(&mut self, body: &[u8], deadline: Instant) -> io::Result<()> {
         if body.len() > MAX_FRAME {
             return Err(malformed("supervision request size"));
         }
-        self.stream.write_all(&(body.len() as u32).to_le_bytes())?;
-        self.stream.write_all(body)
+        let mut frame = Vec::with_capacity(4 + body.len());
+        frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        frame.extend_from_slice(body);
+        let stream = self.stream()?;
+        let mut sent = 0;
+        while sent < frame.len() {
+            stream.set_write_timeout(Some(left(deadline)?))?;
+            match stream.write(&frame[sent..]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => sent += n,
+                Err(error) => return Err(timed_out(error)),
+            }
+        }
+        Ok(())
     }
 
-    fn read_frame(&mut self) -> io::Result<Vec<u8>> {
+    fn read_frame(&mut self, deadline: Instant) -> io::Result<Vec<u8>> {
         let mut size = [0; 4];
-        self.stream.read_exact(&mut size)?;
+        self.read_until(&mut size, deadline)?;
         let size = u32::from_le_bytes(size) as usize;
         if size == 0 || size > MAX_FRAME {
             return Err(malformed("supervision reply size"));
         }
         let mut body = vec![0; size];
-        self.stream.read_exact(&mut body)?;
+        self.read_until(&mut body, deadline)?;
         Ok(body)
+    }
+
+    fn read_until(&mut self, buf: &mut [u8], deadline: Instant) -> io::Result<()> {
+        let stream = self.stream()?;
+        let mut read = 0;
+        while read < buf.len() {
+            stream.set_read_timeout(Some(left(deadline)?))?;
+            match stream.read(&mut buf[read..]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => read += n,
+                Err(error) => return Err(timed_out(error)),
+            }
+        }
+        Ok(())
+    }
+
+    /// The supervisor's process id.
+    #[cfg(test)]
+    pub(super) fn pid(&self) -> Option<libc::pid_t> {
+        self.helper.as_ref().map(|helper| helper.process.pid())
     }
 
     fn put_operation(w: &mut Writer, op: u64, input: Input<'_>) {
@@ -472,11 +575,35 @@ impl Control {
     }
 }
 
-impl Drop for Control {
+/// The time left before `deadline`, or [`Unanswered`] once it has passed.
+fn left(deadline: Instant) -> io::Result<Duration> {
+    Some(deadline.saturating_duration_since(Instant::now()))
+        .filter(|left| !left.is_zero())
+        .ok_or_else(unanswered)
+}
+
+fn timed_out(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => unanswered(),
+        _ => error,
+    }
+}
+
+/// The running supervisor and its private channel.
+struct Helper {
+    watch: Watch,
+    process: spawn::Spawned,
+    stream: UnixStream,
+}
+
+impl Drop for Helper {
     fn drop(&mut self) {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
         let _ = self.process.signal(libc::SIGKILL);
-        let _ = wait_pid(self.process.pid());
+        let _ = wait_pid_until(
+            self.process.pid(),
+            crate::launcher::cgroup::drain_deadline(),
+        );
     }
 }
 

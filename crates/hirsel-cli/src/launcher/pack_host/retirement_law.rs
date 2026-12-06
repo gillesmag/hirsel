@@ -218,10 +218,7 @@ fn switch(install: &Path, work: &Path) {
             compiler: hirsel_compiler_id::IDENTITY,
             pool,
             installer,
-            board: Arc::new(Mutex::new(Board {
-                notices,
-                places: BTreeMap::new(),
-            })),
+            board: Arc::new(Mutex::new(Board::new(notices).unwrap())),
             places: BTreeMap::new(),
             admitted: None,
         };

@@ -187,7 +187,11 @@ impl ChildSupervisor {
         match poll_result {
             spawn::ExecPoll::Pending => {
                 if exit_fired {
-                    self.control.exchange(entry.op, control::Input::ExitSeen)?;
+                    self.control.exchange(
+                        entry.op,
+                        control::Input::ExitSeen,
+                        control::answer_deadline(),
+                    )?;
                 }
                 Ok(())
             }
@@ -206,9 +210,11 @@ impl ChildSupervisor {
                     status: None,
                     oom_kills: None,
                 };
-                let outcome = self
-                    .control
-                    .exchange(entry.op, control::Input::PipeClosed(exit_fired));
+                let outcome = self.control.exchange(
+                    entry.op,
+                    control::Input::PipeClosed(exit_fired),
+                    control::answer_deadline(),
+                );
                 match outcome {
                     Ok(control::Effect::Promote) => {}
                     Ok(control::Effect::DrainUnconfirmed(signal)) => {
@@ -267,8 +273,11 @@ impl ChildSupervisor {
                     drop(pidfd_watch);
                 }
                 if !matches!(
-                    self.control
-                        .exchange(entry.op, control::Input::SpawnFailed)?,
+                    self.control.exchange(
+                        entry.op,
+                        control::Input::SpawnFailed,
+                        control::answer_deadline()
+                    )?,
                     control::Effect::RefuseSpawn
                 ) {
                     return Err(io::Error::other("unexpected spawn failure disposition"));

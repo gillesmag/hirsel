@@ -515,6 +515,69 @@ fn exec_failure_with_unresolved_cleanup_keeps_custody_and_serves_other_groups() 
     assert!(!rig.launcher.is_child_live(&failed));
 }
 
+/// Invariant C (VN-05): a supervisor that has a frame and never answers holds a
+/// kill for no longer than the drain deadline. The launcher kills and reaps it,
+/// and its next turn fails with the typed timeout instead of waiting forever.
+#[test]
+fn unanswering_supervisor_ends_by_sigkill_at_the_drain_deadline() {
+    if !crate::host::spawn::PENDING_EXEC {
+        // A host whose spawn confirms exec at once has no pending kill to ask.
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let mut launcher = Launcher::new(work, Lifecycle::Leader, || {
+        Ok(TestImages {
+            paths: vec![script(work, "sleep", "exec sleep 30", true)],
+        })
+    })
+    .unwrap();
+    let group = grp("stuck");
+    assert_eq!(
+        launcher.ask_request(Request::Bind(group.clone(), String::new())),
+        [Event::Bound(group.clone(), String::new())]
+    );
+    let child = serving_child(group.clone(), 1);
+    launcher.handle(start_req(group, 0, work, Mode::Serving(1, serve(1, None))));
+    assert!(launcher.has_pending_starts(), "the start awaits its exec");
+    let pid = launcher.supervisor.control_pid().unwrap();
+    // SAFETY: `pid` is this launcher's own unreaped supervisor child.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+    // Without a deadline the kill below never returns; end the stopped
+    // supervisor so that run fails on the elapsed time instead of hanging.
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let waited = finished.recv_timeout(Duration::from_secs(20));
+        if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            // SAFETY: the supervisor is unreaped while the launcher waits on it.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    });
+    let asked = Instant::now();
+    launcher.handle(Request::Kill(child));
+    let waited = asked.elapsed();
+    drop(done);
+    assert!(
+        waited < Duration::from_secs(5),
+        "the kill waited {waited:?}"
+    );
+    // An unreaped zombie still answers signal 0.
+    // SAFETY: signal 0 only probes whether `pid` names a process.
+    let probed = unsafe { libc::kill(pid, 0) };
+    assert_eq!(
+        (probed, std::io::Error::last_os_error().raw_os_error()),
+        (-1, Some(libc::ESRCH)),
+        "the supervisor is killed and reaped"
+    );
+    let error = launcher.turn(Duration::from_millis(20)).unwrap_err();
+    assert!(
+        error
+            .get_ref()
+            .is_some_and(|why| why.is::<super::supervision::Unanswered>()),
+        "{error}"
+    );
+}
+
 /// Never a double `Started`: duplicate `Start` while a child is pending exec coalesces
 /// into one `Launched(_, Phase::Started)` once exec completes, and `Hello` while pending
 /// does not duplicate it in `Inventory`.
