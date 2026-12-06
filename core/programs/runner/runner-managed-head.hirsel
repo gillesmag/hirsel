@@ -109,9 +109,26 @@ type SeatOpener: send =
         ) -> OpenedBacking waits,
     )
 
+// A simulated archive brings its own transport and connector from the caller, so no
+// production head route names the simulated S3 path.
+type SimulatedArchiveConnect = fn(
+    take store.ServingArchiveGrant,
+    Dir,
+    take ServedArchiveTransport,
+    mut store.Opening,
+    Tasks,
+    Clock,
+    Random,
+) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits
+
 type ArchiveBacking: send =
     InstalledArchive(store.ServingArchiveGrant, Dir)
-    | SimulatedArchive(store.ServingArchiveGrant, Dir, Box[ServedArchiveTransport])
+    | SimulatedArchive(
+        store.ServingArchiveGrant,
+        Dir,
+        Box[ServedArchiveTransport],
+        SimulatedArchiveConnect,
+    )
 
 pub opaque type Backing: send {
     source: BackingSource,
@@ -819,11 +836,11 @@ fn open_managed_head[G: send, H: shareable + inert + send, S: send, A: send](
             ) = connect(take grant, scratch, mut opening, tasks, clock, random)?
             (Some(take writer), Some(take reader))
         },
-        Some(SimulatedArchive(take grant, scratch, take simulated)) => {
+        Some(SimulatedArchive(take grant, scratch, take simulated, connect)) => {
             let (
                 take writer,
                 take reader,
-            ) = connect_simulated_archive(
+            ) = connect(
                 take grant,
                 scratch,
                 box.unbox(take simulated),

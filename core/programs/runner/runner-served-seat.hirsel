@@ -198,6 +198,7 @@ pub fn serve_simulated_archived_bucket[G: send, H: shareable + inert + send, S: 
             write_bucket: take w_bucket,
             write_credentials: take w_cred,
         )),
+        connect_simulated_archive,
     ))
     serve_simulated_run(take startup, take p, take stop)
 }
