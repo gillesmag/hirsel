@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 from llvm_lock import parse_lock
-from wasm32.runtime_archive import build as build_guest_runtime, extract_source, fetch, verify
+from wasm32.runtime_archive import audit as audit_guest_runtime, build as build_guest_runtime, extract_source, fetch, verify
 
 HERE = Path(__file__).resolve().parent
 LINUX = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
@@ -50,7 +50,8 @@ def install(args):
             # The pinned Darwin clang loads only system libraries.
             subprocess.run(["install_name_tool", "-delete_rpath", "@loader_path/../lib", clang], check=True)
             subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", clang], check=True)
-        build_guest_runtime(tree, build_llvm / "bin", kit / "compute-rt.a", args.jobs or 1)
+        build_guest_runtime(tree, build_llvm / "bin", kit, args.jobs or 1)
+        audit_guest_runtime(kit)
         shutil.copyfile(tree / "llvm/LICENSE.TXT", kit / "LICENSE-LLVM.txt")
         shutil.copyfile(tree / "lld/LICENSE.TXT", kit / "LICENSE-LLD.txt")
         shutil.copyfile(tree / "libc/LICENSE.TXT", kit / "LICENSE-libc.txt")

@@ -211,7 +211,7 @@ jobs:
           compute_kit=$(.buck2/bin/buck2 build --show-simple-output //:wasm32-compute-kit)
           llvm_source=$(.buck2/bin/buck2 build --show-simple-output //tools/buck2/native-toolchain:llvm-source)
           tools/toolchain-dist/check-repro --std-jobs "$compiler" --output "$RUNNER_TEMP/std-repro" \
-            --compute-archive "$compute_kit/compute-rt.a" --llvm-source "$llvm_source"
+            --compute-kit "$compute_kit" --llvm-source "$llvm_source"
           python3 tools/tests/native_toolchain.py ComputeArchive
 
   core:

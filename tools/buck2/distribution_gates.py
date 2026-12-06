@@ -82,7 +82,7 @@ def compute_kit_gate(out, call, Raw, host):
     ):
         out.append("\n" + call(
             "genrule", name=name, out="compute",
-            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py"]'),
+            srcs=Raw('glob(["tools/native-toolchain/wasm32/**"], exclude = ["**/__pycache__/**"]) + ["tools/native-toolchain/build-compute-kit", "tools/native-toolchain/llvm-23.lock", "tools/native-toolchain/llvm_lock.py", "crates/hirsel-core-layout/src/show/abort.c"]'),
             cmd=f'python3 "$SRCDIR/tools/native-toolchain/build-compute-kit" {triple} '
                 f'{shipped} "$OUT/.." "$BUCK_SCRATCH_PATH/wasm-kit" --build-llvm {clang} '
                 '--source-archive $(location //tools/buck2/native-toolchain:llvm-source)'))

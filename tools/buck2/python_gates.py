@@ -194,7 +194,11 @@ def python_gates(out, reads, root):
         ("test-merging", "tools/tests/merging.py", ["//tools/buck2:merging.py"]),
         ("test-native-toolchain", "tools/tests/native_toolchain.py",
          ["//tools/buck2/native-toolchain:unpack-source", "tools/native-toolchain/engine_llvm.py",
-          "tools/native-toolchain/wasm32/runtime_archive.py",
+          "tools/native-toolchain/wasm32/runtime_archive.py", "tools/native-toolchain/wasm32/wasm_object.py",
+          *(f"tools/native-toolchain/wasm32/rt/{name}" for name in (
+              "abi.h", "causes.h", "compute-rt.json", "heap.h", "map.h", "packet.h", "resource.h",
+              "runtime.c", "runtime.h", "steps.h")),
+          "crates/hirsel-core-layout/src/show/abort.c",
           "core/tools/langarena.py", "core/tools/m1.py", "core/tools/m2b.py",
           "core/tools/measure.py", "core/tools/measurement_artifacts.py",
           "core/langarena/run.py", "core/langarena/layout/measure.py", "core/langarena/layout/run.py",

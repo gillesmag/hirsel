@@ -396,12 +396,12 @@ reporting the first differing byte offset in each changed file, starting at zero
 Two rebuilds that agree with each other say nothing about what ships, so the
 archive is always one side. Run it inside the release image, as the `repro` job does.
 It then builds the host release std and compute runtime at 1, 2 and 8 jobs.
-It compares release std paths and bytes, checks each `compute-rt.a` against
-the shipped archive, and compares the scratch build stores by their visible
+It compares release std paths and bytes, checks each `compute-rt.a` and
+`compute-c-rt.a` against the shipped archives, and compares the scratch build stores by their visible
 keys and exact payload bytes.
 `check-repro --output DIR --std-jobs PREFIX` runs this jobs comparison with an
 installed bundle and the checkout's pinned LLVM tools. Linux CI passes its
-build-tree compiler and supplies the shipped archive with `--compute-archive`.
+build-tree compiler and supplies the shipped kit with `--compute-kit`.
 Pass `--llvm-source` to reuse a local copy of the pinned source archive.
 
 Prior art: Rust release packaging at rust-lang/rust

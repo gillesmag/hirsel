@@ -114,8 +114,12 @@ b0(v0: f64, v1: f64, v2: f64):
         std::fs::create_dir_all(destination.parent().unwrap())?;
         std::fs::copy(source_prefix.join(path), destination)?;
     }
+    std::fs::copy(
+        kit.directory().join("compute-rt.json"),
+        compute.join("compute-rt.json"),
+    )?;
     // An empty ar archive lets the true linker diagnose a reached, absent symbol.
-    std::fs::write(compute.join("compute-rt.a"), b"!<arch>\n")?;
+    std::fs::write(compute.join("compute-c-rt.a"), b"!<arch>\n")?;
     let broken = ComputeKit::open(&compute)?;
     let link =
         |k: &ComputeKit| hirsel_core_driver::compute::link_module(&module, &roots, k, PROFILE);

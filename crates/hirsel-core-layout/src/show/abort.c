@@ -28,7 +28,13 @@ static uint64_t abort_word(const unsigned char *p, unsigned n) {
 
 static uint64_t abort_load(struct AbortMemory mem, uint64_t addr, unsigned n) {
     unsigned char data[8];
+#ifdef HIRSEL_ABORT_READ
+    // A runtime that makes no indirect call names its reader.
+    (void)mem;
+    HIRSEL_ABORT_READ(addr, data, n);
+#else
     mem.read(mem.context, addr, data, n);
+#endif
     return abort_word(data, n);
 }
 

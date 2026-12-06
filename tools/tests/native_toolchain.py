@@ -53,26 +53,33 @@ class ArchiveLinks(unittest.TestCase):
 class ComputeArchive(unittest.TestCase):
     def test_archive_bytes_survive_relocation(self):
         tools = Path(__file__).resolve().parents[1]
+        repo = tools.parent
         llvm = Path(os.environ.get('LLVM_SYS_231_PREFIX', tools / 'buck2/toolchains/llvm-files')).resolve()
-        producer = tools / 'native-toolchain/wasm32/runtime_archive.py'
-        archives = []
+        wasm32 = tools / 'native-toolchain/wasm32'
+        abort = Path('crates/hirsel-core-layout/src/show/abort.c')
+        kits = []
         with tempfile.TemporaryDirectory() as raw:
             for name in ('a', 'longer-checkout'):
                 root = Path(raw) / name
-                sources = root / 'wasm32'
-                sources.mkdir(parents=True)
-                shutil.copyfile(producer, sources / producer.name)
+                sources = root / wasm32.relative_to(repo)
+                shutil.copytree(wasm32 / 'rt', sources / 'rt')
+                for file in ('runtime_archive.py', 'wasm_object.py'):
+                    shutil.copyfile(wasm32 / file, sources / file)
+                (root / abort).parent.mkdir(parents=True)
+                shutil.copyfile(repo / abort, root / abort)
                 builtins = root / 'llvm/compiler-rt/lib/builtins'
                 builtins.mkdir(parents=True)
-                units = runpy.run_path(str(sources / producer.name))['UNITS']
-                for stem in units:
+                producer = runpy.run_path(str(sources / 'runtime_archive.py'))
+                for stem in producer['UNITS']:
                     (sources / (stem + '.cpp')).write_text(f'const char *path_{stem}() {{ return __FILE__; }}')
-                for stem in ('multi3', 'ashlti3', 'lshrti3'):
+                for stem in producer['BUILTINS']:
                     (builtins / (stem + '.c')).write_text(f'const char *path_{stem}(void) {{ return __FILE__; }}')
-                archive = root / 'compute-rt.a'
-                runpy.run_path(str(sources / producer.name))['build'](root / 'llvm', llvm / 'bin', archive)
-                archives.append(archive.read_bytes())
-        self.assertTrue(archives[0] == archives[1], 'relocated compute archives differ')
+                kit = root / 'kit'
+                kit.mkdir()
+                producer['build'](root / 'llvm', llvm / 'bin', kit)
+                kits.append({path.name: path.read_bytes() for path in kit.glob('*.a')})
+        self.assertEqual(sorted(kits[0]), ['compute-c-rt.a', 'compute-rt.a'])
+        self.assertTrue(kits[0] == kits[1], 'relocated compute archives differ')
 
 
 class EngineMeasurement(unittest.TestCase):

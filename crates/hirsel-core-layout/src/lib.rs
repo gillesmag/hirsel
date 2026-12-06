@@ -18,6 +18,7 @@ hirsel_guard::install!();
 pub mod abi_layout;
 mod apple_records;
 pub mod charge;
+pub mod compute_rt;
 mod continuation;
 pub mod cross;
 pub mod event;

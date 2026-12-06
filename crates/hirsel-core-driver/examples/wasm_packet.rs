@@ -166,7 +166,7 @@ fn build(kit: &ComputeKit) -> Result<Vec<u8>, Box<dyn Error>> {
         .args(ENTRIES.iter().map(|name| format!("--export={name}")))
         .arg(format!("--initial-memory={memory}"))
         .arg(format!("--max-memory={memory}"))
-        .arg(kit.join("compute-rt.a"))
+        .arg(kit.join("compute-c-rt.a"))
         .arg("-o")
         .arg(&wasm))?;
     Ok(std::fs::read(wasm)?)

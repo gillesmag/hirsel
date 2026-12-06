@@ -127,6 +127,17 @@ impl ComputeKit {
                 directory.display()
             )));
         }
+        // V2 R3: the kit's runtime was built for exactly this compiler's surface.
+        let surface = Self::contained_input(&root, "compute-rt.json")?;
+        let digest = |bytes: &[u8]| <sha2::Sha256 as sha2::Digest>::digest(bytes);
+        if digest(&std::fs::read(&surface)?)
+            != digest(hirsel_core_layout::compute_rt::json().as_bytes())
+        {
+            return Err(io::Error::other(format!(
+                "compute kit {} was built for another runtime surface than this compiler's",
+                directory.display()
+            )));
+        }
         Ok(Self { root, prefix })
     }
 
@@ -157,7 +168,7 @@ impl ComputeKit {
     }
 
     pub(super) fn identity(&self) -> io::Result<hirsel_core_ids::ContentHash> {
-        let mut inputs = vec!["bin/clang", "compute-rt.a"];
+        let mut inputs = vec!["bin/clang", "compute-c-rt.a"];
         inputs.extend(self.frontend_libraries());
         let mut files = inputs
             .into_iter()
@@ -382,7 +393,7 @@ pub(super) fn link(
         .arg(format!("--initial-memory={bytes}"))
         .arg(format!("--max-memory={bytes}"))
         .arg(bitcode)
-        .arg(kit.input("compute-rt.a")?)
+        .arg(kit.input("compute-c-rt.a")?)
         .arg("-o")
         .arg(&binary);
     if matches!(

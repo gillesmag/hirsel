@@ -173,11 +173,16 @@ def scratch_stores(run, shipped):
             and not path.is_relative_to(run / shipped)}
 
 
-def check_std_jobs(source, work, llvm, llvm_source=None, compute_archive=None):
+# The kit's runtime and, until the C path is deleted, that path's archive.
+COMPUTE_ARCHIVES = ('compute-rt.a', 'compute-c-rt.a')
+
+
+def check_std_jobs(source, work, llvm, llvm_source=None, compute_kit=None):
     compiler = source / 'hirsel' if source.is_dir() else source
-    shipped_archive = compute_archive or source / 'compute/compute-rt.a'
-    if not shipped_archive.is_file():
-        raise SystemExit(f'check-repro: missing shipped compute archive {shipped_archive}')
+    shipped_kit = compute_kit or source / 'compute'
+    for name in COMPUTE_ARCHIVES:
+        if not (shipped_kit / name).is_file():
+            raise SystemExit(f'check-repro: missing shipped compute archive {shipped_kit / name}')
 
     runs = [work / f'std-j{jobs}' for jobs in STD_JOBS]
     with tempfile.TemporaryDirectory(prefix='llvm-runtime-', dir=work) as scratch:
@@ -197,16 +202,19 @@ def check_std_jobs(source, work, llvm, llvm_source=None, compute_archive=None):
             jobs, run = arm
             print(f'check-repro: building {STD_TARGET} release std and compute runtime at -j{jobs}', flush=True)
             std_at(compiler, run, jobs)
-            runtime_archive.build(llvm_tree, llvm, run / 'compute-rt.a', jobs)
+            runtime_archive.build(llvm_tree, llvm, run, jobs)
 
         with ThreadPoolExecutor(len(STD_JOBS)) as pool:
             list(pool.map(build_at, zip(STD_JOBS, runs)))
 
     first = runs[0]
     first_product = product(first)
-    equal = compare_file(shipped_archive, first / 'compute-rt.a')
-    if equal:
-        print('check-repro: -j1 compute-rt.a matches the shipped archive')
+    equal = True
+    for name in COMPUTE_ARCHIVES:
+        if compare_file(shipped_kit / name, first / name):
+            print(f'check-repro: -j1 {name} matches the shipped archive')
+        else:
+            equal = False
     for jobs, other in zip(STD_JOBS[1:], runs[1:]):
         print(f'check-repro: -j{STD_JOBS[0]} against -j{jobs}', flush=True)
         other_product = product(other)
@@ -214,10 +222,11 @@ def check_std_jobs(source, work, llvm, llvm_source=None, compute_archive=None):
             print(f'check-repro: release std paths differ ({first_product} <> {other_product})')
             equal = False
         equal &= compare_product(first / first_product, other / other_product)
-        archive_equal = compare_file(first / 'compute-rt.a', other / 'compute-rt.a')
-        if archive_equal:
-            print('check-repro: compute-rt.a matches byte for byte')
-        equal &= archive_equal
+        for name in COMPUTE_ARCHIVES:
+            archive_equal = compare_file(first / name, other / name)
+            if archive_equal:
+                print(f'check-repro: {name} matches byte for byte')
+            equal &= archive_equal
         stores = scratch_stores(first, first_product) | scratch_stores(other, other_product)
         if not stores:
             raise SystemExit('check-repro: no scratch cache packs to compare')
@@ -240,8 +249,8 @@ def main():
     parser.add_argument('--num-threads', type=int, default=2, help='Buck2 execution threads for the rebuild')
     parser.add_argument('--std-jobs', type=Path, metavar='PREFIX_OR_COMPILER',
                         help='run the jobs comparison with this installed bundle or build-tree compiler')
-    parser.add_argument('--compute-archive', type=Path,
-                        help='shipped compute-rt.a for a build-tree compiler')
+    parser.add_argument('--compute-kit', type=Path,
+                        help='shipped compute kit directory for a build-tree compiler')
     parser.add_argument('--llvm-source', type=Path, help='reuse a local copy of the pinned LLVM source archive')
     args = parser.parse_args()
     output = args.output.resolve()
@@ -253,10 +262,10 @@ def main():
         output.mkdir(parents=True)
         equal = check_std_jobs(args.std_jobs.resolve(), output,
                                ROOT / 'tools/buck2/toolchains/llvm-files/bin',
-                               args.llvm_source, args.compute_archive)
+                               args.llvm_source, args.compute_kit)
         return 0 if equal else 1
-    if args.compute_archive is not None:
-        parser.error('--compute-archive requires --std-jobs with a build-tree compiler')
+    if args.compute_kit is not None:
+        parser.error('--compute-kit requires --std-jobs with a build-tree compiler')
     if not (args.tag and args.archive and args.pgo):
         parser.error('give --tag, --archive, --pgo and (when the compiler is BOLTed) --bolt, or --std-jobs')
     if args.num_threads < 1:
