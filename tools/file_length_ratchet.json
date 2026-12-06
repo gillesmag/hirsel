@@ -15,9 +15,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/platform/platform_laws.hirsel": {
-    "lines": 2282,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2274,
+    "raise_revision": 2,
+    "reason": "9387: VC-04 GroupRow.assets records the served asset generation"
   },
   "core/programs/platform/platform_preview_laws.hirsel": {
     "lines": 2693,
@@ -221,6 +221,11 @@
   },
   "core/twins/json/matched_float.rs": {
     "lines": 1263
+  },
+  "crates/hirsel-cli/src/launcher/laws.rs": {
+    "lines": 1002,
+    "raise_revision": 1,
+    "reason": "9387: VC-04 Launch.assets names the asset generation each start serves"
   },
   "crates/hirsel-cli/src/request.rs": {
     "lines": 1114,

@@ -493,6 +493,11 @@ fn select_release(
     } else {
         clone(d.old_assembly)
     }
+    g.assets = if new {
+        clone(d.assets)
+    } else {
+        clone(d.old_assets)
+    }
     g.open_binding = if new {
         clone(d.binding)
     } else {
@@ -1730,6 +1735,7 @@ fn resume_cuts(
             incarnation: g.incarnation,
             old: d.old,
             assembly: clone(d.assembly),
+            assets: clone(d.assets),
             image: clone(d.image),
             target: string.new(),
             n_place: 0u64,
@@ -1833,6 +1839,7 @@ fn resume_cuts(
                     d.candidate,
                     d.activation,
                     d.assembly,
+                    d.assets,
                     cfg.idle_ms,
                     Some(d.old),
                     Some(d.activation),

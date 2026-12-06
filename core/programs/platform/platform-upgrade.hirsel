@@ -201,7 +201,7 @@ fn upgrade_begin(
         fates: Some(clone(fates)),
         shown: list.new(),
         gate: Some(clone(held.gate)),
-        assets_staged: false,
+        assets: None,
     )
     st(store.put(mut tx, t.requests, d, wanted)) ?=> |_| MoveStore
     st(store.put(mut tx, t.active, name, clone(d))) ?=> |_| MoveStore
@@ -500,7 +500,10 @@ fn probe_control(
     state.retry_at = None
     state.cause = None
     vol_put(mut h, name, take state)
-    list.push(mut out, helper_launch(name, g, g.assembly, StoreControlMode(gen, take selected)))
+    list.push(
+        mut out,
+        helper_launch(name, g, g.assembly, g.assets, StoreControlMode(gen, take selected)),
+    )
     h.probes += 1u64
     Ok(())
 }

@@ -51,6 +51,50 @@ pub(crate) fn open_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<O
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+/// Open the read-only grant `path`. A plain relative path that names a directory in the
+/// staged asset tree `assets` opens there, so a grant at, under or above a staged root
+/// reads the generation its start was given; any other path opens in `base` as [`open_in`].
+// Hirsel gap: only read-only grants consult the tree, so a staged root reached through a
+// writable grant (such as `Dir(".")`) is not served, and a read-only grant above a staged
+// root sees only the tree's contents there, not the workdir's.
+pub fn open_read_only(
+    base: Option<BorrowedFd<'_>>,
+    assets: Option<BorrowedFd<'_>>,
+    path: &Path,
+) -> io::Result<OwnedFd> {
+    if let Some(tree) = assets
+        && let Some(staged) = open_staged(tree, path)?
+    {
+        return Ok(staged);
+    }
+    open_in(base, path)
+}
+
+/// `path` walked one component at a time beneath `tree`, following no link; `None` when
+/// the path is not plain and relative or the tree does not hold it.
+fn open_staged(tree: BorrowedFd<'_>, path: &Path) -> io::Result<Option<OwnedFd>> {
+    let mut names = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(name) => names.push(CString::new(name.as_bytes())?),
+            Component::CurDir => {}
+            _ => return Ok(None),
+        }
+    }
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let mut dir = tree.try_clone_to_owned()?;
+    for name in &names {
+        match open_component(dir.as_raw_fd(), name) {
+            Ok(next) => dir = next,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Some(dir))
+}
+
 fn open_component(parent: RawFd, name: &CStr) -> io::Result<OwnedFd> {
     // SAFETY: the caller holds the parent and name through openat.
     let fd = unsafe {

@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 fn open(workdir: &std::path::Path, plan: &LaunchPlan) -> Result<(), io::ErrorKind> {
     let scope = ExecutionScope {
         workdir: std::fs::File::open(workdir).unwrap().into(),
+        assets: None,
         args: Vec::new(),
         launch: Metadata::source("test", 1, false),
         stdout: None,
@@ -65,6 +66,7 @@ fn serve(plan: &LaunchPlan, places: bool) -> Result<(), ExecutionRefusal> {
     let (stream, _p) = UnixStream::pair().unwrap();
     let scope = ExecutionScope {
         workdir: std::fs::File::open(dir.path()).unwrap().into(),
+        assets: None,
         args: Vec::new(),
         launch: Metadata::source("test", 1, false),
         stdout: None,

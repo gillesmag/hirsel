@@ -199,6 +199,7 @@ pub(super) fn exercise_factory(
             &plan,
             ExecutionScope {
                 workdir: std::fs::File::open(workdir.path()).unwrap().into(),
+                assets: None,
                 args: Vec::new(),
                 launch: hirsel_core_ids::launch::Metadata::source(&plan.target, 262144, false),
                 stdout: None,

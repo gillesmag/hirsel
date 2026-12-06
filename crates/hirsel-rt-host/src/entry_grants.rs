@@ -25,6 +25,9 @@ use std::{
 pub struct ExecutionScope {
     /// A relative Dir designation resolves in this directory.
     pub workdir: OwnedFd,
+    /// The staged asset tree a read-only Dir designation opens in first
+    /// ([`crate::os::directory_grant::open_read_only`]).
+    pub assets: Option<OwnedFd>,
     pub args: Vec<Vec<u8>>,
     pub launch: Metadata,
     pub stdout: Option<OwnedFd>,
@@ -172,6 +175,7 @@ impl ExecutionGrants {
                 stderr: scope.stderr,
                 places,
                 workdir: Some(scope.workdir),
+                assets: scope.assets,
                 ..empty_scope(Box::new(scope.launch))
             },
         )
@@ -326,5 +330,6 @@ fn empty_scope(launch: Box<Metadata>) -> Scope<'static> {
         compiler: None,
         places: None,
         workdir: None,
+        assets: None,
     }
 }

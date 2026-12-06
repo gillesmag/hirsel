@@ -20,9 +20,12 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     use std::{
         fs,
         io::{Read, Write},
-        os::unix::{
-            fs::{PermissionsExt, symlink},
-            net::{UnixListener, UnixStream},
+        os::{
+            fd::{AsFd, OwnedFd},
+            unix::{
+                fs::{PermissionsExt, symlink},
+                net::{UnixListener, UnixStream},
+            },
         },
         path::Path,
         thread,
@@ -120,6 +123,10 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     .unwrap();
     fs::write(build_dir.join(".well-known/security.txt"), &security_txt).unwrap();
     fs::write(build_dir.join("app.bundle.js"), &big_bundle).unwrap();
+    // A second root nested under the directory a program grants: `pub/dist` under `pub`.
+    let nested_page = b"<p>nested</p>\n".to_vec();
+    fs::create_dir_all(app_dir.join("pub/build")).unwrap();
+    fs::write(app_dir.join("pub/build/index.html"), &nested_page).unwrap();
 
     let manifest = app_dir.join("hirsel.hcfg");
     fs::write(
@@ -134,7 +141,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     program: Some(Program(grants: Some([Clock]))),
     deploy: Some(Deploy(
         trusted: Some(true),
-        assets: Some([Asset(from: "web/build", to: "web")]),
+        assets: Some([Asset(from: "web/build", to: "web"), Asset(from: "pub/build", to: "pub/dist")]),
         places: [],
     )),
 )"#,
@@ -245,11 +252,16 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
             .assets
             .clone()
             .expect("Registration.assets must be populated");
-        assert_eq!(manifest.roots, vec!["web".to_string()]);
-        let manifest_paths: Vec<&str> = manifest.files.iter().map(|f| f.path.as_str()).collect();
+        let mut roots = manifest.roots.clone();
+        roots.sort();
+        assert_eq!(roots, vec!["pub/dist".to_string(), "web".to_string()]);
+        let mut manifest_paths: Vec<&str> =
+            manifest.files.iter().map(|f| f.path.as_str()).collect();
+        manifest_paths.sort_unstable();
         assert_eq!(
             manifest_paths,
             vec![
+                "pub/dist/index.html",
                 "web/.svelte-kit/immutable/entry.js",
                 "web/.well-known/security.txt",
                 "web/app.bundle.js",
@@ -283,7 +295,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
             panic!("expected single AssetsNeed, got {events:?}");
         };
         assert_eq!(*got_a, attempt);
-        assert_eq!(digests.len(), 3);
+        assert_eq!(digests.len(), 4);
 
         let needed: Vec<Needed> = digests
             .iter()
@@ -292,8 +304,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         write_ans(&mut s, Answer::Need(op_id.clone(), attempt, needed, true));
 
         // Receive streamed `Ask::Data` frames on the same socket until `Ask::End`.
-        let mut staged = false;
-        loop {
+        let staged = loop {
             match read_ask(&mut s) {
                 Ask::Data(id, a, chunk) => {
                     assert_eq!(id, op_id);
@@ -308,8 +319,11 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
                     assert_eq!(id, op_id);
                     assert_eq!(a, attempt);
                     let evs = stager.end(attempt);
-                    assert_eq!(evs, vec![Event::AssetsStaged(attempt)]);
-                    staged = true;
+                    let [Event::AssetsStaged(a, digest)] = evs.as_slice() else {
+                        panic!("expected AssetsStaged, got {evs:?}");
+                    };
+                    assert_eq!(*a, attempt);
+                    let staged = digest.clone();
                     write_ans(
                         &mut s,
                         Answer::State(
@@ -330,13 +344,12 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
                             ),
                         ),
                     );
-                    break;
+                    break staged;
                 }
                 other => panic!("unexpected Ask during asset stream: {other:?}"),
             }
-        }
-        assert!(staged);
-        registration.workdir
+        };
+        (registration.workdir, staged)
     });
 
     let args = vec![
@@ -358,39 +371,68 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     assert_eq!(env.exit, 0, "expected exit 0, got: {:?}", env.error);
     assert_eq!(env.outcome["kind"], "Completed");
 
-    let staged_workdir = server.join().unwrap();
+    let (staged_workdir, generation) = server.join().unwrap();
     let workdir = Path::new(&staged_workdir);
-
-    // Verify staged files on disk: dotfiles preserved, large payload intact, read-only modes.
-    let staged_svelte = workdir.join("web/.svelte-kit/immutable/entry.js");
-    let staged_security = workdir.join("web/.well-known/security.txt");
-    let staged_bundle = workdir.join("web/app.bundle.js");
-
-    assert_eq!(fs::read(&staged_svelte).unwrap(), svelte_entry);
-    assert_eq!(fs::read(&staged_security).unwrap(), security_txt);
-    assert_eq!(fs::read(&staged_bundle).unwrap(), big_bundle);
-
-    assert_eq!(
-        fs::metadata(&staged_svelte).unwrap().permissions().mode() & 0o777,
-        0o444
-    );
-    assert_eq!(
-        fs::metadata(workdir.join("web/.svelte-kit"))
+    fs::create_dir_all(workdir).unwrap();
+    // A start is handed its generation's tree, and each read-only Dir grant opens there
+    // first: `ReadOnlyDir("web")` at a root, `ReadOnlyDir("pub")` above the nested root.
+    let tree = crate::launcher::assets::open_tree(&state, &generation).unwrap();
+    let work = fs::File::open(workdir).unwrap();
+    let grant = |path: &str| {
+        hirsel_rt_host::os::directory_grant::open_read_only(
+            Some(work.as_fd()),
+            Some(tree.as_fd()),
+            Path::new(path),
+        )
+        .unwrap()
+    };
+    // What a program reads beneath its grant, one component at a time and following no
+    // link, so no component may leave the grant.
+    fn beneath(dir: &OwnedFd, rel: &str) -> OwnedFd {
+        use rustix::fs::{Mode, OFlags};
+        let mut at = dir.try_clone().unwrap();
+        for name in rel.split('/') {
+            at = rustix::fs::openat(
+                &at,
+                name,
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )
+            .unwrap_or_else(|e| panic!("`{rel}` does not resolve beneath its grant: {e}"));
+        }
+        at
+    }
+    let read = |dir: &OwnedFd, rel: &str| {
+        let mut out = Vec::new();
+        fs::File::from(beneath(dir, rel))
+            .read_to_end(&mut out)
+            .unwrap();
+        out
+    };
+    let mode = |dir: &OwnedFd, rel: &str| {
+        fs::File::from(beneath(dir, rel))
+            .metadata()
             .unwrap()
             .permissions()
             .mode()
-            & 0o777,
-        0o555
-    );
-    assert_eq!(
-        fs::metadata(workdir.join("web"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o555
-    );
+            & 0o777
+    };
+
+    // Dotfiles preserved, large payload intact, read-only modes.
+    let web = grant("web");
+    assert_eq!(read(&web, ".svelte-kit/immutable/entry.js"), svelte_entry);
+    assert_eq!(read(&web, ".well-known/security.txt"), security_txt);
+    assert_eq!(read(&web, "app.bundle.js"), big_bundle);
+    assert_eq!(mode(&web, ".svelte-kit/immutable/entry.js"), 0o444);
+    assert_eq!(mode(&web, ".svelte-kit"), 0o555);
+    assert_eq!(mode(&web, "."), 0o555);
+
+    // A root nested under the grant reads beneath it.
+    assert_eq!(read(&grant("pub"), "dist/index.html"), nested_page);
+    // Nothing was linked into the workdir.
+    assert_eq!(fs::read_dir(workdir).unwrap().count(), 0);
 
     // Restore writable permissions so `tempfile::TempDir` cleans up cleanly.
     make_writable(workdir);
+    make_writable(&state);
 }

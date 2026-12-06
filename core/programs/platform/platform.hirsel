@@ -26,6 +26,9 @@ pub type GroupRow: codec + send {
     store: String,
     memory: Option[u64],
     assembly: Bytes,
+    // The staged asset generation the installed release serves (`launcher.Launch.assets`);
+    // none for a release without `deploy.assets` and for groups no deploy installed here.
+    assets: Option[Bytes],
     activation: u64,
     retained: List[Bytes],
     recovery: Option[Recovery],
@@ -99,6 +102,9 @@ pub type DeployRow: codec + send {
     assembly: Bytes,
     image: Bytes,
     old_assembly: Bytes,
+    // NEW's and OLD's asset generations, as `assembly` and `old_assembly`.
+    assets: Option[Bytes],
+    old_assets: Option[Bytes],
     old_binding: Option[Binding],
     old_claim: Option[(u64, Bytes)],
     // A cold owner reserves a live slot and removes the due index until the move decides.
@@ -161,7 +167,8 @@ pub type RequestRow: codec + send {
     fates: Option[places.Fates],
     shown: List[runner.TriggerScanRow],
     gate: Option[launcher.Green],
-    assets_staged: bool
+    // The asset generation the launcher staged for this request, once `AssetsStaged`.
+    assets: Option[Bytes]
 }
 
 // A recording pin (launch.md "Host assembly"): the assembly record a recorded serving
@@ -656,15 +663,27 @@ fn probe_pair(
     t: Tables,
     name: String,
     g: GroupRow,
-) -> Result[(Bytes, u64, Option[u64]), Refused] {
+) -> Result[((Bytes, Option[Bytes]), u64, Option[u64]), Refused] {
     if let Some(d) = st(store.fetch(tx, t.deploys, name))? {
         match d.outcome {
-            Undecided(ProbeNew) => return Ok((clone(d.assembly), d.activation, Some(d.activation))),
-            Undecided(ProbeOld) => return Ok((clone(g.assembly), g.activation, Some(d.activation))),
+            Undecided(
+                ProbeNew,
+            ) => return Ok((
+                (clone(d.assembly), clone(d.assets)),
+                d.activation,
+                Some(d.activation),
+            )),
+            Undecided(
+                ProbeOld,
+            ) => return Ok((
+                (clone(g.assembly), clone(g.assets)),
+                g.activation,
+                Some(d.activation),
+            )),
             _ => (),
         }
     }
-    Ok((clone(g.assembly), g.activation, None))
+    Ok(((clone(g.assembly), clone(g.assets)), g.activation, None))
 }
 
 fn remark(mut tx: store.Tx, t: Tables, name: String) -> Result[(GroupRow, u64), Refused] {
@@ -754,7 +773,10 @@ fn launch_dirty(
                 store.copy_env(t),
                 h.policy.publication_grace_s,
             ),
-            fn(mut tx, call_env) -> Result[(GroupRow, u64, Bytes, u64, Option[u64]), Refused] {
+            fn(
+                mut tx,
+                call_env,
+            ) -> Result[(GroupRow, u64, (Bytes, Option[Bytes]), u64, Option[u64]), Refused] {
                 let (found, gen) = remark(mut tx, call_env.2, call_env.0)?
                 let mut g = found
                 if let Some(recorded) = g.capture_gen {
@@ -773,13 +795,17 @@ fn launch_dirty(
                     g.capture_gen = None
                     st(store.put(mut tx, call_env.2.groups, call_env.0, g))?
                 }
-                let (assembly, activation, witness) = probe_pair(tx, call_env.2, call_env.0, g)?
+                let (
+                    (assembly, assets),
+                    activation,
+                    witness,
+                ) = probe_pair(tx, call_env.2, call_env.0, g)?
                 pin_start(mut tx, call_env.2, g, gen, assembly, call_env.1)?
-                Ok((g, gen, assembly, activation, witness))
+                Ok((g, gen, (assembly, assets), activation, witness))
             },
         )
     }
-    let (g, gen, assembly, activation, witness) = decided(mut h, take made)?
+    let (g, gen, (assembly, assets), activation, witness) = decided(mut h, take made)?
     let c = host_config(h)?
     let req = serving_launch(
         name,
@@ -787,6 +813,7 @@ fn launch_dirty(
         gen,
         activation,
         assembly,
+        assets,
         c.idle_ms,
         None,
         witness,
@@ -853,6 +880,7 @@ fn activate(
         gen,
         g.activation,
         g.assembly,
+        g.assets,
         c.idle_ms,
         None,
         None,
@@ -1481,7 +1509,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
         JournalEnded(incarnation, _) => journal_ended(mut h, incarnation, now.mono_ns),
         WorkerBucketInstalled(conn, opened) => worker_bucket_installed(mut h, conn, opened),
         AssetsNeed(a, digests, done) => assets_needed(mut h, a, digests, done),
-        AssetsStaged(a) => assets_staged(mut h, a, now, mut out),
+        AssetsStaged(a, digest) => assets_staged(mut h, a, digest, now, mut out),
         AssetsFailed(a, why) => assets_failed(mut h, a, why),
         OperatorOffer(_, _, _) => (), // platform_main opens the private handoff.
         ResidentsSampled(conn, take samples) => residents_sampled(mut h, conn, take samples),

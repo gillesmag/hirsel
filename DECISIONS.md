@@ -1,5 +1,6 @@
 # Hirsel decisions
 
+- **2026-12-06, lane 9387 (VC-04).** A start serves its staged assets by the launcher handing the child its own generation's `tree` directory (dedicated children at fd 12 via `HIRSEL_ASSETS`, packed children by `SCM_RIGHTS` on the pack host's Start), and a read-only Dir grant opens its path in that tree before the workdir. This replaces the workdir link, so nothing is written into the workdir and concurrent starts of different releases never share a link. It departs from the 9387r review's "sub-grant per root" wording: one tree descriptor serves a grant at, under or above a staged root, including a nested root (`pub/dist`) under a `pub` grant. Describe and Preview get no tree, and Prepare needs none because its store is isolated. Reversible by reverting the handoff and the `open_read_only` lookup; no persisted format changes.
 - **2026-12-02, lane 30134.** Restart the watched bind reader after a failed `live` call and validate each subsequent probe against the latest committed Store snapshot. Reversible by reverting the worker and its budget accounting.
 - 2026-12-02 (30129). `hirsel.10` adds optional trace context with the standard four-byte option tag. Reversing the layout requires another Wire revision.
 

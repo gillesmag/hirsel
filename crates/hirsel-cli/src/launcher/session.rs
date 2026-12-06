@@ -53,6 +53,10 @@ pub(crate) struct Launch {
     pub(crate) args: Vec<String>,
     pub(crate) mode: Mode,
     pub(crate) recording: Option<Recording>,
+    /// The asset generation (`STATE/assets/generations/<digest>`) whose tree the launcher
+    /// opens and hands the child, so its read-only grants open there before the workdir;
+    /// `None` hands no tree.
+    pub(crate) assets: Option<Vec<u8>>,
 }
 
 impl Launch {
@@ -362,7 +366,8 @@ pub(crate) enum Event {
     SeatStoreDeleted(u64, u64, Vec<u8>),
     WorkerBucketInstalled(u64, bool),
     AssetsNeed(Attempt, Vec<Vec<u8>>, bool),
-    AssetsStaged(Attempt),
+    /// The staged asset generation's digest: `Launch.assets` names it.
+    AssetsStaged(Attempt, Vec<u8>),
     AssetsFailed(Attempt, String),
     CapturePart(Attempt, u64, Vec<u8>, bool),
     CaptureFailed(Attempt, String),
@@ -596,6 +601,7 @@ impl Wire for Launch {
             w.bytes(&recording.id);
             w.bytes(recording.destination.as_bytes());
         });
+        w.option(&self.assets, |w, assets| w.bytes(assets));
     }
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         let group = Group::get(r)?;
@@ -614,6 +620,7 @@ impl Wire for Launch {
                     destination: r.string()?,
                 })
             })?,
+            assets: r.option(|r| r.bytes())?,
         };
         if !launch.valid_archive() {
             return Err(malformed("invalid archive open"));

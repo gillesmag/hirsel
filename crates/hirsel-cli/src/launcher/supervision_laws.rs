@@ -167,6 +167,7 @@ fn start_req(group: Group, image: u8, workdir: &Path, mode: Mode) -> Request {
         args: vec![],
         mode,
         recording: None,
+        assets: None,
     })
 }
 

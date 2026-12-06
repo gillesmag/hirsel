@@ -90,13 +90,17 @@ pub type Recording: codec + send {
 
 // `assembly` is the 32-byte name of the assembly record the child runs. `workdir` is the
 // group's working directory; `args` are the program's arguments after the runtime prefix.
+// `assets` names the staged asset generation (`AssetsStaged`) whose tree the launcher opens
+// and hands the child, so its read-only grants open there before the workdir; `None` hands
+// no tree.
 pub type Launch: codec + send {
     group: Group,
     assembly: Bytes,
     workdir: String,
     args: List[String],
     mode: Mode,
-    recording: Option[Recording]
+    recording: Option[Recording],
+    assets: Option[Bytes]
 }
 
 // What an admission verifies: a recipe R the host attests, streamed in `AdmitData`; a
@@ -556,7 +560,8 @@ pub type Event: codec + send =
     | WorkerBucketInstalled(u64, bool)
     // Missing 32-byte asset blob SHA-256 digests for `StageAssets` attempt A.
     | AssetsNeed(Attempt, List[Bytes], bool)
-    | AssetsStaged(Attempt)
+    // The staged asset generation's digest, which a `Launch.assets` names.
+    | AssetsStaged(Attempt, Bytes)
     | AssetsFailed(Attempt, String)
     | CapturePart(Attempt, u64, Bytes, bool)
     | CaptureFailed(Attempt, String)

@@ -172,6 +172,17 @@ fn install_first(
                 }
                 let mut g = found
                 g.assembly = clone(call_env.3)
+                // A fresh release serves the generation its request staged. An adopted one
+                // was not staged here and serves none.
+                // Hirsel gap: a moved or restored group serves no assets until a deploy
+                // stages them; the generation's blobs do not travel with the Store.
+                g.assets = match call_env.6 {
+                    Some(_) => None,
+                    None => match st(store.fetch(tx, call_env.5.requests, call_env.1.request))? {
+                        Some(row) => clone(row.assets),
+                        None => None,
+                    },
+                }
                 g.activation = 0u64
                 if let Some(adopted) = call_env.6 {
                     let child = adopted.child

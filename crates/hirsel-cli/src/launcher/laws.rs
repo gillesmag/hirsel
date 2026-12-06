@@ -138,6 +138,7 @@ fn launch(image: u8, workdir: &Path, mode: Mode) -> Request {
         args: vec!["app".into()],
         mode,
         recording: None,
+        assets: None,
     })
 }
 
@@ -401,6 +402,7 @@ int main(int argc, char **argv) {
             args: vec![],
             mode: Mode::Serving(generation, serve(0, None)),
             recording: None,
+            assets: None,
         })
     };
     let (first, second) = (start(1), start(2));

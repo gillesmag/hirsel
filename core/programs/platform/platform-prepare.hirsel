@@ -69,6 +69,14 @@ fn prepare_release(
     if let Some(_) = g.retiring {
         return Error(Retiring)
     }
+    // The generation the operator request's `AssetsStaged` named; a class rollout has none.
+    let assets: Option[Bytes] = match view request {
+        Some((d, _)) => match request_row(h, d)? {
+            Some(row) => clone(row.assets),
+            None => None,
+        },
+        None => None,
+    }
     let serving = run_gen(h, name)
     let v = vol_read(h, name)
     if map.contains(h.captures, name)
@@ -104,6 +112,7 @@ fn prepare_release(
                 h.policy.cutover_pause_ms,
                 option.is_some(control),
                 store.copy_env(archive_policy),
+                store.copy_env(assets),
             ),
             fn(mut tx, call_env) -> Result[(launcher.Attempt, bool, u64), Refused] {
                 let w = st(store.fetch(tx, call_env.10.wake, call_env.5))? ?=> |_| Unknown
@@ -148,6 +157,8 @@ fn prepare_release(
                     assembly: clone(call_env.1),
                     image: clone(call_env.4),
                     old_assembly: clone(call_env.8.assembly),
+                    assets: clone(call_env.14),
+                    old_assets: clone(call_env.8.assets),
                     old_binding: None,
                     old_claim: claim_for_generation(call_env.8, old_gen),
                     cold_due: prior_due,
@@ -189,7 +200,7 @@ fn prepare_release(
     let helper = if let Some(selected) = view control {
         list.push(
             mut out,
-            helper_launch(name, g, g.assembly, StoreControlMode(old, clone(selected))),
+            helper_launch(name, g, g.assembly, g.assets, StoreControlMode(old, clone(selected))),
         )
         let mut state = vol_read(h, name)
         state.control = Some(old)
@@ -197,7 +208,7 @@ fn prepare_release(
         dequeue(mut h, name)
         None
     } else {
-        list.push(mut out, helper_launch(name, g, g.assembly, take mode))
+        list.push(mut out, helper_launch(name, g, g.assembly, g.assets, take mode))
         Some(take describer)
     }
     let p = Prep(
@@ -207,6 +218,7 @@ fn prepare_release(
         incarnation: g.incarnation,
         old: old,
         assembly: clone(assembly),
+        assets: take assets,
         image: clone(image_digest),
         target: string.from(target),
         n_place: n_place,
@@ -739,7 +751,8 @@ fn prep_placed(
                     role: launcher.role_of(mode),
                 ))
                 q.stage = Previewing(list.len(q.old_exported))
-                list.push(mut out, helper_launch(name, g, q.assembly, take mode))
+                // NEW's helper runs NEW's release, so it serves NEW's generation.
+                list.push(mut out, helper_launch(name, g, q.assembly, q.assets, take mode))
                 set_prep(mut h, name, Some(take q))
             },
             PlaceRefused(
@@ -794,7 +807,8 @@ fn prep_placed(
                 ))
                 q.stage = PrepareRunning(head)
                 q.scanned = false
-                list.push(mut out, helper_launch(name, g, q.assembly, take mode))
+                // NEW's helper runs NEW's release, so it serves NEW's generation.
+                list.push(mut out, helper_launch(name, g, q.assembly, q.assets, take mode))
                 set_prep(mut h, name, Some(take q))
             } else {
                 prep_fail(mut h, name, take q, "export: an invalid export name", true, mut out)
@@ -1233,6 +1247,7 @@ fn prep_pending(
         c,
         activation,
         p.assembly,
+        p.assets,
         cfg.idle_ms,
         Some(p.old),
         Some(activation),
@@ -1267,6 +1282,8 @@ type Prep {
     incarnation: u64,
     old: u64,
     assembly: Bytes,
+    // NEW's asset generation, which NEW's helper and candidate starts serve.
+    assets: Option[Bytes],
     image: Bytes,
     target: String,
     n_place: u64,

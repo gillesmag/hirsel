@@ -1433,7 +1433,7 @@ fn begin(
                         fates: None,
                         shown: list.new(),
                         gate: None,
-                        assets_staged: false,
+                        assets: None,
                     ),
                 ))?
                 st(store.put(mut tx, call_env.5.active, call_env.6, call_env.0))?

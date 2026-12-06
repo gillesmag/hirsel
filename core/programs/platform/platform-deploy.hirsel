@@ -630,6 +630,7 @@ fn commit_cut(
             candidate,
             installed.activation,
             installed.assembly,
+            installed.assets,
             limits.idle_ms,
             Some(cut.old),
             Some(cut.activation),
@@ -885,6 +886,7 @@ fn drift(
         incarnation: g.incarnation,
         old: cut.old,
         assembly: clone(retry.assembly),
+        assets: clone(retry.assets),
         image: clone(retry.image),
         target: string.new(),
         n_place: 0u64,
@@ -1650,6 +1652,7 @@ fn helper_launch(
     name: String,
     g: GroupRow,
     assembly: Bytes,
+    assets: Option[Bytes],
     take mode: launcher.Mode,
 ) -> launcher.Request {
     Start(launcher.Launch(
@@ -1659,6 +1662,7 @@ fn helper_launch(
         args: list.new(),
         mode: take mode,
         recording: None,
+        assets: clone(assets),
     ))
 }
 

@@ -92,7 +92,7 @@ fn propose_retirement(
         fates: None,
         shown: list.new(),
         gate: None,
-        assets_staged: false,
+        assets: None,
     )
     let written = {
         let t = view h.t

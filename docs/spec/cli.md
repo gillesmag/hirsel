@@ -456,8 +456,11 @@ release in place and the request records an Invalid failure. When `deploy.assets
 declares `[Asset(from: "...", to: "...")]`, the CLI hashes those local trees
 (preserving dotfiles such as `.svelte-kit/`, decoupled from `source_bytes`, and
 refusing symlinks), includes the asset manifest in the registration, streams any
-blobs the host requests on demand, and the launcher stages them read-only into
-`<workdir>/<to>` before release admission. An authorized Wire
+blobs the host requests on demand, and before release admission the launcher
+builds them into an immutable, read-only generation on the host named by the
+manifest's SHA-256. Each start of that release receives that generation's tree, and
+its read-only grants over `<to>` open there, so a failed staging leaves the served
+assets untouched. An authorized Wire
 exchange uses the same frames, request ID and receipt as the Unix socket.
 An ordinary deployment can proceed as soon as policy clears its effects. A hold returns 75. An explicit plan returns 0 at the hold with effect `none`.
 If the target group is already active at the exact submitted recipe and desired release state (bindings, classes, approvals and desired row), the host answers `AlreadyAt { recipe, desired_digest }` immediately without opening an admission or creating a new operation; `hirsel deploy` (including `--wait`, `--json`, `--approve`, and unchanged members of a Stack deploy) exits `0` with outcome `AlreadyAt` and effect `none`. Submitting an already-recorded `--request-id` still replays that request's recorded outcome.

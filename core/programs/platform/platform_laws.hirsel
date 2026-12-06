@@ -1718,6 +1718,7 @@ fn seed_clean(mut r: Rig, n: u64, due: u64) waits {
                             store: string.new(),
                             memory: None,
                             assembly: image(),
+                            assets: None,
                             activation: 1u64,
                             retained: list.new(),
                             recovery: None,

@@ -723,7 +723,7 @@ fn register(
         fates: None,
         shown: list.new(),
         gate: None,
-        assets_staged: false,
+        assets: None,
     )
     let saved = {
         let t = view h.t
@@ -896,7 +896,7 @@ fn create_approved(
                         fates: None,
                         shown: list.new(),
                         gate: None,
-                        assets_staged: false,
+                        assets: None,
                     ),
                 ))?
                 st(store.put(mut tx, call_env.5.active, call_env.3.name, call_env.0))?
@@ -1085,6 +1085,7 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
         store: string.from(spec.store),
         memory: spec.memory,
         assembly: list.new(),
+        assets: None,
         activation: 0u64,
         retained: list.new(),
         recovery: None,

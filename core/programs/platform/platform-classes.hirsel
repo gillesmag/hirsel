@@ -729,7 +729,7 @@ fn class_hold(
         fates: None,
         shown: list.new(),
         gate: None,
-        assets_staged: false,
+        assets: None,
     )
     let saved = {
         let t = view h.t

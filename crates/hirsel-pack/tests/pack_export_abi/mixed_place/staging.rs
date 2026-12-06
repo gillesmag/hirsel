@@ -261,6 +261,7 @@ pub(super) fn exercise(pool: &hirsel_rt_kernel::units::HostPool, starter: &Path)
             &first.plan,
             ExecutionScope {
                 workdir: std::fs::File::open(work.path()).unwrap().into(),
+                assets: None,
                 args: ["--hirsel-activation=0", "--origin", "http://127.0.0.1:1"]
                     .map(|word| word.as_bytes().to_vec())
                     .into(),

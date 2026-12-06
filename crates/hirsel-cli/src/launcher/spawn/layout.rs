@@ -29,7 +29,7 @@ layout!(Stdio {});
 layout!(Application {
     Rights = 3, Control = resolver::SLOT, Telemetry = TELEMETRY_SINK_FD,
     Image = 6, Front = FRONT_SESSION_FD, Places = FIRST_INHERITED_FD,
-    EdgeRights = FIRST_INHERITED_FD + 1, JournalData = 10, JournalControl = 11,
+    EdgeRights = FIRST_INHERITED_FD + 1, JournalData = 10, JournalControl = 11, Assets = 12,
 });
 layout!(Ingress {
     Rights = ingress::RIGHTS_FD, Control = ingress::CONTROL_FD,

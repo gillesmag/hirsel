@@ -1,0 +1,394 @@
+// Laws of `deploy.assets` over the platform law rig: staging gates release admission
+// (docs/spec/cli.md, B10), and the staged generation is what the release's starts serve
+// (docs/spec/hcfg.md, VC-04).
+// B10 static-asset staging law:
+// 1. A Begin carrying `assets: Some(...)` opens `StageAssets` on the launcher before `Admit`,
+//    relays `AssetsNeed` -> `NeedAnswer(AssetBlobKey)`, relays `DataAsk`/`EndAsk` ->
+//    `StageAssetsData`/`StageAssetsEnd`, and on `AssetsStaged` resets the admission deadline and
+//    opens release `Admit` with a fresh attempt.
+// 2. Changing `assets` on a subsequent deploy does NOT fail `same_bindings` and busts `AlreadyAt`.
+// 3. Invalid asset manifest (path traversal `../escape`) is refused immediately before `StageAssets`.
+@test
+fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "web", "t")
+    let blob_hash = digest_of(b"hello-svelte-kit")
+    let manifest = operator.AssetManifest(
+        roots: ["web"],
+        files: [
+            operator.AssetFile(
+                path: "web/.svelte-kit/app.js",
+                digest: clone(blob_hash),
+                len: 16u64,
+            ),
+        ],
+    )
+    let target = must(subject_of(r.h, "web"), "observe web")
+    let mut spec = fixture_policy(r, "web")
+    spec.assets = Some(clone(manifest))
+    let d = request_id(901u64)
+    send(
+        mut r,
+        401u64,
+        BeginAsk(
+            clone(d),
+            take target,
+            AttestedBegin(image_two()),
+            list.new(),
+            list.new(),
+            take spec,
+            false,
+        ),
+    )
+    // Must emit StageAssets first and NOT Admit yet.
+    expect(admits(r) == 0u64, "B10: Admit opened before StageAssets completed")
+    let mut stage_attempt: Option[launcher.Attempt] = None
+    for req in r.asked {
+        if let StageAssets(g, a, workdir, roots, files, _) = req {
+            if g.name == "web" {
+                expect(
+                    workdir == "web"
+                        && list.len(roots) == 1u64
+                        && roots[0u64] == "web"
+                        && list.len(files) == 1u64
+                        && files[0u64].path == "web/.svelte-kit/app.js",
+                    "B10: StageAssets payload mismatch",
+                )
+                stage_attempt = Some(a)
+            }
+        }
+    }
+    let Some(a1) = stage_attempt else {
+        fail("B10: StageAssets was not emitted")
+    }
+    // Launcher requests the missing blob -> host forwards NeedAnswer(AssetBlobKey).
+    let need_ev: List[launcher.Event] = [AssetsNeed(a1, [clone(blob_hash)], true)]
+    feed(mut r, take need_ev)
+    let mut saw_asset_need = false
+    for reply in got_on(r, 401u64) {
+        if let NeedAnswer(_, a, keys, true) = reply {
+            if same_attempt(a, a1) && list.len(keys) == 1u64 {
+                if let AssetBlobKey(h) = keys[0u64] {
+                    saw_asset_need = h == blob_hash
+                }
+            }
+        }
+    }
+    expect(saw_asset_need, "B10: AssetsNeed did not forward NeedAnswer(AssetBlobKey)")
+    // Operator streams DataAsk + EndAsk -> host relays StageAssetsData + StageAssetsEnd.
+    let asked_before = list.len(r.asked)
+    send(mut r, 401u64, DataAsk(clone(d), a1, b"hello-svelte-kit"))
+    send(mut r, 401u64, EndAsk(clone(d), a1))
+    let mut saw_data = false
+    let mut saw_end = false
+    for i in asked_before .. list.len(r.asked) {
+        match r.asked[i] {
+            StageAssetsData(a, chunk) if same_attempt(a, a1) && chunk == b"hello-svelte-kit" => {
+                saw_data = true
+            },
+            StageAssetsEnd(a) if same_attempt(a, a1) => {
+                saw_end = true
+            },
+            _ => (),
+        }
+    }
+    expect(saw_data && saw_end, "B10: DataAsk/EndAsk did not relay StageAssetsData/End")
+    // Advance clock before AssetsStaged -> release Admit gets a fresh attempt and fresh deadline!
+    let after_assets = T0 + 250000u64
+    r.now = Now(wall_ms: after_assets, mono_ns: r.now.mono_ns)
+    let staged_ev: List[launcher.Event] = [AssetsStaged(a1, bytes_of(32u64, 7u8))]
+    feed(mut r, take staged_ev)
+    let Some((a2, Publication(root), deadline2)) = last_admit_deadline(r) else {
+        fail("B10: release Admit did not open after AssetsStaged")
+    }
+    expect(
+        !same_attempt(a1, a2)
+            && root == image_two()
+            && deadline2 == after_assets + DEFAULT_ADMISSION_MS,
+        "B10: release Admit did not receive fresh attempt and reset deadline",
+    )
+    // Verify release_desired_digest changes when assets change (busting AlreadyAt) while same_bindings passes.
+    let g_row = option.unwrap(must(group_row(r.h, "web"), "web row"))
+    let mut spec_a = fixture_policy(r, "web")
+    spec_a.assets = Some(clone(manifest))
+    let mut spec_b = fixture_policy(r, "web")
+    spec_b
+        .assets = Some(operator.AssetManifest(
+        roots: ["web"],
+        files: [
+            operator.AssetFile(
+                path: "web/.svelte-kit/app.js",
+                digest: digest_of(b"v2-bytes"),
+                len: 8u64,
+            ),
+        ],
+    ))
+    expect(
+        same_bindings(r.h, "web", g_row, spec_a) && same_bindings(r.h, "web", g_row, spec_b),
+        "B10: changing assets must not violate same_bindings",
+    )
+    expect(
+        release_desired_digest("web", spec_a, list.new(), list.new())
+            != release_desired_digest("web", spec_b, list.new(), list.new()),
+        "B10: changing assets did not change release_desired_digest",
+    )
+    // Negative control: path traversal in asset manifest is rejected immediately before StageAssets.
+    let mut bad_r = rig(c, rnd, 4u64)
+    add(mut bad_r, "bad", "t")
+    let bad_target = must(subject_of(bad_r.h, "bad"), "observe bad")
+    let mut bad_spec = fixture_policy(bad_r, "bad")
+    bad_spec.assets = Some(operator.AssetManifest(roots: ["../escape"], files: list.new()))
+    send(
+        mut bad_r,
+        402u64,
+        BeginAsk(
+            request_id(902u64),
+            take bad_target,
+            AttestedBegin(image_two()),
+            list.new(),
+            list.new(),
+            take bad_spec,
+            false,
+        ),
+    )
+    let mut saw_stage_bad = false
+    for req in bad_r.asked {
+        if let StageAssets(..) = req {
+            saw_stage_bad = true
+        }
+    }
+    let bad_failed = match status_of(mut bad_r, request_id(902u64)) {
+        Some(FailedPhase(class, _, _)) => class_bytes(class) == class_bytes(InvalidClass),
+        _ => false,
+    }
+    expect(!saw_stage_bad && bad_failed, "B10: traversal asset manifest was not refused")
+    unplug(mut bad_r)
+    unplug(mut r)
+    Ok(())
+}
+
+// VC-04: the generation `AssetsStaged` names is what the release's starts serve. A first
+// deploy's genesis serves it; NEW's helpers, candidate and recovery probe serve NEW's while
+// OLD keeps its own; an install records NEW's, and an abandoned deploy restores OLD's. A hop
+// that drops or swaps one serves a release with another release's assets.
+@test
+fn staged_assets_follow_the_release(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    first_deploy_serves_its_assets(c, rnd)
+    let old_staged = bytes_of(32u64, 5u8)
+    let staged = bytes_of(32u64, 7u8)
+    let (installing, old) = staged_cut(c, rnd, old_staged, staged)
+    let mut i = take installing
+    answer(mut i, old, CutInstalled(2u64, true))
+    expect(
+        rooted_at(i, image_two(), 2u64) && serves(group_assets(i, "g"), staged),
+        "VC-04: the installed group does not record NEW's generation",
+    )
+    unplug(mut i)
+    // Lost with the cutover forwarded and the store still at OLD: NEW's probe is refused,
+    // OLD's pair is probed, and its open abandons NEW with OLD's generation restored.
+    let (lost, _) = staged_cut(c, rnd, old_staged, staged)
+    let mut back = restart_bare(take lost, 4u64)
+    expect(
+        serves(last_serving_assets(back), staged),
+        "VC-04: NEW's recovery probe does not serve NEW's generation",
+    )
+    place_answers(mut back, 1u64)
+    let probe = last(back, "g")
+    finish(mut back, probe, Code(1i32), None)
+    expect(
+        serves(last_serving_assets(back), old_staged),
+        "VC-04: OLD's recovery probe does not serve OLD's generation",
+    )
+    place_answers(mut back, 1u64)
+    expect(
+        rooted_at(back, image(), 1u64) && serves(group_assets(back, "g"), old_staged),
+        "VC-04: an abandoned deploy does not restore OLD's generation",
+    )
+    unplug(mut back)
+    Ok(())
+}
+
+// A Register whose release stages `deploy.assets`: its genesis serves the staged generation,
+// and the first install records it.
+fn first_deploy_serves_its_assets(c: Clock, rnd: Random) waits {
+    let staged = bytes_of(32u64, 9u8)
+    let mut r = rig(c, rnd, 4u64)
+    let mut spec = registration("g", "s1")
+    spec.assets = Some(one_asset())
+    let _ = register_as(mut r, request_id(1u64), take spec)
+    let staged_ev: List[launcher.Event] = [AssetsStaged(staging_attempt(r), clone(staged))]
+    feed(mut r, take staged_ev)
+    let Some((a, _, _)) = last_admit_deadline(r) else {
+        fail("VC-04: the first release's Admit did not open after AssetsStaged")
+    }
+    r.a = a
+    let admit_ev: List[
+        launcher.Event,
+    ] = [Admitted(a, image_two(), summary_of(1u64, 0u64, launcher.no_grants()), "")]
+    feed(mut r, take admit_ev)
+    assembled_new(mut r)
+    expect(
+        serving_at(r, "g", 0u64, image_two()) && serves(last_serving_assets(r), staged),
+        "VC-04: a first deploy's genesis does not serve its staged generation",
+    )
+    answer_opened(mut r, "g", 0u64)
+    expect(
+        serves(group_assets(r, "g"), staged),
+        "VC-04: a first install does not record its staged generation",
+    )
+    unplug(mut r)
+}
+
+// A group serving OLD at gen 1 with `old_staged`, and a deploy of NEW staging `staged`
+// prepared and forwarded: NEW's candidate started and OLD holds the cutover. Gives OLD.
+fn staged_cut(
+    c: Clock,
+    rnd: Random,
+    old_staged: Bytes,
+    staged: Bytes,
+) -> (Rig, launcher.Child) waits {
+    let mut r = rig(c, rnd, 4u64)
+    add(mut r, "g", "t")
+    let made = {
+        let t = view r.h.t
+        let seeded: Bytes = clone(old_staged)
+        store.run(
+            mut r.h.db,
+            None,
+            (store.copy_env(t), take seeded),
+            fn(mut tx, call_env) -> Result[(), Refused] {
+                let mut g = option.unwrap(st(store.fetch(tx, call_env.0.groups, "g"))?)
+                g.assets = Some(clone(call_env.1))
+                st(store.put(mut tx, call_env.0.groups, "g", g))
+            },
+        )
+    }
+    must(decided(mut r.h, take made), "VC-04: seed OLD's generation")
+    op_wake(mut r, "g")
+    answer_opened(mut r, "g", 1u64)
+    let old = last(r, "g")
+    expect(
+        serves(last_serving_assets(r), old_staged),
+        "VC-04: OLD's start does not serve OLD's generation",
+    )
+    r.conns += 1u64
+    let conn = r.conns
+    let d = request_id(conn)
+    let target = must(subject_of(r.h, "g"), "observe g")
+    let mut spec = fixture_policy(r, "g")
+    spec.assets = Some(one_asset())
+    send(
+        mut r,
+        conn,
+        BeginAsk(
+            clone(d),
+            take target,
+            AttestedBegin(image_two()),
+            list.new(),
+            list.new(),
+            take spec,
+            false,
+        ),
+    )
+    r.req = clone(d)
+    r.conn = conn
+    let staged_ev: List[launcher.Event] = [AssetsStaged(staging_attempt(r), clone(staged))]
+    feed(mut r, take staged_ev)
+    let Some((a, _, _)) = last_admit_deadline(r) else {
+        fail("VC-04: release Admit did not open after AssetsStaged")
+    }
+    r.a = a
+    let admit_ev: List[
+        launcher.Event,
+    ] = [Admitted(a, image_two(), summary_of(1u64, 1u64, launcher.no_grants()), "")]
+    feed(mut r, take admit_ev)
+    assembled_new(mut r)
+    helper_answers(mut r, helper_child(old, DescribeMode(a)), describe_answer())
+    old_says(mut r, old, PlaceSnapshot(list.new()))
+    helper_answers(
+        mut r,
+        helper_child(old, PreviewMode(a, list.new())),
+        preview_answer(image_two(), release_two()),
+    )
+    old_says(mut r, old, PlaceExported(1u64, "export-1"))
+    helper_answers(
+        mut r,
+        helper_child(old, PrepareMode(a, "export-1", list.new())),
+        plan_bytes(operator.no_triggers()),
+    )
+    // NEW's helpers run NEW's release, so they serve NEW's generation.
+    for l in r.sent {
+        match l.mode {
+            PreviewMode(_, _)
+                | PrepareMode(
+                    _,
+                    _,
+                    _,
+                ) => expect(
+                serves(l.assets, staged),
+                "VC-04: a helper of NEW does not serve NEW's generation",
+            ),
+            _ => (),
+        }
+    }
+    let go = apply(
+        mut r,
+        Got(Placed(
+            clone(old),
+            PlaceImported(
+                image_two(),
+                runner.ImportedMigration(
+                    digest: digest_of(list.new()),
+                    changes: list.new(),
+                    plan_digest: image_two(),
+                ),
+            ),
+        )),
+    )
+    pump(mut r, take go)
+    expect(
+        serves(last_serving_assets(r), staged),
+        "VC-04: NEW's candidate does not serve the staged generation",
+    )
+    (take r, old)
+}
+
+fn one_asset() -> operator.AssetManifest {
+    operator.AssetManifest(
+        roots: ["web"],
+        files: [operator.AssetFile(path: "web/index.html", digest: digest_of(b"x"), len: 1u64)],
+    )
+}
+
+fn staging_attempt(r: Rig) -> launcher.Attempt {
+    for req in r.asked {
+        if let StageAssets(_, a, _, _, _, _) = req {
+            return a
+        }
+    }
+    fail("VC-04: StageAssets was not emitted")
+}
+
+fn last_serving_assets(r: Rig) -> Option[Bytes] {
+    let mut found: Option[Bytes] = None
+    for l in r.sent {
+        if let ServingMode(_, _) = l.mode {
+            found = clone(l.assets)
+        }
+    }
+    found
+}
+
+fn group_assets(r: Rig, name: String) -> Option[Bytes] waits {
+    match group_row(r.h, name) {
+        Ok(Some(g)) => clone(g.assets),
+        _ => None,
+    }
+}
+
+fn serves(assets: Option[Bytes], want: Bytes) -> bool {
+    match assets {
+        Some(a) => a == want,
+        None => false,
+    }
+}

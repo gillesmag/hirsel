@@ -200,6 +200,7 @@ fn children_inherit_only_their_allowlist() {
             },
         ),
         recording: None,
+        assets: None,
     }));
     rig.until(|e| ended(e, &control));
     check(

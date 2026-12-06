@@ -204,6 +204,7 @@ mod laws {
             args: vec!["app-option".into(), format!("{ARGUMENT}=15,20")],
             mode: Mode::Serving(1, serve_fixture(0, None)),
             recording: None,
+            assets: None,
         };
         Recorder::configure(None, &mut launch);
         assert_eq!(launch.args, ["app-option"]);

@@ -92,6 +92,7 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
             id: id.to_vec(),
             destination: tape.to_str().unwrap().into(),
         }),
+        assets: None,
     };
     let child = start.child();
     let mut events = rig.ask(Request::Start(start));

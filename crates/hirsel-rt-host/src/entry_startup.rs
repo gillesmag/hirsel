@@ -460,6 +460,25 @@ fn receive_places(requirements: &[Requirement]) -> Result<Option<OwnedFd>, Start
     Ok(Some(stream.into()))
 }
 
+/// The staged asset tree the launcher passed (`HIRSEL_ASSETS`). A present but malformed
+/// carrier refuses startup.
+pub(crate) fn receive_assets() -> Result<Option<OwnedFd>, StartupError> {
+    let Some(value) = std::env::var_os(hirsel_core_ids::launch::ASSETS_ENV) else {
+        return Ok(None);
+    };
+    let malformed = StartupError::Exec;
+    let fd = value
+        .to_str()
+        .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|text| text.parse::<i32>().ok())
+        .ok_or_else(|| malformed("HIRSEL_ASSETS is not a descriptor number".to_owned()))?;
+    // SAFETY: F_GETFD only reads the descriptor's flags.
+    if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+        return Err(malformed("the assets descriptor is not open".to_owned()));
+    }
+    Ok(Some(take_inherited(fd)?))
+}
+
 pub fn take_inherited(fd: i32) -> io::Result<OwnedFd> {
     // SAFETY: fcntl only marks the descriptor; ownership is taken once it is known open.
     if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
@@ -486,6 +505,7 @@ pub(crate) unsafe fn open_slots(
     mut inherited_store: Option<OwnedFd>,
     isolated: Option<&std::path::Path>,
     workdir: Option<BorrowedFd<'_>>,
+    assets: Option<BorrowedFd<'_>>,
 ) -> Result<DirectorySlots, StartupError> {
     let mut slots = DirectorySlots::default();
     let isolated_handle = isolated
@@ -545,7 +565,7 @@ pub(crate) unsafe fn open_slots(
                 .map_err(|error| directory_error(&path, error))?
         } else if rights != 0 {
             let path = Path::new(std::ffi::OsStr::from_bytes(slot));
-            let fd = directory_grant::open_in(workdir, path)
+            let fd = directory_grant::open_read_only(workdir, assets, path)
                 .map_err(|error| read_only_error(path, error))?;
             exposes(&fd, path)?;
             os.adopt(fd).map_err(|error| directory_error(path, error))?

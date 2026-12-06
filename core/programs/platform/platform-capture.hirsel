@@ -356,6 +356,7 @@ fn capture_ended(
                     fence,
                     g.activation,
                     recording,
+                    g.assets,
                     0u64,
                     None,
                     None,

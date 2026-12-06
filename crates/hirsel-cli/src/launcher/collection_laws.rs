@@ -339,6 +339,7 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
         args: vec!["app".into()],
         mode: Mode::Serving(1, serve(1, None)),
         recording: None,
+        assets: None,
     });
     write_requests(&mut peer, &[Request::Collect(vec![]), start, bind.clone()]);
     launcher.turn(Duration::ZERO).unwrap();

@@ -1102,6 +1102,7 @@ fn serving_launch(
     gen: u64,
     activation: u64,
     assembly: Bytes,
+    assets: Option[Bytes],
     idle: u64,
     candidate: Option[u64],
     witness: Option[u64],
@@ -1145,6 +1146,7 @@ fn serving_launch(
         args: clone(g.args),
         mode: mode,
         recording: take recording,
+        assets: clone(assets),
     ))
 }
 
@@ -1383,6 +1385,7 @@ fn accept(
         gen,
         g.activation,
         g.assembly,
+        g.assets,
         c.idle_ms,
         None,
         None,

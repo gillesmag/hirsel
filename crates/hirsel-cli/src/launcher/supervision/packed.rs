@@ -175,6 +175,7 @@ impl PackHost {
         sent
     }
 
+    #[expect(clippy::too_many_arguments, reason = "packed start context")]
     fn order_start(
         &mut self,
         poll: &Readiness,
@@ -183,6 +184,7 @@ impl PackHost {
         scratch: PathBuf,
         bucket: Option<&super::super::seat::Credentials>,
         journal: Option<(UnixStream, UnixStream)>,
+        assets: Option<OwnedFd>,
     ) -> io::Result<StartTokens> {
         let Mode::Serving(_, serve) = &launch.mode else {
             unreachable!("a packed start is a serving launch")
@@ -239,6 +241,7 @@ impl PackHost {
                     .iter()
                     .flat_map(|(data, control)| [data.as_raw_fd(), control.as_raw_fd()]),
             )
+            .chain(assets.iter().map(AsRawFd::as_raw_fd))
             .chain(self.dev_store.iter().map(AsRawFd::as_raw_fd))
             .collect();
         let prepared = PreparedChild {
@@ -273,6 +276,7 @@ impl PackHost {
             places: hub.is_some(),
             resolver: instance,
             journal: has_journal,
+            assets: assets.is_some(),
             dev_store: self.dev_store.is_some(),
         }));
         if hirsel_rt_kernel::wake_phases::enabled()
@@ -306,6 +310,15 @@ impl Drop for PackHost {
     }
 }
 
+/// A launch handed back for a dedicated process, with the journal streams and asset tree
+/// it was offered.
+type Unpacked = (
+    Launch,
+    Image,
+    Option<(UnixStream, UnixStream)>,
+    Option<OwnedFd>,
+);
+
 impl ChildSupervisor {
     /// Serve packed Places in a pack host process of the executable at `program`.
     pub(in crate::launcher) fn supervise_pack_host(&mut self, program: PathBuf, cwd: PathBuf) {
@@ -327,15 +340,17 @@ impl ChildSupervisor {
     /// module and the launch needs nothing only a process has: a recording, the
     /// launcher's resolver service, or launch words its native entry parses.
     /// Any other launch is handed back for a dedicated process.
+    #[expect(clippy::too_many_arguments, reason = "packed start context")]
     pub(super) fn start_packed(
         &mut self,
         poll: &Readiness,
         launch: Launch,
         image: Image,
         journal: Option<(UnixStream, UnixStream)>,
+        assets: Option<OwnedFd>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
-    ) -> Option<(Launch, Image, Option<(UnixStream, UnixStream)>)> {
+    ) -> Option<Unpacked> {
         let packs = matches!(launch.mode, Mode::Serving(..))
             && launch.recording.is_none()
             && image.place().is_some()
@@ -354,10 +369,18 @@ impl ChildSupervisor {
                 );
                 return None;
             }
-            return Some((launch, image, journal));
+            return Some((launch, image, journal, assets));
         };
         let child = launch.child();
-        match pack.order_start(poll, launch, &image, scratch, self.bucket.as_ref(), journal) {
+        match pack.order_start(
+            poll,
+            launch,
+            &image,
+            scratch,
+            self.bucket.as_ref(),
+            journal,
+            assets,
+        ) {
             Ok(tokens) => {
                 if let Some(token) = tokens.secret {
                     self.tokens

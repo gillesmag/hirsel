@@ -49,6 +49,10 @@ pub const COMPILER_WORKER_ENV: &str = "HIRSEL_LAUNCH_COMPILER";
 /// The platform host's `places` stream: the decimal number of an inherited
 /// descriptor, a connected Unix stream socket (launch.md "Launcher services").
 pub const PLACES_ENV: &str = "HIRSEL_PLACES";
+/// The staged asset generation a start serves (`deploy.assets`): the decimal number of an
+/// inherited descriptor, the generation's read-only `tree` directory. A read-only Dir grant
+/// whose path names a directory in that tree opens it there (docs/spec/hcfg.md, VC-04).
+pub const ASSETS_ENV: &str = "HIRSEL_ASSETS";
 /// CAP-4 grant names in runtime ABI order.
 pub const GRANT_NAMES: [&str; 21] = [
     "Dir",

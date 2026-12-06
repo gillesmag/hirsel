@@ -138,6 +138,9 @@ pub(super) struct Start {
     pub(super) places: bool,
     pub(super) resolver: Option<resolver::Instance>,
     pub(super) journal: bool,
+    /// The staged asset tree the Place's read-only Dir grants open in first, sent after
+    /// the journal's streams.
+    pub(super) assets: bool,
     /// Dev sends its already opened Store as the last descriptor in the order.
     pub(super) dev_store: bool,
 }
@@ -226,6 +229,7 @@ impl Wire for Order {
                 w.bool(start.places);
                 w.option(&start.resolver, |w, instance| w.bytes(instance));
                 w.bool(start.journal);
+                w.bool(start.assets);
                 w.bool(start.dev_store);
             }
             Self::Stop(child) => {
@@ -272,6 +276,7 @@ impl Wire for Order {
                         .map_err(|_| malformed("resolver instance"))
                 })?,
                 journal: r.bool()?,
+                assets: r.bool()?,
                 dev_store: r.bool()?,
             })),
             2 => Self::Stop(Child::get(r)?),
@@ -547,6 +552,7 @@ impl Host<'_> {
         places: Option<OwnedFd>,
         seat: Option<SeatRights>,
         resolver: Resolver,
+        assets: Option<OwnedFd>,
         dev_store: Option<OwnedFd>,
     ) -> Result<(), Error> {
         let child = start.launch.child();
@@ -593,6 +599,7 @@ impl Host<'_> {
             .with_move_envelope(serve.move_envelope.clone());
         let scope = ExecutionScope {
             workdir: File::open(&start.launch.workdir)?.into(),
+            assets,
             args: program_arguments(&start.launch, serve.activation),
             launch,
             // As for a dedicated child, whose standard streams are /dev/null.
@@ -670,6 +677,8 @@ impl Host<'_> {
         Ok(())
     }
 
+    // Hirsel gap: a hot Stage keeps the asset tree the head was started with; a new
+    // generation reaches a packed Place only through a cold start.
     fn stage(&mut self, runtime: &mut ContainedWorker, stage: &Stage) -> Result<(), Unstaged> {
         let failed = |error: Error| Unstaged::Failed(error.to_string());
         if !self.places.contains_key(&stage.child) {
@@ -792,6 +801,10 @@ impl Host<'_> {
                             ))
                         })
                         .transpose()?;
+                    let assets = start
+                        .assets
+                        .then(|| rights.next().ok_or_else(absent))
+                        .transpose()?;
                     let dev_store = start
                         .dev_store
                         .then(|| rights.next().ok_or_else(absent))
@@ -813,7 +826,8 @@ impl Host<'_> {
                         .map_err(Error::from)
                         .and_then(|seat| {
                             self.start(
-                                runtime, *start, control, front, places, seat, resolver, dev_store,
+                                runtime, *start, control, front, places, seat, resolver, assets,
+                                dev_store,
                             )
                         });
                     if let Err(error) = started {

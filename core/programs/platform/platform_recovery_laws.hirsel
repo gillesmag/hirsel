@@ -68,6 +68,8 @@ pub fn hand_install_catalog(
                         assembly: clone(call_env.0.new),
                         image: list.new(),
                         old_assembly: clone(g.assembly),
+                        assets: None,
+                        old_assets: None,
                         old_binding: Some(clone(hosted_binding)),
                         old_claim: None,
                         cold_due: None,

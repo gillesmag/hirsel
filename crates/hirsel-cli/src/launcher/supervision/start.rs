@@ -129,8 +129,27 @@ impl ChildSupervisor {
         let scratch = self.scratch_of(&launch.group);
         Some(match program {
             ChildProgram::Application(image) => {
-                let (launch, image, journal) =
-                    self.start_packed(poll, launch, image, journal, pending_signal, notices)?;
+                // The child is handed its own generation's tree, which its read-only Dir
+                // grants open in first. A describing or previewing child binds no grant.
+                let assets = match (&launch.mode, &launch.assets) {
+                    (Mode::Describe(_) | Mode::Preview(..), _) | (_, None) => None,
+                    (_, Some(digest)) => {
+                        let state = self.scratch.parent().expect("host state contains scratch");
+                        match crate::launcher::assets::open_tree(state, digest) {
+                            Ok(tree) => Some(tree),
+                            Err(why) => return Some(Err(io::Error::other(why))),
+                        }
+                    }
+                };
+                let (launch, image, journal, assets) = self.start_packed(
+                    poll,
+                    launch,
+                    image,
+                    journal,
+                    assets,
+                    pending_signal,
+                    notices,
+                )?;
                 spawn_child(
                     poll,
                     self.cgroup_root.as_deref(),
@@ -142,6 +161,7 @@ impl ChildSupervisor {
                     self.sinks.as_ref(),
                     self.bucket.as_ref(),
                     journal,
+                    assets,
                     #[cfg(test)]
                     self.stderr.as_ref(),
                 )

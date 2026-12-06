@@ -221,7 +221,8 @@ session_wire!(Event, "event tag", w, r;
         let digests = (0..n).map(|_| r.bytes()).collect::<io::Result<_>>()?;
         Self::AssetsNeed(a, digests, r.bool()?)
     },
-    34 => AssetsStaged(a) { a.put(w); } => Self::AssetsStaged(Attempt::get(r)?),
+    34 => AssetsStaged(a, digest) { a.put(w); w.bytes(digest); }
+        => Self::AssetsStaged(Attempt::get(r)?, r.bytes()?),
     36 => CapturePart(a, offset, part, last) { a.put(w); w.u64(*offset); w.bytes(part); w.bool(*last); }
         => Self::CapturePart(Attempt::get(r)?, r.u64()?, r.bytes()?, r.bool()?),
     37 => CaptureFailed(a, why) { a.put(w); w.bytes(why.as_bytes()); } => Self::CaptureFailed(Attempt::get(r)?, r.string()?),

@@ -321,6 +321,7 @@ pub(super) fn spawn_child(
     sinks: Option<&super::telemetry::Sinks>,
     bucket: Option<&super::seat::Credentials>,
     journal: Option<(UnixStream, UnixStream)>,
+    assets: Option<OwnedFd>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
     let workdir = match &image.edge {
@@ -409,6 +410,14 @@ pub(super) fn spawn_child(
             Conn::new(poll, ours)?,
             params.clone(),
         ));
+    }
+    if let Some(tree) = assets {
+        let slot = Application::Assets;
+        slots.push((tree, slot));
+        command.env(
+            hirsel_core_ids::launch::ASSETS_ENV,
+            slot.number().to_string(),
+        );
     }
     let mut rights = Vec::new();
     if !image.sealed.is_empty() && !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) {

@@ -576,7 +576,7 @@ fn asset_staging(
     let Ok(Some(row)) = request_row(h, d) else {
         return false
     }
-    if row.assets_staged {
+    if option.is_some(row.assets) {
         return false
     }
     let Some(manifest) = request_assets(row.begin) else {
@@ -651,6 +651,7 @@ fn assets_needed(mut h: Host, a: launcher.Attempt, digests: List[Bytes], done: b
 fn assets_staged(
     mut h: Host,
     a: launcher.Attempt,
+    digest: Bytes,
     now: Now,
     mut out: List[launcher.Request],
 ) waits {
@@ -680,14 +681,14 @@ fn assets_staged(
         store.run(
             mut h.db,
             None,
-            (store.copy_env(d.request), store.copy_env(t), deadline),
+            (store.copy_env(d.request), store.copy_env(t), deadline, store.copy_env(digest)),
             fn(mut tx, env) -> Result[(launcher.Attempt, RequestRow), Refused] {
                 let pending = st(store.fetch(tx, env.1.requests, env.0))? ?=> |_| Missing("request")
                 let mut row: RequestRow = clone(pending)
                 if let Done(_) = row.status {
                     return Error(Missing("request"))
                 }
-                row.assets_staged = true
+                row.assets = Some(clone(env.3))
                 row.attempt = fresh_attempt(mut tx, env.1)?
                 row.deadline_ms = env.2
                 st(store.put(mut tx, env.1.requests, env.0, clone(row)))?
@@ -1147,7 +1148,7 @@ fn template_describe(
         fail_request(mut h, adm.request, UnknownGroupClass, "the group was removed")
         return
     }
-    list.push(mut out, helper_launch(name, g, key, DescribeMode(adm.attempt)))
+    list.push(mut out, helper_launch(name, g, key, None, DescribeMode(adm.attempt)))
     adm.stage = Describing(clone(key))
     let mut v = vol_read(h, name)
     v.admit = Some(take adm)

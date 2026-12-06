@@ -77,6 +77,7 @@ cat aborted
                 },
             ),
             recording: None,
+            assets: None,
         })
     };
     // Only assembly 0 is available. The control start must work even when the
