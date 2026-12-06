@@ -27,16 +27,19 @@ pub(super) fn store(
         (_, Some(install)) => install.join("core-packages"),
         _ => {
             let root = hirsel_pkg::user_config::compiler_store()?;
+            let store = Store::cas(&root)?;
             if !product {
-                let store = Store::cas(&root)?;
                 return Ok((root, store));
             }
-            Store::cas(&root)?;
-            root.join(if command == "image" {
+            // The products live in the content store's root, so they hold
+            // its lock for `cache clean`.
+            let path = root.join(if command == "image" {
                 "products/image"
             } else {
                 "products"
-            })
+            });
+            let products = store.product_within(&path)?;
+            return Ok((path, products));
         }
     };
     let store = if install.is_some() || product {

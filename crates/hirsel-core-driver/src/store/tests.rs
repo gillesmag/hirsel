@@ -348,3 +348,90 @@ fn paired_body_copy_forward_keeps_ir_across_generation_flips() {
         b"module-ir"
     );
 }
+
+/// Law (VC-03, VC-12): a content store root that exists is claimed or
+/// claimable at its next open, `cache clean` never runs beside an open
+/// store, and a clean or an open killed at any step is finished by the next
+/// clean, which leaves neither a root nor a trash directory. Bugs: `clean`
+/// renamed the root from under a live writer, whose next temporary
+/// recreated it without `FORMAT`, so every later clean refused the store;
+/// a clean killed while deleting left the store under a random sibling
+/// that no cache command saw. Buck target: hirsel-core-driver unittest.
+#[test]
+fn clean_never_runs_beside_an_open_store_and_finishes_after_any_kill() {
+    use super::collect::{self, KILL_AFTER};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    let trash = dir.path().join("store.trash");
+    let populate = || {
+        let store = Store::cas(&root).unwrap();
+        fs::create_dir_all(root.join("images/a")).unwrap();
+        fs::write(root.join("images/a/image"), [7u8; 4096]).unwrap();
+        fs::create_dir_all(root.join("links")).unwrap();
+        fs::write(root.join("links/slot"), [1u8; 10]).unwrap();
+        drop(store.scratch().unwrap());
+    };
+    let gone = |why: String| {
+        assert!(
+            !root.exists() && !trash.exists(),
+            "{why}: left {:?}",
+            fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect::<Vec<_>>()
+        );
+    };
+
+    // A writer open across a clean: the clean refuses and changes nothing,
+    // the writer's next temporary lands in its claimed root, and once the
+    // writer closes, a clean removes the store.
+    populate();
+    let writer = Store::cas(&root).unwrap();
+    let refused = collect::clean(&root).expect_err("a clean beside an open store");
+    assert!(refused.to_string().contains("store in use"), "{refused}");
+    drop(writer.scratch().unwrap());
+    assert!(root.join("FORMAT").is_file() && root.join("images/a/image").is_file());
+    drop(writer);
+    collect::clean(&root).unwrap();
+    gone("after the writer closed".into());
+
+    // An open killed at each of its steps.
+    for n in 0.. {
+        KILL_AFTER.set(Some(n));
+        let opened = Store::cas(&root);
+        KILL_AFTER.set(None);
+        let finished = opened.is_ok();
+        drop(opened);
+        if let Err(e) = collect::clean(&root) {
+            panic!("an open killed after {n} steps: {e}");
+        }
+        gone(format!("an open killed after {n} steps"));
+        if finished {
+            break;
+        }
+    }
+
+    // A clean killed at each of its steps, then a writer opening and
+    // closing the store before the next clean.
+    for n in 0.. {
+        populate();
+        KILL_AFTER.set(Some(n));
+        let cleaned = collect::clean(&root);
+        KILL_AFTER.set(None);
+        if n == 1 {
+            // Killed before deleting anything from the trash: it holds the
+            // whole store, `FORMAT`, the image and the link slot.
+            assert!(cleaned.is_err() && !root.exists());
+            assert_eq!(collect::stats(&root).unwrap().trash_bytes, 15 + 4096 + 10);
+        }
+        drop(Store::cas(&root).unwrap());
+        if let Err(e) = collect::clean(&root) {
+            panic!("a clean killed after {n} steps: {e}");
+        }
+        gone(format!("a clean killed after {n} steps"));
+        if cleaned.is_ok() {
+            break;
+        }
+    }
+}

@@ -319,6 +319,11 @@ pub struct Store {
     /// The principal whose mappings this store's entries carry: `LOCAL`, or
     /// the key id of the builder a std side was received from.
     origin: [u8; 32],
+    /// A content store's shared identity lock (`collect::hold`), which keeps
+    /// `cache clean` from renaming the root while this store is open. It is
+    /// the last field so it is released after `own`, whose last drop
+    /// commits packs into the root.
+    lock: Option<Arc<File>>,
 }
 
 /// Whose key vouches for a store's packs.
@@ -455,16 +460,40 @@ impl Store {
         Self::cas_artifact(root)
     }
 
+    /// Open the store at `root`, creating it. A content store first takes
+    /// its identity lock shared (`collect::hold`), then claims the root
+    /// (`collect::claim`): `cache clean`, which takes the lock exclusive,
+    /// never runs while it is open.
     fn open(root: &Path, trust: Trust) -> io::Result<Self> {
-        let store = Self::flat(root, None, trust);
-        std::os::unix::fs::DirBuilderExt::mode(fs::DirBuilder::new().recursive(true), 0o700)
+        let mut store = Self::flat(root, None, trust);
+        let mut directories = fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(directories.recursive(true), 0o700);
+        if trust == Trust::Cache {
+            if let Some(parent) = root.parent() {
+                directories
+                    .create(parent)
+                    .map_err(|e| store.failed(parent, e))?;
+            }
+            store.lock = Some(Arc::new(collect::hold(root)?));
+        }
+        directories
             .create(root)
             .map_err(|e| store.failed(root, e))?;
+        #[cfg(test)]
+        collect::step()?;
         if trust == Trust::Cache {
-            collect::claim(root)?;
+            collect::claim(&store)?;
         }
         store.sweep()?;
         Ok(store)
+    }
+
+    /// The product store at `path` inside this content store's root
+    /// (`products`), holding this store's identity lock while it is open.
+    pub fn product_within(&self, path: &Path) -> io::Result<Self> {
+        let mut product = Self::new(path)?;
+        product.lock = self.lock.clone();
+        Ok(product)
     }
 
     fn flat(root: &Path, records: Option<Arc<check_records::Records>>, trust: Trust) -> Self {
@@ -477,6 +506,7 @@ impl Store {
             image: false,
             shipped: None,
             origin: hpack::LOCAL,
+            lock: None,
         }
     }
 
@@ -544,22 +574,24 @@ impl Store {
     /// Create `make(path)` under `tmp` and lock what `open(path)` returns,
     /// retrying when a concurrent sweep removed it before the lock: a sweep
     /// may remove it before `open` finds it, or before the lock holds it.
+    /// `tmp` is made inside the root and never the root itself, so a store
+    /// whose root is gone fails here rather than recreating it unclaimed.
     fn locked<T>(
         &self,
         make: impl Fn(&Path) -> io::Result<T>,
         open: impl Fn(&Path, &T) -> io::Result<File>,
     ) -> io::Result<(PathBuf, T, File)> {
+        let tmp = self.root.join(TMP);
+        match fs::create_dir(&tmp) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                return Err(self.failed(&tmp, e));
+            }
+            _ => {}
+        }
         loop {
             let path = self.tmp_name();
             let at = |e| self.failed(&path, e);
-            let made = match make(&path) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    let tmp = self.root.join(TMP);
-                    fs::create_dir_all(&tmp).map_err(|e| self.failed(&tmp, e))?;
-                    continue;
-                }
-                made => made.map_err(at)?,
-            };
+            let made = make(&path).map_err(at)?;
             #[cfg(test)]
             let window = SWEEP_BEFORE_LOCK.take();
             #[cfg(test)]
