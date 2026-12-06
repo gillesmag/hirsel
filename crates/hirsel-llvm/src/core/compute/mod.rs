@@ -1,8 +1,9 @@
 //! The Wasm32 compute path of V2: CoreIR lowered through LLVM to Wasm, reachable
 //! only from the gate harnesses until it replaces the C path.
 //!
-//! [`lower`] takes a closed module whose functions are all D (W2) and emits each
-//! as an ordinary function (W3), then the closing unit (P5). A module this path
+//! [`lower`] takes a closed module, classified D or F (W2), and emits each D
+//! function as an ordinary function (W3) and each F function as a step function
+//! over its frame (W4), then the closing unit (P5). A module this path
 //! does not lower yet is refused whole, naming the lane that owns what it needs;
 //! there is no per-function fallback.
 
@@ -117,8 +118,9 @@ fn is_map(op: RtOp) -> bool {
 }
 
 /// The functions the exports reach (all of them when there are none): what is
-/// lowered, and what the drop plan covers.
-fn live(input: &Input<'_>) -> BTreeSet<FuncId> {
+/// lowered, and what the drop plan covers. A drop reaches the hooks of every
+/// type its worklist can walk to (`classes.drop_hooks`).
+fn live(input: &Input<'_>, classes: &classify::Classification) -> BTreeSet<FuncId> {
     let module = input.module;
     let mut pending: Vec<FuncId> = if input.exports.is_empty() {
         (0..module.functions.len() as u32).map(FuncId).collect()
@@ -138,7 +140,8 @@ fn live(input: &Input<'_>) -> BTreeSet<FuncId> {
                 pending.push(target);
             }
         }
-        for inst in &body.insts {
+        for (i, inst) in body.insts.iter().enumerate() {
+            pending.extend(classes.drop_hooks.get(&(f, i)).into_iter().flatten());
             let ty = match *inst {
                 Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } => {
                     pending.push(function);
@@ -163,11 +166,24 @@ fn live(input: &Input<'_>) -> BTreeSet<FuncId> {
     live
 }
 
-/// The other lanes' refusals, found before any code is emitted: the highest
-/// owner wins (L3f).
-fn prescan(input: &Input<'_>, live: &BTreeSet<FuncId>) -> Lower<()> {
+/// The refusals found before any code is emitted: the highest owner wins.
+/// Frames carry words (W4.1), so a vector may not live in an F function or
+/// cross a code pointer's call.
+fn prescan(
+    input: &Input<'_>,
+    classes: &classify::Classification,
+    live: &BTreeSet<FuncId>,
+) -> Lower<()> {
     let module = input.module;
-    let classes = classify::classify(module, g0_options());
+    let vector = |t: &Ty| matches!(t, Ty::Vector(_));
+    let signature_vector = |f: FuncId| {
+        let sig = &module.signatures[module.functions[f.index()].signature.index()];
+        sig.results.iter().any(vector)
+            || sig
+                .params
+                .iter()
+                .any(|p| matches!(p, Param::Value(t) if vector(t)))
+    };
     let mut found: Option<(Owner, String)> = None;
     let mut note = |owner: Owner, reason: String| {
         if found.as_ref().is_none_or(|(o, _)| owner > *o) {
@@ -178,29 +194,23 @@ fn prescan(input: &Input<'_>, live: &BTreeSet<FuncId>) -> Lower<()> {
         let f = &module.functions[id.index()];
         let Some(body) = &f.body else { continue };
         let name = || module.render_instance(f.instance);
-        if classes.form(id) == Some(classify::Form::F) {
-            let why = classes.reason.get(&id).map(|r| format!("{:?}", r.cause()));
-            note(
-                Owner::L3f,
-                format!("{} is F ({})", name(), why.unwrap_or_default()),
-            );
+        let holds = body.values.iter().any(vector)
+            || body
+                .slots
+                .iter()
+                .chain(body.addresses.iter().map(|a| &a.ty))
+                .any(|t| matches!(t, PlaceTy::Value(t) if vector(t)));
+        if holds && classes.form(id) == Some(classify::Form::F) {
+            note(Owner::L3f, format!("{} is F and holds a vector", name()));
         }
         for inst in &body.insts {
-            match *inst {
-                Inst::FunctionRef { .. } | Inst::DescriptorRef { .. } => {
-                    note(Owner::L3f, format!("{} takes a code pointer", name()))
-                }
-                Inst::Read {
-                    mode: ReadMode::DescriptorCode | ReadMode::ClosureCode,
-                    ..
-                } => note(Owner::L3f, format!("{} reads a code pointer", name())),
-                Inst::Call { call } => match body.calls[call.index()].callee {
-                    Callee::Indirect(_) | Callee::PackExport(_) => {
-                        note(Owner::L3f, format!("{} calls indirectly", name()))
-                    }
-                    _ => {}
-                },
-                _ => {}
+            if let Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } = *inst
+                && signature_vector(function)
+            {
+                note(
+                    Owner::L3f,
+                    format!("{} takes a code pointer over a vector", name()),
+                );
             }
         }
     }
@@ -235,15 +245,16 @@ fn sites(module: &Module) -> BTreeMap<(u32, u32), u64> {
 /// Lowers `input` into `sink`: the module's statics, each live D function, the
 /// closing unit, then the declarations they name.
 pub(in crate::core) fn lower(input: &Input<'_>, sink: &mut dyn Sink) -> Lower<()> {
-    let live = live(input);
-    prescan(input, &live)?;
+    let plan = dform::Plan::new(input.module);
+    let live = live(input, &plan.classes);
+    prescan(input, &plan.classes, &live)?;
     let sites = sites(input.module);
     let mut unit = close::Unit::default();
     close::statics(input, sink)?;
     for &f in &live {
-        dform::function(input, &sites, f, sink, &mut unit)?;
+        dform::function(input, &plan, &sites, f, sink, &mut unit)?;
     }
-    close::close(input, sink, &mut unit)?;
+    close::close(input, &plan, sink, &mut unit)?;
     let attrs = FnAttrs {
         nounwind: true,
         ..FnAttrs::default()

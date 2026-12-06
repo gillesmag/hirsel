@@ -228,6 +228,16 @@ pub struct Classification {
     /// W2.3's `slots` and `depth`, for functions not F by cycle, hook or class.
     pub slots: BTreeMap<FuncId, u64>,
     pub depth: BTreeMap<FuncId, u64>,
+    /// The functions whose code pointer is taken.
+    pub taken: BTreeSet<FuncId>,
+    /// The `Drop` and `Release` instructions, by function and instruction
+    /// index, whose type can reach a hook: frame transfers (W6.2).
+    pub hook_drops: BTreeSet<(FuncId, usize)>,
+    /// The hooks each `Drop`, `Release` or environment `Alloc` can enter, by
+    /// function and instruction index: what lowering one makes reachable.
+    pub drop_hooks: BTreeMap<(FuncId, usize), BTreeSet<FuncId>>,
+    /// Every hook a hook drop can enter: each needs a step entry.
+    pub hooks: BTreeSet<FuncId>,
 }
 
 impl Classification {
@@ -313,6 +323,10 @@ struct Graph {
     frame: Vec<bool>,
     pack: Vec<bool>,
     classes: Vec<(WasmType, Class)>,
+    taken: BTreeSet<FuncId>,
+    hook_drops: BTreeSet<(FuncId, usize)>,
+    drop_hooks: BTreeMap<(FuncId, usize), BTreeSet<FuncId>>,
+    hooks: BTreeSet<FuncId>,
 }
 
 fn graph(module: &Module, recipes: &[RecipeRow], options: Options) -> Graph {
@@ -370,6 +384,8 @@ fn graph(module: &Module, recipes: &[RecipeRow], options: Options) -> Graph {
     let mut edges = vec![Vec::new(); n];
     let mut frame = vec![false; n];
     let mut pack = vec![false; n];
+    let (mut hook_drops, mut all_hooks) = (BTreeSet::new(), BTreeSet::new());
+    let mut drop_hooks = BTreeMap::new();
     for (f, body) in bodies() {
         let out = &mut edges[f.index()];
         for call in &body.calls {
@@ -385,7 +401,7 @@ fn graph(module: &Module, recipes: &[RecipeRow], options: Options) -> Graph {
                 Callee::Runtime(_) => {}
             }
         }
-        for inst in &body.insts {
+        for (i, inst) in body.insts.iter().enumerate() {
             let ty = match *inst {
                 Inst::Drop { ty, .. } | Inst::Release { ty, .. } => TypeRef(ty.0),
                 Inst::Alloc {
@@ -400,7 +416,12 @@ fn graph(module: &Module, recipes: &[RecipeRow], options: Options) -> Graph {
             }
             if !hooks.is_empty() {
                 frame[f.index()] = true;
-                out.extend(hooks.into_iter().map(Target::Func));
+                if !matches!(inst, Inst::Alloc { .. }) {
+                    hook_drops.insert((f, i));
+                }
+                all_hooks.extend(hooks.iter().copied());
+                out.extend(hooks.iter().copied().map(Target::Func));
+                drop_hooks.insert((f, i), hooks);
             }
         }
         out.sort();
@@ -411,6 +432,10 @@ fn graph(module: &Module, recipes: &[RecipeRow], options: Options) -> Graph {
         frame,
         pack,
         classes,
+        taken,
+        hook_drops,
+        drop_hooks,
+        hooks: all_hooks,
     }
 }
 
@@ -698,5 +723,9 @@ pub fn classify(module: &Module, options: Options) -> Classification {
         classes: classes.into_iter().collect(),
         slots,
         depth,
+        taken: graph.taken,
+        hook_drops: graph.hook_drops,
+        drop_hooks: graph.drop_hooks,
+        hooks: graph.hooks,
     }
 }

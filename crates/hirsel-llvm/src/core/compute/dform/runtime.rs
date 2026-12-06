@@ -179,8 +179,8 @@ impl Dfn<'_, '_> {
                 ),
             );
         }
-        let sig = signature(module, g);
-        let site = inherits(module, g);
+        let site = self.plan.takes_site(module, g);
+        let sig = signature(module, g, site);
         let mut values = Vec::with_capacity(sig.params.len());
         for (k, &a) in args.iter().enumerate() {
             let (x, t) = self.arg(a);

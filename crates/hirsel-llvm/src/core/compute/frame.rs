@@ -1,0 +1,700 @@
+//! The frame form (W4–W7): F functions as step functions over `activations[]`,
+//! code pointers and descriptors, thunks into D functions, and hook drops.
+//!
+//! A step function `f{n}(i64 frame)` runs from its frame's `pc` until it
+//! transfers, returns or stops, and names the frame that runs next in
+//! `hirsel_next_frame` (W4.5): the callee's on a call, the parent's on a return
+//! or a failure, none on a stop. Its values live in entry allocas, as in a D
+//! function; those live across a transfer are spilled to its frame there and
+//! reloaded on resume. Its slots and frame charges live in the frame.
+//!
+//! A frame is the header, one cell per entry parameter or result, the spills,
+//! the slots, then the charges, rounded to `FRAME_ALIGN`; a callee's frame
+//! starts where its caller's ends.
+
+use super::*;
+use hirsel_core_ir::liveness;
+
+const START: Label = Label::plain("start");
+const NO_ROOM: Label = Label::plain("no_room");
+const FRAME: Local = Local::Named("frame");
+
+/// The entry frame's header and cells (W4.1); an F entry's frame follows it.
+pub(in crate::core::compute) const ENTRY_STRIDE: u64 = (compute_rt::FRAME_HEADER
+    + compute_rt::FRAME_CELL * compute_rt::ENTRY_CELLS.len() as u64)
+    .next_multiple_of(compute_rt::FRAME_ALIGN);
+/// The drop step's transfer: its header and the first item's three cells.
+const DROP_TRANSFER: u64 = compute_rt::FRAME_HEADER + 3 * compute_rt::FRAME_CELL;
+
+fn cell(k: u64) -> u64 {
+    compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * k
+}
+
+/// The cells of `f`'s frame: one per entry parameter, and per result.
+fn cells(module: &Module, f: FuncId) -> u64 {
+    let function = &module.functions[f.index()];
+    let body = function.body.as_ref().unwrap();
+    let sig = &module.signatures[function.signature.index()];
+    let params = body.blocks[0].params.get(&body.pools.values).unwrap().len();
+    params.max(sig.results.len()) as u64
+}
+
+/// What lowering a module reads from its classification (W2).
+pub(in crate::core::compute) struct Plan {
+    pub classes: classify::Classification,
+    /// The most a frame writes past its own end before a transfer (W4.7): any
+    /// callee's header and cells, or the drop step's.
+    pub max_transfer: u64,
+}
+
+impl Plan {
+    pub fn new(module: &Module) -> Self {
+        let classes = classify::classify(module, g0_options());
+        let max_transfer = (0..module.functions.len())
+            .map(|i| FuncId(i as u32))
+            .filter(|&f| module.functions[f.index()].body.is_some())
+            .map(|f| cell(cells(module, f)))
+            .fold(DROP_TRANSFER, u64::max);
+        Self {
+            classes,
+            max_transfer,
+        }
+    }
+    pub fn is_f(&self, f: FuncId) -> bool {
+        self.classes.form(f) == Some(classify::Form::F)
+    }
+    pub fn any_f(&self) -> bool {
+        self.classes.form.contains(&Some(classify::Form::F))
+    }
+    /// Whether `f` takes a site word: it inherits its caller's, or its code
+    /// pointer is taken and every indirect site passes one (W3.5).
+    pub fn takes_site(&self, module: &Module, f: FuncId) -> bool {
+        inherits(module, f)
+            || (self.classes.options.site_word == classify::SiteWord::Indirect
+                && self.classes.taken.contains(&f))
+    }
+    /// Whether a code pointer to `f` is called by transfer (W5.2).
+    fn in_frame_class(&self, module: &Module, f: FuncId) -> bool {
+        let sig = module.functions[f.index()].signature;
+        !self.classes.direct_site(module, sig)
+    }
+    /// D functions entered by transfer: a hook, or a frame class's member.
+    pub fn thunked(&self, module: &Module, f: FuncId) -> bool {
+        !self.is_f(f)
+            && (self.classes.hooks.contains(&f)
+                || (self.classes.taken.contains(&f) && self.in_frame_class(module, f)))
+    }
+    /// The step function that enters `f` by transfer: its own, or its thunk.
+    pub fn step_entry(&self, f: FuncId) -> String {
+        if self.is_f(f) {
+            format!("f{}", f.0)
+        } else {
+            format!("t{}", f.0)
+        }
+    }
+    /// The function a code pointer to `f` names (W5.1).
+    pub fn code_name(&self, module: &Module, f: FuncId) -> String {
+        if self.is_f(f) || self.in_frame_class(module, f) {
+            self.step_entry(f)
+        } else {
+            name(f)
+        }
+    }
+}
+
+/// An F function's frame.
+pub(super) struct FrameLayout {
+    pub stride: u64,
+    slots: Vec<u64>,
+    charges: Vec<(usize, u64)>,
+    spills: BTreeMap<usize, u64>,
+    /// By instruction index: the resume point and the names live across it.
+    transfers: BTreeMap<usize, (usize, Vec<usize>)>,
+}
+
+fn emit_at(sink: &mut dyn Sink, local: Local, base: &Value, offset: u64) {
+    sink.instruction(
+        Some(local),
+        Operation::Gep {
+            ty: &Type::I8,
+            base,
+            index: &int(offset),
+            inbounds: true,
+        },
+        None,
+    );
+}
+
+impl Dfn<'_, '_> {
+    /// Whether instruction `i`, `inst`, leaves the step function (W4.3, W6.2).
+    fn transfers(&self, i: usize, inst: &Inst) -> bool {
+        let classes = &self.plan.classes;
+        match *inst {
+            Inst::Call { call } => {
+                let call = &self.body.calls[call.index()];
+                match call.callee {
+                    Callee::Direct(g) => self.plan.is_f(g),
+                    Callee::Indirect(_) => !classes.direct_site(self.module(), call.signature),
+                    _ => false,
+                }
+            }
+            Inst::Drop { .. } | Inst::Release { .. } => classes.hook_drops.contains(&(self.f, i)),
+            _ => false,
+        }
+    }
+
+    pub(super) fn layout(&self) -> Lower<FrameLayout> {
+        let body = self.body;
+        let wanted: BTreeSet<usize> = body
+            .insts
+            .iter()
+            .enumerate()
+            .filter(|&(i, inst)| self.transfers(i, inst))
+            .map(|(i, _)| i)
+            .collect();
+        let live = liveness::live_after(body, &wanted);
+        let names = body.values.len() + body.addresses.len();
+        let mut at = cell(cells(self.module(), self.f));
+        let mut spills = BTreeMap::new();
+        let mut transfers = BTreeMap::new();
+        for (k, (&i, set)) in live.iter().enumerate() {
+            let defined: Vec<usize> = match body.insts[i] {
+                Inst::Call { call } => body.calls[call.index()]
+                    .results
+                    .get(&body.pools.values)
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.index())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let across: Vec<usize> = (0..names)
+                .filter(|&n| liveness::has(set, n) && !defined.contains(&n))
+                .collect();
+            for &n in &across {
+                spills.entry(n).or_insert_with(|| {
+                    let off = at;
+                    at += 8;
+                    off
+                });
+            }
+            transfers.insert(i, (k + 1, across));
+        }
+        let mut slots = Vec::with_capacity(body.slots.len());
+        for &slot in &body.slots {
+            let (bytes, align) = self.place(slot)?;
+            if align > compute_rt::FRAME_ALIGN {
+                return Err(Lowering::Error(format!(
+                    "a frame slot aligned to {align} bytes"
+                )));
+            }
+            at = at.next_multiple_of(align.max(1));
+            slots.push(at);
+            at += bytes;
+        }
+        let mut charges = Vec::new();
+        for a in body.frame_obligations() {
+            at = at.next_multiple_of(8);
+            charges.push((a.index(), at));
+            at += compute_rt::FRAME_CHARGE_BYTES;
+        }
+        Ok(FrameLayout {
+            stride: at.next_multiple_of(compute_rt::FRAME_ALIGN),
+            slots,
+            charges,
+            spills,
+            transfers,
+        })
+    }
+
+    fn layout_ref(&self) -> &FrameLayout {
+        self.frame.as_ref().unwrap()
+    }
+    fn stride(&self) -> u64 {
+        self.layout_ref().stride
+    }
+    /// The address of byte `offset` of this frame.
+    fn own(&mut self, offset: u64) -> Value {
+        let frame: Value = FRAME.into();
+        self.offset(&frame, offset as i128)
+    }
+    /// The address of byte `offset` of the callee's frame.
+    fn callee(&mut self, offset: u64) -> Value {
+        let stride = self.stride();
+        self.own(stride + offset)
+    }
+    fn set_next(&mut self, frame: &Value) {
+        let next = Value::global(compute_rt::NEXT_FRAME);
+        self.store(&Type::I32, frame, &next, 4);
+    }
+    fn next_parent(&mut self) {
+        let p = self.own(compute_rt::FRAME_PARENT);
+        let parent = self.load(&Type::I32, &p, 4);
+        self.set_next(&parent);
+    }
+
+    /// The entry: the frame's places, then the resume point its `pc` names.
+    /// The start checks that the frame and its next transfer fit (W4.7), then
+    /// takes the parameters from the cells.
+    pub(super) fn step_prologue(&mut self) {
+        let body = self.body;
+        let param: Value = Local::Param(0).into();
+        self.code.sink.instruction(
+            Some(FRAME),
+            Operation::Cast(Cast::IntToPtr, &Type::I64, &param, &Type::Ptr),
+            None,
+        );
+        let frame: Value = FRAME.into();
+        let layout = self.layout_ref();
+        let (slots, charges) = (layout.slots.clone(), layout.charges.clone());
+        let resumes = layout.transfers.len();
+        let stride = layout.stride;
+        for (i, &off) in slots.iter().enumerate() {
+            emit_at(self.code.sink, Local::Slot(i), &frame, off);
+        }
+        for &(a, off) in &charges {
+            emit_at(self.code.sink, Local::FrameCharge(a), &frame, off);
+        }
+        if self.inherits {
+            let p = self.own(compute_rt::FRAME_CALLER_SITE);
+            self.code.sink.instruction(
+                Some(Local::CALLER_SITE),
+                Operation::Load(&Type::I64, &p, &Memory::aligned(8)),
+                None,
+            );
+        }
+        let p = self.own(compute_rt::FRAME_PC);
+        let pc = self.load(&Type::I32, &p, 4);
+        let arms: Vec<(i128, Label)> = (1..=resumes)
+            .map(|k| (k as i128, Label::new("resume", k)))
+            .collect();
+        self.effect(Operation::Switch(&Type::I32, &pc, START, &arms));
+
+        self.block(START);
+        let end = self.bin(
+            Binary::Add,
+            &Type::I64,
+            &param,
+            &int(stride + self.plan.max_transfer),
+        );
+        let base = self.cast(
+            Cast::PtrToInt,
+            &Type::Ptr,
+            &Value::global("activations"),
+            &Type::I64,
+        );
+        let size_at = self.offset(&Value::global(compute_rt::PROFILE), 32);
+        let size = self.load(&Type::I32, &size_at, 4);
+        let size = self.zext(&Type::I32, &size, &Type::I64);
+        let limit = self.bin(Binary::Add, &Type::I64, &base, &size);
+        let over = self.cmp(Predicate::Ugt, &Type::I64, &end, &limit);
+        let go = self.label("room");
+        self.cond(&over, NO_ROOM, go);
+        self.block(go);
+        for &(a, _) in &charges {
+            let slot: Value = Local::FrameCharge(a).into();
+            let active = self.offset(&slot, compute_rt::FRAME_CHARGE_ACTIVE as i128);
+            self.store(&Type::I32, &int(0), &active, 4);
+        }
+        let entry = body.blocks[0].params.get(&body.pools.values).unwrap();
+        for (k, &v) in entry.iter().enumerate() {
+            let p = self.own(cell(k as u64));
+            let word = self.load(&Type::I64, &p, 8);
+            self.put_as(v, &word, &Type::I64);
+        }
+        self.br(Label::block(0));
+    }
+
+    /// The shared exits of a step function.
+    pub(super) fn step_exits(&mut self) {
+        self.block(NO_ROOM);
+        let status = self.code.invocation(compute_rt::INVOCATION_STATUS);
+        self.store(&Type::I32, &int(compute_rt::STATUS_ENGINE), &status, 4);
+        self.br(STOPPED);
+        self.block(STOP_ADDRESS);
+        self.rt("hirsel_rt_stop_address", &[]);
+        self.br(STOPPED);
+        self.block(STOPPED);
+        self.set_next(&int(0));
+        self.effect(Operation::Return(None));
+        self.block(PROPAGATE);
+        let failed = self.code.invocation(compute_rt::INVOCATION_FAILED);
+        self.store(&Type::I32, &int(1), &failed, 4);
+        self.next_parent();
+        self.effect(Operation::Return(None));
+    }
+
+    /// W4.4: the results to this frame's cells, then the parent runs.
+    pub(super) fn step_return(&mut self, values: &[ValueId]) {
+        for (k, &v) in values.iter().enumerate() {
+            let (x, t) = self.typed(v);
+            let word = self.code.coerce(&x, &t, &Type::I64);
+            let p = self.own(cell(k as u64));
+            self.store(&Type::I64, &word, &p, 8);
+        }
+        let failed = self.code.invocation(compute_rt::INVOCATION_FAILED);
+        self.store(&Type::I32, &int(0), &failed, 4);
+        self.next_parent();
+        self.effect(Operation::Return(None));
+    }
+
+    /// Name `n` (a value, then an address) as a word.
+    fn spill_word(&mut self, n: usize) -> Value {
+        let values = self.body.values.len();
+        if n < values {
+            let (x, t) = self.typed(ValueId(n as u32));
+            self.code.coerce(&x, &t, &Type::I64)
+        } else {
+            self.addr(AddressId((n - values) as u32))
+        }
+    }
+    fn reload_word(&mut self, n: usize, word: &Value) {
+        let values = self.body.values.len();
+        if n < values {
+            self.put_as(ValueId(n as u32), word, &Type::I64);
+        } else {
+            let home: Value = Local::Address(n - values).into();
+            self.store(&Type::I64, word, &home, 0);
+        }
+    }
+
+    /// W4.3: writes the callee's header and cells past this frame, spills what
+    /// lives across, and returns to the loop; the callee's return resumes here.
+    fn transfer(&mut self, resume: &Value, cells: &[Value]) {
+        let (pc, across) = self.layout_ref().transfers[&self.at].clone();
+        let stride = self.stride();
+        let at = self.callee(compute_rt::FRAME_RESUME);
+        self.store(&Type::I32, resume, &at, 4);
+        let param: Value = Local::Param(0).into();
+        let parent = self.cast(Cast::Trunc, &Type::I64, &param, &Type::I32);
+        let at = self.callee(compute_rt::FRAME_PARENT);
+        self.store(&Type::I32, &parent, &at, 4);
+        let at = self.callee(compute_rt::FRAME_PC);
+        self.store(&Type::I32, &int(0), &at, 4);
+        let site = self.site.clone();
+        let at = self.callee(compute_rt::FRAME_CALLER_SITE);
+        self.store(&Type::I64, &site, &at, 8);
+        for (k, word) in cells.iter().enumerate() {
+            let at = self.callee(cell(k as u64));
+            self.store(&Type::I64, word, &at, 8);
+        }
+        for &n in &across {
+            let word = self.spill_word(n);
+            let off = self.layout_ref().spills[&n];
+            let at = self.own(off);
+            self.store(&Type::I64, &word, &at, 8);
+        }
+        let at = self.own(compute_rt::FRAME_PC);
+        self.store(&Type::I32, &int(pc as u64), &at, 4);
+        let callee = self.bin(Binary::Add, &Type::I64, &param, &int(stride));
+        let callee = self.cast(Cast::Trunc, &Type::I64, &callee, &Type::I32);
+        self.set_next(&callee);
+        self.effect(Operation::Return(None));
+
+        self.block(Label::new("resume", pc));
+        for &n in &across {
+            let off = self.layout_ref().spills[&n];
+            let at = self.own(off);
+            let word = self.load(&Type::I64, &at, 8);
+            self.reload_word(n, &word);
+        }
+        self.stop_test();
+    }
+
+    fn failed_test(&mut self, fail: Option<BlockId>) {
+        let p = self.code.invocation(compute_rt::INVOCATION_FAILED);
+        let failed = self.load(&Type::I32, &p, 4);
+        let flag = self.cmp(Predicate::Ne, &Type::I32, &failed, &int(0));
+        self.branch_failure(&flag, fail, None);
+    }
+
+    fn cell_args(&mut self, args: &[Arg]) -> Vec<Value> {
+        args.iter()
+            .map(|&a| {
+                let (x, t) = self.arg(a);
+                self.code.coerce(&x, &t, &Type::I64)
+            })
+            .collect()
+    }
+    fn cell_results(&mut self, results: &[ValueId]) {
+        for (k, &v) in results.iter().enumerate() {
+            let at = self.callee(cell(k as u64));
+            let word = self.load(&Type::I64, &at, 8);
+            self.put_as(v, &word, &Type::I64);
+        }
+    }
+
+    /// A call by transfer: of an F function, or through a frame class's code
+    /// pointer, `resume`.
+    pub(super) fn call_by_transfer(
+        &mut self,
+        resume: &Value,
+        callee: Callee,
+        args: &[Arg],
+        results: &[ValueId],
+        fail: Option<BlockId>,
+    ) {
+        let cells = self.cell_args(args);
+        self.transfer(resume, &cells);
+        if !self.input.failures.call_is_infallible(callee) {
+            self.failed_test(fail);
+        }
+        self.cell_results(results);
+    }
+
+    /// W5: a call through a code pointer.
+    pub(super) fn indirect(
+        &mut self,
+        code: ValueId,
+        call: &CallSite,
+        args: &[Arg],
+        results: &[ValueId],
+    ) -> Lower<()> {
+        let module = self.input.module;
+        let (pointer, pt) = self.typed(code);
+        if !self.plan.classes.direct_site(module, call.signature) {
+            if self.frame.is_none() {
+                return Err(Lowering::Error("a frame-class call in a D function".into()));
+            }
+            let resume = self.code.coerce(&pointer, &pt, &Type::I32);
+            self.call_by_transfer(&resume, call.callee, args, results, call.fail);
+            return Ok(());
+        }
+        let sig = site_signature(module, call.signature);
+        let mut values = Vec::with_capacity(sig.params.len());
+        for (k, &a) in args.iter().enumerate() {
+            let (x, t) = self.arg(a);
+            let want = sig.params[k].ty.clone();
+            values.push(self.code.coerce(&x, &t, &want));
+        }
+        for name in OUTS.iter().take(results.len().saturating_sub(1)) {
+            values.push(Local::Named(name).into());
+        }
+        if self.plan.classes.options.site_word == classify::SiteWord::Indirect {
+            values.push(self.site.clone());
+        }
+        let callee = self.code.coerce(&pointer, &pt, &Type::Ptr);
+        let attrs = CallAttrs::default();
+        let op = Operation::Call(&sig, &callee, &values, &attrs);
+        let r = if sig.result.is_void() {
+            self.effect(op);
+            None
+        } else {
+            Some(self.emit(op))
+        };
+        self.stop_test();
+        self.failed_test(call.fail);
+        for (k, &v) in results.iter().enumerate() {
+            let x = if k == 0 {
+                r.clone().unwrap()
+            } else {
+                let t = ty(self.vty(v));
+                self.load(&t, &Local::Named(OUTS[k - 1]).into(), 8)
+            };
+            self.put(v, &x);
+        }
+        Ok(())
+    }
+
+    /// W6.2: a drop or release whose type can reach a hook runs in the drop
+    /// step, whose return resumes here with the hooks' failure merged.
+    pub(super) fn hook_drop(&mut self, inst: &Inst) {
+        let step = "hirsel_rt_drop_step";
+        self.code
+            .unit
+            .declared
+            .entry(step.to_owned())
+            .or_insert_with(|| rt_signature(step));
+        let resume = self.cast(Cast::PtrToInt, &Type::Ptr, &Value::global(step), &Type::I32);
+        let kind = |name: &str| {
+            compute_rt::DROP_KINDS
+                .iter()
+                .position(|k| *k == name)
+                .unwrap() as u64
+        };
+        match *inst {
+            Inst::Drop { address, ty, fail } => {
+                let at = self.addr(address);
+                self.transfer(&resume, &[int(kind("TYPED")), int(ty.0), at]);
+                if !self.input.failures.drop_is_mechanical(ty) {
+                    self.failed_test(fail);
+                }
+            }
+            Inst::Release { node, ty, .. } => {
+                let at = self.pointer(node);
+                self.transfer(&resume, &[int(kind("RELEASE_NODE")), int(ty.0), at]);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// FAIL-17 in a step function: a frame past the stack limit is refused with
+    /// a `Stack` cause, and cleanup runs with the limit raised by its reserve.
+    pub(super) fn stack_check(&mut self, fail: Option<BlockId>) {
+        let param: Value = Local::Param(0).into();
+        let end = self.bin(Binary::Add, &Type::I64, &param, &int(self.stride()));
+        let base = self.cast(
+            Cast::PtrToInt,
+            &Type::Ptr,
+            &Value::global("activations"),
+            &Type::I64,
+        );
+        let base = self.bin(
+            Binary::Add,
+            &Type::I64,
+            &base,
+            &int(compute_rt::ROOT_FRAME_BYTES + ENTRY_STRIDE),
+        );
+        let used = self.bin(Binary::Sub, &Type::I64, &end, &base);
+        let limit_at = self.code.invocation(compute_rt::INVOCATION_STACK_LIMIT);
+        let limit = self.load(&Type::I32, &limit_at, 4);
+        let limit = self.zext(&Type::I32, &limit, &Type::I64);
+        let over = self.cmp(Predicate::Ugt, &Type::I64, &used, &limit);
+        let (bad, ok) = (self.label("deep"), self.label("shallow"));
+        self.cond(&over, bad, ok);
+        self.block(bad);
+        self.cause(8);
+        let profile = self.input.profile;
+        let raised = u64::from(profile.stack_bytes) + u64::from(profile.cleanup_bytes);
+        let limit_at = self.code.invocation(compute_rt::INVOCATION_STACK_LIMIT);
+        self.store(&Type::I32, &int(raised), &limit_at, 4);
+        self.propagate_to(fail);
+        self.block(ok);
+    }
+
+    /// W5.1: a code pointer is the table index of the function that enters
+    /// it; a descriptor holds one (PROG-9).
+    pub(super) fn code_ref(&mut self, inst: &Inst) -> Lower<()> {
+        let module = self.input.module;
+        let (Inst::FunctionRef { result, function }
+        | Inst::DescriptorRef {
+            result, function, ..
+        }) = *inst
+        else {
+            unreachable!()
+        };
+        if module.functions[function.index()].body.is_none() {
+            return refuse(
+                Owner::L3a,
+                format!(
+                    "a code pointer to {}, which has no body",
+                    module.render_instance(module.functions[function.index()].instance)
+                ),
+            );
+        }
+        let target = match *inst {
+            Inst::DescriptorRef { identity, .. } => {
+                self.code.unit.descriptors.insert(function, identity);
+                format!("desc{}", function.0)
+            }
+            _ => self.plan.code_name(module, function),
+        };
+        self.put_as(result, &Value::global(target), &Type::Ptr);
+        Ok(())
+    }
+}
+
+/// The LLVM signature of an indirect site of `sig`, without its site word:
+/// as [`signature`] gives a D function of that signature.
+fn site_signature(module: &Module, sig: SigId) -> FnSig {
+    let sig = &module.signatures[sig.index()];
+    let mut params: Vec<Type> = Vec::new();
+    if sig.dest.is_some() {
+        params.push(Type::Ptr);
+    }
+    for p in &sig.params {
+        params.push(match *p {
+            Param::Value(t) => ty(t),
+            Param::Address { .. } => Type::Ptr,
+        });
+    }
+    params.extend(std::iter::repeat_n(
+        Type::Ptr,
+        sig.results.len().saturating_sub(1),
+    ));
+    params.push(Type::I64);
+    FnSig::plain(sig.results.first().map_or(Type::Void, |&t| ty(t)), params)
+}
+
+/// `t{n}(i64 frame)`: enters D function `f` by transfer, its arguments and
+/// results in the frame's cells (W5.2, W6.3).
+pub(super) fn thunk(
+    input: &Input<'_>,
+    plan: &Plan,
+    f: FuncId,
+    sink: &mut dyn Sink,
+    unit: &mut Unit,
+) {
+    let module = input.module;
+    let site = plan.takes_site(module, f);
+    let callee = signature(module, f, site);
+    let sig = &module.signatures[module.functions[f.index()].signature.index()];
+    let nres = sig.results.len();
+    let attrs = FnAttrs {
+        linkage: Linkage::Internal,
+        nounwind: true,
+        ..FnAttrs::default()
+    };
+    sink.begin_function(
+        &plan.step_entry(f),
+        &FnSig::plain(Type::Void, [Type::I64]),
+        &[Local::Param(0)],
+        &attrs,
+    );
+    for name in &OUTS[..nres.saturating_sub(1)] {
+        sink.alloca(Local::Named(name), &Type::I64, 8);
+    }
+    let mut c = Code {
+        sink,
+        unit,
+        next: 0,
+    };
+    let param: Value = Local::Param(0).into();
+    let frame = c.cast(Cast::IntToPtr, &Type::I64, &param, &Type::Ptr);
+    let entry = callee.params.len() - nres.saturating_sub(1) - usize::from(site);
+    let mut args = Vec::with_capacity(callee.params.len());
+    for k in 0..entry {
+        let at = c.offset(&frame, cell(k as u64) as i128);
+        let word = c.load(&Type::I64, &at, 8);
+        let want = callee.params[k].ty.clone();
+        args.push(c.coerce(&word, &Type::I64, &want));
+    }
+    for name in OUTS.iter().take(nres.saturating_sub(1)) {
+        args.push(Local::Named(name).into());
+    }
+    if site {
+        let at = c.offset(&frame, compute_rt::FRAME_CALLER_SITE as i128);
+        args.push(c.load(&Type::I64, &at, 8));
+    }
+    let first = c.call_named(&name(f), callee, &args);
+    let status_at = c.invocation(compute_rt::INVOCATION_STATUS);
+    let status = c.load(&Type::I32, &status_at, 4);
+    let stopped = c.cmp(
+        Predicate::Uge,
+        &Type::I32,
+        &status,
+        &int(compute_rt::STATUS_ADDRESS),
+    );
+    let (stop, go) = (Label::plain("stopped"), Label::plain("returned"));
+    c.cond(&stopped, stop, go);
+    c.block(go);
+    for (k, &t) in sig.results.iter().enumerate() {
+        let x = if k == 0 {
+            first.clone().unwrap()
+        } else {
+            c.load(&ty(t), &Local::Named(OUTS[k - 1]).into(), 8)
+        };
+        let word = c.coerce(&x, &ty(t), &Type::I64);
+        let at = c.offset(&frame, cell(k as u64) as i128);
+        c.store(&Type::I64, &word, &at, 8);
+    }
+    let at = c.offset(&frame, compute_rt::FRAME_PARENT as i128);
+    let parent = c.load(&Type::I32, &at, 4);
+    let next = Value::global(compute_rt::NEXT_FRAME);
+    c.store(&Type::I32, &parent, &next, 4);
+    c.effect(Operation::Return(None));
+    c.block(stop);
+    c.store(&Type::I32, &int(0), &next, 4);
+    c.effect(Operation::Return(None));
+    c.sink.end_function();
+}

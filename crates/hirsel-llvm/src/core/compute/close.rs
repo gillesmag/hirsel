@@ -1,11 +1,12 @@
 //! The closing unit (P5): what the runtime archive takes from each module.
 //!
 //! `hirsel_profile` fixes the module's memory, stack and wire sizes;
-//! `hirsel_entry_run` decodes an entry's argument words, calls its D function
-//! and publishes the result words; `hirsel_drop_dispatch` calls the module's
-//! drop functions (D1, `drop.rs`).
+//! `hirsel_entry_run` decodes an entry's argument words, calls its D function or
+//! runs its F function's frames to their end (W4.5), and publishes the result
+//! words; `hirsel_drop_dispatch` calls the module's drop functions (D1,
+//! `drop.rs`). Each descriptor a module takes is defined here (PROG-9).
 
-use super::dform::{Code, OUTS, inherits, name, signature};
+use super::dform::{Code, ENTRY_STRIDE, OUTS, Plan, name, signature};
 use super::*;
 use hirsel_core_layout::compute_rt;
 
@@ -16,6 +17,10 @@ pub(super) struct Unit {
     pub declared: BTreeMap<String, FnSig>,
     /// The unwrap programs (W3.4), `u{n}` by position.
     unwraps: Vec<Vec<u8>>,
+    /// The F functions' frame strides, summed.
+    pub frame_bytes: u64,
+    /// The descriptors taken, `desc{n}` by function, with their identities.
+    pub descriptors: BTreeMap<FuncId, StaticId>,
 }
 
 impl Unit {
@@ -35,7 +40,7 @@ impl Unit {
 const BAD: Label = Label::plain("bad");
 const DONE: Label = Label::plain("done");
 /// The root frame, then the entry frame's header and cells (W4.1).
-const ACTIVATIONS_BYTES: u64 = 128;
+const ENTRY_BYTES: u64 = compute_rt::ROOT_FRAME_BYTES + ENTRY_STRIDE;
 
 fn external(name: &'static str, ty: Type) -> Global {
     Global {
@@ -88,6 +93,7 @@ pub(super) fn statics(input: &Input<'_>, sink: &mut dyn Sink) -> Lower<()> {
         Type::bytes(compute_rt::INVOCATION_BYTES),
     ));
     sink.global(&external(compute_rt::STEPS_NOW, Type::I64));
+    sink.global(&external(compute_rt::NEXT_FRAME, Type::I32));
     Ok(())
 }
 
@@ -117,7 +123,104 @@ fn exported(input: &Input<'_>, f: FuncId) -> Lower<(usize, usize)> {
     Ok((sig.params.len(), sig.results.len()))
 }
 
-pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> Lower<()> {
+/// `activations[]` (W4.7): the root and entry frames, then the stack and its
+/// cleanup reserve, one frame of each F function past them, the drop step's
+/// frame, and the largest transfer.
+fn activations_bytes(input: &Input<'_>, plan: &Plan, unit: &Unit) -> Lower<u64> {
+    if !plan.any_f() {
+        return Ok(ENTRY_BYTES);
+    }
+    let drops = if plan.classes.hook_drops.is_empty() {
+        0
+    } else {
+        compute_rt::DROP_FRAME_STRIDE
+    };
+    let bytes = ENTRY_BYTES
+        + u64::from(input.profile.stack_bytes)
+        + u64::from(input.profile.cleanup_bytes)
+        + unit.frame_bytes
+        + drops
+        + plan.max_transfer;
+    if bytes > u64::from(u32::MAX) {
+        return Err(Lowering::Error(format!("{bytes} bytes of activations")));
+    }
+    Ok(bytes.next_multiple_of(compute_rt::FRAME_ALIGN))
+}
+
+/// `desc{n}`: the code word, its padding, the identity's length and the
+/// carrier's distance, the identity, then the revision carrier (PROG-9).
+fn descriptors(input: &Input<'_>, plan: &Plan, sink: &mut dyn Sink, unit: &Unit) -> Lower<()> {
+    let module = input.module;
+    // An item's revision is the code identity of the first function taken
+    // with that root, as every engine computes it.
+    let mut revisions = BTreeMap::new();
+    for body in module.functions.iter().filter_map(|f| f.body.as_ref()) {
+        for inst in &body.insts {
+            if let Inst::DescriptorRef { function, .. } = *inst
+                && let hirsel_core_ir::RevisionRoot::Item(root) = module.revision_root(function)
+            {
+                revisions
+                    .entry(root)
+                    .or_insert_with(|| module.code_identity(function));
+            }
+        }
+    }
+    for (&function, &identity) in &unit.descriptors {
+        let bytes = module.statics[identity.index()]
+            .literal_bytes()
+            .ok_or_else(|| Lowering::Error("a code identity without literal bytes".into()))?;
+        let revision = match module.revision_root(function) {
+            hirsel_core_ir::RevisionRoot::Item(root) => revisions[&root],
+            hirsel_core_ir::RevisionRoot::Intrinsic(root) => {
+                hirsel_core_ir::intrinsic_revision(&root)
+            }
+        };
+        let length = bytes.len().max(1) as u64;
+        let carrier = 24 + length.next_multiple_of(8);
+        let mut identity = bytes.to_vec();
+        identity.resize(length as usize, 0);
+        let revision_ty = Type::Struct(vec![Type::I64, Type::bytes(32)], false);
+        let fields = vec![
+            (Type::Ptr, Value::global(plan.code_name(module, function))),
+            (Type::I32, int(0)),
+            (Type::I64, int(bytes.len() as u64)),
+            (Type::I64, int(carrier)),
+            (Type::bytes(length), Value::Bytes(identity)),
+            (
+                revision_ty.clone(),
+                Value::Struct {
+                    packed: false,
+                    fields: vec![
+                        (Type::I64, int(32)),
+                        (Type::bytes(32), Value::Bytes(revision.0.to_vec())),
+                    ],
+                },
+            ),
+        ];
+        sink.global(&Global {
+            name: format!("desc{}", function.0).into(),
+            linkage: Linkage::Private,
+            constant: true,
+            externally_initialized: false,
+            ty: Type::Struct(fields.iter().map(|(t, _)| t.clone()).collect(), false),
+            init: Some(Value::Struct {
+                packed: false,
+                fields,
+            }),
+            align: 8,
+            absolute_symbol: false,
+            section: None,
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn close(
+    input: &Input<'_>,
+    plan: &Plan,
+    sink: &mut dyn Sink,
+    unit: &mut Unit,
+) -> Lower<()> {
     let shapes: Vec<(usize, usize)> = input
         .exports
         .iter()
@@ -129,6 +232,8 @@ pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> 
     for (n, program) in unit.unwraps.iter().enumerate() {
         sink.global(&private_bytes(format!("u{n}"), program.clone(), 1));
     }
+    descriptors(input, plan, sink, unit)?;
+    let activations = activations_bytes(input, plan, unit)?;
     let internal = |name: &'static str, ty: Type, constant: bool, align: u32| Global {
         name: name.into(),
         linkage: Linkage::Internal,
@@ -142,7 +247,7 @@ pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> 
     };
     sink.global(&internal(
         "activations",
-        Type::bytes(ACTIVATIONS_BYTES),
+        Type::bytes(activations),
         false,
         16,
     ));
@@ -168,7 +273,7 @@ pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> 
         (Type::I32, int(shapes.len() as u64)),
         (Type::Ptr, Value::global("entry_roles")),
         (Type::Ptr, Value::global("activations")),
-        (Type::I32, int(ACTIVATIONS_BYTES)),
+        (Type::I32, int(activations)),
         (Type::I32, int(u64::from(hashes_map_keys(input.module)))),
         (Type::I32, int(0)),
         (Type::I32, int(0)),
@@ -189,9 +294,9 @@ pub(super) fn close(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> 
         section: None,
     });
 
-    entry_run(input, sink, unit, &shapes, max_results)?;
+    entry_run(input, plan, sink, unit, &shapes, max_results)?;
 
-    super::drop::dispatch(input, sink, unit)
+    super::drop::dispatch(input, plan, sink, unit)
 }
 
 /// Whether the module hashes map keys, so the runtime keys `hirsel_invocation`
@@ -209,10 +314,13 @@ fn hashes_map_keys(module: &Module) -> bool {
 }
 
 /// `hirsel_entry_run(entry, frame)`: the entry's argument words from the
-/// source cell, its D function's result words to the result cell; a wrong
-/// entry or argument length is refusal kind 1 in cell 0.
+/// source cell, its function's result words to the result cell; a wrong
+/// entry or argument length is refusal kind 1 in cell 0. An F entry's frame
+/// follows the entry frame, its parent the root, and the frames run in turn
+/// until one names none next (W4.5).
 fn entry_run(
     input: &Input<'_>,
+    plan: &Plan,
     sink: &mut dyn Sink,
     unit: &mut Unit,
     shapes: &[(usize, usize)],
@@ -272,21 +380,74 @@ fn entry_run(
         let go = Label::new("args", k);
         c.cond(&wrong, BAD, go);
         c.block(go);
-        let callee = signature(module, f);
-        let mut args = Vec::with_capacity(callee.params.len());
-        for j in 0..nargs {
-            let at = c.offset(&data, 8 * j as i128);
-            let word = c.load(&Type::I64, &at, 1);
-            let want = callee.params[j].ty.clone();
-            args.push(c.coerce(&word, &Type::I64, &want));
+        let step = plan.is_f(f);
+        let callee_frame = c.bin(Binary::Add, &Type::I64, &frame, &int(ENTRY_STRIDE));
+        let callee_at = c.cast(Cast::IntToPtr, &Type::I64, &callee_frame, &Type::Ptr);
+        let mut first = None;
+        if step {
+            let resume = Value::global(plan.step_entry(f));
+            let resume = c.cast(Cast::PtrToInt, &Type::Ptr, &resume, &Type::I32);
+            c.store(&Type::I32, &resume, &callee_at, 4);
+            let root = c.bin(
+                Binary::Sub,
+                &Type::I64,
+                &frame,
+                &int(compute_rt::ROOT_FRAME_BYTES),
+            );
+            let root = c.cast(Cast::Trunc, &Type::I64, &root, &Type::I32);
+            let at = c.offset(&callee_at, compute_rt::FRAME_PARENT as i128);
+            c.store(&Type::I32, &root, &at, 4);
+            let at = c.offset(&callee_at, compute_rt::FRAME_PC as i128);
+            c.store(&Type::I32, &int(0), &at, 4);
+            let at = c.offset(&callee_at, compute_rt::FRAME_CALLER_SITE as i128);
+            c.store(&Type::I64, &int(0), &at, 8);
+            for j in 0..nargs {
+                let from = c.offset(&data, 8 * j as i128);
+                let word = c.load(&Type::I64, &from, 1);
+                let to = c.offset(
+                    &callee_at,
+                    (compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * j as u64) as i128,
+                );
+                c.store(&Type::I64, &word, &to, 8);
+            }
+            let next = Value::global(compute_rt::NEXT_FRAME);
+            let start = c.cast(Cast::Trunc, &Type::I64, &callee_frame, &Type::I32);
+            c.store(&Type::I32, &start, &next, 4);
+            let (run, ran) = (Label::new("run", k), Label::new("ran", k));
+            let step_k = Label::new("step", k);
+            c.br(run);
+            c.block(run);
+            let now = c.load(&Type::I32, &next, 4);
+            let end = c.cmp(Predicate::Eq, &Type::I32, &now, &int(0));
+            c.cond(&end, ran, step_k);
+            c.block(step_k);
+            let at = c.coerce(&now, &Type::I32, &Type::Ptr);
+            let resume = c.load(&Type::I32, &at, 4);
+            let code = c.coerce(&resume, &Type::I32, &Type::Ptr);
+            let word = c.zext(&Type::I32, &now, &Type::I64);
+            let sig = FnSig::plain(Type::Void, [Type::I64]);
+            let attrs = CallAttrs::default();
+            c.effect(Operation::Call(&sig, &code, &[word], &attrs));
+            c.br(run);
+            c.block(ran);
+        } else {
+            let site = plan.takes_site(module, f);
+            let callee = signature(module, f, site);
+            let mut args = Vec::with_capacity(callee.params.len());
+            for j in 0..nargs {
+                let at = c.offset(&data, 8 * j as i128);
+                let word = c.load(&Type::I64, &at, 1);
+                let want = callee.params[j].ty.clone();
+                args.push(c.coerce(&word, &Type::I64, &want));
+            }
+            for name in OUTS.iter().take(nres.saturating_sub(1)) {
+                args.push(Local::Named(name).into());
+            }
+            if site {
+                args.push(int(0));
+            }
+            first = c.call_named(&name(f), callee, &args);
         }
-        for name in OUTS.iter().take(nres.saturating_sub(1)) {
-            args.push(Local::Named(name).into());
-        }
-        if inherits(module, f) {
-            args.push(int(0));
-        }
-        let first = c.call_named(&name(f), callee, &args);
         // A stop or a failure is the runtime's to publish.
         let status_at = c.invocation(compute_rt::INVOCATION_STATUS);
         let status = c.load(&Type::I32, &status_at, 4);
@@ -300,6 +461,16 @@ fn entry_run(
         let sig = &module.signatures[module.functions[f.index()].signature.index()];
         let words = Value::global("result_words");
         for (j, &t) in sig.results.iter().enumerate() {
+            if step {
+                let from = c.offset(
+                    &callee_at,
+                    (compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * j as u64) as i128,
+                );
+                let word = c.load(&Type::I64, &from, 8);
+                let at = c.offset(&words, 8 * j as i128);
+                c.store(&Type::I64, &word, &at, 8);
+                continue;
+            }
             let x = if j == 0 {
                 first.clone().unwrap()
             } else {

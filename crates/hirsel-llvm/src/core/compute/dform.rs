@@ -9,9 +9,13 @@
 
 mod address;
 mod control;
+#[path = "frame.rs"]
+mod frame;
 mod runtime;
 mod simd;
 use simd::{HIGH_HALF, out_slots, wide};
+
+pub(super) use frame::{ENTRY_STRIDE, Plan};
 
 use super::close::Unit;
 use super::*;
@@ -44,9 +48,9 @@ pub(super) fn inherits(module: &Module, f: FuncId) -> bool {
 }
 
 /// The LLVM signature of D function `f`: its entry block's parameters (`dest`
-/// first), a pointer per out slot, then the site word when it inherits its
-/// caller's site (W3.1, W3.2, W3.5).
-pub(super) fn signature(module: &Module, f: FuncId) -> FnSig {
+/// first), a pointer per out slot, then the site word when `site`
+/// ([`Plan::takes_site`]; W3.1, W3.2, W3.5).
+pub(super) fn signature(module: &Module, f: FuncId, site: bool) -> FnSig {
     let function = &module.functions[f.index()];
     let body = function.body.as_ref().unwrap();
     let sig = &module.signatures[function.signature.index()];
@@ -58,7 +62,7 @@ pub(super) fn signature(module: &Module, f: FuncId) -> FnSig {
         .map(|p| ty(body.values[p.index()]))
         .collect();
     params.extend(std::iter::repeat_n(Type::Ptr, out_slots(&sig.results)));
-    if inherits(module, f) {
+    if site {
         params.push(Type::I64);
     }
     let result = sig
@@ -202,6 +206,11 @@ impl Build for Code<'_> {
 
 struct Dfn<'a, 's> {
     input: &'a Input<'a>,
+    plan: &'a Plan,
+    /// An F function's frame; `None` in a D function.
+    frame: Option<frame::FrameLayout>,
+    /// The index of the instruction being lowered.
+    at: usize,
     sites: &'a BTreeMap<(u32, u32), u64>,
     f: FuncId,
     body: &'a Body,
@@ -389,6 +398,7 @@ impl Scalars for Dfn<'_, '_> {
 
 pub(super) fn function(
     input: &Input<'_>,
+    plan: &Plan,
     sites: &BTreeMap<(u32, u32), u64>,
     f: FuncId,
     sink: &mut dyn Sink,
@@ -408,23 +418,33 @@ pub(super) fn function(
             ),
         );
     }
-    let llvm = signature(module, f);
+    let step = plan.is_f(f);
+    let site = plan.takes_site(module, f);
     let inherits = inherits(module, f);
     let params = body.blocks[0].params.get(&body.pools.values).unwrap().len();
-    let mut locals: Vec<Local> = (0..params + out_slots(&sig.results))
-        .map(Local::Param)
-        .collect();
-    if inherits {
-        locals.push(Local::CALLER_SITE);
-    }
+    let (fname, llvm, locals) = if step {
+        let sig = FnSig::plain(Type::Void, [Type::I64]);
+        (plan.step_entry(f), sig, vec![Local::Param(0)])
+    } else {
+        let mut locals: Vec<Local> = (0..params + out_slots(&sig.results))
+            .map(Local::Param)
+            .collect();
+        if site {
+            locals.push(Local::CALLER_SITE);
+        }
+        (name(f), signature(module, f, site), locals)
+    };
     let attrs = FnAttrs {
         linkage: Linkage::Internal,
         nounwind: true,
         ..FnAttrs::default()
     };
-    sink.begin_function(&name(f), &llvm, &locals, &attrs);
+    sink.begin_function(&fname, &llvm, &locals, &attrs);
     let mut d = Dfn {
         input,
+        plan,
+        frame: None,
+        at: 0,
         sites,
         f,
         body,
@@ -438,7 +458,15 @@ pub(super) fn function(
         result: llvm.result.clone(),
         params,
     };
-    let lowered = d.lower().map_err(|e| match e {
+    let lowered = if step {
+        d.layout().map(|layout| {
+            d.code.unit.frame_bytes += layout.stride;
+            d.frame = Some(layout);
+        })
+    } else {
+        Ok(())
+    };
+    let lowered = lowered.and_then(|()| d.lower()).map_err(|e| match e {
         Lowering::Refused { owner, reason } => Lowering::Refused {
             owner,
             reason: format!("{}: {reason}", module.render_instance(function.instance)),
@@ -446,7 +474,11 @@ pub(super) fn function(
         e => e,
     });
     d.code.sink.end_function();
-    lowered
+    lowered?;
+    if plan.thunked(module, f) {
+        frame::thunk(input, plan, f, d.code.sink, d.code.unit);
+    }
+    Ok(())
 }
 
 impl Dfn<'_, '_> {
@@ -502,22 +534,6 @@ impl Dfn<'_, '_> {
         for i in 0..body.addresses.len() {
             self.code.sink.alloca(Local::Address(i), &Type::I64, 8);
         }
-        for (i, &slot) in body.slots.iter().enumerate() {
-            let (bytes, align) = self.place(slot)?;
-            self.code.sink.alloca(
-                Local::Slot(i),
-                &Type::bytes(bytes.max(1)),
-                align.max(1) as u32,
-            );
-        }
-        let charges = body.frame_obligations();
-        for a in &charges {
-            self.code.sink.alloca(
-                Local::FrameCharge(a.index()),
-                &Type::bytes(compute_rt::FRAME_CHARGE_BYTES),
-                8,
-            );
-        }
         let outs = body
             .calls
             .iter()
@@ -539,21 +555,17 @@ impl Dfn<'_, '_> {
         }) {
             self.code.sink.alloca(HIGH_HALF, &Type::bytes(16), 16);
         }
-        for a in &charges {
-            let slot: Value = Local::FrameCharge(a.index()).into();
-            let active = self.offset(&slot, compute_rt::FRAME_CHARGE_ACTIVE as i128);
-            self.store(&Type::I32, &int(0), &active, 4);
+        if self.frame.is_some() {
+            self.step_prologue();
+        } else {
+            self.entry()?;
         }
-        let entry = body.blocks[0].params.get(&body.pools.values).unwrap();
-        for (i, &p) in entry.iter().enumerate() {
-            self.put(p, &Local::Param(i).into());
-        }
-        self.br(Label::block(0));
 
         for (bi, block) in body.blocks.iter().enumerate() {
             self.block(Label::block(bi));
             for (j, inst) in block.insts.get(&body.insts).unwrap().iter().enumerate() {
                 let i = block.insts.start as usize + j;
+                self.at = i;
                 self.site = self.site_of(body.inst_anchors[i]);
                 self.inst(inst)?;
             }
@@ -561,6 +573,10 @@ impl Dfn<'_, '_> {
             self.terminator(bi)?;
         }
 
+        if self.frame.is_some() {
+            self.step_exits();
+            return Ok(());
+        }
         // The shared exits. A stopped invocation returns through every frame.
         self.block(STOP_ADDRESS);
         self.rt("hirsel_rt_stop_address", &[]);
@@ -655,9 +671,13 @@ impl Dfn<'_, '_> {
             | Inst::LoopIteration
             | Inst::Mark { .. }
             | Inst::Unmark { .. }
-            | Inst::Prefetch { .. }
+            | Inst::Prefetch { .. } => {}
             // A D function's depth is bounded by W2.3; the engine stack holds it.
-            | Inst::StackCheck { .. } => {}
+            Inst::StackCheck { fail } => {
+                if self.frame.is_some() {
+                    self.stack_check(fail);
+                }
+            }
             Inst::Const { result, bits } => {
                 let x = self.literal(result, bits);
                 self.put(result, &x);
@@ -756,12 +776,8 @@ impl Dfn<'_, '_> {
                                 } else {
                                     rel
                                 };
-                                let inside = self.cmp(
-                                    Predicate::Ule,
-                                    &Type::I64,
-                                    &rel,
-                                    &int(last - first),
-                                );
+                                let inside =
+                                    self.cmp(Predicate::Ule, &Type::I64, &rel, &int(last - first));
                                 let case = self.bin(Binary::Add, &Type::I64, &rel, &int(first));
                                 self.select(&Type::I64, &inside, &case, &int(dataful))
                             }
@@ -914,6 +930,11 @@ impl Dfn<'_, '_> {
                 let one = self.zext(&Type::I1, &one, &Type::I8);
                 self.put_as(result, &one, &Type::I8);
             }
+            Inst::Drop { .. } | Inst::Release { .. }
+                if self.plan.classes.hook_drops.contains(&(self.f, self.at)) =>
+            {
+                self.hook_drop(inst)
+            }
             // W6.1: a typed drop or release is one call into the worklist,
             // which can stop and, past a hook, fail.
             Inst::Drop { address, ty, fail } => {
@@ -965,16 +986,20 @@ impl Dfn<'_, '_> {
                 let args = call.args.get(&body.pools.args).unwrap();
                 let results = call.results.get(&body.pools.values).unwrap();
                 match call.callee {
+                    Callee::Direct(g) if self.plan.is_f(g) => {
+                        let resume = Value::global(self.plan.step_entry(g));
+                        let resume = self.cast(Cast::PtrToInt, &Type::Ptr, &resume, &Type::I32);
+                        self.call_by_transfer(&resume, call.callee, args, results, call.fail);
+                    }
                     Callee::Direct(g) => self.direct(g, args, results, call.fail)?,
                     Callee::Runtime(op) => self.runtime(op, args, results, call.fail)?,
-                    Callee::Indirect(_) | Callee::PackExport(_) => {
-                        return refuse(Owner::L3f, "an indirect call");
+                    Callee::Indirect(code) => self.indirect(code, call, args, results)?,
+                    Callee::PackExport(_) => {
+                        return Err(Lowering::Error("a pack export call in compute".into()));
                     }
                 }
             }
-            Inst::FunctionRef { .. } | Inst::DescriptorRef { .. } => {
-                return refuse(Owner::L3f, "a code pointer");
-            }
+            Inst::FunctionRef { .. } | Inst::DescriptorRef { .. } => self.code_ref(inst)?,
             Inst::Simd { .. }
             | Inst::SimdTernary { .. }
             | Inst::SimdShuffle { .. }

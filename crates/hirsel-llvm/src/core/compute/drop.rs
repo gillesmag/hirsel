@@ -7,10 +7,12 @@
 //! address. The element, map-entry and column-row numbers follow, in that order;
 //! their functions drop element `index` of the range the item covers. A drop
 //! function reads guest memory, pushes items and returns; it never runs user
-//! code, so the worklist keeps constant stack.
+//! code, so the worklist keeps constant stack. A type with a finalizer returns
+//! the hook's step entry (W6.2), and its fields drop after the hook, under a
+//! number of their own that follows the column rows.
 
 use super::close::Unit;
-use super::dform::Code;
+use super::dform::{self, Code};
 use super::*;
 use hirsel_core_layout::{Encoding, FieldTy, Handle, TypeRef, compute_rt};
 
@@ -45,13 +47,15 @@ struct Plan {
     elements: Vec<FieldTy>,
     maps: Vec<(FieldTy, FieldTy)>,
     rows: Vec<FieldTy>,
+    /// The types with a finalizer and fields: their fields drop after the hook.
+    finalized: Vec<TypeRef>,
 }
 
 impl Plan {
-    fn of(input: &Input<'_>) -> Lower<Self> {
+    fn of(input: &Input<'_>, classes: &classify::Classification) -> Lower<Self> {
         let mut plan = Self::default();
         let functions = &input.module.functions;
-        for body in super::live(input)
+        for body in super::live(input, classes)
             .iter()
             .filter_map(|f| functions[f.index()].body.as_ref())
         {
@@ -76,13 +80,10 @@ impl Plan {
         if !needs_drop(module, recipes, TypeId(t.0)) || !self.types.insert(t) {
             return Ok(());
         }
-        if module.types[t.index()].finalizer.is_some() {
-            // W6.3: a hook is reached only through the frame protocol, and a
-            // module whose functions are all D has no frame protocol to reach it.
-            return Err(Lowering::Error(format!(
-                "type {} has a finalizer but no function of the module is F",
-                t.0
-            )));
+        // W6.3: a hook is reached only through the frame protocol; the
+        // classification makes every drop that can reach one a transfer.
+        if module.types[t.index()].finalizer.is_some() && recipes[t.index()].drop.is_some() {
+            self.finalized.push(t);
         }
         if let Some(drop) = &recipes[t.index()].drop {
             if !matches!(recipes[t.index()].layout, Layout::Fixed(_)) {
@@ -159,11 +160,13 @@ impl Plan {
 /// The plan and the number space it is emitted in.
 struct Drops<'a> {
     input: &'a Input<'a>,
+    frame: &'a dform::Plan,
     plan: Plan,
-    /// The first element, map-entry and column-row numbers.
+    /// The first element, map-entry, column-row and finalized-fields numbers.
     elements: u64,
     maps: u64,
     rows: u64,
+    fields: u64,
 }
 
 impl Drops<'_> {
@@ -191,6 +194,7 @@ impl Drops<'_> {
             .chain((0..plan.elements.len() as u64).map(|i| self.elements + i))
             .chain((0..plan.maps.len() as u64).map(|i| self.maps + i))
             .chain((0..plan.rows.len() as u64).map(|i| self.rows + i))
+            .chain((0..plan.finalized.len() as u64).map(|i| self.fields + i))
             .collect()
     }
 
@@ -381,6 +385,34 @@ impl Drops<'_> {
         Ok(())
     }
 
+    /// A finalized value's end (W6.2): its fields drop after the hook, which
+    /// runs next on `value` with the resource's grant as payer, as the C path's
+    /// `DROP_FIELDS` item does.
+    fn hook(
+        &self,
+        c: &mut Code<'_>,
+        t: TypeRef,
+        hook: FuncId,
+        value: &Value,
+        resource: bool,
+    ) -> Lower<()> {
+        if let Some(k) = self.plan.finalized.iter().position(|&f| f == t) {
+            self.push(c, "TYPED", self.fields + k as u64, value, 0, 0);
+        }
+        c.rt(
+            "hirsel_rt_drop_hook",
+            &[
+                (Local::Param(0).into(), Type::I32),
+                (value.clone(), Type::I64),
+                (int(i64::from(resource)), Type::I32),
+            ],
+        );
+        let step = Value::global(self.frame.step_entry(hook));
+        let code = c.cast(Cast::PtrToInt, &Type::Ptr, &step, &Type::I32);
+        c.effect(Operation::Return(Some((&Type::I32, &code))));
+        Ok(())
+    }
+
     /// The body of drop function `number`, from its address parameter.
     fn body(&self, c: &mut Code<'_>, number: u64) -> Lower<()> {
         let module = self.input.module;
@@ -388,14 +420,22 @@ impl Drops<'_> {
         let plan = &self.plan;
         if number < self.elements {
             let t = TypeRef(number as u32);
-            if module.types[t.index()].repr == Repr::Resource {
-                // The value is the resource's block; its fields are there.
+            let resource = module.types[t.index()].repr == Repr::Resource;
+            // A resource's value is its block; its fields are there.
+            let value = if resource {
                 let block = self.load(c, &Type::I32, &at, 4);
                 self.push(c, "FREE_RESOURCE", 0, &block, 0, 0);
-                self.push_fields(c, t, &block)?;
+                block
             } else {
-                self.push_fields(c, t, &at)?;
+                at
+            };
+            if let Some(hook) = module.types[t.index()].finalizer {
+                return self.hook(c, t, FuncId(hook.0), &value, resource);
             }
+            self.push_fields(c, t, &value)?;
+        } else if number >= self.fields {
+            let t = self.plan.finalized[(number - self.fields) as usize];
+            self.push_fields(c, t, &at)?;
         } else if number < self.maps {
             let e = &plan.elements[(number - self.elements) as usize];
             let stride = self.size(e);
@@ -456,17 +496,25 @@ fn attrs() -> FnAttrs {
 /// Every drop function of the module and `hirsel_drop_dispatch`, a switch over
 /// their numbers that calls each directly (D1). A number with no function
 /// returns 0.
-pub(super) fn dispatch(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) -> Lower<()> {
-    let plan = Plan::of(input)?;
+pub(super) fn dispatch(
+    input: &Input<'_>,
+    frame: &dform::Plan,
+    sink: &mut dyn Sink,
+    unit: &mut Unit,
+) -> Lower<()> {
+    let plan = Plan::of(input, &frame.classes)?;
     let elements = input.module.types.len() as u64;
     let maps = elements + plan.elements.len() as u64;
     let rows = maps + plan.maps.len() as u64;
+    let fields = rows + plan.rows.len() as u64;
     let drops = Drops {
         input,
+        frame,
         plan,
         elements,
         maps,
         rows,
+        fields,
     };
     let numbers = drops.numbers();
     let sig = drop_signature();

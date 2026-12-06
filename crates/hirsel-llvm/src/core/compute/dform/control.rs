@@ -3,6 +3,38 @@
 use super::*;
 
 impl Dfn<'_, '_> {
+    /// A D function's entry: its places, then its parameters.
+    pub(super) fn entry(&mut self) -> Lower<()> {
+        let body = self.body;
+        for (i, &slot) in body.slots.iter().enumerate() {
+            let (bytes, align) = self.place(slot)?;
+            self.code.sink.alloca(
+                Local::Slot(i),
+                &Type::bytes(bytes.max(1)),
+                align.max(1) as u32,
+            );
+        }
+        let charges = body.frame_obligations();
+        for a in &charges {
+            self.code.sink.alloca(
+                Local::FrameCharge(a.index()),
+                &Type::bytes(compute_rt::FRAME_CHARGE_BYTES),
+                8,
+            );
+        }
+        for a in &charges {
+            let slot: Value = Local::FrameCharge(a.index()).into();
+            let active = self.offset(&slot, compute_rt::FRAME_CHARGE_ACTIVE as i128);
+            self.store(&Type::I32, &int(0), &active, 4);
+        }
+        let entry = body.blocks[0].params.get(&body.pools.values).unwrap();
+        for (i, &p) in entry.iter().enumerate() {
+            self.put(p, &Local::Param(i).into());
+        }
+        self.br(Label::block(0));
+        Ok(())
+    }
+
     pub(super) fn edge(&mut self, from: usize, e: EdgeId) -> Label {
         let edge = &self.body.edges[e.index()];
         if edge.args.len == 0 {
@@ -67,6 +99,10 @@ impl Dfn<'_, '_> {
             }
             Terminator::Return(values) => {
                 let values = values.get(&body.pools.values).unwrap();
+                if self.frame.is_some() {
+                    self.step_return(values);
+                    return Ok(());
+                }
                 for (k, &v) in values.iter().enumerate().skip(1) {
                     let (x, t) = self.typed(v);
                     let out: Value = Local::Param(self.params + k - 1).into();
