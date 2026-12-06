@@ -478,8 +478,9 @@ impl Drop for Stack {
         #[cfg(any(test, feature = "unit-check", feature = "memcheck"))]
         hirsel_stack::stack_deregister(self.valgrind);
         // SAFETY: the scheduler unmaps only a stack whose fiber ended permanently.
-        unsafe {
-            libc::munmap(self.base.as_ptr().cast(), self.len);
+        if unsafe { libc::munmap(self.base.as_ptr().cast(), self.len) } != 0 {
+            // A drop cannot leave the fiber; record the leaked reservation.
+            crate::run_stop::record(Stop::from_static(b"HostMemory"));
         }
     }
 }
