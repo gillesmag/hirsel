@@ -225,6 +225,7 @@ impl Encoder {
                 out.push(END_COMPLETE);
                 out.push(e.kind);
                 e.outcome.encode(out);
+                put_varint(out, e.charge);
             }
         }
     }
@@ -677,11 +678,17 @@ impl Decoder {
                     if !end {
                         return Err(Corrupt);
                     }
+                    let outcome = Args::decode(&mut c)?;
+                    let charge = c.varint()?;
                     let ending = Ending {
                         kind,
-                        outcome: Args::decode(&mut c)?,
+                        outcome,
+                        charge,
                     };
-                    if !c.done() || (kind == END_DEADLOCK && ending.deadlock_events().is_none()) {
+                    if !c.done()
+                        || (kind == END_DEADLOCK
+                            && (ending.deadlock_events().is_none() || charge != 0))
+                    {
                         return Err(Corrupt);
                     }
                     Frame::End { gap, ending }

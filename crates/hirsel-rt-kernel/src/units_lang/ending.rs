@@ -24,10 +24,9 @@ pub unsafe fn end_take(u: &mut LangUnit, h: &mut HelperH) {
     #[cfg(feature = "record")]
     // SAFETY: by this function's contract.
     unsafe {
-        takes::end_take(u, key, ended, &taken, u.files)
+        takes::end_take(u, key, ended, &taken.indices, u.files)
     };
-    #[cfg(not(feature = "record"))]
-    let _ = taken;
+    drop(taken);
     for &(key, bytes) in &ended.survivors {
         u.charges().retained.insert(key, held.split(bytes));
     }

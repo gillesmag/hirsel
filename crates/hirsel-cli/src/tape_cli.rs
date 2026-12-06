@@ -281,8 +281,8 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                 )?,
                 Frame::End { gap, ending } => writeln!(
                     writer,
-                    "END gap={gap} kind={} outcome={:?}",
-                    ending.kind, ending.outcome
+                    "END gap={gap} kind={} outcome={:?} charge={}",
+                    ending.kind, ending.outcome, ending.charge
                 )?,
             }
         }

@@ -415,6 +415,81 @@ fn rl8_refund_from_another_unit() {
     assert_eq!(taken, [(0, Operation, 1, body)]);
 }
 
+/// If another unit drops the last external holder of an adopted key object
+/// while `take_over` holds its temporary `Arc<ChargeCell>`, `take_over` must
+/// not record a refund `TAKE` before `takes::end_take` writes the helper-end
+/// `TAKE`. Dropping `TakenOver` afterwards posts the counted refund to the
+/// owner's mailbox so the next drain records it strictly after `end_take`.
+#[test]
+fn rl8_take_over_drop_posts_counted_refund_after_end_take() {
+    use hirsel_rt_kernel::funding::charge::{Charge, ChargeCell, HandedCharge, take_over};
+    use hirsel_tape_format::{Arrival, Credit, SurvivorKind, SurvivorName};
+    let mut store = Store::default();
+    let mut h = header(REVISION);
+    h.kind = KIND_RUN;
+    in_task(true, &mut |context| {
+        // SAFETY: the root task pins the store, its context and its limits.
+        unsafe {
+            let (tape, _) =
+                Tape::open(REVISION, store.dir(), b"t", Mode::Record, &h, &expect()).unwrap();
+            let payer = (*context).current.payer();
+            let other = hirsel_rt_kernel::context::new(1024);
+            let helper_payer = other.current.payer();
+            helper_payer.admit(Some(64)).unwrap();
+            let name = SurvivorName {
+                kind: SurvivorKind::KeyObject,
+                stream: 1,
+                ordinal: 1,
+            };
+            let cell = ChargeCell::named(Charge::new(helper_payer, 64), Some(name));
+            let old = cell.take_charge(helper_payer).unwrap();
+            let handed = vec![HandedCharge::new(&cell, old.bytes())];
+            drop(old);
+            payer.admit(Some(64)).unwrap();
+            let taken = take_over(&handed, |_| payer);
+            assert_eq!(taken.indices, [0]);
+            // External holder drops while `TakenOver` pins `cell` across `end_take`.
+            drop(cell);
+            // No refund TAKE was recorded before `end_take`; record a marker event first.
+            hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
+            // Now `end_take` finished and `TakenOver` drops, posting the counted refund.
+            drop(taken);
+            // Next drain records the counted refund TAKE after the marker event.
+            hirsel_rt_kernel::tasks::event(hirsel_rt_kernel::tasks::CHECK_CANCEL, 0, 0);
+            other.release();
+            tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
+        }
+    });
+    let takes: Vec<_> = tape_frames(store.file())
+        .into_iter()
+        .filter_map(|f| match f {
+            Frame::Take {
+                gap,
+                point,
+                count,
+                body,
+            } => match body.arrival() {
+                Arrival::Refund(credit) => Some((gap, point, count, credit)),
+                other => panic!("unexpected take: {other:?}"),
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        takes,
+        [(
+            1,
+            Operation,
+            1,
+            Credit {
+                limit: 0,
+                amount: 64,
+                counted: true,
+            }
+        )]
+    );
+}
+
 /// Replay of a refund `TAKE` (tag 9): during replay, a real foreign refund
 /// post is held until the `TAKE` credits its limit ordinal, a replay with no
 /// foreign post credits the same ordinal at the `TAKE`, and a `TAKE` whose

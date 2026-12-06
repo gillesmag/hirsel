@@ -435,7 +435,7 @@ Each stream validates its next logical frame in the following order.
    at a site expecting another kind, gives `Diverged(Op)`. A valid delivery exceeding the replay buffer gives
    `Diverged(Arg)` at issue. A well-formed `TAKE` whose arrival fails the receiver's state,
    layout or residual-grant check gives `Diverged(Take)`. At matching ends a different
-   outcome, helper residual or helper charge gives `Diverged(Outcome)`.
+   outcome, helper residual or unit charge gives `Diverged(Outcome)`.
 
 A verdict other than `Sealed` ends the replay at the position where it is found: the
 divergent issue has no effect and is not delivered, and no further program code, cleanup or
@@ -846,13 +846,15 @@ ever left the unit:
   `refund`: when the home's or admitting unit's own drop or cleaning is the last, that take
   is in its stream at that drop, a take point of kind 0, and replay never releases either
   from its holder count.
-- a key object's charge (a `KeyShare`, `Schedule`, `Sealer`, `Opener` or `HeaderMask`)
+- a key object's charge (a `KeyShare`, `Schedule`, `Sealer`, `Opener` or `HeaderMask`,
+  including the ledger charges a `Schedule` holds)
   has one holder, so it needs no count while the unit that admitted it pays it. Once that
   unit has ended with it among its survivors, the owner that kept it pays it counted, by
-  the same rule: every drop of a key object is a take point of kind 0, in record and
-  replay alike, since a replaying unit cannot tell an adopted one from its own, and the
-  owner's release of an adopted one is a `refund` take at that drop, or a post taken at
-  a drain when another unit drops it;
+  the same rule: every drop of a key object, and every schedule operation that can retire
+  ledger charges (`key_update`, `sframe_ratchet`, `retire`, `sframe_sealer`), is a take
+  point of kind 0, in record and replay alike, since a replaying unit cannot tell an
+  adopted one from its own, and the owner's release of an adopted one is a `refund` take
+  at that site, or a post taken at a drain when another unit drops it;
 - replay applies each release at its take and never releases any of the five from a count
   the replaying units read, since they share the count objects and a count read there
   follows replay timing. The paying unit's replay keeps each registry entry, designation
@@ -861,7 +863,7 @@ ever left the unit:
   one releases the counted charge with its limit and amount, and a plain one is applied
   to the limit, so a plain and a counted refund of one limit and amount never stand in
   for each other. A counted `refund` take that names no counted charge the unit holds is
-  `Diverged(Take)`, and a charge a tape fails to refund stays held, which a helper's
+  `Diverged(Take)`, and a charge a tape fails to refund stays held, which the unit's
   `END` charge shows. A registry entry's drop is the drop of the last share
   ticket eligible for its verdict, so its take is at that share's drop or at a drain.
 
@@ -984,7 +986,8 @@ A unit takes only at a **take point**: the scheduler's pump, between tasks or at
 wake, and, inside an operation, each pump of `conn.send`, `conn.try_send`, `conn.receive`,
 `conn.try_receive`, `conn.receive_until`, an inbox's cleaning and its seal wait, a helper's `join` or cleaning
 wait, each drop of a holder counted by a charge released by a run-wide count (above), each
-drop of a key object, and each drain of the unit's refund mailbox inside an operation. A site that can fold a UDP
+drop of a key object, each schedule operation that can retire ledger charges (`key_update`,
+`sframe_ratchet`, `retire`, `sframe_sealer`), and each drain of the unit's refund mailbox inside an operation. A site that can fold a UDP
 retirement is also a take point, even on a visit that folds nothing. One visit that can
 fold both a refund and a retirement counts once.
 
@@ -1365,7 +1368,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 28 (`u16`, `0x001c`) and holds the
+root's header block payload starts with the format word 32 (`u16`, `0x0020`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1664,14 +1667,18 @@ stream and the new object's ordinal, and binds to that object, so it returns
 to that Unit like any bound Dir. A Dir that arrives at its own home stream
 unbound is `Layout`.
 
-**`END`.** The root stream's `END` uses the root outcome layout. A helper stream's `END` (any stream number
+**`END`.** The root stream's `END` uses kind 10, the gap `varint`, the status `u8` 0,
+the kind `u8` (`Returned` 0, `Failed` 1, `Cancelled` 2, `Deadlock` 3), the root outcome in
+argument encoding, and the charge `varint`: the bytes the root unit's limit holds when it
+ends (0 for `Deadlock`). A helper stream's `END` (any stream number
 other than 0) uses kind 10, the gap `varint`, the status `u8` 0, the kind `u8`
 (`Returned` 0, `Failed` 1, `Cancelled` 2, `Deadlock` 3), then a carrier holding, for
 `Returned`, the result in canonical form (the owner's helper-end take holds it as a
 value, with the owner's ordinals); for `Failed` and `Cancelled`, the causes; for `Deadlock`,
 the event count `varint`; and after it, in the same carrier, the residual `varint` and the
 charge `varint`: the bytes the helper's limit holds when it ends, before its owner takes
-its survivors over (0 for `Deadlock`). Replay compares the whole `END`, so a unit replay
+its survivors over (0 for `Deadlock`). Replay compares the whole `END` of both root and
+helper streams, so a unit replay
 that releases a charge the recording did not, or misses one it did, ends
 `Diverged(Outcome)` there. In either kind of stream, the block that holds the frame
 completing the `END`, the `END` itself or its last `DATA` frame, is flagged `END` and holds
@@ -1741,7 +1748,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-1f 00                      format version
+20 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1752,17 +1759,17 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-51 15 4f 60 ff 38 e5 52    check
+1c 34 99 06 ee a4 61 19    check
 ```
 
-Block 1 (stream 0, seq 1, flags `END`, 28-byte payload), 56 bytes:
+Block 1 (stream 0, seq 1, flags `END`, 29-byte payload), 57 bytes:
 
 ```text
 02                         flags END
 48 54 42                   magic "HTB"
 00 00 00 00                stream 0
 01 00 00 00 00 00 00 00    seq 1
-1c 00 00 00                len 28
+1d 00 00 00                len 29
 4e                         TAKE (kind 14, pump bit set)
 00                         gap 0
 00                         count 0
@@ -1778,7 +1785,8 @@ Block 1 (stream 0, seq 1, flags `END`, 28-byte payload), 56 bytes:
 00                         status complete
 00                         kind Returned
 04 00 00 00 00             outcome: literal args, 4 bytes, exit status 0 as u32
-85 fe ec fb e4 f7 66 c0    check
+00                         charge 0
+85 94 a8 3f e2 16 57 95    check
 ```
 
 ### Prior art

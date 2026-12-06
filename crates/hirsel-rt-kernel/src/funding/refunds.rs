@@ -622,6 +622,8 @@ impl Payer {
             None,
             #[cfg(feature = "record")]
             false,
+            #[cfg(feature = "record")]
+            None,
         );
     }
 
@@ -630,7 +632,17 @@ impl Payer {
     #[cfg(feature = "record")]
     #[cold]
     pub(super) fn remote_refund_counted(self, bytes: u64) {
-        self.post_refund(bytes, None, None, true);
+        self.post_refund(bytes, None, None, true, None);
+    }
+
+    /// Post a charge's release whose last external holder dropped while the
+    /// owner's `take_over` pinned its cell: mark a foreign poster (`0`, never a
+    /// `Cell` address) so the owner's next drain writes its `refund` take after
+    /// the helper-end take.
+    #[cfg(feature = "record")]
+    #[cold]
+    pub(super) fn remote_refund_foreign(self, bytes: u64, counted: bool) {
+        self.post_refund(bytes, None, None, counted, Some(0));
     }
 
     #[cold]
@@ -642,6 +654,8 @@ impl Payer {
             None,
             #[cfg(feature = "record")]
             false,
+            #[cfg(feature = "record")]
+            None,
         );
     }
 
@@ -653,7 +667,7 @@ impl Payer {
 
     #[cfg(feature = "record")]
     pub fn post_retirement(self, bytes: u64, retirement: crate::recording::Retirement) {
-        self.post_refund(bytes, None, Some(retirement), false);
+        self.post_refund(bytes, None, Some(retirement), false, None);
     }
 
     fn post_refund(
@@ -662,6 +676,7 @@ impl Payer {
         finish_reservation: Option<fn(Payer, u64)>,
         #[cfg(feature = "record")] retirement: Option<crate::recording::Retirement>,
         #[cfg(feature = "record")] counted: bool,
+        #[cfg(feature = "record")] foreign: Option<usize>,
     ) {
         let d = self.domain();
         let posted = d.mail.post(
@@ -673,7 +688,9 @@ impl Payer {
                 #[cfg(feature = "record")]
                 retirement,
                 #[cfg(feature = "record")]
-                from: crate::tasks::running::current_group().map(|group| group.poster_address()),
+                from: foreign.or_else(|| {
+                    crate::tasks::running::current_group().map(|group| group.poster_address())
+                }),
                 #[cfg(feature = "record")]
                 counted,
             },

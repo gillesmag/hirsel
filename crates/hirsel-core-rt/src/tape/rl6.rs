@@ -9,18 +9,18 @@ const ID: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 fn root_header() -> Vec<u8> {
     // The published example, including the published check.
     [
-        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x1f\0\x01".as_slice(),
+        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x20\0\x01".as_slice(),
         &ID,
         &[0; 37],
         b"\0\0\x01\0\0\0\0\0",
         &[0; 11],
-        b"\x51\x15\x4f\x60\xff\x38\xe5\x52",
+        b"\x1c\x34\x99\x06\xee\xa4\x61\x19",
     ]
     .concat()
 }
 
-const EXAMPLE_END: &[u8] = b"\x02HTB\0\0\0\0\x01\0\0\0\0\0\0\0\x1c\0\0\0\x4e\0\0\x0b\x0b\x09\0\0\x30\0\0\0\0\0\0\0\x1f\0\0\x0a\0\0\0\x04\0\0\0\0\x85\xfe\xec\xfb\xe4\xf7\x66\xc0";
-const ROOT_END: &[u8] = b"\x0a\0\0\0\x04\0\0\0\0";
+const EXAMPLE_END: &[u8] = b"\x02HTB\0\0\0\0\x01\0\0\0\0\0\0\0\x1d\0\0\0\x4e\0\0\x0b\x0b\x09\0\0\x30\0\0\0\0\0\0\0\x1f\0\0\x0a\0\0\0\x04\0\0\0\0\0\x85\x94\xa8\x3f\xe2\x16\x57\x95";
+const ROOT_END: &[u8] = b"\x0a\0\0\0\x04\0\0\0\0\0";
 
 fn read(tape: &[u8]) -> impl Fn(u64, &mut [u8]) -> Result<usize, Infallible> + '_ {
     |offset, output| {
@@ -646,7 +646,7 @@ fn entry_and_end() {
 }
 
 #[test]
-fn format_31_bytes_rl6() {
+fn format_32_bytes_rl6() {
     let root = root_header();
     let source = [root.clone(), EXAMPLE_END.to_vec()].concat();
     let (mut index, header) = Index::open(read(&source)).unwrap();
@@ -666,11 +666,12 @@ fn format_31_bytes_rl6() {
             task: 0,
             slice: false,
         },
-        Frame::End { .. },
+        Frame::End { ending, .. },
     ] = frames.as_slice()
     else {
         panic!("{frames:?}")
     };
+    assert_eq!(ending.charge, 0);
     assert_eq!(
         body.arrival(),
         Arrival::Refund(Credit {
@@ -686,7 +687,24 @@ fn format_31_bytes_rl6() {
         .collect();
     assert_eq!(block(&ID, 2, 1, &reencoded), EXAMPLE_END);
 
-    for version in [20, 21, 24, 25, 26, 27, 28, 29, 30] {
+    // Root END carries a varint charge; nonzero charge on Deadlock is Corrupt.
+    let charged = Frame::End {
+        gap: 0,
+        ending: hirsel_tape_format::Ending::returned(&0u32.to_le_bytes()).with_charge(352),
+    };
+    let encoded_charged = Encoder::default().frame(&charged).0;
+    assert_eq!(
+        Decoder::default().block(&encoded_charged, true).unwrap(),
+        vec![charged]
+    );
+    let bad_deadlock = Frame::End {
+        gap: 0,
+        ending: hirsel_tape_format::Ending::deadlock(2).with_charge(16),
+    };
+    let encoded_bad = Encoder::default().frame(&bad_deadlock).0;
+    assert_eq!(Decoder::default().block(&encoded_bad, true), Err(Corrupt));
+
+    for version in [20, 21, 24, 25, 26, 27, 28, 29, 30, 31] {
         let mut old = root[..root.len() - 8].to_vec();
         old[20] = version;
         assert!(matches!(

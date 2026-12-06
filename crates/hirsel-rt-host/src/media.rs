@@ -362,6 +362,25 @@ pub unsafe extern "C" fn hirsel_core_media_drop(_: *mut Context, handle: u64) {
     unsafe { drop(handle) };
 }
 
+/// Release ledger charges a schedule transition retired: a take point, as a
+/// key object's drop is, so any adopted charge is released by a counted
+/// `refund` take there and replay releases it at that take (recording.md,
+/// "Charges released by a run-wide count").
+pub(super) fn release_retired<T>(retired: T) {
+    #[cfg(feature = "record")]
+    {
+        use hirsel_rt_kernel::recording::group::Group;
+        let group = hirsel_rt_kernel::tasks::running::current_group();
+        Group::reach(group);
+        drop(retired);
+        if let Some(group) = group.filter(|group| group.replaying()) {
+            group.replay_counted();
+        }
+    }
+    #[cfg(not(feature = "record"))]
+    drop(retired);
+}
+
 /// # Safety
 /// A recorded parent belongs to this running context and its synchronous tape.
 unsafe fn issue_child(

@@ -65,7 +65,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_sframe_sealer(
         track(unsafe { &*context }, entry),
     );
     let issued = sframe.sealer(steps, kid, floor, paid);
-    drop(issued.retired);
+    super::release_retired(issued.retired);
     #[cfg(feature = "record")]
     schedule.advance_generation(true, steps);
     owned(Sealer {

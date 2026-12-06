@@ -108,7 +108,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_key_update(
         }
     }
     let _ = (context, site);
-    drop(schedule.state.key_update(local));
+    super::release_retired(schedule.state.key_update(local));
     #[cfg(feature = "record")]
     schedule.advance_generation(local, 1);
     Outcome::default()
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_sframe_ratchet(
         }
     }
     let _ = (context, site);
-    drop(schedule.state.sframe_mut().unwrap().advance(steps));
+    super::release_retired(schedule.state.sframe_mut().unwrap().advance(steps));
     #[cfg(feature = "record")]
     schedule.advance_generation(schedule.side == 2, steps);
     Outcome::default()
@@ -174,7 +174,7 @@ pub unsafe extern "C" fn hirsel_core_schedule_retire(
         }
     }
     let _ = (context, site);
-    drop(schedule.state.retire());
+    super::release_retired(schedule.state.retire());
     Outcome::default()
 }
 

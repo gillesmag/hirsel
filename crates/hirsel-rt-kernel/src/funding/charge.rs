@@ -248,6 +248,14 @@ impl Charge {
     }
 
     #[cfg(feature = "record")]
+    fn post_foreign(self, counted: bool) {
+        let charge = std::mem::ManuallyDrop::new(self);
+        if charge.1 != 0 {
+            charge.0.remote_refund_foreign(charge.1, counted);
+        }
+    }
+
+    #[cfg(feature = "record")]
     fn retire(self, retirement: crate::recording::Retirement) {
         let charge = std::mem::ManuallyDrop::new(self);
         charge.0.post_retirement(charge.1, retirement);
@@ -309,16 +317,45 @@ impl HandedCharge {
     }
 }
 
+/// What [`take_over`] adopted: the indices of the handed-over charges the
+/// owner took, and the temporary strong pins on their cells kept until the
+/// helper-end `TAKE` is written.
+pub struct TakenOver {
+    pub indices: Vec<usize>,
+    #[cfg(feature = "record")]
+    cells: Vec<Arc<ChargeCell>>,
+}
+
+#[cfg(feature = "record")]
+impl Drop for TakenOver {
+    fn drop(&mut self) {
+        // Drop the temporary pins after `takes::end_take` wrote the helper-end
+        // `TAKE`. If another unit dropped the last real holder while
+        // `take_over` held its pin, post its refund to the owner's mailbox so
+        // the next drain records it after the helper-end `TAKE`, whether
+        // `end_take` ran in a task or a pump.
+        for cell in self.cells.drain(..) {
+            if let Ok(mut cell) = Arc::try_unwrap(cell)
+                && let Some(charge) = cell.charge.get_mut().unwrap().take()
+            {
+                charge.post_foreign(cell.is_counted());
+            }
+        }
+    }
+}
+
 /// The owner's end take moves each still-held charge to its part of the
 /// helper's reservation, and gives back the indices of the charges it took:
 /// the survivors its `TAKE` lists. A pool's `RETIRED` becomes the owner's.
-pub fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer) -> Vec<usize> {
-    let mut taken = Vec::new();
+pub fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer) -> TakenOver {
+    let mut indices = Vec::new();
+    #[cfg(feature = "record")]
+    let mut cells = Vec::new();
     for (index, handed) in handed.iter().enumerate() {
         if let Some(cell) = handed.weak.upgrade() {
             let mut charge = cell.charge.lock().unwrap();
             if charge.is_none() {
-                taken.push(index);
+                indices.push(index);
                 let adopted = Charge(payer(handed.bytes), handed.bytes);
                 // A key object's adopted charge is counted from now on: its
                 // release is a counted `refund` take of the adopting unit.
@@ -345,8 +382,15 @@ pub fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer) -> Ve
                     }
                 }
                 *charge = Some(adopted);
+                drop(charge);
+                #[cfg(feature = "record")]
+                cells.push(cell);
             }
         }
     }
-    taken
+    TakenOver {
+        indices,
+        #[cfg(feature = "record")]
+        cells,
+    }
 }

@@ -57,7 +57,11 @@ impl std::fmt::Display for FrameEvidence<'_> {
             Frame::Choose { gap, index } => write!(f, "index={index} gap={gap}"),
             Frame::Grant { gap, kind, .. } => write!(f, "kind={kind} gap={gap}"),
             Frame::Repeat { count } => write!(f, "count={count}"),
-            Frame::End { gap, ending } => write!(f, "outcome_kind={} gap={gap}", ending.kind),
+            Frame::End { gap, ending } => write!(
+                f,
+                "outcome_kind={} gap={gap} charge={}",
+                ending.kind, ending.charge
+            ),
             Frame::Take { gap, count, .. } => write!(f, "gap={gap} count={count}"),
             Frame::HelperEnd { gap, ending } => {
                 write!(f, "outcome_kind={} gap={gap}", ending.kind())

@@ -65,6 +65,7 @@ unsafe extern "Rust" {
         config: *const crate::process::Config,
         entry: crate::process::Entry,
         failed: u8,
+        charge: u64,
     ) -> u8;
 
     /// Decide a served port's handle reservation through the running task's

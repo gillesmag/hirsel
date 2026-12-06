@@ -299,15 +299,16 @@ unsafe fn prepare_root(
 /// # Safety
 /// Config keeps its original state through completion.
 #[unsafe(export_name = "hirsel_rt_recording_finish_root")]
-unsafe fn finish_root(config: *const Config, entry: Entry, failed: u8) -> u8 {
+unsafe fn finish_root(config: *const Config, entry: Entry, failed: u8, charge: u64) -> u8 {
     if !std::ptr::fn_addr_eq(entry, invoke as Entry) {
         return failed;
     }
     // SAFETY: this entry's Config contains a pinned Run.
     let run = unsafe { &mut *(*config).state.cast::<Run>() };
-    let Some((tape, ending)) = run.ending.take() else {
+    let Some((tape, mut ending)) = run.ending.take() else {
         return failed;
     };
+    ending.charge = charge;
     match tape.end_with_truncation(&ending) {
         Ok(None) if run.mode != 0 => {
             run.stop = Some(0);

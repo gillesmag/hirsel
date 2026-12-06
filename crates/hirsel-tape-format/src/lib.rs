@@ -48,7 +48,7 @@ pub use units::{
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 31;
+pub const FORMAT: u16 = 32;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;
@@ -115,12 +115,14 @@ pub const END_FAILED: u8 = 1;
 pub const END_CANCELLED: u8 = 2;
 pub const END_DEADLOCK: u8 = 3;
 
-/// What a complete END frame records: the domain's outcome kind and its
-/// bytes in the argument encoding (v2.3 R9). Replay compares it.
+/// What a complete END frame records: the domain's outcome kind, its
+/// bytes in the argument encoding (v2.3 R9), and the bytes its limit holds
+/// when it ends (0 for `Deadlock`). Replay compares it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Ending {
     pub kind: u8,
     pub outcome: Args,
+    pub charge: u64,
 }
 impl Ending {
     /// `Returned`: a Call's returned bytes, or a Run's exit status as u32 LE.
@@ -128,6 +130,7 @@ impl Ending {
         Self {
             kind: END_RETURNED,
             outcome: Args::of(bytes),
+            charge: 0,
         }
     }
     /// A deadlocked domain records its total number of committed events.
@@ -137,7 +140,14 @@ impl Ending {
         Self {
             kind: END_DEADLOCK,
             outcome: Args::Literal(bytes),
+            charge: 0,
         }
+    }
+
+    /// Attach the bytes the unit's limit holds at its end.
+    pub fn with_charge(mut self, charge: u64) -> Self {
+        self.charge = charge;
+        self
     }
 
     /// The event count of a canonical Deadlock outcome.
@@ -169,6 +179,7 @@ impl Ending {
         Self {
             kind,
             outcome: Args::of(&out),
+            charge: 0,
         }
     }
 }

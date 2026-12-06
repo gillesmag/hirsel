@@ -340,7 +340,10 @@ pub(super) fn finish(
                 Err(rep.compared(
                     kind,
                     frame,
-                    format_args!("END outcome_kind={} (payload redacted)", ending.kind),
+                    format_args!(
+                        "END outcome_kind={} charge={} (payload redacted)",
+                        ending.kind, ending.charge
+                    ),
                 ))
             }
             Ok(Frame::End { .. }) => rep.closes.finish().and_then(|()| {

@@ -73,6 +73,8 @@ pub struct RootBindings<'a> {
     unit: Option<&'a mut crate::units_lang::LangUnit>,
     owned: *mut crate::units_lang::LangUnit,
     pub(crate) member: Option<Member>,
+    #[cfg(feature = "record")]
+    root_charge: u64,
 }
 
 impl<'a> RootBindings<'a> {
@@ -82,6 +84,8 @@ impl<'a> RootBindings<'a> {
             unit,
             owned: ptr::null_mut(),
             member: None,
+            #[cfg(feature = "record")]
+            root_charge: 0,
         }
     }
 
@@ -489,6 +493,13 @@ unsafe fn dispatch_root<const VACATE: bool>(
         };
         run.tasks.mount_root(ptr::null_mut());
         (*context).events = 0;
+        // Read the root unit's charge before `end_root` drains replay's kept
+        // survivors and counted charges or drops `UnitCharges` (recording.md,
+        // `END`).
+        #[cfg(feature = "record")]
+        if run.tape.is_some() && matches!(outcome, Turn::Done(Ok(_))) {
+            bindings.root_charge = (*context).current.payer().usage().0;
+        }
         if !run.lang.is_null() {
             if matches!(turn, Turn::Done(())) && run.lang_owned {
                 crate::units_lang::LangUnit::end_root(run.lang);
@@ -556,6 +567,7 @@ pub unsafe fn run_root_scheduler(
     provider: SchedulerProvider,
     unit: Option<&mut crate::units_lang::LangUnit>,
     group: UnitGroup,
+    #[cfg(feature = "record")] charge: &mut u64,
 ) -> Result<u8, crate::run_stop::EndReason> {
     use crate::run_stop::EndReason;
     #[cfg(feature = "prof")]
@@ -585,6 +597,10 @@ pub unsafe fn run_root_scheduler(
             unreachable!("thread-bound run vacated")
         };
         let failed = result?;
+        #[cfg(feature = "record")]
+        {
+            *charge = bindings.root_charge;
+        }
         drop(registered);
         if failed == 0 {
             ptr::copy_nonoverlapping(homes.result(), destination, result_bytes);

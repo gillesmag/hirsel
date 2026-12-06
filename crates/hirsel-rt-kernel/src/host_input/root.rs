@@ -59,7 +59,9 @@ pub unsafe fn enter_root(
             #[cfg(not(feature = "record"))]
             (),
             #[cfg(feature = "record")]
-            Some(&mut |failed| crate::recording::finish_root(config, entry, failed)),
+            Some(&mut |failed, charge| {
+                crate::recording::finish_root(config, entry, failed, charge)
+            }),
         )
     }
 }

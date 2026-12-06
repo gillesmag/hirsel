@@ -81,8 +81,10 @@ pub unsafe fn run_root_with_unit_contained(
     provider: SchedulerProvider,
     unit: Option<&mut crate::units_lang::LangUnit>,
     group: UnitGroup,
-    #[cfg(feature = "record")] after_dispatch: Option<&mut dyn FnMut(u8) -> u8>,
+    #[cfg(feature = "record")] after_dispatch: Option<&mut dyn FnMut(u8, u64) -> u8>,
 ) -> Result<u8, crate::run_stop::EndReason> {
+    #[cfg(feature = "record")]
+    let mut charge = 0;
     // SAFETY: forwarded caller contract.
     let ended = unsafe {
         super::run_root_scheduler(
@@ -95,6 +97,8 @@ pub unsafe fn run_root_with_unit_contained(
             provider,
             unit,
             group,
+            #[cfg(feature = "record")]
+            &mut charge,
         )
     };
     // FAIL-17: the root task's stack is gone; code the run's teardown runs on
@@ -106,7 +110,7 @@ pub unsafe fn run_root_with_unit_contained(
     }
     #[cfg(feature = "record")]
     if let Some(finish) = after_dispatch {
-        return ended.map(finish);
+        return ended.map(|failed| finish(failed, charge));
     }
     ended
 }

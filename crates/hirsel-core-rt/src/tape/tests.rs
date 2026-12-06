@@ -612,10 +612,7 @@ fn the_encoder_writes_the_format_12_model_tape_byte_for_byte() {
     );
     let b2 = payload(&[mono(5_000)], &mut e);
     // The model's outcome: Returned, the two reads' difference as u64 LE.
-    let outcome = Ending {
-        kind: END_RETURNED,
-        outcome: Args::of(&5_000u64.to_le_bytes()),
-    };
+    let outcome = Ending::returned(&5_000u64.to_le_bytes());
     let b3 = payload(
         &[Frame::End {
             gap: 2,
@@ -1265,7 +1262,7 @@ fn identical_operations_with_a_changed_result_diverge_at_end() {
     let returned = Ending::returned(&0u32.to_le_bytes());
     let reordered = Ending::causes(END_FAILED, [(0, None), (4, Some(&b"no data"[..]))]);
     let cancelled = Ending::causes(END_CANCELLED, [(4, Some(&b"no data"[..])), (0, None)]);
-    for changed in [returned, reordered, cancelled] {
+    for changed in [returned, reordered, cancelled, ending().with_charge(64)] {
         let (obs, fault, verdict) = replay(HAND, 70_000, Variant::Same, &changed).unwrap();
         assert_eq!((obs.len(), fault), (15, None), "the operations replay");
         assert_eq!(verdict, at_end, "{changed:?}");

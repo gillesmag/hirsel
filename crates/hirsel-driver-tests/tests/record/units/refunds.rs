@@ -1,7 +1,9 @@
 use super::roots::{RL9_UNITS, rl9_record_with, rl9_streams};
 use super::variants::{RL9_KEY_SURVIVOR, RL9_VARIANTS};
 use hirsel_core_driver::Backend;
-use hirsel_driver_fixtures::recording::{u4_patched, u4_replay, unit_streams};
+use hirsel_driver_fixtures::recording::{
+    u4_blocks, u4_patched, u4_replay, u4_stream, unit_streams,
+};
 use std::path::Path;
 
 // Helper-end survivors and the counted releases whose `refund` takes replay
@@ -259,6 +261,95 @@ fn secret_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
     );
 }
 
+/// Remove the root stream's counted 64-byte `refund` take for an adopted
+/// `KeyShare` (`RL9_KEY_SURVIVOR`), folding its event gap into the next
+/// gap-bearing frame: replay of `root` alone misses that refund, keeps the 64
+/// bytes charged through its end, and diverges `Diverged(Outcome)` at `END`.
+fn root_missing_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
+    use hirsel_tape_format::{Arrival, Credit, Encoder, Frame};
+    let streams = unit_streams(path, at, &["root", "root.0"]);
+    let mut root = streams[0].1.clone();
+    let take_idx = root
+        .iter()
+        .position(|f| match f {
+            Frame::Take { body, .. } => matches!(
+                body.arrival(),
+                Arrival::Refund(Credit {
+                    amount: 64,
+                    counted: true,
+                    ..
+                })
+            ),
+            _ => false,
+        })
+        .unwrap_or_else(|| panic!("{at}: no counted 64-byte refund in root: {root:#?}"));
+    let Frame::Take {
+        gap: dropped_gap, ..
+    } = root.remove(take_idx)
+    else {
+        unreachable!()
+    };
+    let mut folded = false;
+    for frame in &mut root[take_idx..] {
+        let g = match frame {
+            Frame::Wait { gap, .. }
+            | Frame::Done { gap, .. }
+            | Frame::Wake { gap, .. }
+            | Frame::Turn { gap, .. }
+            | Frame::Cancel { gap, .. }
+            | Frame::Retired { gap, .. }
+            | Frame::Observe { gap, .. }
+            | Frame::Choose { gap, .. }
+            | Frame::Grant { gap, .. }
+            | Frame::Take { gap, .. }
+            | Frame::End { gap, .. }
+            | Frame::HelperEnd { gap, .. } => gap,
+            Frame::Issue { .. } | Frame::Op { .. } | Frame::Repeat { .. } => continue,
+        };
+        *g += dropped_gap;
+        folded = true;
+        break;
+    }
+    assert!(folded, "{at}: no gap-bearing frame after removed refund");
+    let mut encoder = Encoder::default();
+    let mut payload = Vec::new();
+    for frame in &root {
+        let (head, data) = encoder.frame(frame);
+        assert!(data.is_empty(), "{at}: unexpected continuation in root");
+        payload.extend_from_slice(&head);
+    }
+    let tape = std::fs::read(path).unwrap();
+    let tape_id = hirsel_tape_format::Index::open(|at: u64, b: &mut [u8]| {
+        std::os::unix::fs::FileExt::read_at(&std::fs::File::open(path).unwrap(), b, at)
+    })
+    .unwrap()
+    .1
+    .tape_id;
+    let mut rebuilt = Vec::new();
+    for block in u4_blocks(&tape) {
+        let seq = u64::from_le_bytes(block[8..16].try_into().unwrap());
+        if u4_stream(block) == 0 && seq != 0 {
+            continue;
+        }
+        rebuilt.extend_from_slice(block);
+    }
+    rebuilt.extend_from_slice(&hirsel_tape_format::block(
+        &tape_id,
+        hirsel_tape_format::END,
+        1,
+        &payload,
+    ));
+    let corrupt = dir.join(format!("{}-missing-root-refund.tape", at.replace(' ', "-")));
+    std::fs::write(&corrupt, rebuilt).unwrap();
+    let (code, out, err) = u4_replay(program, &corrupt, Some("root"));
+    assert_eq!((code, out.as_str()), (Some(1), ""), "{at}: {err}");
+    let prefix = format!("replay: Diverged(Outcome) at {} in root ", root.len());
+    assert!(
+        matches!(&err.lines().collect::<Vec<_>>()[..], [l] if l.starts_with(&prefix) && l.contains("charge=")),
+        "{at}: {err} {root:#?}"
+    );
+}
+
 /// Helper-end survivors and their release takes replay: at the owner's end
 /// take, each survivor's amount stays charged under its `SurvivorName` until
 /// the `LastRelease` / `SharedRelease` / `RETIRED` or tag-9 `Refund` take
@@ -346,6 +437,9 @@ fn u5_survivors_and_refunds_replay() {
                     "{at} only={only:?}"
                 );
             }
+            if name == "u5s-keysurv" {
+                root_missing_refund_tamper(&path, &program, &at, dir.path());
+            }
             if name == "u5s-secret-root" {
                 secret_refund_tamper(&path, &program, &at, dir.path());
             }
@@ -414,6 +508,190 @@ fn u5_kept_key_object_mid_replay() {
         );
         let program = dir.path().join(format!("{name}-{backend:?}"));
         for only in [None, Some("root"), Some("root.0"), Some("root.0.0")] {
+            let (code, out, err) = u4_replay(&program, &path, only);
+            assert_eq!(
+                (code, out.as_str(), err.as_str()),
+                (Some(0), "", ""),
+                "{backend:?} {name} only={only:?}"
+            );
+        }
+    }
+}
+
+/// A helper issues ledger entries on a TLS 1.3 schedule (Handshake and
+/// Application) and two SFrame sending schedules, then hands all three
+/// schedules to its middle owner. The owner releases each adopted ledger
+/// charge through `key_update`, `retire`, `sframe_sealer` (advancing a step)
+/// and `sframe_ratchet`: each site is a take point whose counted `refund`
+/// takes replay consumes there, or the owner's `END` charge diverges.
+const RL9_SCHEDULE_ADOPTED_TRANSITIONS: &str = r#"
+fn bytes16(seed: u8) -> Bytes {
+    let mut out: Bytes = list.with_capacity(16)
+    let mut i: u8 = 0
+    while i < 16 {
+        list.push(mut out, seed + i)
+        i = i + 1
+    }
+    out
+}
+
+fn make_schedules(take n: u64) -> (schedule.Schedule, schedule.Schedule, schedule.Schedule) {
+    let r = provide.random(11)
+    let mut point: Bytes = list.with_capacity(32)
+    let share = result.unwrap(secret.key_share(r, X25519, mut point))
+    let profile: schedule.Profile13 = Tls13(Aes128GcmSha256)
+    let hash = string.as_bytes("0123456789abcdef0123456789abcdef")
+    let mut tls = result.unwrap(schedule.tls13(profile, Client, take share, hash, hash))
+    let hs = result.unwrap(schedule.sealer(mut tls, Handshake, 0, 0))
+    drop(take hs)
+    result.unwrap(schedule.application(mut tls, hash))
+    let app = result.unwrap(schedule.sealer(mut tls, Application, 0, 0))
+    drop(take app)
+
+    let k1 = bytes16(1)
+    let s1 = result.unwrap(secret.seal(take k1, "sframe_import(send,4,2)"))
+    let mut sf1 = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take s1))
+    let sf1_sealer = result.unwrap(schedule.sframe_sealer(mut sf1, 0, 4, 0))
+    drop(take sf1_sealer)
+
+    let k2 = bytes16(33)
+    let s2 = result.unwrap(secret.seal(take k2, "sframe_import(send,8,2)"))
+    let mut sf2 = result.unwrap(schedule.import_sframe(Aes128GcmSha256_128, take s2))
+    let sf2_sealer = result.unwrap(schedule.sframe_sealer(mut sf2, 0, 8, 0))
+    drop(take sf2_sealer)
+
+    let _ = n
+    (take tls, take sf1, take sf2)
+}
+
+fn mid(take tasks: Tasks) -> u64 waits {
+    let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, 7, make_schedules))
+    let (take tls0, take sf10, take sf20) = result.unwrap(task.join(take h))
+    let mut tls = take tls0
+    let mut sf1 = take sf10
+    let mut sf2 = take sf20
+    result.unwrap(schedule.key_update(mut tls, true))
+    result.unwrap(schedule.retire(mut tls, Handshake))
+    drop(take tls)
+    let next = result.unwrap(schedule.sframe_sealer(mut sf1, 1, 5, 0))
+    drop(take next)
+    drop(take sf1)
+    result.unwrap(schedule.sframe_ratchet(mut sf2, 1))
+    drop(take sf2)
+    7
+}
+
+pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+    let h = result.unwrap(task.spawn_unit(tasks, bytes 262144, tasks, mid))
+    if result.unwrap(task.join(take h)) != 7 { return Error(Exit(status: 3)) }
+    result.unwrap(stdout.write(out, "sched"))
+    Ok(())
+}
+"#;
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn u5_adopted_schedule_transitions_replay() {
+    hirsel_test_platform::openat2_required::require();
+    let dir = tempfile::tempdir().unwrap();
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        let name = "u5s-sched-adopted";
+        let grants = &["Tasks", "Stdout"];
+        let path = rl9_record_with(
+            RL9_SCHEDULE_ADOPTED_TRANSITIONS,
+            dir.path(),
+            name,
+            backend,
+            "sched",
+            grants,
+        );
+        let program = dir.path().join(format!("{name}-{backend:?}"));
+        for only in [None, Some("root"), Some("root.0"), Some("root.0.0")] {
+            let (code, out, err) = u4_replay(&program, &path, only);
+            assert_eq!(
+                (code, out.as_str(), err.as_str()),
+                (Some(0), "", ""),
+                "{backend:?} {name} only={only:?}"
+            );
+        }
+    }
+}
+
+/// A helper creates key objects and secrets, sends them to a sibling unit, and
+/// ends immediately so the sibling's drops race against the owner's `take_over`
+/// during `end_take`. Every counted `refund` take must follow the helper-end
+/// take in the owner's stream so replay always finds the adopted charge.
+const RL9_TAKE_OVER_RACE: &str = r#"
+fn dropper(take hello: Client[Client[secret.KeyShare]]) -> u64 waits {
+    let (c, inbox): (Client[secret.KeyShare], Inbox[secret.KeyShare]) =
+        result.unwrap(conn.new(32, bytes 0))
+    result.unwrap(conn.send(hello, take c))
+    let mut count: u64 = 0
+    while count < 32 * 32 {
+        let share = result.unwrap(conn.receive(inbox))
+        drop(take share)
+        count = count + 1
+    }
+    count
+}
+
+fn sender(take input: (Client[secret.KeyShare], u64)) -> u64 waits {
+    let (take to_dropper, seed) = take input
+    let r = provide.random(seed)
+    let mut point: Bytes = list.with_capacity(32)
+    let mut i: u64 = 0
+    while i < 32 {
+        list.clear(mut point)
+        let share = result.unwrap(secret.key_share(r, X25519, mut point))
+        result.unwrap(conn.send(to_dropper, take share))
+        i = i + 1
+    }
+    seed
+}
+
+fn mid(take tasks: Tasks) -> u64 waits {
+    let (hello, hello_in): (Client[Client[secret.KeyShare]], Inbox[Client[secret.KeyShare]]) =
+        result.unwrap(conn.new(1, bytes 0))
+    let d = result.unwrap(task.spawn_unit(tasks, bytes 65536, take hello, dropper))
+    let c = result.unwrap(conn.receive(hello_in))
+    let mut round: u64 = 0
+    while round < 32 {
+        let send_c = conn.client(c)
+        let s = result.unwrap(task.spawn_unit(tasks, bytes 65536, (take send_c, round + 1), sender))
+        if result.unwrap(task.join(take s)) != round + 1 { return 1 }
+        round = round + 1
+    }
+    drop(take c)
+    if result.unwrap(task.join(take d)) != 32 * 32 { return 2 }
+    7
+}
+
+pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+    let h = result.unwrap(task.spawn_unit(tasks, bytes 262144, tasks, mid))
+    if result.unwrap(task.join(take h)) != 7 { return Error(Exit(status: 3)) }
+    result.unwrap(stdout.write(out, "race"))
+    Ok(())
+}
+"#;
+
+#[test]
+#[ignore = "explicit native integration target"]
+fn u5_take_over_ordering_replay() {
+    hirsel_test_platform::openat2_required::require();
+    let dir = tempfile::tempdir().unwrap();
+    for backend in [Backend::Cranelift, Backend::Llvm] {
+        let name = "u5s-take-over-race";
+        let grants = &["Tasks", "Stdout"];
+        let path = rl9_record_with(
+            RL9_TAKE_OVER_RACE,
+            dir.path(),
+            name,
+            backend,
+            "race",
+            grants,
+        );
+        let program = dir.path().join(format!("{name}-{backend:?}"));
+        for only in [None, Some("root"), Some("root.0")] {
             let (code, out, err) = u4_replay(&program, &path, only);
             assert_eq!(
                 (code, out.as_str(), err.as_str()),

@@ -1,4 +1,4 @@
-"""Independent oracle for the tape laws (REPLAY-SPEC sections 4 and 5, tape format 31).
+"""Independent oracle for the tape laws (REPLAY-SPEC sections 4 and 5, tape format 32).
 
 Imports no compiler or runtime code: it encodes the spec's byte format by hand
 and checks blocks with the system libxxhash. Run from anywhere:
@@ -45,7 +45,7 @@ def lb(b): return vi(len(b)) + b
 
 TAPE_ID = bytes(range(0x10, 0x20))
 BUILD = bytes(range(0x20, 0x40))
-FORMAT = 31
+FORMAT = 32
 def block(seq, flags, payload):
     head = bytes([flags]) + b'HTB' + struct.pack('<IQI', 0, seq, len(payload))
     return head + payload + struct.pack('<Q', xxh3(TAPE_ID + head + payload))
@@ -94,9 +94,9 @@ class Tape:
             f += lb(payload[:65536])
             data = [bytes([9]) + lb(payload[i:i + 65536]) for i in range(65536, len(payload), 65536)]
         s.put(f, data)
-    def end(s, kind, outcome):
-        # v2.3 R9: END status 0, the outcome kind, its bytes in args encoding.
-        s.put(bytes([10, 2, 0, kind]) + args(outcome)); s.close(2)
+    def end(s, kind, outcome, charge=0):
+        # v2.3 R9 + format 32: END status 0, outcome kind, args encoding, charge varint.
+        s.put(bytes([10, 2, 0, kind]) + args(outcome) + vi(charge)); s.close(2)
         return b''.join(s.blocks)
 
 t = Tape()
@@ -148,7 +148,7 @@ model = b''.join([
     block(0, 0, model_header),
     block(1, 0, bytes([7, 0, CLOCK]) + first_clock),
     block(2, 0, second_clock),
-    block(3, 2, bytes([10, 2, 0, 0]) + lb(struct.pack('<Q', 5_000))),
+    block(3, 2, bytes([10, 2, 0, 0]) + lb(struct.pack('<Q', 5_000)) + vi(0)),
 ])
 (HERE / 'model-f4-tape.bin').write_bytes(model)
 
