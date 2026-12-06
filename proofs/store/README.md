@@ -268,7 +268,11 @@ only check once code exists:
 - *Names do not return* (§12.6): that the bases reaching one name are consecutive. Every by-name
   delete under a horizon depends on it, and it is an obligation on every cut, supplied by the rules
   §12.6 lists (rising frontiers, chunk reuse only from the superseded locator, direct packs at the
-  frontier, promotion copying a delisted frame).
+  frontier, promotion copying a delisted frame). A cut over a HORIZON record checks its own
+  candidate against the base it supersedes and fails closed, so a writer bug stops a cut instead of
+  deleting under the window. The attack traced promotion, locator chunk reuse and direct packs
+  through the text; a compaction hop or seed, an adopt, an activation's graft and a restore's
+  founding cut are asserted from their rules, not traced.
 - *The two deciding bases* of an expired row are retained ones. The model's retained set is always a
   suffix (`ret2` is the window, the newest `retain` and the new base), so it has no reader grant, no
   base retained below reclaimed rows, and no lower neighbour.
