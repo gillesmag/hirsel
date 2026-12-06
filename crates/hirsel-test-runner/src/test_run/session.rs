@@ -82,6 +82,7 @@ impl Context<'_> {
 pub(super) struct Unit {
     place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
     open_places: Vec<String>,
+    sealed_creds: Vec<super::launch::SealedCred>,
     test: DefPath,
     seed: Option<u64>,
     engine: Engine,
@@ -117,6 +118,7 @@ impl Unit {
         test: DefPath,
         place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
         open_places: Vec<String>,
+        sealed_creds: Vec<super::launch::SealedCred>,
         seed: Option<u64>,
         engine: Engine,
         options: Result<NativeOptions, NativeStop>,
@@ -125,6 +127,7 @@ impl Unit {
             test,
             place_seed,
             open_places,
+            sealed_creds,
             seed,
             engine,
             sweep_jobs: 1,
@@ -143,6 +146,7 @@ impl Unit {
             Ok(Ok(mut spec)) => {
                 spec.place_seed.clone_from(&self.place_seed);
                 spec.open_places.clone_from(&self.open_places);
+                spec.sealed_creds.clone_from(&self.sealed_creds);
                 spec.sweep_jobs = self.sweep_jobs;
                 Ok(spec)
             }
@@ -605,6 +609,14 @@ impl TestSession {
                         test_options.output = test_options.output.join(engine.name());
                     }
                 }
+                let mut sealed_creds = Vec::new();
+                if let (Ok(test_options), Some(entries)) = (&configured, runs.sealed_creds(test)) {
+                    match super::launch::resolve_sealed_creds(product, test, test_options, entries)
+                    {
+                        Ok(resolved) => sealed_creds = resolved,
+                        Err(stop) => configured = Err(stop),
+                    }
+                }
                 let needs = configured.as_ref().is_ok_and(|test_options| {
                     super::TestProduct(product).test_needs_exclusive_run(test, test_options)
                 });
@@ -615,6 +627,7 @@ impl TestSession {
                     test.clone(),
                     runs.place_seed(test).cloned(),
                     runs.open_places(test).to_vec(),
+                    sealed_creds,
                     *seed,
                     engine,
                     configured,

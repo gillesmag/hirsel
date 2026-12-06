@@ -4044,7 +4044,10 @@ and `upgrade` and `places.on` answer `Denied`). A test can approve specific `Pla
 parameters as open classes in its named `TestRun` with `open_places: Some(["apps"])`,
 allowing `publish`, `places.on`, and `upgrade` against the harness catalog with the
 open-class grant allow list (`Clock`, `Random`, `Tasks`) while undeclared parameters stay
-fixed. `hirsel run` and `hirsel launcher run` supply no `places` service, so a program with a
+fixed. A test with a `Cred` parameter whose grant source is `sealed:<name>` can supply its
+fixture JSON file in its named `TestRun` with `sealed_creds: Some([("credential",
+"fixtures/cred.json")])`; the test runner delivers each fixture over `HIRSEL_SECRET_RIGHTS`
+as `ENTRY_CRED` without opening a socket or baking the bytes into the test binary. `hirsel run` and `hirsel launcher run` supply no `places` service, so a program with a
 `Places` or `Seed` parameter does not start there.
 For this service the line ends `; run it under a platform host, hirsel dev or hirsel test`.
 

@@ -205,6 +205,7 @@ pub type TestRun: codec {
     grant_change: Option[GrantChange],
     place_seed: Option[PlaceSeed],
     open_places: Option[List[String]],
+    sealed_creds: Option[Map[String, String]],
 }
 
 pub type PlaceSeed: codec {

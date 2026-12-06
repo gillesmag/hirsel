@@ -165,6 +165,7 @@ pub struct PlaceSeed {
 struct Run {
     place_seed: Option<PlaceSeed>,
     open_places: Vec<String>,
+    sealed_creds: BTreeMap<String, PathBuf>,
     limit: u64,
     grants: Grants,
 }
@@ -192,6 +193,7 @@ impl TestRuns {
                 grants,
                 place_seed: None,
                 open_places: Vec::new(),
+                sealed_creds: BTreeMap::new(),
             },
             named: BTreeMap::new(),
             fixtures: BTreeMap::new(),
@@ -226,6 +228,13 @@ impl TestRuns {
         self.named
             .get(test)
             .map_or(&[], |run| run.open_places.as_slice())
+    }
+
+    pub fn sealed_creds(&self, test: &DefPath) -> Option<&BTreeMap<String, PathBuf>> {
+        self.named
+            .get(test)
+            .filter(|run| !run.sealed_creds.is_empty())
+            .map(|run| &run.sealed_creds)
     }
 
     /// A configuration naming a test the package does not have is refused.
@@ -282,14 +291,20 @@ pub struct ProgramGrants {
     grants: Grants,
 }
 
-fn resolve_test_secret_files(grants: &mut Grants, manifest_path: &Path) -> io::Result<()> {
+fn manifest_base_dir(manifest_path: &Path) -> io::Result<Option<PathBuf>> {
     let Some(base) = manifest_path.parent() else {
-        return Ok(());
+        return Ok(None);
     };
-    let base = if base.as_os_str().is_empty() {
+    Ok(Some(if base.as_os_str().is_empty() {
         std::env::current_dir()?
     } else {
         std::path::absolute(base)?
+    }))
+}
+
+fn resolve_test_secret_files(grants: &mut Grants, manifest_path: &Path) -> io::Result<()> {
+    let Some(base) = manifest_base_dir(manifest_path)? else {
+        return Ok(());
     };
     for grant in &mut grants.secrets {
         if let Some(raw) = grant.source.strip_prefix("file:") {
@@ -315,6 +330,7 @@ impl TestRuns {
         let package = Run {
             place_seed: None,
             open_places: Vec::new(),
+            sealed_creds: BTreeMap::new(),
             limit: config
                 .root_limit
                 .map(|value| hirsel_config_schema::launch::TEST_ROOT.check(value))
@@ -323,6 +339,7 @@ impl TestRuns {
                 .unwrap_or(hirsel_config_schema::launch::TEST_DEFAULT_ROOT),
             grants: package_grants,
         };
+        let base_dir = manifest_base_dir(path)?;
         let mut named = BTreeMap::new();
         for (name, run) in &config.runs {
             let test = DefPath::from_full(name)
@@ -366,6 +383,48 @@ impl TestRuns {
                     open_places.push(param.clone());
                 }
             }
+            let mut sealed_creds = BTreeMap::new();
+            if let Some(entries) = &run.sealed_creds {
+                for (param, file) in entries {
+                    if param.is_empty() {
+                        return Err(refuse(format!(
+                            "sealed_creds for {name} contains an empty parameter name"
+                        )));
+                    }
+                    if file.is_empty() {
+                        return Err(refuse(format!(
+                            "sealed_creds for {name} has an empty fixture path for {param:?}"
+                        )));
+                    }
+                    let Some(grant) = grants.creds.iter().find(|g| g.parameter == *param) else {
+                        return Err(refuse(format!(
+                            "sealed_creds for {name} names {param:?}, which has no Cred grant"
+                        )));
+                    };
+                    if !matches!(
+                        hirsel_core_net::CredSource::parse(&grant.source),
+                        Ok(hirsel_core_net::CredSource::Sealed(_))
+                    ) {
+                        return Err(refuse(format!(
+                            "sealed_creds for {name} names {param:?}, whose Cred source is not sealed:"
+                        )));
+                    }
+                    let candidate = Path::new(file);
+                    let resolved = if candidate.is_relative() {
+                        match &base_dir {
+                            Some(base) => base.join(candidate),
+                            None => candidate.to_path_buf(),
+                        }
+                    } else {
+                        candidate.to_path_buf()
+                    };
+                    if sealed_creds.insert(param.clone(), resolved).is_some() {
+                        return Err(refuse(format!(
+                            "sealed_creds for {name} names parameter {param:?} more than once"
+                        )));
+                    }
+                }
+            }
             named.insert(
                 test,
                 Run {
@@ -374,6 +433,7 @@ impl TestRuns {
                         body: seed.body.clone(),
                     }),
                     open_places,
+                    sealed_creds,
                     limit: run
                         .root_limit
                         .map(|value| hirsel_config_schema::launch::TEST_RUN_ROOT.check(value))
@@ -853,95 +913,4 @@ impl crate::package_resolve::Resolution {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_runs_resolve_relative_secret_file_grants_against_manifest_dir() {
-        let manifest = PathBuf::from("/tmp/certs-pkg/hirsel.hcfg");
-        let secret = |parameter: &str, source: cfg::Binding| cfg::Grant::Secret {
-            parameter: parameter.to_owned(),
-            source,
-            policy: "wrap".to_owned(),
-        };
-        let config = cfg::Tests {
-            sources: Vec::new(),
-            root_limit: None,
-            grants: vec![
-                secret("rel_pkg", cfg::Binding::File("fixtures/pkg.key".to_owned())),
-                secret(
-                    "abs_pkg",
-                    cfg::Binding::File("/etc/certs/abs.key".to_owned()),
-                ),
-            ],
-            runs: vec![(
-                "local/pkg@1/laws/override_secret".to_owned(),
-                cfg::TestRun {
-                    root_limit: None,
-                    place_seed: None,
-                    open_places: None,
-                    grant_change: Some(cfg::GrantChange::ReplaceAll(vec![
-                        secret("rel_run", cfg::Binding::File("fixtures/run.key".to_owned())),
-                        secret("env_run", cfg::Binding::Environment("RUN_KEY".to_owned())),
-                    ])),
-                },
-            )],
-            refusals: None,
-        };
-
-        let parsed = TestRuns::from_config(&config, &manifest).expect("test runs decode");
-        assert_eq!(
-            parsed.package.grants.secrets[0].source,
-            "file:/tmp/certs-pkg/fixtures/pkg.key"
-        );
-        assert_eq!(
-            parsed.package.grants.secrets[1].source,
-            "file:/etc/certs/abs.key"
-        );
-        let run = &parsed.named[&DefPath::from_full("local/pkg@1/laws/override_secret").unwrap()];
-        assert_eq!(
-            run.grants.secrets[0].source,
-            "file:/tmp/certs-pkg/fixtures/run.key"
-        );
-        assert_eq!(run.grants.secrets[1].source, "env:RUN_KEY");
-    }
-
-    #[test]
-    fn test_runs_open_places_parses_and_refuses_bad_entries() {
-        let manifest = PathBuf::from("/tmp/open-places-pkg/hirsel.hcfg");
-        let make = |open_places: Option<Vec<String>>| cfg::Tests {
-            sources: Vec::new(),
-            root_limit: None,
-            grants: Vec::new(),
-            runs: vec![(
-                "local/pkg@1/laws/open_class".to_owned(),
-                cfg::TestRun {
-                    root_limit: None,
-                    place_seed: None,
-                    open_places,
-                    grant_change: None,
-                },
-            )],
-            refusals: None,
-        };
-        let test = DefPath::from_full("local/pkg@1/laws/open_class").unwrap();
-        let parsed = TestRuns::from_config(
-            &make(Some(vec!["apps".to_owned(), "workers".to_owned()])),
-            &manifest,
-        )
-        .expect("valid open_places");
-        assert_eq!(parsed.open_places(&test), &["apps", "workers"]);
-        assert!(
-            TestRuns::from_config(&make(Some(vec!["".to_owned()])), &manifest).is_err(),
-            "empty parameter name must be refused"
-        );
-        assert!(
-            TestRuns::from_config(
-                &make(Some(vec!["apps".to_owned(), "apps".to_owned()])),
-                &manifest,
-            )
-            .is_err(),
-            "duplicate parameter name must be refused"
-        );
-    }
-}
+mod tests;

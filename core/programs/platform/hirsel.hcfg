@@ -184,8 +184,8 @@ pkg_v1.Package(
                 "edge.test,nobody.test 0-65535 Roots=sha256:2bd658bb5fe4e87bf309b5a49e04b42a99db7afd0b98d5c8ab827f19b107b8a3",
             )),
             Dir("."),
-            // The founder's lifecycle inspection credential, served by the law's loopback IMDS.
-            Cred(parameter: "credential", source: "imds:127.93.71.1:47371", policy: "kdf"),
+            // The founder's lifecycle inspection credential, supplied by TestRun.sealed_creds.
+            Cred(parameter: "credential", source: "sealed:archive-inspection", policy: "kdf"),
         ],
         runs: [
             (
@@ -425,6 +425,12 @@ pkg_v1.Package(
                             policy: "wrap",
                         ),
                     ])),
+                ),
+            ),
+            (
+                "platform@1/platform/stack_pitr_roots_keep_their_archive_across_releases",
+                TestRun(
+                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
                 ),
             ),
         ],

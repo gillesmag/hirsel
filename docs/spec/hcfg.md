@@ -572,6 +572,12 @@ when the test omits `place_seed`. A test with one or more `places.Places` parame
 approve named parameters as open classes in the test harness with
 `TestRun.open_places: Option[List[String]]`; omitted parameters remain fixed classes, and
 naming an unknown parameter is refused. See [the places service](launch.md#launcher-services).
+A test with one or more `Cred` parameters granted a `sealed:` source may supply each
+parameter's credential JSON fixture path with `TestRun.sealed_creds: Option[Map[String, String]]`,
+keyed by parameter name; relative paths resolve from the package manifest's directory.
+The test runner delivers those files over `HIRSEL_SECRET_RIGHTS` as `ENTRY_CRED`, keeping
+the test executable cacheable and free of fixed loopback ports. Naming an unknown or
+non-`sealed:` parameter is refused.
 
 A dependency's test configuration does not contribute to canonical library content.
 

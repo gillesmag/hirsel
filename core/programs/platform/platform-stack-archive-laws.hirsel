@@ -3,79 +3,12 @@
 // enrollment", "A release keeps its archive across the cutover"). The law plays Fleet and
 // each root's Place: it assigns the root, signs each archive selection, opens the Store
 // with its activation receipt, signs the policy decision and returns the Place's receipt.
-// The founder's lifecycle inspection credential is the test's Cred, served by a loopback
-// IMDS endpoint at STACK_ARCHIVE_IMDS. The Cred grant is static in hirsel.hcfg and its
-// parser refuses port 0, so the address is fixed for this law; a second run of this law
-// at the same time fails to listen instead of sharing it.
-
-const STACK_ARCHIVE_IMDS_PORT: u16 = 47371
+// The founder's lifecycle inspection credential is the test's sealed Cred, supplied by
+// TestRun.sealed_creds over HIRSEL_SECRET_RIGHTS with no network listener or fixed port.
 
 // Every lifecycle inspection fetches the credential once: two at StackSave, then one per
 // root's Register, creation, signed creation selection and signed release selection.
 const STACK_ARCHIVE_INSPECTIONS: u64 = 10
-
-fn stack_archive_imds_address() -> Addr {
-    Addr(ip: V4(127, 93, 71, 1), port: STACK_ARCHIVE_IMDS_PORT)
-}
-
-// One IMDSv2 exchange per inspection: the session token, the role name, then the role's
-// credentials, which are the inspection fixture's example key and token. A run that
-// inspects fewer or more times fails with the count it saw.
-fn stack_archive_imds(take env: (Listener, Clock)) waits {
-    let (take incoming, wall) = take env
-    let mut listener = take incoming
-    let bodies = [
-        "imds-session",
-        "law-role",
-        "{\"Code\":\"Success\",\"Type\":\"AWS-HMAC\",\"AccessKeyId\":\"AKIAIOSFODNN7EXAMPLE\",\"SecretAccessKey\":\"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\",\"Token\":\"inspection-token\",\"Expiration\":\"2090-01-01T00:00:00Z\"}",
-    ]
-    for served in 0u64 .. STACK_ARCHIVE_INSPECTIONS {
-        for body in bodies {
-            let until = At(wall, std.clock.deadline_after_ms(host.mono_ns(wall), 120000u64))
-            let Ok((take socket, _)) = host.accept(mut listener, until) else {
-                fail(
-                    "the IMDS endpoint served \(served) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections",
-                )
-            }
-            let (take input, take tx) = net.split(take socket)
-            let mut reading = take input
-            let mut wire: Bytes = list.with_capacity(4096u64)
-            let mut head = std.http1.head()
-            loop {
-                match std.http1.request(wire, mut head) {
-                    Complete => break,
-                    Partial => (),
-                    _ => fail("invalid IMDS request"),
-                }
-                let room = 4096u64 - list.len(wire)
-                assert(room > 0u64)
-                let read_count = result
-                    .unwrap(host.recv_bounded(mut reading, mut wire, room, until))
-                assert(read_count > 0u64)
-            }
-            let mut output = take tx
-            let raw = string.as_bytes(
-                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: \(string.byte_len(body))\r\n\r\n\(body)",
-            )
-            let mut sent = 0u64
-            while sent < list.len(raw) {
-                let wrote = result
-                    .unwrap(host.send_pair(
-                    mut output,
-                    list.slice(raw, sent, list.len(raw)),
-                    b"",
-                    until,
-                ))
-                assert(wrote > 0u64)
-                sent += wrote
-            }
-        }
-    }
-    let quiet = At(wall, std.clock.deadline_after_ms(host.mono_ns(wall), 1000u64))
-    if let Ok(_) = host.accept(mut listener, quiet) {
-        fail("the IMDS endpoint saw more than \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections")
-    }
-}
 
 // Every lifecycle inspection finds no lifecycle rule under the root's archive prefix.
 fn stack_archive_provider(take env: (Listener, Clock)) waits {
@@ -419,14 +352,8 @@ fn stack_archive_intents(r: Rig) -> List[ArchiveIntent] waits {
 fn stack_pitr_roots_keep_their_archive_across_releases(
     rnd: Random,
     tasks: Tasks,
-    loopback: Net,
-    wall: Clock,
     credential: Cred,
 ) -> Result[(), ()] waits {
-    let Ok((take imds_listener, _)) = host.listen(loopback, stack_archive_imds_address(), 4) else {
-        fail("the law's IMDS address is taken, by another run of this law")
-    }
-    let imds = task.spawn(tasks, bytes 1048576u64, (take imds_listener, wall), stack_archive_imds)
     let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
     let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
     let (network, take port) = provide.net(bytes 65536u64)
@@ -693,7 +620,6 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         fail("the release changed a root's archive intent")
     }
     result.unwrap(task.join(take peer))
-    result.unwrap(task.join(take imds))
     // A release that changes or drops pitr_days needs a policy cutover and records nothing.
     let mut first = 710u64
     let mut conn = 450u64

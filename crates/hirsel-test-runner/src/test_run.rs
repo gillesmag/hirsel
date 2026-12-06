@@ -179,6 +179,7 @@ impl Runner {
             hirsel_core_ids::launch::TEST_ADMISSION_ORDINAL_ENV,
             hirsel_core_ids::launch::TEST_IO_REPORT_ENV,
             hirsel_core_ids::launch::TEST_IO_ORDINAL_ENV,
+            hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV,
             property_corpus::ENV,
         ] {
             command.env_remove(name);
@@ -579,6 +580,7 @@ impl<'product> TestProduct<'product> {
         session::Unit::new(
             test.clone(),
             None,
+            Vec::new(),
             Vec::new(),
             None,
             Engine::Native(options.backend),

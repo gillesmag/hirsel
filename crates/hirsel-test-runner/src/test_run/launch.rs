@@ -18,6 +18,60 @@ use std::time::{Duration, Instant};
 #[path = "sweep.rs"]
 pub(super) mod sweep;
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(super) struct SealedCred {
+    pub index: u32,
+    pub policy: String,
+    pub path: PathBuf,
+}
+
+pub(super) fn resolve_sealed_creds(
+    product: &hirsel_core_driver::CheckProduct,
+    test: &DefPath,
+    options: &hirsel_core_driver::NativeOptions,
+    entries: &std::collections::BTreeMap<String, PathBuf>,
+) -> Result<Vec<SealedCred>, hirsel_core_driver::NativeStop> {
+    let Some(Ok(decl)) = product.test_entry(test) else {
+        return Ok(Vec::new());
+    };
+    let cred_kind = hirsel_pkg::grant::kind("Cred").unwrap();
+    let cred_params: Vec<&str> = decl
+        .parameters
+        .iter()
+        .filter(|p| hirsel_pkg::grant::kind_of_type(&p.ty) == Some(cred_kind))
+        .map(|p| p.name.as_str())
+        .collect();
+    let mut resolved = Vec::with_capacity(entries.len());
+    for (name, path) in entries {
+        let Some(index) = cred_params.iter().position(|param| *param == name.as_str()) else {
+            return Err(hirsel_core_driver::NativeStop::Entry(format!(
+                "sealed_creds names {name:?}, which is not a Cred parameter of {test}"
+            )));
+        };
+        let Some(grant) = options.cred_grants.iter().find(|g| g.parameter == *name) else {
+            return Err(hirsel_core_driver::NativeStop::Entry(format!(
+                "sealed_creds names {name:?}, which has no Cred grant on {test}"
+            )));
+        };
+        if !matches!(
+            hirsel_core_net::CredSource::parse(&grant.source),
+            Ok(hirsel_core_net::CredSource::Sealed(_))
+        ) {
+            return Err(hirsel_core_driver::NativeStop::Entry(format!(
+                "sealed_creds names {name:?}, whose Cred grant is not sealed: {:?}",
+                grant.source
+            )));
+        }
+        resolved.push(SealedCred {
+            index: index as u32,
+            policy: grant.policy.clone(),
+            path: path.clone(),
+        });
+    }
+    resolved.sort_by_key(|cred| cred.index);
+    Ok(resolved)
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub struct LaunchSpec {
     #[serde(skip)]
@@ -25,6 +79,8 @@ pub struct LaunchSpec {
     pub(super) place_seed: Option<hirsel_pkg::package_dir::PlaceSeed>,
     #[serde(default)]
     pub(super) open_places: Vec<String>,
+    #[serde(default)]
+    pub(super) sealed_creds: Vec<SealedCred>,
     pub(super) test_sweep: Option<TestSweep>,
     pub(super) sweep_jobs: usize,
     program: OsString,
@@ -97,6 +153,7 @@ impl LaunchSpec {
             collection: None,
             place_seed: None,
             open_places: Vec::new(),
+            sealed_creds: Vec::new(),
             test_sweep: None,
             sweep_jobs: 1,
             image: None,
@@ -156,6 +213,7 @@ impl LaunchSpec {
             };
         }
         command.env_remove(hirsel_core_ids::launch::PLACES_ENV);
+        command.env_remove(hirsel_core_net::secret_rights::SECRET_RIGHTS_ENV);
         if let Some((mode, path, ordinal)) = sweep {
             let [report_key, ordinal_key] = mode.environment();
             command.env(report_key, path);
@@ -164,6 +222,7 @@ impl LaunchSpec {
         if let Some(collection) = &self.collection {
             collection.omit_from_guest(&mut command);
         }
+        let mut next_slot = self.slots.above();
         // The run's own `places` harness, which ends with the run.
         let mut _places = None;
         if let Some(path) = &self.image {
@@ -192,7 +251,8 @@ impl LaunchSpec {
                     &seed.body,
                     &open_params,
                 )?;
-                harness.connect(&mut command, self.slots.above())?;
+                harness.connect(&mut command, next_slot)?;
+                next_slot += 1;
                 _places = Some(harness);
             } else if let Some(name) = self.open_places.first() {
                 return Err(io::Error::new(
@@ -206,6 +266,7 @@ impl LaunchSpec {
             command.env_remove(hirsel_core_net::resolver::INSTANCE_ENV);
         }
         self.slots.pass(&mut command)?;
+        let sealed_writer = attach_sealed_creds(&self.sealed_creds, next_slot, &mut command)?;
         let directory = private_directory(&mut command)?;
         let laws = self
             .laws
@@ -222,6 +283,9 @@ impl LaunchSpec {
             process.worker(&mut command);
         }
         let (output, timed_out, wall_time) = execute(&mut command, self.timeout, budget)?;
+        if let Some(writer) = sealed_writer {
+            let _ = writer.join();
+        }
         drop(process);
         let _timing = hirsel_core_driver::meter::law_report::span("worker_cleanup");
         let laws = if self.foreign {
@@ -245,6 +309,67 @@ impl LaunchSpec {
             coverage: coverage_report,
             sweep_failure: None,
         })
+    }
+}
+
+fn attach_sealed_creds(
+    creds: &[SealedCred],
+    slot: i32,
+    command: &mut Command,
+) -> io::Result<Option<std::thread::JoinHandle<()>>> {
+    use hirsel_core_net::secret_rights::{self, ENTRY_CRED, SECRET_RIGHTS_ENV, SecretRight};
+    use std::io::Write;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    if creds.is_empty() {
+        return Ok(None);
+    }
+    let mut rights = Vec::with_capacity(creds.len());
+    for cred in creds {
+        let material = std::fs::read(&cred.path).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("sealed_creds fixture {}: {error}", cred.path.display()),
+            )
+        })?;
+        rights.push(SecretRight {
+            label: secret_rights::label(ENTRY_CRED, cred.index),
+            policy: cred.policy.clone(),
+            material: material.into(),
+        });
+    }
+    let bytes = secret_rights::encode(&rights)?;
+    let (read_end, mut write_end) = io::pipe()?;
+    // SAFETY: fcntl duplicates an open descriptor at or above slot+1 with CLOEXEC.
+    let raw = unsafe { libc::fcntl(read_end.as_raw_fd(), libc::F_DUPFD_CLOEXEC, slot + 1) };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: F_DUPFD_CLOEXEC returned a fresh descriptor owned by this scope.
+    let read = unsafe { OwnedFd::from_raw_fd(raw) };
+    drop(read_end);
+    command.env(
+        SECRET_RIGHTS_ENV,
+        secret_rights::designation(std::process::id() as i32, slot),
+    );
+    // SAFETY: dup2 is async-signal-safe and `read` stays owned by the closure until drop.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(read.as_raw_fd(), slot) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    if bytes.len() <= 4096 {
+        write_end.write_all(&bytes)?;
+        drop(write_end);
+        Ok(None)
+    } else {
+        Ok(Some(std::thread::spawn(move || {
+            let _ = write_end.write_all(&bytes);
+        })))
     }
 }
 
