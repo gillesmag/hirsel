@@ -315,3 +315,83 @@ first_red = "585c2a94"
 ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
+
+[reds."//:hirsel-core-program-tests-unittest-shard-1"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#store-and-runner-reds"
+owner = "S&R"
+first_red = "934f8518"
+
+[reds."//:core-store-s1-llvm-14"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#store-and-runner-reds"
+owner = "S&R"
+first_red = "934f8518"
+
+[reds."law:runner@1/runner/test_l16"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#store-and-runner-reds"
+owner = "S&R"
+first_red = "934f8518"
+
+[reds."//:operator-remote"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#store-and-runner-reds"
+owner = "S&R"
+first_red = "681e0fd9"
+
+[reds."law:platform@1:infra"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
+owner = "Runtime"
+first_red = "934f8518"
+
+[reds."law:hirsel.ai/fleet@1:infra"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
+owner = "Runtime"
+first_red = "681e0fd9"
+
+[reds."//:core-wire-fixtures"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#runtime-reds"
+owner = "Runtime"
+first_red = "681e0fd9"
+
+[reds."//:core-checkbox-wire"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#network-reds"
+owner = "Network"
+first_red = "934f8518"
+
+[reds."//:core-driver-record-native-openat2-8"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "934f8518"
+
+[reds."//:core-driver-record-native-openat2-25"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "934f8518"
+
+[reds."//:core-driver-record-native-openat2-31"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "934f8518"
+
+[reds."//:core-driver-record-native-openat2-36"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "934f8518"
+
+[reds."//:hirsel-compiler-unittest"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "681e0fd9"
+
+[reds."//:core-driver-installed-exec-laws"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "681e0fd9"
+
+[reds."//:core-driver-archive-laws-embed"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "934f8518"
+
+[reds."//:core-driver-ios-archive-laws-embed"]
+ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
+owner = "Compiler"
+first_red = "934f8518"
