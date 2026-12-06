@@ -26,8 +26,9 @@ final newline. Reject unknown tags, extra/missing fields, duplicates, invalid UT
 noncanonical encodings. Binary in JSON is padded, canonical RFC 4648 base64. Counts, indices,
 generations and Unix seconds in log and intent schemas are unsigned decimal **strings**, with no redundant zero and at
 most the u64 maximum. Sets are distinct and sorted by canonical element bytes. `null` is
-literal JSON null. A registry origin is an HTTPS origin with lowercase DNS host, no userinfo,
-path, query or fragment and the default port omitted. Protocol paths below start at that origin.
+literal JSON null. A registry origin is an HTTPS origin whose host is a lowercase DNS name or
+an IPv4 literal in four canonical decimal octets (a loopback registry names itself by
+address), with no userinfo, path, query or fragment and the default port omitted. Protocol paths below start at that origin.
 **Base32** here is RFC 4648 base32 written with the lowercase alphabet `a`–`z`, `2`–`7` and no
 padding.
 
