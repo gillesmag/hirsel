@@ -606,8 +606,8 @@ fn law_forwarded(
     }
 }
 
-/// bug: The controller signs an archive policy decision that skips a revision, re-decides a revision it already signed, or moves C backwards, or signs a launch selection whose policy is not the signed one or exactly one revision newer; the archive head accepts any strictly newer signed revision, so a Catalog that skips or re-decides a revision gets the policy installed.
-/// oracle: fleet.md "A release changes the retention policy" and "Fleet time used for managed archive expiry": Fleet signs revision 1 as the creation and revision r+1 only over its stored r with no later C, stores what it signs, and signs a byte-equal replay again. A selection with nothing signed is at revision 1; otherwise it carries the signed policy or is at exactly the signed revision + 1. Every other case is `PlacementConflict` and stores nothing.
+/// bug: The controller signs an archive policy decision that skips a revision, re-decides a revision it already signed, moves C backwards, or continues another lineage's or Store's revision, or signs a launch selection whose policy is not the signed one or exactly one revision newer; the archive head accepts any strictly newer signed revision, so a Catalog that skips or re-decides a revision gets the policy installed.
+/// oracle: fleet.md "A release changes the retention policy" and "Fleet time used for managed archive expiry": Fleet signs revision 1 as the creation and revision r+1 only over its stored r of the same lineage and Store with no later C, stores what it signs, and signs a byte-equal replay again. A selection with nothing signed is at revision 1; otherwise it carries the signed policy or is at exactly the signed revision + 1. Every other case is `PlacementConflict` and stores nothing.
 @test
 fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
     network: Net,
@@ -770,6 +770,28 @@ fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
     for wrong in [skipped, earlier] {
         if !law_refused(law_sign(mut cl, script, clone(wrong))) {
             fail("Fleet signed a skipped revision or a decision with an earlier C")
+        }
+    }
+    // Revision 2 of the same Place and epoch, but over another group incarnation's archive
+    // or another Store's: the stored revision 1 is not its predecessor.
+    let mut regrouped = clone(a.binding)
+    regrouped.group_incarnation = 4
+    let other_group = LawArchive(
+        serving: clone(a.serving),
+        binding: take regrouped,
+        store_id: a.store_id,
+    )
+    let other_store = LawArchive(
+        serving: clone(a.serving),
+        binding: clone(a.binding),
+        store_id: store.StoreId(hi: 97, lo: 89),
+    )
+    for wrong in [
+        law_decision(other_group, 2, 2, Some(7u32), 1000),
+        law_decision(other_store, 2, 2, Some(7u32), 1000),
+    ] {
+        if !law_refused(law_sign(mut cl, script, clone(wrong))) {
+            fail("Fleet signed revision 2 over another lineage's or Store's revision 1")
         }
     }
     if law_signed_at(cl, a, 2) != None || law_signed_at(cl, a, 3) != None {
