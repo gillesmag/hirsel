@@ -13,8 +13,8 @@ pub fn inspect_packed_place(
     } else {
         ("--describe", "Describe")
     };
-    let [code, root, module, n_place] = args else {
-        eprintln!("hirsel pack host {flag} requires <code> <root> <module> <n_place>");
+    let [code, root, recipe_len, module, n_place] = args else {
+        eprintln!("hirsel pack host {flag} requires <code> <root> <recipe_len> <module> <n_place>");
         return 2;
     };
     let code = PathBuf::from(code);
@@ -22,10 +22,15 @@ pub fn inspect_packed_place(
         eprintln!("hirsel pack host {flag}: invalid root");
         return 2;
     };
-    let Ok(root) = hirsel_core_driver::native::recipe_build::parse_root(root_str) else {
+    let Ok(hash) = hirsel_core_driver::native::recipe_build::parse_root(root_str) else {
         eprintln!("hirsel pack host {flag}: invalid root hash");
         return 2;
     };
+    let Ok(len) = recipe_len.to_str().unwrap_or("").parse::<u64>() else {
+        eprintln!("hirsel pack host {flag}: invalid recipe length");
+        return 2;
+    };
+    let root = ObjectRef { hash, len };
     let module = PathBuf::from(module);
     let Ok(n_place) = n_place.to_str().unwrap_or("").parse::<u64>() else {
         eprintln!("hirsel pack host {flag}: invalid n_place");
@@ -65,7 +70,7 @@ pub fn inspect_packed_place(
 fn inspect_packed_inner(
     compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,
-    root: ContentHash,
+    root: ObjectRef,
     module: &std::path::Path,
     n_place: u64,
     preview: bool,

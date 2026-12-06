@@ -9,7 +9,7 @@ import subprocess
 import time
 from urllib.request import Request, urlopen
 
-from operator_fixture import release_artifact
+from operator_fixture import RECORD_DIGEST, RECORD_MODE, release_artifact
 
 
 def plaintext(tape, key):
@@ -32,7 +32,7 @@ def capture_law(compiler, state, work, context, address, ready, env, secret_file
     ordinary = (state / 'objects/assemblies' / installed['assembly']).read_bytes()
     image = release_artifact(state, original['digest'])
     original_image = sha256(image.read_bytes()).digest()
-    assert ordinary[128] in (0, 2) and ordinary[64:96].hex() == original['digest']
+    assert ordinary[RECORD_MODE] in (0, 2) and ordinary[RECORD_DIGEST].hex() == original['digest']
     command = [compiler, 'tape', 'capture', 'app', '--context', str(context), '--for', '3s', '--json']
     received = os.urandom(24).hex().encode()
     with subprocess.Popen(command, env=env, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
@@ -69,7 +69,7 @@ def capture_law(compiler, state, work, context, address, ready, env, secret_file
     assert (state / 'objects/assemblies' / installed['assembly']).read_bytes() == ordinary
     assert sha256(image.read_bytes()).digest() == original_image
     companion = (state / 'objects/assemblies' / sealed[41:73].hex()).read_bytes()
-    assert companion[:32] == ordinary[:32] and companion[128] == 1
+    assert companion[:32] == ordinary[:32] and companion[RECORD_MODE] == 1
     secret_file.unlink()
     replay = subprocess.run([compiler, 'tape', 'replay', str(path), '--state', str(state), '--json'],
                             cwd=work, env=env, capture_output=True)

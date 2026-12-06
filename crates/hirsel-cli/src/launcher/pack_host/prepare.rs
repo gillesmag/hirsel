@@ -25,6 +25,7 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
     let [
         code,
         root,
+        recipe_len,
         module,
         digest,
         allowance,
@@ -47,6 +48,13 @@ fn prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> Re
         root.to_str().ok_or("invalid Prepare recipe root")?,
     )
     .map_err(|_| "invalid Prepare recipe root")?;
+    let root = ObjectRef {
+        hash: root,
+        len: recipe_len
+            .to_str()
+            .and_then(|text| text.parse::<u64>().ok())
+            .ok_or("invalid Prepare recipe length")?,
+    };
     let digest = hex_field(digest, "invalid Prepare assembly digest")?;
     let attempt = hex_field(attempt, "invalid Prepare attempt")?;
     let allowance = allowance

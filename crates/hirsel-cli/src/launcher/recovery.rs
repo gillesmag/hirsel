@@ -134,7 +134,10 @@ pub(super) fn confirm(
         let module = records.open_module(record.identity, record.digest)?;
         crate::describe::describe_packed_module(
             code,
-            record.recipe,
+            hirsel_core_ir::release_recipe::ObjectRef {
+                hash: record.recipe,
+                len: record.recipe_len,
+            },
             &module,
             n_place,
             deadline.saturating_duration_since(Instant::now()),

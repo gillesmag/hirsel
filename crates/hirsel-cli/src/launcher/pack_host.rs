@@ -35,6 +35,7 @@ use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::recipe_build::{ServingExecutor, read_packed_launch};
 use hirsel_core_driver::{Link, NativeOptions};
 use hirsel_core_ids::ContentHash;
+use hirsel_core_ir::release_recipe::ObjectRef;
 use hirsel_core_net::{LaunchPlan, resolver};
 use hirsel_pack::packed_place::{
     HeadCheckout, PackedError, PackedImage, PackedPlace, PackedSlot, PlaceStop, ServedGeneration,
@@ -98,6 +99,14 @@ impl super::Image {
             Ok((header.coreir, hirsel_mod::digest_reader(file, length)?.0))
         };
         let (root, digest) = named().map_err(|e| format!("module: {e}"))?;
+        // Dev admits the recipe its own build just wrote, at its stored length.
+        let root = CodeStore::new(&code)
+            .open(hirsel_core_driver::code_store::ObjectKind::Recipe, root)
+            .map(|recipe| ObjectRef {
+                hash: root,
+                len: recipe.len(),
+            })
+            .map_err(|e| format!("recipe: {e}"))?;
         let (release, plan) =
             admit_packed(identity, &code, root, frames).map_err(|error| error.to_string())?;
         let services = hirsel_core_driver::native_entry::launch_config::services(&plan);
@@ -112,14 +121,7 @@ impl super::Image {
             digest,
             n_place: release.recipe().launch.n_place,
             sealed: Vec::new(),
-            artifact: super::Artifact::Packed(super::PackedRelease {
-                code,
-                root: hirsel_core_ir::release_recipe::ObjectRef {
-                    hash: root,
-                    len: release.recipe_bytes().len() as u64,
-                },
-                module,
-            }),
+            artifact: super::Artifact::Packed(super::PackedRelease { code, root, module }),
             services,
             assembly: digest,
             recording: false,
@@ -461,16 +463,21 @@ impl Held {
 }
 
 /// Admit the release at `root` from the code store at `code` and take its launch plan,
-/// for a release whose launch plan a pool Execution can serve. Dev's supervisor
+/// for a release whose launch plan a pool Execution can serve. The recipe is read
+/// within `root.len`, the length the caller admitted (launch.md). Dev's supervisor
 /// passes the `frames` of its last admitted release, so unchanged bodies replay.
 pub(super) fn admit_packed(
     compiler: hirsel_core_ids::CompilerIdentity,
     code: &std::path::Path,
-    root: ContentHash,
+    root: ObjectRef,
     frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
 ) -> Result<(VerifiedRelease, LaunchPlan), Error> {
     let store = CodeStore::new(code);
-    let limits = local_admission_limits();
+    let limits = hirsel_core_driver::code_admission::AdmissionLimits {
+        recipe_bytes: usize::try_from(root.len).map_err(|_| "recipe length exceeds the host")?,
+        ..local_admission_limits()
+    };
+    let root = root.hash;
     let release = match frames {
         Some(frames) => frames.admit_serving(compiler, &store, root, &limits)?,
         None => admit_local_serving(compiler, &store, root, &limits, &NativeSemantics)?,

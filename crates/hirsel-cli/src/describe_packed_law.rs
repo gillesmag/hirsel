@@ -56,19 +56,38 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
             String::from_utf8_lossy(&built.stderr)
         );
         let recipe = packed_module_recipe(&module).expect("a Packed Place");
-        let mut command = Command::new(&pack_host);
-        command
-            .env_clear()
-            .arg("--describe")
-            .arg(&code)
-            .arg(recipe.to_string())
-            .arg(&module)
-            .arg(N_PLACE.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let result = run_bounded(command, N_PLACE, Duration::from_secs(10));
+        let recipe_len = hirsel_core_driver::code_store::CodeStore::new(&code)
+            .open(hirsel_core_driver::code_store::ObjectKind::Recipe, recipe)
+            .unwrap()
+            .len();
+        let describe = |len: u64| {
+            let mut command = Command::new(&pack_host);
+            command
+                .env_clear()
+                .arg("--describe")
+                .arg(&code)
+                .arg(recipe.to_string())
+                .arg(len.to_string())
+                .arg(&module)
+                .arg(N_PLACE.to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            run_bounded(command, N_PLACE, Duration::from_secs(10))
+        };
+        let result = describe(recipe_len);
         if entry == "main" {
+            // The child reads the recipe within the length its parent admitted: a
+            // recipe one byte over that length is refused before it is decoded.
+            let error = describe(recipe_len - 1).unwrap_err();
+            assert!(
+                matches!(error, DescribeError::FailedExit { .. })
+                    && error.to_string().contains("Limit(RecipeBytes")
+                    && error
+                        .to_string()
+                        .contains(&format!("limit={}", recipe_len - 1)),
+                "{error}"
+            );
             let describe_bytes = result.unwrap();
             let module_bytes = fs::read(&module).unwrap();
             let digest = hirsel_mod::digest(&module_bytes);
@@ -87,6 +106,7 @@ fn packed_describe_uses_the_grant_free_entry_and_reaps_early_exit() {
                 .arg("--preview")
                 .arg(&code)
                 .arg(recipe.to_string())
+                .arg(recipe_len.to_string())
                 .arg(&module)
                 .arg(N_PLACE.to_string())
                 .stdin(Stdio::from(empty_preview_catalog()))

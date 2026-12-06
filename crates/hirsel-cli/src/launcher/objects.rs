@@ -78,6 +78,10 @@ impl Records {
 
     /// Find an existing retained assembly record matching `(recipe, toolchain, link_closure,
     /// recording, packed)` whose on-disk artifact exists and passes digest verification.
+    /// This is a cache: a record that cannot be read, including one refused by
+    /// [`read_assembly`] for its length, is a miss and the caller assembles again.
+    /// Readers that need a named record ([`Self::assembly`], [`Self::for_image`],
+    /// collection) refuse it instead.
     pub(crate) fn find_cached(
         &self,
         recipe: ContentHash,
@@ -128,18 +132,7 @@ impl Records {
     }
 
     pub(crate) fn assembly(&self, identity: ContentHash) -> io::Result<AssemblyRecord> {
-        let mut file = File::open(self.key("assemblies", identity))?;
-        let mut bytes = [0; AssemblyRecord::LEN];
-        file.read_exact(&mut bytes)?;
-        if file.read(&mut [0])? != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "assembly record length",
-            ));
-        }
-        AssemblyRecord::decode(identity, &bytes).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "assembly record key or mode")
-        })
+        read_assembly(&self.key("assemblies", identity), identity)
     }
 
     pub(crate) fn for_image(&self, digest: ContentHash) -> io::Result<AssemblyRecord> {
@@ -290,6 +283,19 @@ impl Records {
     fn key(&self, directory: &str, hash: ContentHash) -> PathBuf {
         self.root.join(directory).join(hash.to_string())
     }
+}
+
+/// Read the assembly record at `path` named `identity`. A file of any other length,
+/// such as a short or older record, is refused by name.
+pub(crate) fn read_assembly(path: &Path, identity: ContentHash) -> io::Result<AssemblyRecord> {
+    let mut bytes = Vec::with_capacity(AssemblyRecord::LEN + 1);
+    File::open(path)?
+        .take(AssemblyRecord::LEN as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    let bytes = <&[u8; AssemblyRecord::LEN]>::try_from(bytes.as_slice())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "assembly record length"))?;
+    AssemblyRecord::decode(identity, bytes)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "assembly record key or mode"))
 }
 
 fn write_record(path: &Path, bytes: &[u8], mode: u32, immutable: bool) -> io::Result<()> {

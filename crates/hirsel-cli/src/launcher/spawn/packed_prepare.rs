@@ -29,6 +29,7 @@ pub(super) fn spawn(
         .arg("--prepare")
         .arg(&packed.code)
         .arg(packed.root.hash.to_string())
+        .arg(packed.root.len.to_string())
         .arg(&packed.module)
         .arg(hex::encode(&image.digest))
         .arg(image.n_place.to_string())

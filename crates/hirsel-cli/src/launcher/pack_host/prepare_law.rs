@@ -42,6 +42,7 @@ impl Candidate {
             .arg("--prepare")
             .arg(&self.code)
             .arg(self.root.hash.to_string())
+            .arg(self.root.len.to_string())
             .arg(&self.module)
             .arg(hex::encode(&self.digest.0))
             .arg(allowance.to_string())

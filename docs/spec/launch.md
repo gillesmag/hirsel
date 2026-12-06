@@ -709,8 +709,10 @@ bounded by its largest release partition is an implementation matter
 ([release compile memory](../implementation/release-memory.md)).
 
 **Assembly records.** An **assembly record** is an immutable host record naming one realised
-combination: R and its admitted length, the toolchain fingerprint, the image digest that
-assembly produced, and the recording mode. Its name is the hash of those fields under CAC-1. It is the host's name and is in no launch metadata or `Describe`
+combination: R and its admitted length, the toolchain fingerprint, the link closure (the
+native link inputs a Dedicated image was linked from; empty for a Packed module), the image
+or module digest that assembly produced, and its mode: Dedicated, Dedicated recording, or
+Packed (a Place module the pack host serves). Its name is the hash of those fields under CAC-1. It is the host's name and is in no launch metadata or `Describe`
 (RUNNER-SPEC v2.42): an activation names a release identity, which several records can share
 (one R under two toolchains, or two recipes that differ only in grants), and the host picks
 among them by RUNNER-SPEC §14.3 "What serves". The **toolchain fingerprint** is a hash of the effective environment

@@ -82,18 +82,40 @@ pub(crate) fn describe_child_at(
 ) -> Result<Vec<u8>, DescribeError> {
     if let Some(recipe) = packed_module_recipe(executable) {
         let abs = std::path::absolute(executable)?;
-        let code = abs
+        let sibling = || {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "packed Place module has no sibling launcher code store",
+            )
+        };
+        // A retained module sits at `<state>/objects/modules/<assembly>`; its
+        // assembly record names the recipe length the launcher admitted.
+        let objects = abs.parent().and_then(Path::parent).ok_or_else(sibling)?;
+        let code = objects
             .parent()
-            .and_then(Path::parent)
-            .and_then(Path::parent)
             .map(|state| state.join("code"))
             .filter(|path| path.is_dir())
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "packed Place module has no sibling launcher code store",
-                )
-            })?;
+            .ok_or_else(sibling)?;
+        let assembly = abs
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| hirsel_core_driver::native::recipe_build::parse_root(name).ok())
+            .ok_or_else(sibling)?;
+        let record = crate::launcher::objects::read_assembly(
+            &objects.join("assemblies").join(assembly.to_string()),
+            assembly,
+        )?;
+        if record.recipe != recipe || !record.packed {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "packed Place module differs from its assembly record",
+            )
+            .into());
+        }
+        let recipe = hirsel_core_ir::release_recipe::ObjectRef {
+            hash: recipe,
+            len: record.recipe_len,
+        };
         return describe_packed_module(&code, recipe, &abs, n_place, timeout);
     }
     child(executable, n_place, timeout, None, workdir, &[])
@@ -113,7 +135,7 @@ pub(crate) fn packed_module_recipe(path: &Path) -> Option<hirsel_core_ids::Conte
 
 pub(crate) fn describe_packed_module(
     code: &Path,
-    recipe: hirsel_core_ids::ContentHash,
+    recipe: hirsel_core_ir::release_recipe::ObjectRef,
     module: &Path,
     n_place: u64,
     timeout: Duration,
@@ -124,7 +146,8 @@ pub(crate) fn describe_packed_module(
     command
         .arg("--describe")
         .arg(code)
-        .arg(recipe.to_string())
+        .arg(recipe.hash.to_string())
+        .arg(recipe.len.to_string())
         .arg(module)
         .arg(n_place.to_string())
         .stdin(Stdio::null())

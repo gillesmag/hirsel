@@ -200,7 +200,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     let root = build_recipe(&code);
     let compiler = hirsel_compiler_id::IDENTITY;
     let n_place = {
-        let (release, plan) = admit_packed(compiler, &code, root, None).unwrap();
+        let (release, plan) = admit_packed(compiler, &code, listed(&code, root), None).unwrap();
         let grants = grant_units(release.recipe());
         assert_eq!(
             grants,

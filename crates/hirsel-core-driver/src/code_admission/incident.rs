@@ -164,6 +164,11 @@ pub fn verify<'a>(
     let tape = take(tape_key)?;
     let recipe_key = bundle_key(ObjectKind::Recipe, assembly.recipe);
     let recipe = take(recipe_key)?;
+    // The record names R with its admitted length; a bundle's recipe member of any
+    // other length is not the recipe that assembly was built from.
+    if recipe.len() as u64 != assembly.recipe_len {
+        return Err(AdmissionError::Malformed("incident recipe length"));
+    }
     let limits = recipe_limits(
         limits,
         [root.len(), assembly_bytes.len(), image.len(), tape.len()],
@@ -203,7 +208,8 @@ pub fn recording_image(
 }
 
 pub fn recording_limits(limits: &AdmissionLimits) -> Result<AdmissionLimits, AdmissionError> {
-    let mut initial = recipe_limits(limits, [64, 97])?;
+    // The incident root (two hashes) and its assembly record.
+    let mut initial = recipe_limits(limits, [64, AssemblyRecord::LEN])?;
     initial.closure_objects = initial
         .closure_objects
         .checked_sub(INCIDENT_MEMBERS)

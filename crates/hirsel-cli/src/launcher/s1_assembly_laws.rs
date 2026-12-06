@@ -216,6 +216,28 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
             ded_plain.digest
         );
     }
+
+    // A record of any other length (short, the 129-byte v4 layout, or one byte
+    // long) is refused by name by every named reader; the cache only misses.
+    let mut record = ded_plain.encode().to_vec();
+    for len in [0, 7, 129, AssemblyRecord::LEN - 1, AssemblyRecord::LEN + 1] {
+        record.resize(len, 0);
+        fs::remove_file(&assembly).unwrap();
+        fs::write(&assembly, &record).unwrap();
+        for refused in [
+            records.assembly(ded_plain.identity).unwrap_err(),
+            records.for_image(ded_plain.digest).unwrap_err(),
+        ] {
+            assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData, "{len}");
+            assert_eq!(refused.to_string(), "assembly record length", "{len}");
+        }
+        assert!(
+            records
+                .find_cached(recipe.hash, toolchain_a, link_a, false, false)
+                .unwrap()
+                .is_none()
+        );
+    }
 }
 
 struct LauncherProcess(Child);

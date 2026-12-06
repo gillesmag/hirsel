@@ -65,7 +65,6 @@ pub fn read_listed_recipe(
     let len = usize::try_from(recipe.len).unwrap_or(usize::MAX);
     let limits = super::AdmissionLimits {
         recipe_bytes: len,
-        object_bytes: recipe.len,
         members: len,
         edges: len,
         ..super::limits::local_admission_limits()

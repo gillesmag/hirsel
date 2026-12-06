@@ -5,7 +5,7 @@ from pathlib import Path
 import socket
 import sys
 
-_, mode, _, _, _, _, _, scratch, attempt, places = sys.argv
+_, mode, _, _, _, _, _, _, scratch, attempt, places = sys.argv
 assert mode == "--prepare" and places == "0"
 export = Path(scratch)
 life = socket.socket(fileno=4)

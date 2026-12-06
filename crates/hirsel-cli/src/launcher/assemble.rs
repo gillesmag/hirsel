@@ -122,7 +122,10 @@ pub(super) fn assemble<'a>(
             let (image_bytes, describe) = hub.describe(
                 &pack_host,
                 &ad.state.join("code"),
-                root,
+                hirsel_core_ir::release_recipe::ObjectRef {
+                    hash: root,
+                    len: recipe_bytes,
+                },
                 module_path,
                 staging.path(),
                 launch_allowance,

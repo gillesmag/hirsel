@@ -19,6 +19,13 @@ def listening(operator):
             return False
 
 
+# The v5 assembly record (AssemblyRecord::encode): the image digest, then the
+# mode byte (0 Dedicated, 1 recording, 2 Packed) last.
+RECORD_DIGEST = slice(64, 96)
+RECORD_MODE = 136
+RECORD_LEN = RECORD_MODE + 1
+
+
 def release_artifact(state, digest):
     """Locate the assembled Dedicated executable or Packed module matching `digest`."""
     state = Path(state)
@@ -32,7 +39,7 @@ def release_artifact(state, digest):
             if entry.name.startswith(".tmp") or not entry.is_file():
                 continue
             raw = entry.read_bytes()
-            if len(raw) == 129 and raw[64:96] == target and raw[128] == 2:
+            if len(raw) == RECORD_LEN and raw[RECORD_DIGEST] == target and raw[RECORD_MODE] == 2:
                 module = state / "objects/modules" / entry.name
                 if module.is_file():
                     return module

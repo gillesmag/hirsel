@@ -122,7 +122,7 @@ impl Hub<'_> {
         &self,
         pack_host: &Path,
         code: &Path,
-        root: hirsel_core_ids::ContentHash,
+        root: hirsel_core_ir::release_recipe::ObjectRef,
         module: &Path,
         scratch: &Path,
         n_place: u64,
@@ -141,7 +141,8 @@ impl Hub<'_> {
             .current_dir(scratch)
             .arg("--describe")
             .arg(code)
-            .arg(root.to_string())
+            .arg(root.hash.to_string())
+            .arg(root.len.to_string())
             .arg(module)
             .arg(n_place.to_string());
         let answer_cap = usize::try_from(n_place.min(super::super::session::MAX_FRAME as u64 - 76))

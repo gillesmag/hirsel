@@ -81,8 +81,6 @@ fn release(work: &Path, compiler: &Path, name: &str) -> Release {
     assert!(recipes.next().is_none());
     let root =
         hirsel_core_driver::native::recipe_build::parse_root(root.to_str().unwrap()).unwrap();
-    let (release, plan) = admit_packed(hirsel_compiler_id::IDENTITY, &code, root, None).unwrap();
-    let recipe = release.serving_recipe().unwrap().unwrap();
     let root = hirsel_core_ir::release_recipe::ObjectRef {
         hash: root,
         len: hirsel_core_driver::code_store::CodeStore::new(&code)
@@ -90,6 +88,8 @@ fn release(work: &Path, compiler: &Path, name: &str) -> Release {
             .unwrap()
             .len(),
     };
+    let (release, plan) = admit_packed(hirsel_compiler_id::IDENTITY, &code, root, None).unwrap();
+    let recipe = release.serving_recipe().unwrap().unwrap();
     Release {
         code,
         root,
