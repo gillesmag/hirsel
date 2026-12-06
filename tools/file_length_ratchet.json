@@ -440,11 +440,6 @@
     "raise_revision": 4,
     "reason": "packing-p2b-s3-typed-export-loader-3340"
   },
-  "crates/hirsel-llvm/src/core/split.rs": {
-    "lines": 1048,
-    "raise_revision": 4,
-    "reason": "elf-debug-alias-key-2870"
-  },
   "crates/hirsel-llvm/src/core/storage.rs": {
     "lines": 1096,
     "raise_revision": 2,

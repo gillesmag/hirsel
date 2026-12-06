@@ -203,6 +203,129 @@ fn macho_part_does_not_depend_on_its_neighbours() {
     assert_eq!(one[0], two[0]);
 }
 
+/// Every Mach-O header field the cut and the symbol queries read is checked
+/// against the object: a malformed one is refused by error, never a panic,
+/// a spin, an allocation the object does not hold or a silently empty
+/// answer. Each case writes one field of a good object; a new parse path is
+/// covered by adding its case. `queries` marks the fields the symbol
+/// queries (`strong_definitions`, `undefined_symbols`, the std rename) read
+/// as well as the cut.
+#[test]
+fn malformed_macho_headers_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let object = assemble(dir.path(), "whole", &source("", true));
+    let le32 = |at: usize| u32::from_le_bytes(object[at..at + 4].try_into().unwrap());
+    // <mach-o/loader.h>: ncmds at 16, commands from 32, cmdsize at +4.
+    let mut commands = std::collections::HashMap::new();
+    let mut at = 32;
+    for _ in 0..le32(16) {
+        commands.insert(le32(at), at);
+        at += le32(at + 4) as usize;
+    }
+    let (segment, symtab, build) = (commands[&0x19], commands[&0x2], commands[&0x32]);
+    // section_64 headers of 80 bytes after the 72-byte segment command.
+    let section = |name: &[u8]| {
+        (0..le32(segment + 64) as usize)
+            .map(|i| segment + 72 + i * 80)
+            .find(|&h| object[h..h + 16].split(|&b| b == 0).next() == Some(name))
+            .unwrap()
+    };
+    let (text, compact) = (section(b"__text"), section(b"__compact_unwind"));
+    let (symoff, nsyms) = (le32(symtab + 8) as usize, le32(symtab + 12) as usize);
+    // nlist_64: n_type N_SECT (0x0e) is a defined symbol.
+    let defined = (0..nsyms)
+        .map(|i| symoff + i * 16)
+        .find(|&e| object[e + 4] & 0x0e == 0x0e)
+        .unwrap();
+    let (reloff, nreloc) = (le32(text + 56) as usize, le32(text + 60) as usize);
+    // relocation_info: r_extern is bit 27 of the second word.
+    let external = (0..nreloc)
+        .map(|r| reloff + r * 8 + 4)
+        .find(|&r| le32(r) >> 27 & 1 == 1)
+        .unwrap();
+    let word = |v: u32| v.to_le_bytes().to_vec();
+    let cases: Vec<(&str, bool, usize, Vec<u8>)> = vec![
+        ("a command of size zero", true, segment + 4, word(0)),
+        (
+            "a command shorter than its header",
+            true,
+            segment + 4,
+            word(4),
+        ),
+        (
+            "a command past the commands",
+            true,
+            build + 4,
+            word(0xffff_fff8),
+        ),
+        (
+            "a symbol count past its table",
+            true,
+            symtab + 12,
+            word(u32::MAX),
+        ),
+        (
+            "a symbol table past the object",
+            true,
+            symtab + 8,
+            word(u32::MAX),
+        ),
+        (
+            "a string table past the object",
+            true,
+            symtab + 20,
+            word(u32::MAX),
+        ),
+        ("a symbol in section zero", false, defined + 5, vec![0]),
+        ("a symbol in no section", false, defined + 5, vec![0xff]),
+        (
+            "a symbol past its section",
+            false,
+            defined + 8,
+            u64::MAX.to_le_bytes().to_vec(),
+        ),
+        (
+            "a relocation naming no symbol",
+            false,
+            external,
+            word(le32(external) | 0x00ff_ffff),
+        ),
+        (
+            "relocations past the object",
+            false,
+            text + 60,
+            word(u32::MAX),
+        ),
+        (
+            "section data past the object",
+            false,
+            text + 48,
+            word(u32::MAX),
+        ),
+        ("a section aligned 2^17", false, compact + 52, word(17)),
+        ("a section aligned 2^64", false, compact + 52, word(64)),
+    ];
+    let parts: Vec<_> = ["first", "second", "odd"]
+        .iter()
+        .map(|&name| (name, ContentHash::of_bytes(name.as_bytes())))
+        .collect();
+    for (case, queries, at, bytes) in cases {
+        let mut bad = object.clone();
+        bad[at..at + bytes.len()].copy_from_slice(&bytes);
+        let cut = hirsel_llvm_lazy::core::split_native_object(&bad, &parts, false, None);
+        assert!(cut.is_err(), "{case}: cut");
+        if queries {
+            use hirsel_llvm_lazy::core as llvm;
+            assert!(llvm::strong_definitions(&bad).is_err(), "{case}: strong");
+            assert!(llvm::undefined_symbols(&bad).is_err(), "{case}: undefined");
+            assert!(
+                llvm::rewrite_std_symbols(&bad, &|_| None).is_err(),
+                "{case}: rename"
+            );
+        }
+    }
+}
+
 /// LLVM's own Darwin release objects cut per part with their debug rows, as
 /// `release_native` cuts them: a switch wide enough for a jump table, which
 /// Mach-O addresses from its section's start with no length (so a split

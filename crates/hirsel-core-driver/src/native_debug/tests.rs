@@ -1,4 +1,5 @@
 mod darwin;
+mod elf_cut;
 mod macho_cut;
 
 #[test]

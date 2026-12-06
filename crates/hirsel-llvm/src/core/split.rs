@@ -32,10 +32,16 @@ mod macho;
 mod names;
 pub use names::{NativeNames, native_names};
 mod owned;
+mod unwind;
 
-use debug_rows::restrict;
+use debug_rows::{Rows, restrict};
+use unwind::{Fde, repad, uleb};
 
 type Header = elf::FileHeader64<LE>;
+
+/// The greatest section alignment a cut takes: 64 KiB, past every page size
+/// and every alignment the compiler gives its data.
+const MAX_ALIGN: u64 = 1 << 16;
 
 /// The Hirsel object format of a 64-bit little-endian object LLVM emitted,
 /// by its magic.
@@ -111,11 +117,20 @@ pub fn split_native_object(
         ObjectFormat::MachO => return cut::split(object, parts, debug_lines),
     }
     let input = Input::parse(object)?;
+    // The debug rows and each code section's id among them, by object index.
     let debug = if debug_lines {
-        Some(super::debug::object_debug(object)?)
+        let (debug, indices) = super::debug::object_debug(object)?;
+        let ids: HashMap<usize, u32> = indices
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(id, &i)| (i, id as u32))
+            .collect();
+        Some((debug, ids))
     } else {
         None
     };
+    let debug = debug.as_ref().map(|(debug, ids)| (Rows::new(debug), ids));
     let mut claimed = vec![false; input.sections.len()];
     let mut out = Vec::with_capacity(parts.len());
     for &(name, key) in parts {
@@ -127,7 +142,7 @@ pub fn split_native_object(
         part.cut()?;
         let debug = match &debug {
             None => None,
-            Some((debug, indices)) => {
+            Some((rows, ids)) => {
                 part.symbols.push(Symbol {
                     name: debug_symbol(key, 0).into_bytes(),
                     bind: raw::STB_GLOBAL,
@@ -137,9 +152,10 @@ pub fn split_native_object(
                     value: 0,
                     size: 0,
                 });
-                let id = indices.iter().position(|&i| i == text);
-                let id = id.ok_or("release part has no debug code section")?;
-                Some(restrict(debug, id as u32, debug_symbol(key, 0))?)
+                let id = ids
+                    .get(&text)
+                    .ok_or("release part has no debug code section")?;
+                Some(restrict(rows, *id, debug_symbol(key, 0))?)
             }
         };
         out.push(NativeObject {
@@ -176,6 +192,12 @@ struct Section<'a> {
 impl Section<'_> {
     fn merge(&self) -> bool {
         self.flags & u64::from(raw::SHF_MERGE) != 0
+    }
+    /// The positions in `relocations` (sorted by offset) of those whose
+    /// places lie in `start..end`.
+    fn relocations_in(&self, start: u64, end: u64) -> std::ops::Range<usize> {
+        let at = |x: u64| self.relocations.partition_point(|r| r.0 < x);
+        at(start)..at(end)
     }
 }
 
@@ -217,6 +239,8 @@ struct Input<'a> {
     /// The text section that owns each owned symbol.
     owner: HashMap<usize, usize>,
     unwind: Option<usize>,
+    /// The FDEs of each text section, in `.eh_frame` order.
+    fdes: HashMap<usize, Vec<Fde>>,
     note: Option<usize>,
 }
 
@@ -248,6 +272,13 @@ impl<'a> Input<'a> {
                     String::from_utf8_lossy(name)
                 ));
             }
+            let align = sh.sh_addralign(LE).max(1);
+            if !align.is_power_of_two() || align > MAX_ALIGN {
+                return Err(format!(
+                    "release object section {} aligned {align} is not cut",
+                    String::from_utf8_lossy(name)
+                ));
+            }
             if name == b".eh_frame" {
                 unwind = Some(i);
             } else if name == b".note.GNU-stack" {
@@ -257,7 +288,7 @@ impl<'a> Input<'a> {
                 name,
                 sh_type,
                 flags,
-                align: sh.sh_addralign(LE).max(1),
+                align,
                 entsize: sh.sh_entsize(LE),
                 size: sh.sh_size(LE),
                 data: if sh_type == raw::SHT_NOBITS {
@@ -332,6 +363,10 @@ impl<'a> Input<'a> {
             }
         }
         let (owned, owner) = owned::owned(&sections, &symbols);
+        let fdes = match unwind {
+            Some(unwind) => unwind::fdes(&sections[unwind], &symbols)?,
+            None => HashMap::new(),
+        };
         Ok(Input {
             machine: header.e_machine(LE).0,
             flags: header.e_flags(LE).0,
@@ -341,6 +376,7 @@ impl<'a> Input<'a> {
             owned,
             owner,
             unwind,
+            fdes,
             note,
         })
     }
@@ -651,93 +687,6 @@ impl<'i, 'a> Part<'i, 'a> {
         Ok(index)
     }
 
-    /// The part's unwind records: each FDE of its text with its CIE.
-    fn unwind(&mut self) -> Result<(), String> {
-        let Some(source) = self.input.unwind else {
-            return Ok(());
-        };
-        let s = &self.input.sections[source];
-        let at = |offset: usize| -> Result<u32, String> {
-            s.data
-                .get(offset..offset + 4)
-                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-                .ok_or_else(|| "truncated unwind record".into())
-        };
-        let mut data = Vec::new();
-        let mut relocations = Vec::new();
-        let mut cies: HashMap<usize, usize> = HashMap::new();
-        let mut offset = 0;
-        while offset < s.data.len() {
-            let length = at(offset)? as usize;
-            if length == 0 {
-                break;
-            }
-            if length == 0xffff_ffff {
-                return Err("64-bit unwind records are not cut".into());
-            }
-            let end = offset + 4 + length;
-            let id = at(offset + 4)?;
-            let record = offset;
-            offset = end;
-            if id == 0 {
-                continue;
-            }
-            let Some(&(_, symbol, _, _)) = s.relocations.iter().find(|r| r.0 == record as u64 + 8)
-            else {
-                return Err("unwind record without a code address".into());
-            };
-            if self.input.symbols[symbol].section != Some(self.text) {
-                continue;
-            }
-            let cie = (record + 4)
-                .checked_sub(id as usize)
-                .ok_or("unwind record with a bad CIE pointer")?;
-            let cie_out = match cies.get(&cie) {
-                Some(&c) => c,
-                None => {
-                    let len = at(cie)? as usize + 4;
-                    if s.relocations
-                        .iter()
-                        .any(|r| (cie as u64..(cie + len) as u64).contains(&r.0))
-                    {
-                        return Err("unwind CIE with relocations is not cut".into());
-                    }
-                    let bytes = s.data.get(cie..cie + len).ok_or("truncated unwind CIE")?;
-                    let c = repad(&mut data, bytes, cie_header(bytes)?);
-                    cies.insert(cie, c);
-                    c
-                }
-            };
-            let bytes = &s.data[record..end];
-            // Header, address and range (pcrel sdata4, as `cie_header`
-            // requires), then the augmentation data its length counts.
-            let (augmentation, n) = uleb(bytes, 16)?;
-            let fde = repad(&mut data, bytes, 16 + n + augmentation as usize);
-            let pointer = (fde + 4 - cie_out) as u32;
-            data[fde + 4..fde + 8].copy_from_slice(&pointer.to_le_bytes());
-            for &(at, symbol, kind, addend) in &s.relocations {
-                if (record as u64..end as u64).contains(&at) {
-                    let target = self.target(symbol)?;
-                    relocations.push((at - record as u64 + fde as u64, target, kind, addend));
-                }
-            }
-        }
-        if !data.is_empty() {
-            self.sections.push(OutSection {
-                name: s.name.to_vec(),
-                sh_type: s.sh_type,
-                flags: s.flags,
-                align: s.align,
-                entsize: s.entsize,
-                size: data.len() as u64,
-                data,
-                relocations,
-                symbol: None,
-            });
-        }
-        Ok(())
-    }
-
     /// The part as a relocatable ELF file: its sections, their relocation
     /// sections, then the symbol, string and section-name tables.
     fn write(self) -> Vec<u8> {
@@ -909,54 +858,6 @@ impl<'i, 'a> Part<'i, 'a> {
         file[..64].copy_from_slice(&header);
         file
     }
-}
-
-/// Append an unwind record without the padding its place in the program's
-/// section gave it, padded again to 8 bytes in the part's own: trailing
-/// zero bytes past `floor` (the end of the record's fixed fields) are
-/// `DW_CFA_nop`, which is also what padding is, so dropping and re-adding
-/// them keeps the record's meaning and makes its bytes its own. Returns
-/// where the record starts.
-fn repad(data: &mut Vec<u8>, record: &[u8], floor: usize) -> usize {
-    let mut end = record.len();
-    while end > floor && record[end - 1] == 0 {
-        end -= 1;
-    }
-    let start = data.len();
-    data.extend_from_slice(&record[..end]);
-    data.resize(data.len().next_multiple_of(8), 0);
-    let length = (data.len() - start - 4) as u32;
-    data[start..start + 4].copy_from_slice(&length.to_le_bytes());
-    start
-}
-/// The end of a CIE's fixed fields: version, augmentation "zR" (the only
-/// form a cut part's functions have: no personality, no LSDA), code and data
-/// alignment, return register, augmentation length and the FDE address
-/// encoding, which must be pcrel sdata4.
-fn cie_header(cie: &[u8]) -> Result<usize, String> {
-    if cie.get(8) != Some(&1) || cie.get(9..12) != Some(&b"zR\0"[..]) {
-        return Err("unwind CIE is not version 1 with augmentation zR".into());
-    }
-    let (_, n) = uleb(cie, 12)?;
-    let mut at = 12 + n;
-    let (_, n) = uleb(cie, at)?; // data alignment (sleb; same length)
-    at += n + 1; // return address register
-    let (length, n) = uleb(cie, at)?;
-    at += n;
-    if length != 1 || cie.get(at) != Some(&0x1b) {
-        return Err("unwind CIE address encoding is not pcrel sdata4".into());
-    }
-    Ok(at + 1)
-}
-fn uleb(bytes: &[u8], at: usize) -> Result<(u64, usize), String> {
-    let mut value = 0u64;
-    for (i, &b) in bytes.get(at..).unwrap_or(&[]).iter().enumerate().take(10) {
-        value |= u64::from(b & 0x7f) << (7 * i);
-        if b & 0x80 == 0 {
-            return Ok((value, i + 1));
-        }
-    }
-    Err("truncated unwind LEB128".into())
 }
 
 /// The symbols `object` defines as strong globals, whatever their

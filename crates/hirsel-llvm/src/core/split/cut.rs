@@ -16,14 +16,14 @@
 //!
 //! Byte layouts are <mach-o/loader.h>, <mach-o/nlist.h>, <mach-o/reloc.h>,
 //! <mach-o/arm64/reloc.h> and <mach-o/compact_unwind_encoding.h>.
-use super::{error, restrict, uleb};
+use super::macho::{LC_SYMTAB, Symtab, commands};
+use super::{Rows, restrict, uleb};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::source::NativeObject;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const HEADER: usize = 32;
 const LC_SEGMENT_64: u32 = 0x19;
-const LC_SYMTAB: u32 = 0x2;
 const LC_DYSYMTAB: u32 = 0xb;
 const LC_BUILD_VERSION: u32 = 0x32;
 const LC_DATA_IN_CODE: u32 = 0x29;
@@ -33,6 +33,9 @@ const S_REGULAR: u32 = 0x0;
 const S_ZEROFILL: u32 = 0x1;
 /// The alignment (log2) of every definition in a split module.
 const ATOM_ALIGN: u32 = 4;
+/// The greatest section alignment (log2) a cut takes: 64 KiB, past the
+/// 16 KiB arm64 page and every alignment the compiler gives its data.
+const MAX_ALIGN: u32 = 16;
 /// AArch64 `nop`, little-endian: LLVM's padding between functions.
 const NOP: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
 const S_CSTRING_LITERALS: u32 = 0x2;
@@ -219,6 +222,7 @@ struct Input<'a> {
 
 impl<'a> Input<'a> {
     fn parse(data: &'a [u8]) -> Result<Self, String> {
+        let commands = commands(data)?;
         // MH_OBJECT.
         if word(data, 12)? != 1 {
             return Err("release object is not a Mach-O relocatable object".into());
@@ -238,22 +242,31 @@ impl<'a> Input<'a> {
             owned: HashMap::new(),
             owner: HashMap::new(),
         };
-        let mut at = HEADER;
         let mut symtab = None;
-        for _ in 0..word(data, 16)? {
-            let (cmd, size) = (word(data, at)?, word(data, at + 4)? as usize);
+        for command in &commands {
+            let (cmd, bytes) = (command.cmd, command.bytes);
             match cmd {
                 LC_SEGMENT_64 => {
-                    for i in 0..word(data, at + 64)? as usize {
-                        let h = at + 72 + i * 80;
-                        let header = data.get(h..h + 80).ok_or("truncated Mach-O section")?;
+                    for i in 0..word(bytes, 64)? as usize {
+                        let header = bytes
+                            .get(72 + i * 80..72 + i * 80 + 80)
+                            .ok_or("truncated Mach-O section")?;
                         let (size, offset) = (quad(header, 40)?, word(header, 48)? as usize);
-                        let flags = word(header, 64)?;
+                        let (align, flags) = (word(header, 52)?, word(header, 64)?);
+                        if align > MAX_ALIGN {
+                            return Err(format!(
+                                "release object section aligned 2^{align} is not cut"
+                            ));
+                        }
                         let mut relocations = Vec::new();
                         let reloff = word(header, 56)? as usize;
-                        for r in 0..word(header, 60)? as usize {
-                            let (address, info) =
-                                (word(data, reloff + r * 8)?, word(data, reloff + r * 8 + 4)?);
+                        let nreloc = word(header, 60)? as usize;
+                        let table = reloff
+                            .checked_add(nreloc * 8)
+                            .and_then(|end| data.get(reloff..end))
+                            .ok_or("truncated Mach-O relocations")?;
+                        for r in table.as_chunks::<8>().0 {
+                            let (address, info) = (word(r, 0)?, word(r, 4)?);
                             if address & 0x8000_0000 != 0 {
                                 return Err("release object has a scattered relocation".into());
                             }
@@ -270,12 +283,15 @@ impl<'a> Input<'a> {
                             header,
                             addr: quad(header, 32)?,
                             size,
-                            align: word(header, 52)?,
+                            align,
                             flags,
                             data: if zerofill(flags) {
                                 &[]
                             } else {
-                                data.get(offset..offset + size as usize)
+                                usize::try_from(size)
+                                    .ok()
+                                    .and_then(|size| offset.checked_add(size))
+                                    .and_then(|end| data.get(offset..end))
                                     .ok_or("truncated Mach-O section data")?
                             },
                             relocations,
@@ -284,14 +300,14 @@ impl<'a> Input<'a> {
                         });
                     }
                 }
-                LC_BUILD_VERSION => input.build = Some(&data[at..at + size]),
-                LC_SYMTAB => symtab = Some(at),
+                LC_BUILD_VERSION => input.build = Some(bytes),
+                LC_SYMTAB => symtab = Some(Symtab::read(data, command)?),
                 LC_DYSYMTAB => {}
                 LC_DATA_IN_CODE | LC_LINKER_OPTIMIZATION_HINT => {
-                    let (offset, length) =
-                        (word(data, at + 8)? as usize, word(data, at + 12)? as usize);
-                    let bytes = data
-                        .get(offset..offset + length)
+                    let (offset, length) = (word(bytes, 8)? as usize, word(bytes, 12)? as usize);
+                    let bytes = offset
+                        .checked_add(length)
+                        .and_then(|end| data.get(offset..end))
                         .ok_or("truncated Mach-O hints")?;
                     if cmd == LC_DATA_IN_CODE {
                         if length > 0 {
@@ -330,7 +346,6 @@ impl<'a> Input<'a> {
                 }
                 _ => return Err(format!("release object has load command {cmd:#x}")),
             }
-            at += size;
         }
         for (i, s) in input.sections.iter().enumerate() {
             if s.named(b"__TEXT", b"__text") {
@@ -357,22 +372,9 @@ impl<'a> Input<'a> {
         let Some(symtab) = symtab else {
             return Err("release object has no symbol table".into());
         };
-        let (symoff, nsyms) = (
-            word(data, symtab + 8)? as usize,
-            word(data, symtab + 12)? as usize,
-        );
-        let (stroff, strsize) = (
-            word(data, symtab + 16)? as usize,
-            word(data, symtab + 20)? as usize,
-        );
-        let strings = data
-            .get(stroff..stroff + strsize)
-            .ok_or("truncated Mach-O strings")?;
-        for i in 0..nsyms {
-            let raw = data
-                .get(symoff + i * 16..symoff + i * 16 + 16)
-                .ok_or("truncated Mach-O symbols")?;
-            let rest = strings
+        for (i, raw) in symtab.symbols.as_chunks::<16>().0.iter().enumerate() {
+            let rest = symtab
+                .strings
                 .get(word(raw, 0)? as usize..)
                 .ok_or("Mach-O symbol name out of range")?;
             let name = &rest[..rest
@@ -386,18 +388,23 @@ impl<'a> Input<'a> {
                 return Err("release object has debugger symbols".into());
             }
             let section = match kind & N_TYPE {
-                N_SECT => Some(usize::from(sect) - 1),
+                N_SECT => Some(
+                    usize::from(sect)
+                        .checked_sub(1)
+                        .filter(|&s| s < input.sections.len())
+                        .ok_or("Mach-O symbol section out of range")?,
+                ),
                 N_UNDF if value == 0 => None,
                 _ => return Err("release object has an absolute, common or indirect symbol".into()),
             };
+            // A defined symbol lies in its section, its end included.
             let value = match section {
                 Some(s) => {
+                    let s = &input.sections[s];
                     value
-                        - input
-                            .sections
-                            .get(s)
-                            .ok_or("Mach-O symbol section out of range")?
-                            .addr
+                        .checked_sub(s.addr)
+                        .filter(|&offset| offset <= s.size)
+                        .ok_or("Mach-O symbol outside its section")?
                 }
                 None => value,
             };
@@ -418,6 +425,16 @@ impl<'a> Input<'a> {
                 }
             }
             input.symbols.push(symbol);
+        }
+        // Every extern relocation names a symbol of the table.
+        let extern_out_of_range =
+            |r: &Reloc| r.external && r.symbol as usize >= input.symbols.len();
+        if input
+            .sections
+            .iter()
+            .any(|s| s.relocations.iter().any(extern_out_of_range))
+        {
+            return Err("Mach-O relocation names no symbol".into());
         }
         for s in &mut input.sections {
             s.starts.sort_unstable();
@@ -502,7 +519,9 @@ impl<'a> Input<'a> {
                     && !r.external
                     && r.symbol as usize == self.text + 1 =>
                 {
-                    quad(s.data, entry)? - text.addr
+                    quad(s.data, entry)?
+                        .checked_sub(text.addr)
+                        .ok_or("compact unwind entry names no function")?
                 }
                 [r] if r.address as usize == entry
                     && r.kind == ARM64_RELOC_UNSIGNED
@@ -510,7 +529,10 @@ impl<'a> Input<'a> {
                 {
                     let y = &self.symbols[r.symbol as usize];
                     match y.section {
-                        Some(section) if section == self.text => y.value + quad(s.data, entry)?,
+                        Some(section) if section == self.text => y
+                            .value
+                            .checked_add(quad(s.data, entry)?)
+                            .ok_or("compact unwind entry names no function")?,
                         _ => return Err("compact unwind entry names no function".into()),
                     }
                 }
@@ -543,6 +565,9 @@ impl<'a> Input<'a> {
             let record = offset;
             offset += 4 + length;
             let id = word(s.data, record + 4)? as usize;
+            if offset > s.data.len() {
+                return Err("truncated unwind record".into());
+            }
             let inside = s.relocations_in(record as u64, offset as u64);
             if id == 0 {
                 if !inside.is_empty() {
@@ -582,7 +607,8 @@ impl<'a> Input<'a> {
                 record: (record, offset),
                 cie,
                 // In place: minus the field's place past the subtrahend.
-                past: quad(s.data, field)?.wrapping_add(field as u64 - subtrahend.value),
+                past: quad(s.data, field)?
+                    .wrapping_add((field as u64).wrapping_sub(subtrahend.value)),
             });
         }
         self.fdes.sort_by_key(|f| f.function);
@@ -621,6 +647,7 @@ pub(super) fn split(
         .flat_map(|d| d.sections.iter().enumerate())
         .map(|(i, s)| (s.symbol.as_str(), i))
         .collect();
+    let rows = debug.as_ref().map(Rows::new);
     let mut claimed = HashSet::new();
     let mut out = Vec::with_capacity(parts.len());
     for &(name, _) in parts {
@@ -630,13 +657,13 @@ pub(super) fn split(
         }
         let mut part = Part::new(&input, atom);
         part.cut()?;
-        let debug = match &debug {
+        let debug = match &rows {
             None => None,
-            Some(debug) => {
+            Some(rows) => {
                 let id = ids
                     .get(name)
                     .ok_or("release part has no debug code section")?;
-                Some(restrict(debug, *id as u32, name.to_owned())?)
+                Some(restrict(rows, *id as u32, name.to_owned())?)
             }
         };
         out.push(NativeObject {

@@ -2,17 +2,46 @@
 use hirsel_core_ir::source::{CodeSection, NativeDebug, ScopeKind};
 use std::collections::HashMap;
 
+/// A program's debug rows with, by code section, the sequences and the
+/// scopes that have a range in it, in order: what `restrict` takes from
+/// them, found once per program rather than once per part.
+pub(super) struct Rows<'a> {
+    debug: &'a NativeDebug,
+    sequences: HashMap<u32, Vec<usize>>,
+    scopes: HashMap<u32, Vec<u32>>,
+}
+
+impl<'a> Rows<'a> {
+    pub(super) fn new(debug: &'a NativeDebug) -> Self {
+        let mut sequences: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (i, sequence) in debug.sequences.iter().enumerate() {
+            sequences.entry(sequence.range.section).or_default().push(i);
+        }
+        let mut scopes: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (s, scope) in debug.scopes.iter().enumerate() {
+            for range in &scope.ranges {
+                let list = scopes.entry(range.section).or_default();
+                if list.last() != Some(&(s as u32)) {
+                    list.push(s as u32);
+                }
+            }
+        }
+        Rows {
+            debug,
+            sequences,
+            scopes,
+        }
+    }
+}
+
 /// The debug rows of one code section, as if its part had been generated
 /// alone: the section is the part's only one, scopes are its own trees then
 /// the abstract scopes they name, and items are numbered by first use. A
 /// physical function scope carries its abstract origin's name and
 /// declaration, so it does not depend on whether another definition inlined
 /// the same function.
-pub(super) fn restrict(
-    debug: &NativeDebug,
-    id: u32,
-    symbol: String,
-) -> Result<NativeDebug, String> {
+pub(super) fn restrict(rows: &Rows<'_>, id: u32, symbol: String) -> Result<NativeDebug, String> {
+    let debug = rows.debug;
     let mut out = NativeDebug {
         sections: vec![CodeSection {
             symbol,
@@ -31,8 +60,8 @@ pub(super) fn restrict(
             l
         })
     };
-    for sequence in debug.sequences.iter().filter(|s| s.range.section == id) {
-        let mut sequence = sequence.clone();
+    for &i in rows.sequences.get(&id).into_iter().flatten() {
+        let mut sequence = debug.sequences[i].clone();
         sequence.range.section = 0;
         for row in &mut sequence.rows {
             row.source = item(row.source, &mut out);
@@ -57,10 +86,8 @@ pub(super) fn restrict(
         kept.insert(s, order.len() as u32);
         order.push(s);
     }
-    for (s, scope) in debug.scopes.iter().enumerate() {
-        if scope.ranges.iter().any(|r| r.section == id) {
-            visit(&debug.scopes, s as u32, &mut order, &mut kept);
-        }
+    for &s in rows.scopes.get(&id).into_iter().flatten() {
+        visit(&debug.scopes, s, &mut order, &mut kept);
     }
     let own = order.len();
     let folded = |s: u32| {
