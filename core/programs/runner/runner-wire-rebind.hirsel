@@ -3,7 +3,9 @@
 // any other session of the replaced generation closes 1012.
 
 // A row's answer to RenewWire: Ok once the session holds nothing of the replaced
-// generation, so the session task may count it out of that generation's holders.
+// generation, so the session task may count it out of that generation's holders. A row
+// whose service is gone or faults while rebinding is closing 1011 and still holds the
+// replaced launch, so it is counted out only when it ends.
 fn wire_owner_renew[C: send](
     mut row: WireRow[C],
     shared: WireShared[C],
@@ -11,8 +13,9 @@ fn wire_owner_renew[C: send](
 ) -> Result[(), u16] {
     wire_owner_step(mut row, WRenew(generation))?
     match wire_owner_allocate(mut row, shared, RebindSession) {
+        Some(Ok(_)) => Ok(()),
         Some(Error(code)) => Error(code),
-        _ => Ok(()),
+        None => Error(1011u16),
     }
 }
 
