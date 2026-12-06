@@ -927,7 +927,10 @@ the cutover installs NEW at most once (RUNNER-SPEC §14.3 "Across sessions").
 with the host's installed toolchain for the recipe's backend and target, and publishes the
 assembly record and the pending record, in that order. All of this happens before the preview
 and before the old place exports, outside the write pause. A refusal or assembly failure stops
-the deploy before anything is touched. The preview, the prepare child and the cutover all use
+the deploy before anything is touched. Before the preview the host holds the old place up: it
+wakes a cold place first, sends the old head `HostHold`, and relaunches the old place on a clean
+end until the hold is granted; the hold lasts until the cutover or the attempt's abort
+(RUNNER-SPEC §14.3 "Preparing", §14.4). The preview, the prepare child and the cutover all use
 the attempt's one assembly record: the preview runs that record's image with the recipe's
 `n_place` and grant bindings; the prepare child is given that image's digest; and before the
 host accepts the import it checks that the prepared target's `Describe` and release record are
