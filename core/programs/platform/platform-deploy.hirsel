@@ -53,11 +53,28 @@ fn store_retry_timer(h: Host, mono: Option[u64]) -> Option[u64] {
     earliest
 }
 
+// A launch the Store refused is tried again on `tick()`. Its backoff counts refusals only:
+// crash backoff (`v.count`) is left as it was.
 fn schedule_launch_retry(mut h: Host, name: String, now_ns: u64) {
     let mut v = vol_read(h, name)
-    v.count = int.saturating_add(v.count, 1u64)
-    v.retry_at = Some(int.saturating_add(now_ns, store_retry_delay_ns(h.policy, v.count)))
+    v.refusals = int.saturating_add(v.refusals, 1u64)
+    v.retry_at = Some(int.saturating_add(now_ns, store_retry_delay_ns(h.policy, v.refusals)))
     vol_put(mut h, name, take v)
+}
+
+// A launch that failed on a Store refusal is retried; any other failure is left as it is.
+fn launch_or_retry(
+    mut h: Host,
+    name: String,
+    probe: bool,
+    now_ns: u64,
+    mut out: List[launcher.Request],
+) waits {
+    if let Error(err) = launch_dirty(mut h, name, probe, mut out) {
+        if retryable_store_error(err) {
+            schedule_launch_retry(mut h, name, now_ns)
+        }
+    }
 }
 
 fn cut_is_open(cut: Cut) -> bool {
@@ -261,29 +278,61 @@ fn retry_pending_vol_ops(mut h: Host, now: Now, mut out: List[launcher.Request])
         let mut cut = take held_cut
         let decision = replace(mut cut.pending, CutOpen)
         cut.retry_at = None
+        let parked = replace(mut cut.deposed, list.new())
+        // The stored cut is open again before the decision runs: a decision that fails
+        // without deferring leaves it open, as on its first attempt, and never leaves a
+        // past retry deadline behind.
+        set_cut(mut h, name, Some(clone(cut)))
         match take decision {
             CutOpen => set_cut(mut h, name, Some(take cut)),
             CutCommit => commit_cut(mut h, name, take cut, now, mut out),
             CutUndecided => undecided(mut h, name, take cut, now, mut out),
             CutAbort(take why) => match group_row(h, name) {
                 Ok(Some(g)) => abort_cut(mut h, name, g, take cut, why, now, mut out),
-                Ok(None) => set_cut(mut h, name, None),
+                Ok(None) => drop_cut(mut h, name, take cut, mut out),
                 Error(err) => if retryable_store_error(err) {
                     defer_cut(mut h, name, take cut, CutAbort(take why), now)
                 } else {
-                    set_cut(mut h, name, None)
+                    drop_cut(mut h, name, take cut, mut out)
+                },
+            },
+            // OLD ended while the candidate's start waited: OLD was never told to cut over,
+            // so the cutover aborts and OLD's end restarts it.
+            CutStart(take launch, take cutover) => match group_row(h, name) {
+                Ok(Some(g)) => if cut.old_ended {
+                    abort_cut(
+                        mut h,
+                        name,
+                        g,
+                        take cut,
+                        "OLD ended before the candidate's archive selection",
+                        now,
+                        mut out,
+                    )
+                } else {
+                    start_candidate(mut h, name, g, take launch, take cutover, mut out)
+                },
+                Ok(None) => drop_cut(mut h, name, take cut, mut out),
+                Error(err) => if retryable_store_error(err) {
+                    defer_cut(mut h, name, take cut, CutStart(take launch, take cutover), now)
+                } else {
+                    drop_cut(mut h, name, take cut, mut out)
                 },
             },
             CutDrift => match group_row(h, name) {
                 Ok(Some(g)) => drift(mut h, name, g, take cut, now, mut out),
-                Ok(None) => set_cut(mut h, name, None),
+                Ok(None) => drop_cut(mut h, name, take cut, mut out),
                 Error(err) => if retryable_store_error(err) {
                     defer_cut(mut h, name, take cut, CutDrift, now)
                 } else {
-                    set_cut(mut h, name, None)
+                    drop_cut(mut h, name, take cut, mut out)
                 },
             },
         }
+        release_open_acks(mut h, name, mut out)
+        replay_deposed(mut h, name, take parked, now, mut out)
+        // As after a launcher event: a class rollout waiting on this cut goes on.
+        roll_class_child(mut h, name, None, mut out)
     }
     for name in due_preps {
         let Some(take p) = prep_of(h, name) else {
@@ -364,12 +413,8 @@ fn retry_pending_store_ops(mut h: Host, now: Now, mut out: List[launcher.Request
         match decided(mut h, take made) {
             Ok(()) => {
                 progressed = true
-                if option.is_none(vol_read(h, name).run) && option.is_none(vol_read(h, name).cut) {
-                    if let Error(err) = launch_dirty(mut h, name, true, mut out) {
-                        if retryable_store_error(err) {
-                            schedule_launch_retry(mut h, name, now.mono_ns)
-                        }
-                    }
+                if launch_idle(vol_read(h, name)) {
+                    launch_or_retry(mut h, name, true, now.mono_ns, mut out)
                 }
             },
             Error(err) => if retryable_store_error(err) {
@@ -616,11 +661,12 @@ fn commit_cut(
         ),
     ))
     vol_put(mut h, name, take v)
+    // The candidate's recorded end applies to the row this commit wrote, never to a later
+    // read that could fail.
     if let Some(e) = cut.candidate_end {
-        let Some(fresh) = current(h, child_of(name, cut.incarnation, candidate)) else {
-            return
+        if installed.incarnation == cut.incarnation {
+            apply_end(mut h, name, installed, candidate, e, now, mut out)
         }
-        apply_end(mut h, name, fresh, candidate, e, now, mut out)
     }
 }
 
@@ -851,11 +897,7 @@ fn undecided(
     v.cut = None
     v.run = None
     vol_put(mut h, name, take v)
-    if let Error(err) = launch_dirty(mut h, name, true, mut out) {
-        if retryable_store_error(err) {
-            schedule_launch_retry(mut h, name, now.mono_ns)
-        }
-    }
+    launch_or_retry(mut h, name, true, now.mono_ns, mut out)
 }
 
 fn cutover_result(
@@ -910,10 +952,46 @@ fn cutover_result(
         },
         _ => return,
     }
-    // When `PlaceUncertain` leaves the cut still open (waiting for the candidate to open or
-    // end), acknowledge any ends that were held while OLD's answer was pending. When a
-    // decision failed on a Store refusal, keep `ack_old`/`ack_new` on `v.cut` so they leave
-    // only after `CutoverAck` commits on `tick()`.
+    release_open_acks(mut h, name, mut out)
+}
+
+// A deferred cut whose group is gone ends without a decision; the ends it parked leave.
+fn drop_cut(mut h: Host, name: String, take cut: Cut, mut out: List[launcher.Request]) {
+    ack_held_ends(name, cut, mut out)
+    set_cut(mut h, name, None)
+}
+
+// The `PlaceDeposed` answers a deferred cut kept, applied as if they arrived after its
+// decision: to the cut if it is open again, else to the group's run.
+fn replay_deposed(
+    mut h: Host,
+    name: String,
+    take parked: List[(u64, u64, Bytes, Option[store.Origin])],
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
+    for (gen, epoch, holder, origin) in parked {
+        let Ok(Some(g)) = group_row(h, name) else {
+            return
+        }
+        let c = child_of(name, g.incarnation, gen)
+        cut_or_run_placed(
+            mut h,
+            c,
+            g,
+            name,
+            gen,
+            PlaceDeposed(epoch, clone(holder), clone(origin)),
+            now,
+            mut out,
+        )
+    }
+}
+
+// A cut left open and no longer held (waiting for the candidate to open or end, or after a
+// decision that failed without deferring) acknowledges the ends it parked. A deferred cut
+// keeps `ack_old`/`ack_new` so they leave only after `CutoverAck` commits on `tick()`.
+fn release_open_acks(mut h: Host, name: String, mut out: List[launcher.Request]) {
     if let Some(take rem) = cut_of(h, name) {
         let mut remaining = take rem
         if !remaining.held && cut_is_open(remaining) && (remaining.ack_old || remaining.ack_new) {

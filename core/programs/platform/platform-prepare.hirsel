@@ -368,6 +368,10 @@ fn prep_finish(mut h: Host, name: String, take p: Prep) waits {
                 h.observed_mono_ns,
                 store_retry_delay_ns(h.policy, v.prep_retry_count),
             ))
+        } else {
+            // Not retried: no deadline is left behind for `tick()`.
+            v.prep_retry_at = None
+            v.prep_retry_count = 0u64
         }
         vol_put(mut h, name, take v)
         return
@@ -1196,6 +1200,7 @@ fn prep_pending(
         retry_count: 0u64,
         ack_old: false,
         ack_new: false,
+        deposed: list.new(),
         selection_deadline_ns: None,
     )
     let mut v = vol_read(h, name)

@@ -415,25 +415,8 @@ fn catalog_refusal_ends_attachment(
     rnd: Random,
     tasks: Tasks,
 ) -> Result[(), ()] waits {
-    let mut prefix = string.with_capacity(64u64)
-    string.push(mut prefix, "platform-catalog-refusal-")
-    let directory = result.unwrap(host.mkdtemp(d, mut prefix))
-    let mut opts = store.default_settings()
-    let checkpoint = 262144u64
-    let frame = 69712u64
-    let limit = checkpoint + frame
-    opts.checkpoint_bytes = Some(checkpoint)
-    opts.journal_limit = Some(limit)
-    opts.limits = Some(store.StoreLimits(frame: frame, value: 4096u64, meta: 4096u64))
-    let opening = store.writer_opening(Directory, 1074790400u64, take opts)
-    let db = result.unwrap(store.open(tasks, directory, c, rnd, opening))
-    let mut r = rig_on(
-        take db,
-        rnd,
-        launcher.fake(),
-        settings(Some(4u64), Some(1000u64)),
-        Now(wall_ms: T0, mono_ns: SECOND_NS),
-    )
+    let (take base, limit) = tight_journal_rig(d, c, rnd, tasks, "catalog-refusal")
+    let mut r = take base
     let direct = request_id(1u64)
     let _ = register_as(mut r, direct, registration("direct", "direct"))
     let direct_attempt = r.a

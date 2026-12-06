@@ -1058,18 +1058,46 @@ fn placed(
             return
         }
     }
+    cut_or_run_placed(mut h, c, g, name, gen, reply, now, mut out)
+}
+
+// A serving start's reply to the group's open cutover, to a deferred one (kept for its
+// retry), or to the group's running start.
+fn cut_or_run_placed(
+    mut h: Host,
+    c: launcher.Child,
+    g: GroupRow,
+    name: String,
+    gen: u64,
+    reply: runner.HostReply,
+    now: Now,
+    mut out: List[launcher.Request],
+) waits {
     let found = cut_of(h, name)
     match take found {
         Some(take outstanding) => {
             let mut cut = take outstanding
             if !cut_is_open(cut) {
-                if gen == cut.candidate {
-                    if let PlaceOpened(ready) = reply {
-                        if ready.version == cut.activation && ready.release == cut.release {
-                            cut.opened = true
-                            set_cut(mut h, name, Some(take cut))
-                        }
-                    }
+                match reply {
+                    PlaceOpened(
+                        ready,
+                    ) => if gen == cut.candidate
+                        && ready.version == cut.activation
+                        && ready.release == cut.release {
+                        cut.opened = true
+                        set_cut(mut h, name, Some(take cut))
+                    },
+                    // A deposed start is applied once the deferred decision lands, as if it
+                    // had arrived after it (`retry_pending_vol_ops`).
+                    PlaceDeposed(
+                        epoch,
+                        holder,
+                        origin,
+                    ) => if gen == cut.candidate || gen == cut.old {
+                        list.push(mut cut.deposed, (gen, epoch, clone(holder), clone(origin)))
+                        set_cut(mut h, name, Some(take cut))
+                    },
+                    _ => (),
                 }
                 return
             }
@@ -1226,6 +1254,16 @@ fn placed(
     }
 }
 
+// A Dirty row with nothing running, deciding, waiting to retry or parked: only a probe
+// starts it again.
+fn launch_idle(v: Vol) -> bool {
+    option.is_none(v.control)
+        && option.is_none(v.run)
+        && option.is_none(v.cut)
+        && option.is_none(v.retry_at)
+        && option.is_none(v.deposed)
+}
+
 // Restart and reconnect (§14.5): adopt the authoritative children and pending-deploy
 // candidates the inventory names, stop the rest, probe each Dirty row left without a child,
 // and wake each readable listener and each passed due time.
@@ -1340,6 +1378,7 @@ fn reconcile(
                     retry_count: 0u64,
                     ack_old: false,
                     ack_new: false,
+                    deposed: list.new(),
                     selection_deadline_ns: None,
                 )
                 set_cut(mut h, name, Some(take cut))
@@ -1483,6 +1522,7 @@ fn reconcile(
                 retry_count: 0u64,
                 ack_old: false,
                 ack_new: false,
+                deposed: list.new(),
                 selection_deadline_ns: selection_deadline,
             )
             set_cut(mut h, name, Some(cut))
@@ -1529,14 +1569,8 @@ fn reconcile(
             list.push(mut out, Retire(group_of(name, g.incarnation)));
             continue
         }
-        let v = vol_read(h, name)
-        let idle = option.is_none(v.control)
-            && option.is_none(v.run)
-            && option.is_none(v.cut)
-            && option.is_none(v.retry_at)
-            && option.is_none(v.deposed)
-        if idle {
-            let _ = launch_dirty(mut h, name, true, mut out)
+        if launch_idle(vol_read(h, name)) {
+            launch_or_retry(mut h, name, true, now.mono_ns, mut out)
         }
     }
     // An ending class goes on from its index (launch.md "Retiring the Hub or a class").
@@ -1680,6 +1714,7 @@ fn resume_cuts(
                 retry_count: 0u64,
                 ack_old: false,
                 ack_new: false,
+                deposed: list.new(),
                 selection_deadline_ns: None,
             )
             set_cut(mut h, name, Some(cut))

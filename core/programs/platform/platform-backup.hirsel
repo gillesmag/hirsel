@@ -15,6 +15,7 @@ fn empty_vol() -> Vol {
         cut: None,
         count: 0u64,
         retry_at: None,
+        refusals: 0u64,
         failing: false,
         failed_before_ready: None,
         last_exit: None,

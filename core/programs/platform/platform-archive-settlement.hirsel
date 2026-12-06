@@ -255,7 +255,8 @@ fn candidate_selection_pending(h: Host, g: GroupRow, candidate: u64) -> bool wai
 
 // Start a cutover candidate and tell OLD to cut over. A group with a managed archive
 // withholds both until Fleet signs the candidate's selection. When the selection cannot be
-// written, nothing was started or sent to OLD: the deploy fails and OLD drops the attempt.
+// written, nothing was started or sent to OLD: a Store refusal retries the start on `tick()`,
+// and any other failure fails the deploy and OLD drops the attempt.
 fn start_candidate(
     mut h: Host,
     name: String,
@@ -267,6 +268,7 @@ fn start_candidate(
     let Some(cut) = cut_of(h, name) else {
         return
     }
+    let kept = clone(launch)
     match archive_start(mut h, name, cut.candidate, g, take launch) {
         Ok(Some(take started)) => {
             list.push(mut out, take started)
@@ -282,6 +284,10 @@ fn start_candidate(
                 ))
                 set_cut(mut h, name, Some(take held))
             }
+        },
+        Error(err) if retryable_store_error(err) => {
+            let now = Now(wall_ms: h.observed_ms, mono_ns: h.observed_mono_ns)
+            defer_cut(mut h, name, take cut, CutStart(take kept, take cutover), now)
         },
         Error(_) => {
             match fail_deploy(mut h, name, "the candidate's archive selection failed") {

@@ -630,9 +630,11 @@ fn row_renewal_and_interrupted_reset(c: Clock, rnd: Random) -> Result[(), ()] wa
     Ok(())
 }
 
+// A host whose catalog journal holds one frame past a checkpoint, so a law can fill it and
+// see real `Full(Journal)` refusals.
 fn tight_journal_rig(d: Dir, c: Clock, rnd: Random, tasks: Tasks, tag: String) -> (Rig, u64) waits {
     let mut prefix = string.with_capacity(64u64)
-    string.push(mut prefix, "platform-v07-\(tag)-")
+    string.push(mut prefix, "platform-tight-\(tag)-")
     let directory = result.unwrap(host.mkdtemp(d, mut prefix))
     let mut opts = store.default_settings()
     let checkpoint = 262144u64
@@ -788,6 +790,7 @@ fn cutover_store_refusal_retries_via_tick(
     let (take base3, limit3, old3, go3) = tight_cut_case(d, c, rnd, tasks, "abort")
     let mut e = take base3
     pump(mut e, take go3)
+    let new3 = last(e, "g")
     let claim3 = exhaust_catalog_journal(mut e.h.db, limit3)
     answer(mut e, old3, CutRefused("refused by OLD"))
     let Some(a_retry) = timers(e.h).mono_ns else {
@@ -802,6 +805,14 @@ fn cutover_store_refusal_retries_via_tick(
             && option.is_none(timers(e.h).mono_ns),
         "V-07 abort_cut: tick() did not commit failure and clear v.cut",
     )
+    for req in e.asked {
+        if let SelectServing(child, _) = req {
+            expect(
+                !launcher.same_child(child, new3),
+                "V-07 abort_cut: the aborted candidate was routed",
+            )
+        }
+    }
     let Rig(h: take host3, ..) = take e
     result.unwrap(store.close(close(take host3)))
 
@@ -828,6 +839,207 @@ fn cutover_store_refusal_retries_via_tick(
         "V-07 mark_clean: tick() did not commit Clean(due) and arm due timer",
     )
     let Rig(h: take host4, ..) = take m
+    result.unwrap(store.close(close(take host4)))
+    Ok(())
+}
+
+// Whether the host's monotonic timer names a deadline that has already passed: the driver
+// keeps such a wait armed, so no later backoff alarm ever fires.
+fn retry_deadline_passed(r: Rig) -> bool waits {
+    match timers(r.h).mono_ns {
+        Some(at) => at <= r.now.mono_ns,
+        None => false,
+    }
+}
+
+// A deferred decision whose retry fails for good leaves no past retry deadline, which
+// would keep every later monotonic alarm from firing.
+@test
+fn deferred_retry_failing_for_good_leaves_no_past_deadline(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    // A deferred drift whose deploy row was decided before the retry: the retry fails
+    // without deferring and must leave no past retry deadline behind.
+    let (take base1, limit1, old1, go1) = tight_cut_case(d, c, rnd, tasks, "drift-gone")
+    let mut x = take base1
+    pump(mut x, take go1)
+    let claim1 = exhaust_catalog_journal(mut x.h.db, limit1)
+    answer(mut x, old1, CutDrift)
+    let Some(retry1) = timers(x.h).mono_ns else {
+        fail("drift: Store refusal left no tick() retry timer")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut x.h.db, take claim1, b"done"))
+    let made = {
+        let t = view x.h.t
+        store.run(
+            mut x.h.db,
+            None,
+            store.copy_env(t),
+            fn(mut tx, tables) -> Result[(), Refused] {
+                let mut row = st(store.fetch(tx, tables.deploys, "g"))? ?=> |_| Missing("deploy")
+                row.outcome = Failed(string.from("decided elsewhere"))
+                st(store.put(mut tx, tables.deploys, "g", row))
+            },
+        )
+    }
+    must(decided(mut x.h, take made), "drift: decide the deploy row elsewhere")
+    at_mono(mut x, retry1)
+    expect(
+        !retry_deadline_passed(x),
+        "drift: a retry that failed for good left a past retry deadline",
+    )
+    let Rig(h: take host1, ..) = take x
+    result.unwrap(store.close(close(take host1)))
+    Ok(())
+}
+
+// A drift answer whose Store write was refused re-prepares the deploy on `tick()`.
+@test
+fn deferred_drift_reprepares_on_tick(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    // A deferred drift re-prepares on tick(): the deploy is Preparing again, OLD is asked
+    // to export after the CutoverAck, and the cut is gone.
+    let (take base2, limit2, old2, go2) = tight_cut_case(d, c, rnd, tasks, "drift")
+    let mut y = take base2
+    pump(mut y, take go2)
+    let claim2 = exhaust_catalog_journal(mut y.h.db, limit2)
+    answer(mut y, old2, CutDrift)
+    let Some(retry2) = timers(y.h).mono_ns else {
+        fail("drift: Store refusal left no tick() retry timer")
+    }
+    expect(
+        match deploy_outcome(y.h, "g") {
+            Some(Pending) => true,
+            _ => false,
+        },
+        "drift: the deploy moved despite the Store refusal",
+    )
+    let _ = result.unwrap(store.conclude_claim(mut y.h.db, take claim2, b"done"))
+    list.clear(mut y.asked)
+    at_mono(mut y, retry2)
+    let mut acked = false
+    let mut exported = false
+    for req in y.asked {
+        match req {
+            CutoverAck(_, _) => {
+                acked = true
+            },
+            Command(child, HostExport(_, _)) if launcher.same_child(child, old2) => {
+                expect(acked, "drift: OLD was asked to export before the CutoverAck")
+                exported = true
+            },
+            _ => (),
+        }
+    }
+    expect(
+        exported
+            && match deploy_outcome(y.h, "g") {
+                Some(Preparing) => true,
+                _ => false,
+            }
+            && option.is_none(cut_of(y.h, "g"))
+            && !retry_deadline_passed(y),
+        "drift: tick() did not re-prepare the deploy and clear the cut",
+    )
+    let Rig(h: take host2, ..) = take y
+    result.unwrap(store.close(close(take host2)))
+    Ok(())
+}
+
+// An end around a deferred decision, with OLD's answer not held, is acknowledged only
+// after that decision's CutoverAck.
+@test
+fn unheld_end_leaves_after_deferred_cutover_ack(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    // The candidate ends while OLD's answer is not held and its Undecided decision is
+    // deferred: its end leaves only after the CutoverAck, once.
+    let (take base3, limit3, old3, go3) = tight_cut_case(d, c, rnd, tasks, "unheld")
+    let mut z = take base3
+    pump(mut z, take go3)
+    let new3 = last(z, "g")
+    finish(mut z, old3, Code(1i32), None)
+    let claim3 = exhaust_catalog_journal(mut z.h.db, limit3)
+    list.clear(mut z.asked)
+    finish(mut z, new3, Code(1i32), None)
+    for req in z.asked {
+        match req {
+            CutoverAck(_, _) => fail("unheld: CutoverAck left despite the Store refusal"),
+            Acknowledge(child) if launcher.same_child(child, new3) => {
+                fail("unheld: the candidate's end was acknowledged before CutoverAck")
+            },
+            _ => (),
+        }
+    }
+    let Some(retry3) = timers(z.h).mono_ns else {
+        fail("unheld: Store refusal left no tick() retry timer")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut z.h.db, take claim3, b"done"))
+    list.clear(mut z.asked)
+    at_mono(mut z, retry3)
+    let mut cut_acks = 0u64
+    let mut end_acks = 0u64
+    for req in z.asked {
+        match req {
+            CutoverAck(_, _) => {
+                cut_acks += 1u64
+            },
+            Acknowledge(child) if launcher.same_child(child, new3) => {
+                expect(cut_acks == 1u64, "unheld: the candidate's end left before CutoverAck")
+                end_acks += 1u64
+            },
+            _ => (),
+        }
+    }
+    expect(
+        cut_acks == 1u64 && end_acks == 1u64 && option.is_none(cut_of(z.h, "g")),
+        "unheld: tick() did not send CutoverAck and then the parked end, once each",
+    )
+    let Rig(h: take host3, ..) = take z
+    result.unwrap(store.close(close(take host3)))
+    Ok(())
+}
+
+// The immediate relaunch after a first crash, refused by the Store, is retried on
+// `tick()`.
+@test
+fn refused_crash_relaunch_retries_on_tick(
+    d: Dir,
+    c: Clock,
+    rnd: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    // A first crash relaunches at once; when the Store refuses that launch, tick() must
+    // retry it.
+    let (take base4, limit4) = tight_journal_rig(d, c, rnd, tasks, "relaunch")
+    let mut w = take base4
+    add(mut w, "g", "t")
+    op_wake(mut w, "g")
+    answer_opened(mut w, "g", 1u64)
+    let first = last(w, "g")
+    let claim4 = exhaust_catalog_journal(mut w.h.db, limit4)
+    finish(mut w, first, Code(1i32), None)
+    let Some(retry4) = timers(w.h).mono_ns else {
+        fail("relaunch: a Store-refused relaunch left the group with no tick() retry timer")
+    }
+    let _ = result.unwrap(store.conclude_claim(mut w.h.db, take claim4, b"done"))
+    at_mono(mut w, retry4)
+    let started = gens(w, "g")
+    expect(
+        is_dirty(w, "g", 2u64) && list.len(started) == 2u64 && started[1u64] == 2u64,
+        "relaunch: tick() did not launch the next generation",
+    )
+    let Rig(h: take host4, ..) = take w
     result.unwrap(store.close(close(take host4)))
     Ok(())
 }

@@ -109,6 +109,23 @@ fn drain_pending_placements(mut h: Host) -> (u64, bool) {
     (sent, false)
 }
 
+// The placement worker lost an archive call: it waits behind the pending set's backoff,
+// counted from now. Each loss already took the worker's exchange deadline.
+fn archive_call_lost(mut h: Host, take call: PlacementCall, now_ns: u64) {
+    if option.is_none(h.placement) {
+        return
+    }
+    if option.is_none(h.placement_retry_at) {
+        h.placement_retry_count = 1u64
+        h
+            .placement_retry_at = Some(int.saturating_add(
+            now_ns,
+            placement_retry_delay_ns(h.policy, 1u64),
+        ))
+    }
+    enqueue_pending_placement(mut h, take call)
+}
+
 fn queue_archive_call(mut h: Host, take call: PlacementCall) {
     let queue: Sender[PlacementCall] = match view h.placement {
         Some(q) => channel.sender(q),
@@ -168,13 +185,20 @@ fn retry_pending_placements(mut h: Host, now_ns: u64) {
     }
 }
 
+// An operator placement never takes a slot ahead of queued archive calls: while any wait,
+// it is refused as busy.
 fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) {
-    let queued = match view h.placement {
-        Some(queue) => match channel.try_send(queue, PlaceCall(conn, clone(command))) {
-            Ok(()) => true,
-            Error(_) => false,
-        },
-        None => false,
+    let (_, stopped) = drain_pending_placements(mut h)
+    let queued = if stopped || list.len(h.pending_placement) > 0u64 {
+        false
+    } else {
+        match view h.placement {
+            Some(queue) => match channel.try_send(queue, PlaceCall(conn, clone(command))) {
+                Ok(()) => true,
+                Error(_) => false,
+            },
+            None => false,
+        }
     }
     if !queued {
         refuse(mut h, conn, BusyClass, "the Fleet controller queue is unavailable")
@@ -214,25 +238,45 @@ pub fn placement_loop(take lane: PlacementLane) waits {
                     return
                 }
             },
+            // A call the controller never answered (no connection, or the deadline passed)
+            // goes back to the host, which queues it again behind its backoff. An answer,
+            // delivered or refused, ends the call.
             ArchiveSelectCall(take request) => {
-                let _ = operator.exchange(
+                let found = operator.exchange(
                     lane.network,
                     lane.root,
                     "placement.sock",
-                    ArchiveSelectAsk(take request),
+                    ArchiveSelectAsk(clone(request)),
                     1048576,
                     until,
                 )
+                if option.is_none(found) {
+                    if let Error(
+                        _,
+                    ) = channel.send(
+                        lane.replies,
+                        ArchiveCallLost(ArchiveSelectCall(take request)),
+                    ) {
+                        return
+                    }
+                }
             },
             ArchiveSignCall(take request) => {
-                let _ = operator.exchange(
+                let found = operator.exchange(
                     lane.network,
                     lane.root,
                     "placement.sock",
-                    ArchiveSignAsk(take request),
+                    ArchiveSignAsk(clone(request)),
                     1048576,
                     until,
                 )
+                if option.is_none(found) {
+                    if let Error(
+                        _,
+                    ) = channel.send(lane.replies, ArchiveCallLost(ArchiveSignCall(take request))) {
+                        return
+                    }
+                }
             },
         }
     }

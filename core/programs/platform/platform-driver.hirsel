@@ -21,6 +21,7 @@ pub type Input: send =
     | LinkJoined(Socket)
     | LinkAsked(u64, Bytes)
     | PlacementReply(u64, operator.Answer)
+    | ArchiveCallLost(PlacementCall)
     | JournalJoined(u64, ReadHalf, WriteHalf)
     | JournalAsked(u64, journal_wire.Ask, Sender[journal_wire.Answer])
 
@@ -77,6 +78,10 @@ pub fn step(
         ) => journal_request(mut h, session, take request, take reply),
         PlacementReply(conn, take reply) => {
             say(mut h, conn, take reply, true)
+            list.new()
+        },
+        ArchiveCallLost(take call) => {
+            archive_call_lost(mut h, take call, now.mono_ns)
             list.new()
         },
         LinkAsked(conn, body) => link_asked(mut h, conn, body, now),

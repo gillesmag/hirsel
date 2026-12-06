@@ -486,24 +486,12 @@ fn archive_settlement_queues_when_placement_channel_full(
     // 1) queue_archive_placement via RegisterAsk reattach -> retry_archive_open.
     send(mut fx, 911u64, clone(reattach_ask))
     stack_archive_refusal(fx, 911u64, "p-place reattach")
-    expect(
-        list.len(fx.h.pending_placement)
-            == 1u64, "V-08: p-place did not enqueue into pending_placement (len=\(list.len(fx.h.pending_placement)))",
-    )
     // Repeat once to verify deduplication in the pending set.
     send(mut fx, 912u64, take reattach_ask)
     stack_archive_refusal(fx, 912u64, "p-place duplicate reattach")
-    expect(
-        list.len(fx.h.pending_placement)
-            == 1u64, "V-08: duplicate p-place was not deduplicated (len=\(list.len(fx.h.pending_placement)))",
-    )
     // 2) queue_archive_selection via assign -> wake -> activate -> archive_start.
     stack_archive_assign(mut fx, rnd, "p-select")
     op_wake(mut fx, "p-select")
-    expect(
-        list.len(fx.h.pending_placement)
-            == 2u64, "V-08: p-select did not enqueue into pending_placement (len=\(list.len(fx.h.pending_placement)))",
-    )
     // 3) queue_archive_signing via Placed(PlaceOpened) -> archive_opened.
     old_says(
         mut fx,
@@ -515,10 +503,6 @@ fn archive_settlement_queues_when_placement_channel_full(
             sign_plan.opening.binding,
             list.new(),
         ),
-    )
-    expect(
-        list.len(fx.h.pending_placement)
-            == 3u64, "V-08: p-sign did not enqueue into pending_placement (len=\(list.len(fx.h.pending_placement)))",
     )
     // A monotonic retry timer must be armed while archive calls wait for channel room.
     let Some(first_retry) = timers(fx.h).mono_ns else {

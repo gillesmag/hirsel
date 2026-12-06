@@ -249,7 +249,15 @@ type Run {
     selected: launcher.Selection
 }
 
-type CutPending = CutOpen | CutCommit | CutUndecided | CutAbort(String) | CutDrift
+// `CutStart` keeps the candidate's Start and OLD's cutover while the candidate's archive
+// selection could not be written.
+type CutPending =
+    CutOpen
+    | CutCommit
+    | CutUndecided
+    | CutAbort(String)
+    | CutDrift
+    | CutStart(launcher.Request, launcher.Request)
 
 type PendingRetire {
     group: launcher.Group,
@@ -302,6 +310,9 @@ type Cut {
     // Ends withheld while `held` was true; acknowledged only after `CutoverAck` commits.
     ack_old: bool,
     ack_new: bool,
+    // `PlaceDeposed` answers (gen, epoch, holder, origin) that arrived while the decision
+    // was deferred, applied after it lands.
+    deposed: List[(u64, u64, Bytes, Option[store.Origin])],
     // Monotonic deadline for Fleet to sign a withheld candidate archive selection.
     selection_deadline_ns: Option[u64],
 }
@@ -313,6 +324,8 @@ type Vol {
     cut: Option[Cut],
     count: u64,
     retry_at: Option[u64],
+    // Store refusals of this group's launch in a row, apart from crash backoff's `count`.
+    refusals: u64,
     failing: bool,
     failed_before_ready: Option[u64],
     last_exit: Option[operator.WorkloadExit],
@@ -782,6 +795,7 @@ fn launch_dirty(
         selected: launcher.Selection(activation: activation, assembly: clone(assembly)),
     ))
     v.retry_at = None
+    v.refusals = 0u64
     v.failing = v.failing && option.is_some(g.recovery)
     v.reprobe = false
     v.cause = None
@@ -973,7 +987,15 @@ fn retry_queue(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
             continue
         }
         dequeue(mut h, q.name)
-        let _ = wake_cause(mut h, q.name, Due(q.since), now, mut out)
+        if let Error(err) = wake_cause(mut h, q.name, Due(q.since), now, mut out) {
+            if retryable_store_error(err) {
+                // A row the wake already made Dirty retries its launch on `tick()`; a refused
+                // wake of a Clean row is left to its due time.
+                if let Some(WakeRow(wake: Dirty(_), ..)) = wake_row(h, q.name) {
+                    schedule_launch_retry(mut h, q.name, now.mono_ns)
+                }
+            }
+        }
     }
 }
 
@@ -1000,8 +1022,11 @@ fn unsuccessful(
     }
     vol_put(mut h, name, take v)
     if retry && delay == 0u64 {
-        if let Ok(()) = launch_dirty(mut h, name, false, mut out) {
-            return
+        match launch_dirty(mut h, name, false, mut out) {
+            Ok(()) => return,
+            Error(err) => if retryable_store_error(err) {
+                schedule_launch_retry(mut h, name, now.mono_ns)
+            },
         }
     }
     // The start is not retried at once: a request waiting for this group's Store to open
@@ -1063,11 +1088,7 @@ fn apply_end(
     }
     if v.reprobe {
         vol_put(mut h, name, take v)
-        if let Error(err) = launch_dirty(mut h, name, true, mut out) {
-            if retryable_store_error(err) {
-                schedule_launch_retry(mut h, name, now.mono_ns)
-            }
-        }
+        launch_or_retry(mut h, name, true, now.mono_ns, mut out)
         return
     }
     match clean_report(e) {
@@ -1076,11 +1097,7 @@ fn apply_end(
             v.failing = false
             vol_put(mut h, name, take v)
             if e.readable {
-                if let Error(err) = launch_dirty(mut h, name, false, mut out) {
-                    if retryable_store_error(err) {
-                        schedule_launch_retry(mut h, name, now.mono_ns)
-                    }
-                }
+                launch_or_retry(mut h, name, false, now.mono_ns, mut out)
                 return
             }
             finish_clean_end(mut h, name, gen, next_due, 0u64, now, mut out)
@@ -1164,7 +1181,7 @@ fn ended(
                         mut out,
                     )
                 } else if reprobe {
-                    let _ = launch_dirty(mut h, name, true, mut out)
+                    launch_or_retry(mut h, name, true, now.mono_ns, mut out)
                 }
             }
         }
@@ -1197,7 +1214,8 @@ fn ended(
     match take found {
         Some(take outstanding) => {
             let mut cut = take outstanding
-            if !control && gen == cut.candidate {
+            let is_candidate = !control && gen == cut.candidate
+            if is_candidate {
                 cut.candidate_end = Some(e)
             } else if cut.control == control && gen == cut.old {
                 cut.old_end = Some(e)
@@ -1210,6 +1228,20 @@ fn ended(
             finish_ended_cut(mut h, name, take cut, now, mut out)
             if held {
                 return
+            }
+            // A deferred decision parks the end: it is acknowledged only after the
+            // decision's `CutoverAck` commits on `tick()`.
+            if let Some(take rem) = cut_of(h, name) {
+                if !cut_is_open(rem) {
+                    let mut parked = take rem
+                    if is_candidate {
+                        parked.ack_new = true
+                    } else {
+                        parked.ack_old = true
+                    }
+                    set_cut(mut h, name, Some(take parked))
+                    return
+                }
             }
         },
         None => {
@@ -1479,11 +1511,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         }
     }
     for name in retry {
-        if let Error(err) = launch_dirty(mut h, name, false, mut out) {
-            if retryable_store_error(err) {
-                schedule_launch_retry(mut h, name, now.mono_ns)
-            }
-        }
+        launch_or_retry(mut h, name, false, now.mono_ns, mut out)
     }
     link_due(mut h, now.mono_ns, mut out)
     expire_archive_selections(mut h, now, mut out)
