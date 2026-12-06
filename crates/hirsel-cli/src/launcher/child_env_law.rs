@@ -132,6 +132,27 @@ impl Images for Granted {
     }
 }
 
+/// An application's `.xdg`, or a base under it, that is a link refuses the start and makes
+/// nothing where it points: an `xdg-*` grant never resolves outside the working directory.
+#[test]
+fn a_linked_xdg_base_refuses() {
+    for linked in [".xdg", ".xdg/state"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (workdir, outside) = (dir.path().join("app"), dir.path().join("outside"));
+        fs::create_dir_all(workdir.join(".xdg")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        if linked == ".xdg" {
+            fs::remove_dir(workdir.join(".xdg")).unwrap();
+        }
+        std::os::unix::fs::symlink(&outside, workdir.join(linked)).unwrap();
+        assert!(
+            crate::child_env::make_xdg_bases(&workdir).is_err(),
+            "{linked}: a link was followed"
+        );
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{linked}");
+    }
+}
+
 #[test]
 fn children_inherit_only_their_allowlist() {
     if std::env::var_os(ROLE).is_none() {

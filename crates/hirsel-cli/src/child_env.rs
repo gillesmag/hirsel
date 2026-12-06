@@ -109,6 +109,37 @@ pub(crate) const XDG_BASES: [(&str, &str); 4] = [
     ("XDG_STATE_HOME", "state"),
 ];
 
+/// Makes an application's XDG bases under `workdir`'s `.xdg`, opening each component
+/// without following a link: a `.xdg` or base that is a link, or not a directory, refuses
+/// the start, so an `xdg-*` grant never resolves outside the working directory.
+pub(crate) fn make_xdg_bases(workdir: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, Mode, OFlags, mkdirat, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let open = |parent: &std::os::fd::OwnedFd, name: &str, shown: &str| {
+        match mkdirat(parent, name, Mode::RWXU) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(error) => return Err(std::io::Error::from(error)),
+        }
+        openat(parent, name, flags, Mode::empty()).map_err(|error| {
+            std::io::Error::other(format!(
+                "{}/{shown} is a link or not a directory: {error}",
+                workdir.display()
+            ))
+        })
+    };
+    let workdir_fd = openat(
+        CWD,
+        workdir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let root = open(&workdir_fd, ".xdg", ".xdg")?;
+    for (_, base) in XDG_BASES {
+        open(&root, base, &format!(".xdg/{base}"))?;
+    }
+    Ok(())
+}
+
 /// Whether `name` is one every Hirsel runtime child reads from its starter's environment.
 pub(crate) fn runtime(name: &str) -> bool {
     RUNTIME.iter().any(|(listed, _)| *listed == name)

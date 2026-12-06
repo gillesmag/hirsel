@@ -4002,7 +4002,12 @@ inherits each name its `Env` grant covers, and is given its own XDG bases: the l
 sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` to
 `config`, `cache`, `data` and `state` under `.xdg` in the child's working directory, and
 never passes its own bases or `HOME` (an installed host's `XDG_CONFIG_HOME` is its
-credentials directory). Describe and preview bind no grant, and a recording's replay binds
+credentials directory). The launcher makes those directories before the start and opens
+each without following a link: a `.xdg` or base that is a link, or is not a directory,
+refuses the start. A packed release's places run in the pack host, which is a helper:
+its `Env` grant reads nothing, and a place with an `xdg-*` grant refuses to start, having
+no bases to resolve it under. The `certs@1` host is the installation's own helper and
+starts as one. Describe and preview bind no grant, and a recording's replay binds
 only the grants its tape holds: they inherit only `HIRSEL_NETWORK_SETTINGS`. The `fleet
 bucket` maintenance phase the operator CLI runs as the host's owner inherits, besides a
 helper's names, the operator's `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL_S3`,
@@ -4605,8 +4610,8 @@ rights of set 1. A running process takes no new generation.
 **The `certs@1` host.** A host whose `host.edge.kek` lists a generation runs the
 installed helper `certs_host` as the serving child of the group `certs@1`
 ([CERT-9](certs.md#cert-9-the-host-starts-certs1)). The launcher resolves that group's
-assembly to the helper instead of a code store, runs it in `certs` under the host's
-state directory, and at each start passes the KEK generations, the credential of each
+assembly to the helper instead of a code store, runs it in the host's state directory,
+whose `certs` holds its Store, and at each start passes the KEK generations, the credential of each
 `host.certs.dns` entry as a secret right of set 2. A single argument contains a codec-encoded
 list of provider coordinates, entry names and the corresponding secret-right labels.
 The catalog host learns only how many generations there are, which
