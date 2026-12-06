@@ -33,6 +33,10 @@ RUST_LITERAL = re.compile(
 RUST_MODULE = re.compile(r'\bmod\s+(\w+)\s*([{;])')
 RUST_ATTR = re.compile(r'#\[\s*(?:test\s*\]|cfg_attr\(\s*[^,]+,\s*ignore\b|ignore\b)')
 RUST_IGNORE = re.compile(r'#\[\s*(?:ignore\b|cfg_attr\(\s*[^,]+,\s*ignore\b)')
+RUST_TEST = re.compile(r'#\[\s*(?:\w+::)*test\s*[\](]')
+# Starlark lists of cases, keyed by suite, that a dedicated Buck target runs with --exact.
+REQUIREMENT_LISTS = ('OPENAT2_TEST_CASES', 'PERF_TEST_CASES', 'NAMESPACE_TEST_CASES', 'FILE_RING_TEST_CASES',
+                     'USER_SCOPE_TEST_CASES', 'POOL_TEST_CASES')
 RUST_INCLUDE = re.compile(r'\binclude!\(\s*"([^"\n]+\.rs)"\s*\)')
 RUST_PATH = re.compile(r'#\[\s*path\s*=\s*"([^"\n]+)"\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?$')
 PYTHON_TEST = re.compile(r'\bdef\s+test_\w+\s*\(')
@@ -82,6 +86,7 @@ def rust_inventory(entry, read):
     visited = set()
     modules = defaultdict(set)
     ignored = set()
+    tests = set()
 
     def visit(module):
         if module in visited:
@@ -133,17 +138,23 @@ def rust_inventory(entry, read):
                     visit(RustModule(path, module.name, module.directory))
         for name, body in ignored_declarations(syntax[start:end]):
             ignored.add((module.path, '::'.join((*module.name, name)), start + body))
+        for name, _ in declarations(syntax[start:end], RUST_TEST):
+            tests.add('::'.join((*module.name, name)))
 
     visit(RustModule(entry, (), entry.parent))
-    return modules, ignored
+    return modules, ignored, tests
 
 
 def ignored_declarations(syntax):
+    return declarations(syntax, RUST_IGNORE)
+
+
+def declarations(syntax, attributes):
     """Resolve the repo's fn-name macro templates to their invocation names."""
-    for attribute in RUST_IGNORE.finditer(syntax):
+    for attribute in attributes.finditer(syntax):
         function = re.search(r'\bfn\s+(\$?\w+)[^{]*\{', syntax[attribute.end():])
         if not function:
-            raise ValueError('Rust ignore attribute has no function')
+            raise ValueError('Rust test attribute has no function')
         name = function[1]
         body = attribute.end() + function.end()
         if not name.startswith('$'):
@@ -393,10 +404,13 @@ def rust_problems(root, files, rules, registrations=None):
                     harness = label.removeprefix('//:').removesuffix('-harness')
                     args = script_fixture_selectors(buck_script_path(root, attrs))
                     fixtures[harness].extend((literal(attrs, 'name'), selection) for selection in args)
+    inventories = {}
     for harness, entry in entries:
         if not entry.is_file():
             continue
-        paths, cases = rust_inventory(entry, read)
+        paths, cases, tests = rust_inventory(entry, read)
+        if harness is not None:
+            inventories[harness] = tests
         reached.update(paths)
         child_runners = {p: read(p)[0] for p in paths if any(flag in read(p)[0] for flag in IGNORED)}
         for path, name, body in cases:
@@ -420,6 +434,30 @@ def rust_problems(root, files, rules, registrations=None):
     for path in sorted(files - reached):
         if path.suffix == '.rs' and RUST_ATTR.search(read(path)[1]):
             yield f'{path.relative_to(root)} (#[test] file no harness compiles)'
+    yield from requirement_problems(root, rules, inventories)
+
+
+def requirement_problems(root, rules, inventories):
+    """A requirement case runs as `--exact <case>`, so a case naming no test body runs nothing."""
+    path = root / 'tools/buck2/test_requirements.bzl'
+    if not path.is_file():
+        return
+    namespace = {}
+    exec(compile(path.read_text(), str(path), 'exec'), namespace)
+    suites = dict(inventories)
+    for rule, attrs in rules:
+        if rule == 'hirsel_core_driver_native_test':
+            harness = literal(attrs, 'harness', f"{literal(attrs, 'owner', 'hirsel-core-driver')}-unittest")
+            suites[literal(attrs, 'name')] = inventories.get(harness)
+    for requirement in REQUIREMENT_LISTS:
+        for suite, cases in sorted(namespace.get(requirement, {}).items()):
+            tests = suites.get(suite)
+            if tests is None:
+                yield f'{path.relative_to(root)}: {requirement} names suite {suite}, which no Buck rule defines'
+                continue
+            for case in cases:
+                if case not in tests:
+                    yield f'{path.relative_to(root)}: {requirement}[{suite!r}] case {case} names no test body'
 
 
 def spawns(source, quoted_name):

@@ -137,7 +137,7 @@ LEAF_TIMEOUTS_S = {
     "core-driver-record-native-openat2.units.kinds.u5_held_lists_replay": 600,
     "core-driver-record-native-openat2.units.kinds.u5_items_with_sequences_replay_by_case": 600,
     "core-driver-record-native-openat2.units.kinds.u5_shared_and_socket_arrivals_replay": 600,
-    "core-driver-record-native-openat2.units.kinds.u5_survivors_and_refunds_replay": 600,
+    "core-driver-record-native-openat2.units.refunds.u5_survivors_and_refunds_replay": 600,
     "core-driver-record-native-openat2.units.kinds.u5_waiting_sends_and_settlements_replay": 600,
     "core-driver-record-native-openat2.units.roots.rl7_helpers_record_their_own_streams": 600,
     "core-driver-record-native-openat2.units.roots.rl9_capability_crosses_in_an_item": 600,

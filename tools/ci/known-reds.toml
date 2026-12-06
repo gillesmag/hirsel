@@ -351,11 +351,6 @@ ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#network-reds"
 owner = "Network"
 first_red = "934f8518"
 
-[reds."//:core-driver-record-native-openat2.units.kinds.u5_survivors_and_refunds_replay"]
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
-owner = "Compiler"
-first_red = "934f8518"
-
 [reds."//:core-driver-record-native-openat2.units.sockets.rl9_accepted_socket_crosses"]
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#compiler-reds"
 owner = "Compiler"

@@ -173,6 +173,18 @@ subprocess.run([harness, '--exact', 'installed', '--ignored'], check=True)
             'tools/stray.py (Python tests without a runner)',
         ])
 
+    def test_a_requirement_case_must_name_a_test_body(self):
+        # 934f8518: a case moved to another module kept its old path, so its --exact
+        # target ran no body in tier N while fmt stayed green.
+        self.write('crates/example/src/lib.rs', 'mod laws {\n    mod refunds {\n        #[test]\n        fn moved() {}\n    }\n}\n')
+        requirements = self.write('tools/buck2/test_requirements.bzl',
+                                  'OPENAT2_TEST_CASES = {"example": ["laws::kinds::moved"]}\n')
+        self.assertEqual(runners.problems(self.root), [
+            "tools/buck2/test_requirements.bzl: OPENAT2_TEST_CASES['example'] case laws::kinds::moved names no test body",
+        ])
+        requirements.write_text(requirements.read_text().replace('kinds', 'refunds'))
+        self.assertEqual(runners.problems(self.root), [])
+
     def test_a_subpackage_script_label_names_its_runner(self):
         self.write('tools/fuzz/test_cases.py', 'def test_case(): pass\n')
         with (self.root / 'BUCK').open('a') as buck:

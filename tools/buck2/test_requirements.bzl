@@ -170,7 +170,7 @@ OPENAT2_TEST_CASES = {
         "units::kinds::u5_shared_and_socket_arrivals_replay",
         "units::kinds::u5_waiting_sends_and_settlements_replay",
         "units::kinds::standalone_helper_replays_served_udp_admission",
-        "units::kinds::u5_survivors_and_refunds_replay",
+        "units::refunds::u5_survivors_and_refunds_replay",
         "units::kinds::u5_capabilities_replay_where_they_arrive",
         "units::kinds::u5_items_with_sequences_replay_by_case",
         "units::clients::u5_clients_cross_and_drop_in_another_unit",
