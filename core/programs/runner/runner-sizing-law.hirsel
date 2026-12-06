@@ -455,11 +455,7 @@ fn sizing_http_server_prices_a_larger_reply_without_repricing_transport() -> Res
         publisher_fixed: 16384u64,
         publisher_other: 0u64,
     )
-    let transport_layout = HttpTransportLayout(
-        router: bytes[std.router.Router[HttpConnection[(), (), ()]]],
-        retirement: bytes[Option[HttpConnectionRetirement[()]]],
-        state: bytes[HttpConnection[(), (), ()]],
-    )
+    let transport_layout = HttpTransportLayout(context: bytes[HttpContext[(), (), ()]])
     let mut server = SizeHttpServerDemand(
         layout: transport_layout,
         upgrade_bytes: None,

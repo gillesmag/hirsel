@@ -241,22 +241,12 @@ fn shared_connection[S: shareable + send](
 }
 
 fn owned_connection[S: send](take opening: ConnectionStart[S, ()], take state: Box[S]) waits {
-    let mut start = take opening
-    // One state, one router: every head on this connection dispatches through the router
-    // the state was made with, however often the source publishes afterwards.
-    let bound = match start.routes {
-        Owned(_, select) => Some(select(state)),
-        _ => None,
-    }
-    if let Some(take routes) = take bound {
-        start.routes = Fixed(take routes)
-    }
     let run: fn(take Invocation[S], Box[S]) -> Result[Answer, HandlerError] waits = invoke_owned
     let notify: fn(fn(S, RequestEnd) waits, Box[S], RequestEnd) waits = notify_owned
     let unbound: Option[HeadState[(), (), (), Box[S]]] = None
     let mut held = Some(take state)
     let mut context: Option[()] = None
-    plain_connection(take start, mut held, take unbound, mut context, run, notify, finish_owned)
+    plain_connection(take opening, mut held, take unbound, mut context, run, notify, finish_owned)
 }
 
 // Under a TLS ingress the handshake runs here, in the connection's own task,
@@ -1218,7 +1208,6 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     let planned = match routing {
         Published(..) => true,
         Fixed(_) => false,
-        Owned(..) => false
     }
     let has_context = has_retirement || planned
     let mut retiring: List[Option[R]] = if has_context {

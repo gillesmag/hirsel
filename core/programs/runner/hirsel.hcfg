@@ -860,7 +860,7 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(268435456)),
             ),
             (
-                "runner@1/runner/switched_http_serves_early_state_from_replaced_generation",
+                "runner@1/runner/switched_http_serves_early_connection_from_successor",
                 TestRun(root_limit: Some(268435456)),
             ),
             (
@@ -868,7 +868,7 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(268435456)),
             ),
             (
-                "runner@1/runner/switched_http_stops_subscription_from_early_state",
+                "runner@1/runner/switched_http_serves_subscription_from_early_connection_on_successor",
                 TestRun(root_limit: Some(268435456)),
             ),
         ],

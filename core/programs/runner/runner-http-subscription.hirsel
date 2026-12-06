@@ -207,25 +207,15 @@ fn http_read_labels(
 }
 
 pub fn http_read_endpoint(original: HttpReadAccess) -> HttpReadAccess {
-    http_read_labelled(original, arc.share(original.tables), original.plan)
-}
-
-// An endpoint of the same publisher that names tables by the labels of the generation
-// `plan`.
-fn http_read_labelled(
-    original: HttpReadAccess,
-    take tables: Arc[Map[u32, String]],
-    plan: Option[u64],
-) -> HttpReadAccess {
     result
         .unwrap(HttpReadAccess(
         publisher: share_post(original.publisher),
-        tables: take tables,
+        tables: arc.share(original.tables),
         frame_limit: original.frame_limit,
         read_bytes: original.read_bytes,
         err: original.err,
         held: original.held,
-        plan,
+        plan: original.plan,
     ))
 }
 
@@ -397,6 +387,7 @@ fn http_subscription_input(
 
 fn http_subscribe(
     access: HttpReadAccess,
+    plan: Option[u64],
     take caller: Caller,
     take key: Bytes,
     take arg: Bytes,
@@ -412,7 +403,7 @@ fn http_subscribe(
         true,
     )?
     let (take owner, take ports) = http_owner(access.publisher, 3u64)?
-    http_join(owner, take ports, take input, None, access.plan)?
+    http_join(owner, take ports, take input, None, plan)?
     Ok(take owner)
 }
 
@@ -502,6 +493,8 @@ fn http_one_shot(
     req: std.http.Request,
     resp: std.http.Responder,
     access: HttpReadAccess,
+    take tables: Arc[Map[u32, String]],
+    plan: Option[u64],
     operation: HttpQueryPlan,
     take caller: Caller,
     take key: Bytes,
@@ -515,7 +508,7 @@ fn http_one_shot(
     let Some(take permit) = std.http.read_slot(resp, tasks) else {
         return http_refusal(Overloaded, retry_s)
     }
-    let mut owner = match http_subscribe(access, take caller, take key, take arg, budget) {
+    let mut owner = match http_subscribe(access, plan, take caller, take key, take arg, budget) {
         Ok(take running) => take running,
         Error(take problem) => {
             std.http.read_done(take permit)
@@ -529,7 +522,7 @@ fn http_one_shot(
     let mut reply = http_read_reply(
         owner,
         operation,
-        access.tables,
+        tables,
         take answer,
         retry_s,
         access.held,
@@ -725,6 +718,20 @@ fn drive_promotion[A: send](take work: std.stream.Work, take context: HttpPromot
     }
 }
 
+fn http_routes_have_subscriptions(plans: HttpRoutes) -> bool noalloc {
+    for operation in plans.operations {
+        if operation.binding.mode == Subscribe {
+            return true
+        }
+    }
+    for handler in plans.handlers {
+        if list.len(handler.subscriptions) != 0u64 {
+            return true
+        }
+    }
+    false
+}
+
 /// Serves the generated routes and promotes subscriptions into the configured stream slots.
 pub fn http_serve[G: send, H: shareable + inert + send, A: send](
     take front: http_front.Front,
@@ -740,75 +747,16 @@ pub fn http_serve[G: send, H: shareable + inert + send, A: send](
     q: u64,
     take stop: Option[Receiver[u64]],
 ) -> Result[(), HttpServeError] waits {
-    serve_http_planned(
-        take front,
-        clock,
-        tasks,
-        err,
-        take cfg,
-        FixedRoutes(take routes),
-        plans,
-        reads,
-        state_bytes,
-        make_state,
-        q,
-        take stop,
-        http_outcome_plan(),
-        None,
-    )
-}
-
-fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
-    let format: std.codec.Codec[Outcome] = std.codec.of()
-    let shape = result.unwrap(std.codec.describe(format))
-    arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
-}
-
-fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
-    take front: http_front.Front,
-    clock: Clock,
-    tasks: Tasks,
-    err: Stderr,
-    take cfg: std.http.Config,
-    take routes: std.http.RouteSource[HttpConnection[G, H, A]],
-    plans: Arc[HttpRoutes],
-    reads: HttpReadAccess,
-    state_bytes: u64,
-    make_state: scoped[view] fn() -> HttpConnection[G, H, A],
-    q: u64,
-    take stop: Option[Receiver[u64]],
-    outcome: Arc[std.json.JsonPlan],
-    raw: Option[fn(take std.stream.Work, take A) waits],
-) -> Result[(), HttpServeError] waits {
-    let mut has_subscriptions = false
-    for operation in plans.operations {
-        if operation.binding.mode == Subscribe {
-            has_subscriptions = true
-            break
-        }
-    }
-    for handler in plans.handlers {
-        has_subscriptions = has_subscriptions || list.len(handler.subscriptions) != 0u64
-    }
-    check_http_config(cfg, has_subscriptions, q)?
+    let outcome = http_outcome_plan()
+    check_http_config(cfg, http_routes_have_subscriptions(plans), q)?
     let inbox_size = 1u64 + q
     let make: scoped[view] fn(
-        Option[HttpConnectionRetirement[A]],
+        Option[HttpConnectionRetirement],
     ) -> Option[
         HttpPromotion[A],
-    ] = fn(remaining: Option[HttpConnectionRetirement[A]]) -> Option[HttpPromotion[A]] {
-        // A Front connection serves one exchange. A raw handler hands off at most one
-        // producer for that exchange. Managed subscriptions leave the inbox empty.
-        // The stream serves the plans and labels of the state it was promoted from.
+    ] = fn(remaining: Option[HttpConnectionRetirement]) -> Option[HttpPromotion[A]] {
         let Some(held) = view remaining else {
             fail("runner: HTTP stream without its connection")
-        }
-        if let Some(run) = raw {
-            if let Some(from) = view held.producer {
-                if let Ok(take state) = channel.try_receive(from) {
-                    return Some(RawProducer(take state, run))
-                }
-            }
         }
         let mut session: Option[SessionStreamOwner] = None
         if let Some(link) = view held.sessions {
@@ -837,24 +785,18 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
     }
     let make_connection: scoped[view] fn() -> std.http.ConnectionPlan[
         HttpConnection[G, H, A],
-        HttpConnectionRetirement[A],
-    ] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A], HttpConnectionRetirement[A]] {
+        HttpConnectionRetirement,
+    ] = fn() -> std.http.ConnectionPlan[HttpConnection[G, H, A], HttpConnectionRetirement] {
         let mut state = make_state()
-        let endpoint = match view state.generation {
-            Some(
-                HttpHold(generation: Some(current), ..),
-            ) => http_read_labelled(reads, arc.share(current.labels), Some(current.handle)),
-            _ => http_read_endpoint(reads),
-        }
-        http_enable_reads(mut state, take endpoint)
-        http_connection_plan(take state, option.is_some(raw))
+        http_enable_reads(mut state, http_read_endpoint(reads))
+        http_connection_plan(take state)
     }
     let retire: scoped[view] fn() = fn() {
         let _ = try_input(reads.publisher, Drained)
     }
     let lifecycle: std.http.ConnectionLifecycle[
         HttpConnection[G, H, A],
-        HttpConnectionRetirement[A],
+        HttpConnectionRetirement,
     ] = std.http.ConnectionLifecycle(
         state_bytes,
         stream_bytes: HTTP_STREAM_CONTEXT,
@@ -865,7 +807,7 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
     let promotion: std.http.PromotionConfig[
         HttpConnection[G, H, A],
         HttpPromotion[A],
-        HttpConnectionRetirement[A],
+        HttpConnectionRetirement,
         (),
     ] = std.http.PromotionConfig(
         lifecycle,
@@ -888,6 +830,12 @@ fn serve_http_planned[G: send, H: shareable + inert + send, A: send](
         )
             ?=> Transport,
     )
+}
+
+fn http_outcome_plan() -> Arc[std.json.JsonPlan] {
+    let format: std.codec.Codec[Outcome] = std.codec.of()
+    let shape = result.unwrap(std.codec.describe(format))
+    arc.new(result.unwrap(std.json.prepare_schema(take shape, Strict)))
 }
 
 fn http_stream_notice(take message: std.stream.Delivery) -> WireEvent {

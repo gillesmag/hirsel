@@ -322,37 +322,42 @@ fn relayed_stream_credit_returns_once_after_its_body_settles(
 }
 
 // The slow-sink reload law. The class has one slot. Its pool is a bounded
-// channel that lives outside every published plan. Each connection's state is
-// made by a launch-configured, byte-bounded factory: it captures the current
-// plan's router and the class Sender, and takes the class token if one is
-// queued. A connection that holds the token answers with a credit made from
-// that Sender, so the token goes back only when the credit drops after the
-// response's write settles.
-type ClassState: send {
-    routes: Arc[router.Router[ClassState]],
+// channel that lives outside every published plan. Each connection's context is
+// made by a launch-configured, byte-bounded factory: it captures the class
+// Sender and takes the class token if one is queued. A connection that holds
+// the token answers with a credit made from that Sender, so the token goes back
+// only when the credit drops after the response's write settles.
+type ClassContext: send {
     pool: Sender[()],
     admitted: bool
 }
 
+type ClassState = http.PlannedState[(), ClassContext]
+
 type ClassPlan: shareable + send {
-    routes: Arc[router.Router[ClassState]]
+    routes: Arc[router.Router[ClassState]],
+    unit: Arc[()]
 }
 
-fn class_routes(state: ClassState) -> Arc[router.Router[ClassState]] noalloc {
-    arc.share(state.routes)
+fn class_routes(plan: ClassPlan) -> Arc[router.Router[ClassState]] noalloc {
+    arc.share(plan.routes)
+}
+
+fn class_unit(plan: ClassPlan) -> Arc[()] noalloc {
+    arc.share(plan.unit)
 }
 
 // Larger than every buffer between the server and an unread client socket.
 const SINK_BODY: u64 = 4096
 
 fn class_reply(code: u16, state: ClassState) -> Result[http.Outcome, http.HandlerError] {
-    if !state.admitted {
+    if !state.connection.admitted {
         return http.empty_reply(429, true)
     }
     let mut payload: Bytes = list.with_capacity(SINK_BODY)
     list.fill(mut payload, SINK_BODY, b's')
     let mut granted = http.response(code, take payload, true)?
-    let credit = match http.send_credit(channel.sender(state.pool)) {
+    let credit = match http.send_credit(channel.sender(state.connection.pool)) {
         Ok(take credit) => take credit,
         Error(_) => return http.empty_reply(503, true),
     }
@@ -387,7 +392,11 @@ fn class_plan(first: bool) -> Arc[ClassPlan] {
     } else {
         result.unwrap(router.add(mut builder, "GET", "/sink", router.raw(new_plan_reply)))
     }
-    arc.new(ClassPlan(routes: arc.new(result.unwrap(router.build(take builder)))))
+    arc
+        .new(ClassPlan(
+        routes: arc.new(result.unwrap(router.build(take builder))),
+        unit: arc.new(()),
+    ))
 }
 
 fn unused_stream(take _job: stream.Work, take _context: ()) {
@@ -418,32 +427,29 @@ fn run_class_server(take job: ClassServer) waits {
     ) = take job
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
-    let first = latest.read(plans)
-    let initial = arc.share(first.routes)
-    let promotion: http.PromotionConfig[
-        ClassState,
+    let serving: http.PlanServing[
+        ClassPlan,
+        (),
+        ClassContext,
         (),
         (),
-        (),
-    ] = http.PromotionConfig(
-        lifecycle: http.promotion_defaults(bytes[ClassState] + 64),
-        make_state: fn() -> http.ConnectionPlan[ClassState, ()] {
-            let plan = latest.read(plans)
+    ] = http.PlanServing(
+        routes: class_routes,
+        body_policy: None,
+        state: class_unit,
+        connection_bytes: bytes[ClassContext] * 3 + 64,
+        make_connection: fn() -> ClassContext {
             let admitted = match channel.try_receive(permits) {
                 Ok(()) => true,
                 _ => false,
             }
             result.unwrap(channel.try_send(made, ()))
-            http.ConnectionPlan(
-                state: ClassState(
-                    routes: arc.share(plan.routes),
-                    pool: channel.sender(pool),
-                    admitted,
-                ),
-                retire: None,
-            )
+            ClassContext(pool: channel.sender(pool), admitted)
         },
-        make_stream: fn(_retirement: Option[()]) -> Option[()] {
+        request_done: None,
+        retire_connection: None,
+        stream_bytes: 0,
+        make_stream: fn(_plan: Arc[ClassPlan], mut _own: ClassContext) -> Option[()] {
             None
         },
         drive: unused_stream,
@@ -461,14 +467,14 @@ fn run_class_server(take job: ClassServer) waits {
     cfg.write_ms = 30000
     let (err, _) = provide.stderr(bytes 0, None)
     result
-        .unwrap(http.serve_ingress(
+        .unwrap(http.serve_planned(
         Listeners(take listeners, None),
         c,
         tasks,
         err,
         take cfg,
-        StateRoutes(take initial, class_routes),
-        promotion,
+        take plans,
+        serving,
         Some(take stop),
     ))
 }

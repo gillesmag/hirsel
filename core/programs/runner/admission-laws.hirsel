@@ -1825,9 +1825,8 @@ fn storm_http(take job: (StormFront, Listener, Receiver[u64])) waits {
             front.tasks,
             65536u64,
         )
-        state
-            .sessions = Some(box
-            .new(HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))))
+        let conn_sessions = HttpSessions(to: channel.sender(to), phase: latest.new(arc.new(Vacant)))
+        state.connection.sessions = Some(box.new(take conn_sessions))
         take state
     }
     let (

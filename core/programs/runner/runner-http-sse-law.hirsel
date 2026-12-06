@@ -168,9 +168,9 @@ fn sse_law_raw(
         return Ok(Reply(http_reply(401u16, "", false, None, false)?))
     }
     let identity = match bind_credential(
-        state.tasks,
-        state.clock,
-        state.random,
+        state.connection.tasks,
+        state.connection.clock,
+        state.connection.random,
         (),
         code.describe(sse_law_bind),
         std.http.copy_bytes(auth),
@@ -475,7 +475,7 @@ fn sse_law_serve(take job: SseLawServer) -> Result[(), HttpServeError] waits {
             tasks,
             request_bytes,
         )
-        conn.managed = Some(arc.share(callbacks))
+        http_set_managed(mut conn, arc.share(callbacks))
         take conn
     }
     let served = http_serve(

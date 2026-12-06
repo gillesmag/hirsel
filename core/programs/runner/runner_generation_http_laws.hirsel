@@ -711,7 +711,7 @@ fn http_switch_law(
             EarlyStream => {
                 let mut reading = take input
                 let mut seen = HttpSwitchStream(sent: list.new(), closed: false)
-                http_switch_stream(c, mut reading, mut seen, None, 4000u64)
+                http_switch_stream(c, mut reading, mut seen, Some(b"data:"), 4000u64)
                 streamed = Some(take seen)
             },
             _ => {
@@ -865,10 +865,10 @@ fn switched_http_holds_generation_for_open_exchange(
     http_switch_held_seen(seen, b"\"11\"")
 }
 
-// A state made before the cut whose request head arrives after it is served by the
-// replaced generation, which is released once that exchange ends.
+// A connection admitted before the cut whose request head arrives after it pins no
+// replaced generation and is served by the successor.
 @test
-fn switched_http_serves_early_state_from_replaced_generation(
+fn switched_http_serves_early_connection_from_successor(
     d: Dir,
     c: Clock,
     r: Random,
@@ -877,7 +877,24 @@ fn switched_http_serves_early_state_from_replaced_generation(
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
     let seen = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/value", EarlyState)
-    http_switch_held_seen(seen, b"\"1\"")
+    if option.is_some(seen.held) {
+        return Error(string.from(
+            "an idle pre-cut connection pinned the replaced generation past the cut",
+        ))
+    }
+    let Some(reply) = view seen.holding else {
+        return Error(string.from("the pre-cut connection did not answer"))
+    }
+    if reply.status != 200u16 || reply.body != b"\"2\"" {
+        return Error(http_switch_seen("the pre-cut connection", reply))
+    }
+    if !seen.released {
+        return Error(string.from("the replaced generation was not released"))
+    }
+    if seen.after.status != 200u16 || seen.after.body != b"\"2\"" {
+        return Error(http_switch_seen("after the switch", seen.after))
+    }
+    Ok(())
 }
 
 fn http_switch_stream_seen(when: String, stream: HttpSwitchStream) -> String {
@@ -929,11 +946,10 @@ fn switched_http_stops_open_subscription(
     http_switch_stopped_seen(seen, b"event: reset")
 }
 
-// A subscription whose state was made on the replaced plan and whose head arrives after
-// the cut is refused with a reset, so its client resubscribes on the successor, and the
-// replaced generation is released after.
+// A connection admitted before the cut whose subscription head arrives after it pins no
+// replaced generation and subscribes on the successor.
 @test
-fn switched_http_stops_subscription_from_early_state(
+fn switched_http_serves_subscription_from_early_connection_on_successor(
     d: Dir,
     c: Clock,
     r: Random,
@@ -942,5 +958,22 @@ fn switched_http_stops_subscription_from_early_state(
     trace_sink: Telemetry,
 ) -> Result[(), String] waits {
     let seen = http_switch_law(d, c, r, n, tasks, trace_sink, false, "/value", EarlyStream)
-    http_switch_stopped_seen(seen, b"{\"refused\":\"reset\"}")
+    if option.is_some(seen.held) {
+        return Error(string.from(
+            "an idle pre-cut connection pinned the replaced generation past the cut",
+        ))
+    }
+    let Some(stream) = view seen.streamed else {
+        return Error(string.from("the subscription was not read after the switch"))
+    }
+    if stream.closed || !http_switch_has(stream.sent, b"data:") {
+        return Error(http_switch_stream_seen("the successor subscription", stream))
+    }
+    if !seen.released {
+        return Error(string.from("the replaced generation was not released"))
+    }
+    if seen.after.status != 200u16 || seen.after.body != b"\"2\"" {
+        return Error(http_switch_seen("after the switch", seen.after))
+    }
+    Ok(())
 }

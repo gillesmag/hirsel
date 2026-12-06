@@ -20,11 +20,8 @@ HTTP refusal status. Set `trusted_pre_head_max` to reserve a shared pool of
 pending first heads from peers in the policy's trusted prefixes. The server
 counts those sockets against its global limits and moves each reservation to
 the resolved IP before dispatch. `serve_ingress` accepts the same
-`PromotionConfig` as `serve_with_promotion_context`. Its `RouteSource` is
-`FixedRoutes(router)` or `StateRoutes(start, select)`. With `StateRoutes`, every
-head on a connection dispatches through `select(state)`, the router that
-connection's owned state carries, so a handler never runs with a router and a
-state from different plans. An `Exchanges` ingress publishes `start`.
+`PromotionConfig` as `serve_with_promotion_context` over any `Ingress` and a
+`router.Router[S]`.
 
 `UnixIngress(take listener, take source)` takes one owned `UnixListener` and an
 `Arc[SourcePolicy]`. Bind the listener with `host.listen_unix` under the socket's

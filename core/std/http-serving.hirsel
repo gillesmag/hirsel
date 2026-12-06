@@ -230,16 +230,7 @@ pub fn serve_connection_ingress[S: send, R: send, U: send](
             },
         ),
     )
-    serve_ingress(
-        take ingress,
-        c,
-        tasks,
-        err,
-        take cfg,
-        FixedRoutes(take routes),
-        promotion,
-        take incoming,
-    )
+    serve_ingress(take ingress, c, tasks, err, take cfg, take routes, promotion, take incoming)
 }
 
 /// Uses the same HTTP connection loop and starts application subscription
@@ -356,21 +347,11 @@ pub fn serve_with_promotion_context[S: send, Q: send, R: send, U: send](
         tasks,
         err,
         take cfg,
-        FixedRoutes(take routes),
+        take routes,
         promotion,
         take incoming,
     )
 }
-
-/// Where an owned-state server's heads find their router.
-/// `StateRoutes` names the router each connection's state carries, so every head on that
-/// connection dispatches through the router its state was made with. The start router is
-/// what an `Exchanges` ingress publishes before any state exists.
-pub type RouteSource[
-    S: send,
-]: send =
-    FixedRoutes(router.Router[S])
-    | StateRoutes(Arc[router.Router[S]], fn(S) -> Arc[router.Router[S]] noalloc)
 
 pub fn serve_ingress[S: send, Q: send, R: send, U: send](
     take ingress: Ingress,
@@ -378,7 +359,7 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](
     tasks: Tasks,
     err: Stderr,
     take cfg: Config,
-    take routes: RouteSource[S],
+    take routes: router.Router[S],
     promotion: PromotionConfig[S, Q, R, U],
     take incoming: Option[Receiver[u64]],
 ) -> Result[(), ServeError] waits {
@@ -441,10 +422,7 @@ pub fn serve_ingress[S: send, Q: send, R: send, U: send](
         retired: cleanup,
     )
     let run: fn(take ConnectionStart[S, ()], take Box[S]) waits = owned_connection
-    let routing: HeadRouting[S, ()] = match take routes {
-        FixedRoutes(take fixed) => Fixed(arc.new(take fixed)),
-        StateRoutes(take start, select) => Owned(take start, select),
-    }
+    let routing: HeadRouting[S, ()] = Fixed(arc.new(take routes))
     serve_internal(
         take ingress,
         c,
@@ -469,7 +447,6 @@ type HeadRouting[
     P: shareable + send,
 ]: send =
     Fixed(Arc[router.Router[S]])
-    | Owned(Arc[router.Router[S]], fn(S) -> Arc[router.Router[S]] noalloc)
     | Published(Latest[P], fn(P) -> Arc[router.Router[S]] noalloc, Option[BodyPolicy[P, S]])
 
 fn share_routing[S: send, P: shareable + send](
@@ -477,7 +454,6 @@ fn share_routing[S: send, P: shareable + send](
 ) -> HeadRouting[S, P] noalloc {
     match routing {
         Fixed(routes) => Fixed(arc.share(routes)),
-        Owned(start, select) => Owned(arc.share(start), select),
         Published(plans, routes, policy) => Published(latest.handle(plans), routes, policy),
     }
 }
@@ -488,7 +464,6 @@ fn start_routes[S: send, P: shareable + send](
 ) -> Arc[router.Router[S]] noalloc {
     match routing {
         Fixed(routes) => arc.share(routes),
-        Owned(start, _) => arc.share(start),
         Published(plans, routes, _) => routes(latest.read(plans)),
     }
 }
@@ -498,8 +473,6 @@ fn bind_routes[S: send, P: shareable + send](
 ) -> (Arc[router.Router[S]], Option[Arc[P]], Option[BodyPolicy[P, S]]) noalloc {
     match routing {
         Fixed(routes) => (arc.share(routes), None, None),
-        // owned_connection binds the state's router before the first head.
-        Owned(..) => fail("unbound owned routes"),
         Published(plans, routes, policy) => {
             let plan = latest.read(plans)
             let selected = routes(plan)

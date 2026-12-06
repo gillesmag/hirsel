@@ -164,11 +164,7 @@ fn size_place_http[G: send, H: shareable + inert + send, A: send](
     ) = place_handover_bounds(app.raw, app.managed, app.http, needs.managed_subscriptions) else {
         return Error(SizeOverflow(path: "PlaceHttp.server_bytes", operation: "handover allowance"))
     }
-    let layout = HttpTransportLayout(
-        router: bytes[std.router.Router[HttpConnection[G, H, A]]],
-        retirement: bytes[Option[HttpConnectionRetirement[A]]],
-        state: bytes[HttpConnection[G, H, A]],
-    )
+    let layout = HttpTransportLayout(context: bytes[HttpContext[G, H, A]])
     let mut reply_bytes = template_reply_max(reg.t)
     let mut relay_key_bytes = relay_key_max(reg.t, list.len(reg.t.rows))
     if let Some((key, reply)) = demand.previous_http {

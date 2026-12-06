@@ -688,6 +688,21 @@ fn grant_cut_http(
     }
 }
 
+// Signals that the head has bound its generation, waits for its body, then makes a
+// granted call so the law can cut the generation between head binding and launch (B3).
+fn grant_cut_late_http(
+    req: std.http.Request,
+    scratch: Region,
+    mut resp: std.http.Responder,
+    context: Ctx,
+    entered: Sender[()],
+) -> Result[std.http.Outcome, std.http.HandlerError] waits {
+    let _ = channel.try_send(entered, ())
+    let mut body: Bytes = list.new()
+    let _ = std.http.read_body(mut resp, mut body)
+    grant_cut_http(req, scratch, mut resp, context)
+}
+
 fn grant_cut_route(path: String, take key: Bytes) -> HttpHandlerRoute[Sender[()]] {
     let mut calls: List[Bytes] = list.new()
     list.push(mut calls, take key)
@@ -702,6 +717,24 @@ fn grant_cut_route(path: String, take key: Bytes) -> HttpHandlerRoute[Sender[()]
         stream_bytes: None,
         arg_max: 4096u64,
         body_max: Some(0u64),
+        steps: None,
+    )
+}
+
+fn grant_cut_late_route(path: String, take key: Bytes) -> HttpHandlerRoute[Sender[()]] {
+    let mut calls: List[Bytes] = list.new()
+    list.push(mut calls, take key)
+    HttpHandlerRoute(
+        method: "POST",
+        path: string.from(path),
+        handler: WithApp(grant_cut_late_http),
+        calls: take calls,
+        reads: list.new(),
+        subscriptions: list.new(),
+        renderer: None,
+        stream_bytes: None,
+        arg_max: 4096u64,
+        body_max: Some(64u64),
         steps: None,
     )
 }
@@ -805,6 +838,7 @@ fn app_http_granted_calls_follow_the_cut(
     list.push(mut managed, grant_cut_route("/grant", grant_cut_key()))
     list.push(mut managed, grant_cut_route("/block", grant_cut_key()))
     list.push(mut managed, grant_cut_route("/ordinary", grant_cut_value_key()))
+    list.push(mut managed, grant_cut_late_route("/late-grant", grant_cut_key()))
     // The blocked call's deadline outlasts the release bound, so only the cut ends it.
     let mut http = app_http_law_http()
     http.handler_ms = 20000u64
@@ -1084,7 +1118,19 @@ fn app_http_granted_calls_follow_the_cut(
     if let Ok(3u32) = channel.receive(running) {} else {
         fail("the blocked job did not start under the third grant")
     }
-    // (d) A state made before the cut whose granted call arrives after it.
+    // (d) A request head bound before the cut whose granted call runs after it (B3).
+    let (
+        take late_input,
+        take late_output,
+    ) = http_switch_open(n, c, mut front, "POST", "/late-grant")
+    let mut late_writer = take late_output
+    http_switch_send(
+        c,
+        mut late_writer,
+        "POST /late-grant HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 2\r\n\r\n",
+    )
+    result.unwrap(channel.receive(front.made))
+    // (e) A connection admitted before the cut whose head arrives after it sees the successor.
     let (take early_input, take early_output) = http_switch_open(n, c, mut front, "GET", "/grant")
     let mut early_writer = take early_output
     let (publish_to, published): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(1u64)
@@ -1124,17 +1170,27 @@ fn app_http_granted_calls_follow_the_cut(
     )
     let _ = take blocked_writer
     // B3: the cut is a lifecycle refusal, so a retry binds the successor; never NotAllowed.
-    http_switch_send(c, mut early_writer, http_switch_get_request("/grant"))
+    http_switch_send(c, mut late_writer, "ok")
     grant_cut_expect(
-        http_switch_reply(c, take early_input),
+        http_switch_reply(c, take late_input),
         503u16,
         b"overloaded",
-        "launch from a state made before the cut",
+        "launch from a head bound before the cut",
     )
-    let _ = take early_writer
+    let _ = take late_writer
+    // The idle pre-cut connection holds no generation, so the replaced generation releases now.
     if !http_switch_released(c, old_handle) {
         fail("the replaced generation was not released after the blocked job's cut")
     }
+    // (e) A request head sent after the cut on the pre-cut connection binds the successor.
+    http_switch_send(c, mut early_writer, http_switch_get_request("/grant"))
+    grant_cut_expect(
+        http_switch_reply(c, take early_input),
+        200u16,
+        b"grant=4",
+        "launch on pre-cut connection after the cut",
+    )
+    let _ = take early_writer
     // (a) A launch after the cut runs on the successor: the replaced generation is
     // released, and the successor's granted row is not where the replaced one's was.
     grant_cut_expect(
@@ -1146,11 +1202,11 @@ fn app_http_granted_calls_follow_the_cut(
     grant_cut_expect(
         http_switch_get(n, c, mut front, "/grant"),
         200u16,
-        b"grant=4",
+        b"grant=5",
         "launch after the cut",
     )
     let minted: u32 = latest.read(serial)
-    if minted != 4u32 {
+    if minted != 5u32 {
         fail("a refused or cut launch took a grant of its own")
     }
     if let Error(Empty) = channel.try_receive(running) {} else {

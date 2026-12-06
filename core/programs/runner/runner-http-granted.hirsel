@@ -50,11 +50,12 @@ fn http_grant_refusal(authority: HttpGrantAuthority) -> Option[Refusal] waits {
     None
 }
 
-// A granted call runs on the generation the exchange's state bound. The serving task keeps
-// it until that generation is cut, and the cut cancels and joins its job before the state,
-// the generation's last user, can end.
+// A granted call runs on the generation the exchange's head bound. The serving task keeps
+// it until that generation is cut, and the cut cancels and joins its job before the head,
+// the generation's user, can end.
 fn http_granted_call[G: send, H: shareable + inert + send, A: send](
     state: HttpConnection[G, H, A],
+    reg: Registry[G, H],
     route: HttpHandlerPlan,
     context: Admitted,
     req: std.http.Request,
@@ -62,71 +63,66 @@ fn http_granted_call[G: send, H: shareable + inert + send, A: send](
     take arg: Bytes,
     deadline_ms: u32,
 ) -> Outcome waits {
+    let conn = view state.connection
     if !list.contains(route.calls, key) {
         return Refused(NotAllowed)
     }
-    let Some(calls) = view state.calls else {
+    let Some(calls) = view conn.calls else {
         return Refused(NotAllowed)
     }
-    if !wire_origin_allows(state.registered, key, false)
-        || !call_grant_allows(calls, state.registered, key) {
+    if !wire_origin_allows(reg, key, false) || !call_grant_allows(calls, reg, key) {
         return Refused(NotAllowed)
     }
-    let Some(Granted(launch)) = registered_adapter(state.registered, key) else {
+    let Some(Granted(launch)) = registered_adapter(reg, key) else {
         return Refused(NotAllowed)
     }
     // Lifecycle refusals are Overloaded: a retry binds the published generation.
-    let Some(hold) = view state.generation else {
+    let Some(seed) = view state.shared.seed else {
         return Refused(Overloaded)
     }
-    let Some(held) = view hold.generation else {
+    let Some(front) = view conn.front else {
         return Refused(Overloaded)
     }
-    let deadline = match validate_admitted_call(
-        state.registered,
-        context,
-        key,
-        arg,
-        int.widen(deadline_ms),
-    ) {
+    let deadline = match validate_admitted_call(reg, context, key, arg, int.widen(deadline_ms)) {
         Ok(end) => order.min(end, std.http.handler_deadline(req)),
         Error(take why) => return Refused(take why),
     }
-    if host.mono_ns(state.clock) >= deadline {
+    if host.mono_ns(conn.clock) >= deadline {
         return Refused(Deadline)
     }
-    let authority = http_grant_authority(context, state.clock, deadline)
+    let authority = http_grant_authority(context, conn.clock, deadline)
     if let Some(take why) = http_grant_refusal(authority) {
         return Refused(take why)
     }
-    // The one lifecycle refusal: the generation this exchange bound was cut, so a retry
+    // The one lifecycle refusal: the generation this head bound was cut, so a retry
     // binds its successor.
-    if latest.read(hold.published).handle != held.handle {
+    let published_handle: u64 = latest.read(front.published)
+    if published_handle != seed.handle {
         return Refused(Overloaded)
     }
     let (cut, notes): (Sender[HttpGrantNote], Receiver[HttpGrantNote]) = channel.new(2u64)
     let (alive, ended): (Sender[()], Receiver[()]) = channel.new(1u64)
-    let watch = HttpGrantWatch(handle: held.handle, cut: channel.sender(cut), alive: take ended)
-    if let Error(_) = channel.try_send(hold.released, HttpGranted(box.new(take watch))) {
+    let watch = HttpGrantWatch(handle: seed.handle, cut: channel.sender(cut), alive: take ended)
+    if let Error(_) = channel.try_send(front.serve, HttpGranted(box.new(take watch))) {
         return Refused(Overloaded)
     }
     let started = latest.new(arc.new(false))
     let source = HttpMint(
         to: call_mint_of(calls),
-        authority: http_grant_authority(context, state.clock, deadline),
+        authority: http_grant_authority(context, conn.clock, deadline),
         started: latest.handle(started),
     )
     // A managed invocation holds its admitted HTTP slot, reply backing and job reservation
     // through join. No Store request or stream position is created.
-    let maximum = entry_reply_max(state.registered, key)
-    let ran = bound bytes state.budget {
+    let maximum = entry_reply_max(reg, key)
+    let ran = bound bytes conn.budget {
         let mut reply: Bytes = list.new()
         if let Error(cap) = list.try_reserve(mut reply, maximum) {
             return Refused(Budget(capacity_room(cap)))
         }
         let prepared = launch()
         let child_job = match (prepared.go)(
-            state.tasks,
+            conn.tasks,
             FromHttp(box.new(take source)),
             clone(context.caller),
             take arg,
