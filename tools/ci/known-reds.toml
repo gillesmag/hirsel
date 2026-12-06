@@ -213,6 +213,18 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
+[reds."//:core-driver-native-openat2.native.tests.u5_replays_at_another_worker_count"]
+# Replay's root END charge is 64 bytes above the recording's (320 -> 384).
+ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#u5-root-end-charge"
+owner = "Compiler"
+first_red = "579a16c64a1d"
+
+[reds."//:core-driver-record-native-openat2.units.helpers.u5_key_shares_cross_and_agree"]
+# Replay's root END charge is 64 bytes above the recording's (352 -> 416).
+ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#u5-root-end-charge"
+owner = "Compiler"
+first_red = "579a16c64a1d"
+
 [reds."//:core-library-modes"]
 ticket = "ci-b1-5336/CORE-LIBRARY-MODES-5383.md#remaining-reds"
 owner = "Compiler"
@@ -243,6 +255,13 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
+# test_check_and_build: a cold check makes 6 fsyncs, from the store FORMAT that a95ffcc6 publishes
+# through durable_publish_new. The prefix is S&R's; the fsyncs are Compiler's.
+[reds."//:core-store-no-sync"]
+ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#store-no-sync-cold-check-fsyncs"
+owner = "Compiler"
+first_red = "579a16c64a1d"
+
 [reds."//:core-wasm-parity-front-6"]
 ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
 owner = "Compiler"
@@ -253,7 +272,8 @@ ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
 owner = "Compiler"
 first_red = "c309efa3cdd1"
 
-[reds."//:core-wasm-parity-std-7"]
+[reds."//:core-wasm-parity-std-8"]
+# Was //:core-wasm-parity-std-7: std.work_steps:deep_walks_stop moved to std-8 with the shard shift.
 ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
 owner = "Compiler"
 first_red = "c309efa3cdd1"
@@ -267,6 +287,12 @@ first_red = "c309efa3cdd1"
 ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "7a57467ded51"
+
+# pin_host's Identify on operator.sock is reset by the peer before it replies.
+[reds."//:fleet-host-move"]
+ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#fleet-host-move-identify-reset"
+owner = "Runtime"
+first_red = "579a16c64a1d"
 
 # The index-repair drill copies core/programs/store alone, so its fixture cannot resolve
 # store's path dependency on ../claim_rule (added in 3473f9ba).
@@ -288,6 +314,12 @@ first_red = "41e2cba6"
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
+
+# ComputeKit::open on the check tempdir now needs compute-rt.json (40516e1c).
+[reds."//:hirsel-core-driver-test-compute_admission"]
+ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#compute-admission-kit-manifest"
+owner = "Compiler"
+first_red = "579a16c64a1d"
 
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
