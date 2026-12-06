@@ -416,6 +416,10 @@ commands! {
         DevControl(DevControlOption), One: HELP, Json;
     "dev link cut", "dev link cut [DIR] [--json]", "Close every relayed connection and clear the holds.";
         DevControl(DevControlOption), One: HELP, Json;
+    "dev checkpoint", "dev checkpoint NAME [DIR] [--json]", "Stop the dev Place at a clean cut, copy its Store into .hirsel-dev/checkpoints/NAME, and reopen it.";
+        DevControl(DevControlOption), OneOrPair: HELP, Json;
+    "dev restore", "dev restore NAME [DIR] [--json]", "Stop the dev Place, put checkpoint NAME's Store back, and reopen it.";
+        DevControl(DevControlOption), OneOrPair: HELP, Json;
     "dev token", "dev token [DIR] [--subject ID] [--lifetime SECONDS]", "Print a signed token for a local Place starter.";
         DevToken(DevTokenOption), One: HELP, TokenSubject as Once, TokenLifetime as Once;
     "dev wait", "dev wait [DIR] [--json]", "Wait for the edit present at invocation to finish.";

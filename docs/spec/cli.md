@@ -1317,6 +1317,8 @@ sessions. A failed compile leaves the last activated edit serving.
 | `hirsel dev link hold in\|out\|both [DIR] [--json]` | Holds relayed bytes travelling toward the client, toward the Place, or both. |
 | `hirsel dev link open [DIR] [--json]` | Releases every held byte in order. |
 | `hirsel dev link cut [DIR] [--json]` | Closes every relayed connection and clears both holds. |
+| `hirsel dev checkpoint NAME [DIR] [--json]` | Stops the serving Place so its Store closes at a clean cut, copies the Store into `.hirsel-dev/checkpoints/NAME` (a reflink where the file system has one, else a byte copy), and reopens the same release. An earlier checkpoint of that name is replaced only once the copy is whole. |
+| `hirsel dev restore NAME [DIR] [--json]` | Stops the serving Place, replaces the Store's files with checkpoint `NAME`'s, and reopens the release, which then serves the checkpoint's rows. An unknown `NAME` is refused with `UnknownCheckpoint` and leaves the Place serving. |
 | `hirsel dev trace [DIR] [--follow] [--json]` | Prints the recent spans and events for a dev Place. Follow continues until the session ends or the reader detaches. |
 | `hirsel dev wait [DIR] [--json]` | Waits for the edit selected at invocation. Exits 0 when it activates, 1 on a failed edit and 75 if the outcome cannot be observed. |
 | `hirsel status [DIR] --context dev [--ready] [--json]` | Reads the live session's current serving state. |

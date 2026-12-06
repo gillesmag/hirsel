@@ -18,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "dev_checkpoint_law.rs"]
+mod checkpoint_law;
 #[path = "dev_commit_law.rs"]
 mod commit_law;
 #[path = "dev_diff_law.rs"]

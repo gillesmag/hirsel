@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MARKER: &str = ".hirsel-dev-owned";
+pub(super) const MARKER: &str = ".hirsel-dev-owned";
 // The store path can expand sixfold in JSON, alongside fixed-size locator fields.
 const STATE_LIMIT: u64 = 32 << 10;
 

@@ -1,5 +1,6 @@
 use super::{
-    CONTROL_POLL, Error, STOP, fallback_sources, link, served, source_state, sources, stopped,
+    CONTROL_POLL, Error, STOP, checkpoint, fallback_sources, link, served, source_state, sources,
+    stopped,
 };
 use crate::launcher::{dev::DeskEndpoint, session::InstallRefusal};
 use crate::operator_cli::{
@@ -60,6 +61,7 @@ pub(super) struct State {
     desk: Arc<Mutex<Option<DeskEndpoint>>>,
     desk_ask: Arc<AtomicU64>,
     served: Arc<Mutex<Option<served::Served>>>,
+    jobs: checkpoint::Jobs,
 }
 
 struct Session {
@@ -161,7 +163,18 @@ impl State {
             desk: Arc::new(Mutex::new(None)),
             desk_ask: Arc::new(AtomicU64::new(0)),
             served: Arc::new(Mutex::new(None)),
+            jobs: checkpoint::Jobs::default(),
         }
+    }
+
+    /// The checkpoint or restore a client asked for, with its reply channel.
+    pub(super) fn take_job(&self) -> Option<(checkpoint::Job, std::sync::mpsc::Sender<Value>)> {
+        self.jobs.take()
+    }
+
+    /// Refuses any checkpoint or restore the ended supervisor loop can no longer run.
+    pub(super) fn close_jobs(&self) {
+        self.jobs.close();
     }
 
     pub(super) fn set_desk(&self, endpoint: Option<DeskEndpoint>) {
@@ -378,6 +391,12 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
                 .transpose()?
                 .unwrap_or_else(|| json!({"address":null}))
         }
+        bytes if bytes.starts_with(b"checkpoint ") => {
+            checkpoint::request(&state.jobs, false, &bytes[11..])
+        }
+        bytes if bytes.starts_with(b"restore ") => {
+            checkpoint::request(&state.jobs, true, &bytes[8..])
+        }
         bytes if bytes.len() == 64 => {
             let session = state.session.lock().unwrap();
             let receipt = session
@@ -400,6 +419,15 @@ fn serve(mut peer: UnixStream, state: &State) -> io::Result<()> {
 }
 
 fn query(socket: &Path, request: &[u8]) -> Result<Option<Value>, Failure> {
+    query_waiting(socket, request, Some(IO_WAIT))
+}
+
+/// `query` with the reply's read wait, None for a request that waits on supervisor work.
+pub(super) fn query_waiting(
+    socket: &Path,
+    request: &[u8],
+    read_wait: Option<Duration>,
+) -> Result<Option<Value>, Failure> {
     let mut stream = match at_socket(socket, |p| UnixStream::connect(p)) {
         Ok(stream) => stream,
         Err(e)
@@ -416,8 +444,7 @@ fn query(socket: &Path, request: &[u8]) -> Result<Option<Value>, Failure> {
     {
         return Err(Failure::input("dev", "dev socket has a different peer UID"));
     }
-    hirsel_host_tools::socket_option(stream.set_read_timeout(Some(IO_WAIT)))
-        .map_err(Failure::io)?;
+    hirsel_host_tools::socket_option(stream.set_read_timeout(read_wait)).map_err(Failure::io)?;
     hirsel_host_tools::socket_option(stream.set_write_timeout(Some(IO_WAIT)))
         .map_err(Failure::io)?;
     let exchange = || -> io::Result<Vec<u8>> {
@@ -508,13 +535,21 @@ pub(crate) fn run(req: hirsel_cli_args::Request<hirsel_cli_args::DevControlOptio
         };
     }
     let action = || -> Result<(), Failure> {
-        let directory = if req.command.name == "dev link hold" {
+        let named = matches!(
+            req.command.name,
+            "dev link hold" | "dev checkpoint" | "dev restore"
+        );
+        let directory = if named {
             req.arguments.first().map(String::as_str)
         } else {
             req.positional.as_deref()
         };
         let socket = project(directory, &mut env)?;
         let wait = Wait::start(None)?;
+        if let restore @ ("dev checkpoint" | "dev restore") = req.command.name {
+            let name = req.positional.as_deref();
+            return checkpoint::client(&socket, restore == "dev restore", name, &mut env);
+        }
         if req.command.name.starts_with("dev link") {
             let command = match req.command.name {
                 "dev link hold" => match req.positional.as_deref() {

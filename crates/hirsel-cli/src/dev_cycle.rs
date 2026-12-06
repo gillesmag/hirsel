@@ -36,6 +36,7 @@ pub(super) fn watch(
     let mut rescan = std::time::Instant::now() + timing.rescan;
     while !stopped() {
         dev.reap()?;
+        dev.run_job();
         if build {
             build = false;
             if tracing {

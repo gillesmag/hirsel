@@ -23,6 +23,8 @@ use std::{
     time::Duration,
 };
 
+#[path = "dev_checkpoint.rs"]
+mod checkpoint;
 #[path = "dev_compile.rs"]
 pub(crate) mod compiler;
 #[path = "dev_control.rs"]
@@ -903,6 +905,7 @@ fn serve_place(
         admission: Default::default(),
     };
     let mut result = watch(&mut dev, discovery);
+    dev.control.close_jobs();
     if let Err(error) = dev.stop_place()
         && result.is_ok()
     {
