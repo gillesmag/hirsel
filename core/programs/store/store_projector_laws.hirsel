@@ -1103,14 +1103,18 @@ fn test_quiet_follower_projector_wakes_on_source_commit(
     let rows = followed_rows(upstream)?
     let source_binding = binding(rows, follower_main(upstream))
     let _ = projector_fixture(mut destination, Open, Followed(rows, take upstream), cadence())?
+    // The follower may read the source's log before 1 → 10 reaches it and go
+    // idle on an empty image, so settling waits for idle at 1 → 10.
     let mut settled = false
     for _ in 0u64 .. 256 {
-        if idle(tend(mut destination, limits) ?=> projector_refusal) {
+        let quiet = idle(tend(mut destination, limits) ?=> projector_refusal)
+        if quiet && followed_value(destination, fixture, source_binding)? == Some(10u64) {
             settled = true
             break
         }
+        host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), 1))
     }
-    if !settled || followed_value(destination, fixture, source_binding)? != Some(10u64) {
+    if !settled {
         fail("the follower projection did not settle at 1 → 10")
     }
     // Quiet: with no source commit a tend owes nothing and commits nothing.
