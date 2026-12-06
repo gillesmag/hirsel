@@ -352,7 +352,11 @@ impl Drive {
         let mut query = Query::start(self.request(entry, cancel), &argument).map_err(internal)?;
         let mut answered = false;
         loop {
-            let unit = query.next().map_err(internal)?;
+            let unit = match query.next() {
+                Ok(unit) => unit,
+                Err(_) if answered => return Ok(()),
+                Err(error) => return Err(internal(error)),
+            };
             if !answered {
                 if query.ended() {
                     return Err((-32603, "the query ended".into(), Some(unit)));
@@ -362,6 +366,9 @@ impl Drive {
                     answered = true;
                 }
                 continue;
+            }
+            if cancel.cancelled() {
+                return Ok(());
             }
             out.notify("notifications/resources/updated", json!({"uri": uri}));
             if query.ended() {

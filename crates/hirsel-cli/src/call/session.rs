@@ -37,7 +37,7 @@ impl Cancel {
         }
     }
 
-    fn cancelled(&self) -> bool {
+    pub fn cancelled(&self) -> bool {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner()).0
     }
 }

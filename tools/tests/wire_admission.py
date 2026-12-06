@@ -643,28 +643,30 @@ class Drive:
     """A hirsel mcp process spoken to over stdio, as an agent would."""
 
     def __init__(self, url, *allow, credential=CREDENTIAL):
-        command = [CLI['compiler'], 'mcp', '--url', url, '--credential-env', 'WIRE_DRIVE_CREDENTIAL']
-        for entry in allow:
-            command.extend(['--allow', entry])
+        command = [CLI['compiler'], 'mcp', '--url', url, '--credential-env', 'WIRE_DRIVE_CREDENTIAL',
+                   *(arg for entry in allow for arg in ('--allow', entry))]
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, text=True,
+                                        stderr=subprocess.PIPE, bufsize=0,
                                         env=os.environ | {'WIRE_DRIVE_CREDENTIAL': credential_env(credential)})
-        self.next_id = 0
-        self.notices = []
+        self.next_id, self.notices, self._buf = 0, [], bytearray()
         assert self.request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
                                            'clientInfo': {'name': 'wire', 'version': '1'}})['protocolVersion'] == '2025-06-18'
         self.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
 
     def send(self, message):
-        self.process.stdin.write(json.dumps(message) + '\n')
-        self.process.stdin.flush()
+        self.process.stdin.write((json.dumps(message) + '\n').encode())
 
     def line(self, timeout=30):
         import select
-        assert select.select([self.process.stdout], [], [], timeout)[0], 'hirsel mcp sent nothing'
-        text = self.process.stdout.readline()
-        assert text, self.process.stderr.read()
-        return json.loads(text)
+        while b'\n' not in self._buf:
+            assert select.select([self.process.stdout], [], [], timeout)[0], 'hirsel mcp sent nothing'
+            if not (chunk := os.read(self.process.stdout.fileno(), 65536)):
+                break
+            self._buf.extend(chunk)
+        raw, sep, rest = self._buf.partition(b'\n')
+        assert sep or raw, self.process.stderr.read().decode(errors='replace')
+        self._buf = bytearray(rest)
+        return json.loads(raw.decode())
 
     def start(self, method, params):
         self.next_id += 1
@@ -690,7 +692,7 @@ class Drive:
     def close(self):
         if self.process.poll() is None:
             self.process.stdin.close()
-            assert self.process.wait(timeout=30) == 0, self.process.stderr.read()
+            assert self.process.wait(timeout=30) == 0, self.process.stderr.read().decode(errors='replace')
 
 
 def cli_mcp_drive():
@@ -707,20 +709,17 @@ def cli_mcp_drive():
             assert not tools & {'admission.put', 'admission.large'}, tools
             resources = {r['uri'] for r in drive.request('resources/list', {})['resources']}
             assert 'hirsel://place/admission/own_row' in resources, resources
-
             denied = drive.answer(drive.start('tools/call', {'name': 'admission.put', 'arguments': {'arg': 7}}))
             assert denied['error']['message'] == 'unknown tool `admission.put`', denied
             invalid = drive.request('tools/call', {'name': 'admission.edit_own',
                                                    'arguments': {'arg': {'tag': 'Some', 'value': -1}}})
             assert invalid['isError'] and invalid['structuredContent']['tag'] == 'Invalid', invalid
-
             written = drive.request('tools/call', {'name': 'admission.edit_own',
                                                    'arguments': {'arg': {'tag': 'Some', 'value': 17}}})
             fate = written['structuredContent']
             version = fate['deliveryVersion']
             assert written['isError'] is False and fate == {
                 'tag': 'Returned', 'deliveryVersion': version, 'value': {'tag': 'Ok', 'value': None}}, written
-
             uri = 'hirsel://place/admission/own_row'
 
             def image():
@@ -730,23 +729,23 @@ def cli_mcp_drive():
 
             assert image() == {'tag': 'Cut', 'version': version, 'complete': True, 'value': None,
                                'rows': own_rows({'tag': 'Some', 'value': 17})}
-
             assert drive.request('resources/subscribe', {'uri': uri}) == {}
             update = cli_edit(CREDENTIAL, {'tag': 'Some', 'value': 23})
             assert drive.notice() == {'jsonrpc': '2.0', 'method': 'notifications/resources/updated',
                                       'params': {'uri': uri}}
             assert image() == {'tag': 'Cut', 'version': update, 'complete': True, 'value': None,
                                'rows': own_rows({'tag': 'Some', 'value': 23})}
-
-            # Unsubscribing ends the subscription's Place session.
+            # Unsubscribing ends the subscription's Place session without a spurious update notice.
             assert drive.request('resources/unsubscribe', {'uri': uri}) == {}
             with live:
                 assert live.wait_for(lambda: live.count == 0, 8), 'unsubscribe left its session open'
             # Closing stdin ends a held subscription too.
             assert drive.request('resources/subscribe', {'uri': uri}) == {}
+            assert not drive.notices, f'unexpected notice after unsubscribe: {drive.notices}'
             with live:
                 assert live.wait_for(lambda: live.count == 1, 8), live.count
             drive.close()
+            assert not (bytes(drive._buf) + drive.process.stdout.read()), 'unexpected stdout after close'
             with live:
                 assert live.wait_for(lambda: live.count == 0, 8), 'closing Drive left a session open'
         finally:
