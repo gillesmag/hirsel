@@ -1577,9 +1577,12 @@ fn relieve_journal(mut db: Db) -> Result[(), Error] waits {
 // A sealed declaration's projectors replace the registered ones, and each
 // owes a step until it reports Idle (TEND-9). Any outstanding publishing pin
 // request or refusal of the previous declaration (and any unpublished cut in
-// flight carrying a projector pin) is invalidated so no orphan pin installs.
+// flight carrying a projector pin, or releasing a pin of a projector the
+// declaration brings back) is invalidated so no orphan pin installs and no
+// image loses its pin. Every projector pin the declaration does not own is
+// then queued for release (§1.14 "Driving").
 fn install_projectors(mut db: Db, take registered: List[DeclaredProjector]) {
-    db.projectors = take registered
+    let previous = replace(mut db.projectors, take registered)
     db.tend.quiet = map.new()
     db.tend.refused = map.new()
     db.tend.next_projector = 0
@@ -1588,13 +1591,86 @@ fn install_projectors(mut db: Db, take registered: List[DeclaredProjector]) {
     let drop_flight = match view db.tend.flight {
         Some(flight) => match flight.work {
             WorkInstall(..) => false,
-            _ => option.is_some(projector_pin_of(flight.delta)),
+            _ => option.is_some(projector_pin_of(flight.delta))
+                || releases_revived_pin(db, previous, flight.delta),
         },
         None => false,
     }
     if drop_flight {
         db.tend.flight = None
     }
+    queue_unowned_pin_releases(mut db, previous)
+}
+
+// A Local projector of `projectors` owns the pins of both its image slots.
+fn owns_projector_pin(projectors: List[DeclaredProjector], name: String) -> bool {
+    for held in projectors {
+        if let Local = held.state.from {
+            let decl = held.state.decl.name
+            if pages.same_name(name, pages.projector_pin_name(decl, 0))
+                || pages.same_name(name, pages.projector_pin_name(decl, 1)) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// The registered declaration owns `name` and `previous` did not: a release of
+// it was queued when its projector was dropped, and its image may name it.
+fn revived_pin(db: Db, previous: List[DeclaredProjector], name: String) -> bool {
+    owns_projector_pin(db.projectors, name) && !owns_projector_pin(previous, name)
+}
+
+fn releases_revived_pin(db: Db, previous: List[DeclaredProjector], delta: HolderDelta) -> bool {
+    let RemovePins(slots) = delta else {
+        return false
+    }
+    let pins = pages.holder_pins(db.holders)
+    for slot in slots {
+        if slot < list.len(pins) {
+            let held = pins[slot]
+            if held.owner == ProjectorPin && revived_pin(db, previous, held.name) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+// Withdraws the queued releases of revived pins, then queues every projector
+// pin no Local projector of the registered declaration owns: each one held,
+// and the one a cut already published installs. They go in the cut class
+// under the stale-slot release's conditions (TEND-5).
+fn queue_unowned_pin_releases(mut db: Db, previous: List[DeclaredProjector]) {
+    let queued = replace(mut db.tend.pin_releases, list.new())
+    let mut kept: List[String] = list.new()
+    for name in queued {
+        if !revived_pin(db, previous, name) {
+            list.push(mut kept, clone(name))
+        }
+    }
+    let mut unowned: List[String] = list.new()
+    for held in pages.holder_pins(db.holders) {
+        if held.owner == ProjectorPin {
+            list.push(mut unowned, clone(held.name))
+        }
+    }
+    if let Some(flight) = db.tend.flight {
+        if let WorkInstall(..) = flight.work {
+            if let Some(take added) = projector_pin_of(flight.delta) {
+                list.push(mut unowned, take added)
+            }
+        }
+    }
+    for name in unowned {
+        if !owns_projector_pin(db.projectors, name)
+            && !contains_name(kept, name)
+            && !pin_release_in_flight(db, name) {
+            list.push(mut kept, clone(name))
+        }
+    }
+    db.tend.pin_releases = take kept
 }
 
 fn projector_owes(db: Db, held: DeclaredProjector) -> bool {

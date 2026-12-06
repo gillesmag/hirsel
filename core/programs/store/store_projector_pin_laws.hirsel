@@ -1,0 +1,415 @@
+// §1.14 "Driving" and TEND-9: the pins of a projector a re-declaration drops,
+// keeps or brings back, and a refused release cut. The fixture's "fixture"
+// projector is the one dropped; "whole" is always kept, so a rule that drops
+// every projector pin fails these laws too.
+
+// The fixture's declaration without the "fixture" projector: its projection
+// and tables stay, and "whole" keeps projecting the source.
+fn whole_only_projector(mut db: Db) -> Result[ProjectionDecl, Error] waits {
+    let mut d = declare(db, Open)?
+    let key = std.codec.key_u64()
+    let value = std.codec.of_u64()
+    let _ = projection(mut d, "fixture")?
+    let whole = projection(mut d, "whole")?
+    let source_decl = declare_table(mut d, "source", key, value)?
+    let source_table = finish(mut d, take source_decl)?
+    let second_decl = declare_table(mut d, "second", key, value)?
+    let _ = finish(mut d, take second_decl)?
+    let generation_key: std.codec.Key[(u32, u64)] = std.codec.key_of()
+    let slots: std.codec.Codec[Slot] = std.codec.of()
+    let image_decl = declare_table(mut d, "image", generation_key, slots)?
+    let _ = finish(mut d, take image_decl)?
+    let whole_decl = declare_table(mut d, "whole_image", generation_key, slots)?
+    let whole_table = finish(mut d, take whole_decl)?
+    let whole_folds: Fold[
+        Table[(u32, u64), Slot],
+        u64,
+        u64,
+        Error,
+    ] = Fold(
+        env: take whole_table,
+        apply: code.describe(projector_apply_law),
+        merge: code.describe(projector_merge_law),
+        drop: code.describe(projector_drop_law),
+    )
+    projector(
+        mut d,
+        whole,
+        source_table,
+        Local,
+        whole_folds,
+        Cadence(tail: 18446744073709551615u64, ratio: 0),
+        PROJECTOR_LAW_STEPS,
+    )?
+    let _ = seal(mut db, take d)?
+    Ok(take whole)
+}
+
+// The projector pins `db` holds are exactly the image pins of `owners`: one
+// per published image, at its slot, and no other.
+fn pins_are_images(db: Db, owners: List[ProjectionDecl]) -> Result[bool, Error] waits {
+    let mut wanted: List[String] = list.new()
+    for decl in owners {
+        let Some(image) = read_projection(db, decl)?.image else {
+            return Ok(false)
+        }
+        list.push(mut wanted, pages.projector_pin_name(decl.name, image.slot))
+    }
+    let mut seen = 0u64
+    for held in pages.holder_pins(db.holders) {
+        if held.owner == ProjectorPin {
+            if !contains_name(wanted, held.name) {
+                return Ok(false)
+            }
+            seen += 1
+        }
+    }
+    Ok(seen == list.len(wanted))
+}
+
+fn fixture_owners(fixture: ProjectorFixture, keep: bool) -> List[ProjectionDecl] {
+    let mut owners: List[ProjectionDecl] = list.new()
+    if keep {
+        list.push(mut owners, clone(fixture.decl))
+    }
+    list.push(mut owners, clone(fixture.whole))
+    owners
+}
+
+// Steps until a cut carrying the "fixture" projector's slot 1 pin has
+// published and not installed (a Directory cut), or, when `installed`, until
+// that pin is held while the image still names slot 0.
+fn drive_to_fixture_pin(mut db: Db, limits: Limits, installed: bool) -> Result[bool, Error] waits {
+    let wanted = pages.projector_pin_name("fixture", 1)
+    for _ in 0u64 .. 4096 {
+        let debt = tend(mut db, limits) ?=> projector_refusal
+        let published = match view db.tend.flight {
+            Some(flight) => match flight.work {
+                WorkInstall(..) => true,
+                _ => false,
+            },
+            None => false,
+        }
+        if !installed && published && pin_in_flight(db, wanted) {
+            return Ok(true)
+        }
+        if installed && option.is_some(owned_pin(db, ProjectorPin, wanted)) {
+            return Ok(true)
+        }
+        if idle(debt) {
+            return Ok(false)
+        }
+    }
+    Ok(false)
+}
+
+// A re-declaration that drops "fixture" (or, with `keep`, re-registers it)
+// while "fixture" holds its image pin and a pin of its next image: one in a
+// cut already published (Directory) or already installed (Tiered, whose cut
+// is one quantum). After the cuts that follow, every projector pin is the
+// image pin of a projector the declaration keeps, also after a reopen, and a
+// Snapshot taken before the re-declaration still reads its rows and tail.
+fn law_redeclared_projector_pins(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    keep: bool,
+    tiered: bool,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let options = if tiered {
+        let mut base = l70_open_options(300000000u64)?
+        base.compact_permille = 1001
+        base.probe_budget = 65536
+        l70_source_plan(base, 4096)
+    } else {
+        result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    }
+    let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
+    let mut db = open_funded(tasks, dir, c, r, clone(options))?
+    let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+    for key in 0u64 .. 6 {
+        bounded_put(mut db, fixture.source_table, key, key * 10)?
+    }
+    if tiered {
+        set_residency(mut db, fixture.source_table.id, Tiered)?
+    }
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let mut both: List[ProjectionDecl] = list.new()
+    list.push(mut both, clone(fixture.decl))
+    list.push(mut both, clone(fixture.whole))
+    if !pins_are_images(db, both)? {
+        fail("redeclared pins: both images did not publish with one pin each")
+    }
+    bounded_put(mut db, fixture.source_table, 2, 222)?
+    bounded_put(mut db, fixture.source_table, 10, 100)?
+    let held = snapshot(db)
+    let rd = reader(db)?
+    let before_tail = read_single_tail(
+        rd,
+        held,
+        fixture.decl,
+        fixture.source_table,
+        Some(PROJECTOR_LAW_STEPS),
+    )?
+    let mut expected_tail: List[(u64, Option[u64])] = list.new()
+    list.push(mut expected_tail, (2u64, Some(222u64)))
+    list.push(mut expected_tail, (10u64, Some(100u64)))
+    if before_tail != Some(clone(expected_tail)) {
+        fail("redeclared pins: the Snapshot's tail is not the two writes")
+    }
+    if !drive_to_fixture_pin(mut db, limits, tiered)? {
+        fail("redeclared pins: never held the next image's pin ahead of its publish")
+    }
+    if keep {
+        let _ = projector_fixture(mut db, Open, Own, cadence())?
+    } else {
+        let _ = whole_only_projector(mut db)?
+    }
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let _ = checkpoint(mut db)?
+    if !pins_are_images(db, fixture_owners(fixture, keep))? {
+        fail("a re-declaration left a projector pin no declared projector's image names")
+    }
+    bounded_put(mut db, fixture.source_table, 2, 999)?
+    let _ = checkpoint(mut db)?
+    if get(rd, held, fixture.source_table, 2)? != Some(222u64)
+        || get(rd, held, fixture.source_table, 10)? != Some(100u64) {
+        fail("redeclared pins: a Snapshot taken before the release lost its rows")
+    }
+    let after_tail = read_single_tail(
+        rd,
+        held,
+        fixture.decl,
+        fixture.source_table,
+        Some(PROJECTOR_LAW_STEPS),
+    )?
+    if after_tail != Some(take expected_tail) {
+        fail("redeclared pins: a Snapshot taken before the release lost its tail base")
+    }
+    close(take db)?
+    let mut reopened = open_funded(tasks, dir, c, r, options)?
+    if !pins_are_images(reopened, fixture_owners(fixture, keep))? {
+        fail("redeclared pins: reopen found a projector pin no image names")
+    }
+    close(take reopened)
+}
+
+// A projector the declaration drops releases its image pin and the pin of a
+// cut that already published; one it keeps reuses or releases that pin, and
+// a Snapshot taken before keeps its image (STORE-SPEC §1.14 "Driving").
+@test
+fn test_dropped_projector_releases_its_pins(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    law_redeclared_projector_pins(d, c, r, tasks, false, false)?
+    law_redeclared_projector_pins(d, c, r, tasks, false, true)?
+    law_redeclared_projector_pins(d, c, r, tasks, true, false)
+}
+
+// "fixture" is dropped and brought back before the release of its pins
+// installs: `at` 0 with the release still queued, 1 in a cut not yet
+// published, 2 in a cut already published. Before that install the pin its
+// image names is never released (0, 1); a release already published drops
+// it and the projector rebuilds (2). Either way every projector pin ends as
+// a declared projector's image pin and the image equals the source.
+fn law_revived_projector_pins(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    at: u64,
+) -> Result[(), Error] waits {
+    let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, disk_test_directory(d), c, r, options)?
+    let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+    for key in 0u64 .. 6 {
+        bounded_put(mut db, fixture.source_table, key, key * 10)?
+    }
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let Some(image) = read_projection(db, fixture.decl)?.image else {
+        fail("revived pins: the first image did not publish")
+    }
+    let named = pages.projector_pin_name("fixture", image.slot)
+    let _ = whole_only_projector(mut db)?
+    if at > 0 {
+        let mut reached = false
+        for _ in 0u64 .. 64 {
+            let _ = tend(mut db, limits) ?=> projector_refusal
+            let published = match view db.tend.flight {
+                Some(flight) => match flight.work {
+                    WorkInstall(..) => true,
+                    _ => false,
+                },
+                None => false,
+            }
+            if pin_release_in_flight(db, named) && published == (at == 2) {
+                reached = true
+                break
+            }
+        }
+        if !reached {
+            fail("revived pins: the release never reached its cut stage \(at)")
+        }
+    }
+    let revived = projector_fixture(mut db, Open, Own, cadence())?
+    for _ in 0u64 .. 4096 {
+        let debt = tend(mut db, limits) ?=> projector_refusal
+        if at < 2 {
+            let Some(now) = read_projection(db, revived.decl)?.image else {
+                fail("revived pins: the image is gone")
+            }
+            if !option
+                .is_some(owned_pin(
+                db,
+                ProjectorPin,
+                pages.projector_pin_name("fixture", now.slot),
+            )) {
+                fail("a revived projector's image lost its pin to a release queued while dropped")
+            }
+        }
+        if idle(debt) {
+            break
+        }
+    }
+    if !pins_are_images(db, fixture_owners(revived, true))? {
+        fail("revived pins: a projector pin no image names is left")
+    }
+    if !projection_matches_rebuild(mut db, revived, 32)? {
+        fail("revived pins: the image differs from its source")
+    }
+    close(take db)
+}
+
+@test
+fn test_revived_projector_keeps_its_image_pin(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    for at in 0u64 .. 3 {
+        law_revived_projector_pins(d, c, r, tasks, at)?
+    }
+    Ok(())
+}
+
+// Refuses a cut at its MANIFEST seal, as an allocation the cut cannot make.
+fn refusing_seal(mut raw: Bytes, context: format.DiskContext, fence: u32) -> Result[(), Error] {
+    let _ = (list.len(raw), context, fence)
+    Error(Full(Allocation(Capacity(requested: 1, available: 0))))
+}
+
+// Runs the queued release of `name` to its Pin through `tend`, then refuses
+// the cut at its seal. The release is dropped with the cut: the pin stays,
+// no cut is due, and no projector is refused.
+fn refuse_release(mut db: Db, limits: Limits, name: String) -> Result[(), Error] waits {
+    let mut cut_pinned = false
+    for _ in 0u64 .. 64 {
+        let _ = tend(mut db, limits) ?=> projector_refusal
+        if pin_release_in_flight(db, name) {
+            cut_pinned = true
+            break
+        }
+    }
+    if !cut_pinned {
+        fail("TEND-9 release: the release cut never pinned")
+    }
+    let mut none: Option[Map[u64, page_layout.PagePtr]] = None
+    match finish_cut_flight(mut db, refusing_seal, mut none) {
+        Error(Full(Allocation(_))) => (),
+        _ => fail("TEND-9 release: the injected seal did not refuse the cut"),
+    }
+    if option.is_some(db.tend.flight)
+        || list.len(db.tend.pin_releases) != 0
+        || !option.is_some(owned_pin(db, ProjectorPin, name)) {
+        fail("TEND-9 release: a refused release cut kept its release or lost its pin")
+    }
+    if cut_due(db) || map.len(db.tend.refused) != 0 {
+        fail("TEND-9 release: a refused release cut is due again at once or refused a projector")
+    }
+    Ok(())
+}
+
+// TEND-9: a refused release cut drops its queued release without disabling
+// the projector. A stale-slot release is re-queued by the projector's next
+// publish; a dropped projector's release by the next seal (or reopen).
+@test
+fn test_refused_release_cut_drops_its_release(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let limits = Limits(rows: 16, byte_limit: 65536, postings: 4096)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    // A stale-slot release.
+    {
+        let mut db = open_funded(tasks, disk_test_directory(d), c, r, options)?
+        let single = single_projector_fixture(mut db, Migrate, cadence())?
+        bounded_put(mut db, single.source_table, 1, 10)?
+        project_until_idle(mut db, limits)?
+        let _ = tend_until_idle(mut db)?
+        bounded_put(mut db, single.source_table, 2, 20)?
+        let stale = pages.projector_pin_name("fixture", 0)
+        let mut queued = false
+        for _ in 0u64 .. 4096 {
+            let _ = tend(mut db, limits) ?=> projector_refusal
+            if contains_name(db.tend.pin_releases, stale) {
+                queued = true
+                break
+            }
+        }
+        if !queued {
+            fail("TEND-9 release: the second publish did not queue the stale slot")
+        }
+        refuse_release(mut db, limits, stale)?
+        let seq = file_seq(db)
+        for _ in 0u64 .. 8 {
+            let debt = tend(mut db, limits) ?=> projector_refusal
+            if let Cut(_) = debt.did {
+                fail("TEND-9 release: the dropped release ran another cut")
+            }
+        }
+        if file_seq(db) != seq {
+            fail("TEND-9 release: the dropped release rotated a segment")
+        }
+        bounded_put(mut db, single.source_table, 3, 30)?
+        project_until_idle(mut db, limits)?
+        let _ = tend_until_idle(mut db)?
+        let mut owners: List[ProjectionDecl] = list.new()
+        list.push(mut owners, clone(single.decl))
+        if !pins_are_images(db, owners)? {
+            fail("TEND-9 release: the next publish did not leave the image's pin alone")
+        }
+        close(take db)?
+    }
+    // A dropped projector's release.
+    {
+        let mut db = open_funded(tasks, disk_test_directory(d), c, r, options)?
+        let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+        bounded_put(mut db, fixture.source_table, 1, 10)?
+        project_until_idle(mut db, limits)?
+        let _ = tend_until_idle(mut db)?
+        let Some(image) = read_projection(db, fixture.decl)?.image else {
+            fail("TEND-9 release: the dropped projector's image did not publish")
+        }
+        let _ = whole_only_projector(mut db)?
+        refuse_release(mut db, limits, pages.projector_pin_name("fixture", image.slot))?
+        let _ = whole_only_projector(mut db)?
+        let _ = tend_until_idle(mut db)?
+        if !pins_are_images(db, fixture_owners(fixture, false))? {
+            fail("TEND-9 release: the next seal did not release the dropped projector's pin")
+        }
+        close(take db)?
+    }
+    Ok(())
+}

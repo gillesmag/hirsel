@@ -769,3 +769,142 @@ fn projector_stale_pin_release_survives_power_cut_at_each_stage(
     }
     Ok(())
 }
+
+// `point == 0` cuts power right after the seal that drops "fixture", before
+// the release cut's Pin runs; `point == 1 .. O5_STAGES + 1` cuts power after
+// stage `point - 1` of the cut releasing the dropped projector's pin. A
+// Snapshot taken before the drop is read at the point, before the cut.
+fn o5_drop_cut_point(tasks: Tasks, point: u64) -> Result[bool, Error] waits {
+    let (c, _) = provide.clock(0, 0)
+    let r = provide.random(3940 + point)
+    let mut options = csim_publication_options()
+    let narrow = Limits(rows: 1, byte_limit: 4096, postings: 4096)
+    let quick = Cadence(tail: 1, ratio: 1)
+    let (
+        root,
+        server,
+    ) = sim_disk_mount(tasks, c, std.sim.fs.new(), std.sim.world.plan(3950 + point), 16777216)
+    let dir = csim_publication_set_up(root, "store")?
+    let mut db = open_funded(tasks, dir, c, r, options)?
+    let fixture = projector_fixture(mut db, Migrate, Own, quick)?
+    for key in 0u64 .. 6 {
+        bounded_put(mut db, fixture.source_table, key, key)?
+    }
+    project_until_idle(mut db, narrow)?
+    if let Error(_) = tend_until_idle(mut db) {
+        fail("O5 drop: initial publish did not settle")
+    }
+    let Some(image) = read_projection(db, fixture.decl)?.image else {
+        fail("O5 drop: the dropped projector's image did not publish")
+    }
+    let dropped = pages.projector_pin_name("fixture", image.slot)
+    bounded_put(mut db, fixture.source_table, 3, 33)?
+    let held = snapshot(db)
+    let rd = reader(db)?
+    let mut tail: List[(u64, Option[u64])] = list.new()
+    list.push(mut tail, (3u64, Some(33u64)))
+    let _ = whole_only_projector(mut db)?
+    let mut reached = point == 0
+    if point > 0 {
+        let target = point - 1
+        let mut started = false
+        let mut installed = false
+        for _ in 0u64 .. 4096 {
+            let debt = tend(mut db, narrow) ?=> projector_refusal
+            if !started {
+                if pin_release_in_flight(db, dropped) {
+                    started = true
+                    if target == o5_stage_rank(Pin) {
+                        reached = true
+                        break
+                    }
+                }
+                if idle(debt) {
+                    break
+                }
+                continue
+            }
+            if let Cut(Install) = debt.did {
+                installed = true
+            }
+            let ran = match debt.did {
+                Cut(done) => o5_stage_rank(done) == target,
+                Removed(n) => installed && n > 0 && target == o5_stage_rank(Remove),
+                _ => false,
+            }
+            if ran {
+                reached = true
+                break
+            }
+            if idle(debt) {
+                break
+            }
+        }
+    }
+    if !reached {
+        close(take db)?
+        let _ = sim_disk_unmount(take root, take server)
+        return Ok(false)
+    }
+    if get(rd, held, fixture.source_table, 3)? != Some(33u64)
+        || read_single_tail(
+            rd,
+            held,
+            fixture.decl,
+            fixture.source_table,
+            Some(PROJECTOR_LAW_STEPS),
+        )?
+            != Some(take tail) {
+        fail("O5 drop: a Snapshot taken before the drop lost its image at point \(point)")
+    }
+    drop(take db)
+    let mut crashed = sim_disk_unmount(take root, take server)
+    let mut plan = std.sim.world.plan(3960 + point)
+    std.sim.fs.crash(mut crashed, mut plan)
+    let (
+        again,
+        restarted,
+    ) = sim_disk_mount(tasks, c, take crashed, std.sim.world.plan(3970 + point), 16777216)
+    let dir_again = host.open_dir(again, "store") ?=> Io
+    options.create = false
+    let mut reopened = open_funded(tasks, dir_again, c, r, options)?
+    if point >= o5_stage_rank(Publish) + 1
+        && option.is_some(owned_pin(reopened, ProjectorPin, dropped)) {
+        fail("O5 drop: a published release kept the dropped pin at point \(point)")
+    }
+    let whole = whole_only_projector(mut reopened)?
+    project_until_idle(mut reopened, narrow)?
+    if let Error(_) = tend_until_idle(mut reopened) {
+        fail("O5 drop: resumed store did not return to idle at point \(point)")
+    }
+    let mut owners: List[ProjectionDecl] = list.new()
+    list.push(mut owners, take whole)
+    if !pins_are_images(reopened, owners)? {
+        fail("O5 drop: a pin no declared projector owns remained at point \(point)")
+    }
+    if !o5_packs_listed(reopened, dir_again)? {
+        fail("O5 drop: pack file leaked after power cut at point \(point)")
+    }
+    close(take reopened)?
+    let _ = sim_disk_unmount(take again, take restarted)
+    Ok(true)
+}
+
+// O5 (STORE-SPEC §1.14 "Driving", TEND-5): power cut after the seal that
+// drops a projector and after each stage of the cut releasing its pin. After
+// recovery and the same declaration, no pin remains that no projector owns.
+@test
+fn dropped_projector_release_survives_power_cut_at_each_stage(
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let mut missed = string.new()
+    for point in 0u64 .. O5_STAGES + 1 {
+        if !o5_drop_cut_point(tasks, point)? {
+            missed = string.from("\(missed) \(point)")
+        }
+    }
+    if string.byte_len(missed) != 0 {
+        fail("O5 drop: the release cut never reached points\(missed)")
+    }
+    Ok(())
+}
