@@ -190,7 +190,6 @@ fn run_local_bucket_law(
         random: random,
         net: net,
         telemetry: trace_sink,
-        watch: None,
     )
     let made = match local.local(local.doorway(), take settings, take cfg) {
         Ok(take h) => take h,
@@ -480,7 +479,6 @@ fn test_local_bucket_janitor_frees_cut_place(
         random: random,
         net: net,
         telemetry: trace_sink,
-        watch: None,
     )
     let outcome = match local.local(local.doorway(), take settings, take cfg) {
         Ok(take made) => {
@@ -540,7 +538,6 @@ fn bucket_host(
         random: random,
         net: net,
         telemetry: trace_sink,
-        watch: None,
     )
     local.local(local.doorway(), take settings, take cfg)
 }

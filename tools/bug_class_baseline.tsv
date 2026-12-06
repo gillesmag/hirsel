@@ -1,9 +1,5 @@
 # Unjustified sites known on main. Delete a row when its site is fixed or justified.
 # rule	path	call	owner: what a dropped send or an unbounded read loses
-try-send-drop	core/programs/platform/local-shards.hirsel	conn.try_send(to, PinAnswered(guard.req, take answer))	Runtime: PinAnswered: the pin answer to the waiting shard
-try-send-drop	core/programs/platform/local-shards.hirsel	conn.try_send(guard.done, PinTaskDone(guard.req))	Runtime: PinTaskDone: the shard never learns the pin task ended
-try-send-drop	core/programs/platform/local.hirsel	channel.try_send(w, Up(string.from(name)))	Runtime: Up/Down watcher event: the watcher misses a program load or unload
-try-send-drop	core/programs/platform/local.hirsel	channel.try_send(w, Down(take unloaded))	Runtime: Up/Down watcher event: the watcher misses a program load or unload
 try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send(done, ConnectRouteErr(op_id, attempt_id, take err))	S&R: Connect* completion: the actor never learns the connect finished
 try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send( done, ConnectOk(op_id, attempt_id, take handshaked, take resolved_route), )	S&R: Connect* completion: the actor never learns the connect finished
 try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))	S&R: Connect* completion: the actor never learns the connect finished

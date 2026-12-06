@@ -48,9 +48,6 @@ pub type Marks: codec + send {
 // Seeds a new session's store, migrated and open, before its group is added.
 pub type Seed = own[send] fn(mut store.Db) -> Result[(), String] waits
 
-// Up: a child reached Ready and the host accepted it. Down: a child ended.
-pub type Change: send = Up(String) | Down(Unloaded)
-
 pub type PinProof = runner.PinProof
 
 // A bounded projection over a live Place's named pin, run inside the Place's shard unit
@@ -113,7 +110,6 @@ pub type Config[T: cross]: send {
     random: Random,
     net: Net,
     telemetry: Telemetry,
-    watch: Option[Sender[Change]],
 }
 
 pub opaque type Local {
@@ -293,7 +289,6 @@ type Actor {
     tasks: Tasks,
     clock: Clock,
     random: Random,
-    watch: Option[Sender[Change]],
     kids: List[Kid],
     serving: Map[String, launcher.Child],
     routes: List[(String, AccessReply)],
@@ -958,11 +953,6 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
         if let Some(id) = id_of(name) {
             count_up(mut a, id)
         }
-        if let Some(w) = a.watch {
-            // Wake/observer-only notice: optional lifecycle watch feed must never block the actor
-            // on a slow or closed observer.
-            let _ = channel.try_send(w, Up(string.from(name)))
-        }
     }
     let reqs = apply_events(mut a, take events)
     apply(mut a, take reqs)
@@ -1043,15 +1033,10 @@ fn on_down(mut a: Actor, i: u64, take ended: Result[runner.Ended, runner.StartEr
     let unloaded = Unloaded(name: string.from(name), ended: clone(ended))
     answer_unloads(mut a, name, Ok(clone(unloaded)))
     if a.halting {
-        list.push(mut a.unloaded, clone(unloaded))
+        list.push(mut a.unloaded, take unloaded)
     }
     if let Some(id) = id_of(name) {
         count_down(mut a, id)
-    }
-    if let Some(w) = a.watch {
-        // Wake/observer-only notice: optional lifecycle watch feed must never block the actor on
-        // a slow or closed observer.
-        let _ = channel.try_send(w, Down(take unloaded))
     }
     let reqs = apply_events(mut a, take events)
     apply(mut a, take reqs)
@@ -1271,7 +1256,6 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         random: random,
         net: net,
         telemetry: telemetry,
-        watch: take watch,
     ) = take config
     let Partition(
         backing: take backing,
@@ -1385,7 +1369,6 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
         tasks: tasks,
         clock: clock,
         random: random,
-        watch: take watch,
         kids: list.new(),
         serving: map.new(),
         routes: list.new(),

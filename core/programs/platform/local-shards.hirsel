@@ -156,18 +156,18 @@ type RunningPlace {
     writer: Option[runner.LiveWriter],
 }
 
-resource type PinReplyGuard {
+// Wakes the shard once a pin task ends, by any path, failure included. By then the task's
+// answer, or the closed empty slot of a task that has none, waits in its settle slot.
+resource type PinWake {
     req: u64,
-    events: Option[Client[runner.PlaceEvent]],
-    fallback: Option[Shared[runner.LivePinResult]],
-    done: Client[ShardCommand],
+    wake: Client[ShardCommand],
 } drop(guard) {
-    if let Some(take to) = replace(mut guard.events, None) {
-        if let Some(take answer) = replace(mut guard.fallback, None) {
-            let _ = conn.try_send(to, PinAnswered(guard.req, take answer))
-        }
-    }
-    let _ = conn.try_send(guard.done, PinTaskDone(guard.req))
+    wake_shard(guard.wake, guard.req)
+}
+
+fn wake_shard(wake: Client[ShardCommand], req: u64) {
+    // wake-only: the outcome sits in the task's settle slot, and a full inbox already holds a command after which the shard settles every ended pin task
+    let _ = conn.try_send(wake, PinTaskDone(req))
 }
 
 type PinProjectJob: send {
@@ -175,9 +175,16 @@ type PinProjectJob: send {
     reader: store.Reader,
     snap: store.Snapshot,
     read: PinRead,
-    events: Client[runner.PlaceEvent],
-    fallback: Shared[runner.LivePinResult],
-    done: Client[ShardCommand],
+    // This task's own cap-1 slot, for its one answer.
+    settle: Sender[Shared[runner.LivePinResult]],
+    wake: Client[ShardCommand],
+}
+
+// A projection the shard spawned: its op and the slot its answer arrives in.
+type PinTask {
+    req: u64,
+    task: Task[()],
+    settled: Receiver[Shared[runner.LivePinResult]],
 }
 
 fn pin_result(take answer: runner.LivePinAnswer) -> Shared[runner.LivePinResult] {
@@ -190,27 +197,53 @@ fn run_pin_project(take job: PinProjectJob) -> () waits {
         reader: take reader,
         snap: take snap,
         read: take r,
-        events: take events,
-        fallback: take fallback,
-        done: take done,
+        settle: take settle,
+        wake: take wake,
     ) = take job
-    let mut guard = match PinReplyGuard(
-        req: req,
-        events: Some(take events),
-        fallback: Some(take fallback),
-        done: take done,
-    ) {
+    let spare = conn.client(wake)
+    let guard = match PinWake(req: req, wake: take wake) {
         Ok(take g) => take g,
-        Error((_, _)) => return,
+        Error(_) => {
+            wake_shard(spare, req)
+            return
+        },
     }
+    let _ = take spare
     let answer: runner.LivePinAnswer = match code.callable(r.read)(reader, snap, clone(r.arg)) {
         Ok(take out) => PinProjected(take out),
         Error(take why) => PinFailed(PinStore(take why)),
     }
-    if let Some(take to) = replace(mut guard.events, None) {
-        let event: runner.PlaceEvent = PinAnswered(req, pin_result(take answer))
-        let _ = conn.send(to, take event)
+    // The slot is this task's own and takes its one answer; Closed means the shard has ended.
+    match channel.try_send(settle, pin_result(take answer)) {
+        Ok(()) => (),
+        Error(Closed(_)) => (),
+        Error(Full(_)) => assert(false),
     }
+    let _ = take guard
+}
+
+// Answers each ended pin task's op and joins the task: with the answer it left in its slot,
+// or PinCapacity for a task that ended without one (it ran out of its budget or failed).
+// False once `events` has closed.
+fn settle_pins(mut pins: List[PinTask], events: Client[runner.PlaceEvent]) -> bool waits {
+    let mut i = 0u64
+    while i < list.len(pins) {
+        let polled = channel.try_receive(pins[i].settled)
+        let answer = match take polled {
+            Ok(take answer) => take answer,
+            Error(Closed) => pin_result(PinFailed(PinCapacity)),
+            Error(Empty) => {
+                i += 1u64
+                continue
+            },
+        }
+        let PinTask(req: req, task: take spawned, ..) = list.remove(mut pins, i)
+        let _ = task.join(take spawned)
+        if let Error(_) = conn.send(events, PinAnswered(req, take answer)) {
+            return false
+        }
+    }
+    true
 }
 
 type Operated[G: send, H: shareable + inert + send, S: send, A: shareable + send]: send {
@@ -467,9 +500,19 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
     }
     let _ = take ready
     let mut running: List[RunningPlace] = list.with_capacity(max_places)
-    let mut pin_tasks: List[(u64, Task[()])] = list.new()
+    let mut pin_tasks: List[PinTask] = list.new()
     let mut front_left = shard.front_room
     while let Ok(take cmd) = conn.receive(commands) {
+        // Every command but Shutdown first answers the pin tasks that have ended, so a
+        // dropped PinTaskDone wake is made up by the command that filled the inbox. On
+        // Shutdown the actor answers the open pin ops itself.
+        let stopping = match view cmd {
+            Shutdown => true,
+            _ => false,
+        }
+        if !stopping && !settle_pins(mut pin_tasks, events) {
+            return
+        }
         match take cmd {
             Start(take launch) => {
                 let job = launch.job
@@ -587,15 +630,20 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                         match runner.live_open_pin(live, string.from(name), expected) {
                             Ok((take reader, take snap)) => {
                                 let copied = PinRead(arg: clone(r.arg), read: r.read)
-                                let fallback = pin_result(PinFailed(PinCapacity))
+                                let (
+                                    settle,
+                                    settled,
+                                ): (
+                                    Sender[Shared[runner.LivePinResult]],
+                                    Receiver[Shared[runner.LivePinResult]],
+                                ) = channel.new(1u64)
                                 let job_arg = PinProjectJob(
                                     req: req,
                                     reader: take reader,
                                     snap: take snap,
                                     read: take copied,
-                                    events: conn.client(events),
-                                    fallback: take fallback,
-                                    done: conn.client(to),
+                                    settle: take settle,
+                                    wake: conn.client(to),
                                 )
                                 match task.try_spawn(
                                     tasks,
@@ -605,7 +653,14 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                                 ) {
                                     Ok(
                                         take spawned,
-                                    ) => list.push(mut pin_tasks, (req, take spawned)),
+                                    ) => list.push(
+                                        mut pin_tasks,
+                                        PinTask(
+                                            req: req,
+                                            task: take spawned,
+                                            settled: take settled,
+                                        ),
+                                    ),
                                     Error(_) => {
                                         let _ = conn.send(
                                             events,
@@ -624,17 +679,11 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                     },
                 }
             },
-            PinTaskDone(req) => {
-                for i in 0u64 .. list.len(pin_tasks) {
-                    if pin_tasks[i].0 == req {
-                        let (_, take spawned) = list.remove(mut pin_tasks, i)
-                        let _ = task.join(take spawned)
-                        break
-                    }
-                }
-            },
+            // A wake: the settle above has answered the task that sent it.
+            PinTaskDone(_) => (),
             Shutdown => {
-                while let Some((_, take spawned)) = list.pop(mut pin_tasks) {
+                while let Some(take pin) = list.pop(mut pin_tasks) {
+                    let PinTask(task: take spawned, ..) = take pin
                     let _ = task.join(take spawned)
                 }
                 return

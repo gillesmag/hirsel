@@ -134,7 +134,7 @@ pub fn law_local_workdir_held_once(
     )
     let wake_ino = dir_inode(proc, wake_dir, local.name_of(A))
     let mut woke = true
-    for _ in 0u64 .. 4u64 {
+    for i in 0u64 .. 4u64 {
         match local.route(wake.door, A) {
             Ok(take lease) => {
                 let _ = take lease
@@ -143,11 +143,12 @@ pub fn law_local_workdir_held_once(
                 woke = false
             },
         }
-        if let Up(_) = next_change(wake.changes) {} else {
-            woke = false
-        }
-        if let Down(_) = next_change(wake.changes) {} else {
-            woke = false
+        // The routed child idles out before the next route wakes another.
+        match local.await_down(wake.door, A, i) {
+            Ok(downs) if downs == i + 1u64 => (),
+            _ => {
+                woke = false
+            },
         }
     }
     let wake_held = host_held(proc, wake_ino)
