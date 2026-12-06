@@ -70,6 +70,10 @@ impl CachedBody {
 /// Verified facts retained between builds or serving admissions in one dev session.
 #[derive(Default)]
 pub struct DevFrames {
+    /// The compiler every fact below was checked by. Layout, WF and value
+    /// hashing are its rules, so a fact replays only under the same compiler;
+    /// admitting under another starts from no facts.
+    compiler: Option<CompilerIdentity>,
     groups: BTreeMap<Key, Group>,
     bodies: BTreeMap<Key, CachedBody>,
     annexes: BTreeMap<(Key, Key), AnnexSummary>,
@@ -788,7 +792,8 @@ impl DevFrames {
         root: ContentHash,
         limits: &super::AdmissionLimits,
     ) -> Result<VerifiedRelease, AdmissionError> {
-        super::prepared::admit_local_with_verifier::<false>(
+        self.checked_by(compiler);
+        let verified = super::prepared::admit_local_with_verifier::<false>(
             store,
             root,
             limits,
@@ -799,7 +804,19 @@ impl DevFrames {
                 reread: !store.is_cache(),
                 hold: false,
             },
-        )
+        );
+        self.compiler = Some(compiler);
+        verified
+    }
+
+    /// Drop every fact a different compiler checked.
+    fn checked_by(&mut self, compiler: CompilerIdentity) {
+        if self.compiler != Some(compiler) {
+            *self = Self {
+                compiler: Some(compiler),
+                ..Self::default()
+            };
+        }
     }
 
     pub(crate) fn admit(
@@ -808,7 +825,8 @@ impl DevFrames {
         store: &CodeStore,
         root: ContentHash,
     ) -> Result<VerifiedRelease, AdmissionError> {
-        super::prepared::admit_local_with_verifier::<true>(
+        self.checked_by(compiler);
+        let verified = super::prepared::admit_local_with_verifier::<true>(
             store,
             root,
             &limits::local_admission_limits(),
@@ -819,6 +837,8 @@ impl DevFrames {
                 reread: !store.is_cache(),
                 hold: true,
             },
-        )
+        );
+        self.compiler = Some(compiler);
+        verified
     }
 }

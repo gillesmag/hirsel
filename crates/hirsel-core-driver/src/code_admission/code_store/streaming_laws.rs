@@ -292,13 +292,26 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     use crate::meter::trace;
     use hirsel_core_ir::address::{Group, Member};
     use hirsel_core_ir::release_recipe::InlineGroup;
+    use hirsel_core_ir::{StaticValue, static_data};
 
     let mut recipe = Fixture::new("entry").recipe;
     let mut items: Vec<PackItem> = Vec::new();
     let mut next = None;
     let mut entry = None;
     let mut leaf = None;
+    // The leaf reads one computed constant (PROG-10); its group binds the
+    // value's claim, and the recipe carries the value object.
+    let mut constant = None;
+    let claim_of = |module: &hirsel_core_ir::Module, value: &StaticValue| {
+        let hirsel_core_ir::Static::Computed { ty, .. } = &module.statics[0] else {
+            unreachable!("the leaf's first static is its constant")
+        };
+        let recipes = hirsel_core_layout::compute(&module.types).unwrap();
+        let closure = static_data::value_closure(module, ty).unwrap();
+        static_data::value_hash(closure, ty, value, &module.types, &recipes)
+    };
     for i in (0..40).rev() {
+        let is_leaf = next.is_none();
         let name = if i == 0 {
             "entry".to_owned()
         } else {
@@ -311,10 +324,26 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
             writeln!(src, "fn f1 = n1 g0 extern").unwrap();
             vec![Binding::External(next)]
         } else {
-            writeln!(src, "fn f0 = n0 g0 {{\nb0:\n  return\n}}").unwrap();
+            src = src.replacen(
+                "core v1\n",
+                "core v1\nstatic d0 = computed u64 app@1/main/limit\n",
+                1,
+            );
+            writeln!(
+                src,
+                "fn f0 = n0 g0 {{\nb0:\n  v0: ptr = static d0\n  return\n}}"
+            )
+            .unwrap();
             vec![]
         };
         let module = hirsel_core_ir::text::parse(&src).unwrap();
+        let slots = if is_leaf {
+            let claim = claim_of(&module, &StaticValue::Bits(5));
+            constant = Some(claim);
+            vec![Binding::Value(claim)]
+        } else {
+            slots
+        };
         let sources = hirsel_core_ir::source::SourceMap::default();
         let (encoded, mut annex) =
             hirsel_core_ir::normal::encode_with_annex(&module, FuncId(0), &sources.positions());
@@ -334,7 +363,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
             hash: ObjectKind::Body.hash(&encoded.bytes),
             len: encoded.bytes.len() as u64,
         };
-        if slots.is_empty() {
+        if is_leaf {
             leaf = Some(body.hash);
         }
         let annex_ref = ObjectRef {
@@ -381,6 +410,16 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         recipe.packs = packs.iter().map(|(pack, _)| *pack).collect();
     };
     publish_packs(&mut recipe, &items);
+    let claim = constant.unwrap();
+    let value_object = |value: &StaticValue| {
+        store
+            .put(
+                ObjectKind::Value,
+                &static_data::encode_value_object(claim, value),
+            )
+            .unwrap()
+    };
+    recipe.values = vec![value_object(&StaticValue::Bits(5))];
     let put = |recipe: &hirsel_core_ir::release_recipe::Recipe| {
         store
             .put(ObjectKind::Recipe, &recipe.encode())
@@ -389,8 +428,9 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     };
     let root = put(&recipe);
     let limits = crate::code_admission::limits::local_admission_limits();
+    let compiler = std::cell::Cell::new(COMPILER);
     let cold = |root| {
-        admit_local(COMPILER, &store, root, &limits, &NativeSemantics)
+        admit_local(compiler.get(), &store, root, &limits, &NativeSemantics)
             .map(|v| v.body_count())
             .map_err(|e| format!("{e:?}"))
     };
@@ -398,21 +438,23 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     let mut resident = |root| {
         trace::begin();
         let verdict = frames
-            .admit(COMPILER, &store, root)
+            .admit(compiler.get(), &store, root)
             .map(|v| v.body_count())
             .map_err(|e| format!("{e:?}"));
         let work = [
             "admission packs reused",
             "admission packs decoded",
             "admission packed pairs replayed",
+            "admission constant pairs replayed",
         ]
         .map(trace::work);
         (verdict, work)
     };
 
     // The Serve entry's chunk replays too: the session kept the entry's decode.
-    assert_eq!(resident(root), (Ok(40), [0, 4, 0]));
-    assert_eq!(resident(root), (Ok(40), [4, 0, 0]));
+    // The leaf's constant slot binds again without its decode.
+    assert_eq!(resident(root), (Ok(40), [0, 4, 0, 0]));
+    assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
 
     // A member whose annex differs from the pack's row: the table differs, so
     // the pack decodes and refuses exactly as a cold verifier does. The failed
@@ -423,7 +465,7 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     let refusal = cold(tampered);
     assert!(refusal.is_err());
     assert_eq!(resident(tampered).0, refusal);
-    assert_eq!(resident(root), (Ok(40), [4, 0, 0]));
+    assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
 
     let entry_pack = recipe
         .bodies
@@ -465,12 +507,33 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
     assert_eq!(resident(wrong_member).0, refusal);
     // The decoded edited chunk replays its nine reusable members; the three
     // untouched chunks replay whole.
-    let work = [3, 1, 9];
+    let work = [3, 1, 9, 1];
     edit.bodies[index].annex = annex_ref;
     let edited_root = put(&edit);
     assert_eq!(cold(edited_root), Ok(40));
     assert_eq!(resident(edited_root), (Ok(40), work));
     assert_eq!(resident(root), (Ok(40), work));
+
+    // An input of the leaf's constant-slot pair other than its body and annex
+    // changes: the replay misses and the verdict is the cold verifier's.
+    // The value object its claim names holds another value.
+    let mut rebound = recipe.clone();
+    rebound.values = vec![value_object(&StaticValue::Bits(6))];
+    let rebound = put(&rebound);
+    let refusal = cold(rebound);
+    assert!(refusal.is_err());
+    assert_eq!(resident(rebound), (refusal, [4, 0, 0, 0]));
+    assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
+    // Another compiler checks the same recipe from no facts, and the facts it
+    // leaves are not this compiler's.
+    compiler.set(hirsel_core_ids::CompilerIdentity::new(
+        ContentHash::of_bytes(b"another compiler"),
+    ));
+    assert_eq!(cold(root), Ok(40));
+    assert_eq!(resident(root), (Ok(40), [0, 4, 0, 0]));
+    compiler.set(COMPILER);
+    assert_eq!(resident(root), (Ok(40), [0, 4, 0, 0]));
+    assert_eq!(resident(root), (Ok(40), [4, 0, 0, 1]));
 
     // Durable bytes of a replayable pack changed on disk: still refused.
     let entry = recipe

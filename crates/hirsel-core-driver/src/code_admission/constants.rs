@@ -87,6 +87,7 @@ pub(super) fn bind_constant_slots(
         if let Some(fact) = &fact
             && frames.bound_before(fact)
         {
+            crate::meter::trace::count("admission constant pairs replayed", 1);
             for (_, object) in &fact.1 {
                 require_object(closure, ObjectKind::Value, *object)?;
             }
