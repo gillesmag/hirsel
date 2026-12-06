@@ -301,6 +301,14 @@ mod tests {
                 },
             )
         };
+        // docs/recording.md's TLS_CONNECT success payload: the protocol after
+        // its length byte (none), the 32-byte peer digest, then the binding
+        // after its length byte.
+        let mut payload = vec![0];
+        payload.extend([7; 32]);
+        payload.push(64);
+        payload.extend(1..=64u8);
+        assert_eq!(out.payload, payload);
         let mut replayed = Binding::default();
         let mut peer_out = [0; 32];
         let mut replay = connect(&raw mut replayed, &raw mut protocol, &raw mut peer_out);
