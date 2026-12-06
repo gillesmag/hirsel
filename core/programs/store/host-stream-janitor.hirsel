@@ -179,7 +179,8 @@ type CollectingStep = CollectingSkipped | CollectingReady | CollectingResumable(
 // resumes the won election's fence probe), else checks with a register GET
 // that this incarnation is still current, then takes one rebuild step from
 // the cursor (§12.11.7 steps 3–5, §12.11.8 rebuild steps). A step that made no
-// progress, and every other failure, is returned.
+// progress, and every other failure, is returned; the phase then still names
+// the cursor, so pins are never taken as rebuilt before the rebuild is done.
 fn stream_collecting_advance(
     mut lane: StreamLane,
     mut progress: CollectingProgress,
@@ -188,7 +189,9 @@ fn stream_collecting_advance(
     now: u64,
     deadline: u64,
 ) -> Result[CollectingStep, types.Failure] waits {
-    match progress.phase {
+    // Whether this step landed the old incarnation's TERM: that is progress
+    // even when the rebuild step after it resolves nothing.
+    let fenced = match progress.phase {
         CollectingElect => {
             let before = stream_fence_bracket(lane)
             let elected = stream_elect_with_check(mut lane, mut client, true, trigger, deadline)
@@ -212,8 +215,12 @@ fn stream_collecting_advance(
                     return Ok(CollectingResumable(take problem))
                 },
             }
+            true
         },
-        CollectingRebuild(_) => stream_holder_current(mut lane, mut client, deadline)?,
+        CollectingRebuild(_) => {
+            stream_holder_current(mut lane, mut client, deadline)?
+            false
+        },
         CollectingRebuilt => {
             stream_holder_current(mut lane, mut client, deadline)?
             return Ok(CollectingReady)
@@ -231,11 +238,21 @@ fn stream_collecting_advance(
         mut cursor,
         now,
         deadline,
-    )?
+    )
     match take stepped {
-        None => Ok(CollectingReady),
-        Some(take problem) => {
+        Ok(None) => Ok(CollectingReady),
+        Ok(Some(take problem)) => {
             progress.phase = CollectingRebuild(take cursor)
+            Ok(CollectingResumable(take problem))
+        },
+        Error(take problem) => {
+            progress.phase = CollectingRebuild(take cursor)
+            if !fenced {
+                return Error(take problem)
+            }
+            let Remote(Retriable(_)) = view problem else {
+                return Error(take problem)
+            }
             Ok(CollectingResumable(take problem))
         },
     }
