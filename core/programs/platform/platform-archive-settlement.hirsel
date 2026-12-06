@@ -743,11 +743,11 @@ fn archive_register_selection(
 }
 
 // The number of regions the reviewed desired row spreads the root over: 1 for no spread,
-// since the Place is then seated on the Fleet's one host. None when the spread cannot be
-// read, which refuses: only `None` and `Some(Regions([...]))` of text regions are read.
+// since the Place is then seated on the Fleet's one host. None when the root's row or its
+// spread cannot be read, which refuses: only a resolved row's `None` and
+// `Some(Regions([...]))` of text regions are read.
 fn archive_spread_regions(spec: operator.Registration) -> Option[u64] {
-    let member = member_desired(spec.name, spec.desired)
-    let Ok(text) = string.from_utf8(take member) else {
+    let MemberRow(text) = desired_member(spec.name, clone(spec.desired)) else {
         return None
     }
     region r {

@@ -1769,8 +1769,12 @@ would miss every class child's Store; one that declares `recordings_days` is
 refused too, because its Place is Bucket-seated and a Bucket seat has no
 recording build. Its `spread` selects where the Place may be seated and never
 where the archive is kept, which is always the Fleet bucket: a single-host
-Fleet accepts a spread over one region and refuses more. Each refusal names the
-root and the check, at creation and at every release.
+Fleet accepts a spread over one region and refuses more. A spread it cannot
+read is refused, never counted as one region: a row whose spread is not `None`
+or `Some(Regions([...]))` over at least one text region, or a declaration that
+is not exactly `["hirsel.deploy.desired.v1", {rows}]` with distinct row keys,
+which is refused `RegistrationMismatch` before any archive check. Each refusal
+names the root and the check, at creation and at every release.
 
 The Catalog checks lifecycle under the enrolled owner with the founder's
 inspection credential. Fleet signs the binding for the selected assignment and

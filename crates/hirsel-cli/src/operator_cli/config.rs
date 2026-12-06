@@ -618,18 +618,7 @@ impl Declaration {
                 },
             });
         }
-        let spread = match deploy.spread {
-            Some(h::Spread::Regions(regions)) => {
-                if regions.len() > 1 {
-                    return Err(
-                        "the host cannot apply multi-region spread; declare one region or deploy through a multi-region Fleet"
-                            .into(),
-                    );
-                }
-                Some(regions)
-            }
-            None => None,
-        };
+        let spread = deploy.spread.map(|h::Spread::Regions(regions)| regions);
         let pitr_days = deploy.keep.as_ref().and_then(|k| k.pitr_days);
         if pitr_days == Some(0) {
             return Err("pitr_days must be positive".into());
@@ -755,6 +744,14 @@ impl Declaration {
                 )
                 .into());
             }
+        }
+        // Every root, with or without `pitr_days`: the host seats a Place on its one host.
+        if let Some(regions) = spread.as_ref().filter(|r| r.len() > 1) {
+            return Err(format!(
+                "root `{name}`: declares spread over {} regions; the host cannot apply multi-region spread; declare one region or deploy through a multi-region Fleet",
+                regions.len()
+            )
+            .into());
         }
         use crate::operator::{StackCondition, StackDependency};
         let mut dependencies = Vec::new();

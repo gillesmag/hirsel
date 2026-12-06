@@ -532,17 +532,21 @@ fn desired_member_key[in a](
     Some(string.from(key))
 }
 
-// Extract the canonical desired bytes for group `name` from a `hirsel.deploy.desired.v1`
-// declaration so sibling changes in a multi-member Stack do not invalidate unchanged members.
-// Falls back to `desired` verbatim when it has no matching row or is opaque bytes.
-fn member_desired(name: String, desired: Bytes) -> Bytes {
+// What a `hirsel.deploy.desired.v1` declaration says about group `name`. Untagged: the bytes
+// are not such a declaration. Unreadable: they carry its tag but are not exactly
+// `[tag, {rows}]` with distinct row keys. NoRow: no row is `name`'s. Else that row's JSON.
+// Every reader of a group's reviewed row takes this one parser, so they agree on what a
+// well-formed declaration is.
+type DesiredMember = Untagged | Unreadable | NoRow | MemberRow(String)
+
+fn desired_member(name: String, desired: Bytes) -> DesiredMember {
     let Ok(text) = string.from_utf8(clone(desired)) else {
-        return clone(desired)
+        return Untagged
     }
     let mut parts: List[String] = list.new()
-    let parsed = std.json.decode(
+    let decoded = std.json.decode(
         text,
-        scoped fn(s: String, mut c: std.json.Cursor) -> Result[Option[String], std.json.Error] {
+        scoped fn(s: String, mut c: std.json.Cursor) -> Result[(), std.json.Error] {
             std.json.list_of(
                 mut parts,
                 s,
@@ -554,52 +558,77 @@ fn member_desired(name: String, desired: Bytes) -> Bytes {
                     let raw = std.json.read_raw(item_s, mut ic)?
                     Ok(string.from(raw))
                 },
-            )?
-            if list.len(parts) != 2u64 || parts[0u64] != "\"hirsel.deploy.desired.v1\"" {
-                return Ok(None)
-            }
-            let rows_text = view parts[1u64]
-            let selected = region r {
-                let Ok(Obj(members)) = std.json.parse(r, rows_text) else {
-                    return Ok(None)
-                }
-                desired_member_key(name, std.json.index(members), seq.len(members))
-            }
-            let Some(key_name) = selected else {
-                return Ok(None)
-            }
-            let row = std.json.decode(
-                rows_text,
-                scoped fn(
-                    rs: String,
-                    mut rc: std.json.Cursor,
-                ) -> Result[Option[String], std.json.Error] {
-                    std.json.record_of(
-                        rs,
-                        mut rc,
-                        None,
-                        scoped fn(
-                            key: String,
-                            os: String,
-                            mut oc: std.json.Cursor,
-                            mut acc: Option[String],
-                        ) -> Result[(), std.json.Error] {
-                            if key == key_name {
-                                let raw = std.json.read_raw(os, mut oc)?
-                                acc = Some(string.from(raw))
-                            } else {
-                                std.json.skip_value(os, mut oc)?
-                            }
-                            Ok(())
-                        },
-                    )
-                },
-            )?
-            Ok(take row)
+            )
         },
     )
-    match parsed {
-        Ok(Some(take row_json)) => string.into_bytes(take row_json),
+    if let Error(_) = decoded {
+        return Untagged
+    }
+    if list.len(parts) == 0u64 {
+        return Untagged
+    }
+    let tagged = region r {
+        match std.json.parse(r, parts[0u64]) {
+            Ok(tag) => std.json.as_text(tag) == Some("hirsel.deploy.desired.v1"),
+            Error(_) => false,
+        }
+    }
+    if !tagged {
+        return Untagged
+    }
+    if list.len(parts) != 2u64 {
+        return Unreadable
+    }
+    let rows_text = view parts[1u64]
+    let selected = region r {
+        let Ok(Obj(members)) = std.json.parse(r, rows_text) else {
+            return Unreadable
+        }
+        let index = std.json.index(members)
+        if std.json.has_duplicates(index) {
+            return Unreadable
+        }
+        desired_member_key(name, index, seq.len(members))
+    }
+    let Some(key_name) = selected else {
+        return NoRow
+    }
+    let row = std.json.decode(
+        rows_text,
+        scoped fn(rs: String, mut rc: std.json.Cursor) -> Result[Option[String], std.json.Error] {
+            std.json.record_of(
+                rs,
+                mut rc,
+                None,
+                scoped fn(
+                    key: String,
+                    os: String,
+                    mut oc: std.json.Cursor,
+                    mut acc: Option[String],
+                ) -> Result[(), std.json.Error] {
+                    if key == key_name {
+                        let raw = std.json.read_raw(os, mut oc)?
+                        acc = Some(string.from(raw))
+                    } else {
+                        std.json.skip_value(os, mut oc)?
+                    }
+                    Ok(())
+                },
+            )
+        },
+    )
+    match row {
+        Ok(Some(take row_json)) => MemberRow(take row_json),
+        _ => Unreadable,
+    }
+}
+
+// The canonical desired bytes for group `name`, so sibling changes in a multi-member Stack
+// do not invalidate unchanged members: its reviewed row, or `desired` verbatim when no row
+// of a well-formed declaration is `name`'s.
+fn member_desired(name: String, desired: Bytes) -> Bytes {
+    match desired_member(name, clone(desired)) {
+        MemberRow(take row) => string.into_bytes(take row),
         _ => clone(desired),
     }
 }
@@ -628,31 +657,15 @@ fn registration_policy_refusal(
 
 fn retention_matches_desired(spec: operator.Registration) -> bool {
     let optional = spec.pitr_days == None
-    let Ok(input) = string.from_utf8(clone(spec.desired)) else {
-        return optional
+    let row_text = match desired_member(spec.name, clone(spec.desired)) {
+        Untagged => return optional,
+        NoRow => return optional,
+        Unreadable => return false,
+        MemberRow(take row) => take row,
     }
     region r {
-        let Ok(doc) = std.json.parse(r, input) else {
-            return optional
-        }
-        let Some(tag) = std.json.pointer(doc, "/0") else {
-            return optional
-        }
-        if std.json.as_text(tag) != Some("hirsel.deploy.desired.v1") {
-            return optional
-        }
-        let Some(Obj(members)) = std.json.pointer(doc, "/1") else {
+        let Ok(row) = std.json.parse(r, row_text) else {
             return false
-        }
-        let index = std.json.index(members)
-        if std.json.has_duplicates(index) {
-            return false
-        }
-        let Some(key_name) = desired_member_key(spec.name, index, seq.len(members)) else {
-            return optional
-        }
-        let Some(row) = std.json.get(index, key_name) else {
-            return optional
         }
         let Some(deploy) = std.json.pointer(row, "/package/deploy/fields/0") else {
             return optional
