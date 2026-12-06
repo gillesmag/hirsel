@@ -440,6 +440,7 @@ S1_NATIVE_SHARDS = 16
 # nightly (S&R, SENTINEL-LEVERS-5372). Each is a path where an optimizer bug loses acknowledged data.
 RELEASE_SMOKE = (
     'store@1/store/projector_survives_power_cut_in_merge_and_retire',  # O5 cut mid merge and retire
+    'store@1/store/tend_cut_survives_power_cut_with_commits_between_quanta',  # O5 commits between tended-cut quanta
     'store@1/store/test_la5_backup_fresh_child',  # restore END-first and two-fault law (5f5e907e)
     'store@1/store/disk_test_manifest_dual_slot_rot_recovery',  # MANIFEST.a/.b slot select (80d7d145)
     'store@1/store/test_restore_parallel_corrupted_last',  # a damaged pack is refused on its checksum
