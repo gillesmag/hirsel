@@ -435,7 +435,7 @@ product_v1.Product(
             Helper(
                 package: Some("fleet"),
                 entry: "fleet_janitor/main",
-                grants: [Clock, Random, Tasks],
+                grants: [Clock, Random, Tasks, Stderr],
                 source_workspace: Some([
                     "claim_rule",
                     "fleet",

@@ -104,7 +104,11 @@ pub type Control {
     load: Map[u64, NodeLoad],
     // The bucket coordinates the controller runs with, which every join seed carries
     // (fleet.md FLT-10). None on a Fleet with no bucket.
-    bucket: Option[platform.operator.BucketCoordinates]
+    bucket: Option[platform.operator.BucketCoordinates],
+    // G-82 (SPEC 9424 §12.2 "In flight"): the rule text of the last definite failure of
+    // the bucket check, until a check passes. While set, `hirsel fleet status` shows it
+    // first, operator Placements are refused with it, and wants are refused `Unprotected`.
+    unprotected: Option[String]
 }
 
 /// One node's share of the live Place rows: a row is live while no `removals` row ends it.
@@ -436,6 +440,7 @@ pub fn control_open(
         witness: map.new(),
         load: take load,
         bucket: None,
+        unprotected: None,
     ))
 }
 
@@ -900,7 +905,7 @@ pub type OperatorAsk: codec + send =
 /// The controller's reply. `DrainAccepted` says only that admission is closed; completion
 /// is read from the record. `StaleController` carries the identity that answered.
 pub type OperatorAnswer: codec + send =
-    FleetRecord(Option[platform.operator.BucketCoordinates], List[DrainStatus])
+    FleetRecord(Option[platform.operator.BucketCoordinates], Option[String], List[DrainStatus])
     | DrainAccepted(DrainReceipt, DrainStatus)
     | DrainRecorded(DrainStatus)
     | StaleController(u64, u64)
@@ -1046,7 +1051,7 @@ pub fn operator(
                     list.push(mut all, take status)
                 }
             }
-            FleetRecord(clone(c.bucket), take all)
+            FleetRecord(clone(c.bucket), clone(c.unprotected), take all)
         },
         DrainNode(node) => {
             if !host_links.can_configure(hub) {

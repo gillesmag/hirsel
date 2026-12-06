@@ -17,7 +17,7 @@ fn stage(mut cl: MoveCluster, mut turn: live.PlaceTurn, id: u8, place: u64, node
 
 // Whether the controller's status lists `place` on any node.
 fn status_lists(mut cl: MoveCluster, place: u64) -> bool waits {
-    let FleetRecord(_, nodes) = operator_ask(mut cl, FleetStatus) else {
+    let FleetRecord(_, _, nodes) = operator_ask(mut cl, FleetStatus) else {
         fail("the controller did not answer its status")
     }
     for s in nodes {

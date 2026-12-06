@@ -9,7 +9,8 @@ type SharedControl {
     jitter_ms: u64
 }
 
-type ControlStore = LocalControl(Dir) | BucketControl(SharedControl)
+// A Bucket controller also carries `fleet.bucket.recover_days`.
+type ControlStore = LocalControl(Dir) | BucketControl(SharedControl, u64)
 
 // The restricted controller's election timing.
 const BEAT_MS: u64 = 1000u64
@@ -113,13 +114,144 @@ fn shared_client(
 
 fn open_shared_control(
     cfg: SharedControl,
+    g: BucketGuard,
     n: Net,
     tasks: Tasks,
     c: Clock,
     r: Random,
-) -> Result[(store.Db, Option[s3.Client]), store.Error] waits {
-    let (db, observer) = elect_controller(cfg, shared_client, election(cfg), n, tasks, c, r)?
+) -> Result[(store.Db, Option[s3.Client]), ControlOpen] waits {
+    let (db, observer) = open_checked(cfg, shared_client, election(cfg), g, n, tasks, c, r)?
     Ok((take db, Some(take observer)))
+}
+
+// G-82 (SPEC 9424 §12): a Fleet bucket keeps every overwritten or deleted object as a
+// noncurrent version for at least `fleet.bucket.recover_days`, so its owner can restore a
+// Place after a runner's credential is abused. The controller checks it at every start
+// and every `BUCKET_CHECK_NS` after.
+pub const BUCKET_CHECK_NS: u64 = 3600000000000u64
+
+// The most `fleet.bucket.recover_days` accepts; the least is 1 (G-84: no waiver).
+const RECOVER_DAYS_MAX: u64 = 3650u64
+
+// What the check reads: the bucket's name for the refusal text, the Fleet prefix the
+// lifecycle rules must keep, and `fleet.bucket.recover_days`.
+pub type BucketGuard: send {
+    bucket: String,
+    prefix: String,
+    recover_days: u64
+}
+
+// The §12.2 row a bucket fails. `Uninspectable` is row 4: an inspection did not answer.
+pub type BucketWhy: send =
+    KeepsNoVersions
+    | NeverFrees
+    | KeepsFor(u32)
+    | ExpiresCurrent(Option[String])
+    | Uninspectable
+
+pub type ControlOpen = Unsafe(BucketWhy) | Unopened(store.Error)
+
+/// SPEC 9424 §12.2 rows 1 to 4, in order, read with the controller's credential. A
+/// covering rule must expire noncurrent versions with no newer-versions count and remove
+/// expired delete markers; no rule that reaches the prefix may expire a noncurrent
+/// version sooner than `recover_days`, nor expire a current object.
+pub fn check_bucket(
+    mut client: s3.Client,
+    g: BucketGuard,
+    op_ms: u64,
+) -> Result[(), BucketWhy] waits {
+    match s3.inspect_versioning(mut client, s3.deadline_after_ms(client, op_ms)) {
+        Enabled => (),
+        Suspended | Off => return Error(KeepsNoVersions),
+        _ => return Error(Uninspectable),
+    }
+    let Answered(
+        rules,
+    ) = s3.inspect_retention(mut client, g.prefix, s3.deadline_after_ms(client, op_ms)) else {
+        return Error(Uninspectable)
+    }
+    let Some(days) = rules.noncurrent_days else {
+        return Error(NeverFrees)
+    }
+    if !rules.delete_markers_removed {
+        return Error(NeverFrees)
+    }
+    let least = match rules.shortest_noncurrent_days {
+        Some(n) if n < days => n,
+        _ => days,
+    }
+    if int.widen(least) < g.recover_days {
+        return Error(KeepsFor(least))
+    }
+    if list.len(rules.current_expiry) > 0 {
+        return Error(ExpiresCurrent(clone(rules.current_expiry[0])))
+    }
+    Ok(())
+}
+
+/// The refusal text of §12.2 for `why`.
+pub fn bucket_text(g: BucketGuard, why: BucketWhy) -> String {
+    let mut out = string.from("the Fleet bucket ")
+    string.push(mut out, g.bucket)
+    match why {
+        KeepsNoVersions => string.push(
+            mut out,
+            " does not keep versions: enable bucket versioning",
+        ),
+        NeverFrees => string.push(
+            mut out,
+            " never frees deleted data: add a lifecycle rule that expires noncurrent versions",
+        ),
+        KeepsFor(days) => {
+            string.push(mut out, " keeps deleted data for ")
+            string.push_u64(mut out, int.widen(days))
+            string.push(mut out, " days; fleet.bucket.recover_days is ")
+            string.push_u64(mut out, g.recover_days)
+        },
+        ExpiresCurrent(id) => {
+            out = string.from("lifecycle rule ")
+            match id {
+                Some(name) => string.push(mut out, name),
+                None => string.push(mut out, "(no ID)"),
+            }
+            string.push(mut out, " would delete live Fleet data")
+        },
+        Uninspectable => string.push(
+            mut out,
+            " cannot be inspected: grant the controller s3:GetBucketVersioning and s3:GetLifecycleConfiguration",
+        ),
+    }
+    take out
+}
+
+// `fleet.bucket.recover_days` as the launcher passes it: 1 through 3650 days.
+fn recover_days_arg(argv: Args, at: u64) -> Option[u64] {
+    let text = argument(argv, at)?
+    let Ok(days) = int.parse_uint(text, 10u32) else {
+        return None
+    }
+    if days == 0 || days > RECOVER_DAYS_MAX {
+        return None
+    }
+    Some(days)
+}
+
+// The controller's start on its bucket: §12.2's check runs before the election reads the
+// head, claims it or writes anything under the prefix.
+fn open_checked[L](
+    link: L,
+    connect: fn(L, Net, Tasks, Clock, Random) -> Result[s3.Client, store.Error] waits,
+    e: Election,
+    g: BucketGuard,
+    n: Net,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(store.Db, s3.Client), ControlOpen] waits {
+    let mut inspector = connect(link, n, tasks, c, r) ?=> |reason| Unopened(take reason)
+    check_bucket(mut inspector, g, 5000) ?=> |why| Unsafe(take why)
+    let _ = take inspector
+    Ok(elect_controller(link, connect, e, n, tasks, c, r) ?=> |reason| Unopened(take reason))
 }
 
 // A standby's watch over the control head, as a pure reducer. The shell feeds each
@@ -344,15 +476,34 @@ pub fn shared_main(
     sealer_out: Stdout,
 ) -> Result[(), Exit] waits {
     // LISTEN, the DNS steering, the recovery recipient and the founder flag come first,
-    // then the six control Store bootstrap words.
+    // then the six control Store bootstrap words and `fleet.bucket.recover_days`.
     let founder = args.get(argv, 3u64)
-    if args.len(argv) != 10u64 || !(founder == Some("0") || founder == Some("1")) {
+    if args.len(argv) != 11u64 || !(founder == Some("0") || founder == Some("1")) {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
     let Some(take config) = shared_control(argv, 4u64, credential) else {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
-    run_controller(BucketControl(take config), keys, c, r, tasks, n, argv, err, input, sealer_out)
+    let Some(days) = recover_days_arg(argv, 10u64) else {
+        return Error(refuse(
+            err,
+            "control",
+            "fleet.bucket.recover_days accepts 1 through 3650 days",
+            64u8,
+        ))
+    }
+    run_controller(
+        BucketControl(take config, days),
+        keys,
+        c,
+        r,
+        tasks,
+        n,
+        argv,
+        err,
+        input,
+        sealer_out,
+    )
 }
 
 // Hold the same Directory writer that stamped the backup until the launcher
@@ -488,4 +639,34 @@ pub fn expire_archive_lineage(
     store.record_archive_time(mut sink, parent, take proof, op_ms)?
     let proposed = store.managed_archive_expire(mut sink, parent, None, scratch, op_ms)?
     store.managed_archive_expire(mut sink, parent, Some(take proposed.plan), scratch, op_ms)
+}
+
+// §12.2 "In flight", on the controller's observer client: a definite failure sets the
+// Fleet Unprotected with its rule's text, a check that passes clears it, and an
+// inspection that does not answer changes nothing and is logged once for the period.
+// Existing Places keep serving either way.
+fn recheck_bucket(
+    mut control: live.Control,
+    mut observer: Option[s3.Client],
+    g: BucketGuard,
+    err: Stderr,
+) waits {
+    let verdict = match observer {
+        Some(mut client) => check_bucket(mut client, g, 1000),
+        None => return,
+    }
+    match verdict {
+        Ok(()) => {
+            control.unprotected = None
+        },
+        Error(Uninspectable) => {
+            let mut line = string.from("hirsel fleet control: ")
+            string.push(mut line, bucket_text(g, Uninspectable))
+            string.push(mut line, "\n")
+            let _ = stderr.write(err, line)
+        },
+        Error(take why) => {
+            control.unprotected = Some(bucket_text(g, why))
+        },
+    }
 }

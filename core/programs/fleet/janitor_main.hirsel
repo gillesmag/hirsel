@@ -250,11 +250,53 @@ fn word(argv: Args, index: u64) -> Option[u64] {
     }
 }
 
+pub const PURGE_REFUSAL: String =
+    "the bucket credential may delete versions: deny s3:DeleteObjectVersion to it"
+
+/// What the seat credential's purge probe found short of the required denial.
+pub type ProbeWhy: send =
+// The bucket deleted a version by its ID: the credential may purge.
+    Purges
+    // The probe got no version ID or no answer it can read; the helper retries at its next start.
+    | Unanswered
+
+/// SPEC 9424 §12.3: with the credential runners are handed, write `key` twice, delete the
+/// first version by its version ID, and require access denied; then delete the probe plainly.
+/// `key` lies under `place/0/`, which is never a Place, so a purge that succeeds destroys
+/// only the probe's own old version. The probe never touches the bucket's configuration.
+pub fn probe_purge(mut c: s3.Client, key: String, deadline_ns: u64) -> Result[(), ProbeWhy] waits {
+    let (first, _) = s3.store(mut c, key, string.into_bytes(string.from("probe")), deadline_ns)
+    let (second, _) = s3.store(mut c, key, string.into_bytes(string.from("probe")), deadline_ns)
+    let answer = match (first, second) {
+        (Ok(meta), Ok(_)) => match meta.version {
+            Some(version) => match s3.erase_version(mut c, key, version, deadline_ns) {
+                Error(Fatal(Status(403, _))) => Ok(()),
+                Ok(()) => Error(Purges),
+                Error(_) => Error(Unanswered),
+            },
+            None => Error(Unanswered),
+        },
+        _ => Error(Unanswered),
+    }
+    let _ = s3.erase(mut c, key, deadline_ns)
+    answer
+}
+
+/// The probe's key for this host, named by its host stream's ID.
+pub fn probe_key(hi: u64, lo: u64) -> String {
+    let mut key = string.from("place/0/probe-")
+    string.push_u64(mut key, hi)
+    string.push_char(mut key, '-')
+    string.push_u64(mut key, lo)
+    take key
+}
+
 pub fn serve(
     argv: Args,
     tasks: Tasks,
     c: Clock,
     r: Random,
+    err: Stderr,
     take rights: Rights,
 ) -> Result[(), Exit] waits {
     let (
@@ -301,10 +343,23 @@ pub fn serve(
         transfer,
     ) = take rights
     let lanes = s3.LaneConfig(requested_lanes: count, lane_bytes)
-    let object = client(tasks, c, r, endpoint_net, home, home.prefix, credential, lanes, op_ms)
+    let mut object = client(tasks, c, r, endpoint_net, home, home.prefix, credential, lanes, op_ms)
         ?=> |_| Exit(status: 74)
     let stream_root = string.from(plan.prefix)
     let (stream_hi, stream_lo) = (plan.sid.hi, plan.sid.lo)
+    // A host whose seat credential may purge versions does not start as a bucket host.
+    let probed = probe_purge(
+        mut object,
+        probe_key(stream_hi, stream_lo),
+        std.clock.deadline_after_ms(host.mono_ns(c), op_ms),
+    )
+    match probed {
+        Ok(()) => (),
+        Error(
+            Purges,
+        ) => return Error(cli_support.refuse(err, "hirsel fleet janitor", PURGE_REFUSAL, 78)),
+        Error(Unanswered) => return Error(Exit(status: 75)),
+    }
     let svc = store.journal_service(
         tasks,
         store.object_authority(take object, "bucket", op_ms),
@@ -344,7 +399,7 @@ pub fn serve(
     Error(Exit(status: 75))
 }
 
-pub fn main(tasks: Tasks, c: Clock, r: Random, argv: Args) -> Result[(), Exit] waits {
+pub fn main(tasks: Tasks, c: Clock, r: Random, err: Stderr, argv: Args) -> Result[(), Exit] waits {
     let Some((take catalog, endpoint_net, take home, cred)) = runner.fleet_journal_rights() else {
         return Error(Exit(status: 74))
     }
@@ -353,6 +408,7 @@ pub fn main(tasks: Tasks, c: Clock, r: Random, argv: Args) -> Result[(), Exit] w
         tasks,
         c,
         r,
+        err,
         Rights(
             catalog: take catalog,
             endpoint_net,

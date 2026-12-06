@@ -329,12 +329,15 @@ def fleet_bucket_reference():
     for key, name, prose in re.findall(
             r'\(\s*"(fleet\.bucket\.\w+)",\s*"(\w*)",\s*"((?:[^"\\]|\\.)*)",\s*\)', source):
         kind, origin = ("String", f" The launcher reads it from its `{name}`.") if name else ("Secret", "")
+        given = "from the bucket rights the launcher gives it"
+        if key == "fleet.bucket.recover_days":
+            kind, given = "u32", "from the argument the launcher gives it"
         anchor = key.replace("_", "-").replace(".", "-")
         rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
-                    f'The Fleet controller binds this `{kind}` at start, from the bucket rights the '
-                    f'launcher gives it. {prose.replace(chr(92) + chr(34), chr(34))}{origin}\n')
-    if len(rows) != 6:
-        raise ValueError("expected the six fleet.bucket settings in fleet_bucket.rs")
+                    f'The Fleet controller binds this `{kind}` at start, {given}. '
+                    f'{prose.replace(chr(92) + chr(34), chr(34))}{origin}\n')
+    if len(rows) != 7:
+        raise ValueError("expected the seven fleet.bucket settings in fleet_bucket.rs")
     return "".join(rows).encode()
 
 

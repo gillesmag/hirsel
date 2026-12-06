@@ -1,0 +1,182 @@
+// Law 26 (SPEC 9424 §7, §12.2, G-82): a Fleet runs only on a bucket that keeps
+// versions, and Fleet never purges one. Each case founds the control Store on a
+// simulated bucket, stops its controller, and starts a standby through
+// `open_checked`, the function the controller's `main` opens a Bucket control
+// Store with. The rig's request log is the oracle for what the standby sent.
+const BV_FLEET_PREFIX: String = "fleet/"
+
+fn bv_guard(recover_days: u64) -> BucketGuard {
+    BucketGuard(bucket: "bucket", prefix: BV_FLEET_PREFIX, recover_days)
+}
+
+type Started {
+    // None when the standby opened the control Store.
+    refused: Option[BucketWhy],
+    report: s3.sim.Report
+}
+
+// Found the control Store on a bucket with `p`, close the founder, start a standby on
+// it with `recover_days`, and, when it opens, erase the control Store as a seat erase
+// does: plain deletes of every object, the head last.
+fn start_on(take p: s3.sim.Protection, recover_days: u64, tasks: Tasks, c: Clock) -> Started waits {
+    let mut spec = elect_spec(list.new())
+    spec.protection = take p
+    let bucket = s3.bucket.start(tasks, c, take spec)
+    let founder = found_incumbent(bucket, tasks)
+    let expected = founder.pinned.control
+    let Incumbent(db: take db, observer: take observer, ..) = take founder
+    result.unwrap(store.close(take db))
+    let _ = take observer
+    let link = SimLink(endpoint: bucket.endpoint, host: "spare.test", seed: 61)
+    let e = Election(
+        expected,
+        beat_ms: ELECT_BEAT_MS,
+        window_ms: ELECT_WINDOW_MS,
+        jitter_ms: ELECT_JITTER_MS,
+    )
+    let opened = open_checked(
+        link,
+        sim_client,
+        e,
+        bv_guard(recover_days),
+        bucket.network,
+        tasks,
+        bucket.time,
+        provide.random(62),
+    )
+    let refused = match take opened {
+        Ok((take owner, take watcher)) => {
+            result.unwrap(store.close(take owner))
+            let _ = take watcher
+            let mut eraser = result
+                .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(63)))
+            result.unwrap(store.store_erase(mut eraser, 5000))
+            None
+        },
+        Error(Unsafe(take why)) => Some(take why),
+        Error(
+            Unopened(_),
+        ) => fail("the standby neither opened nor was refused by the bucket check"),
+    }
+    Started(refused, report: s3.bucket.finish(take bucket))
+}
+
+// A refused standby read the bucket's two settings and nothing else: no head read, no
+// claim and no object write under the prefix.
+fn refused_with(
+    take p: s3.sim.Protection,
+    recover_days: u64,
+    text: String,
+    tasks: Tasks,
+    c: Clock,
+) waits {
+    let started = start_on(take p, recover_days, tasks, c)
+    let Some(why) = view started.refused else {
+        fail("a bucket that fails §12.2 opened: \(text)")
+    }
+    let said = bucket_text(bv_guard(recover_days), why)
+    if said != text {
+        fail("refused with \(said), expected \(text)")
+    }
+    for r in started.report.requests {
+        if from_spare(started.report, r.request) {
+            assert(r.method == "GET" && r.key == "")
+        }
+    }
+}
+
+/// oracle: SPEC 9424 §12.2's table and law 26. A standby on a bucket whose versioning is
+/// `Suspended` or off; with no covering noncurrent expiry (none at all, only a
+/// newer-versions count, delete markers kept, or a tag-filtered rule); whose noncurrent
+/// expiry is below `fleet.bucket.recover_days` (3 days against 7, and the default 7
+/// against 8); with a rule that expires current objects; or whose inspections are denied
+/// or unanswered, is refused with its §12.2 text and sends only the two inspections. A
+/// protected bucket at 7 days opens, and after a seat erase of the Store the bucket was
+/// sent no delete by version ID (which a protected bucket answers 403) and no request on
+/// the bucket itself but the reads of its settings and listings. A host's purge probe
+/// (§12.3) passes a seat credential the bucket denies a version delete, refuses one that may
+/// purge, and leaves no probe object current either way.
+@test
+fn fleet_refuses_a_bucket_that_keeps_no_versions(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let versions = "the Fleet bucket bucket does not keep versions: enable bucket versioning"
+    let frees =
+        "the Fleet bucket bucket never frees deleted data: add a lifecycle rule that expires noncurrent versions"
+    let blind =
+        "the Fleet bucket bucket cannot be inspected: grant the controller s3:GetBucketVersioning and s3:GetLifecycleConfiguration"
+    refused_with(VersioningSuspended, 7, versions, tasks, c)
+    refused_with(VersioningOff, 7, versions, tasks, c)
+    refused_with(NoNoncurrentRule, 7, frees, tasks, c)
+    refused_with(NewerNoncurrentVersions(3), 7, frees, tasks, c)
+    refused_with(KeepsDeleteMarkers, 7, frees, tasks, c)
+    refused_with(TaggedRule, 7, frees, tasks, c)
+    refused_with(
+        NoncurrentDays(3),
+        7,
+        "the Fleet bucket bucket keeps deleted data for 3 days; fleet.bucket.recover_days is 7",
+        tasks,
+        c,
+    )
+    refused_with(
+        Protected,
+        8,
+        "the Fleet bucket bucket keeps deleted data for 7 days; fleet.bucket.recover_days is 8",
+        tasks,
+        c,
+    )
+    refused_with(
+        ExpiresCurrent,
+        7,
+        "lifecycle rule expire-current would delete live Fleet data",
+        tasks,
+        c,
+    )
+    refused_with(InspectionDenied, 7, blind, tasks, c)
+    refused_with(InspectionUnknown, 7, blind, tasks, c)
+    let opened = start_on(Protected, 7, tasks, c)
+    if let Some(why) = view opened.refused {
+        fail("a protected bucket was refused: \(bucket_text(bv_guard(7), why))")
+    }
+    let mut erased = 0u64
+    for r in opened.report.requests {
+        assert(!(r.method == "DELETE" && r.status == 403))
+        if r.key == "" {
+            assert(r.method == "GET" || r.method == "HEAD" || r.method == "LIST")
+        }
+        if r.method == "DELETE" && r.applied {
+            erased += 1
+        }
+    }
+    // The erase ran: the Store's objects went by plain deletes.
+    assert(erased > 0)
+    let purge_text = "the bucket credential may delete versions: deny s3:DeleteObjectVersion to it"
+    assert(fleet_janitor.PURGE_REFUSAL == purge_text)
+    let Ok(()) = probe_on(Protected, tasks, c) else {
+        fail("the probe refused a credential the bucket denies a version delete")
+    }
+    let Error(Purges) = probe_on(MayPurge, tasks, c) else {
+        fail("the probe passed a credential that may delete versions")
+    }
+    Ok(())
+}
+
+// Run the host's purge probe with a seat credential on a bucket with `p`. Either way the
+// probe's key is gone from the bucket's current objects afterwards: its last step is a
+// plain delete.
+fn probe_on(
+    take p: s3.sim.Protection,
+    tasks: Tasks,
+    c: Clock,
+) -> Result[(), fleet_janitor.ProbeWhy] waits {
+    let mut spec = elect_spec(list.new())
+    spec.protection = take p
+    let bucket = s3.bucket.start(tasks, c, take spec)
+    let link = SimLink(endpoint: bucket.endpoint, host: "s3.test", seed: 71)
+    let mut seat = result
+        .unwrap(sim_client(link, bucket.network, tasks, bucket.time, provide.random(71)))
+    let deadline = s3.deadline_after_ms(seat, 5000)
+    let probed = fleet_janitor.probe_purge(mut seat, fleet_janitor.probe_key(3, 4), deadline)
+    let _ = take seat
+    let report = s3.bucket.finish(take bucket)
+    assert(map.len(report.objects) == 0)
+    probed
+}

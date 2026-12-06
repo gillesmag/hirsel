@@ -229,6 +229,31 @@ pub(crate) const CONTROLLER_SETTINGS: [(&str, &str, &str); 6] = [
     ),
 ];
 
+/// `fleet.bucket.recover_days` (G-82, G-84): the setting, the launcher's name for it and
+/// what it holds. docs/operator-settings.md is generated from these lines.
+pub(crate) const RECOVER_DAYS: (&str, &str, &str) = (
+    "fleet.bucket.recover_days",
+    "HIRSEL_FLEET_BUCKET_RECOVER_DAYS",
+    "Defaults to 7 days. Accepts 1 through 3650; 0 and anything outside the range refuse the start, and no value waives the check. The days the Fleet bucket keeps an overwritten or deleted object as a noncurrent version, so the bucket owner can restore a Place's prefix after the seat credential is abused. At each start, before it elects or writes anything, and every hour after, a controller on a Fleet Bucket reads the bucket's versioning and lifecycle rules over the Fleet prefix. It requires versioning `Enabled`; an enabled rule whose filter is a prefix of the Fleet prefix, with no tag or size filter, that expires noncurrent versions after at least this many days with no newer-noncurrent-versions count and removes expired delete markers; no rule reaching the prefix that expires noncurrent versions sooner; and no rule reaching it that expires current objects. A start that fails refuses with the failing rule's text and writes nothing under the prefix. A later check that fails sets the Fleet Unprotected: `hirsel fleet status` shows the text first and operator Placements are refused with it until a check passes, while existing Places keep serving; a check that cannot read the bucket changes nothing and is logged. The seat credential (`host.bucket.cred`) needs get, put, plain delete and list under `PREFIX/place/`, and must be denied `s3:DeleteObjectVersion`, `s3:PutBucketVersioning` and `s3:PutLifecycleConfiguration`: a bucket host whose seat credential may delete a version does not start. The controller's control-prefix credential (`fleet_control_write`) also needs `s3:GetBucketVersioning` and `s3:GetLifecycleConfiguration`. Fleet sends only plain deletes and never changes the bucket's configuration, so an erased Place is unreadable through Fleet at once while its bytes stay recoverable, and billed, for the lifecycle rule's days plus the provider's lifecycle lag. To erase sooner, lower the rule's days and this setting together, which shortens the recovery window by the same amount.",
+);
+
+const RECOVER_DAYS_DEFAULT: u32 = 7;
+
+const RECOVER_DAYS_MAX: u32 = 3650;
+
+/// `fleet.bucket.recover_days` from the launcher's environment: the default when unset,
+/// else 1 through 3650 days. Zero refuses: there is no waiver (G-84).
+pub(crate) fn recover_days() -> Result<u32, Error> {
+    let (key, name, _) = RECOVER_DAYS;
+    let Some(text) = env::var(name).ok().filter(|v| !v.is_empty()) else {
+        return Ok(RECOVER_DAYS_DEFAULT);
+    };
+    text.parse::<u32>()
+        .ok()
+        .filter(|days| (1..=RECOVER_DAYS_MAX).contains(days))
+        .ok_or_else(|| format!("{key} accepts 1 through {RECOVER_DAYS_MAX} days").into())
+}
+
 /// The file of `STATE` that holds the `fleet.bucket.key` secret access key.
 pub(crate) const CONTROLLER_KEY: &str = "identity/bucket.key";
 

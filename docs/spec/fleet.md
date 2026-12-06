@@ -854,8 +854,12 @@ post-send stall.
 - **Release objects.** Hosts fetch missing objects by digest from the bucket and pass
   them through the launcher's `Admit`, `Need`, `AdmitData`, `AdmitEnd` exchange
   (RUNNER-SPEC §14.12.4). The launcher hashes each object it receives.
-- **Bucket credential boundaries (L1 minimum):** (1) bucket versioning / object lock preventing
-  permanent deletion or version purge; (2) only pinned controller candidates hold write access
+- **Bucket credential boundaries (L1 minimum):** (1) the bucket keeps every overwritten or
+  deleted object as a noncurrent version for at least
+  [`fleet.bucket.recover_days`](../operator-settings.md#fleet-bucket-recover-days), and the seat
+  credential cannot delete a version. The controller checks the bucket's versioning and
+  lifecycle rules at every start and hourly, a bucket host probes its seat credential at start,
+  and no Hirsel process deletes a version or writes the bucket's configuration; (2) only pinned controller candidates hold write access
   to `fleet@1`'s prefix; (3) only the operator/publisher writes the code prefix; (4)
   `certs@1`'s prefix holds serving keys and account keys only as wrap blobs under the
   edge KEK (FLT-9), so bucket read access alone yields no key.
@@ -1566,8 +1570,13 @@ lists all pages under the exact Place prefix and deletes every current key
 except the exact head. It repeats from the beginning until a complete pass
 lists only the tombstone. Deletes of an already absent non-head key succeed
 idempotently, including when helpers overlap. Shared stream roots, archives
-and sibling prefixes stay outside the sweep. FLT-6 governs retained historical
-versions. No lifecycle rule may delete or expire the current tombstone.
+and sibling prefixes stay outside the sweep. Every delete is plain, with no version
+ID: under the bucket's versioning it leaves a delete marker, and the bucket's lifecycle
+rule, not Fleet, frees the noncurrent bytes after
+[`fleet.bucket.recover_days`](../operator-settings.md#fleet-bucket-recover-days) or more
+(FLT-6 L1). An erased Place is unreadable through Fleet at once and recoverable by the
+bucket owner until then. No lifecycle rule may expire a current object under the Fleet
+prefix, the tombstone included.
 
 A new catalog incarnation or another eligible host can take over either step.
 Fleet persists and signs a new designation for the same removal and claim,

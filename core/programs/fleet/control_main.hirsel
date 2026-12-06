@@ -390,7 +390,27 @@ fn run_controller(
     }
     let beat_ms = match authority {
         LocalControl(_) => None,
-        BucketControl(cfg) => Some(cfg.beat_ms),
+        BucketControl(cfg, _) => Some(cfg.beat_ms),
+    }
+    // A Bucket controller checks that its bucket keeps versions over the Fleet prefix
+    // (G-82, SPEC 9424 §12.2) before it elects or writes anything.
+    let guard: Option[BucketGuard] = match authority {
+        LocalControl(_) => None,
+        BucketControl(cfg, recover_days) => match places {
+            Some(
+                fleet,
+            ) => Some(BucketGuard(
+                bucket: clone(cfg.root.bucket),
+                prefix: clone(fleet.bucket.prefix),
+                recover_days,
+            )),
+            None => return Error(refuse(
+                err,
+                "control",
+                "a restricted controller needs the Fleet bucket (fleet.bucket.*)",
+                64u8,
+            )),
+        },
     }
     let opened = match take authority {
         LocalControl(
@@ -403,9 +423,18 @@ fn run_controller(
             store.writer_opening(Directory, 2147483648u64, store.default_settings()),
         ) {
             Ok(take owner) => Ok((take owner, None)),
-            Error(take reason) => Error(take reason),
+            Error(take reason) => Error(Unopened(take reason)),
         },
-        BucketControl(take cfg) => open_shared_control(cfg, n, tasks, c, r),
+        BucketControl(take cfg, _) => match guard {
+            Some(g) => open_shared_control(cfg, g, n, tasks, c, r),
+            None => fail("a Bucket controller without its bucket guard"),
+        },
+    }
+    if let Error(Unsafe(why)) = opened {
+        let Some(g) = guard else {
+            fail("a bucket refusal without its bucket guard")
+        }
+        return Error(refuse(err, "control", bucket_text(g, why), 78u8))
     }
     let Ok((take owner, take observed)) = take opened else {
         return Error(refuse(err, "control", "cannot open the controller Store", 74u8))
@@ -602,8 +631,15 @@ fn run_controller(
     let mut seen_version = store.version(store.snapshot(db))
     let mut archive_schedule = live.archive_schedule()
     let mut beat_due = host.mono_ns(c)
+    let mut bucket_due = std.clock.deadline_after_ms(host.mono_ns(c), BUCKET_CHECK_NS / 1000000)
     let mut incoming: List[host_links.Incoming] = list.new()
     loop {
+        if let Some(g) = guard {
+            if host.mono_ns(c) >= bucket_due {
+                recheck_bucket(mut control, mut observer, g, err)
+                bucket_due = std.clock.deadline_after_ms(host.mono_ns(c), BUCKET_CHECK_NS / 1000000)
+            }
+        }
         if let Error(
             _,
         ) = host_links.drive(mut hub, mut socket, c, host.mono_ns(c) + TURN_NS, mut incoming) {
@@ -753,6 +789,18 @@ fn run_controller(
                 held = list.new()
             }
             if let PlaceCommand(command) = asked {
+                // An Unprotected Fleet (G-82) takes no new Placement: refused with the
+                // bucket rule's text, before anything is staged.
+                if let Some(why) = control.unprotected {
+                    let wire: platform.operator.Answer = PlacementAnswer(
+                        clone(command.request),
+                        PlacementDenied(BusyClass, clone(why)),
+                    )
+                    if let Some(take body) = platform.operator.encode_answer(wire, FRAME) {
+                        let _ = runner.send_frame(mut w, body, FRAME, within(c, EXCHANGE_MS))
+                    }
+                    continue
+                }
                 if let Error(
                     _,
                 ) = live.place_stage(mut control, deliveries, mut db, hub, mut turn, command) {
@@ -1034,8 +1082,10 @@ fn push_bucket_text(mut out: String, bucket: Option[platform.operator.BucketCoor
     string.push(mut out, "\n")
 }
 
+// An Unprotected Fleet (G-82) leads with its bucket rule's text.
 fn status_text(
     bucket: Option[platform.operator.BucketCoordinates],
+    unprotected: Option[String],
     all: List[live.DrainStatus],
     json: bool,
 ) -> String {
@@ -1050,6 +1100,11 @@ fn status_text(
                     mut root_out,
                     0u64,
                     scoped fn(w2, mut obj_out, mut items) {
+                        std.json.write_member(w2, mut obj_out, mut items, "unprotected")
+                        match unprotected {
+                            Some(why) => std.json.write_string_value(w2, mut obj_out, why),
+                            None => std.json.write_null(w2, mut obj_out),
+                        }
                         if list.len(all) > 0u64 {
                             write_controller_fields(
                                 w2,
@@ -1078,6 +1133,11 @@ fn status_text(
         )
         string.push(mut out, "\n")
         return take out
+    }
+    if let Some(why) = unprotected {
+        string.push(mut out, "unprotected  ")
+        string.push(mut out, why)
+        string.push(mut out, "\n")
     }
     if list.len(all) > 0u64 {
         string.push(mut out, "controller ")
@@ -1565,8 +1625,8 @@ pub fn ask(
     }
     if verb == "status" {
         return match exchange(n, c, FleetStatus) {
-            Some(FleetRecord(bucket, all)) => {
-                let _ = stdout.write(out, status_text(bucket, all, json))
+            Some(FleetRecord(bucket, unprotected, all)) => {
+                let _ = stdout.write(out, status_text(bucket, unprotected, all, json))
                 Ok(())
             },
             Some(other) => Error(refuse(err, verb, refusal(other), 1u8)),
