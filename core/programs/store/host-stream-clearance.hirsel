@@ -229,6 +229,17 @@ pub fn retire_stream(
     }
 }
 
+// A retirement order's Collecting incarnation, kept by the Serving holder
+// between orders so the next order for that stream resumes it (§12.11.8).
+type StreamRetiring {
+    lane: StreamLane,
+    progress: CollectingProgress
+}
+
+// One retirement order (§12.11.8, fleet.md FLT-10): takes one Collecting step
+// under this wake's `op_ms`, then, once the pins are rebuilt, one sweep. The
+// incarnation stays with the service while it can resume; a drained
+// retirement, a latch or a step that made no progress ends it.
 fn stream_retire_order(
     mut s: StreamService,
     sid: types.HostStreamIdRep,
@@ -236,33 +247,84 @@ fn stream_retire_order(
 ) -> Result[(u64, u64), types.Failure] waits {
     let now = host.mono_ns(s.clock)
     let deadline = s3.deadline_after_ms(s.client, s.op_ms)
-    let mut lane = stream_lane(sid, s.lane.authority_kind, s.lane.max_rows, s.lane.holder)?
-    lane.dir = stream_key(stream_root_dir(s.plan.prefix), stream_dir(sid))
-    let Some(
-        (take rebuilt, take found),
-    ) = stream_collecting_election(mut lane, mut s.client, None, now, deadline)? else {
-        return Error(NotReady("stream retirement election"))
+    let mut retiring = match stream_retiring_take(mut s.retiring, sid) {
+        Some(take left) => take left,
+        None => {
+            let mut lane = stream_lane(sid, s.lane.authority_kind, s.lane.max_rows, s.lane.holder)?
+            lane.dir = stream_key(stream_root_dir(s.plan.prefix), stream_dir(sid))
+            StreamRetiring(lane: take lane, progress: stream_collecting_new())
+        },
     }
-    let mut gc = take rebuilt
-    let mut prefixes = take found
-    let drained = stream_collecting_sweep(
-        mut lane,
-        mut gc,
-        mut prefixes,
+    let step = stream_collecting_advance(
+        mut retiring.lane,
+        mut retiring.progress,
         mut s.client,
+        None,
+        now,
+        deadline,
+    )?
+    match take step {
+        CollectingSkipped => return Error(NotReady("stream retirement election")),
+        CollectingReady => (),
+        CollectingResumable(take problem) => {
+            types.capacity(list.try_reserve(mut s.retiring, 1))?
+            list.push(mut s.retiring, take retiring)
+            return Error(take problem)
+        },
+    }
+    let drained = stream_retire_drain(mut retiring, mut s.client, known, now, deadline)
+    match take drained {
+        Ok(take done) => Ok(take done),
+        Error(Latched(cause)) => Error(Latched(cause)),
+        Error(take problem) => {
+            types.capacity(list.try_reserve(mut s.retiring, 1))?
+            list.push(mut s.retiring, take retiring)
+            Error(take problem)
+        },
+    }
+}
+
+fn stream_retiring_take(
+    mut retiring: List[StreamRetiring],
+    sid: types.HostStreamIdRep,
+) -> Option[StreamRetiring] {
+    for i in 0u64 .. list.len(retiring) {
+        if format.stream_same(retiring[i].lane.sid, sid) {
+            return Some(list.remove(mut retiring, i))
+        }
+    }
+    None
+}
+
+// One sweep of a rebuilt Collecting incarnation; its register must then show
+// it current, drained and with no rows.
+fn stream_retire_drain(
+    mut retiring: StreamRetiring,
+    mut client: s3.Client,
+    known: Map[types.StoreKey, String],
+    now: u64,
+    deadline: u64,
+) -> Result[(u64, u64), types.Failure] waits {
+    let drained = stream_collecting_sweep(
+        mut retiring.lane,
+        mut retiring.progress.gc,
+        mut retiring.progress.prefixes,
+        mut client,
         known,
         now,
         deadline,
     )?
-    stream_reg_read(mut lane, mut s.client, deadline)?
-    if lane.inc != lane.reg.inc || lane.holder != lane.reg.holder || !lane.reg.collecting {
-        return Error(Latched(Superseded))
+    stream_reg_read(mut retiring.lane, mut client, deadline)?
+    if retiring.lane.inc != retiring.lane.reg.inc
+        || retiring.lane.holder != retiring.lane.reg.holder
+        || !retiring.lane.reg.collecting {
+        return Error(stream_latch(mut retiring.lane, Superseded))
     }
     if !drained
-        || list.len(lane.reg.rows) != 0
-        || lane.reg.low_inc != lane.inc
-        || lane.reg.low_seq < 1 {
+        || list.len(retiring.lane.reg.rows) != 0
+        || retiring.lane.reg.low_inc != retiring.lane.inc
+        || retiring.lane.reg.low_seq < 1 {
         return Error(NotReady("stream retirement drain"))
     }
-    Ok((lane.inc, lane.reg.rev))
+    Ok((retiring.lane.inc, retiring.lane.reg.rev))
 }

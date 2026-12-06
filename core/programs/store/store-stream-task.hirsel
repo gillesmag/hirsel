@@ -132,7 +132,9 @@ type StreamService {
     timer: Option[Task[()]],
     poll_at: u64,
     gc: StreamGcState,
-    janitor_asks: List[JanitorAsk]
+    janitor_asks: List[JanitorAsk],
+    // Retirement orders' Collecting incarnations still in progress (§12.11.8).
+    retiring: List[StreamRetiring]
 }
 
 fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits {
@@ -218,6 +220,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         poll_at: 0,
         gc: take gc,
         janitor_asks: list.new(),
+        retiring: list.new(),
     )
     stream_service_arm_next(mut service)
     let result = stream_service_loop(mut service)

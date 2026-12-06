@@ -829,6 +829,15 @@ fn stream_fence_bracket(lane: StreamLane) -> Option[(u64, u64)] {
     }
 }
 
+// Whether an election attempt narrowed its fence probe's bracket, or started it.
+fn stream_fence_progressed(before: Option[(u64, u64)], after: Option[(u64, u64)]) -> bool {
+    match (before, after) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some((p0, a0)), Some((p1, a1))) => p1 != p0 || a1 != a0,
+    }
+}
+
 // Service start (§12.11.7): elects, and resumes a won election's fence probe
 // with a fresh `op_ms` for as long as each attempt narrows its bracket.
 pub fn stream_start_elect(
@@ -840,12 +849,7 @@ pub fn stream_start_elect(
     loop forever {
         let before = stream_fence_bracket(lane)
         let outcome = stream_elect(mut lane, mut client, false, s3.deadline_after_ms(client, op_ms))
-        let after = stream_fence_bracket(lane)
-        let progressed = match (before, after) {
-            (_, None) => false,
-            (None, Some(_)) => true,
-            (Some((p0, a0)), Some((p1, a1))) => p1 != p0 || a1 != a0,
-        }
+        let progressed = stream_fence_progressed(before, stream_fence_bracket(lane))
         match take outcome {
             Error(Remote(Retriable(_))) if progressed => (),
             other => return take other,

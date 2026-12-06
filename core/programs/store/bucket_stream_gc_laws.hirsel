@@ -889,7 +889,8 @@ fn stream_retire_absent(
     }
 }
 
-// L90-GR (§12.11.8 rebuild steps, §12.11.15): incarnation 1 left
+// L90-GR (§12.11.8 rebuild steps, §12.11.15), plus FLT-10 retirement:
+// incarnation 1 left
 // REBUILD_LAG batches past `low` and no checkpoint, batch n holding only
 // Place 7000 + n. Every request carries REBUILD_LATENCY_NS each way, so
 // reading their INDEX takes several of the service's 2 s `op_ms` while the
@@ -897,22 +898,47 @@ fn stream_retire_absent(
 // the same sid starts, and its pins are exactly those Places: a step boundary
 // that skipped a batch would drop one. Variant: the rebuild's GET of batch
 // 100 is lost and a rival elects while it is outstanding; the start ends
-// `Latched(Superseded)`. Red for a rebuild under one `op_ms`.
+// `Latched(Superseded)`. Retirement variant: every batch holds Place X, whose
+// head names no stream, and a recovery host retires the stream at 500 ms
+// `op_ms` under RETIRE_LATENCY_NS, so reading the INDEXes and deleting the
+// batches each take several orders. Orders repeat while they end Retriable
+// or NotReady; the retirement finishes on the one incarnation the first order
+// elected, with every batch deleted. Red for a rebuild under one `op_ms`, and
+// for an order that elects afresh and rebuilds from `low`.
 @test
 fn bucket_stream_rebuild_steps(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
     stream_rebuild_lag(c, r, tasks)?
-    stream_rebuild_deposed(c, r, tasks)
+    stream_rebuild_deposed(c, r, tasks)?
+    stream_retire_lag(c, r, tasks)
 }
 
 const REBUILD_LAG: u64 = 240
 
 const REBUILD_LATENCY_NS: u64 = 20000000
 
-fn stream_rebuild_put(mut client: s3.Client, seq: u64) -> Result[(), Error] waits {
+// Batch `seq` of incarnation 1, holding one frame of `place`, else of Place
+// 7000 + `seq`.
+fn stream_rebuild_put(
+    mut client: s3.Client,
+    seq: u64,
+    place: Option[StoreId],
+) -> Result[(), Error] waits {
     let sid = host_stream_id_to_rep(stream_law_sid())
     let mut raw: Bytes = list.with_capacity(4096)
     let mut slices: List[format.BatchSlice] = list.new()
-    list.push(mut slices, stream_law_slice(7000 + seq, stream_law_bytes(1, 3, 1)))
+    let store = match place {
+        Some(id) => id,
+        None => StoreId(hi: 7000 + seq, lo: 0),
+    }
+    list.push(
+        mut slices,
+        format.BatchSlice(
+            store: store_key_to_rep(store),
+            epoch: 3,
+            frames: 1,
+            octets: stream_law_bytes(1, 3, 1),
+        ),
+    )
     failure_result_from_rep(format.stream_batch_encode(mut raw, sid, 1, seq, 1, 1, slices))?
     let (
         stored,
@@ -925,7 +951,12 @@ fn stream_rebuild_put(mut client: s3.Client, seq: u64) -> Result[(), Error] wait
 }
 
 // Incarnation 1 on the service's stream, holding batches 1 to `lag`.
-fn stream_rebuild_old(s: s3.bucket.Bucket, tasks: Tasks, lag: u64) -> Result[(), Error] waits {
+fn stream_rebuild_old(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    lag: u64,
+    place: Option[StoreId],
+) -> Result[(), Error] waits {
     let (
         take made,
         take lane_made,
@@ -939,7 +970,7 @@ fn stream_rebuild_old(s: s3.bucket.Bucket, tasks: Tasks, lag: u64) -> Result[(),
         stream_law_due(client),
     ))?
     for seq in 1u64 .. lag + 1 {
-        stream_rebuild_put(mut client, seq)?
+        stream_rebuild_put(mut client, seq, place)?
     }
     Ok(())
 }
@@ -954,7 +985,7 @@ fn stream_rebuild_lag(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] wa
 }
 
 fn stream_rebuild_lag_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
-    stream_rebuild_old(s, tasks, REBUILD_LAG)?
+    stream_rebuild_old(s, tasks, REBUILD_LAG, None)?
     let mut svc = match stream_gc_service(s, tasks, r, 94, 6, 16, 512) {
         Ok(take started) => take started,
         Error(
@@ -1022,7 +1053,7 @@ fn stream_rebuild_deposed_run(
     r: Random,
     take lost: String,
 ) -> Result[(), Error] waits {
-    stream_rebuild_old(s, tasks, REBUILD_LAG)?
+    stream_rebuild_old(s, tasks, REBUILD_LAG, None)?
     let rival = task.spawn(
         tasks,
         bytes 16777216,
@@ -1040,4 +1071,70 @@ fn stream_rebuild_deposed_run(
         Error(Remote(Retriable(_))) => fail("L90-GR: the lost GET ended the rebuild Retriable"),
         Error(_) => fail("L90-GR: a deposed rebuild did not end Latched(Superseded)"),
     }
+}
+
+const RETIRE_LATENCY_NS: u64 = 5000000
+
+// About 500 objects at 10 ms a request, 50 per 500 ms order, plus the election.
+const RETIRE_ORDERS: u64 = 96
+
+fn stream_retire_lag(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let mut s_spec = s3.bucket.spec(183)
+    s_spec.latency_ns = RETIRE_LATENCY_NS
+    let s = s3.bucket.start(tasks, c, take s_spec)
+    let outcome = stream_retire_lag_run(s, tasks, r)
+    let _ = s3.bucket.finish(take s)
+    outcome
+}
+
+fn stream_retire_lag_run(s: s3.bucket.Bucket, tasks: Tasks, r: Random) -> Result[(), Error] waits {
+    let client = stream_service_client(s, tasks, 95, "pX/", "us-east-1")?
+    let made = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", GC_OP_MS),
+        s.time,
+        r,
+        stream_unhold_options(true),
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let x_store = made.store
+    close(take made)?
+    stream_rebuild_old(s, tasks, REBUILD_LAG, Some(x_store))?
+    let mut recovery = stream_janitor_service(s, tasks, r, 96, stream_janitor_sid_b(), 6, 8, 86400)?
+    let order = StreamRetireOrder(
+        generation: 7,
+        root: string.from(STREAM_SERVICE_ROOT),
+        sid: stream_law_sid(),
+        revoked_owner: 4,
+        recovery_host: 6,
+    )
+    let mut hints: List[(StoreId, String)] = list.new()
+    list.push(mut hints, (x_store, string.from("pX/")))
+    let mut retired: Option[StreamRetirement] = None
+    for _ in 0u64 .. RETIRE_ORDERS {
+        match journal_retire_stream(mut recovery, 6, clone(order), hints) {
+            Ok(take done) => {
+                retired = Some(take done)
+                break
+            },
+            Error(Remote(Retriable(_))) | Error(NotReady(_)) => (),
+            Error(take why) => {
+                let _ = close_journal_service(take recovery)
+                return Error(take why)
+            },
+        }
+    }
+    close_journal_service(take recovery)?
+    let Some(done) = retired else {
+        fail("L90-GR: a retirement needing several op_ms steps never finished")
+    }
+    if done.incarnation != 2 {
+        fail("L90-GR: a retirement order elected again instead of resuming")
+    }
+    for seq in 1u64 .. REBUILD_LAG + 1 {
+        if !stream_retire_absent(s, tasks, stream_retire_batch(1, seq))? {
+            fail("L90-GR: a drained retirement left an old batch")
+        }
+    }
+    Ok(())
 }

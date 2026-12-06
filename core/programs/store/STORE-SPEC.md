@@ -4168,7 +4168,15 @@ whole `op_ms`), any failure that is not `Retriable` (`Corrupt`,
 `Full(Allocation)`, a fatal or uncertain remote answer), a failed `reg` GET
 between steps, and a latch. The cursor is in memory only, so a new process
 rebuilds from `low` again. A Collecting election (FLT-10 retirement) runs inside
-its Serving holder's wake and takes one step under that wake's deadline.
+its Serving holder's wake and takes one step under that wake's deadline. That
+holder keeps the Collecting incarnation's lane, pins and cursor between
+retirement orders, so the next order for that stream resumes the same
+incarnation by the rules above: the election's fence probe from its bracket,
+then the rebuild from its cursor, then the sweep, each after a `reg` GET shows
+that incarnation current. An order that ends `Retriable` after progress, or
+whose sweep has not drained, leaves it to the next order. A drained retirement,
+a latch, a step that resolved nothing or any other rebuild failure drops it, and
+the next order elects again.
 
 **Clearing a Fleet removal.** The Fleet host passes the verified FLT-10 removal
 request to the service on its private control connection, even when the Place has

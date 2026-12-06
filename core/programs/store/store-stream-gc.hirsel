@@ -365,12 +365,10 @@ fn stream_gc_rebuild_mark(r: GcRebuild) -> (u64, u64, u64, u64, u64) {
     }
 }
 
-// Rebuilds pins and batch entries over `[low, (old_inc, term))` after election
-// (§12.11.7 step 5, §12.11.8 rebuild steps) in steps of one `op_ms`. A step
-// that ends `Retriable` after it moved the cursor is followed by another once
-// a register GET shows this incarnation still current; a moved register ends
-// it `Latched(Superseded)`. Any other failure, or a step that resolved
-// nothing, is returned.
+// Rebuilds pins and batch entries over `[low, (old_inc, term))` after a
+// Serving election (§12.11.7 step 5, §12.11.8 rebuild steps): steps of one
+// `op_ms` until done, before the service is ready, each step after the first
+// once a register GET shows this incarnation still current.
 fn stream_gc_rebuild(
     mut gc: StreamGcState,
     mut prefixes: Map[types.StoreKey, String],
@@ -384,8 +382,7 @@ fn stream_gc_rebuild(
     let mut rebuild = stream_gc_rebuild_new(lane.reg, old_inc, term)
     // Unbounded: every step that is followed by another resolved one more object or probe seq.
     loop forever {
-        let (l0, i0, s0, p0, a0) = stream_gc_rebuild_mark(rebuild)
-        let outcome = stream_gc_rebuild_step(
+        let resumable = stream_gc_rebuild_advance(
             mut gc,
             mut prefixes,
             mut client,
@@ -393,19 +390,65 @@ fn stream_gc_rebuild(
             mut rebuild,
             now,
             s3.deadline_after_ms(client, op_ms),
-        )
-        let (l1, i1, s1, p1, a1) = stream_gc_rebuild_mark(rebuild)
-        let moved = l1 != l0 || i1 != i0 || s1 != s0 || p1 != p0 || a1 != a0
-        match take outcome {
-            Ok(()) => return Ok(()),
-            Error(Remote(Retriable(_))) if moved => (),
-            Error(take problem) => return Error(take problem),
+        )?
+        if option.is_none(resumable) {
+            return Ok(())
         }
-        stream_reg_read(mut lane, mut client, s3.deadline_after_ms(client, op_ms))?
-        if lane.reg.inc != lane.inc || lane.reg.holder != lane.holder {
-            return Error(stream_latch(mut lane, Superseded))
-        }
+        stream_holder_current(mut lane, mut client, s3.deadline_after_ms(client, op_ms))?
     }
+}
+
+// One rebuild step under `deadline` (§12.11.8 rebuild steps). `Ok(None)`: the
+// rebuild is done. `Ok(Some(failure))`: the step ended `Retriable` after it
+// moved the cursor, so another step follows once `stream_holder_current`
+// passes. A step that resolved nothing, and every other failure, is returned.
+fn stream_gc_rebuild_advance(
+    mut gc: StreamGcState,
+    mut prefixes: Map[types.StoreKey, String],
+    mut client: s3.Client,
+    lane: StreamLane,
+    mut rebuild: GcRebuild,
+    now: u64,
+    deadline: u64,
+) -> Result[Option[types.Failure], types.Failure] waits {
+    let (l0, i0, s0, p0, a0) = stream_gc_rebuild_mark(rebuild)
+    let outcome = stream_gc_rebuild_step(
+        mut gc,
+        mut prefixes,
+        mut client,
+        lane,
+        mut rebuild,
+        now,
+        deadline,
+    )
+    let (l1, i1, s1, p1, a1) = stream_gc_rebuild_mark(rebuild)
+    let moved = l1 != l0 || i1 != i0 || s1 != s0 || p1 != p0 || a1 != a0
+    match take outcome {
+        Ok(()) => Ok(None),
+        Error(take problem) => {
+            let Remote(Retriable(_)) = view problem else {
+                return Error(take problem)
+            }
+            if !moved {
+                return Error(take problem)
+            }
+            Ok(Some(take problem))
+        },
+    }
+}
+
+// A register GET that shows this lane's incarnation and holder still current;
+// otherwise the lane latches `Superseded`.
+fn stream_holder_current(
+    mut lane: StreamLane,
+    mut client: s3.Client,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
+    stream_reg_read(mut lane, mut client, deadline)?
+    if lane.reg.inc != lane.inc || lane.reg.holder != lane.holder {
+        return Error(stream_latch(mut lane, Superseded))
+    }
+    Ok(())
 }
 
 // One rebuild step under `deadline`: loads `x-<k>` once, then reads the INDEX
