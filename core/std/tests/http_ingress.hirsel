@@ -297,3 +297,297 @@ fn accept_exhausted_backs_off_and_keeps_serving(tasks: Tasks) -> bool waits {
         && keep_alive_ok == 2
         && later_ok == 1
 }
+
+type ReadSlotConnState: send {
+    tasks: Tasks,
+    clock: Clock,
+    expired_got_none: Sender[bool],
+    got_permit: Sender[()],
+    gate: Receiver[()]
+}
+
+type ReadSlotRaceServer: send {
+    listener: Listener,
+    clock: Clock,
+    tasks: Tasks,
+    config: http.Config,
+    routes: router.Router[ReadSlotConnState],
+    expired_got_none: Sender[bool],
+    got_permit: Sender[()],
+    gates: Sender[Sender[()]],
+    stop: Receiver[u64]
+}
+
+fn serve_read_slot_race(take server: ReadSlotRaceServer) waits {
+    let ReadSlotRaceServer(
+        listener: take listener,
+        clock,
+        tasks,
+        config: take config,
+        routes: take routes,
+        expired_got_none: take expired_tx,
+        got_permit: take got_tx,
+        gates: take gates_tx,
+        stop: take stop,
+    ) = take server
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let (log, _) = provide.stderr(bytes 0, None)
+    result
+        .unwrap(http.serve_with_factory(
+        take listeners,
+        clock,
+        tasks,
+        log,
+        take config,
+        take routes,
+        4096,
+        fn() -> ReadSlotConnState {
+            let (tx, rx): (Sender[()], Receiver[()]) = channel.new(1)
+            let _ = channel.try_send(gates_tx, take tx)
+            ReadSlotConnState(
+                tasks,
+                clock,
+                expired_got_none: channel.sender(expired_tx),
+                got_permit: channel.sender(got_tx),
+                gate: take rx,
+            )
+        },
+        Some(take stop),
+    ))
+}
+
+fn race_expire_handler(
+    req: http.Request,
+    _region: Region,
+    mut body: http.Responder,
+    state: ReadSlotConnState,
+) -> Result[http.Outcome, http.HandlerError] waits {
+    // Wait until handler_deadline so clock.alarm delivers ReadExpired immediately
+    // on the shared reply channel while ReadSlot is queued for the supervisor.
+    host.sleep_until(state.clock, http.handler_deadline(req))
+    let got_none = match http.read_slot(body, state.tasks) {
+        None => true,
+        Some(take permit) => {
+            drop(take permit)
+            false
+        },
+    }
+    let _ = channel.send(state.expired_got_none, got_none)
+    // Stay in the handler so our HttpSlot remains live while the peer probes reads_max.
+    let _ = channel.receive(state.gate)
+    http.empty_reply(503, true)
+}
+
+fn race_acquire_handler(
+    _req: http.Request,
+    _region: Region,
+    mut body: http.Responder,
+    state: ReadSlotConnState,
+) -> Result[http.Outcome, http.HandlerError] waits {
+    let Some(take permit) = http.read_slot(body, state.tasks) else {
+        return http.empty_reply(503, false)
+    }
+    let mut reply = http.response(204, list.new(), false)?
+    http.hold_read(mut reply, take permit, None)
+    Ok(Reply(take reply))
+}
+
+fn race_drop_permit_handler(
+    _req: http.Request,
+    _region: Region,
+    mut body: http.Responder,
+    state: ReadSlotConnState,
+) -> Result[http.Outcome, http.HandlerError] waits {
+    let Some(take permit) = http.read_slot(body, state.tasks) else {
+        return http.empty_reply(503, false)
+    }
+    let _ = channel.send(state.got_permit, ())
+    let _ = channel.receive(state.gate)
+    // Drop the permit directly while the shared inbox is full (1/1).
+    drop(take permit)
+    http.empty_reply(204, false)
+}
+
+fn race_fill_inbox_handler(
+    _req: http.Request,
+    _region: Region,
+    mut body: http.Responder,
+    state: ReadSlotConnState,
+) -> Result[http.Outcome, http.HandlerError] waits {
+    let _ = channel.receive(state.gate)
+    // Enqueues ReadSlot into the 1-slot shared inbox, filling it before
+    // race_drop_permit_handler runs ReadPermit::drop.
+    let permit = http.read_slot(body, state.tasks)
+    drop(take permit)
+    http.empty_reply(204, true)
+}
+
+fn send_all(mut w: WriteHalf, data: Bytes, until: Until) waits {
+    let end = list.len(data)
+    let mut at = 0u64
+    while at < end {
+        let n = result.unwrap(host.send_pair(mut w, list.slice(data, at, end), b"", until))
+        assert(n > 0)
+        at += n
+    }
+}
+
+fn read_status(mut r: ReadHalf, until: Until) -> u16 waits {
+    let mut raw: Bytes = list.with_capacity(512)
+    let mut head = http1.head()
+    loop {
+        match http1.response(raw, mut head) {
+            Complete => return head.status,
+            Partial => {},
+            _ => return 0u16,
+        }
+        match host.recv_bounded(mut r, mut raw, 512, until) {
+            Ok(0) => return 0u16,
+            Ok(_) => {},
+            Error(_) => return 0u16,
+        }
+    }
+}
+
+fn sim_net_worker(take input: (Served[NetOp], Clock, Tasks, Net)) waits {
+    let (take port, clock, tasks, network) = take input
+    let config = sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768, latency_ns: 0)
+    let mut draws: List[u64] = list.with_capacity(128)
+    list.fill(mut draws, 128, 18446744073709551615u64)
+    let mut streams: List[List[u64]] = list.with_capacity(1)
+    list.push(mut streams, take draws)
+    let script = sim.world.Script(tail: Some(0), streams: take streams)
+    let mut plan = sim.world.plan_from(script, 0)
+    let _ = sim.net.serve(tasks, network, sim.net.new(config), mut plan, clock, take port)
+}
+
+fn start_race_server(
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+    inbox_cap: u64,
+    handler_ms: u64,
+) -> (Task[()], Addr, Receiver[bool], Receiver[()], Receiver[Sender[()]], Sender[u64]) waits {
+    let (expired_tx, expired_rx): (Sender[bool], Receiver[bool]) = channel.new(1)
+    let (got_tx, got_rx): (Sender[()], Receiver[()]) = channel.new(1)
+    let (gates_tx, gates_rx): (Sender[Sender[()]], Receiver[Sender[()]]) = channel.new(8)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut builder: router.Builder[ReadSlotConnState] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/expire", router.raw(race_expire_handler)))
+    result.unwrap(router.add(mut builder, "GET", "/acquire", router.raw(race_acquire_handler)))
+    result.unwrap(router.add(mut builder, "GET", "/drop", router.raw(race_drop_permit_handler)))
+    result.unwrap(router.add(mut builder, "GET", "/fill", router.raw(race_fill_inbox_handler)))
+    let mut cfg = ingress_config()
+    cfg.reads_max = 1
+    cfg.inbox_cap = inbox_cap
+    cfg.handler_ms = handler_ms
+    let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let server = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        ReadSlotRaceServer(
+            listener: take listener,
+            clock: c,
+            tasks,
+            config: take cfg,
+            routes: result.unwrap(router.build(take builder)),
+            expired_got_none: take expired_tx,
+            got_permit: take got_tx,
+            gates: take gates_tx,
+            stop: take stop,
+        ),
+        serve_read_slot_race,
+    )
+    (take server, addr, take expired_rx, take got_rx, take gates_rx, take halt)
+}
+
+// V-B4(a): When ReadExpired races a supervisor ReadSlot grant on a keep-alive
+// connection, held.reading must not strand true; the sole read slot remains free
+// for subsequent keep-alive requests.
+// expect: run read_slot_expired_grant_does_not_strand_keep_alive(tasks) = true
+fn read_slot_expired_grant_does_not_strand_keep_alive(tasks: Tasks) -> bool waits {
+    let (c, take clock_hand) = provide.clock(1000u64, 0u64)
+    let mut hand = take clock_hand
+    let (n, port) = provide.net(bytes 65536)
+    let net_task = task.spawn(tasks, bytes 4194304, (take port, c, tasks, n), sim_net_worker)
+    let (
+        take server,
+        addr,
+        take expired_rx,
+        take _got_rx,
+        take gates_rx,
+        take halt,
+    ) = start_race_server(n, c, tasks, 4, 20)
+    let (take r1, take w1) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut in1 = take r1
+    let mut out1 = take w1
+    let gate1 = result.unwrap(channel.receive(gates_rx))
+    // First keep-alive request succeeds and releases the read slot.
+    send_all(mut out1, b"GET /acquire HTTP/1.1\r\nHost: a\r\n\r\n", Never)
+    assert(read_status(mut in1, Never) == 204)
+    // Second keep-alive request on the same connection hits ReadExpired at handler_deadline.
+    send_all(mut out1, b"GET /expire HTTP/1.1\r\nHost: a\r\n\r\n", Never)
+    let Some(at) = clock.idle(mut hand) else {
+        return false
+    }
+    clock.advance_to(mut hand, at)
+    assert(result.unwrap(channel.receive(expired_rx)))
+    // While connection 1's HttpSlot is still live, reads_max = 1 must still admit
+    // two keep-alive /acquire requests on connection 2.
+    let (take r2, take w2) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut in2 = take r2
+    let mut out2 = take w2
+    send_all(mut out2, b"GET /acquire HTTP/1.1\r\nHost: a\r\n\r\n", Never)
+    let first = read_status(mut in2, Never)
+    send_all(mut out2, b"GET /acquire HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", Never)
+    let second = read_status(mut in2, Never)
+    let _ = channel.send(gate1, ())
+    let _ = read_status(mut in1, Never)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    let _ = task.cancel_join(take net_task)
+    first == 204 && second == 204
+}
+
+// V-B4(b): With the shared ConnectionSignal inbox full (1/1), dropping a ReadPermit
+// delivers ReadDone over the dedicated slot-funded channel so held.reading clears
+// and keep-alive continues on the same connection.
+// expect: run read_permit_drop_with_full_inbox_frees_slot_and_keeps_alive(tasks) = true
+fn read_permit_drop_with_full_inbox_frees_slot_and_keeps_alive(tasks: Tasks) -> bool waits {
+    let (c, take _clock_hand) = provide.clock(1000u64, 0u64)
+    let (n, port) = provide.net(bytes 65536)
+    let net_task = task.spawn(tasks, bytes 4194304, (take port, c, tasks, n), sim_net_worker)
+    let (
+        take server,
+        addr,
+        take _expired_rx,
+        take got_rx,
+        take gates_rx,
+        take halt,
+    ) = start_race_server(n, c, tasks, 1, 5000)
+    let (take r1, take w1) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut in1 = take r1
+    let mut out1 = take w1
+    let drop_tx = result.unwrap(channel.receive(gates_rx))
+    let (take r2, take w2) = net.split(result.unwrap(host.connect(n, addr, Never)))
+    let mut in2 = take r2
+    let mut out2 = take w2
+    let fill_tx = result.unwrap(channel.receive(gates_rx))
+    send_all(mut out1, b"GET /drop HTTP/1.1\r\nHost: a\r\n\r\n", Never)
+    result.unwrap(channel.receive(got_rx))
+    send_all(mut out2, b"GET /fill HTTP/1.1\r\nHost: a\r\n\r\n", Never)
+    // Wake /fill first so its ReadSlot fills the 1-slot shared inbox before /drop
+    // runs ReadPermit::drop, ahead of the supervisor's next dequeue.
+    result.unwrap(channel.send(fill_tx, ()))
+    result.unwrap(channel.send(drop_tx, ()))
+    let first = read_status(mut in1, Never)
+    let filler = read_status(mut in2, Never)
+    // Next keep-alive request on connection 1 must still acquire the read slot.
+    send_all(mut out1, b"GET /acquire HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n", Never)
+    let second = read_status(mut in1, Never)
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    result.unwrap(task.join(take server))
+    let _ = task.cancel_join(take net_task)
+    first == 204 && filler == 204 && second == 204
+}

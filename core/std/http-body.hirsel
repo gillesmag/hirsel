@@ -54,10 +54,11 @@ pub type Responder = Body
 
 type ReadControl: send {
     inbox: Sender[ConnectionSignal],
+    done: Sender[ChildSlot],
     slot: u64
 }
 
-type ReadSignal: send = ReadGranted(bool) | ReadExpired
+type ReadSignal: send = ReadGranted(Option[ReadPermit]) | ReadExpired
 
 pub opaque resource type ReadPermit: send {
     control: ReadControl,
@@ -66,7 +67,10 @@ pub opaque resource type ReadPermit: send {
 } drop(permit) noalloc {
     permit.mark = None
     if permit.armed {
-        let _ = channel.try_send(permit.control.inbox, ReadDone(permit.control.slot))
+        // try_send-drop-ok: done_tx reserves one ReadDone slot per HTTP slot
+        let _ = channel.try_send(permit.control.done, ReadDone(permit.control.slot))
+        // wake-only: if the shared inbox is full, its queued event already wakes the supervisor
+        let _ = channel.try_send(permit.control.inbox, EndNotice)
     }
 }
 
@@ -75,28 +79,33 @@ pub fn read_slot(b: Responder, tasks: Tasks) -> Option[ReadPermit] waits {
     let (to, from): (Sender[ReadSignal], Receiver[ReadSignal]) = channel.new(1u64)
     let control = ReadControl(
         inbox: channel.sender(b.read_control.inbox),
+        done: channel.sender(b.read_control.done),
         slot: b.read_control.slot,
     )
-    let mut permit = match ReadPermit(control: take control, armed: false, mark: None) {
+    let permit = match ReadPermit(control: take control, armed: false, mark: None) {
         Ok(take ready) => take ready,
         Error(_) => return None,
     }
     let deadline = clamp_deadline(b.stop, b.handler_deadline)
     let timer = clock.alarm(tasks, b.clock, deadline, to, ReadExpired)
-    let admitted = if let Ok(
+    let granted: Option[
+        ReadPermit,
+    ] = if let Ok(
         (),
-    ) = channel.try_send(b.read_control.inbox, ReadSlot(b.read_control.slot, take to)) {
+    ) = channel.try_send(
+        b.read_control.inbox,
+        ReadSlot(b.read_control.slot, take permit, take to),
+    ) {
         match channel.receive(from) {
-            Ok(ReadGranted(true)) => true,
-            _ => false
+            Ok(ReadGranted(take held)) => take held,
+            _ => None
         }
     } else {
-        false
+        None
     }
-    permit.armed = admitted
     let _ = task.cancel_join(take timer)
-    if admitted && host.mono_ns(b.clock) < deadline {
-        Some(take permit)
+    if host.mono_ns(b.clock) < deadline {
+        take granted
     } else {
         None
     }
@@ -108,10 +117,8 @@ pub fn hold_read(mut reply: Response, take permit: ReadPermit, take mark: Option
     reply.read_permit = Some(take held)
 }
 
-pub fn read_done(take permit: ReadPermit) waits {
-    let mut held = take permit
-    let _ = channel.send(held.control.inbox, ReadDone(held.control.slot))
-    held.armed = false
+pub fn read_done(take permit: ReadPermit) noalloc {
+    let _ = take permit
 }
 
 /// One application admission credit. The Front owns the dedicated channel and

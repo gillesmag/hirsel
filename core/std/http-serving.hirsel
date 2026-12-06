@@ -820,7 +820,10 @@ fn serving_bytes(
         router_charge,
         charge.counted(bytes[Config])?,
         charge.channel(bytes[ConnectionSignal], cfg.inbox_cap)?,
-        charge.channel(bytes[ChildSlot], order.max(1u64, int.checked_add(conns, promoted)?))?,
+        charge.channel(
+            bytes[ChildSlot],
+            order.max(1u64, int.checked_add(int.checked_mul(conns, 2u64)?, promoted)?),
+        )?,
         charge.latest()?,
         charge.counted(bytes[Option[u64]])?,
         charge.task(bytes[()], 64u64)?,

@@ -1,6 +1,5 @@
 type ConnectionSignal: send =
-    ReadSlot(u64, Sender[ReadSignal])
-    | ReadDone(u64)
+    ReadSlot(u64, ReadPermit, Sender[ReadSignal])
     | FirstResponse(u64)
     | Source(u64, Ip, Sender[bool])
     | ClaimRoute(u64, Arc[router.RouteName], Option[u64], Sender[bool])
@@ -17,7 +16,7 @@ type ConnectionSignal: send =
     | Stop(Arc[Option[u64]])
     | StopExpired
 
-type ChildSlot: send = HttpChild(u64) | PromotedChild(u64)
+type ChildSlot: send = HttpChild(u64) | PromotedChild(u64) | ReadDone(u64)
 
 pub opaque type EstablishedNotice: send {
     inbox: Sender[ConnectionSignal],
@@ -139,8 +138,9 @@ resource type Completion: send {
     armed: bool
 } drop(completion) {
     if completion.armed {
+        // try_send-drop-ok: done_tx reserves one completion slot per live child
         let _ = channel.try_send(completion.done, completion.slot)
-        // If the inbox is full, its queued event will wake the supervisor.
+        // wake-only: if the inbox is full, its queued event will wake the supervisor
         let _ = channel.try_send(completion.wake, EndNotice)
     }
 }
@@ -308,6 +308,7 @@ fn plain_connection[S: send, E: send, P: shareable + send, X: shareable + send, 
         binding,
         mut context,
         inbox,
+        channel.sender(completion.done),
         slot,
         signal,
         request_done,
@@ -358,6 +359,7 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
     binding: Option[HeadState[P, X, C, E]],
     mut context: Option[C],
     inbox: Sender[ConnectionSignal],
+    done_tx: Sender[ChildSlot],
     slot: u64,
     signal: Option[DrainSignal],
     request_done: Option[fn(S, RequestEnd) waits],
@@ -520,7 +522,11 @@ fn run_connection[S: send, E: send, P: shareable + send, X: shareable + send, C:
                 write_ms: cfg.write_ms,
                 pipeline_max: cfg.pipeline_max,
                 expect_continue: policy.expect_continue,
-                read_control: ReadControl(inbox: channel.sender(inbox), slot: slot),
+                read_control: ReadControl(
+                    inbox: channel.sender(inbox),
+                    done: channel.sender(done_tx),
+                    slot: slot,
+                ),
                 fault: None,
                 committed: false,
                 route_claimed: false,
@@ -1140,6 +1146,193 @@ fn has_sockets(group: ServerTasks) -> bool noalloc {
 
 fn discard_socket(take socket: Socket) noalloc {}
 
+// Proof that a positive grant reply was accepted by the requester's channel.
+// Only `deliver_grant` and `deliver_read_grant` construct it, so a slot state
+// transition cannot commit before the reply send returns `Ok(())`.
+type DeliveredGrant {}
+
+fn deliver_grant[M: send](
+    take reply: Sender[M],
+    eligible: bool,
+    take granted: M,
+    take denied: M,
+) -> Option[DeliveredGrant] {
+    if eligible {
+        if let Ok(()) = channel.try_send(reply, take granted) {
+            return Some(DeliveredGrant())
+        }
+    } else {
+        // try_send-drop-ok: requester-owned one-slot denial reply; no state was committed
+        let _ = channel.try_send(reply, take denied)
+    }
+    None
+}
+
+fn disarm_read_signal(take signal: ReadSignal) noalloc {
+    if let ReadGranted(Some(take permit)) = take signal {
+        let mut returned = take permit
+        returned.armed = false
+    }
+}
+
+fn deliver_read_grant(
+    take reply: Sender[ReadSignal],
+    eligible: bool,
+    take permit: ReadPermit,
+) -> Option[DeliveredGrant] noalloc {
+    if eligible {
+        let mut armed = take permit
+        armed.armed = true
+        match channel.try_send(reply, ReadGranted(Some(take armed))) {
+            Ok(()) => Some(DeliveredGrant()),
+            Error(Full(take rejected)) => {
+                disarm_read_signal(take rejected)
+                None
+            },
+            Error(Closed(take rejected)) => {
+                disarm_read_signal(take rejected)
+                None
+            },
+        }
+    } else {
+        // try_send-drop-ok: requester-owned one-slot denial reply; no state was committed
+        let _ = channel.try_send(reply, ReadGranted(None))
+        None
+    }
+}
+
+fn commit_read_slot(mut held: HttpSlot, take _proof: DeliveredGrant) noalloc {
+    held.reading = true
+}
+
+fn drain_done[Q: send, R: send, K: send](
+    mut group: ServerTasks,
+    tasks: Tasks,
+    tx: Sender[ConnectionSignal],
+    done_tx: Sender[ChildSlot],
+    done_rx: Receiver[ChildSlot],
+    has_context: bool,
+    mut retiring: List[Option[R]],
+    mut follow: List[Option[R]],
+    mut in_first_phase: u64,
+    mut generation: u64,
+    hooks: StreamHooks[Q, R, K],
+    needs_retirement: fn(R) -> bool,
+    retire: fn(take R) waits,
+) -> Result[(), ServeError] waits {
+    while let Ok(take notice) = channel.try_receive(done_rx) {
+        let slot = notice
+        match slot {
+            ReadDone(i) => if let Some(take conn) = replace(mut group.connections[i], None) {
+                let mut held = take conn
+                held.reading = false
+                group.connections[i] = Some(take held)
+            },
+            HttpChild(i) => {
+                let ended = replace(mut group.connections[i], None)
+                if let Some(take s) = take ended {
+                    let HttpSlot(child: take child, first, ip, ..) = take s
+                    let retirement = if has_context {
+                        replace(mut retiring[i], None)
+                    } else {
+                        None
+                    }
+                    let _ = task.join(take child)
+                    if first {
+                        in_first_phase -= 1
+                    }
+                    let started = spawn_retirement(
+                        tasks,
+                        done_tx,
+                        tx,
+                        HttpChild(i),
+                        take retirement,
+                        needs_retirement,
+                        retire,
+                    )
+                    let Ok(take retired) = take started else {
+                        return Error(Configuration)
+                    }
+                    if let Some(take retired_child) = take retired {
+                        group.connections[
+                            i
+                        ] = Some(HttpSlot(
+                            child: take retired_child,
+                            retiring: true,
+                            first: false,
+                            promoted: false,
+                            reading: false,
+                            active: true,
+                            ip,
+                            route: None,
+                        ))
+                    }
+                }
+            },
+            PromotedChild(i) => {
+                let ended = replace(mut group.promoted[i], None)
+                if let Some(take s) = take ended {
+                    let PromotedSlot(
+                        child: take child,
+                        first,
+                        route: take route,
+                        managed: managed_stream,
+                        retiring: was_retiring,
+                        ..,
+                    ) = take s
+                    let carried = if i < list.len(follow) {
+                        replace(mut follow[i], None)
+                    } else {
+                        None
+                    }
+                    let _ = task.join(take child)
+                    if managed_stream {
+                        (hooks.retired)()
+                    }
+                    if first {
+                        in_first_phase -= 1
+                    }
+                    let owed = if was_retiring {
+                        None
+                    } else {
+                        take carried
+                    }
+                    let started = spawn_retirement(
+                        tasks,
+                        done_tx,
+                        tx,
+                        PromotedChild(i),
+                        take owed,
+                        needs_retirement,
+                        retire,
+                    )
+                    let Ok(take retired) = take started else {
+                        return Error(Configuration)
+                    }
+                    if let Some(take retired_child) = take retired {
+                        // It holds the promoted slot and its socket count, not its
+                        // route, until the hook returns.
+                        group.promoted[
+                            i
+                        ] = Some(PromotedSlot(
+                            child: take retired_child,
+                            first: false,
+                            ip: None,
+                            route: take route,
+                            generation,
+                            stop: None,
+                            managed: false,
+                            retiring: true,
+                        ))
+                        generation = int.wrapping_add(generation, 1)
+                    }
+                }
+            },
+        }
+    }
+    Ok(())
+}
+
 fn accept_on(
     mut acceptors: List[Task[()]],
     take listener: HttpListener,
@@ -1244,13 +1437,11 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     }
     let mut slots: List[Option[HttpSlot]] = list.with_capacity(http_slots)
     let mut promoted: List[Option[PromotedSlot]] = list.with_capacity(promoted_slots)
-    let (
-        done_tx,
-        done_rx,
-    ): (
-        Sender[ChildSlot],
-        Receiver[ChildSlot],
-    ) = channel.new(order.max(int.saturating_add(http_slots, promoted_slots), 1))
+    let done_cap = order.max(
+        int.saturating_add(int.saturating_mul(http_slots, 2u64), promoted_slots),
+        1u64,
+    )
+    let (done_tx, done_rx): (Sender[ChildSlot], Receiver[ChildSlot]) = channel.new(done_cap)
     for _ in 0u64 .. http_slots {
         let _ = list.push(mut slots, None)
     }
@@ -1317,6 +1508,21 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
     let mut generation: u64 = 0
     let mut stopping = false
     while let Ok(take event) = channel.receive(rx) {
+        drain_done(
+            mut group,
+            tasks,
+            tx,
+            done_tx,
+            done_rx,
+            has_context,
+            mut retiring,
+            mut follow,
+            mut in_first_phase,
+            mut generation,
+            hooks,
+            needs_retirement,
+            retire,
+        )?
         match take event {
             Accepted(take socket, peer, at, take exchange_target) => {
                 let (charged, source_max) = initial_charge(source, peer, settings)
@@ -1445,7 +1651,7 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                     }
                 }
             },
-            ReadSlot(slot, take reply) => {
+            ReadSlot(slot, take permit, take reply) => {
                 let mut reads = 0u64
                 for active_connection in group.connections {
                     if let Some(held) = active_connection {
@@ -1454,36 +1660,32 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         }
                     }
                 }
-                let mut allowed = false
-                if !stopping && reads < settings.reads_max {
+                let eligible = if !stopping && reads < settings.reads_max {
+                    if let Some(held) = group.connections[slot] {
+                        !held.reading && !held.promoted
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+                if let Some(take proof) = deliver_read_grant(take reply, eligible, take permit) {
                     if let Some(take conn) = replace(mut group.connections[slot], None) {
                         let mut held = take conn
-                        allowed = !held.reading && !held.promoted
-                        if allowed {
-                            held.reading = true
-                        }
+                        commit_read_slot(mut held, take proof)
                         group.connections[slot] = Some(take held)
                     }
                 }
-                let _ = channel.try_send(reply, ReadGranted(allowed))
-            },
-            ReadDone(slot) => if let Some(take conn) = replace(mut group.connections[slot], None) {
-                let mut held = take conn
-                held.reading = false
-                group.connections[slot] = Some(take held)
             },
             Phase(slot, active, take reply) => {
-                let mut accepted = false
-                if !stopping {
-                    let current = replace(mut group.connections[slot], None)
-                    if let Some(take held) = take current {
+                let eligible = !stopping && option.is_some(group.connections[slot])
+                if let Some(_) = deliver_grant(take reply, eligible, true, false) {
+                    if let Some(take held) = replace(mut group.connections[slot], None) {
                         let mut current_job = take held
                         current_job.active = active
                         group.connections[slot] = Some(take current_job)
-                        accepted = true
                     }
                 }
-                let _ = channel.try_send(reply, accepted)
             },
             Stop(take deadline) => {
                 if let Some(s) = signal {
@@ -1553,16 +1755,15 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                         }
                     }
                 }
-                let allowed = from_ip < settings.ip_sockets_max
-                if allowed {
-                    let current = replace(mut group.connections[slot], None)
-                    if let Some(take session) = take current {
+                let eligible = from_ip < settings.ip_sockets_max
+                    && option.is_some(group.connections[slot])
+                if let Some(_) = deliver_grant(take reply, eligible, true, false) {
+                    if let Some(take session) = replace(mut group.connections[slot], None) {
                         let mut s = take session
                         s.ip = Some(ip)
                         group.connections[slot] = Some(take s)
                     }
                 }
-                let _ = channel.try_send(reply, allowed)
             },
             FirstResponse(slot) => {
                 let current = replace(mut group.connections[slot], None)
@@ -1579,22 +1780,26 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
                 }
             },
             ClaimRoute(slot, take route, max, take reply) => {
-                let mut allowed = false
                 let available = match max {
                     Some(n) => route_requests(group, route) < n,
                     None => true
                 }
-                if !stopping && available {
+                let eligible = if !stopping && available {
+                    if let Some(current) = group.connections[slot] {
+                        !current.retiring && !current.promoted && option.is_none(current.route)
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+                if let Some(_) = deliver_grant(take reply, eligible, true, false) {
                     if let Some(take held) = replace(mut group.connections[slot], None) {
                         let mut current = take held
-                        if !current.retiring && !current.promoted && option.is_none(current.route) {
-                            current.route = Some(take route)
-                            allowed = true
-                        }
+                        current.route = Some(take route)
                         group.connections[slot] = Some(take current)
                     }
                 }
-                let _ = channel.try_send(reply, allowed)
             },
             ReleaseRoute(
                 slot,
@@ -1687,111 +1892,21 @@ fn serve_internal[S: send, E: send, Q: send, R: send, U: send, P: shareable + se
             },
             ListenerFailed(e) => return Error(Network(e)),
         }
-        while let Ok(take notice) = channel.try_receive(done_rx) {
-            let slot = notice
-            match slot {
-                HttpChild(i) => {
-                    let ended = replace(mut group.connections[i], None)
-                    if let Some(take s) = take ended {
-                        let HttpSlot(child: take child, first, ip, ..) = take s
-                        let retirement = if has_context {
-                            replace(mut retiring[i], None)
-                        } else {
-                            None
-                        }
-                        let _ = task.join(take child)
-                        if first {
-                            in_first_phase -= 1
-                        }
-                        let started = spawn_retirement(
-                            tasks,
-                            done_tx,
-                            tx,
-                            HttpChild(i),
-                            take retirement,
-                            needs_retirement,
-                            retire,
-                        )
-                        let Ok(take retired) = take started else {
-                            return Error(Configuration)
-                        }
-                        if let Some(take retired_child) = take retired {
-                            group.connections[
-                                i
-                            ] = Some(HttpSlot(
-                                child: take retired_child,
-                                retiring: true,
-                                first: false,
-                                promoted: false,
-                                reading: false,
-                                active: true,
-                                ip,
-                                route: None,
-                            ))
-                        }
-                    }
-                },
-                PromotedChild(i) => {
-                    let ended = replace(mut group.promoted[i], None)
-                    if let Some(take s) = take ended {
-                        let PromotedSlot(
-                            child: take child,
-                            first,
-                            route: take route,
-                            managed: managed_stream,
-                            retiring: was_retiring,
-                            ..,
-                        ) = take s
-                        let carried = if i < list.len(follow) {
-                            replace(mut follow[i], None)
-                        } else {
-                            None
-                        }
-                        let _ = task.join(take child)
-                        if managed_stream {
-                            (hooks.retired)()
-                        }
-                        if first {
-                            in_first_phase -= 1
-                        }
-                        let owed = if was_retiring {
-                            None
-                        } else {
-                            take carried
-                        }
-                        let started = spawn_retirement(
-                            tasks,
-                            done_tx,
-                            tx,
-                            PromotedChild(i),
-                            take owed,
-                            needs_retirement,
-                            retire,
-                        )
-                        let Ok(take retired) = take started else {
-                            return Error(Configuration)
-                        }
-                        if let Some(take retired_child) = take retired {
-                            // It holds the promoted slot and its socket count, not its
-                            // route, until the hook returns.
-                            group.promoted[
-                                i
-                            ] = Some(PromotedSlot(
-                                child: take retired_child,
-                                first: false,
-                                ip: None,
-                                route: take route,
-                                generation,
-                                stop: None,
-                                managed: false,
-                                retiring: true,
-                            ))
-                            generation = int.wrapping_add(generation, 1)
-                        }
-                    }
-                },
-            }
-        }
+        drain_done(
+            mut group,
+            tasks,
+            tx,
+            done_tx,
+            done_rx,
+            has_context,
+            mut retiring,
+            mut follow,
+            mut in_first_phase,
+            mut generation,
+            hooks,
+            needs_retirement,
+            retire,
+        )?
         if stopping && !has_sockets(group) {
             return Ok(())
         }

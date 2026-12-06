@@ -1102,6 +1102,7 @@ fn handle[S: send, E: send, P: shareable + send](
         deadline: b.handler_deadline,
         control: ReadControl(
             inbox: channel.sender(b.read_control.inbox),
+            done: channel.sender(b.read_control.done),
             slot: b.read_control.slot,
         ),
         requests: take requests,

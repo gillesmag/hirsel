@@ -72,6 +72,22 @@ fn status(mut input: ReadHalf, until: Until) -> u16 waits {
     }
 }
 
+fn admission_supervisor_bytes(cfg: http.Config) -> u64 {
+    option
+        .unwrap(http.supervisor_bytes(
+        cfg,
+        bytes[router.Router[()]],
+        bytes[Option[()]],
+        1,
+        0,
+        bytes[Arc[()]],
+        0,
+        0,
+        None,
+        None,
+    ))
+}
+
 fn listen(
     n: Net,
     c: Clock,
@@ -83,9 +99,10 @@ fn listen(
     let (take listener, addr) = result.unwrap(host.listen(n, net.localhost(0), 8))
     let mut listeners: List[Listener] = list.with_capacity(1)
     list.push(mut listeners, take listener)
+    let budget = admission_supervisor_bytes(config)
     let server = task.spawn(
         tasks,
-        bytes 1048576u64,
+        bytes budget,
         AdmissionServer(
             ingress: Listeners(take listeners, take source),
             clock: c,
@@ -263,14 +280,16 @@ fn unix_http_admission_and_stop(n: Net, c: Clock, tasks: Tasks) -> bool waits {
     let mut builder: router.Builder[()] = router.builder()
     result.unwrap(router.add(mut builder, "GET", "/origin", router.raw(unix_reply)))
     let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let cfg = admission_config()
+    let budget = admission_supervisor_bytes(cfg)
     let server = task.spawn(
         tasks,
-        bytes 1048576u64,
+        bytes budget,
         AdmissionServer(
             ingress: UnixIngress(take listener, take source),
             clock: c,
             tasks,
-            config: admission_config(),
+            config: take cfg,
             routes: result.unwrap(router.build(take builder)),
             stop: Some(take stop),
         ),

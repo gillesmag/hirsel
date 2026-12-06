@@ -81,15 +81,8 @@ try-send-drop	core/programs/store/store-journal-state.hirsel	conn.try_send(state
 try-send-drop	core/programs/store/store-journal-status.hirsel	conn.try_send(journal.dir_written_send(directory), notice)	S&R: write notice requeue: a write notice is lost
 try-send-drop	core/programs/store/store-journal-status.hirsel	channel.try_send(object_writer.write_notice_sender(queue), notice)	S&R: write notice requeue: a write notice is lost
 try-send-drop	core/programs/store/store-sim-levels.hirsel	channel.try_send( active.notices[weaker], WeakSynced(slot_index, progress.seq), )	S&R: WeakSynced: a weaker level misses a sync
-try-send-drop	core/std/http-body.hirsel	channel.try_send(permit.control.inbox, ReadDone(permit.control.slot))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-body.hirsel	channel.try_send(credit.returned, ())	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-body.hirsel	channel.try_send(source.returned, take wire)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-try-send-drop	core/std/http-ingress.hirsel	channel.try_send(completion.done, completion.slot)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-try-send-drop	core/std/http-ingress.hirsel	channel.try_send(completion.wake, EndNotice)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, ReadGranted(allowed))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, accepted)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, allowed)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
-try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, allowed)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-serving.hirsel	channel.try_send(to, Home(take own))	Compiler: Home: the owner never gets its connection state back
