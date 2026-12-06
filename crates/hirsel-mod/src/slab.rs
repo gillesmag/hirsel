@@ -72,6 +72,33 @@ pub fn script_host(script: &[u8]) -> Option<Vec<u8>> {
     Some(host)
 }
 
+/// The slab host a development slab script at `path` names. None when `path` is
+/// not a slab script (or cannot be opened, as for a bare name on `PATH`).
+#[cfg(unix)]
+pub fn script_host_of(path: &std::path::Path) -> std::io::Result<Option<std::path::PathBuf>> {
+    use std::io;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::FileExt as _;
+
+    let Ok(file) = std::fs::File::open(path) else {
+        return Ok(None);
+    };
+    let mut head = [0; SCRIPT_HEADER];
+    let got = file.read_at(&mut head, 0)?;
+    let Some(offset) = script_offset(&head[..got]) else {
+        return Ok(None);
+    };
+    let mut prefix = vec![0; offset];
+    file.read_exact_at(&mut prefix, 0)?;
+    let host = script_host(&prefix).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is a slab script with no host", path.display()),
+        )
+    })?;
+    Ok(Some(std::ffi::OsStr::from_bytes(&host).into()))
+}
+
 /// Read the payload offset without scanning the shell command or its path.
 pub fn script_offset(prefix: &[u8]) -> Option<usize> {
     let field = prefix.strip_prefix(LAUNCHER)?.get(..OFFSET_LEN + 1)?;

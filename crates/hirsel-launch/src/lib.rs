@@ -111,7 +111,7 @@ pub fn read_services(file: &std::fs::File) -> io::Result<Services> {
 /// directory and drop variables whose names are not shell names (`A.B`). Anything
 /// else (an executable, or a bare name a command looks up on `PATH`) runs as itself.
 pub fn command(path: &Path) -> io::Result<Command> {
-    Ok(match slab_host(path)? {
+    Ok(match hirsel_mod::slab::script_host_of(path)? {
         Some(host) => {
             let mut command = Command::new(host);
             command.arg(path);
@@ -119,32 +119,6 @@ pub fn command(path: &Path) -> io::Result<Command> {
         }
         None => Command::new(path),
     })
-}
-
-/// The slab host a development slab script at `path` names. None when `path` is
-/// not a slab script (or cannot be opened, as for a bare name on `PATH`).
-fn slab_host(path: &Path) -> io::Result<Option<std::path::PathBuf>> {
-    use hirsel_mod::slab;
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::FileExt as _;
-
-    let Ok(file) = std::fs::File::open(path) else {
-        return Ok(None);
-    };
-    let mut head = [0; slab::SCRIPT_HEADER];
-    let got = file.read_at(&mut head, 0)?;
-    let Some(offset) = slab::script_offset(&head[..got]) else {
-        return Ok(None);
-    };
-    let mut prefix = vec![0; offset];
-    file.read_exact_at(&mut prefix, 0)?;
-    let host = slab::script_host(&prefix).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} is a slab script with no host", path.display()),
-        )
-    })?;
-    Ok(Some(std::ffi::OsStr::from_bytes(&host).into()))
 }
 
 fn launch_data<T>(

@@ -1828,7 +1828,6 @@ dependencies = [
  "hirsel-core-ids",
  "hirsel-core-rt",
  "hirsel-guard",
- "hirsel-launch",
  "hirsel-mod",
  "hirsel-native-link",
  "hirsel-observation-format",

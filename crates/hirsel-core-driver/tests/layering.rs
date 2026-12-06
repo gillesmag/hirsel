@@ -291,7 +291,12 @@ fn check_edge(from: &str, to: &str, kind: Kind) -> Result<(), String> {
                     "hirsel-core-ids" | "hirsel-core-net" | "hirsel-host-tools" | "hirsel-mod"
                 )
         }
-        _ if from == "hirsel-cli-args" => to == "hirsel-core-ids" && kind == Kind::Production,
+        // agent_contract::render writes receipts through the guard's patient
+        // streams for both hirsel-cli and hirsel-distribution; hirsel-guard is
+        // a LeafUtility any layer may consume.
+        _ if from == "hirsel-cli-args" => {
+            matches!(to, "hirsel-core-ids" | "hirsel-guard") && kind == Kind::Production
+        }
         _ if to == "hirsel-cli-args" => from == "hirsel-distribution" && kind == Kind::Production,
         _ if from == "hirsel-host-tools" => to == "hirsel-bundled" && kind == Kind::Production,
         _ if from == "hirsel-native-link" => {
@@ -737,6 +742,7 @@ fn layering_controls() {
         ("hirsel-http", "hirsel-tls"),
         ("hirsel-rt-host", "hirsel-tls"),
         ("hirsel-native-link", "hirsel-guard"),
+        ("hirsel-cli-args", "hirsel-guard"),
     ] {
         assert!(check_edge(from, to, Kind::Production).is_ok());
         assert!(check_edge(from, to, Kind::Build).is_err());
@@ -746,6 +752,7 @@ fn layering_controls() {
         ("hirsel-core-driver", "hirsel-tls"),
         ("hirsel-resolver", "hirsel-core-net"),
         ("hirsel-tls", "hirsel-core-ids"),
+        ("hirsel-prof", "hirsel-launch"),
     ] {
         assert!(check_edge(from, to, Kind::Production).is_err());
     }

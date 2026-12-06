@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitStatus;
 use std::rc::Rc;
 
@@ -28,13 +28,16 @@ pub fn run(
     let path = launch.executable.canonicalize()?;
     // A development slab script runs as `HOST SCRIPT ARGS...`, as Hirsel starts
     // every slab: the host is the executable and the script's image its text.
-    let command = hirsel_launch::command(&path)?;
-    let program = PathBuf::from(command.get_program());
-    let mut arguments = command
-        .get_args()
-        .map(|arg| arg.to_str().map(str::to_owned))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("a slab script path that is not UTF-8")?;
+    let (program, mut arguments) = match hirsel_mod::slab::script_host_of(&path)? {
+        Some(host) => {
+            let script = path
+                .to_str()
+                .ok_or("a slab script path that is not UTF-8")?
+                .to_owned();
+            (host, vec![script])
+        }
+        None => (path.clone(), Vec::new()),
+    };
     arguments.extend_from_slice(launch.arguments);
     let slab = crate::capture::slab(&path)?.map(Rc::new);
     let mut executable = File::open(&program)?;
