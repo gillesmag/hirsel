@@ -369,6 +369,8 @@ pub(crate) enum Event {
     ResidentsSampled(u64, Vec<(Child, u64, u64)>),
     /// The ingress's whole set of refused certificate rows (docs/spec/certs.md CERT-5).
     EdgeRowsRefused(Vec<EdgeRefused>),
+    /// The sweep `Collect` started ended on an I/O error; the fence is released.
+    CollectFailed,
 }
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot

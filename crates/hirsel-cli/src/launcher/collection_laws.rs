@@ -60,6 +60,26 @@ fn collect_reservation_handoff() {
     assert!(exists(1) && !exists(4));
 }
 
+/// A sweep that fails on I/O answers `CollectFailed`, never a clean `Collected(0)`, and
+/// still ends its fence: the next collection runs.
+#[test]
+fn a_failed_sweep_is_reported_and_ends_its_fence() {
+    let mut rig = rig(&[]);
+    let objects = rig.launcher.objects.images.objects.clone();
+    let garbage = objects.join(hex::encode(&[7u8; 32]));
+    fs::write(&garbage, b"object").unwrap();
+    let aside = objects.with_extension("aside");
+    fs::rename(&objects, &aside).unwrap();
+    fs::write(&objects, b"not a directory").unwrap();
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    assert_eq!(rig.ask(Request::Collect(vec![])), [Event::CollectFailed]);
+    fs::remove_file(&objects).unwrap();
+    fs::rename(&aside, &objects).unwrap();
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    assert_eq!(rig.ask(Request::Collect(vec![])), [Event::Collected(1)]);
+    assert!(!garbage.exists());
+}
+
 /// `launcher_code_collection` (launch.md "The launcher"): a collection keeps each code
 /// object a kept assembly's recipe lists and each object an admission in flight reserved,
 /// and removes old, unrooted objects. A fresh publication still admits after collection.

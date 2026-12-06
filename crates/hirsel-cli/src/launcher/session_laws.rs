@@ -481,6 +481,7 @@ fn session_vectors() {
         ),
         (Event::Fenced, "0a000000"),
         (Event::Collected(3), "0b0000000300000000000000"),
+        (Event::CollectFailed, "28000000"),
         (
             Event::Need(
                 attempt(),

@@ -564,6 +564,8 @@ pub type Event: codec + send =
     // The ingress's whole set of refused certificate rows, each time it changes; Hello replays
     // a non-empty set after Inventory (docs/spec/certs.md CERT-5).
     | EdgeRowsRefused(List[EdgeRefused])
+    // The sweep `Collect` started ended on an I/O error; the fence is released.
+    | CollectFailed
 
 /// A certificate row the ingress did not install: its name, the certificate Place snapshot
 /// version whose answer carried it, and the reason.

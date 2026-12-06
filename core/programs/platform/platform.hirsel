@@ -334,7 +334,7 @@ type Vol {
 }
 
 // A collection the host runs (launch.md "Collect"): none, or asked for and not yet
-// answered `Collected`.
+// answered `Collected` or `CollectFailed`.
 type Collecting = Unfenced | Fencing
 
 pub opaque type Host {
@@ -1424,7 +1424,7 @@ pub fn event(mut h: Host, take e: launcher.Event, now: Now) -> List[launcher.Req
             describe,
         ) => publish_assembled(mut h, a, assembly, image_bytes, recipe_bytes, describe, mut out),
         Fenced => fenced(mut h, now, mut out),
-        Collected(_) => {
+        Collected(_) | CollectFailed => {
             if let Fencing = h.collecting {
                 h.collecting = Unfenced
             }

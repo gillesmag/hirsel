@@ -3474,8 +3474,11 @@ read it from the same serving record. Fleet's claim protocol is specified in
   4. A `Bind` immediately after an active `Collect` may answer with its group-keyed
      `Bound` or `BindFailed` during the sweep. An intervening request keeps `Bind` in
      order. Start, Stage and other object-dependent requests still wait for the sweep.
-     Admission publication waits for sweep completion, and `Collected` follows
-     the end of the fence and application of the deferred releases.
+     Admission publication waits for sweep completion, and `Collected(n)` follows
+     the end of the fence and application of the deferred releases. A sweep that fails on
+     I/O (reading, unlinking or syncing the object directories) ends the fence the same way
+     and answers `CollectFailed`, never `Collected`; the launcher writes the error to its
+     standard error, and the host's next interval starts a fresh collection.
 
   An object synced under a reservation is therefore either named by a pending row that was
   durable before the host's snapshot, or still reserved when the launcher unlinks. The

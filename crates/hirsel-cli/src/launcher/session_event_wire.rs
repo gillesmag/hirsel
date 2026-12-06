@@ -255,4 +255,5 @@ session_wire!(Event, "event tag", w, r;
             .collect::<io::Result<_>>()?;
         Self::EdgeRowsRefused(rows)
     },
+    40 => CollectFailed => Self::CollectFailed,
 );

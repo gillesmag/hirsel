@@ -507,6 +507,7 @@ fn session_vectors() -> Result[(), ()] {
         && ok
     ok = vector_event(Fenced, "0a000000") && ok
     ok = vector_event(Collected(3u64), "0b0000000300000000000000") && ok
+    ok = vector_event(CollectFailed, "28000000") && ok
     ok = vector_request(
         Start(Launch(
             group: group(),

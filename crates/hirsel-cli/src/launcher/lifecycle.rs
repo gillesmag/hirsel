@@ -5,6 +5,7 @@ use super::session::{Attempt, Event};
 use super::supervision::{Collection, CollectionDecision};
 use super::{Admissions, Launcher};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 
 /// The objects the launcher keeps and what holds them.
 pub(super) struct ObjectLifecycle<I> {
@@ -35,7 +36,7 @@ impl<I: Images> ObjectLifecycle<I> {
         roots: &[Vec<u8>],
         admission: Option<&Admission>,
         checkpoint: &mut dyn FnMut(),
-    ) -> u64 {
+    ) -> io::Result<u64> {
         let mut keep = BTreeSet::new();
         let mut whole = true;
         for root in roots {
@@ -50,14 +51,13 @@ impl<I: Images> ObjectLifecycle<I> {
         // A launcher without a whole root set removes nothing.
         // Code objects an admission has reserved but not yet published stay, under the
         // admission store's collection lock.
-        let removed = match (admission, whole) {
+        match (admission, whole) {
             (_, false) => Ok(0),
             (Some(a), true) => {
                 a.under_collection(|reserved| self.images.collect(&keep, reserved, checkpoint))
             }
             (None, true) => self.images.collect(&keep, &|_| false, checkpoint),
-        };
-        removed.unwrap_or(0)
+        }
     }
 }
 
@@ -91,7 +91,13 @@ impl<I: Images> Launcher<I> {
         self.collection(Collection::End);
         if !self.session.peer_closed() {
             self.session.extend(notes);
-            self.emit(Event::Collected(removed));
+            self.emit(match removed {
+                Ok(removed) => Event::Collected(removed),
+                Err(error) => {
+                    eprintln!("hirsel launcher: object collection failed: {error}");
+                    Event::CollectFailed
+                }
+            });
         }
     }
 
