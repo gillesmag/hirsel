@@ -1,7 +1,16 @@
 // Blocks cover [__heap_base, MEMORY_BYTES). A live block carries its original
 // payer even while execution is inside another lexical byte bound.
+//
+// An open payer's `parent` is the bound it was entered from. Closing a payer
+// gives its room to a parent, and from then on `parent` names the payer that
+// pays in its place: blocks and lent records keep naming the closed payer and
+// reach the open one through `parent`, so closing costs the same however many
+// blocks the payer has. `holds` counts the blocks, lent records and closed
+// payers that name a payer, and a closed payer is freed with its last hold:
+// a bound whose blocks outlive it keeps its 16-byte record until they go.
 typedef struct Payer Payer;
-struct Payer { Payer *parent; word room; };
+struct Payer { Payer *parent; unsigned holds; word room; };
+enum { PAYER_CLOSED = 1u << 31 };
 // FORM frame-list slots reserve an aligned tail for this link. A record can
 // cross a nested byte bound while the caller's activation still owns the slot.
 typedef struct Lent Lent;
@@ -29,10 +38,9 @@ static Block *first_block(void) {
 }
 
 // Free blocks sit in segregated lists keyed by the leading bit of their extent
-// and the three bits after it (two-level segregated fit). An allocation reads
-// two bitmaps and one list head, so its cost is a constant, never the number
-// of blocks. A request is rounded up to the next list so that any block in the
-// list found fits; only the head of the request's own list is tried besides.
+// and the three bits after it (two-level segregated fit). A request is rounded
+// up to the next list so that any block in a list at or above it fits, and
+// finding one reads two bitmaps and one list head.
 enum { FREE_SL_LOG = 3, FREE_SL = 1 << FREE_SL_LOG, FREE_FL = 32 };
 static Block *free_heads[FREE_FL * FREE_SL];
 static uint32_t free_fl;
@@ -59,35 +67,49 @@ static void free_remove(Block *b) {
     if (!free_heads[i] && !(free_sl[i / FREE_SL] &= (uint8_t)~(1u << (i % FREE_SL))))
         free_fl &= ~(1u << (i / FREE_SL));
 }
-// The first block of a list at or above the one `need` rounds up to; every
-// block there is at least `need` long.
-static Block *free_find(word need) {
-    unsigned fl = 63u - (unsigned)__builtin_clzll(need);
-    word rounded = need + ((word)1 << (fl - FREE_SL_LOG)) - 1;
-    if (rounded >= MEMORY_BYTES) return 0;
-    unsigned i = free_index(rounded), f = i / FREE_SL;
-    uint32_t sl = free_sl[f] & (0xffu << (i % FREE_SL));
-    if (!sl && f + 1 < FREE_FL) {
-        uint32_t above = free_fl & (~0u << (f + 1));
-        if (above) sl = free_sl[f = (unsigned)__builtin_ctz(above)];
-    }
-    return sl ? free_heads[f * FREE_SL + (unsigned)__builtin_ctz(sl)] : 0;
-}
-static Block *free_head(word extent) {
-    return extent < MEMORY_BYTES ? free_heads[free_index(extent)] : 0;
-}
 // Where the payload of `size` bytes starts in `b`, or 0 when it does not fit.
 static word block_fit(Block *b, word size, unsigned alignment) {
-    if (!b) return 0;
     word start = (uintptr_t)b, end = start + b->extent;
     word payload = (start + sizeof(Block) + sizeof(addr) + alignment-1) & -(word)alignment;
     return payload < end && size <= end - payload ? payload : 0;
+}
+// A free block for `size` bytes and where its payload starts, or 0 when no
+// free block can hold them; memory never grows, so a refusal must be real.
+// A block of `need` bytes fits wherever it starts, so the lists at or above
+// the one `need` rounds up to are tried first, by their heads. Only when all
+// of them are empty are the lists between `least` and that one searched
+// block by block. The rounding adds less than one list's width, so the
+// search covers the two lists the request straddles (more only for an
+// alignment wider than a list), and its cost is bounded by the free blocks
+// in them.
+static Block *free_fit(word size, unsigned alignment, word *payload) {
+    word least = sizeof(Block) + sizeof(addr) + size, need = least + alignment - 1;
+    unsigned fl = 63u - (unsigned)__builtin_clzll(need);
+    word rounded = need + ((word)1 << (fl - FREE_SL_LOG)) - 1;
+    unsigned top = rounded < MEMORY_BYTES ? free_index(rounded) : FREE_FL * FREE_SL;
+    if (top < FREE_FL * FREE_SL) {
+        unsigned f = top / FREE_SL;
+        uint32_t sl = free_sl[f] & (0xffu << (top % FREE_SL));
+        if (!sl && f + 1 < FREE_FL) {
+            uint32_t above = free_fl & (~0u << (f + 1));
+            if (above) sl = free_sl[f = (unsigned)__builtin_ctz(above)];
+        }
+        if (sl) {
+            Block *b = free_heads[f * FREE_SL + (unsigned)__builtin_ctz(sl)];
+            *payload = block_fit(b, size, alignment);
+            return b;
+        }
+    }
+    for (unsigned i = least < MEMORY_BYTES ? free_index(least) : top; i < top; i++)
+        for (Block *b = free_heads[i]; b; b = b->next_free)
+            if ((*payload = block_fit(b, size, alignment))) return b;
+    return 0;
 }
 
 
 static void heap_reset(word bytes) {
     lent = 0;
-    root_bytes = (Payer){0, bytes};
+    root_bytes = (Payer){0, 0, bytes};
     current_bytes = &root_bytes;
     while (free_fl) {
         unsigned f = (unsigned)__builtin_ctz(free_fl);
@@ -104,18 +126,69 @@ static Block *next_block(Block *block) {
     word next = (uintptr_t)block + (word)block->extent;
     return next == MEMORY_BYTES ? 0 : (Block *)(uintptr_t)next;
 }
+static Block *owner(addr payload) { return (Block *)(uintptr_t)((addr *)(uintptr_t)payload)[-1]; }
+// Return a live block to the free lists, merged with free neighbours.
+static void block_free(Block *b) {
+    b->live = 0;
+    Block *next = next_block(b);
+    if (next && !next->live) { free_remove(next); b->extent += next->extent; }
+    if (b->previous) {
+        Block *before = (Block *)((unsigned char *)b - b->previous);
+        if (!before->live) { free_remove(before); before->extent += b->extent; b = before; }
+    }
+    next = next_block(b);
+    if (next) next->previous = b->extent;
+    free_insert(b);
+}
+// Drop one hold on `p`; a closed payer left unheld is freed, releasing the
+// hold it had on the payer it names.
+static void payer_release(Payer *p) {
+    while (p && --p->holds == PAYER_CLOSED) {
+        Payer *parent = p->parent;
+        block_free(owner((addr)(uintptr_t)p));
+        p = parent;
+    }
+}
+// The open payer that pays for what `*slot` names. The slot and every closed
+// payer on the way are pointed at it, so each closed payer is passed at most
+// once more per reference.
+static Payer *payer_of(Payer **slot) {
+    Payer *p = *slot;
+    if (!p || !(p->holds & PAYER_CLOSED)) return p;
+    Payer *open = p->parent;
+    while (open->holds & PAYER_CLOSED) open = open->parent;
+    // Each payer passed is released only once it names `open`, so a payer
+    // freed here never releases one the walk has yet to read.
+    Payer *q = p, *passed = 0;
+    while (q->parent != open) {
+        Payer *next = q->parent;
+        open->holds++;
+        q->parent = open;
+        payer_release(passed);
+        passed = q = next;
+    }
+    payer_release(passed);
+    open->holds++;
+    *slot = open;
+    payer_release(p);
+    return open;
+}
+// Close `child` into the open payer `parent`.
+static void payer_close(Payer *child, Payer *parent) {
+    parent->room += child->room;
+    child->room = 0;
+    child->parent = parent;
+    parent->holds++;
+    child->holds = (child->holds | PAYER_CLOSED) + 1;
+    payer_release(child);
+}
 static void *physical_alloc(word size, unsigned alignment, Payer *payer) {
     if (alignment < 4) alignment = 4;
     if (size == 0) size = 1;
     if (size >= MEMORY_BYTES) { invocation.status = 2; return 0; }
-    // A block of `need` bytes fits wherever it starts. A shorter block of at
-    // least `least` bytes may still fit, so the heads of their lists are tried.
-    word least = sizeof(Block) + sizeof(addr) + size, need = least + alignment - 1;
-    Block *b = free_find(need);
-    word payload = block_fit(b, size, alignment);
-    if (!payload) payload = block_fit(b = free_head(need), size, alignment);
-    if (!payload) payload = block_fit(b = free_head(least), size, alignment);
-    if (!payload) { invocation.status = 2; return 0; }
+    word payload;
+    Block *b = free_fit(size, alignment, &payload);
+    if (!b) { invocation.status = 2; return 0; }
     word start = (uintptr_t)b, end = start + b->extent;
     free_remove(b);
     word used = (payload + size + 7) & ~7ull;
@@ -130,22 +203,15 @@ static void *physical_alloc(word size, unsigned alignment, Payer *payer) {
     }
     b->live = 1;
     b->payer = payer;
+    if (payer) payer->holds++;
     b->resource = 0;
     ((addr *)(uintptr_t)payload)[-1] = (addr)start;
     return (void *)(uintptr_t)payload;
 }
-static Block *owner(addr payload) { return (Block *)(uintptr_t)((addr *)(uintptr_t)payload)[-1]; }
 static void physical_free(Block *b) {
-    b->live = 0;
-    Block *next = next_block(b);
-    if (next && !next->live) { free_remove(next); b->extent += next->extent; }
-    if (b->previous) {
-        Block *before = (Block *)((unsigned char *)b - b->previous);
-        if (!before->live) { free_remove(before); before->extent += b->extent; b = before; }
-    }
-    next = next_block(b);
-    if (next) next->previous = b->extent;
-    free_insert(b);
+    Payer *payer = b->payer;
+    block_free(b);
+    payer_release(payer);
 }
 static addr allocate(word charge, word size, unsigned align, word overflow, word *available) {
     if (overflow || charge > current_bytes->room) {
@@ -164,6 +230,7 @@ static addr lend(addr data, word size, word charge, unsigned overflow, word *ava
     if (overflow || charge > current_bytes->room) { *available=current_bytes->room; return 0; }
     Lent *entry = (Lent *)(uintptr_t)(data + ((size + 7) & ~7ull));
     *entry = (Lent){lent, data, current_bytes, charge};
+    current_bytes->holds++;
     lent = entry;
     current_bytes->room -= charge;
     *available = 0;
@@ -187,11 +254,12 @@ static void free_owned(addr ptr, word refund) {
         Lent **link = lent_entry(ptr);
         Lent *entry = *link;
         *link = entry->next;
-        entry->payer->room += refund;
+        payer_of(&entry->payer)->room += refund;
+        payer_release(entry->payer);
         return;
     }
     Block *b = owner(ptr);
-    b->payer->room += refund;
+    payer_of(&b->payer)->room += refund;
     physical_free(b);
 }
 static unsigned enter_bytes(word bytes, word *available) {
@@ -199,35 +267,16 @@ static unsigned enter_bytes(word bytes, word *available) {
     *available = 0;
     Payer *child = physical_alloc(sizeof(Payer), _Alignof(Payer), 0);
     if (!child) return 0;
-    *child = (Payer){current_bytes,bytes};
+    *child = (Payer){current_bytes, 0, bytes};
     current_bytes->room -= bytes;
     current_bytes = child;
     return 1;
 }
-static void settle_payer(Payer *child, Payer *parent) {
-    parent->room += child->room;
-    child->room = 0;
-}
-static void retag_payer(Payer *child, Payer *parent) {
-    for (Lent *p = lent; p; p=p->next) if (p->payer == child) p->payer = parent;
-    for (Block *b = first_block(); b; b = next_block(b))
-        if (b->live && b->payer == child) b->payer = parent;
-}
-static void handover(Payer *child, Payer *parent) {
-    settle_payer(child, parent);
-    retag_payer(child, parent);
-}
-
-static void leave_bytes_settled(unsigned retag) {
+static void leave_bytes(void) {
     Payer *child = current_bytes;
     current_bytes = child->parent;
-    if (retag) handover(child, current_bytes);
-    else settle_payer(child, current_bytes);
-    physical_free(owner((addr)(uintptr_t)child));
+    payer_close(child, current_bytes);
 }
-
-static void leave_bytes(void) { leave_bytes_settled(1); }
-static void leave_bytes_empty(void) { leave_bytes_settled(0); }
 
 typedef struct {
     word charge;
@@ -283,12 +332,14 @@ static void promote_frame(addr carrier, word stride) {
     if (!entry) return;
     word size = load(carrier+16,8) * stride;
     word prefix = load(carrier+8,8) * stride;
-    addr copy = (uintptr_t)physical_alloc(size,8,entry->payer);
+    Payer *payer = payer_of(&entry->payer);
+    addr copy = (uintptr_t)physical_alloc(size,8,payer);
     if (!copy) return;
     owner(copy)->charge = entry->charge;
     if (prefix) __builtin_memcpy((void *)(uintptr_t)copy,(const void *)(uintptr_t)data,prefix);
     store(carrier,copy,4);
     *link = entry->next;
+    payer_release(payer);
 }
 
 typedef struct RegionNode RegionNode;
@@ -329,7 +380,7 @@ static void region_trim(addr block, addr reg, word entry, word previous, word ch
     (void)reg;
     (void)entry;
     Block *b = owner(block);
-    b->payer->room += previous - charge;
+    payer_of(&b->payer)->room += previous - charge;
     b->charge = charge;
 }
 

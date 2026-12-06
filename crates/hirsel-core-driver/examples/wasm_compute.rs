@@ -111,6 +111,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "returned_payer",
                 "fill_last",
                 "hold_blocks",
+                "retag_blocks",
+                "scattered_fit",
                 "spin",
             ],
         ),
@@ -420,6 +422,56 @@ fn exercise(
             assert!(
                 double * 4 < single * 9,
                 "allocation cost grows with the live blocks: {single} then {double}"
+            );
+            // A free block that fits is found even behind a list head that
+            // does not. `fill` is the most the rest of memory holds, so the
+            // last request has exactly one block to land in.
+            let scattered = desc
+                .exports
+                .iter()
+                .position(|e| e.definition.0.name == "scattered_fit")
+                .unwrap();
+            // A stop retires the instance, so each probe gets its own.
+            let scattered_fit = |fill: u64, last: u64| {
+                Raw::new(&bytes)?.invoke(scattered, &[fill, last], u64::MAX, u64::MAX)
+            };
+            let (mut fits, mut refused) = (0u64, 256 * 1024);
+            while refused - fits > 1 {
+                let fill = (fits + refused) / 2;
+                match scattered_fit(fill, 0)? {
+                    (0, total) => {
+                        assert_eq!(total, 48 + fill);
+                        fits = fill;
+                    }
+                    _ => refused = fill,
+                }
+            }
+            assert_eq!(
+                scattered_fit(fits, 1000)?,
+                (0, 48 + fits + 1000),
+                "a fitting free block behind its list head was not found"
+            );
+            // Leaving a byte bound hands its blocks to the parent at a cost
+            // that does not depend on the live blocks: the extra fuel of 100
+            // escaping bounds stays flat when the live blocks double. A walk
+            // over every block at each exit doubles it.
+            let retag = desc
+                .exports
+                .iter()
+                .position(|e| e.definition.0.name == "retag_blocks")
+                .unwrap();
+            let mut fuel = |n: u64, scopes: u64| -> Result<u64, Box<dyn Error>> {
+                let before = fueled.fuel()?;
+                let result = fueled.invoke(retag, &[n, scopes], u64::MAX, u64::MAX)?;
+                assert_eq!(result, (0, n + scopes));
+                Ok(before - fueled.fuel()?)
+            };
+            let single = fuel(800, 100)? - fuel(800, 0)?;
+            let double = fuel(1600, 100)? - fuel(1600, 0)?;
+            println!("retag_blocks exit fuel: 800 live {single}, 1600 live {double}");
+            assert!(
+                double * 4 < single * 5,
+                "leaving a byte bound costs more with more live blocks: {single} then {double}"
             );
             run("fill_last", &[8192], 3, (1, 7))?;
             run("spin", &[0], 3, (0, 42))?;

@@ -12,7 +12,6 @@ mod boundary;
 pub(super) use boundary::FUNCTIONS as ABI_FUNCTIONS;
 mod cleanup;
 mod instruction;
-mod payer;
 mod registers;
 use registers::Registers;
 mod runtime;
@@ -148,8 +147,6 @@ struct Code<'a> {
     registers: &'a Registers,
     /// Each slot's offset in the frame's slot bytes.
     homes: &'a [u64],
-    /// Matched `LimitExit` instruction indices whose scope cannot attach to the child payer.
-    empty_byte_exits: BTreeSet<usize>,
     out: &'a mut String,
     sites: Option<&'a BTreeMap<(u32, u32), usize>>,
 }
@@ -547,7 +544,6 @@ pub(super) fn program(
 
     static_code::emit(module, revisions, &mut out)?;
     let has_drops = cleanup::emit_worklist(module, recipes, &failures, exports, &mut out)?;
-    let transparent = payer::transparent_functions(module, recipes);
     for (i, (fun, layout)) in module.functions.iter().zip(&frames.layouts).enumerate() {
         if let Some(layout) = layout {
             let body = fun.body.as_ref().unwrap();
@@ -559,7 +555,6 @@ pub(super) fn program(
                 body,
                 registers: &layout.registers,
                 homes: &layout.homes,
-                empty_byte_exits: payer::empty_exits(module, recipes, &transparent, body),
                 sites: sites.as_ref(),
                 out: &mut out,
             }
