@@ -37,9 +37,14 @@ Use the single-use token printed by `hirsel fleet invite` on the controller. The
 host generates its link key locally, pins the controller from the token, and
 installs the assigned node identity before starting the service. When the Fleet
 uses a Bucket, the controller encrypts the worker credential to the joining
-host. Repeating the command with the same token on the installed host preserves
-the running service and its keys. An expired or previously spent token cannot
-install another host. See [Starting the host](launch.md#starting-the-host).
+host. Before it first contacts the controller, the host makes its keys and listen
+address durable under `/var/lib/hirsel-credentials`, so every attempt with the
+token presents the same binding. When the controller's answer does not arrive, the
+command exits 75, and repeating it with the same token finishes the same
+enrollment, including after a kill or a failure at any later step. Repeating the
+command with the same token on the installed host preserves the running service
+and its keys. An expired token, or one spent on another host, cannot install
+another host; that refusal removes the pending state. See [Starting the host](launch.md#starting-the-host).
 
 ## Calling Place entries
 

@@ -68,6 +68,7 @@ pub(crate) use cgroup::Lifecycle;
 #[cfg(test)]
 use cli::bind_control;
 pub(crate) use cli::run;
+pub(crate) use joining::OutcomeUnknown;
 
 /// A group or dev member can register its name under `/place/` when it is a key.
 pub(crate) fn place_key(name: &str) -> Option<&str> {

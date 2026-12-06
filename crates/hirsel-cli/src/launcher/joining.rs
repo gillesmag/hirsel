@@ -1,16 +1,50 @@
-//! Publish the joining host's link key and the controller's signed catalog request together.
+//! Join this host to a Fleet. Before the first dial, the host's link identity, sealing
+//! root and listen address are durable under `KEY_CONFIG`, so every attempt with the
+//! same token presents one binding and the controller answers a retry with the same receipt.
 use super::session::Wire;
 use crate::operator::{self, Answer, Ask};
+use hirsel_host_tools::{durable_publish_new, sync_dir};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 type Error = Box<dyn std::error::Error>;
+
+// Below `KEY_CONFIG`: the pre-dial record, the host state the join fills in, and the
+// staged Catalog's scratch directory. Only `pending-host` becomes the host's state.
+const JOIN: &str = "join";
+const PENDING: &str = "pending-host";
+const SCRATCH: &str = "join-tmp";
+
+/// The controller's verdict did not arrive. The same command presents the same binding,
+/// which reads back whatever the controller committed.
+#[derive(Debug)]
+pub(crate) struct OutcomeUnknown;
+
+impl std::fmt::Display for OutcomeUnknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fleet enrollment outcome unknown; repeat the same command")
+    }
+}
+
+impl std::error::Error for OutcomeUnknown {}
+
+/// The controller refused this invitation (spent on another binding, expired or invalid).
+#[derive(Debug)]
+struct Denied;
+
+impl std::fmt::Display for Denied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the Fleet controller refused this invitation")
+    }
+}
+
+impl std::error::Error for Denied {}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +84,25 @@ impl Enrollment {
     }
 }
 
+/// Everything besides the token that a retry needs to present the first attempt's
+/// binding. It stays in the root-only `KEY_CONFIG` and is deleted before the host state
+/// is published.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Join {
+    invitation: [u8; 32],
+    listen: SocketAddr,
+    root: String,
+}
+
+impl Join {
+    fn read(config: &Path) -> Result<Self, Error> {
+        Ok(serde_json::from_reader(File::open(config.join(JOIN))?)?)
+    }
+}
+
+// The helper exits 1 only for a controller verdict that refuses the invitation, and 75
+// when no verdict arrived.
 fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Result<Vec<u8>, Error> {
     let mut command = Command::new(helper);
     command
@@ -61,33 +114,44 @@ fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Resul
     let mut child = command.spawn()?;
     let sent = child.stdin.take().unwrap().write_all(token.as_bytes());
     let reply = child.wait_with_output()?;
-    if !reply.status.success() {
-        return Err(format!("Fleet join helper exited {}", reply.status).into());
+    match reply.status.code() {
+        Some(0) => (),
+        Some(1) => return Err(Denied.into()),
+        Some(75) => return Err(OutcomeUnknown.into()),
+        _ => return Err(format!("Fleet join helper exited {}", reply.status).into()),
     }
     sent?;
     Ok(reply.stdout)
 }
 
-// The controller binds the node to the public attestation key of this exact
-// Catalog. Run the normal Catalog in the private staging directory so failed
-// redemptions leave neither a system service nor a published Catalog behind.
+// The controller binds the node to the public attestation key of this exact Catalog,
+// whose seed lives in the pending host's Store, so every attempt attests the same key.
 fn redeem_staged(
     helper: &Path,
+    config: &Path,
     host: &Path,
     arguments: &[&str],
     token: &str,
 ) -> Result<Vec<u8>, Error> {
-    let scratch = tempfile::tempdir_in(host.parent().ok_or("missing staging directory")?)?;
-    let mut launcher = Command::new(hirsel_host_tools::compiler_executable()?)
+    let scratch = config.join(SCRATCH);
+    clear(&scratch)?;
+    super::private_dir(scratch.clone())?;
+    // A socket left by an earlier attempt must not pass for this launcher's readiness.
+    for socket in ["launcher.sock", "operator.sock"] {
+        remove_file(&host.join(socket))?;
+    }
+    let mut command = Command::new(hirsel_host_tools::compiler_executable()?);
+    command
         .args(["dev", "launcher", "--state"])
         .arg(host)
         .arg("--control")
         .arg(host.join("launcher.sock"))
         .arg("--operator-listen")
         .arg(host.join("operator.sock"))
-        .env("TMPDIR", scratch.path())
-        .stdin(Stdio::null())
-        .spawn()?;
+        .env("TMPDIR", &scratch)
+        .stdin(Stdio::null());
+    crate::host::kill_with_parent(&mut command);
+    let mut launcher = command.spawn()?;
     let result = (|| {
         loop {
             if let Some(status) = launcher.try_wait()? {
@@ -104,6 +168,10 @@ fn redeem_staged(
         launcher.kill()?;
     }
     launcher.wait()?;
+    for socket in ["launcher.sock", "operator.sock"] {
+        remove_file(&host.join(socket))?;
+    }
+    clear(&scratch)?;
     result
 }
 
@@ -120,53 +188,103 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
         }
         return Ok(());
     }
-
     let parent = state
         .parent()
         .ok_or("host state needs a parent directory")?;
     let config = Path::new(super::up::KEY_CONFIG);
-    let pending = config.join("pending-host");
-    if config.try_exists()? {
-        // Only a directory published by this root installer can finish a join.
-        use std::os::unix::fs::MetadataExt;
-        let meta = fs::symlink_metadata(config)?;
-        if !meta.is_dir()
-            || meta.uid() != 0
-            || meta.mode() & 0o077 != 0
-            || Enrollment::read(&pending)?.invitation != invitation
-        {
+    if !config.try_exists()? {
+        prepare(config, token, invitation)?;
+    }
+    resume(config, state, parent, token, invitation)
+}
+
+// Step 0: make the binding durable before anything is presented to the controller.
+// A refusal here (an invalid token, or one without a Bucket) publishes nothing.
+fn prepare(config: &Path, token: &str, invitation: [u8; 32]) -> Result<(), Error> {
+    let name = config
+        .file_name()
+        .ok_or("missing host sealing directory name")?;
+    let mut staged_name = std::ffi::OsString::from(".");
+    staged_name.push(name);
+    staged_name.push(".join");
+    let stage = config.with_file_name(staged_name);
+    clear(&stage)?;
+    let built = (|| -> Result<(), Error> {
+        super::private_dir(stage.clone())?;
+        let host = super::private_dir(stage.join(PENDING))?;
+        let fleet = super::private_dir(host.join("fleet"))?;
+        super::found::link_identity(&fleet)?;
+        let helper = crate::operator_cli::installed("fleet_redeem")?;
+        let ip = redeem(&helper, &host, &["up-controller-ip"], token)?;
+        let peer: IpAddr = std::str::from_utf8(&ip)?.parse()?;
+        let route = UdpSocket::bind(if peer.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })?;
+        route.connect(SocketAddr::new(peer, 7443))?;
+        let listen = SocketAddr::new(route.local_addr()?.ip(), 7443);
+        drop(route);
+        let root = hirsel_core_net::host_envelope::fresh();
+        let join = Join {
+            invitation,
+            listen,
+            root: hirsel_core_ids::hex::encode(&root[..]),
+        };
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(stage.join(JOIN))?;
+        serde_json::to_writer(&mut file, &join)?;
+        Ok(durable_publish_new(&stage, config)?)
+    })();
+    if built.is_err() {
+        clear(&stage)?;
+    }
+    built
+}
+
+// Every attempt after step 0. Each step is either complete on disk or redone from the
+// durable record, so a kill or an error anywhere is repaired by the same command.
+fn resume(
+    config: &Path,
+    state: &Path,
+    parent: &Path,
+    token: &str,
+    invitation: [u8; 32],
+) -> Result<(), Error> {
+    // Only a directory published by this root installer can finish a join.
+    let meta = fs::symlink_metadata(config)?;
+    if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o077 != 0 {
+        return Err("a different host sealing directory already exists".into());
+    }
+    let pending = config.join(PENDING);
+    if let Ok(done) = Enrollment::read(&pending) {
+        if done.invitation != invitation {
             return Err("a different host sealing directory already exists".into());
         }
-        publish(&pending, state)?;
-        File::open(config)?.sync_all()?;
-        File::open(parent)?.sync_all()?;
-        return Ok(());
+        return finish(config, &pending, state, parent);
     }
-    let stage = tempfile::Builder::new()
-        .prefix(".hirsel-join-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
-    let host = stage.path().join("pending-host");
-    fs::create_dir(&host)?;
-    fs::set_permissions(&host, fs::Permissions::from_mode(0o700))?;
-    let fleet = host.join("fleet");
-    fs::create_dir(&fleet)?;
-    fs::set_permissions(&fleet, fs::Permissions::from_mode(0o700))?;
-    super::found::link_identity(&fleet)?;
+    let join = Join::read(config)
+        .ok()
+        .filter(|join| join.invitation == invitation)
+        .ok_or("a different host sealing directory already exists")?;
+    let root = zeroize::Zeroizing::new(
+        hirsel_core_ids::hex::decode(&join.root).ok_or("invalid pending Fleet join record")?,
+    );
+    let recipient = hirsel_core_ids::hex::encode(&crate::sealed_store::public(&root)?);
     let helper = crate::operator_cli::installed("fleet_redeem")?;
-    let ip = redeem(&helper, &host, &["up-controller-ip"], token)?;
-    let peer: IpAddr = std::str::from_utf8(&ip)?.parse()?;
-    let route = UdpSocket::bind(if peer.is_ipv4() {
-        "0.0.0.0:0"
-    } else {
-        "[::]:0"
-    })?;
-    route.connect(SocketAddr::new(peer, 7443))?;
-    let listen = SocketAddr::new(route.local_addr()?.ip(), 7443);
-    drop(route);
-    let root = hirsel_core_net::host_envelope::fresh();
-    let recipient = hirsel_core_ids::hex::encode(&crate::sealed_store::public(&root[..])?);
-    let response = redeem_staged(&helper, &host, &[&listen.to_string(), &recipient], token)?;
+    let listen = join.listen.to_string();
+    let response = match redeem_staged(&helper, config, &pending, &[&listen, &recipient], token) {
+        Err(error) if error.is::<Denied>() => {
+            // No binding of this host was admitted, so nothing here can ever finish.
+            clear(config)?;
+            sync_dir(parent)?;
+            return Err(error);
+        }
+        response => response?,
+    };
     let (size, payload) = response.split_at_checked(4).ok_or("truncated enrollment")?;
     let size = u32::from_le_bytes(size.try_into()?) as usize;
     let (request, delivery) = payload
@@ -178,35 +296,49 @@ pub(super) fn install(state: &Path, token: &str) -> Result<(), Error> {
     if seed.bucket.is_none() {
         return Err("joined Fleet has no Bucket".into());
     }
-    {
-        let (recovery, envelope) = delivery
-            .split_at_checked(32)
-            .ok_or("missing Fleet worker credential")?;
-        let vault = crate::sealed_store::Vault::staging(&host, stage.path());
-        vault.init_root(recovery.try_into()?, &root[..])?;
-        vault.install(crate::sealed_store::FLEET_WORKER, envelope, false)?;
-    }
+    let (recovery, envelope) = delivery
+        .split_at_checked(32)
+        .ok_or("missing Fleet worker credential")?;
+    // The sealed store is a function of the root and the receipt, so a partial one from
+    // an earlier attempt is rebuilt rather than trusted.
+    clear(&pending.join("sealed"))?;
+    let vault = crate::sealed_store::Vault::staging(&pending, config);
+    vault.init_root(recovery.try_into()?, &root)?;
+    vault.install(crate::sealed_store::FLEET_WORKER, envelope, false)?;
     let receipt = Enrollment {
         invitation,
-        listen,
+        listen: join.listen,
         bucket: true,
         request: request.to_vec(),
     };
-    let mut file = File::create_new(fleet.join("enrollment"))?;
+    let staged = pending.join("fleet/enrollment.staged");
+    remove_file(&staged)?;
+    let mut file = File::create_new(&staged)?;
     serde_json::to_writer(&mut file, &receipt)?;
-    file.sync_all()?;
-    File::open(&fleet)?.sync_all()?;
-    File::open(stage.path())?.sync_all()?;
-    File::open(&host)?.sync_all()?;
-    publish(stage.path(), config)?;
-    File::open(parent)?.sync_all()?;
-    publish(&pending, state)?;
-    File::open(config)?.sync_all()?;
-    File::open(parent)?.sync_all()?;
-    Ok(())
+    drop(file);
+    durable_publish_new(&staged, &pending.join("fleet/enrollment"))?;
+    finish(config, &pending, state, parent)
 }
 
-fn publish(from: &Path, to: &Path) -> io::Result<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+// The receipt is durable, so the token and the raw root are no longer needed, and they
+// must not follow the host state to the service user.
+fn finish(config: &Path, pending: &Path, state: &Path, parent: &Path) -> Result<(), Error> {
+    remove_file(&config.join(JOIN))?;
+    sync_dir(config)?;
+    // Syncs both `parent` (the new name) and `config` (the old one).
+    Ok(durable_publish_new(pending, state)?)
+}
+
+fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn clear(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }

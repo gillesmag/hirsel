@@ -114,6 +114,27 @@ pub(crate) fn exchange_control_store(_: &std::fs::File) -> std::io::Result<()> {
     ))
 }
 
+/// Make `command`'s child die with this process, so an installer killed mid-join leaves
+/// no staged Catalog holding the pending host's Store against the next attempt.
+#[cfg(target_os = "linux")]
+pub(crate) fn kill_with_parent(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: prctl with PR_SET_PDEATHSIG reads one integer signal argument and is
+    // async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Bare-Box joins run only under a Linux system manager.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn kill_with_parent(_: &mut std::process::Command) {}
+
 /// Liveness snapshot of another process on the local host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProcessLiveness {

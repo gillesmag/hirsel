@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run the joining host's systemd installer on a fresh VM with a separate Fleet controller."""
 import hashlib
+import itertools
 import json
 import os
 import socket
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,8 @@ def exercise(hirsel):
     credentials = Path('/var/lib/hirsel-credentials')
     if STATE.exists() or credentials.exists() or any(UNITS.glob('hirsel*')):
         raise RuntimeError('this law needs a fresh systemd VM')
+    if not shutil.which('strace'):
+        raise RuntimeError('this law needs strace')
     with tempfile.TemporaryDirectory() as work:
         control = Path(work)
         identity = control / 'identity'
@@ -123,7 +127,43 @@ def exercise(hirsel):
             assert snapshot() == keys
             journal = run('journalctl', '--unit', 'hirsel.service', '--no-pager')
             assert all(value not in journal for value in (token, spent, stale, KEYS['expiry'].decode()))
-            print('passed systemd join, sealed delivery, monotonic node, replay, expiry, repeat and restart')
+
+            def reset():
+                units = [unit.name for unit in UNITS.glob('hirsel*')]
+                subprocess.run(['systemctl', 'disable', '--now', *units], capture_output=True)
+                for unit in UNITS.glob('hirsel*'):
+                    shutil.rmtree(unit) if unit.is_dir() else unit.unlink()
+                run('systemctl', 'daemon-reload')
+                subprocess.run(['systemctl', 'reset-failed'], capture_output=True)
+                for path in [STATE, credentials, settings.parent, *STATE.parent.glob('.hirsel-*')]:
+                    shutil.rmtree(path, ignore_errors=True)
+
+            # Kill the installer at each rename it makes, before the controller commits and
+            # after, until one lands after the host state is published. An invitation names
+            # one binding, so the same command must finish the one node it admitted.
+            committed = []
+            for call in ('rename', 'renameat2'):
+                for point in itertools.count(1):
+                    reset()
+                    known = {n['node'] for n in roster()}
+                    token = invite()
+                    killed = subprocess.run(['strace', '-qq', '-o', '/dev/null', '-e', f'trace={call}',
+                                             '-e', f'inject={call}:signal=KILL:when={point}',
+                                             hirsel, 'up', '--join', token], capture_output=True)
+                    published = STATE.exists()
+                    if not published and any(n['node'] not in known for n in roster()):
+                        committed.append((call, point))
+                    print(f'{call} {point}: exit {killed.returncode}, committed {bool(committed)}', flush=True)
+                    up(token)
+                    fresh = [n['node'] for n in roster() if n['node'] not in known]
+                    assert len(fresh) == 1, (call, point, fresh)
+                    until(f'node {fresh[0]} killed at {call} {point} never served',
+                          lambda: any(n['node'] == fresh[0] and n['state'] == 'serving' for n in roster()))
+                    if published or not killed.returncode:
+                        break
+            assert committed, 'no kill landed between the controller commit and the published state'
+            print('passed systemd join, sealed delivery, monotonic node, replay, expiry, repeat, restart'
+                  f' and interrupted joins at {committed}')
 
 
 if __name__ == '__main__':

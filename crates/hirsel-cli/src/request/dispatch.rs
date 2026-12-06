@@ -369,10 +369,20 @@ pub(super) fn run(
             super::remote_test::serve(compiler)?;
             conclude(Outcome::Exit(0))
         }
-        Invocation::Up(request) => {
-            crate::launcher::up::install(&request.options)?;
-            conclude(Outcome::Exit(0))
-        }
+        Invocation::Up(request) => match crate::launcher::up::install(&request.options) {
+            // The join's pending state is durable: the same command finishes it.
+            Err(error) if error.is::<crate::launcher::OutcomeUnknown>() => {
+                let _ = std::io::Write::write_fmt(
+                    &mut hirsel_guard::output::stderr().lock(),
+                    format_args!("hirsel: {error}\n"),
+                );
+                conclude(Outcome::Exit(75))
+            }
+            installed => {
+                installed?;
+                conclude(Outcome::Exit(0))
+            }
+        },
         Invocation::HostReady(request) => {
             crate::launcher::up::ready(&request.options)?;
             conclude(Outcome::Exit(0))
