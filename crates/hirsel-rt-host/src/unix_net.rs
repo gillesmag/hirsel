@@ -1,4 +1,10 @@
 //! Language adapters for Unix Net. Path and handle-state checks precede issue.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file,
@@ -238,7 +244,9 @@ unsafe fn call(
                     },
                 );
             } else if operation == DATAGRAM_CONNECT {
-                (*files).datagrams.get_mut(&handle).unwrap().connected = true;
+                if let Some(datagram) = (*files).datagrams.get_mut(&handle) {
+                    datagram.connected = true;
+                }
             } else if description.reply == UnixReply::Packet {
                 (*operand).len = request.buffer.len;
                 outcome.written = u64::from(outcome.kind);

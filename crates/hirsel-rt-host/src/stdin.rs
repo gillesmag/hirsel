@@ -1,5 +1,11 @@
 //! One helper owns the input stream. A pending read borrows no bytes from a
 //! task's stack until the scheduler delivers a fragment to that task.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{entry, provider::*};
 use hirsel_rt_kernel::tasks::Outside;
 use hirsel_rt_kernel::{
@@ -33,7 +39,11 @@ struct Reader(Arc<Helper>);
 
 impl Drop for Reader {
     fn drop(&mut self) {
-        self.0.state.lock().unwrap().closed = true;
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed = true;
         self.0.changed();
     }
 }
@@ -84,7 +94,10 @@ impl Stream {
     }
 
     fn helper(&self) -> Result<Arc<Helper>, u32> {
-        let mut helper = self.helper.lock().unwrap();
+        let mut helper = self
+            .helper
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(helper) = &*helper {
             return Ok(Arc::clone(&helper.0));
         }
@@ -102,7 +115,7 @@ impl Stream {
             .unwrap()
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .fragment
             .is_some()
     }
@@ -127,13 +140,16 @@ impl Stream {
             return Err(refuse(NOT_TERMINAL));
         }
         let helper = self.helper().map_err(other)?;
-        let mut state = helper.state.lock().unwrap();
+        let mut state = helper
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.reading || !state.pending.is_empty() {
             return Err(refuse(BUSY));
         }
         self.secret_terminal
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_or_insert_with(|| SecretTerminal {
                 fd,
                 restore: crate::term_restore::release_fd,
@@ -171,7 +187,10 @@ impl Stream {
         armed: &mut Option<Box<dyn Send>>,
     ) -> Option<Result<Zeroizing<Vec<u8>>, u32>> {
         let helper = self.helper().ok()?;
-        let mut state = helper.state.lock().unwrap();
+        let mut state = helper
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.pending.front()?.token != token {
             return None;
         }
@@ -204,7 +223,10 @@ impl Stream {
     /// queue.
     pub(crate) fn cancel_secret(&self, token: u64, armed: &mut Option<Box<dyn Send>>) {
         if let Ok(helper) = self.helper() {
-            let mut state = helper.state.lock().unwrap();
+            let mut state = helper
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             armed.take();
             state.remove(token);
             drop(state);
@@ -223,10 +245,17 @@ struct SecretTerminal {
 impl Drop for Stream {
     fn drop(&mut self) {
         // The run ends with a secret read still pending: restore its modes.
-        if let Some(terminal) = self.secret_terminal.get_mut().unwrap() {
+        if let Some(terminal) = self
+            .secret_terminal
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
             (terminal.restore)(terminal.fd);
         }
-        self.helper.get_mut().unwrap().take();
+        self.helper
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 }
 
@@ -255,9 +284,15 @@ impl Helper {
         // Bind this thread's allocator arena now, not inside a read.
         drop(std::hint::black_box(Box::new(0u8)));
         loop {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             while !state.closed && (state.pending.is_empty() || state.fragment.is_some()) {
-                state = self.work.wait(state).unwrap();
+                state = self
+                    .work
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             if state.closed {
                 return;
@@ -282,7 +317,10 @@ impl Helper {
                 // The helper is the notice's only reader.
                 let _ = crate::os_net::retry(|| sys::take(self.changed.reader()));
             }
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.closed {
                 return;
             }
@@ -301,7 +339,10 @@ impl Helper {
                     let read = crate::os_net::retry(|| unsafe {
                         libc::read(input.as_raw_fd(), bytes.as_mut_ptr().cast(), bytes.len())
                     });
-                    state = self.state.lock().unwrap();
+                    state = self
+                        .state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     state.reading = false;
                     match read {
                         Ok(n) => {
@@ -324,6 +365,10 @@ impl Helper {
             // never kept as read-ahead.
             let result = match (secret, result) {
                 (true, _) if !owned => continue,
+                #[expect(
+                    clippy::unwrap_used,
+                    reason = "an owned secret read is the front one, with its editor"
+                )]
                 (true, Ok(typed)) => {
                     let first = state.pending.front_mut().unwrap();
                     let editor = first.secret.as_mut().unwrap();
@@ -482,7 +527,10 @@ unsafe fn step(request: *mut Request, token: u64, issue: bool) -> Step {
             Ok(helper) => helper,
             Err(code) => return done(other(code)),
         };
-        let mut state = helper.state.lock().unwrap();
+        let mut state = helper
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if issue {
             state.pending.push_back(Pending {
                 token,
@@ -517,8 +565,12 @@ unsafe fn abort(request: *mut Request, token: u64, reason: u8) -> Outcome {
     // SAFETY: a pending OS read pins its stream and both operands until abort.
     unsafe {
         let request = &mut *request;
+        #[expect(clippy::unwrap_used, reason = "a pending read's issue made the helper")]
         let helper = (&*(request.handle as *const Stream)).helper().unwrap();
-        let mut state = helper.state.lock().unwrap();
+        let mut state = helper
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let outcome = if reason == ABORT_DEADLINE {
             let deadline = (*request.path.cast::<ReadRequest>()).deadline;
             state.deliver(token, deadline, &mut request.buffer)

@@ -1,4 +1,10 @@
 //! Runner-only imports on the current Execution's pinned serving installation.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::entry::ServingStartup;
 use hirsel_core_ids::ContentHash;
 use hirsel_rt_kernel::Context;
@@ -31,6 +37,10 @@ impl Runner {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "only Runner records an Execution's record"
+)]
 pub(crate) fn runner(execution: &Execution) -> &Runner {
     execution
         .record_or(|| std::sync::Arc::new(Runner::default()))
@@ -146,7 +156,9 @@ impl ClassInstall {
             invalid_reply: false.into(),
         })
         .map_err(|_| io::ErrorKind::AlreadyExists)?;
-        Ok(slot.get().expect("installed above"))
+        #[expect(clippy::expect_used, reason = "set succeeded just above")]
+        let installed = slot.get().expect("installed above");
+        Ok(installed)
     }
 
     /// The supervisor reads this after all Units retire. A second or oversized
@@ -304,6 +316,7 @@ pub unsafe extern "C" fn hirsel_core_installed_bindings(
     let Some(execution) = owner(unsafe { &*context }) else {
         return unsafe { no_entry(context) };
     };
+    #[expect(clippy::unwrap_used, reason = "four u64 words are 32 bytes")]
     let hash = [a, b, c, d]
         .map(u64::to_le_bytes)
         .as_flattened()

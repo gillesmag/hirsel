@@ -1,4 +1,10 @@
 //! TLS-1 and TLS-3 checks at the consuming provider entry.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file,
@@ -254,6 +260,10 @@ unsafe fn connect(
                 }
             }
         }
+        #[expect(
+            clippy::unwrap_used,
+            reason = "authorize sets the verified name before issue"
+        )]
         let verified = state.name.as_ref().unwrap().clone();
         let canonical = match &verified {
             Name::Dns(name) => name.to_string(),
@@ -600,7 +610,12 @@ unsafe fn connect_form(
             peer = tls::peer_words(digest);
             if protocol_out.len != 0 {
                 let chosen = &protocol[..protocol_out.len];
-                outcome.written = alpn_index(encoded, chosen).unwrap() as u64 + 1;
+                #[expect(
+                    clippy::unwrap_used,
+                    reason = "the handshake chooses only an offered protocol"
+                )]
+                let index = alpn_index(encoded, chosen).unwrap();
+                outcome.written = index as u64 + 1;
             }
         }
         ConnectOutcome { outcome, peer }

@@ -1,6 +1,12 @@
 //! Tables a Program adopts for the Places it starts itself (PACK-17). The task
 //! that started the Place holds the table; this directory keeps only its rows'
 //! adapter and capture addresses, keyed by the handle it returned.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Context, Execution, RunnerOperands, c_void, no_entry};
 use hirsel_core_ids::binding::RegistrationKind;
 use std::num::NonZeroUsize;
@@ -284,7 +290,10 @@ impl Directory {
             self.vacate(cell, index);
             return Err(Some(status));
         }
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         writer.serial += 1;
         let handle = ADOPTED | writer.serial << INDEX_BITS | index;
         cell.id.store(handle, Ordering::Release);
@@ -292,7 +301,10 @@ impl Directory {
     }
 
     fn reserve(&self) -> Option<(&Slot<Table>, u64)> {
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if writer.serial + 1 >= SERIAL_LIMIT {
             return None;
         }
@@ -322,7 +334,10 @@ impl Directory {
     }
 
     fn vacate(&self, cell: &Slot<Table>, index: u64) {
-        let mut writer = self.writer.lock().unwrap();
+        let mut writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let table = cell.vacate();
         if !table.is_null() {
             // SAFETY: `reserve` leaked this box into the cell just vacated.

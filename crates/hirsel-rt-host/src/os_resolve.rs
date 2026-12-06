@@ -1,5 +1,11 @@
 //! NET-11 delivery. The host seam names who owns libc's resolver: the
 //! launcher on Linux and macOS, this process on iOS.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     os_net::{Operations, signal},
     provider::*,
@@ -12,10 +18,7 @@ use hirsel_core_net::{
 use hirsel_rt_kernel::provider::deadline::{DeadlineSite, Due};
 use hirsel_rt_kernel::provider::*;
 use hirsel_rt_kernel::tasks::Outside;
-use std::{
-    os::fd::OwnedFd,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 pub(crate) static OPERATIONS: Operations = Operations {
     bind_resolver: Some(|request, broker| {
@@ -25,7 +28,7 @@ pub(crate) static OPERATIONS: Operations = Operations {
     }),
     step,
     abort,
-    adopt_listener: |_, _: OwnedFd| unreachable!("resolve cannot adopt a listener"),
+    adopt_listener: crate::os_net::no_listener,
 };
 
 pub(crate) struct Job {
@@ -39,7 +42,11 @@ pub struct Completion {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        self.completion.lock().unwrap().active.take();
+        self.completion
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active
+            .take();
     }
 }
 
@@ -57,7 +64,9 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
     }
     let deadline = due.host();
     if first {
-        match resolve.name.as_ref().unwrap() {
+        #[expect(clippy::unwrap_used, reason = "authorize sets the name before issue")]
+        let parsed = resolve.name.as_ref().unwrap();
+        match parsed {
             Name::Ip(address) => {
                 let count = usize::from(spare(&request.buffer) != 0);
                 let addresses = &std::slice::from_ref(address)[..count];
@@ -68,10 +77,9 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
         }
         // SAFETY: the adapter pins the name, which authorize parsed as DNS.
         let name = unsafe { crate::tls::bytes(&resolve.raw_name) };
-        let mut submit = Submit {
-            token,
-            name: std::str::from_utf8(name).unwrap().to_owned(),
-        };
+        #[expect(clippy::unwrap_used, reason = "authorize parsed these bytes as UTF-8")]
+        let name = std::str::from_utf8(name).unwrap().to_owned();
+        let mut submit = Submit { token, name };
         // SAFETY: submission is synchronous, does not yield, and the helper
         // receives owned data. Spawn on the host stack, like file sync.
         let outcome = unsafe {
@@ -85,8 +93,17 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
             return done(outcome);
         }
     } else {
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a pending step follows the submit that set its job"
+        )]
         let job = resolve.job.as_ref().unwrap();
-        let answer = job.completion.lock().unwrap().answer.take();
+        let answer = job
+            .completion
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .answer
+            .take();
         if let Some(answer) = answer {
             resolve.job.take();
             return done(match answer {
@@ -122,6 +139,10 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     let name = std::mem::take(&mut submit.name);
     // Authorize admitted this name under a Resolve rule, and startup refuses a
     // run whose Resolve rules have no resolver.
+    #[expect(
+        clippy::expect_used,
+        reason = "startup refuses Resolve rules without a resolver"
+    )]
     let lookup = resolve
         .broker
         .net()
@@ -133,7 +154,9 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
     let result = completion.clone();
     let helper = hirsel_core_net::pool::submit(move || {
         let answer = lookup(&name, capacity);
-        let mut result = result.lock().unwrap();
+        let mut result = result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(active) = result.active.take() {
             result.answer = Some(answer);
             active.complete(token);

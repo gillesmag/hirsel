@@ -1,4 +1,10 @@
 //! Finalized CRC-64/NVME updates and concatenation for both CRC widths.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use std::sync::OnceLock;
 

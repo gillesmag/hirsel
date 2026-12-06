@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 
 /// # Safety
@@ -109,6 +115,7 @@ pub unsafe extern "C" fn hirsel_core_host_udp_bind_group(
         lo,
         port,
     };
+    #[expect(clippy::unwrap_used, reason = "members < 2 was denied above")]
     let members = NonZeroU16::new(members).unwrap();
     let steer = if steer == 0 { Steer::Hash } else { Steer::Quic };
     unsafe {

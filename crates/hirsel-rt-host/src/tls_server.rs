@@ -1,6 +1,12 @@
 //! TLS-9 server handshakes at the consuming provider entry: `tls.hello` reads
 //! the ClientHello on an accepted socket, and `tls.accept` completes it with a
 //! chain and a `tls_serve` key that only the provider reads.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     host_file,
     net::{self, DENIED, NetworkRequest, TcpOrigin, TcpRoute, tls_failure},
@@ -143,7 +149,9 @@ impl TlsAcceptRequest {
     /// The SHA-256 of `roots`, which the issue records.
     pub unsafe fn roots_digest(&self) -> [u8; 32] {
         let digest = crate::os_tls::sha256(unsafe { view_bytes(&self.roots) });
-        digest.as_ref().try_into().unwrap()
+        #[expect(clippy::unwrap_used, reason = "a SHA-256 digest is 32 bytes")]
+        let digest = digest.as_ref().try_into().unwrap();
+        digest
     }
 }
 
@@ -301,6 +309,7 @@ pub unsafe extern "C" fn hirsel_core_host_tls_hello(
         if outcome.status == 0 && outcome.error == IoError::OK {
             let len = name_out.len.min(name.len());
             let wire = std::mem::take(&mut state.offers);
+            #[expect(clippy::expect_used, reason = "the provider hands out tiled offers")]
             let names = hirsel_core_net::tls::alpn_offers(&wire)
                 .expect("a provider hands out tiled offers")
                 .into_iter()

@@ -1,4 +1,10 @@
 //! Run-owned environment data and CAP-7 attenuation.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{entry, host_file};
 use hirsel_core_net::{EnvPatterns, EnvSnapshot};
 use hirsel_rt_kernel::{
@@ -206,6 +212,8 @@ pub unsafe extern "C" fn hirsel_core_env_narrow(
                 ..Outcome::default()
             };
         }
+        #[expect(clippy::unwrap_used, reason = "admit_run_owned refuses a None charge")]
+        let charge = charge.unwrap();
         let narrowed = Box::new(Env {
             patterns,
             entries: Arc::clone(&env.entries),
@@ -216,7 +224,7 @@ pub unsafe extern "C" fn hirsel_core_env_narrow(
         files.registry.run_grants().env_grants.push(Grant {
             _env: narrowed,
             payer,
-            charge: charge.unwrap(),
+            charge,
         });
         Outcome {
             value: files.registry.host_grant(provider, handle, entry::ENV),

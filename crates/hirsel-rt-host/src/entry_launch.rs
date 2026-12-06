@@ -54,7 +54,11 @@ impl ServingStartup {
     }
 
     pub fn take_control(&self) -> io::Result<Option<OwnedFd>> {
-        let control = self.control.lock().unwrap().take();
+        let control = self
+            .control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         self.front_rights.capture(control.as_ref())?;
         Ok(control)
     }

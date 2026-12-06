@@ -9,6 +9,13 @@ pub mod argon2id;
 pub mod crc;
 pub mod crc32c;
 pub mod cred;
+// The deny sits here so entry.rs keeps its length cap.
+#[deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 pub mod entry;
 pub mod env;
 #[path = "host/exec_grant.rs"]
@@ -16,10 +23,17 @@ pub mod exec;
 #[path = "host/exec_runtime.rs"]
 pub mod exec_runtime;
 pub mod host;
+// As for entry: the large modules deny here to keep their length caps.
+#[deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 pub mod host_file;
 pub mod host_ops;
 pub mod media;
-// The deny sits here so net.rs keeps its length cap.
+// As for entry: net.rs keeps its length cap.
 #[deny(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -27,6 +41,12 @@ pub mod media;
     clippy::unreachable
 )]
 pub mod net;
+#[deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 pub mod os;
 pub mod os_net;
 mod os_resolve;

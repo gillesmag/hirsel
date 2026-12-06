@@ -41,7 +41,9 @@ fn sts_config(roots: Option<&str>) -> Result<Arc<ClientConfig>, Outcome> {
             pem
         }
     };
-    let mut configs = CONFIGS.lock().unwrap();
+    let mut configs = CONFIGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let key = roots.map(str::to_owned);
     if let Some((_, _, config)) = configs.iter().find(|(k, p, _)| *k == key && *p == pem) {
         return Ok(config.clone());

@@ -9,6 +9,12 @@
 //! words are little-endian. A designation refuses with `Denied` before any frame is
 //! written: a key outside its prefixes, `remove` when it is ensure-only, `upgrade` with no
 //! template, and `ensure`, `list` and `upgrade` when narrowed to two different templates.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{entry, host_file};
 use hirsel_rt_kernel::{
     Context,
@@ -71,7 +77,11 @@ impl Service {
                         }
                         None => (UNAVAILABLE, Vec::new()),
                     };
-                    let mut state = job.completion.0.lock().unwrap();
+                    let mut state = job
+                        .completion
+                        .0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if let Some(waiter) = state.0.take() {
                         state.1 = Some(answer);
                         waiter.complete(job.token);
@@ -173,6 +183,7 @@ impl Designation {
 
 /// The length-prefixed field at `at`; core builds every request, so it is well formed.
 fn field(bytes: &[u8], at: usize) -> &[u8] {
+    #[expect(clippy::unwrap_used, reason = "an 8-byte slice converts to [u8; 8]")]
     let len = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
     &bytes[at + 8..at + 8 + len]
 }
@@ -205,6 +216,10 @@ pub(crate) fn start(
     let seed = requirements.iter().any(|r| r.kind == entry::SEED);
     let binding = Binding::start(stream.into(), params, seed)?;
     let mut roots = binding.places.iter();
+    #[expect(
+        clippy::unwrap_used,
+        reason = "start makes one root per Places parameter and a seed when one is required"
+    )]
     let handles = requirements
         .iter()
         .filter(|r| matches!(r.kind, entry::PLACES | entry::SEED))
@@ -239,6 +254,10 @@ impl Binding {
                     let mut at = 0;
                     let mut part = || {
                         let len = payload.get(at..at + 8)?;
+                        #[expect(
+                            clippy::unwrap_used,
+                            reason = "an 8-byte slice converts to [u8; 8]"
+                        )]
                         let len = u64::from_le_bytes(len.try_into().unwrap()) as usize;
                         let bytes = payload.get(at + 8..at.checked_add(8 + len)?)?.to_vec();
                         at += 8 + len;
@@ -517,15 +536,37 @@ unsafe fn step_call(row: &mut Request, token: u64, first: bool) -> Step {
             token,
             completion: completion.clone(),
         };
-        if designation.service.jobs.lock().unwrap().send(job).is_ok() {
+        if designation
+            .service
+            .jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send(job)
+            .is_ok()
+        {
             call.pending = Some(completion);
             None
         } else {
-            completion.0.lock().unwrap().0.take();
+            completion
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0
+                .take();
             Some((UNAVAILABLE, Vec::new()))
         }
     } else {
-        call.pending.as_ref().unwrap().0.lock().unwrap().1.take()
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a later step follows the first, which set pending"
+        )]
+        let pending = call.pending.as_ref().unwrap();
+        pending
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .1
+            .take()
     };
     match answer {
         Some((tag, reply)) => {
@@ -551,7 +592,12 @@ unsafe fn step_call(row: &mut Request, token: u64, first: bool) -> Step {
 unsafe fn abort_call(row: &mut Request) -> Outcome {
     let call = unsafe { &mut *row.path.cast_mut().cast::<Call>() };
     if let Some(pending) = call.pending.take() {
-        pending.0.lock().unwrap().0.take();
+        pending
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0
+            .take();
     }
     Outcome::CANCELLED
 }

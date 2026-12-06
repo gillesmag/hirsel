@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file,
@@ -107,6 +113,8 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
                 kind: 0,
             };
         }
+        #[expect(clippy::unwrap_used, reason = "admit_run_owned refuses a None charge")]
+        let charge = charge.unwrap();
         let grant = parent.map(|parent| Box::new(parent.with_rules(rules.clone())));
         let handle = grant
             .as_deref()
@@ -115,15 +123,18 @@ pub unsafe extern "C" fn hirsel_core_exec_narrow(
         let handle = if taped {
             crate::recording::narrow_exec(&provider, key, handle, rules)
         } else {
-            handle.unwrap()
+            #[expect(clippy::unwrap_used, reason = "an untaped grant has its parent")]
+            let handle = handle.unwrap();
+            handle
         };
         #[cfg(not(feature = "record"))]
+        #[expect(clippy::unwrap_used, reason = "an untaped grant has its parent")]
         let handle = handle.unwrap();
         let registry = &(*host_file::files(context)).registry;
         registry.run_grants().exec_grants.push(NarrowedGrant {
             _grant: grant,
             payer,
-            charge: charge.unwrap(),
+            charge,
         });
         if !crate::port::grant_child(&provider, key, handle) {
             return crate::provider::withdrawn(context, site);

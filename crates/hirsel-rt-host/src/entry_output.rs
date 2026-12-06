@@ -1,4 +1,10 @@
 //! Dedicated startup for a checked standalone entry with only Args and output streams.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Entry, Metadata, OsConfig, View, launch, launch_options, run_with_sources_and_probe};
 use hirsel_rt_kernel::abi_sites::SourceTable;
 
@@ -23,7 +29,7 @@ pub unsafe extern "C" fn hirsel_core_os_run_output_streams(
             names,
             sources,
             entry,
-            |_, _| unreachable!("output streams have no directory to probe"),
+            |_, _| Err(std::io::Error::from(std::io::ErrorKind::Unsupported)),
             Metadata::source,
             |views| launch_options::parse::<OUTPUT_ONLY>(views, input),
             |config, entry| launch(config, entry),

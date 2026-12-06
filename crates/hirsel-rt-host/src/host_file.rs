@@ -5,7 +5,7 @@ use hirsel_rt_kernel::{Context, installed::Installed, provider::*};
 use std::{
     collections::BTreeMap,
     ptr,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex, OnceLock, PoisonError, Weak},
 };
 
 mod served;
@@ -165,11 +165,11 @@ impl<T: Default> SharedTable<T> {
         self.0
             .get_or_init(|| Installed::new(Arc::default()))
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn existing(&self) -> Option<std::sync::MutexGuard<'_, T>> {
-        Some(self.0.get()?.lock().unwrap())
+        Some(self.0.get()?.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     fn weak(&self) -> Weak<Mutex<T>> {
@@ -203,11 +203,19 @@ pub struct CellWords {
 impl CellWords {
     pub fn retire(self) {
         if let Some(grants) = self.grants.upgrade() {
-            grants.lock().unwrap().grants.remove(&self.grant);
+            grants
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .grants
+                .remove(&self.grant);
         }
         if self.held != 0
             && let Some(owned) = self.owned.upgrade()
-            && let Some(live) = owned.lock().unwrap().live.as_mut()
+            && let Some(live) = owned
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .live
+                .as_mut()
         {
             live.files.take(self.held);
         }
@@ -236,13 +244,16 @@ impl<T> Narrowed<T> {
     pub(crate) fn push(&self, value: T) {
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .get_or_insert_with(|| Installed::new(Vec::new()))
             .push(value);
     }
 
     fn clear(&mut self) {
-        self.0.get_mut().unwrap().take();
+        self.0
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
     }
 }
 
@@ -315,7 +326,9 @@ pub(crate) trait RunPart: std::any::Any + Send + Sync {
 /// The run part in `slot`, built on first use.
 pub(crate) fn run_part<T: RunPart + Default>(slot: &OnceLock<Box<dyn RunPart>>) -> &T {
     let part: &dyn std::any::Any = &**slot.get_or_init(|| Box::new(T::default()));
-    part.downcast_ref().unwrap()
+    #[expect(clippy::unwrap_used, reason = "a slot holds one part type")]
+    let part = part.downcast_ref().unwrap();
+    part
 }
 
 // SAFETY: the tables use mutexes and pin the storage behind each designation.
@@ -471,7 +484,11 @@ impl Registry {
     pub fn host_grant(&self, provider: Provider, handle: u64, _kind: u8) -> u64 {
         let word = self.grant(provider, handle);
         #[cfg(feature = "record")]
-        self.run.host_grants.lock().unwrap().insert(word, _kind);
+        self.run
+            .host_grants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(word, _kind);
         word
     }
     pub fn grant_with_terminal(&self, provider: Provider, handle: u64, terminal: Terminal) -> u64 {
@@ -584,6 +601,7 @@ unsafe fn unit_grants(context: *const Context) -> Option<hirsel_rt_kernel::unit:
 fn unit_open(
     grants: Option<&hirsel_rt_kernel::unit::files::Grants>,
 ) -> *mut hirsel_core_net::Sockets {
+    #[expect(clippy::expect_used, reason = "file grants are RunGrants")]
     let run = grants.map_or_else(Arc::default, |grants| {
         grants
             .0
@@ -608,6 +626,7 @@ unsafe fn unit_hand_over(
     payer: hirsel_rt_kernel::funding::Payer,
 ) -> hirsel_rt_kernel::funding::charge::HandedOver {
     if let Some(grants) = slot.launch().and_then(|launch| launch.grants.as_ref()) {
+        #[expect(clippy::expect_used, reason = "file grants are RunGrants")]
         return grants
             .0
             .downcast_ref::<RunGrants>()

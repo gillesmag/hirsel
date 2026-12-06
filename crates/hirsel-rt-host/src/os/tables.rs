@@ -43,6 +43,10 @@ pub(super) struct OpenFile {
 }
 
 impl OpenFile {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "only close and drop, which consume the file, take fd"
+    )]
     pub(super) fn raw_fd(&self) -> i32 {
         self.fd.as_ref().unwrap().as_raw_fd()
     }
@@ -70,6 +74,10 @@ impl OpenFile {
 
     pub(super) fn close(mut self) -> io::Result<()> {
         let unlock = self.unlock();
+        #[expect(
+            clippy::unwrap_used,
+            reason = "only close and drop, which consume the file, take fd"
+        )]
         let close = super::path::close_file(self.fd.take().unwrap());
         unlock.and(close)
     }

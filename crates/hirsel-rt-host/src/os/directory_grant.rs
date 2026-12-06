@@ -272,7 +272,9 @@ pub fn exposed_secret(dir: RawFd, sources: &[Vec<(u64, u64)>]) -> io::Result<Opt
 impl super::OsProvider {
     /// Replace a startup-only parent's descriptor with the completed grant.
     pub(crate) fn create_directory(&mut self, handle: u64, names: Vec<CString>) -> io::Result<()> {
-        let parent = self.tables().directories.remove(&handle).unwrap();
+        let Some(parent) = self.tables().directories.remove(&handle) else {
+            return Err(io::Error::from_raw_os_error(libc::EBADF));
+        };
         let directory = Directory::Missing { parent, names }.finish()?;
         self.tables().directories.insert(handle, directory);
         Ok(())

@@ -21,7 +21,7 @@ use std::{
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     path::Path,
-    sync::{Mutex, atomic::AtomicU64},
+    sync::{Mutex, PoisonError, atomic::AtomicU64},
 };
 use tables::{Tables, UnixRoots};
 #[cfg(feature = "unit-check")]
@@ -209,7 +209,7 @@ impl OsProvider {
                     MODE_DURABLE | MODE_DIRECT => {
                         libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | host::sync::DURABLE_WRITE
                     }
-                    _ => unreachable!(),
+                    _ => return Err(io::Error::from_raw_os_error(libc::EINVAL)),
                 };
                 let fd = beneath(self.directory(request.handle), path, flags)?;
                 if request.mode == MODE_DIRECT {
@@ -338,7 +338,9 @@ impl OsProvider {
                 ));
             }
             CLOSE => {
-                let file = self.tables().files.remove(&request.handle).unwrap();
+                let Some(file) = self.tables().files.remove(&request.handle) else {
+                    return Err(io::Error::from_raw_os_error(libc::EBADF));
+                };
                 file.close()?;
             }
             TRY_LOCK | TRY_LOCK_SHARED | UNLOCK => {
@@ -376,6 +378,7 @@ impl OsProvider {
                     }
                     REMOVE => remove(parent.as_raw_fd(), &name)?,
                     REMOVE_TREE => remove_tree(parent.as_raw_fd(), &name)?,
+                    #[expect(clippy::unreachable, reason = "the outer arm matched three")]
                     _ => unreachable!(),
                 }
             }
@@ -411,7 +414,7 @@ impl OsProvider {
                 // The host's directory sync persists its entry updates.
                 sync(self.directory(request.handle), true)?;
             }
-            _ => unreachable!(),
+            _ => return Err(io::Error::from_raw_os_error(libc::EINVAL)),
         }
         Ok(out)
     }
@@ -705,7 +708,7 @@ pub unsafe extern "C" fn issue(state: *mut u8, request: *mut Request, token: u64
                 (*state.cast::<OsProvider>())
                     .inherited_listener
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(PoisonError::into_inner)
                     .take()
             } else {
                 None
@@ -789,6 +792,7 @@ unsafe extern "C" fn resume(state: *mut u8, request: *mut Request, token: u64) -
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
         if compiler_operation((*request).operation) {
+            #[expect(clippy::unwrap_used, reason = "issue parks it with its table")]
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.step)(&mut *request, token, false)
         } else if (*request).operation == PLACES_CALL {
@@ -796,7 +800,9 @@ unsafe extern "C" fn resume(state: *mut u8, request: *mut Request, token: u64) -
         } else if (*request).operation == EXEC_WAIT {
             (crate::exec_runtime::operations(request).process)(&mut *request, token)
         } else if matches!((*request).operation, STDIN_READ | STDIN_SECRET) {
-            (stdin_operations(state, request).unwrap().step)(request, token, false)
+            #[expect(clippy::unwrap_used, reason = "issue parks it with its table")]
+            let operations = stdin_operations(state, request).unwrap();
+            (operations.step)(request, token, false)
         } else if unix_operation((*request).operation) {
             (unix_operations(request).step)(&*state.cast(), &mut *request, token, false)
         } else if udp_operation((*request).operation) {
@@ -815,6 +821,7 @@ unsafe extern "C" fn abort(
     // SAFETY: an outstanding request pins its socket or stdin operands.
     unsafe {
         if compiler_operation((*request).operation) {
+            #[expect(clippy::unwrap_used, reason = "issue parks it with its table")]
             let operations = (*state.cast::<OsProvider>()).compiler_ops.unwrap();
             (operations.abort)(&mut *request)
         } else if (*request).operation == PLACES_CALL {
@@ -822,7 +829,9 @@ unsafe extern "C" fn abort(
         } else if (*request).operation == EXEC_WAIT {
             (crate::exec_runtime::operations(request).abort)(&mut *request, token, reason)
         } else if matches!((*request).operation, STDIN_READ | STDIN_SECRET) {
-            (stdin_operations(state, request).unwrap().abort)(request, token, reason)
+            #[expect(clippy::unwrap_used, reason = "issue parks it with its table")]
+            let operations = stdin_operations(state, request).unwrap();
+            (operations.abort)(request, token, reason)
         } else if unix_operation((*request).operation) {
             (unix_operations(request).abort)(&*state.cast(), &mut *request, token, reason)
         } else if udp_operation((*request).operation) {
@@ -857,7 +866,13 @@ unsafe extern "C" fn issue_on_stack(state: *mut u8, request: *mut Request) -> Ou
             }
         }
         RANDOM => random::issue(r),
-        _ => unsafe { (os.issue_file.unwrap())(state, request) },
+        _ => match os.issue_file {
+            Some(issue) => unsafe { issue(state, request) },
+            None => Outcome {
+                error: IoError::from_errno(libc::EACCES),
+                ..Outcome::default()
+            },
+        },
     }
 }
 

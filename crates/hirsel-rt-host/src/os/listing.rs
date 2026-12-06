@@ -115,6 +115,10 @@ impl Listing {
                 bytes: [0; MAX_RECORD],
                 len: HEADER + bytes.len(),
             };
+            #[expect(
+                clippy::unwrap_used,
+                reason = "a longer name returned ENAMETOOLONG above"
+            )]
             let name_len = u16::try_from(bytes.len()).unwrap();
             record.bytes[0] = kind;
             record.bytes[1..HEADER].copy_from_slice(&name_len.to_le_bytes());

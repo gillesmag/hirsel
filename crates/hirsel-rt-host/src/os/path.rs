@@ -231,6 +231,7 @@ pub(super) fn remove_tree(fd: i32, name: &CString) -> io::Result<()> {
     }];
     while let Some(level) = path.last_mut() {
         let Some(child) = level.rest.pop() else {
+            #[expect(clippy::unwrap_used, reason = "path.last_mut just found a level")]
             let done = path.pop().unwrap();
             drop(done.directory);
             let parent = path.last().map_or(fd, |level| level.directory.as_raw_fd());

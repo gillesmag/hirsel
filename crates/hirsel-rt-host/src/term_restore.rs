@@ -5,6 +5,12 @@
 //! The saved modes live in a lock-free slot so a signal handler can restore
 //! them with async-signal-safe calls only. Arming and disarming are serialized
 //! by a mutex no handler takes; a handler reads the slot as a seqlock.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use std::{
     mem::size_of,
     ptr,
@@ -40,7 +46,9 @@ pub(crate) struct Armed {
 
 impl Drop for Armed {
     fn drop(&mut self) {
-        let _slot = SLOT.lock().unwrap();
+        let _slot = SLOT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if STATE.load(Ordering::Relaxed) == self.word {
             set(self.fd, libc::TCSAFLUSH, &self.saved);
             STATE.store(0, Ordering::Release);
@@ -52,7 +60,9 @@ impl Drop for Armed {
 /// here instead of changing the foreground's terminal.
 pub(crate) fn arm(fd: i32, saved: &libc::termios) -> Result<Armed, ArmError> {
     let word = {
-        let mut generation = SLOT.lock().unwrap();
+        let mut generation = SLOT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if STATE.load(Ordering::Relaxed) != 0 {
             return Err(ArmError::Busy);
         }
@@ -95,7 +105,9 @@ pub(crate) fn arm(fd: i32, saved: &libc::termios) -> Result<Armed, ArmError> {
     };
     if code != 0 {
         // Nothing changed, so disarm without a restore.
-        let _slot = SLOT.lock().unwrap();
+        let _slot = SLOT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         STATE.store(0, Ordering::Release);
         std::mem::forget(armed);
         return Err(ArmError::Other(code));
@@ -132,7 +144,9 @@ pub(crate) fn newline(fd: i32) {
 
 /// At a stream's end: restore and disarm a read still armed on `fd`.
 pub(crate) fn release_fd(fd: i32) {
-    let _slot = SLOT.lock().unwrap();
+    let _slot = SLOT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let state = STATE.load(Ordering::Relaxed);
     if state != 0 && (state & 0xffff_ffff) as i32 - 1 == fd {
         if let Some((fd, saved, _)) = saved() {
@@ -253,7 +267,9 @@ impl Handlers {
     /// `relayed`: a Process stop relay owns `SIGINT` and `SIGTERM`, and its
     /// terminating arm restores.
     pub(crate) fn install(relayed: bool) -> Self {
-        let mut installed = HANDLERS.lock().unwrap();
+        let mut installed = HANDLERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if installed.users == 0 {
             let signals = if relayed { &[][..] } else { &UNRELAYED[..] };
             for &signal in ALWAYS.iter().chain(signals) {
@@ -281,7 +297,9 @@ impl Handlers {
 
 impl Drop for Handlers {
     fn drop(&mut self) {
-        let mut installed = HANDLERS.lock().unwrap();
+        let mut installed = HANDLERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         installed.users -= 1;
         if installed.users == 0 {
             for (signal, previous) in installed.previous.drain(..) {

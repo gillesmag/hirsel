@@ -2,6 +2,12 @@
 //! on a helper thread, and seals the secret access key as it parses the reply:
 //! no byte of the key is ever written to program memory. The key id, session
 //! token and expiry are public and reach the program's strings.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     net::{Address, NetworkRequest, deadline},
@@ -18,7 +24,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
     net::{SocketAddr, SocketAddrV4, TcpStream},
-    os::{fd::OwnedFd, unix::fs::OpenOptionsExt},
+    os::unix::fs::OpenOptionsExt,
     ptr,
     sync::{Arc, Mutex},
     time::Duration,
@@ -154,7 +160,7 @@ pub(crate) static OPERATIONS: Operations = Operations {
     }),
     step,
     abort,
-    adopt_listener: |_, _: OwnedFd| unreachable!("a credential fetch cannot adopt a listener"),
+    adopt_listener: crate::os_net::no_listener,
 };
 
 type Answer = Result<Fetched, Outcome>;
@@ -171,7 +177,11 @@ pub struct Completion {
 impl Drop for Job {
     fn drop(&mut self) {
         // A late reply finds no one waiting; its buffers are zeroed as it drops.
-        self.completion.lock().unwrap().active.take();
+        self.completion
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active
+            .take();
     }
 }
 
@@ -224,8 +234,17 @@ unsafe fn step(request: *mut Request, token: u64, first: bool) -> Step {
             return done(outcome);
         }
     } else {
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a pending step follows the submit that set its job"
+        )]
         let job = cred.job.as_ref().unwrap();
-        let answer = job.completion.lock().unwrap().answer.take();
+        let answer = job
+            .completion
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .answer
+            .take();
         if let Some(answer) = answer {
             cred.job.take();
             return done(match answer {
@@ -278,7 +297,9 @@ unsafe extern "C" fn submit_on_stack(state: *mut u8, request: *mut Request) -> O
             CredSource::Imds(at) => imds(at, imds_ttl_s, deadline),
             CredSource::Sts(sts) => assume_role(&sts, &broker, &binding, deadline),
         };
-        let mut result = result.lock().unwrap();
+        let mut result = result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(active) = result.active.take() {
             result.answer = Some(answer);
             active.complete(token);

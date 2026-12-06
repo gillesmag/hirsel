@@ -48,12 +48,18 @@ impl Default for Generations {
 
 impl Generations {
     fn records(&self) -> MutexGuard<'_, Registrations> {
-        self.records.lock().unwrap()
+        self.records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Begin dispatch to a transferred generation. The caller holds `records`.
     fn serve(&self, record: &Registration) {
         let free = self.serving.iter().find(|slot| slot.is_free());
+        #[expect(
+            clippy::expect_used,
+            reason = "at most a serving and a draining generation hold the two slots"
+        )]
         free.expect("a current and a draining generation")
             .fill(record.id, record);
     }

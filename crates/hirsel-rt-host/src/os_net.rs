@@ -83,6 +83,14 @@ pub(crate) fn retry(mut call: impl FnMut() -> isize) -> Result<isize, i32> {
         }
     }
 }
+/// The adopt_listener of an adapter that never listens: refuse and close the fd.
+pub(crate) unsafe fn no_listener(_: *mut Request, _: OwnedFd) -> Step {
+    Step {
+        outcome: error(libc::EINVAL),
+        ..Step::default()
+    }
+}
+
 pub(crate) fn error(code: i32) -> Outcome {
     let tag = match code {
         libc::EACCES => 1,

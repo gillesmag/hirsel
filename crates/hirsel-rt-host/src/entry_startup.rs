@@ -592,6 +592,10 @@ pub(crate) unsafe fn open_slots(
     }
     if !pending.is_empty() {
         slots.finish = Some(Box::new(move |process| {
+            #[expect(
+                clippy::unwrap_used,
+                reason = "startup runs finish on the process it built with Some(os)"
+            )]
             let os = process.os.as_mut().unwrap();
             for (handle, path, names) in pending {
                 os.create_directory(handle, names)

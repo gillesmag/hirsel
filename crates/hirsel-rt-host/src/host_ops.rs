@@ -1,4 +1,10 @@
 //! FORM #50's closed provider rows. No operation allocates program storage.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     entry::*,
     host_file::{self, *},
@@ -254,7 +260,7 @@ unsafe fn host_op(
             crate::provider::RANDOM | crate::provider::STDOUT | crate::provider::STDERR => {
                 return hirsel_core_host_io(context, op, handle, operand, mode, site);
             }
-            _ => unreachable!(),
+            _ => return refused(context, site, libc::EINVAL),
         };
         let appended = matches!(op, READ | MKDTEMP)
             || (op == MKSTEMP && outcome.status == 0 && outcome.error == IoError::OK)
@@ -535,6 +541,7 @@ pub unsafe extern "C" fn hirsel_core_compiler_check_library_input(
         (*unit).compiler_inputs.insert(id, staged);
         // Only this task borrows the boxed call. Other tasks may grow the map
         // while it parks. Unit teardown owns it if the stack never returns.
+        #[expect(clippy::unwrap_used, reason = "id was inserted just above")]
         let call = &mut (*unit).compiler_inputs.get_mut(&id).unwrap().0;
         let outcome = compiler_call(
             context,

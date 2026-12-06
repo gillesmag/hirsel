@@ -359,8 +359,8 @@ impl OsProcess {
             launch.set_seated(seat.as_ref().is_some_and(|seat| seat.has_endpoint()));
             os.seat = seat;
             if !describe_mode && isolated_store.is_none() {
-                *os.inherited_listener.get_mut().unwrap() = inherited;
-                *os.inherited_unix.get_mut().unwrap() = operator;
+                os.inherited_listener = std::sync::Mutex::new(inherited);
+                os.inherited_unix = std::sync::Mutex::new(operator);
             }
             let directory_ops = ops.directory_ops.as_ref();
             let denied = || io::Error::from_raw_os_error(libc::EACCES);
@@ -448,7 +448,10 @@ impl OsProcess {
                 .transpose()?;
             // Only the installed places operations receive a stream.
             let places = places
-                .map(|stream| (ops.places_ops.as_ref().unwrap().start)(stream, requirements))
+                .map(|stream| match ops.places_ops.as_ref() {
+                    Some(places_ops) => (places_ops.start)(stream, requirements),
+                    None => Err("a places stream, but no places operations"),
+                })
                 .transpose()
                 .map_err(|detail| {
                     StartupError::Malformed(startup::LauncherService::Places, detail)
@@ -514,9 +517,11 @@ impl OsProcess {
                             },
                             handle: match kind {
                                 COMPILER => compiler.as_ref().map_or(0, |c| c.handle),
-                                NET => net_rules.as_ref().unwrap().handle(),
-                                STDIN => std::ptr::from_ref(stdin.as_deref().unwrap()) as u64,
-                                ENV => env.as_ref().unwrap().handle(),
+                                NET => net_rules.as_ref().ok_or(StartupError::NetRules)?.handle(),
+                                STDIN => std::ptr::from_ref(stdin.as_deref().ok_or_else(|| {
+                                    StartupError::Io(io::Error::from(io::ErrorKind::NotConnected))
+                                })?) as u64,
+                                ENV => env.as_ref().ok_or(StartupError::EnvPatterns)?.handle(),
                                 _ => 0,
                             },
                             terminal: match kind {
@@ -639,11 +644,10 @@ impl OsProcess {
             // A grant awaiting creation holds its existing parent for this check.
             if !describe_mode && let Some(n) = requirements.iter().position(|r| r.kind == DIR) {
                 let at = ((process.grants[n] & !DIR_READ_ONLY) - 1) as usize;
-                probe(
-                    process.os.as_ref().unwrap(),
-                    process._metadata[at].handle & !DIR_READ_ONLY,
-                )
-                .map_err(StartupError::UnsupportedHostOpenat2)?;
+                #[expect(clippy::unwrap_used, reason = "the process holds Some(os)")]
+                let os = process.os.as_ref().unwrap();
+                probe(os, process._metadata[at].handle & !DIR_READ_ONLY)
+                    .map_err(StartupError::UnsupportedHostOpenat2)?;
             }
             // Every other grant is given. Create and open the missing writable directories.
             if let Some(finish) = dirs.finish {
@@ -728,7 +732,8 @@ unsafe extern "C" fn diagnostic(state: *mut u8, data: *const u8, len: usize) {
     // SAFETY: run owns its sink until diagnostics finish, before grant closure.
     unsafe {
         let process = &*state.cast::<OsProcess>();
-        crate::os::diagnostic(process.os.as_ref().unwrap().stderr_fd(), data, len);
+        let fd = process.os.as_deref().map_or(2, OsProvider::stderr_fd);
+        crate::os::diagnostic(fd, data, len);
     }
 }
 unsafe extern "C" fn describe(state: *mut u8, cause: *const cause::Cause) -> View {
@@ -958,7 +963,10 @@ unsafe fn run_sourced_with_options<'a>(
             parameter_names,
             sources,
             entry,
-            |os, handle| (operations.unwrap().probe)(os, handle),
+            |os, handle| match operations {
+                Some(operations) => (operations.probe)(os, handle),
+                None => Err(io::Error::from(io::ErrorKind::Unsupported)),
+            },
             launch_metadata,
             options,
             run,

@@ -1,4 +1,10 @@
 //! TLS-6. A SCRAM proof is only a host send buffer.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     host_file::{self, Files},
     net::{self, NetworkRequest},
@@ -29,7 +35,11 @@ pub struct ScramRequest<'a> {
 
 impl ScramRequest<'_> {
     fn derive(&mut self) {
-        let (message, signature) = self.transcript.derive(self.password.take().unwrap());
+        // A byteless Secret derives nothing: verify then answers false.
+        let Some(password) = self.password.take() else {
+            return;
+        };
+        let (message, signature) = self.transcript.derive(password);
         self.message = message;
         self.signature = Some(signature);
         self.send.secret = view(&self.message);
@@ -380,10 +390,12 @@ pub unsafe extern "C" fn hirsel_core_scram_verify(
             return tape.drive_object(context, &mut request);
         }
         let _ = site;
-        let value = u64::from(scram::verify(
-            state.signature.as_ref().unwrap(),
-            bytes(&*server_final),
-        ));
+        let value = u64::from(
+            state
+                .signature
+                .as_ref()
+                .is_some_and(|signature| scram::verify(signature, bytes(&*server_final))),
+        );
         Outcome {
             value,
             ..Outcome::default()

@@ -1,5 +1,11 @@
 //! The live Process provider. A self-pipe relay takes Unix signal delivery into
 //! the scheduler's ordinary provider readiness path.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{entry::ProcessOperations, provider::deliver};
 use hirsel_rt_kernel::Joined;
 use hirsel_rt_kernel::host::sys::{self, Notice};
@@ -59,7 +65,10 @@ impl StopRequest {
     /// Wakes every wait on the grant in `execution`, the one that holds it.
     pub fn request(&self, execution: &hirsel_rt_kernel::run_stop::Execution) {
         let tokens = {
-            let mut state = self.0.lock().unwrap();
+            let mut state = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.stopped = true;
             std::mem::take(&mut state.tokens)
         };
@@ -103,10 +112,13 @@ impl StopSignals {
         // `state` while this user holds it.
         let state =
             hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::System, || {
-                let mut active = ACTIVE.lock().unwrap();
+                let mut active = ACTIVE
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if active.is_none() {
                     *active = Some(Relay::install()?);
                 }
+                #[expect(clippy::unwrap_used, reason = "the relay was installed just above")]
                 let relay = active.as_mut().unwrap();
                 relay.users += 1;
                 io::Result::Ok(relay.state.clone())
@@ -139,7 +151,13 @@ impl Drop for StopSignals {
 fn release() {
     // The last user joins the relay thread, off the slot.
     hirsel_rt_kernel::units::off_slot(hirsel_rt_kernel::units::HostCall::System, || {
-        let mut active = ACTIVE.lock().unwrap();
+        let mut active = ACTIVE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[expect(
+            clippy::unwrap_used,
+            reason = "a releasing user holds the installed relay"
+        )]
         let relay = active.as_mut().unwrap();
         relay.users -= 1;
         if relay.users == 0 {
@@ -207,7 +225,9 @@ impl Drop for Relay {
             }
         }
         notify(self.notice.writer());
-        self.thread.take().unwrap().joined();
+        if let Some(thread) = self.thread.take() {
+            thread.joined();
+        }
     }
 }
 
@@ -280,7 +300,9 @@ fn relay(fd: i32, state: &Mutex<State>) {
         }
     }
     let tokens = {
-        let mut state = state.lock().unwrap();
+        let mut state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.stopped = true;
         std::mem::take(&mut state.tokens)
     };
@@ -295,7 +317,9 @@ unsafe extern "C" fn wait(_: *mut u8, _: *mut Request, _: u64) -> Wait {
 
 unsafe extern "C" fn await_stop(state: *mut u8, _: *mut Request, token: u64) -> Step {
     // SAFETY: the OS launch pins the relay through every Process operation.
-    let mut state = unsafe { &*state.cast::<Mutex<State>>() }.lock().unwrap();
+    let mut state = unsafe { &*state.cast::<Mutex<State>>() }
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if state.stopped {
         Step::default()
     } else {
@@ -311,7 +335,7 @@ unsafe extern "C" fn abort(state: *mut u8, _: *mut Request, token: u64, _: u8) -
     // SAFETY: the OS launch pins the relay through every Process operation.
     unsafe { &*state.cast::<Mutex<State>>() }
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .tokens
         .remove(&token);
     Outcome::CANCELLED

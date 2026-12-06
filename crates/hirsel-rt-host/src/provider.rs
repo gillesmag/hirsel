@@ -1,4 +1,10 @@
 //! CAP-8 issue/delivery seam. Host adapters and scripted adapters use the same ABI.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use hirsel_rt_kernel::{Context, cause, causes, tasks::ProviderDelivery};
 
 pub use hirsel_core_ids::host_op::*;
@@ -265,8 +271,13 @@ pub(crate) unsafe fn drive_with(
             issued,
             aborted: None,
         };
-        admit::<false>(context, provider, request, delivery, authorize)
-            .unwrap_or_else(|| unreachable!("a stackful operation never returns parked"))
+        #[expect(
+            clippy::unreachable,
+            reason = "the stackful form always ends with an outcome"
+        )]
+        let outcome = admit::<false>(context, provider, request, delivery, authorize)
+            .unwrap_or_else(|| unreachable!("a stackful operation never returns parked"));
+        outcome
     }
 }
 
@@ -285,8 +296,13 @@ pub(crate) unsafe fn drive_cancellable(
             issued: None,
             aborted: Some(aborted),
         };
-        admit::<false>(context, provider, request, delivery, |_, _| None)
-            .unwrap_or_else(|| unreachable!("a stackful operation never returns parked"))
+        #[expect(
+            clippy::unreachable,
+            reason = "the stackful form always ends with an outcome"
+        )]
+        let outcome = admit::<false>(context, provider, request, delivery, |_, _| None)
+            .unwrap_or_else(|| unreachable!("a stackful operation never returns parked"));
+        outcome
     }
 }
 /// A Net operation in the returnable form (`net::returnable_op`): the same

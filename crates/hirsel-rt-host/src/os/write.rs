@@ -25,6 +25,10 @@ fn zero_range(fd: i32, offset: u64, len: u64, direct: bool, ring: bool) -> Outco
         }; 16];
         let used = count.div_ceil(ZERO_BYTES);
         iov[used - 1].iov_len = count - (used - 1) * ZERO_BYTES;
+        #[expect(
+            clippy::expect_used,
+            reason = "zero_range passes Some(offset), so every part is positioned"
+        )]
         let at = at.expect("zero_at is positioned");
         crate::host::file::zero_part(fd, &iov[..used], at, ring)
     })
