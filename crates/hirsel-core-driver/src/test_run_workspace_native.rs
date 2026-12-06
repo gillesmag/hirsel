@@ -466,8 +466,11 @@ fn package_l1_diamond_and_major_identity() {
         &format!("dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 1, root: \"{PACKAGE_X}\", locator: Archive(\"../vendor/jx.hpkg\"), authority: []))],"));
     PackageLaw::pass(law.run(&["check", "work/app"]));
     let lock = std::fs::read_to_string(law.path("work/hirsel.lock")).unwrap();
-    assert_eq!(lock.matches("id = \"fixture.test/json@1\"").count(), 1);
-    assert!(lock.contains(&format!("root = \"{PACKAGE_X}\"")));
+    assert_eq!(
+        lock.matches("(\"fixture.test/json@1\", LockRow(").count(),
+        1
+    );
+    assert!(lock.contains(&format!("root: \"{PACKAGE_X}\"")));
 
     law.library("j2", "fixture.test/json", "2.0.0", PACKAGE_Y_SOURCE, "");
     let fixture = law.fixture("j2", "work/vendor/j2.hpkg");
@@ -476,8 +479,14 @@ fn package_l1_diamond_and_major_identity() {
         &format!("dependencies: [(\"json\", Published(package: \"fixture.test/json\", major: 2, root: \"{pin}\", locator: Archive(\"../vendor/j2.hpkg\"), authority: []))],"));
     PackageLaw::pass(law.run(&["check", "work/app"]));
     let lock = std::fs::read_to_string(law.path("work/hirsel.lock")).unwrap();
-    assert_eq!(lock.matches("id = \"fixture.test/json@1\"").count(), 1);
-    assert_eq!(lock.matches("id = \"fixture.test/json@2\"").count(), 1);
+    assert_eq!(
+        lock.matches("(\"fixture.test/json@1\", LockRow(").count(),
+        1
+    );
+    assert_eq!(
+        lock.matches("(\"fixture.test/json@2\", LockRow(").count(),
+        1
+    );
 }
 
 #[test]
@@ -614,6 +623,8 @@ fn package_l13_explicit_image_uses_only_the_closure() {
     assert_eq!(installed["result"]["diagnostics"], result["diagnostics"]);
 }
 
+const STALE_LOCK_HINT: &str = "  Review the changes, then run `hirsel lock .` from the workspace root with this toolchain to refresh hirsel.lock.";
+
 fn package_lock_fixture(root: &str, archive: &str) -> String {
     let version = if archive == "jy" { "1.0.1" } else { "1.0.0" };
     format!(
@@ -660,7 +671,7 @@ fn package_l2_stale_locks_are_diffs_of_canonical_rows() {
     );
     PackageLaw::refuse(
         law.run(&["check", "app", "--locked"]),
-        &format!("hirsel.lock is stale under --locked:\n{diff}"),
+        &format!("hirsel.lock is stale under --locked:\n{diff}\n{STALE_LOCK_HINT}"),
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     let ordinary = law.run(&["check", "app"]);
@@ -695,7 +706,7 @@ fn package_l2_stale_locks_are_diffs_of_canonical_rows() {
     util(PACKAGE_Y, "jy");
     PackageLaw::refuse(
         law.run(&["check", "work/app", "--locked"]),
-        &format!("hirsel.lock is stale under --locked:\n{diff}"),
+        &format!("hirsel.lock is stale under --locked:\n{diff}\n{STALE_LOCK_HINT}"),
     );
 }
 
@@ -815,7 +826,7 @@ fn package_l10_coalesced_member_keeps_the_published_obligation() {
     PackageLaw::refuse(
         law.run(&["check", "work/app", "--locked"]),
         &format!(
-            "hirsel.lock is stale under --locked:\n  fixture.test/json@1: version 1.0.0 -> 1.0.1\n  fixture.test/json@1: root {PACKAGE_X} -> {PACKAGE_Y}"
+            "hirsel.lock is stale under --locked:\n  fixture.test/json@1: version 1.0.0 -> 1.0.1\n  fixture.test/json@1: root {PACKAGE_X} -> {PACKAGE_Y}\n{STALE_LOCK_HINT}"
         ),
     );
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), original);
@@ -830,7 +841,7 @@ fn package_l10_coalesced_member_keeps_the_published_obligation() {
     PackageLaw::refuse(
         law.run(&["check", "work/app", "--locked"]),
         &format!(
-            "hirsel.lock is stale under --locked:\n  fixture.test/json@1: root {PACKAGE_X} -> none"
+            "hirsel.lock is stale under --locked:\n  fixture.test/json@1: root {PACKAGE_X} -> none\n{STALE_LOCK_HINT}"
         ),
     );
     assert_eq!(std::fs::read_to_string(&lock).unwrap(), original);
