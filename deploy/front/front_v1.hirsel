@@ -5,14 +5,14 @@
 pub type Method: key = Get | Head | Post | Put | Patch | Delete | Options
 
 /// Where an intake's connections come from. Bindings name launcher grants.
-pub type Listener: shareable + send =
+pub type Listener: codec + shareable + send =
 /// A restricted Unix socket under the named Unix listen grant.
     Unix(grant: String, path: String, backlog: u32)
     /// One IPv4 and one IPv6 wildcard TCP listener on the same port.
     | TcpPair(port: u16, backlog: u32)
 
 /// How a request's client address is attributed.
-pub type Source: shareable + send =
+pub type Source: codec + shareable + send =
 /// The transport peer address (TCP).
     TransportPeer
     /// A trusted connector on a restricted Unix socket that supplies exactly
@@ -23,7 +23,7 @@ pub type Source: shareable + send =
 pub type Authority = ExactHost(String) | AnyAuthority
 
 /// Connection-level bounds of one intake (std.http.Config).
-pub type Limits: shareable + send {
+pub type Limits: codec + shareable + send {
     sockets: u64,
     per_source: u64,
     body_max: u64,

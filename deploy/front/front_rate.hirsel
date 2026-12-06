@@ -135,31 +135,6 @@ pub fn release(mut lease: Lease) waits {
     let _ = channel.send(lease.release, Release(lease.class_id, lease.ip, lease.client))
 }
 
-pub fn validate(
-    proposed: front_v1.Admission,
-    launch: front_v1.Admission,
-) -> Result[(), front_reload.ReloadError] {
-    if proposed.clients_max != launch.clients_max
-        || map.len(proposed.clients) != map.len(launch.clients)
-        || map.len(proposed.classes) != map.len(launch.classes) {
-        return Error(Binding("rate namespace or client budget changed"))
-    }
-    for (name, _) in proposed.clients {
-        if !map.contains(launch.clients, name) {
-            return Error(Binding("unbound rate client bucket \(name)"))
-        }
-    }
-    for (name, class) in proposed.classes {
-        let Some(initial) = map.get(launch.classes, name) else {
-            return Error(Binding("unbound rate class \(name)"))
-        }
-        if class.client != initial.client {
-            return Error(Binding("rate class \(name) cannot change client buckets"))
-        }
-    }
-    Ok(())
-}
-
 pub fn bind_rule(
     name: String,
     config: front_v1.Admission,

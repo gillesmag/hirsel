@@ -54,6 +54,12 @@ pkg_v1.Package(
                 TestRun(grant_change: Some(ReplaceDirs([ReadOnlyDir("files"), Dir(".")]))),
             ),
             (
+                "hirsel.ai/front@1/reload_laws/stale_record_starts_a_new_lineage",
+                TestRun(
+                    grant_change: Some(ReplaceAll([Clock, Tasks, ReadOnlyDir("files"), Dir(".")])),
+                ),
+            ),
+            (
                 "hirsel.ai/front@1/reload_laws/debt_outlives_generation_and_bucket_resize",
                 TestRun(
                     grant_change: Some(ReplaceAll([Clock, Tasks, ReadOnlyDir("files"), Dir(".")])),

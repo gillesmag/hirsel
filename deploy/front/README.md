@@ -13,8 +13,14 @@ HCFG bundle, and replaces that policy without restarting or rebinding.
   a refusal is printed as `Front: <reason>`, the reason a reload would give.
 - `hirsel-front --serve` serves the epoch last committed in the state directory
   and accepts reloads until SIGTERM. With no commit yet, it starts from
-  `baseline.hcfg` in the config directory, whose bundle must already be in the
-  state directory as `bundle-<sha256>.hcfg`.
+  `baseline.hcfg` in the config directory and commits it as epoch 1.
+  A deploy that changes the baseline's listeners, sources, intake ceilings, table
+  names or rate namespace, or removes a file, the asset root or an upstream the
+  committed bundle reads, makes that commit stale: the start serves
+  `baseline.hcfg` instead and commits it as the next epoch, with nothing to roll
+  back to. A committed epoch that is not stale and still fails to build, or a
+  `committed.front` this version cannot read, stops the start with exit 65; the
+  operator removes `committed.front` to start again from `baseline.hcfg`.
 
 ## Build
 

@@ -127,20 +127,26 @@ fn serve(
     let stage: scoped[view] fn(
         take front_plan.Plan,
     ) -> Result[
-        Arc[front_serving.Serving],
+        front_reload.Staged[front_serving.Serving],
         front_reload.ReloadError,
     ] waits = fn(
         take proposed: front_plan.Plan,
-    ) -> Result[Arc[front_serving.Serving], front_reload.ReloadError] waits {
-        front_serving.stable_intakes(proposed, launch)?
-        front_serving.bind(arc.new(take proposed), 0, launch)
+    ) -> Result[front_reload.Staged[front_serving.Serving], front_reload.ReloadError] waits {
+        front_serving.stage(take proposed, launch)
     }
     let (rate, take ledger) = front_rate.start(baseline.admission, c, tasks)?
     let origin = front_serving.bind_origin(n, baseline.intakes[0])?
     let readiness = front_serving.bind_readiness(n, baseline.intakes[1])?
     let control = host.listen_unix(n, "control", "reload.sock", 1)
         ?=> |_| Binding("could not bind private reload listener")
-    let mut coordinator = front_reload.open(state, baseline.digest, stage)?
+    let mut coordinator = front_reload.open(
+        state,
+        raw,
+        fn(input: front_reload.Input) -> Result[bool, front_reload.ReloadError] waits {
+            front_serving.present(input, launch)
+        },
+        stage,
+    )?
     let readiness_root = front_reload.fixed(take ready, baseline.digest)
     let (events, inbox): (Sender[Event], Receiver[Event]) = channel.new(4)
     let (stop_origin, public_stop): (Sender[u64], Receiver[u64]) = channel.new(1)

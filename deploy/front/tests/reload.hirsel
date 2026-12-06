@@ -1,9 +1,17 @@
-fn stage(take plan: front_plan.Plan) -> Result[Arc[String], front_reload.ReloadError] {
-    Ok(arc.new(string.from(plan.host)))
+fn stage(
+    take plan: front_plan.Plan,
+) -> Result[front_reload.Staged[String], front_reload.ReloadError] {
+    Ok(front_reload.Staged(value: arc.new(string.from(plan.host)), inputs: list.new()))
 }
 
-fn revoked(take _plan: front_plan.Plan) -> Result[Arc[String], front_reload.ReloadError] {
+fn revoked(
+    take _plan: front_plan.Plan,
+) -> Result[front_reload.Staged[String], front_reload.ReloadError] {
     Error(Binding("revoked grant"))
+}
+
+fn kept(_input: front_reload.Input) -> Result[bool, front_reload.ReloadError] {
+    Ok(true)
 }
 
 fn is_original(host: String) -> bool noalloc {
@@ -60,9 +68,9 @@ fn generations_refuse_stale_invalid_and_overlap(files: Dir, base: Dir) -> Result
     let first_id = store(state, first)
     let next_id = store(state, next)
     let third_id = store(state, third)
-    let mut coord = result.unwrap(front_reload.open(state, first_id, stage))
+    let mut coord = result.unwrap(front_reload.open(state, first, kept, stage))
     assert(
-        match front_reload.open(state, first_id, stage) {
+        match front_reload.open(state, first, kept, stage) {
             Error(StateHeld) => true,
             _ => false,
         },
@@ -109,7 +117,7 @@ fn generations_refuse_stale_invalid_and_overlap(files: Dir, base: Dir) -> Result
         },
     )
     let _ = take coord
-    let mut recovered = result.unwrap(front_reload.open(state, "", stage))
+    let mut recovered = result.unwrap(front_reload.open(state, first, kept, stage))
     receipt(recovered, 2, next_id)
     assert(
         match front_reload.apply(mut recovered, 2, Rollback, revoked) {
@@ -134,18 +142,24 @@ fn recovery_refuses_corrupt_receipt_and_revoked_active(
     string.push(mut name, "front-recovery-")
     let state = result.unwrap(host.mkdtemp(base, mut name))
     let snapshot = config(files, "pkg.hirsel.ai")
-    let digest = store(state, snapshot)
-    let coord = result.unwrap(front_reload.open(state, digest, stage))
+    let next = config(files, "next.hirsel.ai")
+    let next_id = store(state, next)
+    let mut coord = result.unwrap(front_reload.open(state, snapshot, kept, stage))
+    assert(result.unwrap(front_reload.apply(mut coord, 1, Reload(string.from(next_id)), stage)) == 2)
     let _ = take coord
+    // The shape and the inputs match, so a refused build is a fault, not a stale record.
     assert(
-        match front_reload.open(state, digest, revoked) {
+        match front_reload.open(state, snapshot, kept, revoked) {
             Error(Binding(_)) => true,
             _ => false,
         },
     )
+    let recovered = result.unwrap(front_reload.open(state, snapshot, kept, stage))
+    receipt(recovered, 2, next_id)
+    let _ = take recovered
     result.unwrap(std.file.replace(state, "committed.front", b"incomplete"))
     assert(
-        match front_reload.open(state, digest, stage) {
+        match front_reload.open(state, snapshot, kept, stage) {
             Error(BadRecord) => true,
             _ => false,
         },
@@ -166,11 +180,10 @@ fn debt_outlives_generation_and_bucket_resize(
     let state = result.unwrap(host.mkdtemp(base, mut name))
     let before = config(files, "pkg.hirsel.ai")
     let after = config(files, "next.hirsel.ai")
-    let first = store(state, before)
     let second = store(state, after)
     let compiled = result.unwrap(front_plan.compile(before))
     let (rate, take worker) = result.unwrap(front_rate.start(compiled.admission, c, tasks))
-    let mut coordinator = result.unwrap(front_reload.open(state, first, stage))
+    let mut coordinator = result.unwrap(front_reload.open(state, before, kept, stage))
     let source = V4(192, 0, 2, 1)
     let other = V4(192, 0, 2, 2)
     let initial = front_rate.Rule(
@@ -205,4 +218,154 @@ fn debt_outlives_generation_and_bucket_resize(
     let _ = take coordinator
     result.unwrap(host.remove_tree(base, name))
     Ok(())
+}
+
+fn replaced(snapshot: Bytes, from: String, to: String) -> Bytes {
+    let text = result.unwrap(string.from_utf8(clone(snapshot)))
+    let (beginning, end) = option.unwrap(std.string.split_once(text, from))
+    let mut new = string.from(beginning)
+    string.push(mut new, to)
+    string.push(mut new, end)
+    string.into_bytes(take new)
+}
+
+// A start as `serve` opens it: the deployed baseline's launch, its stage and its probe.
+fn start(
+    state: Dir,
+    deploy: Dir,
+    baseline: Bytes,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[front_reload.Coordinator[front_serving.Serving], front_reload.ReloadError] waits {
+    let plan = result.unwrap(front_plan.compile(baseline))
+    let launch = front_serving.make_launch(take plan, deploy, deploy, n, c, tasks)?
+    front_reload.open(
+        state,
+        baseline,
+        fn(input: front_reload.Input) -> Result[bool, front_reload.ReloadError] waits {
+            front_serving.present(input, launch)
+        },
+        fn(
+            take proposed: front_plan.Plan,
+        ) -> Result[front_reload.Staged[front_serving.Serving], front_reload.ReloadError] waits {
+            front_serving.stage(take proposed, launch)
+        },
+    )
+}
+
+// Commit `bundle` on top of whatever `state` holds, under `baseline`.
+fn commit(
+    state: Dir,
+    deploy: Dir,
+    baseline: Bytes,
+    bundle: Bytes,
+    n: Net,
+    c: Clock,
+    tasks: Tasks,
+) -> u64 waits {
+    let plan = result.unwrap(front_plan.compile(baseline))
+    let launch = result.unwrap(front_serving.make_launch(take plan, deploy, deploy, n, c, tasks))
+    let staged: scoped[view] fn(
+        take front_plan.Plan,
+    ) -> Result[
+        front_reload.Staged[front_serving.Serving],
+        front_reload.ReloadError,
+    ] waits = fn(
+        take proposed: front_plan.Plan,
+    ) -> Result[front_reload.Staged[front_serving.Serving], front_reload.ReloadError] waits {
+        front_serving.stage(take proposed, launch)
+    }
+    let mut coord = result.unwrap(front_reload.open(
+        state,
+        baseline,
+        fn(input: front_reload.Input) -> Result[bool, front_reload.ReloadError] waits {
+            front_serving.present(input, launch)
+        },
+        staged,
+    ))
+    let epoch = front_reload.current(coord).epoch
+    result.unwrap(front_reload.apply(mut coord, epoch, Reload(store(state, bundle)), staged))
+}
+
+fn started(
+    opened: Result[front_reload.Coordinator[front_serving.Serving], front_reload.ReloadError],
+    epoch: u64,
+    digest: String,
+) -> bool {
+    match opened {
+        Ok(coord) => {
+            let current = front_reload.current(coord)
+            current.epoch == epoch && current.digest == digest
+        },
+        Error(_) => false,
+    }
+}
+
+// The committed record names the baseline shape and the inputs its build read. A deploy
+// that changes that shape, or takes one of those inputs away, starts a new lineage from
+// the deployed baseline at the next epoch; a deploy that changes neither keeps the
+// committed epoch (README, Commands).
+@test
+fn stale_record_starts_a_new_lineage(
+    files: Dir,
+    base: Dir,
+    c: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let (n, served) = provide.net(bytes 256)
+    let mut name = string.with_capacity(64)
+    string.push(mut name, "front-lineage-")
+    let state = result.unwrap(host.mkdtemp(base, mut name))
+    let mut deployed = string.with_capacity(64)
+    string.push(mut deployed, "front-deploy-")
+    let deploy = result.unwrap(host.mkdtemp(base, mut deployed))
+    result.unwrap(std.file.replace(deploy, "enrollment.json", b"{}"))
+    result.unwrap(std.file.replace(deploy, "moved.json", b"{}"))
+    let a = config(files, "pkg.hirsel.ai")
+    let a_id = result.unwrap(front_plan.compile(a)).digest
+    // The committed bundle serves its File route from moved.json, which the baseline does not read.
+    let moved = replaced(config(files, "next.hirsel.ai"), "enrollment.json", "moved.json")
+    let moved_id = result.unwrap(front_plan.compile(moved)).digest
+    assert(commit(state, deploy, a, moved, n, c, tasks) == 2)
+    // Only a baseline route changes, then only the served file's bytes: the epoch is kept.
+    let route = replaced(a, "/.well-known/hirsel-registry.json", "/.well-known/registry.json")
+    assert(started(start(state, deploy, route, n, c, tasks), 2, moved_id))
+    result.unwrap(std.file.replace(deploy, "moved.json", b"{\"changed\": true}"))
+    assert(started(start(state, deploy, a, n, c, tasks), 2, moved_id))
+    // The deploy removes the committed File route's file.
+    result.unwrap(std.file.remove(deploy, "moved.json"))
+    let coord = result.unwrap(start(state, deploy, a, n, c, tasks))
+    receipt(coord, 3, a_id)
+    let mut lineage = take coord
+    assert(
+        match front_reload.apply(mut lineage, 3, Rollback, stage_refused) {
+            Error(NoRollback) => true,
+            _ => false,
+        },
+    )
+    let _ = take lineage
+    // The new lineage is durable: the next start keeps it.
+    assert(started(start(state, deploy, a, n, c, tasks), 3, a_id))
+    // The deploy changes one intake ceiling.
+    result.unwrap(std.file.replace(deploy, "moved.json", b"{}"))
+    assert(commit(state, deploy, a, moved, n, c, tasks) == 4)
+    let ceiling = replaced(a, "sockets: 256", "sockets: 255")
+    let ceiling_id = result.unwrap(front_plan.compile(ceiling)).digest
+    assert(started(start(state, deploy, ceiling, n, c, tasks), 5, ceiling_id))
+    // The deploy moves an upstream the committed bundle forwards to.
+    assert(commit(state, deploy, ceiling, replaced(moved, "sockets: 256", "sockets: 255"), n, c, tasks) == 6)
+    let upstream = replaced(ceiling, "Upstream(port: 8113", "Upstream(port: 8114")
+    let upstream_id = result.unwrap(front_plan.compile(upstream)).digest
+    assert(started(start(state, deploy, upstream, n, c, tasks), 7, upstream_id))
+    let _ = take served
+    result.unwrap(host.remove_tree(base, name))
+    result.unwrap(host.remove_tree(base, deployed))
+    Ok(())
+}
+
+fn stage_refused(
+    take _plan: front_plan.Plan,
+) -> Result[front_reload.Staged[front_serving.Serving], front_reload.ReloadError] {
+    Error(Binding("a rollback with no previous bundle stages nothing"))
 }

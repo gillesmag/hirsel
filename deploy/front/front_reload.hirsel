@@ -38,6 +38,19 @@ pub type ReloadError: send =
     | NoRollback
     | EpochExhausted
 
+/// What building a bundle reads outside it: a file under the config grant, the asset
+/// root, or a launch upstream. A deploy can take each one away.
+pub type Input: codec + key + send =
+    File(String)
+    | AssetRoot(String)
+    | Upstream(id: String, authority: String, port: u16)
+
+/// A staged plan's value and every input its build read, once each.
+pub type Staged[G: shareable + send]: send {
+    value: Arc[G],
+    inputs: List[Input],
+}
+
 // Keep both bounded bundles in the same commit record. A single atomic replacement
 // orders the active and previous digests with the exact bytes they authenticate.
 type Bundle: codec + send {
@@ -45,18 +58,27 @@ type Bundle: codec + send {
     snapshot: Bytes,
 }
 
+// A record is rebuilt at every start, so it names every outside input that can make that
+// build refuse: the baseline's launch shape (front_plan.launch_shape) and what the active
+// bundle's build read.
 type Record: codec + send {
     version: u64,
     epoch: u64,
+    shape: String,
+    inputs: List[Input],
     active: Bundle,
     previous: Option[Bundle],
 }
 
 const STATE_FILE: String = "committed.front"
 
-const RECORD_VERSION: u64 = 1
+const RECORD_VERSION: u64 = 2
 
-const RECORD_MAX: u64 = 2 * front_plan.CONFIG_BYTES_MAX + 256
+// Each input's names appear in the active bundle's bytes, and there is at most one per
+// file, per upstream (front_plan.limits collection: 4096 each) and for the asset root.
+const INPUTS_MAX: u64 = front_plan.CONFIG_BYTES_MAX + (2 * 4096 + 1) * 32
+
+const RECORD_MAX: u64 = 2 * front_plan.CONFIG_BYTES_MAX + INPUTS_MAX + 512
 
 const STAGE_BYTES: u64 = 33554432
 
@@ -148,19 +170,16 @@ fn read_bundle(state: Dir, digest: String) -> Result[Bundle, ReloadError] waits 
 fn build[G: shareable + send](
     bundle: Bundle,
     epoch: u64,
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
-) -> Result[Arc[Generation[G]], ReloadError] waits {
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Staged[G], ReloadError] waits,
+) -> Result[(Arc[Generation[G]], List[Input]), ReloadError] waits {
     (
         bound bytes STAGE_BYTES {
             verify(bundle)?
             let plan = front_plan.compile(bundle.snapshot) ?=> invalid_config
-            let value = stage(take plan)?
-            Ok(arc
-                .new(Generation(
-                epoch: epoch,
-                digest: string.from(bundle.digest),
-                value: take value,
-            )))
+            let Staged(value: take value, inputs: take inputs) = stage(take plan)?
+            let generation = arc
+                .new(Generation(epoch: epoch, digest: string.from(bundle.digest), value: take value))
+            Ok((take generation, take inputs))
         }
     )
         ?=> |capacity| StageCapacity(capacity)
@@ -197,7 +216,8 @@ fn read_record(state: Dir) -> Result[Option[Record], ReloadError] waits {
     let record: Record = std.codec.decode(std.codec.of(), raw) ?=> |_| BadRecord
     if record.version != RECORD_VERSION
         || record.epoch == 0
-        || (record.epoch == 1) != option.is_none(record.previous) {
+        || (record.epoch == 1 && option.is_some(record.previous))
+        || !valid_digest(record.shape) {
         return Error(BadRecord)
     }
     if let Some(previous) = view record.previous {
@@ -206,12 +226,33 @@ fn read_record(state: Dir) -> Result[Option[Record], ReloadError] waits {
     Ok(Some(take record))
 }
 
-/// Recover the committed epoch, or bootstrap from a named bundle if no commit exists.
-/// Both routes validate the bundle under the caller's current grants before serving.
+// Whether the deploy still provides what the record's active bundle was built from.
+fn built_from(
+    record: Record,
+    shape: String,
+    present: scoped[view] fn(Input) -> Result[bool, ReloadError] waits,
+) -> Result[bool, ReloadError] waits {
+    if record.shape != shape {
+        return Ok(false)
+    }
+    for input in record.inputs {
+        if !present(input)? {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
+/// Recover the committed epoch, or start a lineage from the deployed baseline. A record
+/// built under another baseline shape, or naming an input `present` reports gone, is
+/// stale: the baseline becomes the next epoch, with no previous bundle. Any other record
+/// must build, and its failure is fatal. Both routes validate the bundle under the
+/// caller's current grants before serving.
 pub fn open[G: shareable + send](
     state: Dir,
-    initial: String,
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
+    baseline: Bytes,
+    present: scoped[view] fn(Input) -> Result[bool, ReloadError] waits,
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Staged[G], ReloadError] waits,
 ) -> Result[Coordinator[G], ReloadError] waits {
     let file = std.file.open(state, "publisher.lock", ReadWrite) ?=> |error| LockFailure(error)
     let lock = match std.file.try_lock(take file) {
@@ -220,20 +261,31 @@ pub fn open[G: shareable + send](
         Error(Io(error, _)) => return Error(LockFailure(error)),
         Error(Capacity(capacity, _)) => return Error(StageCapacity(capacity)),
     }
+    let deployed = front_plan.compile(baseline) ?=> invalid_config
+    let mut record = Record(
+        version: RECORD_VERSION,
+        epoch: 1,
+        shape: front_plan.launch_shape(deployed),
+        inputs: list.new(),
+        active: Bundle(digest: string.from(deployed.digest), snapshot: clone(baseline)),
+        previous: None,
+    )
+    let mut lineage = true
     let recovered = read_record(state)?
-    let bootstrap = option.is_none(recovered)
-    let record = match take recovered {
-        Some(take existing) => take existing,
-        None => Record(
-            version: RECORD_VERSION,
-            epoch: 1,
-            active: read_bundle(state, initial)?,
-            previous: None,
-        ),
+    if let Some(take existing) = take recovered {
+        if built_from(existing, record.shape, present)? {
+            record = take existing
+            lineage = false
+        } else if existing.epoch == 18446744073709551615u64 {
+            return Error(EpochExhausted)
+        } else {
+            record.epoch = existing.epoch + 1
+        }
     }
-    let generation = build(record.active, record.epoch, stage)?
+    let (take generation, take inputs) = build(record.active, record.epoch, stage)?
     let published = latest.new(take generation)
-    if bootstrap {
+    if lineage {
+        record.inputs = take inputs
         persist(state, record)?
     }
     Ok(Coordinator(
@@ -267,7 +319,7 @@ pub fn apply[G: shareable + send](
     mut coord: Coordinator[G],
     expected: u64,
     take change: Change,
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Staged[G], ReloadError] waits,
 ) -> Result[u64, ReloadError] waits {
     if coord.stopped {
         return Error(Stopped)
@@ -292,10 +344,12 @@ pub fn apply[G: shareable + send](
         },
     }
     let epoch = expected + 1
-    let candidate = build(bundle, epoch, stage)?
+    let (take candidate, take inputs) = build(bundle, epoch, stage)?
     let record = Record(
         version: RECORD_VERSION,
         epoch: epoch,
+        shape: string.from(coord.record.shape),
+        inputs: take inputs,
         active: take bundle,
         previous: Some(clone(coord.record.active)),
     )
@@ -323,7 +377,7 @@ type Manifest: codec {
 /// with atomic replacement before waking Front.
 pub fn wake[G: shareable + send](
     mut coord: Coordinator[G],
-    stage: scoped[view] fn(take front_plan.Plan) -> Result[Arc[G], ReloadError] waits,
+    stage: scoped[view] fn(take front_plan.Plan) -> Result[Staged[G], ReloadError] waits,
 ) -> Result[u64, ReloadError] waits {
     let mut raw = string.new()
     std.file.read_string_bounded(coord.state, mut raw, "reload.json", 1024)

@@ -97,6 +97,10 @@ pub type Plan: shareable + send {
 /// every reference, ambiguity and size error, so compilation is total.
 pub fn compile(input: Bytes) -> Result[Plan, std.data.Report] {
     let cfg = std.data.decode(front_v1.witness(), input, limits())?
+    Ok(build(cfg, sha256_hex(input)))
+}
+
+fn sha256_hex(input: Bytes) -> String {
     let mut digest = string.new()
     let sum = std.sha256.hash(input)
     let mut raw: Bytes = list.with_capacity(32)
@@ -104,7 +108,79 @@ pub fn compile(input: Bytes) -> Result[Plan, std.data.Report] {
         list.push(mut raw, b)
     }
     std.hex.encode(mut digest, raw)
-    Ok(build(cfg, take digest))
+    take digest
+}
+
+// What the launch fixes for the life of a process: the listeners, their connection
+// accounting and the rate ledger. Buckets and classes are keyed by name, so their
+// declaration order is not part of it.
+type Shape: codec {
+    intakes: List[IntakeShape],
+    clients_max: u64,
+    clients: List[String],
+    classes: List[(String, String)],
+}
+
+type IntakeShape: codec {
+    id: String,
+    host: Option[String],
+    listener: front_v1.Listener,
+    source: front_v1.Source,
+    limits: front_v1.Limits,
+    table: String,
+}
+
+/// The sha256, lowercase hex, of the plan's launch shape: each intake's id, authority,
+/// listener, source, ceilings and table name, the rate client bound, the client bucket
+/// names and each class's client bucket. A reload keeps it, and a committed epoch names
+/// the shape it was built under.
+pub fn launch_shape(plan: Plan) -> String {
+    let mut intakes: List[IntakeShape] = list.with_capacity(list.len(plan.intakes))
+    for intake in plan.intakes {
+        list.push(
+            mut intakes,
+            IntakeShape(
+                id: string.from(intake.id),
+                host: clone(intake.host),
+                listener: clone(intake.listener),
+                source: clone(intake.source),
+                limits: clone(intake.limits),
+                table: string.from(plan.tables[intake.table].name),
+            ),
+        )
+    }
+    let mut clients: List[String] = list.with_capacity(map.len(plan.admission.clients))
+    for (name, _) in plan.admission.clients {
+        list.push(mut clients, string.from(name))
+    }
+    list.sort(
+        mut clients,
+        fn(a: String, b: String) -> Order {
+            order.compare(a, b)
+        },
+    )
+    let mut classes: List[(String, String)] = list.with_capacity(map.len(plan.admission.classes))
+    for (name, class) in plan.admission.classes {
+        list.push(mut classes, (string.from(name), string.from(class.client)))
+    }
+    list.sort(
+        mut classes,
+        fn(a: (String, String), b: (String, String)) -> Order {
+            order.compare(a, b)
+        },
+    )
+    let fixed = Shape(
+        intakes: take intakes,
+        clients_max: plan.admission.clients_max,
+        clients: take clients,
+        classes: take classes,
+    )
+    let codec: std.codec.Codec[Shape] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    let Ok(()) = std.codec.encode(codec, mut raw, fixed) else {
+        fail("a compiled plan's shape does not encode")
+    }
+    sha256_hex(raw)
 }
 
 fn table_names(cfg: front_v1.Config) -> List[String] {

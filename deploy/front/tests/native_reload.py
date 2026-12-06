@@ -8,7 +8,8 @@ script keeps only what that law does not check: `--check-config`, the asset
 mount, the over-cap 413 with nothing forwarded, the control-socket trigger, a
 refusal while the previous epoch still drains, an ungranted file route, the
 `rollback` manifest, forwarded-header stripping, recovery from the
-committed record after a restart, response gzip in the shape of nginx-tests
+committed record after a restart, a new lineage when a deploy removes a committed
+File route's file or changes an intake ceiling, response gzip in the shape of nginx-tests
 `gzip.t`, replies of unknown length in the shape of `proxy_chunked.t` and
 `http_keepalive.t`, and admission in the shape of `limit_req.t` and `limit_conn.t`. The
 transform and the admission are taken from `fixtures/registry.hcfg`, and
@@ -84,7 +85,7 @@ HANDLER_MS = 2000
 SLOW_GAP_S = 0.8
 
 
-def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
+def settings(port, upstream, path="one.txt", cap=1, endpoint="old", ready_body_ms=1500):
     return f'''front_v1.Config(
     host: "front.example",
     intakes: [
@@ -95,7 +96,7 @@ def settings(port, upstream, path="one.txt", cap=1, endpoint="old"):
                 handler_ms: {HANDLER_MS}, handler_bytes: 4194304))),
         ("ready", Intake(listener: TcpPair(port: {port}, backlog: 8), source: TransportPeer,
             authority: AnyAuthority, table: "private",
-            limits: Limits(sockets: 4, per_source: 4, body_max: 64, body_ms: 1500,
+            limits: Limits(sockets: 4, per_source: 4, body_max: 64, body_ms: {ready_body_ms},
                 handler_ms: 2000, handler_bytes: 262144))),
     ],
     queries: [], admission: {ADMISSION},
@@ -630,9 +631,7 @@ def run(hirsel, binary, work, libraries, server):
             assert request(keep, reading) == (200, b"old\n")
     finally:
         stop(child)
-    for endpoint in (origin, control):
-        endpoint.unlink(missing_ok=True)
-    child = start(binary, work, origin, control)
+    child = restart(binary, work, origin, control)
     try:
         assert get(origin) == (200, b"old\n")
         assert wake(control, state, 2, next_digest).startswith(b"error stale epoch")
@@ -640,9 +639,39 @@ def run(hirsel, binary, work, libraries, server):
         assert get(origin) == (200, b"new\n")
         assert wake(control, state, 4, rollback=True) == b"ok 5"
         assert get(origin) == (200, b"old\n")
+        (config / "three.txt").write_bytes(b"three\n")
+        third = bundle(state, settings(port, upstream_port, "three.txt"))
+        assert wake(control, state, 5, third) == b"ok 6"
+        assert get(origin) == (200, b"three\n")
+    finally:
+        stop(child)
+    # The next deploy removes the file the committed File route reads. The record names it,
+    # so the start serves a new lineage from the deployed baseline instead of exiting 65.
+    (config / "three.txt").unlink()
+    child = restart(binary, work, origin, control)
+    try:
+        assert get(origin) == (200, b"old\n")
+        assert wake(control, state, 6, third).startswith(b"error stale epoch, current is 7")
+        assert wake(control, state, 7, rollback=True) == b"error no previous bundle"
+    finally:
+        stop(child)
+    # The next deploy changes one intake ceiling and only replaces `baseline.hcfg`: the
+    # committed epoch was built under the old shape, so the new lineage starts from this one.
+    (config / "baseline.hcfg").write_bytes(settings(port, upstream_port, "two.txt",
+                                                    ready_body_ms=1400))
+    child = restart(binary, work, origin, control)
+    try:
+        assert get(origin) == (200, b"new\n")
+        assert wake(control, state, 7, first).startswith(b"error stale epoch, current is 8")
     finally:
         stop(child)
     print("Front control reload passed")
+
+
+def restart(binary, work, origin, control):
+    for endpoint in (origin, control):
+        endpoint.unlink(missing_ok=True)
+    return start(binary, work, origin, control)
 
 
 def main():

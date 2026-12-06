@@ -70,56 +70,57 @@ pub fn stable_intakes(
     proposed: front_plan.Plan,
     launch: Launch,
 ) -> Result[(), front_reload.ReloadError] {
-    if list.len(proposed.intakes) != list.len(launch.plan.intakes) {
-        return Error(Binding("intake count changed"))
+    if front_plan.launch_shape(proposed) != front_plan.launch_shape(launch.plan) {
+        return Error(Binding("listener, source, intake ceiling or rate namespace changed"))
     }
-    for i in 0u64 .. list.len(proposed.intakes) {
-        let x = view proposed.intakes[i]
-        let y = view launch.plan.intakes[i]
-        if x.id != y.id
-            || x.host != y.host
-            || !same_listener(x.listener, y.listener)
-            || !same_source(x.source, y.source)
-            || !same_limits(x.limits, y.limits)
-            || proposed.tables[x.table].name != launch.plan.tables[y.table].name {
-            return Error(Binding("listener, source or intake ceiling changed"))
+    Ok(())
+}
+
+/// Stage a proposed plan on the origin intake, refusing what a reload refuses, and report
+/// what its build read outside the bundle.
+pub fn stage(
+    take proposed: front_plan.Plan,
+    launch: Launch,
+) -> Result[front_reload.Staged[Serving], front_reload.ReloadError] waits {
+    stable_intakes(proposed, launch)?
+    let mut inputs: List[front_reload.Input] = list.new()
+    let value = bind(arc.new(take proposed), 0, launch, mut inputs)?
+    Ok(front_reload.Staged(value: take value, inputs: take inputs))
+}
+
+/// Whether this launch still provides an input a committed bundle's build read. Only an
+/// absent file or asset root, or an upstream the baseline no longer grants, is gone; any
+/// other I/O error is a fault.
+pub fn present(
+    input: front_reload.Input,
+    launch: Launch,
+) -> Result[bool, front_reload.ReloadError] waits {
+    match input {
+        File(path) => match std.file.open(launch.files, path, Read) {
+            Ok(_) => Ok(true),
+            Error(NotFound) => Ok(false),
+            Error(error) => Error(ReadFailure(ReadError(Io(error)))),
+        },
+        AssetRoot(_) => match std.dir.entries(launch.asset_files, None) {
+            Ok(_) => Ok(true),
+            Error(NotFound) => Ok(false),
+            Error(error) => Error(ReadFailure(ReadError(Io(error)))),
+        },
+        Upstream(id, authority, port) => {
+            let endpoint = front_plan
+                .Endpoint(id: string.from(id), port: port, authority: string.from(authority))
+            Ok(option.is_some(front_proxy.find(launch.endpoints, endpoint)))
+        },
+    }
+}
+
+fn read(mut inputs: List[front_reload.Input], take input: front_reload.Input) {
+    for seen in inputs {
+        if seen == input {
+            return
         }
     }
-    front_rate.validate(proposed.admission, launch.plan.admission)
-}
-
-fn same_listener(a: front_v1.Listener, b: front_v1.Listener) -> bool noalloc {
-    match (view a, view b) {
-        (
-            Unix(grant: root_a, path: path_a, backlog: backlog_a),
-            Unix(grant: root_b, path: path_b, backlog: backlog_b),
-        ) => root_a == root_b && path_a == path_b && backlog_a == backlog_b,
-        (
-            TcpPair(port: port_a, backlog: backlog_a),
-            TcpPair(port: port_b, backlog: backlog_b),
-        ) => port_a == port_b && backlog_a == backlog_b,
-        _ => false,
-    }
-}
-
-fn same_source(a: front_v1.Source, b: front_v1.Source) -> bool noalloc {
-    match (view a, view b) {
-        (
-            RestrictedConnector(field: a_field, pending_heads: a_max),
-            RestrictedConnector(field: b_field, pending_heads: b_max),
-        ) => a_field == b_field && a_max == b_max,
-        (TransportPeer, TransportPeer) => true,
-        _ => false,
-    }
-}
-
-fn same_limits(a: front_v1.Limits, b: front_v1.Limits) -> bool noalloc {
-    a.sockets == b.sockets
-        && a.per_source == b.per_source
-        && a.body_max == b.body_max
-        && a.body_ms == b.body_ms
-        && a.handler_ms == b.handler_ms
-        && a.handler_bytes == b.handler_bytes
+    list.push(mut inputs, take input)
 }
 
 /// Bind all route payloads before publication. Files are read into immutable storage
@@ -128,13 +129,14 @@ pub fn bind(
     take plan: Arc[front_plan.Plan],
     intake: u64,
     launch: Launch,
+    mut inputs: List[front_reload.Input],
 ) -> Result[Arc[Serving], front_reload.ReloadError] waits {
     let table = plan.intakes[intake].table
     let mut actions: List[Action] = list.with_capacity(list.len(plan.routes))
     let mut rules: List[Option[front_rate.Rule]] = list.with_capacity(list.len(plan.routes))
     for route in plan.routes {
         let action = if route.table == table {
-            bind_action(route, plan.intakes[intake].limits.handler_bytes, launch)?
+            bind_action(route, plan.intakes[intake].limits.handler_bytes, launch, mut inputs)?
         } else {
             OtherIntake
         }
@@ -166,6 +168,7 @@ fn bind_action(
     route: front_plan.Route,
     handler_bytes: u64,
     launch: Launch,
+    mut inputs: List[front_reload.Input],
 ) -> Result[Action, front_reload.ReloadError] waits {
     if let Some((_, gzip)) = route.gzip {
         let Proxy(..) = route.action else {
@@ -184,6 +187,7 @@ fn bind_action(
             if dir != "front-config" {
                 return Error(Binding("file route \(route.id) has no directory grant \(dir)"))
             }
+            read(mut inputs, File(string.from(path)))
             let mut raw: Bytes = list.new()
             std.file.read_bounded(launch.files, mut raw, path, order.min(cap, response_cap(route)))
                 ?=> |error| ReadFailure(error)
@@ -206,6 +210,7 @@ fn bind_action(
                     "asset route \(route.id) cannot replace its validator cache fields",
                 ))
             }
+            read(mut inputs, AssetRoot(string.from(dir)))
             let mut segments: List[String] = list.new()
             std.router.request_segments(mut segments, string.as_bytes(mount))
                 ?=> |_| Binding("invalid asset mount")
@@ -217,6 +222,14 @@ fn bind_action(
             let Some(bound) = front_proxy.find(launch.endpoints, endpoint) else {
                 return Error(Binding("proxy route \(route.id) has no endpoint grant"))
             }
+            read(
+                mut inputs,
+                Upstream(
+                    id: string.from(endpoint.id),
+                    authority: string.from(endpoint.authority),
+                    port: endpoint.port,
+                ),
+            )
             if let AssetValidators = route.cache {
                 return Error(Binding("proxy route \(route.id) has an unsupported cache policy"))
             }
@@ -430,8 +443,9 @@ pub fn prepare(launch: Launch) -> Result[Prepared, front_reload.ReloadError] wai
     let Some(context) = connection_bytes() else {
         return Error(Binding("connection context budget overflows"))
     }
-    let _ = bind(arc.share(launch.plan), 0, launch)?
-    let ready = bind(arc.share(launch.plan), 1, launch)?
+    let mut inputs: List[front_reload.Input] = list.new()
+    let _ = bind(arc.share(launch.plan), 0, launch, mut inputs)?
+    let ready = bind(arc.share(launch.plan), 1, launch, mut inputs)?
     let origin_cfg = limits(plan.intakes[0])
     let ready_cfg = limits(plan.intakes[1])
     let Some(
