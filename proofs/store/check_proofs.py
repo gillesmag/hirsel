@@ -20,8 +20,12 @@ Checks, in order:
      at any time keeps every listed hold restorable, an operator clock further
      ahead than the grace breaks only PromiseKept, and each race the protocol
      must survive occurs.
-  6. The Python crash and stream models STORE-SPEC §3.9 cites (python/).
-  7. Retention traces (TraceStoreRetention.tla, seconds): an archive/gap/expire
+  6. The reclaim horizon (StoreHorizon.tla, STORE-SPEC §12.6 "The reclaim
+     horizon", §12.3 "Retiring a Place with a window"): a window against scoped
+     Fleet time beside `retain`, lengthened and shortened, and a removal whose
+     erase waits for the end of every window.
+  7. The Python crash and stream models STORE-SPEC §3.9 cites (python/).
+  8. Retention traces (TraceStoreRetention.tla, seconds): an archive/gap/expire
      fixture conforms and publishing before a pack upload is refused. The crash sim's
      trace (traces/retention-trace-green.ndjson, or --trace FILE) conforms to
      StoreRetention; the hand-edited F1 trace (a cut that retires P while its
@@ -120,6 +124,18 @@ BOUNDS["park"] = {**BOUNDS["stream"], "MaxFrame": "3", "MaxBatch": "3", "MaxInc"
                   "MaxPark": "1"}
 BOUNDS["park_twice"] = {**BOUNDS["park"], "MaxSettle": "2", "MaxPark": "2"}
 BOUNDS["park_one"] = {**BOUNDS["stream"], "MaxSettle": "1", "MaxPark": "1"}
+# The reclaim horizon (STORE-SPEC §12.6): Fleet time 1..4, two holders and one claim, 2 rows a chunk.
+# `horizon` lengthens the window (1 day, then 3) and `horizon_shorten` shortens it (3, then 1): a
+# base is promised one tick less than the cut that drops it waits, so a broken rule shows only
+# where the two windows differ by 2. `horizon_count` adds `retain` 2 beside the window.
+# `horizon_retire` removes the Place; `horizon_retire3` decides a longer revision and a shorter one
+# that no MANIFEST installs.
+BOUNDS["horizon"] = {"MaxTime": "4", "MaxCuts": "4", "MaxClaims": "1", "Revisions": "2", "D1": "1", "D2": "3",
+                     "D3": "0", "Retain": "1", "ChunkRows": "2", "Retire": "FALSE"}
+BOUNDS["horizon_shorten"] = {**BOUNDS["horizon"], "D1": "3", "D2": "1"}
+BOUNDS["horizon_count"] = {**BOUNDS["horizon"], "Retain": "2"}
+BOUNDS["horizon_retire"] = {**BOUNDS["horizon"], "MaxCuts": "3", "D2": "2", "Retire": "TRUE"}
+BOUNDS["horizon_retire3"] = {**BOUNDS["horizon"], "MaxCuts": "2", "Revisions": "3", "D3": "1", "Retire": "TRUE"}
 ARCHIVE_INVARIANTS = ["ArchiveComplete", "ArchiveIntervals", "ArchiveBounded", "ArchiveSourceReadable", "ArchiveStagedSafe"]
 
 INVARIANTS = {
@@ -141,6 +157,8 @@ INVARIANTS = {
     "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete", "CutSnapshotStable",
                      "PlanPinned", "PlanCrashRecovers", "TendRelieves"],
     "StorePreviewHold": ["ArchiveComplete", "HeldReadable", "NoResurrection"],
+    "StoreHorizon": ["WindowKept", "RetainedMonotone", "HorizonMonotone", "RunConsecutive", "HeadClosure",
+                     "IndexComplete", "TombstoneHasReceipt", "NoEarlyErase", "RestoreExact"],
 }
 # Action properties a baseline also checks.
 PROPERTIES = {"StorePreviewHold": ["PromiseKept", "HoldStable", "HeadNeverRepeats"],
@@ -180,6 +198,11 @@ BASELINES = [
     ("stream-park-twice", "StoreStreamPark", "lease_head", "park_twice", True),
     ("inplace", "StoreInPlace", None, "inplace", False),
     ("preview-hold", "StorePreviewHold", "v2164", "preview", False),
+    ("horizon", "StoreHorizon", None, "horizon", False),
+    ("horizon-shorten", "StoreHorizon", None, "horizon_shorten", False),
+    ("horizon-count", "StoreHorizon", None, "horizon_count", False),
+    ("horizon-retire", "StoreHorizon", None, "horizon_retire", False),
+    ("horizon-retire3", "StoreHorizon", None, "horizon_retire3", False),
     ("retention-v2164-export", "StoreRetention", "v2164", "retention_export", True),
 ]
 
@@ -207,8 +230,9 @@ HOLES = [
 # Track on, so every behaviour the v2.164 fold adds is reachable (not vacuous).
 COVER_MODULE = {"direct_replay": "StoreDirectReplay", "direct": "StoreDirectPack", "foreign": "StorePreviewPack",
                 "follower_capture": "StoreFollowerCapture", "bucket_follower": "StoreBucketFollower",
-                "bucket_cycle": "StoreBucketResidency", "park": "StoreStreamPark"}
-UNRULED = ("direct_replay", "follower_capture", "bucket_follower")
+                "bucket_cycle": "StoreBucketResidency", "park": "StoreStreamPark", "horizon": "StoreHorizon",
+                "horizon_shorten": "StoreHorizon", "horizon_retire": "StoreHorizon"}
+UNRULED = ("direct_replay", "follower_capture", "bucket_follower", "horizon", "horizon_shorten", "horizon_retire")
 # The rules a witness runs under; v2164 for the rest.
 COVER_RULES = {"tend": "tend", "park": "lease_head"}
 COVERS = [
@@ -247,6 +271,14 @@ COVERS = [
     ("NoParkNewInc", "park"), ("NoZombieWake", "park"), ("NoVerdict", "park"),
     ("NoWakeLatched", "park"), ("NoParkJanitor", "park"), ("NoRuleF", "park"),
     ("NoWakeDropped", "park"),
+    # The reclaim horizon: a base dropped by the time term and deleted; an index chunk trimmed; a
+    # DELETE applied after a successor lengthened the window; a holder on an older revision cutting
+    # with a recorded time; a residual; an erase; a superseded receipt; a restore of a retired
+    # Place; a retired Place waiting inside its window.
+    ("NoTimeReclaim", "horizon"), ("NoChunkTrim", "horizon"), ("NoLateDelete", "horizon"),
+    ("NoStalePolicyCut", "horizon"), ("NoResidual", "horizon_shorten"),
+    ("NoErase", "horizon_retire"), ("NoSupersededReceipt", "horizon_retire"),
+    ("NoRetiredRestore", "horizon_retire"), ("NoRetiredWindow", "horizon_retire"),
 ]
 
 PYTHON_MODELS = [

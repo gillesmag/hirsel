@@ -42,6 +42,7 @@ implementation lane starts.
 | `StoreFollowerCapture.tla` | Directory (log@1) follower capture retention (§13.5 "Followers"): a follower process's capture of a MANIFEST identity, its Cold reads through a cache or a pack open, the witness at the waiting boundary, O1 on a changed generation, against a writer whose rename and directory sync are separate steps, AP16 Remove and out-of-band damage. |
 | `StoreBucketFollower.tla` | Conditional checkpoint publication, retained and leased closures, and Cold reads across observed MARK eviction (§§12.5–12.6, 13.5). |
 | `StoreBucketResidency.tla` | A bound Bucket residency cycle using `StoreRetention.Cut` and the HEAD, MARK and read rules shared with the Follower in `StoreBucketCheckpoint.tla`. |
+| `StoreHorizon.tla` | The reclaim horizon of a Bucket Place (§12.6 "The reclaim horizon", §12.3 "Retiring a Place with a window", §15.3 "A retired Place as a source"): policy revisions installed r + 1 over r, scoped Fleet time, the run and its selection, residuals of a shortened window, the base index trimmed by whole chunk, reclaim after the publish only, a claim, late DELETEs, and removal with a receipt before the terminal CAS and an erase gated on the end of every window. See "The reclaim horizon" below. |
 | `TraceStoreRetention.tla` | Trace validation: each row of a crash-sim retention trace is one `StoreRetention` action whose result equals what the sim observed (below). |
 | `mutants.txt` | The seeded one-rule mutants and the invariant that must catch each. |
 | `traces/` | TLC counterexamples for the v2.157 holes and the two park wake checks that read too little (`park-wake-*.txt`), written by `--save-traces`, and `idle-predicts-drain-f1.txt`, review 3177 F1's broken idle reading. `retention-trace-green.ndjson` is the crash sim's retention trace; `retention-trace-f1.ndjson` is the same trace hand-edited into F1's behaviour. |
@@ -137,8 +138,14 @@ Counts are from one run with 8 workers. `check_proofs.py` prints them and never 
 | `StorePreviewHold` at `LastTime = 3`, `MaxPut = 6` (run by hand under `tools/tla-check.sh`, not in the runner) | not finished, and measured on the v2.184 model, not run again for v2.187: no error in 14,389,333 distinct states when the 300 s cap stopped it. With `MaxWipe = 0` the same bound passes: 7,541,572 distinct states, depth 24, about 160 s, the v2.182 count. No eraser is ever old at `MaxWipe = 0`, so v2.187 leaves that state space as it was |
 | `StorePreviewHold`, operator clock unbounded (`Skew = LastTime`, `Grace = 0`) | `ArchiveComplete`, `HeldReadable`, `NoResurrection` and `HoldStable` hold (2,300,547 distinct states, depth 22, about 53 s); `PromiseKept` is violated at depth 7, which is the clock assumption |
 | `StorePreviewHold` mutants and witnesses | 5 of 5 caught and 7 of 7 reached, each in under 7 s. `preview_flat_keys` also violates `ArchiveComplete` (run once by hand, 7 states: the old eraser needs no hold to break the new head) |
-| Mutants | 56 of 56 caught (19 `StoreRetention`, 8 `StoreInPlace`, 5 each `StoreBucketFollower`, `StoreDirectPack` and `StorePreviewHold`, 4 each `StoreCatchUp` and `StoreFollowerCapture`, 2 each `StoreDirectReplay`, `StoreJanitor` and `StorePreviewPack`), each in under 5 s; `idle_predicts_drain` is review 3177 F1's broken reading (`traces/idle-predicts-drain-f1.txt`) |
-| Reachability witnesses | 42 of 42 reached with `Track = TRUE`, each in under 8 s: 11 on `retention_fork`, 3 on `retention_build` (a build cut's probe moves U, the graft leaves a pin frame out, a holder-free cut drops an orphan pin), 2 on `retention_tail` (an image-only pack retires under a live capture, and its file goes after expiry), and the replay, bucket, follower-capture, direct and foreign pack witnesses |
+| `StoreHorizon` lengthen (`horizon`: 4 ticks, 4 bases, 1 claim, revisions of 1 then 3 days, `retain` 1, 2 rows a chunk) | no error; 771,865 distinct states, depth 15, about 26 s on 2 workers |
+| `StoreHorizon` shorten (`horizon_shorten`: 3 then 1 days) | no error; 767,617 distinct states, depth 15, about 28 s |
+| `StoreHorizon` with `retain` 2 (`horizon_count`) | no error; 346,734 distinct states, depth 14, about 13 s |
+| `StoreHorizon` removal (`horizon_retire`: 3 bases, revisions of 1 then 2 days, a removal) | no error; 15,682,993 distinct states, depth 22, about 5 min on 2 workers |
+| `StoreHorizon` removal across three revisions (`horizon_retire3`: 2 bases, 1, 3 then 1 days) | no error; 1,170,496 distinct states, depth 20, about 20 s |
+| `StoreHorizon` mutants and witnesses | 14 of 14 caught, each in under 25 s, and 9 of 9 reached, each in under 3 s |
+| Mutants | 70 of 70 caught (19 `StoreRetention`, 14 `StoreHorizon`, 8 `StoreInPlace`, 5 each `StoreBucketFollower`, `StoreDirectPack` and `StorePreviewHold`, 4 each `StoreCatchUp` and `StoreFollowerCapture`, 2 each `StoreDirectReplay`, `StoreJanitor` and `StorePreviewPack`), each in under 5 s (`StoreHorizon`'s in under 25 s); `idle_predicts_drain` is review 3177 F1's broken reading (`traces/idle-predicts-drain-f1.txt`) |
+| Reachability witnesses | 51 of 51 reached with `Track = TRUE`, each in under 8 s: 9 on `StoreHorizon`, 11 on `retention_fork`, 3 on `retention_build` (a build cut's probe moves U, the graft leaves a pin frame out, a holder-free cut drops an orphan pin), 2 on `retention_tail` (an image-only pack retires under a live capture, and its file goes after expiry), and the replay, bucket, follower-capture, direct and foreign pack witnesses |
 | Python models (§3.9) | 7 of 7 pass; `model_v221_scope.py` takes about 28 s |
 | Whole default run | 2,020 s on 2026-11-30 (shared host; the two retention baselines are most of it). Hosted CI splits it into one cell per module |
 
@@ -208,6 +215,52 @@ STORE-SPEC §12.11.16 proposes that an idle stop of an attached Place parks it (
 - **Mutants.** `park_before_drain` (a park completes over an undecided frame: `ParkedIdle`), `wake_ignores_inc` (a park entry survives a re-election: `AckedDurable`), `wake_keeps_entry` (a park entry admits a second wake after its holder died over a live tail: `NoStray`), and the five §12.11.4 to §12.11.6 rules (`ack_ignores_row`, `ack_without_reget`, `unhold_newer_token`, `unhold_without_settle`, `settle_same_bytes`).
 - **Witnesses** (`Track = TRUE`, each `No…` violated): a woken Place's commit is acked; a rival's H applies on the parked bytes; a wake is refused; a wake is admitted under a Held row, and settles, is unheld by (a) and acked; rule (b) clears an abandoned row of a parked Place; a parked Place reopens under a later incarnation by the no-hold claim; a deposed service admits a wake; a sealed cutoff ends a stalled frame `Ok`; a claim completes between a wake's lease and its head GET; a second claim clears a dead claimant's row on a parked Place; rule (f) runs; a woken holder dies with frames in its live tail.
 - **Outside the model.** One Place and one stream, so batches hold only its frames and the rival's stream is not modelled. The park and each settle are one action each, so a crash between a park's head writes, M6's sealed cursor, a refused cut and the `max_parked` bound are stated in §12.11.16 and not checked. Retirement and the Collecting election's pin rebuild are `StoreJanitor`'s and the text's. Two concurrent starts are one wake and one claimant. A claimant always moves `live` off the stream, so a second start on the same host, whose claim keeps `live` on the same incarnation while the woken start's slot is still served, is not checked: it is §12.11.5's claim against an open attached Place, which A4's janitor open (no slot served) does not cover, and L90-PK case (vi) is its executable check, with the rule that a tail is read at the epoch that wrote it. No head write happens at the parked pair, so the model does not tell a wake check on the head's bytes from one on its pair. A latch between a wake's lease and its admission ends the wake (witness `NoWakeLatched`). §12.11.16 "Checked and argued" lists what rests on the text. Only safety is checked.
+
+## The reclaim horizon (text only, not yet built)
+
+`StoreHorizon.tla` models STORE-SPEC §12.6 "The reclaim horizon", §12.3 "Retiring a Place with a
+window" and §15.3 "A retired Place as a source". Run it alone:
+`TLC_WORKERS=2 python3 proofs/store/check_proofs.py --module StoreHorizon --skip-python`.
+
+**What it models.** Fleet's clock and its policy revisions; two holders with one claim; a cut that
+may install the next revision, record a scoped time, date the row of the base it supersedes, select
+the run and trim the index; DELETEs that reach the service at any later time; and a removal: the
+signed `Retirement`, candidates and their receipts, the terminal CAS, the pin, the designation, the
+janitor entry, the sweep and a restore from a receipt.
+
+**The oracle reads nothing a holder recorded.** `Expiry(b)` is computed from Fleet's own revisions
+(`decided`), the true Fleet time of each cut (`cutAt`) and which head version first installed each
+revision. A base answers for the Fleet times from its own cut to the instant before its successor's,
+and a state at time s is promised until s + D for every revision in force at s once a MANIFEST
+installed it, and for a later revision decided while s was still inside a window.
+
+| Invariant | Meaning |
+|---|---|
+| `WindowKept` | Nothing inside any decided policy's window is deleted, by a live reclaim, a late DELETE or an erase. |
+| `RetainedMonotone`, `HorizonMonotone` | B's retained set lies within A's and B's new base (`B ⊆ A ∪ new`), so the oldest retained base never moves back. |
+| `RunConsecutive` | The window is every base from `from` to the newest, so one stored position names it. |
+| `HeadClosure`, `IndexComplete` | Every base the head retains is stored and is reachable through an index chunk the record still lists. |
+| `TombstoneHasReceipt` | An installed tombstone has the receipt its pair names, holding the head it replaced. |
+| `NoEarlyErase` | No erase before the receipt and the end of every window. |
+| `RestoreExact` | A restore of a retired Place plans from the head the tombstone replaced. |
+
+**What the model found in the text.** (1) The erase window counts from the pin's `retired_at_ms`.
+Counting from the `Retirement`'s `signed_at_ms` erases early, because the Place serves and cuts
+between the signature and the terminal CAS (`gate_from_signed_time`). (2) The end Store derives from
+the receipt is not enough: a longer revision Fleet decided and no MANIFEST installed still binds the
+erase, so Fleet's own end is required (`erase_store_end_only`). (3) A base's index row must be dated
+by a proof issued after the base was published. A row dated with the newest time the holder already
+held puts the base before its own cut, and the anchor rule then drops the base that served at the
+cutoff (`row_time_stale_proof`).
+
+**What is abstracted.** A base is one unit: the model does not split it into entries, MANIFEST,
+locator chunks and packs, so the neighbour rule that decides a single name (§12.6 "Reclaim under a
+horizon") and the unnamed-debris sweep are covered by L58h's cases, not here. Time is whole days.
+The selection rule is one tick more conservative than the promise, so a broken rule shows only
+where two windows differ by two days or more (the bounds use 1 and 3). Signatures are a predicate:
+`Issued` is what Fleet may sign, and `unscoped_time` and `fresh_time_old_days` are the holder
+accepting more. Residual merging at a ninth entry, the 254-chunk bound and activation codes are
+not modelled.
 
 ## The tail base (text only, not yet built)
 
