@@ -171,6 +171,13 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "9c6fa987"
 
+[reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.dev_serves_new_mapped_asset_after_edit"]
+# Red as //:cli-native-openat2-6 in the main sentinel at dc06ab82, after that label had moved onto
+# this case; the -6 entry was for nested_exec_dies_with_its_caller, so b18f2924 left it unlisted.
+ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
+owner = "Compiler"
+first_red = "dc06ab82"
+
 [reds."//:cli-native-openat2.native.tests.dev_laws.place_starter.generated_place_serves_authenticated_rows"]
 # Was //:cli-native-openat2-5 at its first red SHA 225e1472.
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
