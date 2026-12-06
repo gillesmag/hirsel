@@ -277,12 +277,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "4b6eef37a08a"
 
-[reds."//:hirsel-core-driver-unittest-openat2-6"]
-# secret_prompt_fixture opens core/programs/cli, which 8e2490ac moved out of the toolchain.
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#secret-prompt-fixture"
-owner = "Compiler"
-first_red = "8e2490ac"
-
 [reds."//:hirsel-core-driver-unittest-shard-1"]
 # 18 remaining failures after 9cf64c31: core_inventory HOOK-ALLOWLIST (store), 6x runner_launch_fixture
 # LANG-13, stale pkg_v1.Package.witness, front_hup_law, bounded_numeric_package_artifacts, package_l1/l2/l10,

@@ -364,12 +364,79 @@ fn type_on(master: &OwnedFd, bytes: &[u8]) {
 #[test]
 fn cli_prompts_follow_the_terminal_contract() {
     const SOURCE: &str = r#"
+type PromptInput {
+    input: Stdin,
+    lines: std.io.Lines
+}
+
+type PromptError =
+    PromptUnavailable
+    | PromptRead(std.io.Error)
+    | PromptWrite(WriteError)
+    | PromptSecret(stdin.SecretReadError)
+
+fn prompt_input(i: Stdin, max_bytes: u64) -> PromptInput {
+    let source: std.io.Input = Stdin(i)
+    let lines = std.io.lines(take source, max_bytes)
+    PromptInput(input: i, lines: take lines)
+}
+
+fn can_prompt(i: Stdin, no_input: bool) -> bool {
+    !no_input && stdin.is_terminal(i)
+}
+
+fn prompt_text(err: Stderr, message: String) -> Result[(), PromptError] waits {
+    match stderr.write(err, message) {
+        Ok(()) => Ok(()),
+        Error(e) => Error(PromptWrite(e)),
+    }
+}
+
+fn prompt_line(mut reader: PromptInput, err: Stderr, message: String, no_input: bool) -> Result[
+    Option[String], PromptError] waits {
+    if !can_prompt(reader.input, no_input) { return Error(PromptUnavailable) }
+    prompt_text(err, message)?
+    let mut line = string.new()
+    match std.io.read_line(mut reader.lines, mut line) {
+        Ok(true) => Ok(Some(take line)),
+        Ok(false) => Ok(None),
+        Error(e) => Error(PromptRead(e)),
+    }
+}
+
+fn prompt_secret(i: Stdin, err: Stderr, message: String, uses: String, no_input: bool) ->
+    Result[Option[Secret], PromptError] waits {
+    if !can_prompt(i, no_input) { return Error(PromptUnavailable) }
+    prompt_text(err, message)?
+    match stdin.read_secret(i, uses, Never) {
+        Ok(take secret) => Ok(Some(take secret)),
+        Error(NotTerminal) => Error(PromptUnavailable),
+        Error(Eof) => Ok(None),
+        Error(e) => Error(PromptSecret(e)),
+    }
+}
+
+fn confirm(mut reader: PromptInput, err: Stderr, question: String, assume_yes: bool,
+    no_input: bool) -> Result[bool, PromptError] waits {
+    if assume_yes { return Ok(true) }
+    if !can_prompt(reader.input, no_input) { return Ok(false) }
+    match prompt_line(mut reader, err, "\(question) [y/N] ", no_input)? {
+        Some(take line) => {
+            let mut answer = take line
+            string.make_ascii_lower(mut answer)
+            let word = std.string.trim_ascii(answer)
+            Ok(word == "y" || word == "yes")
+        },
+        None => Ok(false),
+    }
+}
+
 fn expect(ok: bool, take message: String) {
     if !ok { fail(take message) }
 }
 
 pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
-    let Some(take s) = result.unwrap(cli.prompt_secret(i, e, "Secret: ", "mac", false)) else {
+    let Some(take s) = result.unwrap(prompt_secret(i, e, "Secret: ", "mac", false)) else {
         fail("secret prompt returned EOF")
     }
     let tag = result.unwrap(secret.hmac_sha256(s, string.as_bytes("data")))
@@ -378,14 +445,14 @@ pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
     let mut out = result.unwrap(host.open(d, "out", CreateNew))
     result.unwrap(host.write(mut out, payload))
 
-    let mut reader = cli.prompt_input(i, 128u64)
-    let Some(take line) = result.unwrap(cli.prompt_line(mut reader, e, "Line: ", false)) else {
+    let mut reader = prompt_input(i, 128u64)
+    let Some(take line) = result.unwrap(prompt_line(mut reader, e, "Line: ", false)) else {
         fail("line prompt returned EOF")
     }
     expect(line == "line\r", "the line prompt did not strip exactly one CRLF")
-    expect(!result.unwrap(cli.confirm(mut reader, e, "Empty?", false, false)), "empty input confirmed")
-    expect(result.unwrap(cli.confirm(mut reader, e, "Yes?", false, false)), "yes did not confirm")
-    expect(!result.unwrap(cli.confirm(mut reader, e, "EOF?", false, false)), "EOF confirmed")
+    expect(!result.unwrap(confirm(mut reader, e, "Empty?", false, false)), "empty input confirmed")
+    expect(result.unwrap(confirm(mut reader, e, "Yes?", false, false)), "yes did not confirm")
+    expect(!result.unwrap(confirm(mut reader, e, "EOF?", false, false)), "EOF confirmed")
     Ok(())
 }
 "#;
@@ -394,19 +461,12 @@ pub fn main(d: Dir, i: Stdin, e: Stderr) -> Result[(), Exit] waits {
     let dir = tempfile::tempdir().unwrap();
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core");
     let mut request = CheckRequest::libraries(&libraries, &dir.path().join("store")).unwrap();
-    let cli = hirsel_pkg::package_resolve::open_directory(
-        &libraries.join("programs/cli"),
-        None,
-        crate::installation::installed_packages,
-    )
-    .unwrap()
-    .package;
     let mut app = crate::tests::request(SOURCE, dir.path())
         .inputs
         .packages
         .remove(0);
-    app.dependencies = vec![package("core"), package("cli")];
-    request.inputs.packages.extend([cli, app]);
+    app.dependencies = vec![package("core"), package("std")];
+    request.inputs.packages.push(app);
     let entry = crate::DefPath::from_full(ENTRY).unwrap();
     request.entry = Some(entry.clone());
     let product = Driver::new(hirsel_compiler_id::IDENTITY)
