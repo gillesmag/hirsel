@@ -22,7 +22,7 @@ pub type Input: send =
     | LinkAsked(u64, Bytes)
     | PlacementReply(u64, operator.Answer)
     | ArchiveCallLost(PlacementCall)
-    | ArchiveCallAnswered(Bytes, Option[String])
+    | ArchiveCallAnswered(PlacementCall, Option[String])
     | JournalJoined(u64, ReadHalf, WriteHalf)
     | JournalAsked(u64, journal_wire.Ask, Sender[journal_wire.Answer])
 
@@ -85,8 +85,8 @@ pub fn step(
             archive_call_lost(mut h, take call, now.mono_ns)
             list.new()
         },
-        ArchiveCallAnswered(request, take refusal) => {
-            archive_call_answered(mut h, request, take refusal)
+        ArchiveCallAnswered(take call, take refusal) => {
+            archive_call_answered(mut h, take call, take refusal)
             list.new()
         },
         LinkAsked(conn, body) => link_asked(mut h, conn, body, now),

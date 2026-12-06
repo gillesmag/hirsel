@@ -278,30 +278,35 @@ fn archive_answer(
     take call: PlacementCall,
     take found: Option[operator.Answer],
 ) -> bool waits {
-    let reply: Input = match take found {
-        None => ArchiveCallLost(take call),
-        Some(
-            ErrorAnswer(_, take text),
-        ) => ArchiveCallAnswered(archive_request(take call), Some(take text)),
-        Some(_) => ArchiveCallAnswered(archive_request(take call), None),
-    }
-    match channel.send(lane.replies, take reply) {
+    match channel.send(lane.replies, archive_reply(take call, take found)) {
         Ok(_) => true,
         Error(_) => false,
     }
 }
 
-fn archive_request(take call: PlacementCall) -> Bytes {
-    match take call {
-        ArchiveSignCall(take request) => take request,
-        ArchiveSelectCall(take request) => take request,
-        PlaceCall(_, command) => clone(command.request),
+// The host input for Fleet's answer `found` to archive call `call`.
+fn archive_reply(take call: PlacementCall, take found: Option[operator.Answer]) -> Input {
+    match take found {
+        None => ArchiveCallLost(take call),
+        Some(ErrorAnswer(_, take text)) => ArchiveCallAnswered(take call, Some(take text)),
+        Some(_) => ArchiveCallAnswered(take call, None),
     }
 }
 
-// Fleet answered request `request`'s archive call: a refusal's text stays on the request's
-// group until an answer for the same request delivers.
-fn archive_call_answered(mut h: Host, request: Bytes, take refusal: Option[String]) waits {
+// Fleet answered archive call `call`, which carries the request whose intent it serves. A
+// refusal's text is kept for the group's active request, which the observation shows, until
+// an answer to the same kind of call delivers. Selection and signing each keep their own:
+// a delivered selection does not hide a live signing refusal.
+fn archive_call_answered(
+    mut h: Host,
+    take call: PlacementCall,
+    take refusal: Option[String],
+) waits {
+    let (signing, request) = match take call {
+        ArchiveSignCall(take request) => (true, take request),
+        ArchiveSelectCall(take request) => (false, take request),
+        PlaceCall(_, _) => return,
+    }
     let Ok(reader) = store.reader(h.db) else {
         return
     }
@@ -315,15 +320,18 @@ fn archive_call_answered(mut h: Host, request: Bytes, take refusal: Option[Strin
     if g.incarnation != row.group.incarnation {
         return
     }
-    let mut v = vol_read(h, row.group.name)
-    let answered_held = match v.archive_refusal {
-        Some((held, _)) => held == request,
-        None => false,
+    let Ok(Some(active)) = store.get(reader, snap, h.t.active, row.group.name) else {
+        return
     }
-    if let Some(take text) = take refusal {
-        v.archive_refusal = Some((clone(request), take text))
-    } else if answered_held {
-        v.archive_refusal = None
+    let held = match take refusal {
+        Some(take text) => Some((take active, take text)),
+        None => None,
+    }
+    let mut v = vol_read(h, row.group.name)
+    if signing {
+        v.sign_refusal = held
+    } else {
+        v.select_refusal = held
     }
     vol_put(mut h, row.group.name, take v)
 }

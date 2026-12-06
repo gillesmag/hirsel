@@ -1934,8 +1934,10 @@ selection is stale, and a retried release takes r+1 again.
 After the commit there is no abort and no deadline. Until the receipt the group
 is unrouted. A failed signature or head install is asked again on the store
 retry backoff, and a retry of the Begin asks too. Fleet's text for its latest
-refusal of the request's selection or signing stays on the request's observation
-(`operation.refusal`) until an answer for the request delivers. A candidate that dies or fails
+refusal of a selection or signing stays on the observation of the group's active
+request (`operation.refusal`), though a selection carries the intent's creation request,
+until an answer to the same kind of call delivers. A selection and a signing keep their
+refusals apart; when both are live the signing's shows, since it is the later step. A candidate that dies or fails
 to start leaves the request waiting; its restart selects from the intent and its
 first open resumes the stored r+1 decision with the same request, policy and C.
 A Catalog restart in that window kills the unaccepted candidate, because the

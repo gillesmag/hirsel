@@ -358,8 +358,10 @@ type Vol {
     clean_pending: Option[PendingClean],
     admit: Option[Admitting],
     backup: Option[BackupWait],
-    // Fleet's latest refusal of an archive call, with the request it answered.
-    archive_refusal: Option[(Bytes, String)],
+    // Fleet's latest refusal of an archive selection and of an archive signing, each with
+    // the group's active request when it answered.
+    select_refusal: Option[(Bytes, String)],
+    sign_refusal: Option[(Bytes, String)],
 }
 
 // A collection the host runs (launch.md "Collect"): none, or asked for and not yet
