@@ -127,14 +127,16 @@ impl Quiet {
     }
 
     pub fn unquiet(&self, view: &RunView) {
+        if self.0.load(SeqCst) == ACTIVE {
+            return;
+        }
+        view.active.fetch_add(1, SeqCst);
         match self.0.swap(ACTIVE, SeqCst) {
-            ACTIVE => {}
-            was => {
-                view.active.fetch_add(1, SeqCst);
-                if was == QUIET_CONN {
-                    view.conn.fetch_sub(1, SeqCst);
-                }
+            ACTIVE => view.leave(),
+            QUIET_CONN => {
+                view.conn.fetch_sub(1, SeqCst);
             }
+            _ => {}
         }
     }
 
@@ -170,7 +172,9 @@ impl Quiet {
         if self.0.load(SeqCst) == ACTIVE || view.active.load(SeqCst) != 0 {
             return Decision::Run;
         }
-        if crate::cell::quiesce(crate::cell::Scope::Run(view.tag())) {
+        if crate::cell::quiesce(crate::cell::Scope::Run(view.tag()))
+            || super::any_pending_in_view(view)
+        {
             Decision::Run
         } else if view.conn.load(SeqCst) == 0 {
             Decision::Deadlock
@@ -201,5 +205,36 @@ mod tests {
         assert!(matches!(b.quiet.decide(&view, false, &b), Decision::Park));
         // B stays quiet: its member's count is already given up.
         std::mem::forget(members);
+    }
+
+    /// An outside publisher that has already posted a ready to a quiet member
+    /// but has not yet incremented the run's active count (delayed between
+    /// `Quiet::wake`'s load and `unquiet`'s count) must not let the last
+    /// active member stop the run as a deadlock.
+    #[test]
+    fn an_outside_publisher_in_flight_keeps_the_run_out_of_deadlock() {
+        let view = RunView::new();
+        let members = [Member::of(view.clone()), Member::of(view.clone())];
+        let a = crate::readiness::Registered::new(Readies::standalone(
+            UnitKey::NONE,
+            Some(view.clone()),
+        ));
+        let b = crate::readiness::Registered::new(Readies::standalone(
+            UnitKey::NONE,
+            Some(view.clone()),
+        ));
+        assert!(matches!(
+            a.waiter().quiet.decide(&view, false, a.waiter()),
+            Decision::Park
+        ));
+        // Outside publisher posts a ready to A and is delayed before `unquiet`.
+        a.waiter().enqueue(1);
+        assert!(matches!(
+            b.waiter().quiet.decide(&view, false, b.waiter()),
+            Decision::Run
+        ));
+        b.waiter().quiet.unquiet(&view);
+        a.waiter().quiet.unquiet(&view);
+        drop(members);
     }
 }

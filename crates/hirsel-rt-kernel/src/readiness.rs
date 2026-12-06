@@ -555,6 +555,27 @@ pub(super) fn wake_run_view(view: &RunView) {
     }
 }
 
+/// Whether any registered waiter of `view` has a posted ready whose publisher
+/// has not yet restored `view.active` (e.g. an outside publisher delayed
+/// between posting the ready and `Quiet::unquiet`).
+pub(super) fn any_pending_in_view(view: &RunView) -> bool {
+    let reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slots) = reg.indexes[VIEW].get(&view.tag()) else {
+        return false;
+    };
+    for &slot_idx in slots {
+        if let Some((chunk, offset)) = get_chunk(slot_idx as usize) {
+            let entries = chunk.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(waiter) = &entries[offset].waiter
+                && waiter.has_pending()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// A provider readies the Park or Pending operation `token`. It may be called on
 /// any thread, from inside a callback or a task: it only records the token, and
 /// the operation's scheduler takes it at its next turn, after that turn's
