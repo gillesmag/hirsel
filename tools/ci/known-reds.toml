@@ -300,10 +300,3 @@ first_red = "585c2a94"
 ticket = "orchestrators/compiler/briefs/hcfg-fulltree-residue.md"
 owner = "Compiler"
 first_red = "41e2cba6"
-
-[reds."job:resolver-campaign"]
-# Seed 127015: select refuses a model the brute-force oracle settles. While this stands, a new
-# failing seed in the same job is hidden; delete the entry when the seed passes.
-ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#resolver-seed-127015"
-owner = "Compiler"
-first_red = "7d4e959d"

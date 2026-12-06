@@ -737,10 +737,14 @@ fn resolve(built: &Built) -> Result<Resolution, String> {
 fn check(seed: u64) -> (Result<(), Class>, Option<Result<(), Class>>) {
     let model = generate(seed);
     let context = format!("seed {seed}: {model:#?}");
+    check_model(&model, &context)
+}
+
+fn check_model(model: &Model, context: &str) -> (Result<(), Class>, Option<Result<(), Class>>) {
     let dir = tempfile::tempdir().unwrap();
-    let built = build(&model, dir.path());
-    let settled = settle(&model, &built, &context);
-    (settled, select(&model, &built, &context))
+    let built = build(model, dir.path());
+    let settled = settle(model, &built, context);
+    (settled, select(model, &built, context))
 }
 
 /// `hirsel update`'s choice (packages.md section 12, update step 2) against every fixed point:
@@ -930,5 +934,67 @@ fn resolution_agrees_with_the_brute_force_oracle() {
             selected.contains_key(&Some(None)),
             "no selection resolves: {selected:?}"
         );
+    }
+}
+
+#[test]
+fn select_settles_displaced_diamonds_and_conflicts() {
+    let ver = |minor, patch| Ver {
+        minor,
+        patch,
+        pre: false,
+    };
+    let pkg = |k: usize, major, member| Package {
+        name: format!("fixture.test/p{k}"),
+        major,
+        toolchain: false,
+        member,
+    };
+    let rel = |id, minor, patch, edges| Release {
+        id,
+        version: ver(minor, patch),
+        edges,
+    };
+    let mem = |edges| Some((ver(1, 0), edges));
+    let chain = |r0_patch| Model {
+        packages: vec![
+            pkg(0, 1, mem(vec![Edge::Exact(3)])),
+            pkg(1, 0, None),
+            pkg(2, 1, None),
+        ],
+        releases: vec![
+            rel(1, 1, r0_patch, vec![]),
+            rel(2, 1, 0, vec![Edge::Floor(0)]),
+            rel(1, 1, 0, vec![Edge::Floor(1)]),
+            rel(2, 2, 0, vec![Edge::Floor(2)]),
+        ],
+        selections: BTreeMap::from([(2, 1)]),
+    };
+    let displaced_conflict = Model {
+        packages: vec![
+            pkg(0, 1, mem(vec![Edge::Exact(4)])),
+            pkg(1, 1, mem(vec![Edge::Exact(3)])),
+            pkg(2, 1, None),
+            pkg(3, 1, None),
+            pkg(4, 1, None),
+        ],
+        releases: vec![
+            rel(2, 0, 0, vec![]),
+            rel(3, 0, 0, vec![Edge::Exact(0)]),
+            rel(2, 1, 0, vec![Edge::Exact(1)]),
+            rel(2, 2, 0, vec![]),
+            rel(4, 0, 0, vec![Edge::Floor(2)]),
+        ],
+        selections: BTreeMap::new(),
+    };
+    // Minimized seed 127015 (r0 and r2 collide at 0.1.0), non-collision oscillation (0.1.2 > 0.1.0),
+    // and an exact conflict hidden behind a displaced candidate.
+    for (name, model) in [
+        ("seed 127015 minimized", chain(0)),
+        ("oscillating displacement", chain(2)),
+        ("conflict behind displaced candidate", displaced_conflict),
+    ] {
+        let (_, chosen) = check_model(&model, name);
+        assert_eq!(chosen, Some(Ok(())), "{name}: expected selection to settle");
     }
 }

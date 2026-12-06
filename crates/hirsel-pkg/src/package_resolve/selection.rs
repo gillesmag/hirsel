@@ -132,27 +132,11 @@ pub fn select(
                 })
                 .max();
             if let Some((_, root)) = choice {
-                if roots.len() > 1 {
-                    let source = declared
-                        .get(&root)
-                        .map(|(_, source)| source.clone())
-                        .or_else(|| {
-                            workspace
-                                .selections
-                                .get(&id)
-                                .filter(|(old, _)| *old == root)
-                                .and_then(|(_, source)| source.clone())
-                        });
-                    let source = source.map(|mut source| {
-                        if let SourceLocation::Git(git) = &mut source {
-                            git.reference = None;
-                        }
-                        source
-                    });
-                    next.insert(id.clone(), (root, source));
-                }
                 if let Err(error) = check_versions(&id, &edges, &libraries, None) {
                     refusal.get_or_insert(error);
+                } else if roots.len() > 1 {
+                    let source = selection_source(workspace, &declared, &id, root);
+                    next.insert(id.clone(), (root, source));
                 }
             } else if let Err(error) = bind(&id, &edges, &libraries, None) {
                 refusal.get_or_insert(error);
@@ -171,21 +155,35 @@ pub fn select(
             }
         }
         if next == selections {
-            if let Some(error) = refusal {
-                return Err(error);
-            }
-            if let Some((id, version)) = requested
+            let error = if let Some(error) = refusal {
+                Some(error)
+            } else if let Some((id, version)) = requested
                 && !matched
             {
-                return Err(format!("no edge names {id} version {version}").into());
+                Some(format!("no edge names {id} version {version}").into())
+            } else {
+                None
+            };
+            let Some(error) = error else {
+                return Ok((next, libraries, young));
+            };
+            if let Some(found) =
+                search_fixed_point(workspace, &graph, &libraries, &declared, requested)
+            {
+                return Ok((found, libraries, direct_trials));
             }
-            return Ok((next, libraries, young));
+            return Err(error);
         }
         let roots: Vec<_> = next
             .iter()
             .map(|(id, (root, _))| (id.clone(), *root))
             .collect();
         if !seen.insert(roots) {
+            if let Some(found) =
+                search_fixed_point(workspace, &graph, &libraries, &declared, requested)
+            {
+                return Ok((found, libraries, direct_trials));
+            }
             return Err("dependency selections do not settle on a single closure".into());
         }
         if new_candidates {
@@ -200,6 +198,263 @@ pub fn select(
         }
         selections = next;
     }
+}
+
+fn selection_source(
+    workspace: &Workspace,
+    declared: &Declarations,
+    id: &Id,
+    root: Root,
+) -> Option<SourceLocation> {
+    let source = declared
+        .get(&root)
+        .map(|(_, source)| source.clone())
+        .or_else(|| {
+            workspace
+                .selections
+                .get(id)
+                .filter(|(old, _)| *old == root)
+                .and_then(|(_, source)| source.clone())
+        });
+    source.map(|mut source| {
+        if let SourceLocation::Git(git) = &mut source {
+            git.reference = None;
+        }
+        source
+    })
+}
+
+/// Exact monotone fixed-point search when simultaneous iteration cycles or stalls behind
+/// a displaced conflict. Every fixed point over non-registry roots is reachable from `{}`
+/// by adding `(id, root)` entries drawn from current diamond roots; adding an entry only
+/// shrinks the reached graph, so any already-selected identity whose diamond disappears or
+/// any unsatisfied identity with no upstream open diamond prunes the branch immediately.
+fn search_fixed_point(
+    workspace: &Workspace,
+    base: &Graph<'_>,
+    libraries: &Libraries,
+    declared: &Declarations,
+    requested: Option<(&Id, &Version)>,
+) -> Option<Selections> {
+    let empty_selections = Selections::new();
+    let empty = Graph {
+        selections: &empty_selections,
+        ..*base
+    };
+    let empty_paths = best_paths(&empty, libraries);
+    if !logged_floors(&empty, libraries, declared, &empty_paths).is_empty() {
+        return None;
+    }
+    let mut visited = BTreeSet::new();
+    let mut chosen = BTreeMap::new();
+    search_step(
+        workspace,
+        &empty,
+        libraries,
+        declared,
+        requested,
+        &mut chosen,
+        &mut visited,
+    )
+}
+
+fn search_step(
+    workspace: &Workspace,
+    base: &Graph<'_>,
+    libraries: &Libraries,
+    declared: &Declarations,
+    requested: Option<(&Id, &Version)>,
+    chosen: &mut BTreeMap<Id, Root>,
+    visited: &mut BTreeSet<BTreeMap<Id, Root>>,
+) -> Option<Selections> {
+    if !visited.insert(chosen.clone()) {
+        return None;
+    }
+    let selections: Selections = chosen
+        .iter()
+        .map(|(id, &root)| {
+            (
+                id.clone(),
+                (root, selection_source(workspace, declared, id, root)),
+            )
+        })
+        .collect();
+    let graph = Graph {
+        selections: &selections,
+        ..*base
+    };
+    let paths = best_paths(&graph, libraries);
+    let all_reqs = requirements(graph.members, libraries, &paths, None);
+    let reqs: BTreeMap<Id, Vec<Requirement>> = all_reqs
+        .into_iter()
+        .filter(|(id, _)| !graph.members.contains_key(id))
+        .collect();
+
+    let mut roots_of: BTreeMap<Id, BTreeSet<Root>> = BTreeMap::new();
+    let mut open_diamonds: BTreeSet<Id> = BTreeSet::new();
+    let mut choices: BTreeMap<Id, Option<Root>> = BTreeMap::new();
+    let mut versions_ok: BTreeMap<Id, bool> = BTreeMap::new();
+
+    for (id, edges) in &reqs {
+        let roots: BTreeSet<Root> = edges.iter().map(|edge| edge.root).collect();
+        if roots.iter().any(|r| !libraries.contains_key(r)) {
+            return None;
+        }
+        let version = requested
+            .filter(|(target, _)| *target == id)
+            .map(|(_, v)| v);
+        let choice = roots
+            .iter()
+            .filter_map(|root| {
+                let actual = &libraries[root].content.version;
+                (version.is_none_or(|v| actual == v)
+                    && edges.iter().all(|edge| edge.accepts(*root, actual)))
+                .then_some((actual, *root))
+            })
+            .max()
+            .map(|(_, root)| root);
+        let ok = check_versions(id, edges, libraries, None).is_ok();
+        if roots.len() > 1 && !chosen.contains_key(id) {
+            open_diamonds.insert(id.clone());
+        }
+        roots_of.insert(id.clone(), roots);
+        choices.insert(id.clone(), choice);
+        versions_ok.insert(id.clone(), ok);
+    }
+
+    // Adding selections can only shrink the reached graph and each identity's recorded roots.
+    for (id, root) in chosen.iter() {
+        let Some(roots) = roots_of.get(id) else {
+            return None;
+        };
+        if roots.len() <= 1 || !roots.contains(root) {
+            return None;
+        }
+    }
+    if let Some((req_id, req_ver)) = requested {
+        let Some(roots) = roots_of.get(req_id) else {
+            return None;
+        };
+        if !roots
+            .iter()
+            .any(|root| &libraries[root].content.version == req_ver)
+        {
+            return None;
+        }
+    }
+
+    let mut unsatisfied = Vec::new();
+    for (id, roots) in &roots_of {
+        let version = requested
+            .filter(|(target, _)| *target == id)
+            .map(|(_, v)| v);
+        let ok = versions_ok[id];
+        let satisfied = if roots.len() == 1 {
+            let only = *roots.first().unwrap();
+            ok && !chosen.contains_key(id)
+                && version.is_none_or(|v| &libraries[&only].content.version == v)
+        } else {
+            ok && choices[id].is_some() && chosen.get(id) == choices[id].as_ref()
+        };
+        if !satisfied {
+            unsatisfied.push(id.clone());
+        }
+    }
+    if unsatisfied.is_empty() {
+        return Some(selections);
+    }
+
+    // For each unsatisfied identity, collect the open diamonds that can change its state:
+    // itself (if it is an open diamond) plus any open diamond on a binder's path.
+    let mut best_pivot: Option<Vec<(Id, Vec<Root>)>> = None;
+    let mut best_cost = usize::MAX;
+    for id in &unsatisfied {
+        let mut branch_ids = BTreeSet::new();
+        for edge in &reqs[id] {
+            for ancestor in &edge.path[..edge.path.len().saturating_sub(1)] {
+                if open_diamonds.contains(ancestor) {
+                    branch_ids.insert(ancestor.clone());
+                }
+            }
+        }
+        let no_displacers = branch_ids.is_empty();
+        if open_diamonds.contains(id) {
+            branch_ids.insert(id.clone());
+        }
+        let mut moves = Vec::new();
+        let mut cost = 0usize;
+        for cand_id in branch_ids {
+            let mut candidates: Vec<Root> = if no_displacers && cand_id == *id {
+                if versions_ok[id] {
+                    choices[id].into_iter().collect()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                let req_ver = requested
+                    .filter(|(target, _)| *target == &cand_id)
+                    .map(|(_, v)| v);
+                let permanent: Vec<&Requirement> = reqs[&cand_id]
+                    .iter()
+                    .filter(|edge| {
+                        edge.path[..edge.path.len().saturating_sub(1)]
+                            .iter()
+                            .all(|ancestor| !open_diamonds.contains(ancestor))
+                    })
+                    .collect();
+                let mut list: Vec<Root> = roots_of[&cand_id]
+                    .iter()
+                    .copied()
+                    .filter(|root| {
+                        let actual = &libraries[root].content.version;
+                        req_ver.is_none_or(|v| actual == v)
+                            && permanent.iter().all(|edge| edge.accepts(*root, actual))
+                    })
+                    .collect();
+                let preferred = choices[&cand_id].filter(|_| versions_ok[&cand_id]);
+                list.sort_by(|a, b| {
+                    (preferred == Some(*b))
+                        .cmp(&(preferred == Some(*a)))
+                        .then_with(|| {
+                            libraries[b]
+                                .content
+                                .version
+                                .cmp(&libraries[a].content.version)
+                        })
+                        .then_with(|| a.cmp(b))
+                });
+                list
+            };
+            candidates.dedup();
+            cost += candidates.len();
+            if !candidates.is_empty() {
+                moves.push((cand_id, candidates));
+            }
+        }
+        if cost == 0 {
+            return None;
+        }
+        if cost < best_cost {
+            best_cost = cost;
+            best_pivot = Some(moves);
+            if best_cost == 1 {
+                break;
+            }
+        }
+    }
+
+    for (cand_id, roots) in best_pivot? {
+        for root in roots {
+            chosen.insert(cand_id.clone(), root);
+            if let Some(found) = search_step(
+                workspace, base, libraries, declared, requested, chosen, visited,
+            ) {
+                return Some(found);
+            }
+            chosen.remove(&cand_id);
+        }
+    }
+    None
 }
 
 /// Logged floor edges reachable from registry carriers. An exact child can
