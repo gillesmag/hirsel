@@ -550,17 +550,24 @@ class StoreNoSync(unittest.TestCase):
                         )
                         self.assertEqual(comm.strip(), "hirsel")
                         host.kill()
-            # The launcher also persists assembly records and images, and the
-            # platform host syncs its own catalog. Keep all code-store calls.
-            other_stores = (state / "objects", state / "catalog")
+            # The launcher also persists its admission envelope, assembly
+            # records and images, and the platform host syncs its own catalog:
+            # host state with its own barriers, and a confined helper (no /proc,
+            # so no recorded path) may sync scratch under the launcher's TMPDIR.
+            # Keep every code-store call, and every unnamed call on the code
+            # store's device.
+            code_device = host_code.stat().st_dev
             publication = [
                 call
                 for call in read_syncs(host_log)
                 if not (
                     call.operation in ("fsync", "fdatasync")
                     and call.result == 0
-                    and call.path
-                    and any(call.path.is_relative_to(root) for root in other_stores)
+                    and (
+                        not call.path.is_relative_to(host_code)
+                        if call.path
+                        else call.identity[0] != code_device
+                    )
                 )
             ]
             received = self.assert_publication_syncs(

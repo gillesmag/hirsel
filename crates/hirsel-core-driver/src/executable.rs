@@ -48,24 +48,31 @@ pub(crate) fn write_with(
     mode: u32,
     fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
 ) -> io::Result<()> {
-    publish(path, mode, fill, false)
+    publish(path, mode, fill, hirsel_host_tools::durable_publish)
 }
 
 /// `write`, unless `path` already names a file, which it keeps: false then.
 /// A reader that holds what the name holds (`collect::pin_file`) keeps it
 /// named, where a replacing write would leave it holding an unnamed file.
 pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<bool> {
-    match publish(path, mode, |file| fill(file, bytes, None), true) {
+    match publish(
+        path,
+        mode,
+        |file| fill(file, bytes, None),
+        hirsel_host_tools::durable_publish_new,
+    ) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         written => written.map(|()| true),
     }
 }
 
+/// Name the staged file `fill` writes at `path` by `commit`, which takes the
+/// staged name and `path`.
 fn publish(
     path: &Path,
     mode: u32,
     fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
-    new: bool,
+    commit: impl FnOnce(&Path, &Path) -> io::Result<()> + Send,
 ) -> io::Result<()> {
     let parent = output_directory(path)?;
     std::thread::scope(|scope| {
@@ -77,11 +84,7 @@ fn publish(
                 file.as_file()
                     .set_permissions(std::fs::Permissions::from_mode(mode))?;
                 let (_, staged) = file.into_parts();
-                if new {
-                    hirsel_host_tools::durable_publish_new(&staged, path)?;
-                } else {
-                    hirsel_host_tools::durable_publish(&staged, path)?;
-                }
+                commit(&staged, path)?;
                 staged.keep()?;
                 Ok(())
             })
@@ -96,9 +99,40 @@ pub fn output_stop(error: &io::Error) -> String {
 }
 /// Write a checked executable's `bytes` to `output`, its directory made,
 /// reflinked from `source` where it can be (`fill`). The stored blob keeps
-/// its own mode: only the delivered file is executable.
+/// its own mode: only the delivered file is executable. A build output, so
+/// not synced ([`publish_output`]).
 pub(crate) fn deliver(output: &Path, bytes: &[u8], source: Option<&File>) -> io::Result<()> {
-    write_from(output, bytes, source, 0o755)
+    publish(
+        output,
+        0o755,
+        |file| fill(file, bytes, source),
+        publish_output,
+    )
+}
+
+/// `write_with` for a build output: atomic, not synced ([`publish_output`]).
+pub(crate) fn deliver_with(
+    path: &Path,
+    mode: u32,
+    fill: impl FnOnce(&mut File) -> io::Result<()> + Send,
+) -> io::Result<()> {
+    publish(path, mode, fill, publish_output)
+}
+
+/// Rename the complete file `staged` to `target`, a build output the driver
+/// writes for its user (`-o`, the debug files beside it), without a sync.
+/// Build outputs are not durable publications (compiler ruling 2026-12-06;
+/// docs/spec/launch.md "Durable publication" names only the host's stores and
+/// records), as rustc's, clang's and go's are not: a power cut at worst loses
+/// a file the next build writes again. The rename still keeps a reader from
+/// ever seeing a partial file. Host assembly reads its executable back from
+/// staging and publishes it durably itself.
+pub(crate) fn publish_output(staged: &Path, target: &Path) -> io::Result<()> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a build output, not a durable publication (compiler ruling 2026-12-06): the rename keeps it atomic, and a crash at worst loses a file the next build rewrites"
+    )]
+    std::fs::rename(staged, target)
 }
 
 /// Make the directory `output` goes in, as cargo and go do for `-o`; a

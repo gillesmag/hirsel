@@ -60,9 +60,10 @@ impl CheckProduct {
     }
 }
 
-/// Write `bundle` to `path`, whole or not at all.
+/// Write `bundle` to `path`, whole or not at all, a build output that is not
+/// synced (`crate::executable::publish_output`).
 pub fn write(path: &Path, bundle: &DebugBundle) -> io::Result<()> {
-    crate::executable::write_with(path, 0o644, |file| {
+    crate::executable::deliver_with(path, 0o644, |file| {
         let mut out = io::BufWriter::new(file);
         bundle.write_to(&mut out)?;
         io::Write::flush(&mut out)

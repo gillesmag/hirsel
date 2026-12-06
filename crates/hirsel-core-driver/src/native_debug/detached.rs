@@ -193,7 +193,7 @@ fn write_dsym(target: &Path, image: &[u8], debug: &[u8]) -> io::Result<()> {
         let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         crate::store::write_bounded(&mut staged, &[bytes])?;
         let (_, staged) = staged.into_parts();
-        hirsel_host_tools::durable_publish(&staged, &path)?;
+        crate::executable::publish_output(&staged, &path)?;
         staged.keep()?;
     }
     Ok(())
@@ -219,7 +219,7 @@ fn deliver(path: &Path, image: &[u8], debug: &[u8], source: Option<&File>) -> io
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     crate::executable::fill(staged.as_file_mut(), debug, source)?;
     let (_, staged) = staged.into_parts();
-    hirsel_host_tools::durable_publish(&staged, &target)?;
+    crate::executable::publish_output(&staged, &target)?;
     staged.keep()?;
     Ok(())
 }

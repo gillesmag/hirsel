@@ -243,13 +243,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
-# test_check_and_build: a cold check makes 6 fsyncs, from the store FORMAT that a95ffcc6 publishes
-# through durable_publish_new. The prefix is S&R's; the fsyncs are Compiler's.
-[reds."//:core-store-no-sync"]
-ticket = "orchestrators/verification/SENTINEL-TRIAGE-579a16c6.md#store-no-sync-cold-check-fsyncs"
-owner = "Compiler"
-first_red = "579a16c64a1d"
-
 [reds."//:core-wasm-parity-front-6"]
 ticket = "ci-b1-5336/A5-WASM-PARITY-5373.md#compiler-wasm-parity-reds"
 owner = "Compiler"
