@@ -84,6 +84,7 @@ fn fixture_content(owner: FixtureOwner, take message: WireEvent) -> () waits {
         }
         hand(owner.out, take o, mut dropped, take rows)
     }
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(owner.progress, ())
     let _ = try_input(owner.post, Drained)
 }

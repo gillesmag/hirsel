@@ -1491,7 +1491,7 @@ fn front_writer_pump(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> boo
         }
     }
     if deque.len(group.write_ready) > 0u64 {
-        let _ = channel.try_send(group.events, SharedReady)
+        let _ = channel.try_send(group.events, SharedReady) // wake-only: a pending wake suffices
     } else {
         group.write_ready = deque.new()
     }

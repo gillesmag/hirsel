@@ -96,6 +96,7 @@ fn refuse_generation[G: send, H: shareable + inert + send](
     take why: GenerationRefusal,
 ) {
     let StagedGeneration(answer: take answer, ..) = box.unbox(take boxed)
+    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
     let _ = channel.try_send(answer, Error(take why))
 }
 
@@ -234,12 +235,14 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
     ) = box.unbox(option.unwrap(replace(mut staged, None)))
     let mut next = take reg
     if let Error(cap) = prepare_event_writers(mut next) {
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
         let _ = channel.try_send(answer, Error(GenerationRefused(Store(Full(Allocation(cap))))))
         resume_generation_writes(mut head, mut state, control)
         return Ok(())
     }
     let mut queries = take reads
     if let Error(take e) = bind_query_slots(mut queries, head.h) {
+        // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
         let _ = channel.try_send(answer, Error(GenerationRefused(Place(take e))))
         resume_generation_writes(mut head, mut state, control)
         return Ok(())
@@ -257,6 +260,7 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
             match take bound {
                 Ok(take plan) => Some(take plan),
                 Error(take refused) => {
+                    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                     let _ = channel.try_send(answer, Error(GenerationRefused(take refused)))
                     resume_generation_writes(mut head, mut state, control)
                     return Ok(())
@@ -279,6 +283,7 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
     )
     match take installed {
         Ok(version) => {
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(answer, Ok(version))
             // The host's dispatch finds this generation only after it published the
             // checkout and routes. No Registry moves and no write resumes before that.
@@ -318,14 +323,17 @@ fn switch_generation[G: send, H: shareable + inert + send, A: send](
             Ok(())
         },
         Error(InstallUncertain(take problem)) => {
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(answer, Error(GenerationUncertain))
             Error(take problem)
         },
         Error(Store(Poisoned(e))) => {
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(answer, Error(GenerationUncertain))
             Error(Poisoned(e))
         },
         Error(take why) => {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(answer, Error(GenerationRefused(take why)))
             resume_generation_writes(mut head, mut state, control)
             Ok(())

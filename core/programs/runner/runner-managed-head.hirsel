@@ -316,6 +316,7 @@ fn head_await_store_acceptance(
             Ok(HeadContinue) => return true,
             Ok(ArchivePolicyCommand(take request)) => {
                 let outcome = install_open_archive_policy(mut db, archive, request.proof)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(request.answer, take outcome)
             },
             _ => return false,

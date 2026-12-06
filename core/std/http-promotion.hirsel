@@ -186,6 +186,7 @@ fn promote_upgrade[U: send, R: send, K: send](
     ) = take request
     let vacant = promotion_slot(group.promoted, 0, end)
     if vacant == end {
+        // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
         let _ = channel.try_send(reply, Some(take transfer))
         return
     }
@@ -197,6 +198,7 @@ fn promote_upgrade[U: send, R: send, K: send](
     ) {
         Ok(take x) => take x,
         Error(_) => {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, Some(take transfer))
             return
         },
@@ -212,6 +214,7 @@ fn promote_upgrade[U: send, R: send, K: send](
     let mut source = match take origin {
         Some(take present) => take present,
         None => {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, Some(take transfer))
             return
         },
@@ -236,6 +239,7 @@ fn promote_upgrade[U: send, R: send, K: send](
                 Ok(Some(take session)) => Session(take session),
                 _ => {
                     group.connections[slot] = Some(take source)
+                    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                     let _ = channel.try_send(reply, Some(take transfer))
                     return
                 },
@@ -273,10 +277,12 @@ fn promote_upgrade[U: send, R: send, K: send](
             source.route = None
             source.promoted = true
             generation = int.wrapping_add(generation, 1)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, None)
         },
         Error((_, take refused)) => {
             let UpgradeJob(transfer: take returned, ..) = take refused
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, Some(take returned))
         },
     }
@@ -307,6 +313,7 @@ fn promote_stream[Q: send, R: send, K: send](
     let end = list.len(group.promoted)
     let vacant = promotion_slot(group.promoted, from, end)
     if vacant == end {
+        // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
         let _ = channel.try_send(reply, Some(take transfer))
         return
     }
@@ -318,6 +325,7 @@ fn promote_stream[Q: send, R: send, K: send](
     ) {
         Ok(take x) => take x,
         Error(_) => {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, Some(take transfer))
             return
         },
@@ -326,6 +334,7 @@ fn promote_stream[Q: send, R: send, K: send](
     let mut source = match take origin {
         Some(take present) => take present,
         None => {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, Some(take transfer))
             return
         },
@@ -347,6 +356,7 @@ fn promote_stream[Q: send, R: send, K: send](
             Ok(Some(take state)) => Some(take state),
             _ => {
                 group.connections[slot] = Some(take source)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(reply, Some(take transfer))
                 return
             },
@@ -397,11 +407,13 @@ fn promote_stream[Q: send, R: send, K: send](
             }
             source.route = None
             source.promoted = true
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, None)
         },
         Error((_, take refused)) => {
             let StreamJob(work: take work, ..) = take refused
             let stream.Transport(transport: take returned, tasks: _, control: _) = take work
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, Some(take returned))
         },
     }

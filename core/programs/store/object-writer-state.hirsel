@@ -468,6 +468,7 @@ pub fn archive_observed(writer: ObjectWriterState) -> ArchiveObservedState {
 // Hands the journal worker the pager's pending answer to PagerWarm. A full
 // queue drops it: the next cut asks again.
 pub fn send_warm_hint(writer: ObjectWriterState, take body: Receiver[Option[Bytes]]) {
+    // try_send-drop-ok: WarmHint is advisory; the next cut asks again
     let _ = channel.try_send(writer.journal, WarmHint(take body))
 }
 

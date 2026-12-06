@@ -44,6 +44,7 @@ fn serve_file(
     files: Files,
 ) -> Result[std.http.Outcome, std.http.HandlerError] waits {
     if let Some(stop) = files.stop {
+        // try_send-drop-ok: one-shot stop; the first one is enough
         let _ = channel.try_send(
             stop,
             int.saturating_add(host.mono_ns(files.clock), GOAWAY_STOP_NS),

@@ -695,10 +695,10 @@ pub opaque resource type EdgeLease: send {
     let _ = channel.try_send(lease.closed, lease.id)
     match lease.wake {
         HttpsWake(wake) => {
-            let _ = channel.try_send(wake, EdgeReleased)
+            let _ = channel.try_send(wake, EdgeReleased) // wake-only: a pending wake suffices
         },
         PlainWake(wake) => {
-            let _ = channel.try_send(wake, HttpReleased)
+            let _ = channel.try_send(wake, HttpReleased) // wake-only: a pending wake suffices
         },
     }
 }
@@ -1252,7 +1252,7 @@ fn notify_h2_stops(mut h2_stops: Map[u64, Sender[u64]], deadline: u64) {
     }
     for id in ids {
         if let Some(take tx) = map.remove(mut h2_stops, id) {
-            let _ = channel.try_send(tx, deadline)
+            let _ = channel.try_send(tx, deadline) // try_send-drop-ok: one-shot stop
         }
     }
 }

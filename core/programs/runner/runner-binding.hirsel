@@ -840,6 +840,7 @@ resource type BindingCompletion: send {
     sent: bool
 } drop(completion) {
     if !completion.sent {
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
         let _ = channel.try_send(completion.to, Bound(Error(Rejected)))
     }
 }
@@ -859,6 +860,7 @@ fn run_http_binding[G: send](take job: HttpBindingJob[G]) -> () waits {
         Ok((take app, _)) => Bound(run_binding(take app)),
         Error(take fault) => MintFailed(take fault),
     }
+    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
     let _ = channel.try_send(completion.to, take outcome)
     completion.sent = true
 }

@@ -1273,7 +1273,7 @@ fn wire_service_ready[C: send](st: WireRow[C]) -> bool noalloc {
 fn wire_owner_finish[C: send](take service: Box[Service[C]], pub_to: PublisherPost, limit: u64) {
     let ran = bound bytes limit {
         let (to, from): (Sender[Box[Service[C]]], Receiver[Box[Service[C]]]) = channel.new(1u64)
-        let _ = channel.try_send(to, take service)
+        let _ = channel.try_send(to, take service) // try_send-drop-ok: fresh cap-1, only send
         isolate(
             scoped fn() -> Option[PubIn] {
                 match channel.try_receive(from) {

@@ -141,12 +141,15 @@ fn handle_live_writer[G: send, H: shareable + inert + send](
     if busy {
         match take op {
             LiveSetPin(_, take reply) => {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(reply, Error(PinBusy))
             },
             LiveUnpin(_, take reply) => {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(reply, Error(PinBusy))
             },
             LiveOpenPin(_, _, take reply) => {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(reply, Error(PinBusy))
             },
         }
@@ -161,21 +164,26 @@ fn handle_live_writer[G: send, H: shareable + inert + send](
             match store.set_pin(mut head.db, name, snap) {
                 Ok(ticket) => match store.durable(mut head.db, ticket) {
                     Ok(()) => {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = channel.try_send(reply, Ok(PinProof(version, branch)))
                     },
                     Error(Poisoned(e)) => return Error(Poisoned(e)),
                     Error(Full(_)) => {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = channel.try_send(reply, Error(PinCapacity))
                     },
                     Error(e) => {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
                     },
                 },
                 Error(Poisoned(e)) => return Error(Poisoned(e)),
                 Error(Full(_)) => {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, Error(PinCapacity))
                 },
                 Error(e) => {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
                 },
             }
@@ -185,48 +193,59 @@ fn handle_live_writer[G: send, H: shareable + inert + send](
             match store.unpin(mut head.db, name) {
                 Ok(ticket) => match store.durable(mut head.db, ticket) {
                     Ok(()) => {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = channel.try_send(reply, Ok(()))
                     },
                     Error(Poisoned(e)) => return Error(Poisoned(e)),
                     Error(Full(_)) => {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = channel.try_send(reply, Error(PinCapacity))
                     },
                     Error(e) => {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
                     },
                 },
                 Error(Missing(_)) => {
+                    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                     let _ = channel.try_send(reply, Error(PinAbsent(take name)))
                 },
                 Error(Poisoned(e)) => return Error(Poisoned(e)),
                 Error(Full(_)) => {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, Error(PinCapacity))
                 },
                 Error(e) => {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
                 },
             }
         },
         LiveOpenPin(take name, expected, take reply) => {
             let Some(take snap) = store.pinned(head.db, name) else {
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(reply, Error(PinAbsent(take name)))
                 return Ok(())
             }
             if let Some(want) = expected {
                 let got = store.version(snap)
                 if got != want {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, Error(PinMismatch(want, got)))
                     return Ok(())
                 }
             }
             match store.reader(head.db) {
                 Ok(take reader) => {
+                    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                     let _ = channel.try_send(reply, Ok((take reader, take snap)))
                 },
                 Error(Full(_)) => {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, Error(PinCapacity))
                 },
                 Error(e) => {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, Error(PinStore(store.refusal_name(e))))
                 },
             }

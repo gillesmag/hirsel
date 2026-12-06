@@ -333,6 +333,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     }
                 }
                 let (stream_max, caller_max) = store.stream_caps(head.db)
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(
                     to,
                     StreamTime(
@@ -354,6 +355,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             // closed reply channel, and health is the head's ordinary concern.
             Some(ReadStreamLatest(take ask)) => {
                 if let Ok(latest) = store.stream_latest(head.db, ask.name) {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(ask.to, latest)
                 }
                 continue
@@ -389,10 +391,12 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     if state.closed
                         || option.is_some(staged)
                         || option.is_some(drain_window(latest.read(control.window))) {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = channel.try_send(host_result, Error(AttemptBusy))
                     } else if let Error(
                         take why,
                     ) = start_write_pause(mut state.pause, take work, control) {
+                        // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                         let _ = channel.try_send(host_result, Error(take why))
                     } else {
                         if starting {
@@ -403,6 +407,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                         }
                     }
                 } else {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(host_result, Error(AttemptBusy))
                 }
                 continue
@@ -423,6 +428,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                         state.resuming = true
                     }
                 }
+                // try_send-drop-ok: requester-owned ack; failure means it gave up
                 let _ = channel.try_send(done, ())
                 continue
             },
@@ -457,6 +463,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 if let Error(Store(Poisoned(e))) = exported {
                     return Error(Poisoned(e))
                 }
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(host_result, take exported)
                 continue
             },
@@ -474,10 +481,12 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                         )?
                     }
                 }
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(host_result, head_snapshot(head.db))
                 continue
             },
             Some(DeskCommand(pin, target, take host_result)) => {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(host_result, head_desk(mut head, pin, target))
                 continue
             },
@@ -487,6 +496,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             },
             Some(DeskTimelineStats(take host_result)) => {
                 store.desk_timeline_record(mut head.desk.timeline, head.db)
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(
                     host_result,
                     (
@@ -522,16 +532,19 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 if let Error(Store(Poisoned(e))) = backed {
                     return Error(Poisoned(e))
                 }
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(host_result, take backed)
                 continue
             },
             Some(ReleaseExport(attempt, done)) => {
                 store.release_export(mut head.db, attempt)
+                // try_send-drop-ok: requester-owned ack; failure means it gave up
                 let _ = channel.try_send(done, ())
                 continue
             },
             Some(AdvanceRowExport(scratch, attempt, limit_ms, done)) => {
                 let Some(control) = view drain else {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(done, Error(AttemptBusy))
                     continue
                 }
@@ -539,6 +552,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     || option.is_some(staged)
                     || option.is_some(state.pause)
                     || option.is_some(drain_window(latest.read(control.window))) {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(done, Error(AttemptBusy))
                     continue
                 }
@@ -573,6 +587,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 if release && option.is_some(state.pause) {
                     let _ = resume_row_writes(mut head, mut state, control, attempt)
                 }
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(done, take advanced)
                 continue
             },
@@ -581,6 +596,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     Some(control) => resume_row_writes(mut head, mut state, control, attempt),
                     None => false,
                 }
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(done, resumed)
                 continue
             },
@@ -593,6 +609,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     done: take done,
                 ) = box.unbox(take boxed)
                 let applied = apply_row_round(mut head.db, attempt, take checked, image, approved)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(done, take applied)
                 continue
             },
@@ -604,6 +621,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     answer: take host_result,
                 ) = box.unbox(take command)
                 let reserved = reserve_host_import(mut head.db, take checked, image, fates)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(host_result, take reserved)
                 continue
             },
@@ -613,6 +631,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     answer: take host_result,
                 ) = box.unbox(take command)
                 let kept = keep_host_import(mut head.db, take built)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(host_result, take kept)
                 continue
             },

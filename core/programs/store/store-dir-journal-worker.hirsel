@@ -307,6 +307,7 @@ pub fn log_unit_worker(take input: LogUnitStart) -> Result[(), types.Failure] wa
         // every Written it asks for before its next command.
         let _ = conn.send(notices, WriteFailed(e))
         let _ = conn.send(send, DirBroken(e))
+        // wake-only: a pending wake already wakes the receiver
         let _ = conn.try_send(synced, ())
     }
     take result
@@ -544,6 +545,7 @@ fn log_unit_run(
                 end_due = Some(int.saturating_add(host.mono_ns(clock), interval_ns))
             }
             // After the ack, so a writer woken by this notice finds it.
+            // wake-only: a pending wake already wakes the receiver
             let _ = conn.try_send(synced, ())
             groups += 1
             small_groups = if group_bytes >= cadence_spec.bulk_bytes {

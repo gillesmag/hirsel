@@ -495,6 +495,7 @@ fn relay_step(mut state: RelayState, take message: RelayEvent) waits {
             take work,
         ) => relay_ask_local(mut state, take send, take reply, take work),
         RelayEnd(_, ack) => {
+            // try_send-drop-ok: requester-owned ack; failure means it gave up
             let _ = channel.try_send(ack, ())
         },
         RelayExpired(id) => {
@@ -793,6 +794,7 @@ fn relay_fill(answer: Outcome, mut backing: Bytes) {
 
 fn relay_refuse(to: Sender[RelayResult], take why: Refusal) {
     let payload = relay_encode(Refused(take why))
+    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
     let _ = channel.try_send(
         to,
         Delivered(RelayOutcome(payload: take payload, replayed: false, expires: None, at: None)),
@@ -818,6 +820,7 @@ fn relay_handover(
     let Active(_, _, take to, take timer) = take prior else {
         fail("relay: expected an active send")
     }
+    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
     let _ = channel.try_send(
         to,
         Delivered(RelayOutcome(payload: take block, replayed: replayed, expires: expires, at: at)),

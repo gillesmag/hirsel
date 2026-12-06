@@ -434,6 +434,7 @@ fn reopen[S: codec, M: codec](
     // Each session's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = room.note {
+        // try_send-drop-ok: fresh note channel; this is its first send
         let _ = channel.try_send(
             noting,
             wire_client.Note(to: channel.sender(note.to), value: note.value),
@@ -470,6 +471,7 @@ pub fn notify[S, M](mut room: Membership[S, M], to: Sender[u64], note: u64) -> b
         return false
     }
     if let Some(noting) = room.noting {
+        // try_send-drop-ok: fresh note channel; this is its first send
         let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(to), value: note))
     }
     room.note = Some(wire_client.Note(to: channel.sender(to), value: note))

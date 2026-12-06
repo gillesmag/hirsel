@@ -155,6 +155,7 @@ fn front_drain_outbound(mut group: FrontGroup, out: Sender[FrontIn]) -> bool {
                     return true
                 }
                 if let Some(wanted) = view group.room_wanted {
+                    // wake-only: a pending wake already wakes the receiver
                     let _ = channel.try_send(wanted, ())
                 }
                 asked = true

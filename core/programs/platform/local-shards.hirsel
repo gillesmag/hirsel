@@ -391,6 +391,7 @@ fn watch_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: share
     if let Ok(()) = channel.try_send(deaths, (index, take why)) {
         // Wake-only notice: the death report is already queued in `deaths`; if the actor inbox
         // is full, the actor drains `deaths` right after handling the message already queued.
+        // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(wake, ShardEnded)
     }
 }

@@ -41,6 +41,7 @@ fn emit_health(signal: ObjectHealthSignal, take value: status.Health) {
         let asked = !health_is_working(value)
         latest.publish(signal.value, arc.new(take value))
         if asked {
+            // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(signal.terminal, ())
         }
     }

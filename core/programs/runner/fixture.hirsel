@@ -1190,6 +1190,7 @@ pub fn relay_address(r: Relay) -> Addr {
 
 // Forward credit and publication traffic until a reply carries a call outcome, then lose it.
 pub fn relay_cut(r: Relay) {
+    // try_send-drop-ok: test fixture cut signal; one pending cut is enough
     let _ = channel.try_send(r.cut, ())
 }
 

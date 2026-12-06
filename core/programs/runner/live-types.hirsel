@@ -195,6 +195,7 @@ resource type ReleaseGuard: send {
     wake: Sender[u64],
 } drop(guard) {
     let _ = channel.try_send(guard.to, ReleaseCredit(page_id: guard.page_id, cost: guard.cost))
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(guard.wake, WAKE_RELEASE)
 }
 

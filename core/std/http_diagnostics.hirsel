@@ -27,6 +27,7 @@ pub fn refuse_upgrade(limit: u64, reports: Sender[Note]) -> bool noalloc {
     if limit != 0 {
         return false
     }
+    // try_send-drop-ok: diagnostic report only; no state depends on it
     let _ = channel.try_send(reports, Admission(UpgradeSlots))
     true
 }

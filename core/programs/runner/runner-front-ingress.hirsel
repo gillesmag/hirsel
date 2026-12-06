@@ -269,6 +269,7 @@ pub fn withdraw_front_listener(take control: FrontControl) -> Result[Listener, N
 fn release_front_listener(take intake: FrontIntake, reply: Sender[Listener]) {
     match take intake {
         NetworkListener(take listener) => {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, take listener)
         },
         LocalDials(..) => {},
@@ -1317,6 +1318,7 @@ fn write_place_stream(take job: HostStreamWriter) waits {
     while let Ok(take message) = channel.receive(messages) {
         // Taking `message` made room. A full `events` already wakes the group.
         if let Ok(()) = channel.try_receive(room_wanted) {
+            // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(events, LinkRoom)
         }
         let Ok(size) = std.codec.encoded_len(codec, message) else {
@@ -1719,6 +1721,7 @@ fn run_front_group(
                     active_writers: group.active_writers,
                     refusing: group.refusing,
                 )
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(reply, take sample)
                 true
             },

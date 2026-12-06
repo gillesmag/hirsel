@@ -57,6 +57,7 @@ fn alarm[E: send](take job: Alarm[E]) waits {
     loop {
         let at = order.min(next, pending)
         host.sleep_until(c, at)
+        // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(inbox, notify(Tick))
         if at == 18446744073709551615 {
             return

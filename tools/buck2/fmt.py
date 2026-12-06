@@ -8,7 +8,8 @@ and the std operation index must match the code. Workflows must pass the pinned 
 Buck test target must reach a hosted lane on landed code or be declared in tools/ci/reach.toml
 (tools/check_ci_reach.py). Changed source files must fit
 their line limits, cleaned specs must stay free of revision history,
-production sources must keep test code out, and platform decisions
+production sources must keep test code out and justify discarded try_sends and
+unbounded reads (tools/check_bug_classes.py), and platform decisions
 must be exhaustive on the target with host `cfg`s only in host seams. A Rust change
 must pass the Apple target checks (tools/apple_check.py). The Darwin runtime
 must link against the shipped link kit when archive or link-kit inputs change.
@@ -55,6 +56,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'tools'), str(ROOT / 'tools/buck2')]
 from check_boundaries import check as check_boundaries
+from check_bug_classes import check as check_bug_classes
 from check_ci_reach import check as check_ci_reach
 from check_pool_budgets import check as check_pool_budgets
 from check_file_lengths import check_changed as check_file_lengths
@@ -655,6 +657,7 @@ STAGES = (
     Stage('repo hygiene', preflight(lambda: check_repo_hygiene(ROOT))),
     Stage('spec narration', preflight(lambda: check_spec_narration(ROOT, blocking=True))),
     Stage('boundaries', preflight(lambda: check_boundaries(ROOT))),
+    Stage('bug classes', preflight(lambda: check_bug_classes(ROOT))),
     Stage('workflows', preflight(lambda: check_workflows(ROOT))),
     Stage('pool budgets', preflight(lambda: check_pool_budgets(ROOT))),
     Stage('notices', preflight(lambda: check_notices())),

@@ -1152,6 +1152,7 @@ fn supervise_ingress_loop(
                             declarations,
                             arc.new(EdgeProjection(table: Some(edge_names(committed)))),
                         )
+                        // wake-only: a pending wake already wakes the receiver
                         let _ = channel.try_send(names_changed, ())
                     }
                     if let Some(e) = view running_edge {
@@ -1183,6 +1184,7 @@ fn supervise_ingress_loop(
     // D; at D whatever is left is closed.
     let deadline = int.saturating_add(host.mono_ns(clock), EDGE_STOP_GRACE_NS)
     for stop in edge_stops {
+        // try_send-drop-ok: one-shot stop; the first one is enough
         let _ = channel.try_send(stop, deadline)
     }
     if let Some(take h2) = take edge_h2 {

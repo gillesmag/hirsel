@@ -36,6 +36,7 @@ type ParkRelay: send {
 // calls before it waits again.
 fn relay_parks(take relay: ParkRelay) -> () waits {
     while let Ok(()) = channel.receive(relay.notices) {
+        // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(relay.to, ParkWake)
     }
 }

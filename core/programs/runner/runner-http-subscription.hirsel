@@ -272,6 +272,7 @@ fn offer_content(owner: Joiner, take notice: Notice) -> Offered {
     }
     let delivered = offer(owner.to, take notice)
     if let Took = delivered {} else {
+        // try_send-drop-ok: capacity is reserved for every outstanding return
         let _ = channel.try_send(credit.refund, ())
     }
     take delivered
@@ -929,7 +930,9 @@ fn http_stream_loop(
     guard: Option[std.stream_watch.Guard],
 ) -> CloseCause waits {
     let (refund, available): (Sender[()], Receiver[()]) = channel.new(2u64)
+    // try_send-drop-ok: fresh cap-2 credit channel; this fills its two tokens
     let _ = channel.try_send(refund, ())
+    // try_send-drop-ok: fresh cap-2 credit channel; this fills its two tokens
     let _ = channel.try_send(refund, ())
     let mut join_ports = Some(take ports)
     let mut credit = Some(HttpBatchCredit(
@@ -1004,6 +1007,7 @@ fn http_stream_loop(
                 if sending != 0u64 {
                     held -= sending
                     sending = 0u64
+                    // try_send-drop-ok: returns a token this batch took; cap 2 holds both tokens
                     let _ = channel.try_send(refund, ())
                     http_stream_progress(owner)
                 }
@@ -1362,6 +1366,7 @@ fn stream_close_cause(latched: Option[CloseCause], observed: CloseCause) -> Clos
 }
 
 fn http_stream_progress(owner: HttpOwner) {
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(owner.progress, ())
     let _ = try_input(owner.publisher, Drained)
 }

@@ -407,6 +407,7 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](
             deque.push_back(mut drive.retries, (retry, id))
             // Yield to an inbox turn, then scan for other ready rows or arm a timer.
             // A full inbox already guarantees another turn.
+            // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(drive.to, HeadContinue)
             return Ok(false)
         },
@@ -875,6 +876,7 @@ fn watch_granted[J: send](take watched: WatchedJob[J]) -> Outcome waits {
         },
         // The waiter's channel holds this note and the cut's.
         HttpGrant(to) => {
+            // try_send-drop-ok: the waiter's channel holds this note and the cut's
             let _ = channel.try_send(
                 to,
                 GrantFinished(

@@ -602,6 +602,7 @@ resource type CreditEpoch: send {
     epoch: u64,
     releases: Sender[CreditRelease],
 } drop(lease) {
+    // try_send-drop-ok: capacity is reserved for every outstanding return
     let _ = channel.try_send(lease.releases, CreditLeft(lease.epoch))
 }
 
@@ -943,6 +944,7 @@ fn shared_released[C: send](mut shared: WireShared[C], take filled: List[CreditR
         shared.settling = map.new()
     }
     list.clear(mut batch)
+    // try_send-drop-ok: buffer recycling; a full pool drops the spare buffer
     let _ = channel.try_send(shared.reuse, take batch)
 }
 
@@ -978,6 +980,7 @@ fn shared_allocate[C: send](
             wire_slot,
             job,
         ): (Sender[ServiceAllocationJob[C]], Receiver[ServiceAllocationJob[C]]) = channel.new(1u64)
+        // try_send-drop-ok: fresh cap-1 slot; this is its only send
         let _ = channel.try_send(
             wire_slot,
             ServiceAllocationJob(service: take owned, plan: take plan),
@@ -1008,6 +1011,7 @@ fn shared_apply_call[C: send](
             wire_slot,
             held,
         ): (Sender[WireCallJob[C]], Receiver[WireCallJob[C]]) = channel.new(1u64)
+        // try_send-drop-ok: fresh cap-1 slot; this is its only send
         let _ = channel.try_send(wire_slot, take job)
         isolate(
             scoped fn() -> Option[AppliedCall[C]] {

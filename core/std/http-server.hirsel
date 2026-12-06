@@ -1148,11 +1148,13 @@ fn handle[S: send, E: send, P: shareable + send](
                 ) = box.unbox(take boxed)
                 // Finish any downstream interim head before the upload becomes cancellable.
                 if let Error(e) = begin_body(mut b) {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(to, Error(e))
                     continue
                 }
                 let mut source = take loan
                 source.body = Some(take b)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(to, Ok(take source))
                 b = result.unwrap(channel.receive(restored))
                 b.abandoned_upload = b.abandoned_upload || b.decoder.state != Finished
@@ -1183,6 +1185,7 @@ fn handle[S: send, E: send, P: shareable + send](
                     Some(take pipe),
                 ))
                 // HEAD and pre-head refusals skip the callback.
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(answers, Skip)
             },
             _ => break,

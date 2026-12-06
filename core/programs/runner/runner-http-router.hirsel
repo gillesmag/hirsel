@@ -1021,6 +1021,7 @@ resource type ClaimCompletionSignal: send {
     sent: bool
 } drop(completion) {
     if !completion.sent {
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
         let _ = channel.try_send(completion.to, Error(Rejected))
     }
 }
@@ -1045,6 +1046,7 @@ fn claim_job_reply[G: send](take work: (ClaimJob[G], ClaimCompletionSignal)) wai
     let (take job, take signal) = take work
     let mut completion = take signal
     let outcome = run_http_claim(take job)
+    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
     let _ = channel.try_send(completion.to, take outcome)
     completion.sent = true
 }

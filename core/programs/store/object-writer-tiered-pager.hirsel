@@ -127,6 +127,7 @@ fn run_tiered_pager(take launch: pager.TieredPagerStart) waits {
         // dropped kick loses no demand (§13.3a).
         if let Ok(take command) = channel.try_receive(writer) {
             tiered_pager_handle(mut input, mut private_cache, mut warm, owner, opened, take command)
+            // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(notify, ())
             continue
         }
@@ -179,6 +180,7 @@ fn tiered_pager_handle(
         },
         PagerPoint(demand, answer) => {
             let delivered = tiered_pager_point(mut input, mut private_cache, owner, demand)
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(answer, take delivered)
         },
         PagerReserve(amount, answer) => {
@@ -186,6 +188,7 @@ fn tiered_pager_handle(
                 mut private_cache,
                 pager.TieredReaderGrant(store: owner, opened: opened, pin_bytes: amount),
             )
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(answer, take reserved)
         },
         PagerIndex(request, answer) => {
@@ -202,6 +205,7 @@ fn tiered_pager_handle(
                 ) => history.refresh_missing_capture(client, op_ms, owner, observed),
                 PagerLocal(..) => Error(Foreign),
             }
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(answer, take result)
         },
         PagerKick => (),
@@ -216,14 +220,17 @@ fn tiered_pager_handle(
                     Error(_) => None,
                 }
             }
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(answer, take body)
         },
         PagerWarmup(take answer) => {
             if !warm.active {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(answer, warm.report)
             } else if let Ok(()) = list.try_reserve(mut warm.waiters, 1) {
                 list.push(mut warm.waiters, take answer)
             } else {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(answer, warm.report)
             }
         },

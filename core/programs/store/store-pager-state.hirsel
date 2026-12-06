@@ -177,6 +177,7 @@ pub fn send_parked_demand(mut state: PagerState) {
         Ok(()) => {
             state.parked.entries[k].answer = Some(take delivered)
             if let Some(requests) = state.pager {
+                // wake-only: a pending wake already wakes the receiver
                 let _ = channel.try_send(requests, PagerKick)
             }
         },

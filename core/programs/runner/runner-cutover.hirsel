@@ -187,6 +187,7 @@ fn end_write_pause(
         let _ = task.cancel_join(take timer)
         store.release_export(mut db, id)
         if let Some(CutoverWork(result_to: host_result, ..)) = take work {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(host_result, Error(take why))
         }
         let _ = channel.send(control.events, WritesResumed)
@@ -235,6 +236,7 @@ fn pause_progress[G: send, H: shareable + inert + send](
     match take committed {
         Ok(version) => {
             let _ = replace(mut pause, None)
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(host_result, Ok((version, waiting)))
             Ok(true)
         },
@@ -245,16 +247,19 @@ fn pause_progress[G: send, H: shareable + inert + send](
             if row_build {
                 end_write_pause(mut head.db, mut pause, control, Drift)
             }
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(host_result, Error(Drift))
             Ok(false)
         },
         Error(Store(Poisoned(e))) => {
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(host_result, Error(Store(Poisoned(e))))
             Error(Poisoned(e))
         },
         Error(take why) => {
             latest.publish(control.cut.root, arc.share(control.cut.stopped))
             pause = Some(take active)
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(host_result, Error(take why))
             end_write_pause(mut head.db, mut pause, control, AttemptBusy)
             Ok(false)

@@ -113,6 +113,7 @@ fn weak_notice_senders(weak: Option[WeakPublisher]) -> List[Sender[WeakNotice]] 
 
 fn weak_notify_strong(notices: List[Sender[WeakNotice]]) {
     for outlet in notices {
+        // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(outlet, StrongChanged)
     }
 }
@@ -122,6 +123,7 @@ fn weak_publish(p: WeakPublisher, head: history.HistoryHead, created: u64, seq: 
         p.progress,
         arc.new(LevelProgress(epoch: head.pair.epoch, position: created, seq)),
     )
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(p.commands, WakeLevels)
 }
 

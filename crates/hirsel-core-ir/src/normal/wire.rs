@@ -541,6 +541,7 @@ macro_rules! rows {
                     let hash = match out.abi_closures {
                         Some(closures) => closures[self.0 as usize].expect("ABI shape hash"),
                         None => super::metered_closure_hash(
+                            // unbounded-ok: hashes a module this process built
                             out.module.module, TypeId(self.0), ClosureKind::Abi, &Debit::unlimited()
                         ).expect("unmetered ABI closure"),
                     };

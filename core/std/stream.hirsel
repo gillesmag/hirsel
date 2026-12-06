@@ -1867,8 +1867,8 @@ fn drive_stream[P: send](
     let signal = http.stream_signal(control)
     let (units, writes): (Sender[Unit], Receiver[Unit]) = channel.new(1)
     let (give, take_credit): (Sender[()], Receiver[()]) = channel.new(2)
-    let _ = channel.try_send(give, ())
-    let _ = channel.try_send(give, ())
+    let _ = channel.try_send(give, ()) // try_send-drop-ok: fills a fresh cap-2 channel
+    let _ = channel.try_send(give, ()) // try_send-drop-ok: fills a fresh cap-2 channel
     let mut queue: List[Piece] = list.with_capacity(2)
     let check_bytes = stream_watch.probe_bytes(guard)
     let writing = Writer(
@@ -2050,7 +2050,7 @@ fn drive_stream[P: send](
                 if fixed {
                     idle_until = At(c, clock.deadline_after_ms(now, ms))
                 }
-                let _ = channel.try_send(give, ())
+                let _ = channel.try_send(give, ()) // try_send-drop-ok: returns a taken token
             },
             Sent(ControlSent) => {
                 busy = false

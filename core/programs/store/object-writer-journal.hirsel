@@ -463,6 +463,7 @@ fn object_journal_loop(
                 if let Some(publisher) = lane.weak {
                     weak_notify_strong(publisher.notices)
                 }
+                // wake-only: a pending wake already wakes the receiver
                 let _ = channel.try_send(input.synced, ())
                 if lane.failed_polls != 0 {
                     lane.failed_polls = 0
@@ -496,6 +497,7 @@ fn object_journal_loop(
                                 ) {
                                     return Ok(())
                                 }
+                                // wake-only: a pending wake already wakes the receiver
                                 let _ = channel.try_send(input.synced, ())
                             }
                         }
@@ -648,6 +650,7 @@ fn object_journal_loop(
                                         history.register_head(lane.register).checkpoint.seq,
                                 ),
                             )
+                            // wake-only: a pending wake already wakes the receiver
                             let _ = channel.try_send(input.synced, ())
                         }
                         if missing {
@@ -973,6 +976,7 @@ fn object_journal_worker(take input: ObjectJournalTask) -> Result[(), types.Fail
         }
         let _ = channel.send(acks, ObjectBroken(clone(problem)))
         weak_notify_strong(weak_wakes)
+        // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(synced, ())
     }
     take failure

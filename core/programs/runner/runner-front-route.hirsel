@@ -165,6 +165,7 @@ type PlaceWaiters {
 
 fn answer_place_waiters(take waiting: PlaceWaiters, stopped: bool) {
     for (_, reply) in waiting.replies {
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
         let _ = channel.try_send(
             reply,
             if stopped {
@@ -184,6 +185,7 @@ fn serve_place_waiters(key: Bytes, entry: PlaceEntry, mut waiting: Map[Bytes, Pl
     let mut kept: List[(Option[u64], Sender[PlaceAnswer])] = list.new()
     for (reader, reply) in parked.replies {
         if let Some(take answer) = live_place(key, entry, reader) {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, take answer)
         } else {
             list.push(mut kept, (reader, channel.sender(reply)))
@@ -222,6 +224,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
             AdmitEdge(take request) => {
                 let mut claim = take request
                 let result = claim_edge_slot(mut counters, mut claim)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(claim.reply, take result)
             },
             RegisterChallenge(take token, take answer) => {
@@ -235,6 +238,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     Some(found) => Some((clone(found) : Bytes)),
                     None => None,
                 }
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(reply, take answer)
             },
             RegisterPlace(take key, origin, role, take port) => {
@@ -329,10 +333,12 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     None => None,
                 }
                 if let Some(take answer) = live {
+                    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                     let _ = channel.try_send(reply, take answer)
                     continue
                 }
                 if !option.is_some(seek) {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, PlaceUnknown)
                     continue
                 }

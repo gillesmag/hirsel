@@ -215,6 +215,7 @@ fn follower_apply_task(take initial: FollowerApplyStart) waits {
         initial.tasks,
         initial.funding,
     )
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(initial.service, Sweep)
 }
 

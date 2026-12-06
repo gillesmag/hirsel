@@ -56,6 +56,7 @@ fn receive_frames(take work: ReceiveFrames) waits {
     let mut r = take input
     let co: std.codec.Codec[JournalData] = std.codec.of()
     let Some(Bind(hi, lo, epoch, asked)) = journal_read(mut r, co, SLOT_HEADER_BYTES) else {
+        // try_send-drop-ok: requester-owned ack; failure means it gave up
         let _ = channel.try_send(done, ())
         return
     }
@@ -69,6 +70,7 @@ fn receive_frames(take work: ReceiveFrames) waits {
                     ) => channel.try_send(binding, SlotBinding(store: id, epoch, inc)),
                     _ => {
                         let _ = channel.send(ready, (take first, take acks))
+                        // try_send-drop-ok: requester-owned ack; failure means it gave up
                         let _ = channel.try_send(done, ())
                         return
                     },
@@ -94,6 +96,7 @@ fn receive_frames(take work: ReceiveFrames) waits {
             }
         }
     }
+    // try_send-drop-ok: requester-owned ack; failure means it gave up
     let _ = channel.try_send(done, ())
 }
 
@@ -128,6 +131,7 @@ fn receive_reports(take work: ReceiveReports) waits {
             break
         }
     }
+    // try_send-drop-ok: requester-owned ack; failure means it gave up
     let _ = channel.try_send(done, ())
 }
 
@@ -150,6 +154,7 @@ fn send_decisions(take work: SendDecisions) waits {
             }
         }
     }
+    // try_send-drop-ok: requester-owned ack; failure means it gave up
     let _ = channel.try_send(done, ())
 }
 

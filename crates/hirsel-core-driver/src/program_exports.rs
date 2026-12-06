@@ -153,6 +153,7 @@ fn placement(product: &CheckProduct, entry: &DefPath) -> io::Result<Option<Place
         module,
         root,
         |p| product.index.supplied_by_toolchain(p),
+        // unbounded-ok: walks the check product's in-memory module
         &hirsel_core_ir::decode::Debit::unlimited(),
     )
     .map_err(|reason| io::Error::other(format!("Serve placement: {reason:?}")))?;

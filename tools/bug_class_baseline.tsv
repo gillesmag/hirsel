@@ -1,0 +1,224 @@
+# Unjustified sites known on main. Delete a row when its site is fixed or justified.
+# rule	path	call	owner: what a dropped send or an unbounded read loses
+try-send-drop	core/programs/platform/local-shards.hirsel	conn.try_send(to, PinAnswered(guard.req, take answer))	Runtime: PinAnswered: the pin answer to the waiting shard
+try-send-drop	core/programs/platform/local-shards.hirsel	conn.try_send(guard.done, PinTaskDone(guard.req))	Runtime: PinTaskDone: the shard never learns the pin task ended
+try-send-drop	core/programs/platform/local.hirsel	channel.try_send(w, Up(string.from(name)))	Runtime: Up/Down watcher event: the watcher misses a program load or unload
+try-send-drop	core/programs/platform/local.hirsel	channel.try_send(w, Down(take unloaded))	Runtime: Up/Down watcher event: the watcher misses a program load or unload
+try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send(done, ConnectRouteErr(op_id, attempt_id, take err))	S&R: Connect* completion: the actor never learns the connect finished
+try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send( done, ConnectOk(op_id, attempt_id, take handshaked, take resolved_route), )	S&R: Connect* completion: the actor never learns the connect finished
+try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))	S&R: Connect* completion: the actor never learns the connect finished
+try-send-drop	core/programs/runner/live-queue.hirsel	channel.try_send(a.cmd_done_tx, cmd_bytes)	S&R: command byte release: queue credit never returns
+try-send-drop	core/programs/runner/live-types.hirsel	channel.try_send(guard.to, ReleaseCredit(page_id: guard.page_id, cost: guard.cost))	S&R: ReleaseCredit: page credit never returns
+try-send-drop	core/programs/runner/runner-front-edge.hirsel	channel.try_send(lease.closed, lease.id)	S&R: lease close: the lease owner never frees the lease
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h1.hirsel	channel.try_send(port, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-h2.hirsel	channel.try_send(p, RelayGone(leg_id))	Runtime (V-B1 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-front-h2.hirsel	channel.try_send(group.events, SharedReady)	Runtime (V-B1 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-front-h3.hirsel	channel.try_send(p, RelayGone(leg_id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-front-ingress.hirsel	channel.try_send(tx, H1LegClosed(conn, serial))	S&R: LegClosed: the connection never frees the leg
+try-send-drop	core/programs/runner/runner-front-ingress.hirsel	channel.try_send(tx, H2Cmd(conn, H2LegClosed(stream)))	S&R: LegClosed: the connection never frees the leg
+try-send-drop	core/programs/runner/runner-front-ingress.hirsel	channel.try_send(tx, H3LegClosed(conn, stream))	S&R: LegClosed: the connection never frees the leg
+try-send-drop	core/programs/runner/runner-front-ingress.hirsel	channel.try_send(origin, H1GuardVerdict(conn_id, serial, verdict))	S&R: H1GuardVerdict: the connection waits on a verdict that never comes
+try-send-drop	core/programs/runner/runner-front-ingress.hirsel	channel.try_send(origin, H1GuardVerdict(conn_id, serial, None))	S&R: H1GuardVerdict: the connection waits on a verdict that never comes
+try-send-drop	core/programs/runner/runner-front-ingress.hirsel	channel.try_send(origin, H1GuardVerdict(conn_id, serial, None))	S&R: H1GuardVerdict: the connection waits on a verdict that never comes
+try-send-drop	core/programs/runner/runner-front-mux.hirsel	channel.try_send(owner, H2Cmd(conn, H2LegClosed(stream)))	S&R: H2 LegClosed/WorkDone: the stream slot is never freed
+try-send-drop	core/programs/runner/runner-front-mux.hirsel	channel.try_send(inbox, H3LegClosed(conn, stream))	S&R: H3 LegClosed/WorkDone: the stream slot is never freed
+try-send-drop	core/programs/runner/runner-front-mux.hirsel	channel.try_send(owner, H2Cmd(conn, H2WorkDone(stream)))	S&R: H2 LegClosed/WorkDone: the stream slot is never freed
+try-send-drop	core/programs/runner/runner-front-mux.hirsel	channel.try_send(inbox, H3WorkDone(conn, stream))	S&R: H3 LegClosed/WorkDone: the stream slot is never freed
+try-send-drop	core/programs/runner/runner-front-route.hirsel	channel.try_send(port, ToPlace(Hint(at)))	S&R: ToPlace/HandedClient: the place loses an order or a handed client
+try-send-drop	core/programs/runner/runner-front-route.hirsel	channel.try_send( port, ToPlace(ReaderHoldFrom(take caller, take request)), )	S&R: ToPlace/HandedClient: the place loses an order or a handed client
+try-send-drop	core/programs/runner/runner-front-route.hirsel	channel.try_send( port, HandedClient(LocalClient(take dial, take cfg, Ingress, None), at), )	S&R: ToPlace/HandedClient: the place loses an order or a handed client
+try-send-drop	core/programs/runner/runner-front-route.hirsel	channel.try_send(held.orders, HintPlace(clone(key), at))	S&R: HintPlace: the held route loses a placement hint
+try-send-drop	core/programs/runner/runner-front-route.hirsel	channel.try_send(route.orders, HoldPlace(clone(key), route.origin, take request))	S&R: HoldPlace: the route loses a hold order
+try-send-drop	core/programs/runner/runner-front-session.hirsel	channel.try_send(tail, Observe)	S&R: Observe: the tail misses an observation
+try-send-drop	core/programs/runner/runner-front-session.hirsel	channel.try_send(to, Traffic(ReaderHoldFrom(take caller, take request)))	S&R: Traffic(ReaderHoldFrom): the reader hold is lost
+try-send-drop	core/programs/runner/runner-front-write.hirsel	channel.try_send(port, ToPlace(take msg))	S&R: ToPlace: the place loses a written message
+try-send-drop	core/programs/runner/runner-front-write.hirsel	channel.try_send(leg.port, RelayGone(leg.id))	S&R: RelayGone: the relay leg is never released
+try-send-drop	core/programs/runner/runner-head-calls.hirsel	channel.try_send(front, take frame)	S&R: front frame: the client loses a response frame
+try-send-drop	core/programs/runner/runner-host-wire.hirsel	channel.try_send(sent, ())	S&R: sent ack: the sender never learns the frame went out
+try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(entry.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
+try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(entry.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
+try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(kept.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
+try-send-drop	core/programs/runner/runner-lifecycle.hirsel	channel.try_send(guard.to, SessionEnding(guard.id, Draining))	S&R: SessionEnding: the session never learns it is draining
+try-send-drop	core/programs/runner/runner-live-writer.hirsel	channel.try_send(to, LiveWriter(head: channel.sender(head_to)))	S&R: LiveWriter handle: the requester never gets the writer
+try-send-drop	core/programs/runner/runner-local-status.hirsel	channel.try_send(to, phase)	S&R: phase: the status watcher misses a phase change
+try-send-drop	core/programs/runner/runner-mint.hirsel	channel.try_send(lease.returned, take job)	S&R: returned job: the mint lease pool loses a job
+try-send-drop	core/programs/runner/runner-place-http.hirsel	channel.try_send(hold.released, FrontReleased)	S&R: FrontReleased: the front hold is never released
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(serve_to, ServeWake)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(finish_to, ())	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadFinish)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( announce_probe, PlaceChargeProbe( serve: channel.sender(serve_to), publisher: share_post(pub_to), front: replace(mut front_control, None), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( app_to, order.min( std.clock.deadline_after_ms(started, bounds.grace_ms), std.clock.deadline_after_ms(started, app_drain_ms), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, PauseDeadline(0u64))	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(serve_to, ServeWake)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadContinue)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadContinue)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(serve_to, ServeStart)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(done, ())	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(serve_to, ServeWake)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadContinue)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, ArchivePolicyCommand(take request))	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(request.answer, Error("Store is not awaiting acceptance"))	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(serve_to, ServeWake)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(serve_to, ServeWake)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(to, StopRequested(RequestedStop))	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send( told, Admit(who: minted, round: latest.handle(rounds.round)), )	S&R: Admit: a reader misses its admission round
+try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send( told, Admit(who: 0u64, round: latest.handle(rounds.round)), )	S&R: Admit: a reader misses its admission round
+try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send(to, RelayTold(id, take released))	S&R: RelayTold: the relay never learns its release
+try-send-drop	core/programs/runner/runner-reader-relay.hirsel	channel.try_send(credits, LegCredit(epoch, grant))	S&R: LegCredit/LegCreditGone: leg credit is lost
+try-send-drop	core/programs/runner/runner-reader-relay.hirsel	channel.try_send(credits, LegCreditGone)	S&R: LegCredit/LegCreditGone: leg credit is lost
+try-send-drop	core/programs/runner/runner-reader-relay.hirsel	channel.try_send(credits, LegCreditGone)	S&R: LegCredit/LegCreditGone: leg credit is lost
+try-send-drop	core/programs/runner/runner-reader.hirsel	channel.try_send(front, take frame)	S&R: front frame: the client loses a response frame
+try-send-drop	core/programs/runner/runner-room-local.hirsel	channel.try_send( to, RoomHandle( link: copy_room_link(link), publisher: share_post(pub_to), config: clone(c), caller: clone(caller), rooms: arc.share(rooms), ), )	S&R: RoomHandle: the requester never gets the room handle
+try-send-drop	core/programs/runner/runner-room-local.hirsel	channel.try_send(m.owner.link.relay, Back(m.owner.id, take filled))	S&R: Back: the relay never gets its buffer back
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(lease.relay, RoomGone(lease.id, token))	S&R: RoomGone: the relay keeps a dead room lease
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(link.relay, Desk(box.new(take desk)))	S&R: Desk: the relay loses a desk
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, Enter(owner.id, take room_seat))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(relay, RoomPost(id, take carrier))	S&R: RoomPost: a posted room message is lost
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, Ring(owner.id, token))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, RoomGone(owner.id, token))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, RoomMessage(owner.id, take block))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(owner.link.relay, Back(owner.id, take buffer))	S&R: Enter/Ring/RoomGone/RoomMessage: room traffic is lost
+try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(rooms.link.relay, Back(rooms.id, take buffer))	S&R: Back: the relay never gets its buffer back
+try-send-drop	core/programs/runner/runner-room-relay.hirsel	channel.try_send(out, ClosedDesk(take removed))	S&R: ClosedDesk: the owner never learns a desk closed
+try-send-drop	core/programs/runner/runner-wire-io.hirsel	channel.try_send(note, value)	S&R: note value: the caller misses a wire note
+try-send-drop	core/programs/runner/runner-wire-io.hirsel	channel.try_send(note, value)	S&R: note value: the caller misses a wire note
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(completion.to, RowEnded(completion.id, 0u64))	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(taken, ())	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( control.head, HoldReaderCapture(box.new(ReaderHoldAdmission(request: take request))), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( reply, (place_charge_free(), table_charge, owner_count, quiet), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(applied, ())	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(reply, map.len(refusing) + map.len(site_workers))	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send(front_taken, ())	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( leave, SessionPool(to: take regenerate_to, wake: channel.sender(to)), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-listener.hirsel	channel.try_send( announce, PlaceChargeProbe( serve: channel.sender(to), publisher: share_post(to_publisher), front: None, ), )	Runtime (V-B3 in flight): in-flight fix; not reclassified here
+try-send-drop	core/programs/runner/runner-wire-owner.hirsel	channel.try_send( report, host.mono_ns(row.turn.turn_route.clock), )	S&R: turn report: the owner misses a turn timing report
+try-send-drop	core/programs/runner/runner-wire-owner.hirsel	channel.try_send(relay.sent, ())	S&R: sent ack: the relay never learns the frame went out
+try-send-drop	core/programs/runner/runner.hirsel	channel.try_send(to, OwnerLeft(latest.read(lease.identity).number))	S&R: OwnerLeft: the lease holder never learns the owner left
+try-send-drop	core/programs/runner/wire_client.hirsel	channel.try_send(note.to, note.value)	S&R: note value: the caller misses a wire note
+try-send-drop	core/programs/runner/wire_client.hirsel	channel.try_send(shut, (high << 8u16) | low)	S&R: close code: the peer never gets the shutdown code
+try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(link.bell, link.slot)	S&R: bell slot/report: the stream slot or report is lost
+try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(link.reports, take report)	S&R: bell slot/report: the stream slot or report is lost
+try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(reports, take report)	S&R: bell slot/report: the stream slot or report is lost
+try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(bell, slot)	S&R: bell slot/report: the stream slot or report is lost
+try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
+try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
+try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
+try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
+try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
+try-send-drop	core/programs/store/object-writer-health.hirsel	channel.try_send(output, take message)	S&R: health message: the health watcher misses a message
+try-send-drop	core/programs/store/object-writer-journal.hirsel	channel.try_send(input.notices, Written)	S&R: Written: the head waits on a Written that never comes
+try-send-drop	core/programs/store/object-writer-tiered-pager.hirsel	channel.try_send(waiter, warm.report)	S&R: warm report: a waiter never gets its warm report
+try-send-drop	core/programs/store/store-api-scrub.hirsel	channel.try_send(tour.damage, DamagedPack(seq))	S&R: DamagedPack/DamagedSegment: scrub damage goes unreported
+try-send-drop	core/programs/store/store-api-scrub.hirsel	channel.try_send(tour.damage, DamagedSegment(seq))	S&R: DamagedPack/DamagedSegment: scrub damage goes unreported
+try-send-drop	core/programs/store/store-archive.hirsel	channel.try_send(control, ArchiveStop)	S&R: ArchiveStop: the archive never stops
+try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(returned, ())	S&R: returned/Written: buffer return or write notice is lost
+try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(returned, ())	S&R: returned/Written: buffer return or write notice is lost
+try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(notices, Written)	S&R: returned/Written: buffer return or write notice is lost
+try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(notices, Written)	S&R: returned/Written: buffer return or write notice is lost
+try-send-drop	core/programs/store/store-journal-state.hirsel	conn.try_send(state.written_send, WriteFailed(e))	S&R: WriteFailed: the writer never learns the write failed
+try-send-drop	core/programs/store/store-journal-status.hirsel	conn.try_send(journal.dir_written_send(directory), notice)	S&R: write notice requeue: a write notice is lost
+try-send-drop	core/programs/store/store-journal-status.hirsel	channel.try_send(object_writer.write_notice_sender(queue), notice)	S&R: write notice requeue: a write notice is lost
+try-send-drop	core/programs/store/store-sim-levels.hirsel	channel.try_send( active.notices[weaker], WeakSynced(slot_index, progress.seq), )	S&R: WeakSynced: a weaker level misses a sync
+try-send-drop	core/std/http-body.hirsel	channel.try_send(permit.control.inbox, ReadDone(permit.control.slot))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-body.hirsel	channel.try_send(credit.returned, ())	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-body.hirsel	channel.try_send(source.returned, take wire)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(completion.done, completion.slot)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(completion.wake, EndNotice)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, ReadGranted(allowed))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, accepted)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, allowed)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, allowed)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
+try-send-drop	core/std/http-serving.hirsel	channel.try_send(to, Home(take own))	Compiler: Home: the owner never gets its connection state back
+try-send-drop	core/std/http-serving.hirsel	channel.try_send(to, Home(unbind_planned(take state)))	Compiler: Home: the owner never gets its connection state back
+try-send-drop	core/std/http-serving.hirsel	channel.try_send(to, Home(take back))	Compiler: Home: the owner never gets its connection state back
+try-send-drop	core/std/http_client-duplex.hirsel	channel.try_send(w.events, Wrote(take outcome))	Compiler: Wrote: the writer outcome is lost
+try-send-drop	core/std/http_fetch.hirsel	channel.try_send(lease.back, Retire)	Compiler: Retire: the pool never retires the lease
+try-send-drop	core/std/http_fetch.hirsel	channel.try_send(job.back, Dialed(job.id))	Compiler: Dialed: the pool never learns the dial finished
+try-send-drop	core/std/stream.hirsel	channel.try_send(handle.inbox, Stop)	Compiler: Stop: the stream never stops
+try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, AuthTerminal(take event, until))	Compiler: wire unit: the stream loses an auth or failure unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, AuthRefusal)	Compiler: wire unit: the stream loses an auth or failure unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, FirstFailure(take response, take gate))	Compiler: wire unit: the stream loses an auth or failure unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, Refusal)	Compiler: wire unit: the stream loses an auth or failure unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, Heartbeat)	Compiler: wire unit: the stream loses an auth or failure unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(active.wire.units, Terminal(deadline))	Compiler: wire unit: the stream loses an auth or failure unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(units, AuthRefusal)	Compiler: wire unit: the stream loses an auth, head or refusal unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(units, Refusal)	Compiler: wire unit: the stream loses an auth, head or refusal unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(units, Head)	Compiler: wire unit: the stream loses an auth, head or refusal unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(units, Refusal)	Compiler: wire unit: the stream loses an auth, head or refusal unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(units, Data(take item, order.min(cap, transfer_end), relay))	Compiler: wire unit: the stream loses an auth, head or refusal unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(units, Terminal(order.min(deadline, transfer_end)))	Compiler: wire unit: the stream loses an auth, head or refusal unit
+try-send-drop	core/std/stream.hirsel	channel.try_send(units, Heartbeat)	Compiler: wire unit: the stream loses an auth, head or refusal unit
+try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, ServingEnded)	Runtime: ServingEnded/Stop: the service misses a lifecycle event
+try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, Stop)	Runtime: ServingEnded/Stop: the service misses a lifecycle event
+try-send-drop	deploy/front/front_service.hirsel	channel.try_send(events, ServingEnded)	Runtime: ServingEnded/Stop: the service misses a lifecycle event
+try-send-drop	deploy/front/front_serving.hirsel	channel.try_send(own.slot, take lease)	Runtime: own slot: the serving lease is never returned
+try-send-drop	deploy/front/front_serving.hirsel	channel.try_send(own.slot, take back)	Runtime: own slot: the serving lease is never returned
+unbounded-read	crates/hirsel-core-driver/src/code_admission/closure.rs	Ok(Recipe::decode(&bytes, &Debit::unlimited())?)	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/reservation.rs	.read(key.kind, &object, &Debit::unlimited())	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	match read_stored_object(store, kind, object, &Debit::unlimited()) {	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	&Debit::unlimited(),	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	read_verified(file, kind, object, &Debit::unlimited())	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	read_verified(file, kind, object, &Debit::unlimited())	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	read_verified(file, kind, object, &Debit::unlimited())	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	&Debit::unlimited(),	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	&Debit::unlimited(),	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	&Debit::unlimited(),	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/types.rs	pack.unpack_body(entry, pair.body.len, &Debit::unlimited())?	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/verdict.rs	Annex::read_frame(&raw, functions, &Debit::unlimited())	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/code_admission/verdict.rs	self.place_bodies_with(&Debit::unlimited())	Runtime (V-09): admission decodes store bytes without a budget
+unbounded-read	crates/hirsel-core-driver/src/foreign_archive.rs	let mut symbols = self.definitions(&Debit::unlimited())?;	Compiler: reads foreign archive symbols without a budget
+unbounded-read	crates/hirsel-core-driver/src/installation/prepared.rs	let budget = Debit::unlimited();	Runtime: decodes installed groups without a budget
+unbounded-read	crates/hirsel-core-driver/src/installation/prepared/projections.rs	let group = Group::decode(bytes, &Debit::unlimited())?;	Runtime: decodes installed groups without a budget
+unbounded-read	crates/hirsel-core-driver/src/native_archive.rs	let mut symbols = foreign.definitions(&hirsel_core_ir::decode::Debit::unlimited())?;	Compiler: reads foreign archive symbols without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image.rs	self.serving_recipe_with_budget(&Debit::unlimited())	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image.rs	&Debit::unlimited(),	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image/runtime.rs	let decoded = normal::decode(&bytes, &Debit::unlimited()).map_err(AdmissionError::from)?;	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image/runtime.rs	serving_recipe_from_root(root, &recipe, placement, &body, &annex, &Debit::unlimited())	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image/runtime.rs	let decoded = normal::decode(&body_bytes, &Debit::unlimited()).map_err(|e| e.to_string())?;	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image/runtime.rs	let annex = Annex::decode(&annex_bytes, &decoded.module, &Debit::unlimited())	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image/runtime.rs	&Debit::unlimited(),	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_image/runtime.rs	Group::decode(&bytes, &Debit::unlimited()).map_err(|e| e.to_string())	Runtime: decodes stored place bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/place_members.rs	&Debit::unlimited(),	Runtime: decodes stored member bodies without a budget
+unbounded-read	crates/hirsel-core-driver/src/recipe_unit.rs	let mut module = normal::decode(&body, &Debit::unlimited())	Runtime: decodes a stored recipe body without a budget
+unbounded-read	crates/hirsel-core-driver/src/recipe_unit.rs	&Debit::unlimited(),	Runtime: decodes a stored recipe body without a budget
+unbounded-read	crates/hirsel-core-driver/src/release_publication.rs	&Debit::unlimited(),	Compiler: decodes release groups without a budget
+unbounded-read	crates/hirsel-core-driver/src/release_publication.rs	let decoded = Group::decode(bytes, &Debit::unlimited())	Compiler: decodes release groups without a budget
+unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	&Debit::unlimited(),	Compiler: reads sealed foreign archives without a budget
+unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	let mut symbols = sealed.definitions(&Debit::unlimited())?;	Compiler: reads sealed foreign archives without a budget
+unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	&Debit::unlimited(),	Compiler: reads sealed foreign archives without a budget
+unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	sealed.definitions(&Debit::unlimited())?;	Compiler: reads sealed foreign archives without a budget
+unbounded-read	crates/hirsel-core-ir/src/normal/packed.rs	let unlimited = Debit::unlimited();	Compiler: packs bodies without a budget; input trust unconfirmed
+unbounded-read	crates/hirsel-core-ir/src/normal/packed.rs	let unlimited = Debit::unlimited();	Compiler: packs bodies without a budget; input trust unconfirmed
+unbounded-read	crates/hirsel-pkg/src/registry_fetch.rs	let mut payload = read_optional(&path, u64::MAX)?;	Compiler (V-23): reads a fetched registry payload of any size
+unbounded-read	crates/hirsel-pkg/src/registry_fetch.rs	payload = read_optional(&path, u64::MAX)?;	Compiler (V-23): reads a fetched registry payload of any size

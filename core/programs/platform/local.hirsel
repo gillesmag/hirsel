@@ -404,6 +404,7 @@ fn stop_kid(mut k: Kid) {
     k.stopping = true
     // The stop is the `()` sent; a closed connection alone ends the Place as a failure.
     if let Some(take stopping) = replace(mut k.stop, None) {
+        // try_send-drop-ok: one-shot stop; the first one is enough
         let _ = conn.try_send(stopping, ())
     }
 }

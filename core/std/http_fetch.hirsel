@@ -45,6 +45,7 @@ resource type Lease: send {
 } drop(lease) {
     let _ = channel.try_send(lease.back, Retire)
     // A full queue already holds an event that drains the returns.
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(lease.wake, Wake)
 }
 
@@ -422,6 +423,7 @@ fn coordinate(take setup: Coordinator) waits {
 }
 
 fn refuse(take c: Checkout, take e: http_client.FetchError) {
+    // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
     let _ = channel.try_send(c.reply, Refused(take e))
 }
 
@@ -459,10 +461,12 @@ fn dialed(mut co: Coordinator, mut dials: List[Dial], id: u64) waits {
         Ok(Ok(take conn)) => lease_out(mut co, take site, take conn, false, take reply),
         Ok(Error(take e)) => {
             co.live -= 1
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(reply, Refused(take e))
         },
         Error(_) => {
             co.live -= 1
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, Refused(Busy))
         },
     }
@@ -489,6 +493,7 @@ fn lease_out(
         },
         Error((_, _)) => {
             co.live -= 1
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, Refused(Busy))
         },
     }
@@ -609,6 +614,7 @@ fn start_dial(mut co: Coordinator, mut dials: List[Dial], take c: Checkout) {
         ) => list.push(mut dials, Dial(id, job: take t, site: take site, reply: take reply)),
         Error((_, _)) => {
             co.live -= 1
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(reply, Refused(Busy))
         },
     }
@@ -616,6 +622,7 @@ fn start_dial(mut co: Coordinator, mut dials: List[Dial], take c: Checkout) {
 
 fn alarm(take a: Alarm) waits noalloc {
     host.sleep_until(a.clock, a.at)
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(a.wake, Wake)
 }
 
@@ -809,6 +816,7 @@ fn open(
 fn dial_task(take job: DialJob) -> Result[http_client.Connection, http_client.FetchError] waits {
     let opened = open(job.net, job.clock, job.trust, job.presenting, job.site, job.deadline)
     let _ = channel.try_send(job.back, Dialed(job.id))
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(job.wake, Wake)
     opened
 }
@@ -853,6 +861,7 @@ fn park(take lease: Lease) {
         wake: take wake,
     ) = take lease
     if let Ok(()) = channel.try_send(back, Park(take site, take conn)) {
+        // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(wake, Wake)
     }
 }

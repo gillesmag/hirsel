@@ -77,6 +77,7 @@ fn run_connect_job(take job: ConnectJob) waits {
             },
             Error(take err) => {
                 let _ = channel.try_send(done, ConnectRouteErr(op_id, attempt_id, take err))
+                // wake-only: a pending wake already wakes the receiver
                 let _ = channel.try_send(wake, WAKE_COMPLETION)
                 return
             },
@@ -93,6 +94,7 @@ fn run_connect_job(take job: ConnectJob) waits {
             let _ = channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))
         },
     }
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(wake, WAKE_COMPLETION)
 }
 
@@ -225,6 +227,7 @@ fn ring_ui[B: shareable + send, P: send](mut a: ActorState[B, P]) {
     }
     a.output_published_this_round = false
     if let Some((to, note)) = view a.wake_channel {
+        // wake-only: a pending wake already wakes the receiver
         let _ = channel.try_send(to, note)
     }
     if a.wake_detached {
@@ -939,6 +942,7 @@ fn actor_main[B: shareable + send, P: send](take seed: ActorSeed[B, P]) -> Close
     let mut c = match client.client_offline(tasks, child_budget, take dest, keys, take cred) {
         Ok(take made) => take made,
         Error(Underfunded(shortage)) => {
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(ready_tx, Error(Underfunded(shortage)))
             return CloseReport(
                 final_state: StateClosed(SessionClosed),
@@ -950,6 +954,7 @@ fn actor_main[B: shareable + send, P: send](take seed: ActorSeed[B, P]) -> Close
             )
         },
         Error(_) => {
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(
                 ready_tx,
                 Error(InvalidLimits(string.from("client offline init failed"))),
@@ -1022,6 +1027,7 @@ fn actor_main[B: shareable + send, P: send](take seed: ActorSeed[B, P]) -> Close
     )
     emit_notice(mut a, ConnectionChanged(StateOpen, None), true)
     ring_ui(mut a)
+    // try_send-drop-ok: requester-owned reply; failure means it gave up
     let _ = channel.try_send(ready_tx, Ok(()))
     if a.auto_connect {
         start_connect(mut a)
@@ -1302,7 +1308,9 @@ pub fn release[P: send](take p: Held[P]) {
 
 pub fn close[B: shareable + send, P: send](take s: Session[B, P]) -> CloseReport waits {
     let Session(stop_tx: take stop_tx, actor_wake: take wake_tx, actor: take actor, ..) = take s
+    // try_send-drop-ok: one-shot stop; the first one is enough
     let _ = channel.try_send(stop_tx, ())
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(wake_tx, WAKE_STOP)
     match task.join(take actor) {
         Ok(take report) => take report,
@@ -1353,6 +1361,7 @@ fn send_command[B: shareable + send, P: send](
         Ok(()) => {
             s.cmd_inflight_slots += 1u64
             s.cmd_inflight_bytes += arg_bytes
+            // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(s.actor_wake, WAKE_COMMAND)
             Ok(())
         },

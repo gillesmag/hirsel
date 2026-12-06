@@ -643,6 +643,7 @@ fn wire_owner_reader_event[C: send](
         ReaderRelayOpened(take relay) => {
             row.work.state.opening.hello_deadline = None
             if !row.transport.closing {
+                // wake-only: a pending wake already wakes the receiver
                 let _ = channel.try_send(relay.begin, ())
                 row.work.state.writes.reader_relay = Some(box.new(take relay))
                 if row.turn.deferred.held_credit {

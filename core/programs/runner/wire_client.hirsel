@@ -385,6 +385,7 @@ fn write(take seed: Write) -> () waits {
         let (opcode, take b) = match channel.receive(from) {
             Ok(Send(take f)) => (2u8, frame_bytes(f)),
             Ok(RoomSet(sub, take state, take done)) => {
+                // try_send-drop-ok: requester-owned ack; failure means it gave up
                 let _ = channel.try_send(done, ())
                 let f: runner.Frame = Set(sub, clone(latest.read(state).value))
                 (2u8, frame_bytes(f))

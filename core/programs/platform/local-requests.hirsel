@@ -409,6 +409,7 @@ fn put_marks(mut a: Actor, id: u64, take m: Marks) {
         for (_, to) in watchers {
             // Wake-only notice: marks hold cumulative counts, so a full channel already has a
             // pending wake and a closed channel means the watcher left.
+            // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(to, ())
         }
     }

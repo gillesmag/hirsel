@@ -711,6 +711,7 @@ fn reconnect(mut c: Client, within_ms: u64) -> Result[(), CallError] waits {
     // Each connection's reader gets the registration before it reads a frame.
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = c.note {
+        // try_send-drop-ok: fresh note channel; this is its first send
         let _ = channel.try_send(
             noting,
             wire_client.Note(to: channel.sender(note.to), value: note.value),
@@ -1027,6 +1028,7 @@ pub fn notify(mut c: Client, to: Sender[u64], note: u64) -> bool {
         return false
     }
     if let Some(noting) = c.noting {
+        // try_send-drop-ok: fresh note channel; this is its first send
         let _ = channel.try_send(noting, wire_client.Note(to: channel.sender(to), value: note))
     }
     c.note = Some(wire_client.Note(to: channel.sender(to), value: note))
@@ -1779,6 +1781,7 @@ pub fn client_attach(
     }
     let (noting, notes): (Sender[wire_client.Note], Receiver[wire_client.Note]) = channel.new(1u64)
     if let Some(note) = c.note {
+        // try_send-drop-ok: fresh note channel; this is its first send
         let _ = channel.try_send(
             noting,
             wire_client.Note(to: channel.sender(note.to), value: note.value),

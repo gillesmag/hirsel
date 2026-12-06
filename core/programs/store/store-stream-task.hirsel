@@ -89,6 +89,7 @@ type StreamTimer: send {
 fn stream_timer(take job: StreamTimer) waits {
     let StreamTimer(c, at, bell: take bell) = take job
     host.sleep_until(c, at)
+    // wake-only: a pending wake already wakes the receiver
     let _ = conn.try_send(bell, STREAM_POLL_RING)
 }
 
@@ -545,6 +546,7 @@ fn stream_gather(
                 SlotAttach(hi, lo, epoch, take place_prefix, take answers) => {
                     let store = types.StoreKey(hi, lo)
                     if map.contains(s.removed, store) {
+                        // try_send-drop-ok: requester-owned reply; failure means it gave up
                         let _ = conn.try_send(answers, SlotLatched(Superseded))
                         stream_reap_slot(mut s, i)
                         break

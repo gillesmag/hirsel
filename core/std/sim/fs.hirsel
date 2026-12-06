@@ -1851,6 +1851,7 @@ fn serve_with(
                     },
                     ArmStop(after, scope, fired: take fired) => {
                         if let Some(take prev) = replace(mut stop_fired, None) {
+                            // try_send-drop-ok: armer's one-shot result; failure means it gave up
                             let _ = channel.try_send(prev, false)
                         }
                         stop_at = Some((after, scope))
@@ -1859,6 +1860,7 @@ fn serve_with(
                     },
                     Disarm => {
                         if let Some(take prev) = replace(mut stop_fired, None) {
+                            // try_send-drop-ok: armer's one-shot result; failure means it gave up
                             let _ = channel.try_send(prev, false)
                         }
                         stop_at = None
@@ -1887,6 +1889,7 @@ fn serve_with(
                     if armed_ops == stop_target {
                         stopped = true
                         if let Some(take fired) = replace(mut stop_fired, None) {
+                            // try_send-drop-ok: armer's one-shot result; failure means it gave up
                             let _ = channel.try_send(fired, true)
                         }
                         let r: DirReply = match op {
@@ -1929,6 +1932,7 @@ fn serve_with(
         request(mut fs, mut session, mut plan, modified, mut s, take call)
     }
     if let Some(take prev) = replace(mut stop_fired, None) {
+        // try_send-drop-ok: armer's one-shot result; failure means it gave up
         let _ = channel.try_send(prev, false)
     }
     for (_, file) in session.files {

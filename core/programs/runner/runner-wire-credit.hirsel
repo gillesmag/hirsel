@@ -57,6 +57,7 @@ resource type WireScratch: send {
     epoch: u64,
     byte_count: u64,
 } drop(scratch) {
+    // try_send-drop-ok: capacity is reserved for every outstanding return
     let _ = channel.try_send(scratch.to, ScratchReleased(scratch.epoch, scratch.byte_count))
 }
 
@@ -68,6 +69,7 @@ resource type CreditPart: send {
     reply_max: u32,
 } drop(part) {
     // The return channel has one slot for each half of every outstanding item.
+    // try_send-drop-ok: capacity is reserved for every outstanding return
     let _ = channel.try_send(
         part.to,
         CallReleased(ReleasedCall(

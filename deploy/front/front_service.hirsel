@@ -195,6 +195,7 @@ fn serve(
                     Ok(epoch) => "ok \(epoch)\n",
                     Error(error) => "error \(front_reload.describe(error))\n",
                 }
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(reply, take line)
             },
             Stop => break,
@@ -206,7 +207,9 @@ fn serve(
     }
     front_reload.stop(mut coordinator)
     let deadline = clock.deadline_after_ms(host.mono_ns(c), 2000)
+    // try_send-drop-ok: one-shot stop; the first one is enough
     let _ = channel.try_send(stop_origin, deadline)
+    // try_send-drop-ok: one-shot stop; the first one is enough
     let _ = channel.try_send(stop_readiness, deadline)
     let _ = std.task.cancel_join(take listener)
     let _ = std.task.cancel_join(take signal)

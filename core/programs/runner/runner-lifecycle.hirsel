@@ -390,6 +390,7 @@ fn spend_arrival(mut bucket: AdmissionBucket, now: u64) -> bool {
 resource type SessionCredit: send {
     returned: Sender[()]
 } drop(credit) {
+    // try_send-drop-ok: capacity is reserved for every outstanding return
     let _ = channel.try_send(credit.returned, ())
 }
 
@@ -435,6 +436,7 @@ fn admission_owner(take owner: AdmissionOwner) waits {
         } else {
             None
         }
+        // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
         let _ = channel.try_send(request.answer, take grant)
     }
 }
@@ -520,6 +522,7 @@ fn start_session_open(
         ..,
     ) = take opening
     if !allowed || option.is_none(seat_position(state.admissions, owner)) {
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
         let _ = channel.try_send(waiting, Unavailable)
         return
     }
@@ -529,6 +532,7 @@ fn start_session_open(
         decision: Unavailable,
     )
     if let Error(_) = channel.try_send(state.head, OpenSession(box.new(take request))) {
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
         let _ = channel.try_send(waiting, Unavailable)
         return
     }
@@ -563,6 +567,7 @@ fn finish_session_open(
             } else {
                 let _ = seat_remove(mut state.capacity, owner)
             }
+            // try_send-drop-ok: requester-owned reply; failure means it gave up
             let _ = channel.try_send(waiting, decision)
         },
         Closing(reason) => {
@@ -859,6 +864,7 @@ fn run_http_sessions(take hub: HttpSessionHub) waits {
                         continue
                     }
                 }
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(ask.answer, false)
             },
             SessionOpening(

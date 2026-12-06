@@ -231,6 +231,7 @@ fn level_world_loop(take input: LevelStart) -> List[LevelEvent] waits {
             }
         }
     }
+    // wake-only: a pending wake already wakes the receiver
     let _ = channel.try_send(input.ready, ())
     let mut opens: List[object_writer.LevelOpen] = list.new()
     let mut events: List[LevelEvent] = list.new()
@@ -245,6 +246,7 @@ fn level_world_loop(take input: LevelStart) -> List[LevelEvent] waits {
             },
             MarkLevel(label, take response) => {
                 level_event(mut events, "", 0, Mark(label), input.clock)
+                // try_send-drop-ok: requester-owned ack; failure means it gave up
                 let _ = channel.try_send(response, ())
             },
             EndLevels => break,

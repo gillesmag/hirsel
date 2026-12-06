@@ -248,6 +248,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
         match take e {
             MeasurePublisher(reply) => {
                 staged = take previous
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(
                     reply,
                     (place_charge_free(), list.len(joined), list.len(b.subs.by_session.rows)),
@@ -383,6 +384,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                 relay = take pending
             },
             RoomRounds(to) => {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(to, latest.handle(rounds.round))
             },
             Joined(take j) => {

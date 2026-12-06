@@ -204,6 +204,7 @@ fn tail_deliver(
 ) waits {
     match take reply {
         ChannelRead(to) => {
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
             let _ = channel.try_send(to, take answer)
         },
         WireRead(sub, to) => {
@@ -410,6 +411,7 @@ fn tail_run(mut t: Tail, inbox: Receiver[TailInput]) waits {
             },
             Ok(AdmitWire(bookmark, due, take to)) => {
                 let answer = tail_admit_wire(mut t, bookmark, due)
+                // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
                 let _ = channel.try_send(to, take answer)
                 false
             },

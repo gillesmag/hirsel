@@ -221,6 +221,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
     let drain = latest.new(take root)
     let _stopping: Option[Task[()]] = match take stop {
         Some(take input) => if let Some(take pending) = pending_stop(input) {
+            // try_send-drop-ok: fresh channel with room for every pending entry
             let _ = channel.try_send(to, take pending)
             None
         } else {
@@ -422,6 +423,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         let pool = match channel.try_receive(pool_from) {
             Ok(take found) => {
                 let serving_pool = copy_session_pool(found)
+                // try_send-drop-ok: returns the value just received from this channel
                 let _ = channel.try_send(pool_to, take found)
                 Some(take serving_pool)
             },
@@ -442,6 +444,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         match task.try_spawn(tasks, bytes n_place, take job, run) {
             Ok(take running) => Some(take running),
             Error((_, take unfunded)) => {
+                // try_send-drop-ok: requester-owned reply; failure means it gave up
                 let _ = channel.try_send(
                     unfunded.request.answer,
                     PlaceInstallRefused(InstallCapacity),

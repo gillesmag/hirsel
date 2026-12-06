@@ -223,6 +223,7 @@ fn serve_bind_reader[G: send](take seed: (BindReader[G], Sender[BindReader[G]]))
             },
             None => false,
         }
+        // try_send-drop-ok: requester-owned reply; failure means it gave up
         let _ = channel.try_send(probe.reply, allowed)
     }
 }

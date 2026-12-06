@@ -315,6 +315,7 @@ fn local_event(mut m: LocalMember, take message: WireEvent) {
     match take input {
         FromRunner(take notice) => {
             local_notice(mut m, take notice)
+            // wake-only: a pending wake already wakes the receiver
             let _ = channel.try_send(m.progress, ())
             let _ = try_input(m.handle.publisher, Drained)
         },
