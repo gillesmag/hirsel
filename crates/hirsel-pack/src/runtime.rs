@@ -96,6 +96,8 @@ fn malformed_str(m: Malformed) -> &'static str {
     match m {
         Malformed::Magic => "malformed module magic",
         Malformed::Header => "malformed module header",
+        Malformed::Geometry => "malformed module geometry",
+        Malformed::Blocks => "malformed module blocks",
         Malformed::Sections => "malformed module sections",
         Malformed::Imports => "malformed module imports",
         Malformed::TextFixups => "malformed module text fixups",
@@ -173,22 +175,17 @@ unsafe fn load_by_key(
             unsafe { *out_word = u64::from(row) };
             4
         }
-        Err(Refusal::Unbound(hash)) => {
-            // SAFETY: caller provides 32-byte `out_bytes`.
-            unsafe { ptr::copy_nonoverlapping(hash.0.as_ptr(), out_bytes, 32) };
-            5
-        }
         Err(Refusal::Fixup(index)) => {
             // SAFETY: caller provides writable `out_word`.
             unsafe { *out_word = u64::from(index) };
-            6
+            5
         }
-        Err(Refusal::NoEntry) => 7,
-        Err(Refusal::Capacity) => 8,
-        Err(Refusal::Quarantined) => 9,
-        Err(Refusal::NotPrelinked) => 10,
+        Err(Refusal::NoEntry) => 6,
+        Err(Refusal::Capacity) => 7,
+        Err(Refusal::Quarantined) => 8,
+        Err(Refusal::NotPrelinked) => 9,
         // The host withheld publication; `code.hirsel` has no closer answer than this.
-        Err(Refusal::Unsupported | Refusal::Unsynchronized) => 11,
+        Err(Refusal::Unsupported | Refusal::Unsynchronized) => 10,
     }
 }
 

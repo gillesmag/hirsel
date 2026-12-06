@@ -244,21 +244,21 @@ impl Cx<'_, '_, '_> {
         let to = self.result_slot(PlaceTy::Declared(res_id), n);
         let join = self.new_block(&[]);
         let ok_block = self.new_block(&[]);
-        // 11 LoadError cases (tags 1..=11 -> variant cases 0..=10).
-        let err_blocks: Vec<BlockId> = (0..11).map(|_| self.new_block(&[])).collect();
-        let mut arm_list = Vec::with_capacity(11);
+        // 10 LoadError cases (tags 1..=10 -> variant cases 0..=9).
+        let err_blocks: Vec<BlockId> = (0..10).map(|_| self.new_block(&[])).collect();
+        let mut arm_list = Vec::with_capacity(10);
         arm_list.push(hirsel_core_ir::SwitchArm {
             value: 0,
             edge: self.edge(ok_block, &[]),
         });
-        for (case_idx, &blk) in err_blocks.iter().enumerate().take(10) {
+        for (case_idx, &blk) in err_blocks.iter().enumerate().take(9) {
             arm_list.push(hirsel_core_ir::SwitchArm {
                 value: (case_idx + 1) as u64,
                 edge: self.edge(blk, &[]),
             });
         }
         let arms = PoolRange::push(&mut self.b.pools.arms, arm_list);
-        let otherwise = self.edge(err_blocks[10], &[]);
+        let otherwise = self.edge(err_blocks[9], &[]);
         self.end(
             Terminator::Switch {
                 value: tag,
@@ -285,10 +285,10 @@ impl Cx<'_, '_, '_> {
         }
         self.jump(join, &[], n);
 
-        // LoadError cases 0..=10:
+        // LoadError cases 0..=9:
         // 0: NotAdmitted, 1: Malformed(String), 2: Mismatch(String), 3: Import(u32),
-        // 4: Unbound(Inline[u8, 32]), 5: Fixup(u32), 6: NoEntry, 7: Capacity,
-        // 8: Quarantined, 9: NotPrelinked, 10: Unsupported
+        // 4: Fixup(u32), 5: NoEntry, 6: Capacity, 7: Quarantined, 8: NotPrelinked,
+        // 9: Unsupported
         for (case_idx, blk) in err_blocks.into_iter().enumerate() {
             self.start(blk);
             self.inst(
@@ -333,7 +333,7 @@ impl Cx<'_, '_, '_> {
                             n,
                         );
                     }
-                    3 | 5 => {
+                    3 | 4 => {
                         let word = self.read_bits(out_word_slot, Ty::Scalar(Scalar::U64), n);
                         let narrowed = self.value(Ty::Scalar(Scalar::U32));
                         self.inst(
@@ -353,23 +353,6 @@ impl Cx<'_, '_, '_> {
                             }],
                             Ty::Scalar(Scalar::U32),
                             narrowed,
-                            n,
-                        );
-                    }
-                    4 => {
-                        let dst = self.address(
-                            AddressBase::Address(err),
-                            &[Step::CaseField { case: 4, field: 0 }],
-                            PlaceTy::Declared(bytes32_id),
-                            n,
-                        );
-                        let len = self.konst(Ty::Scalar(Scalar::U64), 32, n)?;
-                        self.inst(
-                            Inst::Copy {
-                                to: dst,
-                                from: out_bytes_slot,
-                                bytes: len,
-                            },
                             n,
                         );
                     }

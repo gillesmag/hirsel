@@ -240,9 +240,12 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
     )
     .unwrap();
     assert_eq!(retained.clone().encode(), streamed.encode());
+    // The data cells start at the page past the slots, 936 bytes into the band past
+    // them; a 64-byte constant takes the 72-byte class (8, 16, 24, 32, 40, 56, 72).
+    let (base, cell) = (4096 - hirsel_mod::SLOTS, 72);
     assert_eq!(
         retained.data.len(),
-        payload.len(),
+        base + cell,
         "identical private rodata sections must share one canonical data slot"
     );
     assert_eq!(retained.text_fixups.len(), 2);
@@ -294,11 +297,15 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
     .unwrap();
     assert_eq!(
         layout.refusal(),
-        Some("a deduplicated constant section changed")
+        Some("a constant changed, and its bytes key its cell")
     );
-    assert_eq!(relinked.data.len(), payload.len() * 2);
-    assert_eq!(&relinked.data[..64], &payload);
-    assert_eq!(&relinked.data[64..128], &changed_payload);
+    assert_eq!(relinked.data.len(), base + 2 * cell);
+    let mut held = [
+        &relinked.data[base..base + 64],
+        &relinked.data[base + cell..][..64],
+    ];
+    held.sort();
+    assert_eq!(held, [&payload[..], &changed_payload[..]]);
 
     // 4. ELF SHF_MERGE sections are explicitly skipped (not deduplicated).
     let merge0 = make_member(ENTRY, Some("helper"), &payload, false, true, 0x90);
@@ -306,7 +313,7 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
     let merge_img = link(header(), &[&merge0, &merge1], &root(), vec![], None).unwrap();
     assert_eq!(
         merge_img.data.len(),
-        payload.len() * 2,
+        base + 2 * cell,
         "ELF SHF_MERGE sections must not be deduplicated"
     );
 
@@ -316,7 +323,7 @@ fn private_rodata_constants_dedupe_skipping_shf_merge_and_keeping_layout_edit_so
     let glob_img = link(header(), &[&glob0, &glob1], &root(), vec![], None).unwrap();
     assert_eq!(
         glob_img.data.len(),
-        payload.len() * 2,
+        base + 2 * cell,
         "global rodata sections must not be deduplicated"
     );
 }

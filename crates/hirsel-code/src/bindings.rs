@@ -73,9 +73,8 @@ impl Installed {
             .collect();
         let activator = module
             .spans()
-            .enumerate()
-            .find(|(i, _)| module.name(*i) == hirsel_mod::ACTIVATOR)
-            .map(|(_, span)| span.start as usize)
+            .find(|(_, name)| *name == hirsel_mod::ACTIVATOR)
+            .map(|(span, _)| span.start as usize)
             .ok_or(Refusal::NoEntry)?;
         let candidates: Box<[_]> = module
             .binding_candidates()

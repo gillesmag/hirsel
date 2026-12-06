@@ -961,7 +961,7 @@ pub unsafe fn run_worker(compiler: hirsel_core_ids::CompilerIdentity) -> i32 {
             hirsel_mod::Mask::PROVIDER,
             BAND_BYTES,
             INSTALLED_BYTES,
-            hirsel_compiler::DEFAULT_RETIRED_BYTES,
+            RETIRED_BYTES,
         ))
         .map_err(|refused| format!("{refused:?}"))?;
         let notices = orders.try_clone().and_then(Board::new);
@@ -993,3 +993,7 @@ const POOL_BYTES: u64 = 256 << 20;
 /// largest band (`hirsel_code::Loader::new` refuses more than 1 GiB).
 const BAND_BYTES: usize = 1 << 30;
 const INSTALLED_BYTES: u64 = 1 << 30;
+/// The code a switch may leave retired while live references hold it. A Place's dev
+/// image places its cells at edit density, two to four times its packed size, so a
+/// switch retires a 50-70 MB image where the release default allows 64 MiB in all.
+const RETIRED_BYTES: u64 = 256 << 20;

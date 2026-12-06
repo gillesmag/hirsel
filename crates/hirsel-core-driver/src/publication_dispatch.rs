@@ -125,6 +125,7 @@ fn prepare_publication_call(
         coreir: request.module_root(),
         text_align: 64,
         data_align: 64,
+        density: options.backend.density(),
     };
     let site_bytes =
         crate::native_entry::encode_module_sources(&sources).map_err(NativeStop::Link)?;

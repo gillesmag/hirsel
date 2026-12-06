@@ -22,6 +22,7 @@ pub fn link_slab(
         coreir: zero,
         text_align: 0,
         data_align: 0,
+        density: hirsel_mod::Density::Packed,
     };
     let root = Root {
         role: hirsel_mod::EntryRole::Program,

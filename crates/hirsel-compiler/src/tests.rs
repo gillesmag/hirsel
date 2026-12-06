@@ -73,6 +73,7 @@ fn module(target: Target) -> Vec<u8> {
             coreir: ContentHash([3; 32]),
             text_align: 64,
             data_align: 64,
+            density: hirsel_mod::Density::Packed,
         },
         text: vec![0xc3],
         data: vec![],

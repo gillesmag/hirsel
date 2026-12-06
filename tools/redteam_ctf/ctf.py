@@ -119,8 +119,8 @@ def tamper(module, plan):
         return bytes(data)
     if kind == 'grow':          # `amount` zero bytes appended
         return bytes(data) + bytes(amount)
-    if kind == 'length':        # section `amount`'s length field set to the largest u32
-        at = 132 + 8 * amount
+    if kind == 'length':        # band `amount`'s length (0 text, 1 data) set to the largest u32
+        at = 136 + 4 * amount
         data[at:at + 4] = b'\xff\xff\xff\xff'
         return bytes(data)
     if kind == 'noise':         # the magic, then `amount` bytes of a fixed hash stream

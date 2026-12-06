@@ -117,17 +117,13 @@ impl<'a> Module<'a> {
     fn fixed_data(&self, start: usize, len: usize) -> Result<&'a [u8], Malformed> {
         let end = start.checked_add(len).ok_or(Malformed::Entries)?;
         let data = self.data().get(start..end).ok_or(Malformed::Entries)?;
-        if !data.is_empty() {
-            let fixups = self.sections[4].as_chunks::<{ crate::FIXUP }>().0;
-            // Every data fixup occupies exactly eight bytes.
-            let next =
-                fixups.partition_point(|r| u64::from(super::u32_at(r, 0)) + 8 <= start as u64);
-            if fixups
-                .get(next)
-                .is_some_and(|r| (super::u32_at(r, 0) as usize) < end)
-            {
-                return Err(Malformed::Entries);
-            }
+        // Every data fixup occupies exactly eight bytes.
+        if !data.is_empty()
+            && self
+                .data_fixups_near(start..end)
+                .any(|f| f.site as usize + 8 > start && (f.site as usize) < end)
+        {
+            return Err(Malformed::Entries);
         }
         Ok(data)
     }

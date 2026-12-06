@@ -6,7 +6,7 @@ use super::{
     Cohort, ContentHash, Image, ImageEntries, Loader, Refusal, Shared, Slab, State, TARGET, WINDOW,
     Window, fixup, host,
 };
-use hirsel_mod::{Import, Module};
+use hirsel_mod::Module;
 use host::Access;
 use std::ptr::null_mut;
 use std::sync::Arc;
@@ -134,20 +134,10 @@ impl Loader {
         let shared = &*self.0;
         let config = &shared.config;
         let cause_owner_row = hirsel_mod::row("hirsel_core_cause_owner");
-        let mut cause_owner_slots = Vec::new();
+        // Row `r`'s slot is the data word at `8 * r`.
         let mut slots = Vec::with_capacity(module.imports().len());
-        for (slot_index, import) in module.imports().enumerate() {
-            slots.push(match import {
-                Import::Row(row) => {
-                    if cause_owner_row == Some(row) {
-                        cause_owner_slots.push(slot_index);
-                    }
-                    (config.row)(row).ok_or(Refusal::Import(row))?
-                }
-                Import::Instance(instance) => {
-                    (config.instance)(&instance).ok_or(Refusal::Unbound(instance))?
-                }
-            });
+        for row in module.imports() {
+            slots.push((row, (config.row)(row).ok_or(Refusal::Import(row))?));
         }
         let descriptions = super::descriptors::directory(module)?;
         let bindable = super::descriptors::bindable(module)?;
@@ -187,8 +177,9 @@ impl Loader {
             slab,
         };
         let (t, d) = (shared.text(at), shared.data(words));
-        for (slot, address) in data.as_chunks_mut().0.iter_mut().zip(&slots) {
-            *slot = (*address as u64).to_le_bytes();
+        for &(row, address) in &slots {
+            let at = 8 * row as usize;
+            data[at..at + 8].copy_from_slice(&(address as u64).to_le_bytes());
         }
         fixup::apply(
             TARGET.arch(),
@@ -208,8 +199,8 @@ impl Loader {
             _ => None,
         };
         if let Some(handle) = cause_data {
-            for slot_index in cause_owner_slots {
-                let at = 8 * slot_index;
+            if let Some(row) = cause_owner_row.filter(|row| slots.iter().any(|s| s.0 == *row)) {
+                let at = 8 * row as usize;
                 data[at..at + 8].copy_from_slice(&(handle.slot_addr as u64).to_le_bytes());
             }
         }

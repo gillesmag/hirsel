@@ -57,7 +57,7 @@ fn unread_notices_close_the_host_instead_of_hanging() {
                 hirsel_mod::Mask::PROVIDER,
                 BAND_BYTES,
                 INSTALLED_BYTES,
-                hirsel_compiler::DEFAULT_RETIRED_BYTES,
+                RETIRED_BYTES,
             ))
             .unwrap(),
             board: Arc::new(Mutex::new(Board::new(notices).unwrap())),
@@ -365,7 +365,7 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             hirsel_mod::Mask::PROVIDER,
             BAND_BYTES,
             INSTALLED_BYTES,
-            hirsel_compiler::DEFAULT_RETIRED_BYTES,
+            RETIRED_BYTES,
         ))
         .unwrap();
         let mut host = Host {

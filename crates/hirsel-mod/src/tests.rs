@@ -1,58 +1,116 @@
 use crate::{
-    Backend, Entry, Fixup, Header, Image, Import, Kind, Malformed, Module, NO_DESCRIPTOR, ROWS,
-    Span,
+    BLOCK, Backend, Density, Entry, Fixup, Header, Image, Kind, Malformed, Module, ModuleFile,
+    NO_DESCRIPTOR, ROWS, SLOTS, Span,
 };
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::Target;
+use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
 fn put(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// One x86-64 Linux module laid out by hand from the PACK-2 tables: 16 bytes of text,
-/// one import slot and one data word, one fixup each way, one entry named `f`.
+// The hand layout of `sample` from the v2 tables: the 136-byte head, eighteen geometry
+// words, eight block digests, then each section padded to eight bytes.
+const GEOMETRY: usize = 136;
+const TABLE: usize = GEOMETRY + 18 * 4;
+const TEXT: usize = TABLE + 8 * 32;
+const DATA: usize = TEXT + 16;
+const IMPORTS: usize = DATA + SLOTS + 8;
+const TEXT_FIXUPS: usize = IMPORTS + 8;
+const DATA_FIXUPS: usize = TEXT_FIXUPS + 16;
+const ENTRIES: usize = DATA_FIXUPS + 16;
+const SPANS: usize = ENTRIES + 80;
+const NAMES: usize = SPANS + 16;
+const END: usize = NAMES + 8;
+
+/// The digest of one block, restated from the format.
+fn block(section: u32, offset: usize, bytes: &[u8]) -> [u8; 32] {
+    ContentHash::of_parts(
+        "hirsel.mod.v2.block",
+        [
+            &section.to_le_bytes()[..],
+            &0u32.to_le_bytes(),
+            &(offset as u64).to_le_bytes(),
+            &(bytes.len() as u32).to_le_bytes(),
+            bytes,
+        ],
+    )
+    .0
+}
+
+/// Write the block table of a module with `sample`'s layout.
+fn seal(b: &mut [u8]) {
+    let blocks = [
+        (0, TEXT, DATA),
+        (1, DATA, IMPORTS),
+        (2, IMPORTS, TEXT_FIXUPS),
+        (3, TEXT_FIXUPS, DATA_FIXUPS),
+        (4, DATA_FIXUPS, ENTRIES),
+        (5, ENTRIES, SPANS),
+        (6, SPANS, NAMES),
+        (7, NAMES, END),
+    ];
+    for (i, (section, from, to)) in blocks.into_iter().enumerate() {
+        let digest = block(section, from, &b[from..to]);
+        b[TABLE + 32 * i..TABLE + 32 * (i + 1)].copy_from_slice(&digest);
+    }
+}
+
+/// One packed x86-64 Linux module laid out by hand: 16 bytes of text, the import
+/// slots and one data word, row 7 imported, one fixup each way, one entry named `f`.
 fn sample() -> Vec<u8> {
-    let mut b = vec![0u8; 432];
-    b[..8].copy_from_slice(&crate::MAGIC);
+    let mut b = vec![0u8; END];
+    b[..8].copy_from_slice(b"HIRMOD\0\x03");
+    b[13] = Density::Packed as u8;
     b[16] = 1;
     b[24..56].fill(0xa1);
     b[56..88].fill(0xa2);
     b[88..120].fill(0xa3);
     put(&mut b, 120, 64);
     put(&mut b, 124, 64);
-    let sections = [
-        (232, 16),
-        (248, 16),
-        (264, 40),
-        (304, 16),
-        (320, 16),
-        (336, 80),
-        (416, 8),
-        (424, 0),
-        (424, 0),
-        (424, 5),
-        (432, 0),
-        (432, 0),
-        (432, 0),
+    put(&mut b, 128, 72);
+    put(&mut b, 132, 8);
+    // text, data; imports, entries, cfi and sites; text block 0's fixups, spans and
+    // names; data block 0's fixups. Packed, each capacity is its count.
+    let words = [
+        16,
+        SLOTS as u32 + 8,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
     ];
-    for (i, (offset, length)) in sections.into_iter().enumerate() {
-        put(&mut b, 128 + 8 * i, offset);
-        put(&mut b, 132 + 8 * i, length);
+    for (i, word) in words.into_iter().enumerate() {
+        put(&mut b, GEOMETRY + 4 * i, word);
     }
-    b[232..248].fill(0x90);
-    put(&mut b, 264 + 4, 7);
-    put(&mut b, 304, 9);
-    b[304 + 4] = 3;
-    b[304 + 5] = 4;
-    b[304 + 8] = 8;
-    put(&mut b, 320, 8);
-    b[320 + 4] = 1;
-    b[336..368].fill(0x11);
-    b[368..400].fill(0x22);
-    put(&mut b, 336 + 68, NO_DESCRIPTOR);
-    put(&mut b, 416 + 4, 16);
-    put(&mut b, 424, 1);
-    b[428] = b'f';
+    b[TEXT..DATA].fill(0x90);
+    put(&mut b, IMPORTS, 7);
+    put(&mut b, TEXT_FIXUPS, 9);
+    b[TEXT_FIXUPS + 4] = 3;
+    b[TEXT_FIXUPS + 5] = 4;
+    put(&mut b, TEXT_FIXUPS + 8, SLOTS as u32);
+    put(&mut b, DATA_FIXUPS, SLOTS as u32);
+    b[DATA_FIXUPS + 4] = 1;
+    b[ENTRIES..ENTRIES + 32].fill(0x11);
+    b[ENTRIES + 32..ENTRIES + 64].fill(0x22);
+    put(&mut b, ENTRIES + 68, NO_DESCRIPTOR);
+    put(&mut b, SPANS + 4, 16);
+    put(&mut b, SPANS + 8, 1);
+    b[NAMES] = b'f';
+    seal(&mut b);
     b
 }
 
@@ -67,18 +125,19 @@ fn image() -> Image {
             coreir: ContentHash([0xa3; 32]),
             text_align: 64,
             data_align: 64,
+            density: Density::Packed,
         },
         text: vec![0x90; 16],
         data: vec![0; 8],
-        imports: vec![Import::Row(7)],
+        imports: vec![7],
         text_fixups: vec![Fixup {
             site: 9,
             kind: Kind::Rel32Data,
             bias: 4,
-            addend: 8,
+            addend: SLOTS as i64,
         }],
         data_fixups: vec![Fixup {
-            site: 8,
+            site: SLOTS as u32,
             kind: Kind::Abs64Text,
             bias: 0,
             addend: 0,
@@ -109,7 +168,7 @@ fn the_writer_and_reader_agree_with_the_specified_layout() {
     let image = image();
     assert_eq!(module.header, image.header);
     assert_eq!(module.text(), &image.text[..]);
-    assert_eq!(module.data(), &[0; 16][..]);
+    assert_eq!(module.data(), &[0; SLOTS + 8][..]);
     assert_eq!(module.imports().collect::<Vec<_>>(), image.imports);
     assert_eq!(module.text_fixups().collect::<Vec<_>>(), image.text_fixups);
     assert_eq!(module.data_fixups().collect::<Vec<_>>(), image.data_fixups);
@@ -118,24 +177,125 @@ fn the_writer_and_reader_agree_with_the_specified_layout() {
         Some(image.entries[0])
     );
     assert_eq!(module.entry(&ContentHash([0x12; 32])), None);
-    assert_eq!(module.spans().collect::<Vec<_>>(), image.spans);
-    assert_eq!(module.name(0), "f");
+    assert_eq!(module.spans().collect::<Vec<_>>(), [(image.spans[0], "f")]);
+    // The module digest composes the head, the geometry and the block table.
+    let composed = ContentHash::of_parts("hirsel.mod.v2", [&bytes[..TABLE], &bytes[TABLE..TEXT]]);
+    assert_eq!(crate::digest(&bytes), composed);
+    let streamed = crate::digest_reader(&bytes[..], bytes.len() as u64).unwrap();
+    assert_eq!(streamed, composed);
+}
+
+/// Edit density leaves every table at least half free: the capacities are the
+/// powers of two at least twice each count and at least each section's floor.
+#[test]
+fn an_edit_density_module_has_the_capacities_its_counts_give() {
+    let mut edit = image();
+    edit.header.density = Density::Edit;
+    let bytes = edit.encode();
+    // Front 208 and ten blocks; text 16, data SLOTS + 8, imports 8 x 4, text fixups
+    // 16 x 16, data fixups 16 x 16, entries 8 x 80, spans 8 x 12, names, cfi and
+    // sites 256 each.
+    let text = 208 + 10 * 32;
+    let fixups = text + 16 + SLOTS + 8 + 32;
+    assert_eq!(bytes.len(), fixups + 256 + 256 + 640 + 96 + 3 * 256);
+    Module::parse(&bytes).unwrap();
+    // A record past its partition's count, inside its capacity.
+    let mut padded = bytes.clone();
+    padded[fixups + 16 + 4] = Kind::Rel32Data as u8;
+    assert_eq!(Module::parse(&padded).err(), Some(Malformed::TextFixups));
+    // A count over its capacity, and a capacity the count does not give.
+    for (word, value) in [(11, 17), (10, 32), (2, 16)] {
+        let mut geometry = bytes.clone();
+        put(&mut geometry, GEOMETRY + 4 * word, value);
+        assert_eq!(
+            Module::parse(&geometry).err(),
+            Some(Malformed::Geometry),
+            "{word}"
+        );
+    }
+}
+
+/// Each fixup, span and name lives in the partition of the band block its offset
+/// falls in. Moving a record into the neighbouring partition keeps every byte in
+/// place and changes only the geometry's counts.
+#[test]
+fn a_record_in_the_wrong_partition_is_refused() {
+    let moved = |image: Image, words: &[(usize, u32)]| {
+        let mut bytes = image.encode();
+        Module::parse(&bytes).unwrap();
+        for &(word, value) in words {
+            put(&mut bytes, GEOMETRY + 4 * word, value);
+        }
+        Module::parse(&bytes).err()
+    };
+    let wide = || {
+        let mut wide = image();
+        wide.text = vec![0x90; BLOCK + 16];
+        wide.spans[0].length = BLOCK as u32 + 16;
+        wide
+    };
+
+    // Text block 1's fixup counted in block 0: words 10-11 and 16-17.
+    let mut text = wide();
+    text.text_fixups[0].site = BLOCK as u32 + 9;
+    let words = [(10, 1), (11, 1), (16, 0), (17, 0)];
+    assert_eq!(moved(text, &words), Some(Malformed::TextFixups));
+
+    // Block 1's span and name counted in block 0: words 12-15 and 18-21.
+    let mut spans = wide();
+    spans.spans = vec![
+        Span {
+            start: 0,
+            length: 16,
+        },
+        Span {
+            start: BLOCK as u32,
+            length: 16,
+        },
+    ];
+    spans.names = vec!["f".into(), "g".into()];
+    let words = [
+        (12, 2),
+        (13, 2),
+        (14, 2),
+        (15, 2),
+        (18, 0),
+        (19, 0),
+        (20, 0),
+        (21, 0),
+    ];
+    assert_eq!(moved(spans, &words), Some(Malformed::Spans));
+
+    // Data block 1's fixup counted in block 0: words 16-19 (one text block).
+    let mut data = image();
+    data.data = vec![0; BLOCK];
+    data.data_fixups[0].site = BLOCK as u32 + 8;
+    let words = [(16, 1), (17, 1), (18, 0), (19, 0)];
+    assert_eq!(moved(data, &words), Some(Malformed::DataFixups));
 }
 
 #[test]
 fn an_entry_descriptor_is_three_whole_words_of_data_past_the_import_slots() {
-    // One import slot and 40 more bytes: the data is 48 bytes, so a descriptor's three
-    // words fit at 8, 16 and 24 and nowhere else.
+    // 40 bytes past the slots: a descriptor's three words fit at the slots' end and
+    // 8 and 16 past it, and nowhere else.
     let described = |descriptor| {
         let mut image = image();
         image.data = vec![0; 40];
         image.entries[0].descriptor = descriptor;
         Module::parse(&image.encode()).map(|_| ())
     };
-    for fits in [8, 16, 24] {
+    let slots = SLOTS as u32;
+    for fits in [slots, slots + 8, slots + 16] {
         assert_eq!(described(fits), Ok(()), "{fits}");
     }
-    for refused in [12, 20, 32, 40, 48] {
+    for refused in [
+        slots - 8,
+        slots + 4,
+        slots + 12,
+        slots + 24,
+        slots + 32,
+        slots + 40,
+    ] {
         assert_eq!(described(refused), Err(Malformed::Entries), "{refused}");
     }
 }
@@ -144,58 +304,59 @@ fn an_entry_descriptor_is_three_whole_words_of_data_past_the_import_slots() {
 fn a_module_that_breaks_one_rule_is_refused() {
     use Malformed::*;
     let rows = ROWS.len() as u32;
+    let slots = SLOTS as u32;
+    let (tf, df) = (TEXT_FIXUPS, DATA_FIXUPS);
     let cases: &[(&str, usize, u32, Malformed)] = &[
-        ("version", 4, u32::from_le_bytes(*b"D\0\0\x02"), Magic),
+        ("version", 4, u32::from_le_bytes(*b"OD\0\x02"), Magic),
         ("target", 8, 5, Header),
-        ("backend", 12, 2, Header),
-        ("reserved header byte", 12, 0x100, Header),
+        ("backend", 12, 0x0102, Header),
+        ("density", 12, 0x0200, Header),
+        ("reserved header byte", 12, 0x1_0100, Header),
         ("undefined policy bit", 16, 4, Header),
         ("text alignment", 120, 48, Header),
         ("data alignment", 124, 32, Header),
-        ("gap before text", 128, 240, Sections),
-        ("section past the file", 132 + 8 * 9, 9, Sections),
-        ("reserved section", 132 + 8 * 10, 0, Sections),
-        ("import kind", 264, 2, Imports),
-        ("import row", 264 + 4, rows, Imports),
-        ("row import with an instance", 264 + 8, 1, Imports),
-        ("import slot content", 248, 1, Imports),
-        ("aarch64 kind in x86-64 text", 304 + 4, 0x0004, TextFixups),
-        ("data kind in text", 304 + 4, 0x0002, TextFixups),
-        ("bias", 304 + 4, 0x0903, TextFixups),
-        ("fixup record padding", 304 + 4, 0x1_0403, TextFixups),
-        ("text site past text", 304, 13, TextFixups),
-        ("instruction past text", 304 + 4, 0x0803, TextFixups),
-        ("text addend past data", 304 + 8, 17, TextFixups),
-        ("negative addend", 304 + 12, u32::MAX, TextFixups),
-        ("data site in an import slot", 320, 4, DataFixups),
-        ("data site past data", 320, 9, DataFixups),
-        ("text kind in data", 320 + 4, 0x0403, DataFixups),
-        ("data addend past text", 320 + 8, 17, DataFixups),
-        ("entry off a span start", 336 + 64, 4, Entries),
-        ("descriptor past data", 336 + 68, 16, Entries),
-        ("descriptor in an import slot", 336 + 68, 0, Entries),
-        ("waits", 336 + 72, 2, Entries),
-        ("unknown entry role", 336 + 76, 4, Entries),
-        ("span past text", 416 + 4, 17, Spans),
-        ("empty span", 416 + 4, 0, Spans),
-        ("name past the names", 424, 2, Names),
-        ("unnamed bytes", 424, 0, Names),
+        ("geometry length", 128, 64, Geometry),
+        ("block count", 132, 9, Geometry),
+        ("data shorter than its slots", GEOMETRY + 4, 8, Geometry),
+        ("capacity past its count", GEOMETRY + 8, 2, Geometry),
+        ("count past its capacity", GEOMETRY + 12, 2, Geometry),
+        ("text length", GEOMETRY, 24, Sections),
+        ("import row", IMPORTS, rows, Imports),
+        ("import padding", IMPORTS + 4, 1, Sections),
+        ("import slot content", DATA, 1, Imports),
+        ("aarch64 kind in x86-64 text", tf + 4, 0x0004, TextFixups),
+        ("data kind in text", tf + 4, 0x0002, TextFixups),
+        ("bias", tf + 4, 0x0903, TextFixups),
+        ("fixup record padding", tf + 4, 0x1_0403, TextFixups),
+        ("text site past text", tf, 13, TextFixups),
+        ("instruction past text", tf + 4, 0x0803, TextFixups),
+        ("text addend past data", tf + 8, slots + 9, TextFixups),
+        ("negative addend", tf + 12, u32::MAX, TextFixups),
+        ("data site in an import slot", df, slots - 8, DataFixups),
+        ("data site past data", df, slots + 1, DataFixups),
+        ("text kind in data", df + 4, 0x0403, DataFixups),
+        ("data addend past text", df + 8, 17, DataFixups),
+        ("entry off a span start", ENTRIES + 64, 4, Entries),
+        ("descriptor past data", ENTRIES + 68, slots, Entries),
+        ("descriptor in an import slot", ENTRIES + 68, 0, Entries),
+        ("waits", ENTRIES + 72, 2, Entries),
+        ("unknown entry role", ENTRIES + 76, 7, Entries),
+        ("span past text", SPANS + 4, 17, Spans),
+        ("empty span", SPANS + 4, 0, Spans),
+        ("name past the names", SPANS + 8, 2, Names),
+        ("unnamed bytes", SPANS + 8, 0, Names),
     ];
     for (name, at, value, error) in cases {
         let mut bytes = sample();
         put(&mut bytes, *at, *value);
-        if *name == "reserved section" {
-            put(&mut bytes, 132 + 8 * 10, 8);
-            bytes.extend_from_slice(&[0; 8]);
-        }
         assert_eq!(Module::parse(&bytes).err(), Some(*error), "{name}");
     }
 
     let mut utf8 = sample();
-    utf8[428] = 0xff;
+    utf8[NAMES] = 0xff;
     assert_eq!(Module::parse(&utf8).err(), Some(Names));
     let mut padding = sample();
-    padding[430] = 1;
+    padding[NAMES + 2] = 1;
     assert_eq!(Module::parse(&padding).err(), Some(Sections));
     let mut trailing = sample();
     trailing.extend_from_slice(&[0; 8]);
@@ -219,7 +380,7 @@ fn a_module_that_breaks_one_rule_is_refused() {
         site: 4,
         kind: Kind::PageData,
         bias: 0,
-        addend: 8,
+        addend: SLOTS as i64,
     };
     assert!(Module::parse(&arm.clone().encode()).is_ok());
     arm.text_fixups[0].site = 6;
@@ -228,14 +389,110 @@ fn a_module_that_breaks_one_rule_is_refused() {
     assert_eq!(Module::parse(&arm.encode()).err(), Some(TextFixups));
 }
 
+/// The block table binds every byte: a changed table entry, or a changed block
+/// under its old entry, gives no module's digest, and a changed block with a
+/// table to match gives another digest.
 #[test]
-fn write_and_digest_matches_encode_and_digest() {
-    let expected = image().encode();
-    let expected_digest = crate::digest(&expected);
-    let mut streamed = Vec::new();
-    let got_digest = image().write_and_digest(&mut streamed).unwrap();
-    assert_eq!(streamed, expected);
-    assert_eq!(got_digest, expected_digest);
+fn a_tampered_block_table_fails_the_composed_digest() {
+    let bytes = sample();
+    let good = crate::digest(&bytes);
+    let malformed = |b: &[u8]| ContentHash::of_parts("hirsel.mod.v2.malformed", [b]);
+    let streamed = |b: &[u8]| crate::digest_reader(b, b.len() as u64);
+
+    let mut entry = bytes.clone();
+    entry[TABLE + 3 * 32] ^= 1;
+    assert!(Module::parse(&entry).is_ok());
+    assert_eq!(crate::digest(&entry), malformed(&entry));
+    assert!(streamed(&entry).is_err());
+
+    let mut body = bytes.clone();
+    body[TEXT + 3] = 0xcc;
+    assert!(Module::parse(&body).is_ok());
+    assert_eq!(crate::digest(&body), malformed(&body));
+    assert!(streamed(&body).is_err());
+
+    seal(&mut body);
+    assert_ne!(crate::digest(&body), good);
+    assert_eq!(crate::digest(&body), streamed(&body).unwrap());
+}
+
+/// A file that refuses every write after the first at `cut`: a writer killed
+/// part way through.
+struct Cut {
+    file: Cursor<Vec<u8>>,
+    cut: u64,
+    reached: bool,
+}
+
+impl Read for Cut {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buf)
+    }
+}
+impl Seek for Cut {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+impl Write for Cut {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.reached {
+            return Err(io::Error::other("cut"));
+        }
+        self.reached = self.file.position() == self.cut;
+        self.file.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl ModuleFile for Cut {
+    fn set_len(&mut self, len: u64) -> io::Result<()> {
+        self.file.set_len(len)
+    }
+}
+
+/// Written over a module of the same geometry, a module stores only the blocks
+/// that changed and ends with the bytes a fresh write gives, even over a write
+/// that was cut short.
+#[test]
+fn a_write_over_a_module_stores_only_the_changed_blocks() {
+    let mut edited = image();
+    edited.text[3] = 0xcc;
+    let mut file = Cursor::new(sample());
+    let written = edited.clone().write_and_digest(&mut file).unwrap();
+    assert_eq!(file.get_ref(), &edited.clone().encode());
+    assert_eq!((written.blocks, written.stored), (8, 1));
+    assert_eq!(written.digest, crate::digest(file.get_ref()));
+
+    // A new geometry rewrites the file.
+    let mut grown = edited.clone();
+    grown.imports.push(9);
+    let written = grown.clone().write_and_digest(&mut file).unwrap();
+    assert_eq!(file.get_ref(), &grown.encode());
+    assert_eq!(written.stored, written.blocks);
+
+    // At edit density a new record within its capacity changes a count in the
+    // geometry but moves no block, so only the imports block is stored again.
+    let mut spaced = image();
+    spaced.header.density = Density::Edit;
+    let mut file = Cursor::new(spaced.clone().encode());
+    spaced.imports.push(9);
+    let written = spaced.clone().write_and_digest(&mut file).unwrap();
+    assert_eq!(file.get_ref(), &spaced.encode());
+    assert_eq!(written.stored, 1);
+
+    // Killed after storing the text block, before the table: the next write may
+    // not trust the old table.
+    let mut cut = Cut {
+        file: Cursor::new(sample()),
+        cut: TEXT as u64,
+        reached: false,
+    };
+    assert!(edited.write_and_digest(&mut cut).is_err());
+    let mut file = cut.file;
+    image().write_and_digest(&mut file).unwrap();
+    assert_eq!(file.into_inner(), sample());
 }
 
 /// A module comes off a socket: no prefix and no corrupted word may panic the reader.
@@ -245,17 +502,17 @@ fn truncated_and_corrupted_modules_are_refused_without_a_panic() {
     for length in 0..bytes.len() {
         assert!(Module::parse(&bytes[..length]).is_err(), "prefix {length}");
     }
-    for at in (0..bytes.len() - 3).filter(|at| !(24..120).contains(at)) {
+    let unread = |at: usize| (24..120).contains(&at) || (TABLE..TEXT).contains(&at);
+    for at in (0..bytes.len() - 3).filter(|&at| !unread(at)) {
         for value in [0, 1, 7, 8, 0x7fff_ffff, 0x8000_0000, u32::MAX] {
             let mut bytes = bytes.clone();
             put(&mut bytes, at, value);
             if let Ok(module) = Module::parse(&bytes) {
-                for i in 0..module.spans().len() {
-                    module.name(i);
-                }
+                let _ = (module.spans().count(), module.blocks().count());
                 let _ = (module.imports().count(), module.entries().count());
                 let _ = (module.text_fixups().count(), module.data_fixups().count());
             }
+            let _ = crate::digest(&bytes);
         }
     }
 }
@@ -293,7 +550,7 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
         assert_eq!(ROWS[idx as usize].1, crate::Class::Metered);
     }
 
-    // Valid section-8 sites table passes parsing.
+    // Valid sites table passes parsing.
     let encoded = source_positions::encode("line1\nline2\nfail");
     let sites = source_positions::encode_source_table(&[("app/main.hirsel", 1, &encoded, [0; 32])]);
     let mut good = image();
@@ -302,7 +559,7 @@ fn abi_revision_is_bumped_and_sites_section_is_validated() {
     let parsed = Module::parse(&raw).unwrap();
     assert_eq!(parsed.sites(), &sites[..]);
 
-    // Malformed section-8 sites tables are refused with Malformed::Sites.
+    // Malformed sites tables are refused with Malformed::Sites.
     for bad_sites in [
         vec![1, 2, 3], // truncated header
         {
@@ -368,17 +625,17 @@ fn observe(bytes: &[u8]) -> Observed {
         Ok(module) => module,
         Err(malformed) => return Observed::Malformed(format!("{malformed:?}")),
     };
-    let imports: Vec<Import> = module.imports().collect();
+    let imports: Vec<u32> = module.imports().collect();
     let entries: Vec<Entry> = module.entry_records().collect();
-    let spans: Vec<Span> = module.spans().collect();
-    let names: Vec<String> = (0..spans.len())
-        .map(|index| module.name(index).to_owned())
-        .collect();
+    let (spans, names): (Vec<Span>, Vec<String>) = module
+        .spans()
+        .map(|(span, name)| (span, name.to_owned()))
+        .unzip();
     for entry in module.entries() {
         assert_eq!(module.entry(&entry.identity), Some(entry));
     }
     let literals = module.literals();
-    assert_eq!(literals.start, 8 * imports.len());
+    assert_eq!(literals.start, SLOTS);
     assert_eq!(literals.end, module.data().len());
     let image = Image {
         header: module.header,

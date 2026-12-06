@@ -78,14 +78,12 @@ fn admitted(installer: &hirsel_code::ServingInstaller, code: &Path, module: &Pat
             .is_some()
     );
     assert!(!Mask::PROVIDER.admits(Class::Launch));
-    for import in module_image.imports() {
-        if let Import::Row(row) = import {
-            assert!(
-                Mask::PROVIDER.admits_row(row, true),
-                "starter imports {}",
-                ROWS[row as usize].0
-            );
-        }
+    for row in module_image.imports() {
+        assert!(
+            Mask::PROVIDER.admits_row(row, true),
+            "starter imports {}",
+            ROWS[row as usize].0
+        );
     }
     let digest = hirsel_mod::digest(&bytes);
     let image = PackedImage::open(installer, &recipe, &bytes, digest)

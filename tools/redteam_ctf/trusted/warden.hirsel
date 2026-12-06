@@ -60,27 +60,24 @@ fn refused(e: code.LoadError) -> Report {
             r.kind = 4
             r.a = int.widen(row)
         }
-        Unbound(_) => {
-            r.kind = 5
-        }
         Fixup(index) => {
-            r.kind = 6
+            r.kind = 5
             r.a = int.widen(index)
         }
         NoEntry => {
-            r.kind = 7
+            r.kind = 6
         }
         Capacity => {
-            r.kind = 8
+            r.kind = 7
         }
         Quarantined => {
-            r.kind = 9
+            r.kind = 8
         }
         NotPrelinked => {
-            r.kind = 10
+            r.kind = 9
         }
         Unsupported => {
-            r.kind = 11
+            r.kind = 10
         }
     }
     r

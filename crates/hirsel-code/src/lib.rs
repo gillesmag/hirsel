@@ -60,7 +60,6 @@ pub enum Refusal {
     Malformed(Malformed),
     Mismatch(&'static str),
     Import(u32),
-    Unbound(ContentHash),
     Fixup(u32),
     NoEntry,
     Capacity,
@@ -131,8 +130,6 @@ pub struct Config {
     pub batch: Duration,
     /// The host image's address of a runtime row.
     pub row: Box<dyn Fn(u32) -> Option<usize> + Send + Sync>,
-    /// The host image's address of a prelinked instance.
-    pub instance: Box<dyn Fn(&ContentHash) -> Option<usize> + Send + Sync>,
     /// The images compiled into the host image (PACK-5).
     pub prelinked: &'static [Prelinked],
     /// Independent R/NX cause data owner callbacks (PACK-9.7).
@@ -660,10 +657,9 @@ impl Loader {
             return Err(Refusal::Mismatch("policy"));
         }
         let private_runner_row = module.private_runner_import();
-        for import in module.imports() {
-            if let hirsel_mod::Import::Row(row) = import
-                && (!config.mask.admits_row(row, serving.is_some())
-                    || (serving.is_some() && !hirsel_mod::Mask::PROVIDER.admits_row(row, true)))
+        for row in module.imports() {
+            if !config.mask.admits_row(row, serving.is_some())
+                || (serving.is_some() && !hirsel_mod::Mask::PROVIDER.admits_row(row, true))
             {
                 return Err(Refusal::Import(row));
             }

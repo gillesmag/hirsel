@@ -18,7 +18,7 @@ WINDOW = 9
 # hirsel_guard's exit status for a process that reached its memory limit.
 GUARD_LIMIT_STATUS = 71
 
-LOAD_REFUSALS = ['NotAdmitted', 'Malformed', 'Mismatch', 'Import', 'Unbound', 'Fixup',
+LOAD_REFUSALS = ['NotAdmitted', 'Malformed', 'Mismatch', 'Import', 'Fixup',
                  'NoEntry', 'Capacity', 'Quarantined', 'NotPrelinked', 'Unsupported']
 CAUSES = ['failed:Overflow', 'failed:Bounds', 'failed:Division', 'failed:Unwrap', 'failed:Fail',
           'failed:Cancelled', 'bounded:Capacity', 'bounded:OutOfTime', 'bounded:Stack']

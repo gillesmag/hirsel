@@ -42,8 +42,8 @@ pub fn worker_park() {
     }
 }
 
-/// LoadError::Unsupported tag (index 10 + 1 = 11 in core/code.hirsel).
-const LOAD_UNSUPPORTED: u8 = 11;
+/// LoadError::Unsupported tag (index 9 + 1 = 10 in core/code.hirsel).
+const LOAD_UNSUPPORTED: u8 = 10;
 /// ActivateError::Capacity tag (3 in core/code.hirsel).
 const ACTIVATE_CAPACITY: u8 = 3;
 

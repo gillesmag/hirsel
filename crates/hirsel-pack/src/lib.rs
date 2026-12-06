@@ -75,10 +75,10 @@ impl Report {
     /// The name of the span the fault is in, read from the faulting module's bytes.
     pub fn span<'a>(&self, module: &hirsel_mod::Module<'a>) -> Option<&'a str> {
         let (_, offset) = self.hit?;
-        let index = module
+        module
             .spans()
-            .position(|span| span.start <= offset && offset - span.start < span.length)?;
-        Some(module.name(index))
+            .find(|(span, _)| span.start <= offset && offset - span.start < span.length)
+            .map(|(_, name)| name)
     }
 }
 

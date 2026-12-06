@@ -8,6 +8,7 @@ pub(super) fn finish_bindings<Text>(
     binding: Option<Binding>,
 ) -> Result<(), String> {
     if activation {
+        let tail = image.data.len();
         let binding = binding.ok_or("an activation has no binding table")?;
         if let Some(descriptor) = binding.class_install.as_ref() {
             append_private_descriptor(image, hirsel_mod::EntryRole::ClassInstall, descriptor)?;
@@ -64,7 +65,18 @@ pub(super) fn finish_bindings<Text>(
             size: binding.table.0,
             align: binding.table.1,
         };
+        let table_at = image.data.len();
         image.append_bindings(&mut rows, table)?;
+        // At edit density the tail past the cells takes a power of two, the
+        // descriptors at its start and the binding table at its end, so a binding
+        // table that grows a little moves neither the band's end nor a cell.
+        if image.header.density == hirsel_mod::Density::Edit {
+            let len = image.data.len() - tail;
+            let gap = len.next_power_of_two() - len;
+            image
+                .data
+                .splice(table_at..table_at, std::iter::repeat_n(0, gap));
+        }
     }
     Ok(())
 }
@@ -83,10 +95,7 @@ fn append_private_descriptor<Text>(
         .ok_or("missing private root")?;
     image.data.resize(image.data.len().next_multiple_of(8), 0);
     let at = image.data.len();
-    let offset = offset32(
-        (at + image.imports.len() * 8) as u64,
-        "class Install descriptor",
-    )?;
+    let offset = offset32((at + hirsel_mod::SLOTS) as u64, "class Install descriptor")?;
     let revision = (hirsel_mod::DESCRIPTOR + pin.identity.len()).next_multiple_of(8);
     image.data.extend_from_slice(&0u64.to_le_bytes());
     image

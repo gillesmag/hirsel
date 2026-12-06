@@ -1,17 +1,26 @@
-//! `.hirsel-mod` v1 (PACK-2): the pointer-free release image a pack host installs.
+//! `.hirsel-mod` v2 (PACK-2): the pointer-free release image a pack host installs.
 //!
 //! [`Image`] is what a compiler writes and [`Module`] is what a host reads. A module
 //! arrives from a content store or a socket, so [`Module::parse`] checks every length,
 //! offset, count, kind and identifier before a loader uses it.
+//!
+//! A module is a head, its [`Geometry`], a block table and the sections. The geometry
+//! fixes every section's capacity, so a section that changes within its capacity moves
+//! nothing after it. Fixups, spans and names are partitioned by the 64 KiB band block
+//! their offset falls in. The block table holds a digest of each [`BLOCK`] of each
+//! section, bound to its section, index, file offset and length, and the module digest
+//! composes the head, geometry and table ([`digest`]).
 
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, Target};
 
+mod geometry;
 mod read;
 mod rows;
 pub mod slab;
 mod write;
-pub use write::TextBand;
+pub use geometry::{BLOCK, Block, Density, File, Geometry, Part, SectionId};
+pub use write::{ModuleFile, TextBand, Written};
 
 pub use read::{
     ACTIVATOR, BindingCandidate, BindingOperation, BindingTable, Descriptor, Handoff, InstallEntry,
@@ -25,12 +34,17 @@ hirsel_guard::install!();
 #[cfg(test)]
 mod tests;
 
-pub const MAGIC: [u8; 8] = *b"HIRMOD\0\x02";
-pub const HEADER: usize = 232;
-pub const SECTIONS: usize = 13;
+pub const MAGIC: [u8; 8] = *b"HIRMOD\0\x03";
+/// The fixed head: the header fields, then the geometry's byte length and the
+/// block count.
+pub const HEADER: usize = 136;
+pub const SECTIONS: usize = 10;
+/// The import slots at the start of every module's data: the slot of row `r` is the
+/// word at `8 * r`, so the prefix is a runtime ABI constant.
+pub const SLOTS: usize = 8 * ROWS.len();
 /// Request tape recording instrumentation in module code.
 pub const RECORDING: u64 = 1;
-/// All policy bits in a v1 module header.
+/// All policy bits in a module header.
 pub const POLICY: u64 = RECORDING | 0b10;
 pub const NO_DESCRIPTOR: u32 = u32::MAX;
 /// The fixed words of a PROG-9 descriptor in a module's data: the distance from the
@@ -38,10 +52,11 @@ pub const NO_DESCRIPTOR: u32 = u32::MAX;
 /// descriptor to its revision carrier. The identity bytes follow them.
 pub const DESCRIPTOR: usize = 24;
 
-pub(crate) const IMPORT: usize = 40;
+pub(crate) const IMPORT: usize = 4;
 pub(crate) const FIXUP: usize = 16;
 pub(crate) const ENTRY: usize = 80;
-pub(crate) const SPAN: usize = 8;
+/// A span's start and length, and the end of its name in its partition's names.
+pub(crate) const SPAN: usize = 12;
 
 /// An import row's class. A loader's mask is a set of these (PACK-7).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -154,16 +169,18 @@ pub struct Header {
     pub coreir: ContentHash,
     pub text_align: u32,
     pub data_align: u32,
+    /// How the linker sized the cell tables and section capacities.
+    pub density: Density,
 }
 
 impl Header {
     /// The module key: two modules with one key are the same code.
     pub fn key(&self) -> ContentHash {
         ContentHash::of_parts(
-            "hirsel.mod-key.v1",
+            "hirsel.mod-key.v2",
             [
                 &(self.target.index() as u32).to_le_bytes()[..],
-                &[self.backend as u8],
+                &[self.backend as u8, self.density as u8],
                 &self.policy.to_le_bytes(),
                 &self.abi.0,
                 &self.compiler.0,
@@ -173,24 +190,7 @@ impl Header {
     }
 }
 
-/// The module digest of a file's bytes.
-pub fn digest(bytes: &[u8]) -> ContentHash {
-    ContentHash::of_parts("hirsel.mod.v1", [bytes])
-}
-
-/// [`digest`] of the `length` bytes `reader` yields, without holding them.
-pub fn digest_reader(reader: impl std::io::Read, length: u64) -> std::io::Result<ContentHash> {
-    let mut reader = std::io::BufReader::with_capacity(1 << 20, reader);
-    ContentHash::of_stream("hirsel.mod.v1", length, |out| {
-        std::io::copy(&mut reader, out).map(drop)
-    })
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Import {
-    Row(u32),
-    Instance(ContentHash),
-}
+pub use geometry::{digest, digest_reader};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -341,14 +341,15 @@ pub struct Span {
     pub length: u32,
 }
 
-/// A module to write. `data` excludes the import slots, which [`Image::encode`] puts
-/// first; every data offset in a fixup or entry counts them.
+/// A module to write. `data` excludes the [`SLOTS`], which the writer puts first;
+/// every data offset in a fixup or entry counts them.
 #[derive(Clone, Debug)]
 pub struct Image<Text = Vec<u8>> {
     pub header: Header,
     pub text: Text,
     pub data: Vec<u8>,
-    pub imports: Vec<Import>,
+    /// The rows the code imports, each through its slot.
+    pub imports: Vec<u32>,
     pub text_fixups: Vec<Fixup>,
     pub data_fixups: Vec<Fixup>,
     pub entries: Vec<Entry>,

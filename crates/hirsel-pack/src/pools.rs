@@ -49,7 +49,6 @@ pub(crate) fn config(
         retired_bytes,
         batch: Config::BATCH,
         row: Box::new(row),
-        instance: Box::new(|_| None),
         prelinked: &[],
         cause_data: Some(CauseDataOps {
             create: create_cause_data,

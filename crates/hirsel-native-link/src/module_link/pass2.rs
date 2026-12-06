@@ -1,11 +1,12 @@
-//! Pass 2 of `module_link`: trap gap fill, import stub emission, disjoint band slice
-//! carving, and parallel relocation via `hirsel_guard::in_order`.
+//! Pass 2 of `module_link`: import stub emission, disjoint band slice carving, and
+//! parallel relocation via `hirsel_guard::in_order`.
 use super::*;
 
 pub(super) struct KeptSectionSpec {
     pub(super) part: Part,
     pub(super) band: Band,
     /// Offset inside `text` (for `Band::Text`) or `data` (excluding `slots`, for `Band::Data`).
+    /// Cells lie in key order, so a member's sections need not be adjacent.
     pub(super) buf_start: usize,
     pub(super) len: usize,
 }
@@ -41,18 +42,17 @@ pub(super) fn fill_trap(arch: Arch, slice: &mut [u8]) {
     }
 }
 
+/// Write the stub of each row a direct branch calls at the text offset its slot
+/// fixes: `16 * slot`. The text around them already traps.
 pub(super) fn emit_stubs(
     arch: Arch,
     at: &Placement,
-    stub_offsets: &[(u32, usize)],
-    stub_size: usize,
-    text_sections_end: usize,
+    rows: &[u32],
     text: &mut [u8],
     text_fixups: &mut Vec<Fixup>,
 ) -> Result<(), String> {
-    let mut stub_cursor = text_sections_end;
-    for &(row, start) in stub_offsets {
-        fill_trap(arch, &mut text[stub_cursor..start]);
+    for &row in rows {
+        let start = at.row_stub(row) as usize;
         let slot_off = 8 * i64::from(at.row_slot(row));
         match arch {
             Arch::X86_64 => {
@@ -86,7 +86,6 @@ pub(super) fn emit_stubs(
                 });
             }
         }
-        stub_cursor = start + stub_size;
     }
     Ok(())
 }
@@ -190,8 +189,6 @@ pub(super) fn relocate_pass<'a, B, F>(
     load_member: Option<&F>,
     retain_layout: bool,
     slots: u64,
-    pointer_bytes: usize,
-    text_sections_end: usize,
     kept_sections: &[KeptSectionSpec],
     text: &mut [u8],
     data: &mut [u8],
@@ -206,50 +203,40 @@ where
     let text_len = text.len() as u64;
     let data_len = data.len() as u64;
 
-    // Carve `text` and `data` into disjoint mutable section slices grouped by member,
-    // filling inter-section text trap gaps as we go (zero unsafe).
-    let mut member_work: Vec<MemberWork<'_>> = Vec::new();
+    // Carve `text` and `data` into disjoint mutable section slices in offset order,
+    // then group them by member (zero unsafe).
+    let mut order: Vec<&KeptSectionSpec> = kept_sections.iter().collect();
+    order.sort_unstable_by_key(|spec| (spec.band, spec.buf_start));
+    let mut slices: Vec<(Part, Band, &mut [u8])> = Vec::with_capacity(order.len());
     {
-        let mut text_rem = &mut text[..text_sections_end];
-        let mut text_pos = 0usize;
-        let mut data_rem = &mut data[pointer_bytes..];
-        let mut data_pos = pointer_bytes;
-
-        for spec in kept_sections {
-            let slice = match spec.band {
-                Band::Text => {
-                    let gap = spec.buf_start - text_pos;
-                    let (gap_bytes, after_gap) = text_rem.split_at_mut(gap);
-                    fill_trap(arch, gap_bytes);
-                    let (sec_bytes, rest) = after_gap.split_at_mut(spec.len);
-                    text_rem = rest;
-                    text_pos = spec.buf_start + spec.len;
-                    sec_bytes
-                }
-                Band::Data => {
-                    let gap = spec.buf_start - data_pos;
-                    let (_, after_gap) = data_rem.split_at_mut(gap);
-                    let (sec_bytes, rest) = after_gap.split_at_mut(spec.len);
-                    data_rem = rest;
-                    data_pos = spec.buf_start + spec.len;
-                    sec_bytes
-                }
+        let (mut text_rem, mut text_pos) = (&mut text[..], 0usize);
+        let (mut data_rem, mut data_pos) = (&mut data[..], 0usize);
+        for spec in order {
+            let (rem, pos) = match spec.band {
+                Band::Text => (&mut text_rem, &mut text_pos),
+                Band::Data => (&mut data_rem, &mut data_pos),
             };
-            if member_work
-                .last()
-                .is_none_or(|work| work.object != spec.part.0)
-            {
-                member_work.push(MemberWork {
-                    object: spec.part.0,
-                    sections: Vec::new(),
-                });
-            }
-            member_work
-                .last_mut()
-                .unwrap()
-                .sections
-                .push((spec.part, spec.band, slice));
+            let (_, after_gap) = std::mem::take(rem).split_at_mut(spec.buf_start - *pos);
+            let (sec_bytes, rest) = after_gap.split_at_mut(spec.len);
+            *rem = rest;
+            *pos = spec.buf_start + spec.len;
+            slices.push((spec.part, spec.band, sec_bytes));
         }
+    }
+    slices.sort_unstable_by_key(|&(part, _, _)| part);
+    let mut member_work: Vec<MemberWork<'_>> = Vec::new();
+    for (part, band, slice) in slices {
+        if member_work.last().is_none_or(|work| work.object != part.0) {
+            member_work.push(MemberWork {
+                object: part.0,
+                sections: Vec::new(),
+            });
+        }
+        member_work
+            .last_mut()
+            .unwrap()
+            .sections
+            .push((part, band, slice));
     }
 
     let mut text_align = 0u64;

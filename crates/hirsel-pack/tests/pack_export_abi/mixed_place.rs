@@ -1,5 +1,5 @@
 use super::*;
-use hirsel_mod::{BindingOperation, Class, Import, ROWS, RegistrationKind};
+use hirsel_mod::{BindingOperation, Class, ROWS, RegistrationKind};
 use std::process::{Command, Stdio};
 #[path = "mixed_place/density.rs"]
 mod density;
@@ -216,15 +216,10 @@ fn place_installer() -> &'static hirsel_code::ServingInstaller {
     LOADER.get_or_init(|| installer(Mask::PROVIDER))
 }
 
+/// The pack host's budget: a dev edit pool keeps every image it served live, and an
+/// edit-density image is two to four times its packed size.
 fn installer(mask: Mask) -> &'static hirsel_code::ServingInstaller {
-    hirsel_pack::start_serving(hirsel_pack::config(
-        0,
-        mask,
-        256 << 20,
-        256 << 20,
-        hirsel_compiler::DEFAULT_RETIRED_BYTES,
-    ))
-    .unwrap()
+    hirsel_pack::start_serving(hirsel_pack::config(0, mask, 1 << 30, 1 << 30, 256 << 20)).unwrap()
 }
 
 #[test]
@@ -251,15 +246,13 @@ fn closed_generic_registration_keys() {
             )
             .unwrap();
             let module = Module::parse(&bytes).unwrap();
-            for import in module.imports() {
-                if let Import::Row(i) = import {
-                    let (name, class) = ROWS[i as usize];
-                    assert_ne!(
-                        class,
-                        Class::Launch,
-                        "{backend}: {ty} activation imports {name}"
-                    );
-                }
+            for i in module.imports() {
+                let (name, class) = ROWS[i as usize];
+                assert_ne!(
+                    class,
+                    Class::Launch,
+                    "{backend}: {ty} activation imports {name}"
+                );
             }
             let entry = module.entries().next().unwrap();
             assert_eq!(entry.role, hirsel_mod::EntryRole::Activation);
@@ -495,16 +488,19 @@ fn exercise_class_install(artifacts: &Path) {
             Some(Refusal::Mismatch("class Install entry"))
         );
         let mut altered = bytes.clone();
-        // PACK-2 text starts at the offset in section directory row zero.
-        let word = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-        altered[word(128)] ^= 1;
+        let text = Module::parse(&bytes)
+            .unwrap()
+            .blocks()
+            .find(|block| block.section == hirsel_mod::SectionId::Text)
+            .unwrap();
+        altered[text.offset as usize] ^= 1;
         assert_eq!(
             admit_prepare(&prepare, &altered).err(),
             Some(Refusal::NotAdmitted)
         );
         assert_eq!(admit(&recipe, &altered).err(), Some(Refusal::NotAdmitted));
         let module = Module::parse(&bytes).unwrap();
-        let entries = word(128 + 8 * 5);
+        let entries = module.geometry().file().sections[hirsel_mod::SectionId::Entries as usize].0;
         for (old, new) in [
             (
                 hirsel_mod::EntryRole::Prepare,
@@ -708,14 +704,12 @@ fn exercise_mixed_place(pool: &hirsel_rt_kernel::units::HostPool) {
             );
         }
         for (name, candidate) in [("mixed", &module), ("generated starter", &starter_module)] {
-            for import in candidate.imports() {
-                if let Import::Row(i) = import {
-                    let (symbol, _) = ROWS[i as usize];
-                    assert!(
-                        Mask::PROVIDER.admits_row(i, true),
-                        "{backend} {name} linked {symbol} outside the PACK-7 serving mask"
-                    );
-                }
+            for i in candidate.imports() {
+                let (symbol, _) = ROWS[i as usize];
+                assert!(
+                    Mask::PROVIDER.admits_row(i, true),
+                    "{backend} {name} linked {symbol} outside the PACK-7 serving mask"
+                );
             }
         }
         let mut roots = module

@@ -103,9 +103,11 @@ fn run(sources: bool) {
         }
         args
     };
-    // Edit 7 restores edit 0's text, so it is checked against edit 0's oracle.
+    // The programs: 0 is the fixture, 1 to 5 add their number to `compute`'s
+    // result, 6 routes it through a new generic function and 7 grows `compute` past
+    // its size class. Each has a clean build as its oracle.
     let mut references = Vec::new();
-    for edit in 0..7 {
+    for edit in 0..PROGRAMS {
         let text = match edit {
             0 => original.clone(),
             // The new function goes first, so every unchanged function after
@@ -114,6 +116,7 @@ fn run(sources: bool) {
                 "fn specialize[T: send](take x: T) -> T { take x }\n\n".to_owned()
                     + &original.replacen("Ok(x)", "Ok(specialize(x))", 1)
             }
+            7 => original.replacen("Ok(x)", GROWN, 1),
             n => original.replacen("Ok(x)", &format!("Ok(x + {n}u64)"), 1),
         };
         std::fs::write(fixture.join("main.hirsel"), &text).unwrap();
@@ -156,6 +159,39 @@ fn run(sources: bool) {
         let recipe = release.serving_recipe().unwrap().unwrap();
         references.push((text, expected_path, clean_reads, recipe));
     }
+    let clean: Vec<Vec<u8>> = references
+        .iter()
+        .map(|(_, path, _, _)| std::fs::read(path).unwrap())
+        .collect();
+    for at in 1..PATH.len() {
+        let (before, after) = (&clean[PATH[at - 1]], &clean[PATH[at]]);
+        let changed = changed_blocks(before, after);
+        eprintln!(
+            "Place changed blocks sources={sources} edit={at} program {}->{} total={} {changed:?}",
+            PATH[at - 1],
+            PATH[at],
+            changed.values().sum::<usize>(),
+        );
+        // Edits 1 to 7 cross no capacity, so the bound below is theirs; edits 8
+        // and 9 cross one spans partition, and every later section moves.
+        if at <= 7 {
+            assert_eq!(
+                hirsel_mod::Module::parse(before).unwrap().geometry().file(),
+                hirsel_mod::Module::parse(after).unwrap().geometry().file(),
+                "edit {at} moved a section"
+            );
+            for (section, &count) in &changed {
+                let bound = CHANGED_BOUND
+                    .iter()
+                    .find(|(name, _)| name == section)
+                    .map_or(0, |&(_, bound)| bound);
+                assert!(
+                    count <= bound,
+                    "edit {at} changed {count} {section} blocks, bound {bound}"
+                );
+            }
+        }
+    }
     let caller =
         std::fs::read(input("HIRSEL_MIXED_CRANELIFT_CALLERS").join("callers.mod")).unwrap();
     let loader = place_installer().loader();
@@ -178,8 +214,9 @@ fn run(sources: bool) {
     let mut calls_b = Vec::new();
     let mut live = Vec::new();
     let mut hashes = Vec::new();
-    for edit in 0..8 {
-        let (text, expected_path, clean_reads, recipe) = &references[edit % 7];
+    let mut starts = Vec::new();
+    for (edit, &program) in PATH.iter().enumerate() {
+        let (text, expected_path, clean_reads, recipe) = &references[program];
         let expected = std::fs::read(expected_path).unwrap();
         std::fs::write(fixture.join("main.hirsel"), text).unwrap();
         let output = work.join("dev.mod");
@@ -234,6 +271,13 @@ fn run(sources: bool) {
             actual.len()
         );
         hashes.push(digest);
+        starts.push(
+            hirsel_mod::Module::parse(&actual)
+                .unwrap()
+                .spans()
+                .map(|(span, name)| (name.to_owned(), (span.start, span.length)))
+                .collect::<BTreeMap<_, _>>(),
+        );
         hirsel_rt_kernel::run_stop::ContainedWorker::scope(|runtime| {
             let slot = PackedSlot::new(loader);
             let staged = slot.stage(runtime, 0, &image, 64 << 20, 4 << 20).unwrap();
@@ -249,10 +293,11 @@ fn run(sources: bool) {
             );
             assert_eq!(
                 result,
-                Ok(if (1..=5).contains(&edit) {
-                    7 + edit as i64
-                } else {
-                    7
+                Ok(match program {
+                    1..=5 => 7 + program as i64,
+                    // 7 * 3 + 7 / 7 + 7 % 5 + 7 * 7 + 7 / 3.
+                    7 => 75,
+                    _ => 7,
                 })
             );
             place.retire(runtime).unwrap();
@@ -316,14 +361,27 @@ fn run(sources: bool) {
     }
     drop(client);
     assert!(child.wait().unwrap().success());
+    // Removing the function edit 6 added restores edit 0's bytes.
     assert_eq!(hashes[0], hashes[7]);
     assert_eq!(
         hashes[..7]
             .iter()
+            .chain([&hashes[8]])
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
-        7
+        8
     );
+    // Program 1 reached from program 0 and from the grown program 7 is one image:
+    // `compute`'s cell left its size class and came back to the slot it had.
+    let grown: Vec<_> = starts[1]
+        .iter()
+        .filter_map(|(name, &(start, length))| {
+            let &(at, grown) = starts[8].get(name)?;
+            (grown > length).then_some((name, start, at))
+        })
+        .collect();
+    assert!(grown.iter().any(|(_, start, at)| start != at), "{grown:?}");
+    assert_eq!(hashes[9], hashes[1]);
     assert_eq!(leaves.len(), 5);
     drop(live);
     calls_b.sort_unstable();
@@ -347,6 +405,55 @@ fn run(sources: bool) {
         p95 <= 50_000_000,
         "checked candidate to host admission {p95} ns"
     );
+}
+
+/// The programs `run` builds clean, and the order its dev worker edits through them.
+const PROGRAMS: usize = 8;
+const PATH: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 0, 7, 1];
+/// `compute`'s body grown past the size class of every other program's.
+const GROWN: &str = "Ok(x * 3u64 + x / 7u64 + x % 5u64 + x * x + x / 3u64)";
+/// The most 64 KiB blocks of each section one of edits 1 to 7 of `PATH` changes
+/// between clean references (`changed_blocks`); a section not named changes none.
+/// Every one of these edits leaves the geometry as it was, so no block shifts and a
+/// block changes only where a record in it does. Derived from what each edit
+/// touches: `compute`'s member adds, drops or resizes at most three text cells (its
+/// body, its overflow path, edit 6's `specialize`), and none of these straddles a
+/// block. A cell that enters a class table shifts the rest of its run by one slot
+/// (short at load 1/2; here one cell), and a moved cell's direct rel32 callers are
+/// rewritten in place: this fixture's displaced cell has callers in five other
+/// blocks. That caller term belongs to the fixture, not to placement; a cell with
+/// callers in every block would change every block. So text: 3 + 5. Text fixups
+/// are partitioned by text block, and only the edited member's cells carry changed
+/// ones: 2. A span or name record changes for each cell that moved or resized, in
+/// its block's partition, and a changed name length shifts the rest of that
+/// partition across at most one more file block: spans 3, names 3 + 1. Data: the
+/// edited member's literal and descriptor cells, the entry and binding words that
+/// name `compute`'s identity, and the revision words, in six blocks. Sites are one
+/// table in source order and the edited file's rows lie in one run: two blocks.
+const CHANGED_BOUND: [(&str, usize); 6] = [
+    ("Text", 8),
+    ("TextFixups", 2),
+    ("Spans", 3),
+    ("Names", 4),
+    ("Data", 6),
+    ("Sites", 2),
+];
+
+/// The blocks of `after` whose digest differs from `before`'s block of the same
+/// section and index, counted by section.
+fn changed_blocks(before: &[u8], after: &[u8]) -> BTreeMap<String, usize> {
+    let old: BTreeMap<_, _> = hirsel_mod::Module::parse(before)
+        .unwrap()
+        .blocks()
+        .map(|block| ((block.section, block.index), block.digest))
+        .collect();
+    let mut changed = BTreeMap::new();
+    for block in hirsel_mod::Module::parse(after).unwrap().blocks() {
+        if old.get(&(block.section, block.index)) != Some(&block.digest) {
+            *changed.entry(format!("{:?}", block.section)).or_default() += 1;
+        }
+    }
+    changed
 }
 
 /// The digest dev's launcher names a Place module by before its host opens it.

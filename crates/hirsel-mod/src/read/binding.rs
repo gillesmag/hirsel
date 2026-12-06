@@ -1,5 +1,5 @@
 //! PACK-17 private candidates in the literal band of a Place module.
-use crate::{Image, Malformed, Module, SPAN};
+use crate::{Image, Malformed, Module};
 use hirsel_core_ids::ContentHash;
 
 pub const ACTIVATOR: &str = "hirsel_pack_place_bind";
@@ -8,12 +8,10 @@ const WIDTH: usize = 3 * 32 + 5 * 4;
 const FOOTER: usize = 7 * 4;
 const SCHEMA: usize = 32;
 
-pub fn has_bindings_getter(imports: impl Iterator<Item = crate::Import>) -> bool {
+pub fn has_bindings_getter(mut imports: impl Iterator<Item = u32>) -> bool {
     let getter = crate::row(hirsel_core_ids::native_import::hirsel_core_installed_bindings.name())
         .expect("registered Runner getter");
-    imports
-        .into_iter()
-        .any(|row| row == crate::Import::Row(getter))
+    imports.any(|row| row == getter)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -158,10 +156,7 @@ impl Module<'_> {
         )>,
         Malformed,
     > {
-        let mut activators = self
-            .spans()
-            .enumerate()
-            .filter(|(i, _)| self.name(*i) == ACTIVATOR);
+        let mut activators = self.spans().filter(|(_, name)| *name == ACTIVATOR);
         let registration = self
             .entries()
             .find(|e| e.role == crate::EntryRole::Activation);
@@ -231,13 +226,8 @@ impl Module<'_> {
         {
             return Err(Malformed::Bindings);
         }
-        let text_start = |offset: u32| {
-            self.sections[6]
-                .as_chunks::<SPAN>()
-                .0
-                .binary_search_by_key(&offset, |s| u32::from_le_bytes(s[..4].try_into().unwrap()))
-                .is_ok()
-        };
+        let starts: Vec<u32> = self.spans().map(|(span, _)| span.start).collect();
+        let text_start = |offset: u32| starts.binary_search(&offset).is_ok();
         let records = self.data()[start..records_end].chunks_exact(WIDTH);
         let mut previous = None;
         for record in records.clone() {

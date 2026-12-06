@@ -210,7 +210,7 @@ fn switch(install: &Path, work: &Path) {
             hirsel_mod::Mask::PROVIDER,
             BAND_BYTES,
             INSTALLED_BYTES,
-            hirsel_compiler::DEFAULT_RETIRED_BYTES,
+            RETIRED_BYTES,
         ))
         .unwrap();
         let mut host = Host {

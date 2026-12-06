@@ -66,8 +66,6 @@ impl hirsel_mod::TextBand for Text {
 pub struct Layout {
     members: Vec<Arc<LinkMember>>,
     ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
-    /// Data buffer offsets shared by two or more deduplicated private constant sections.
-    shared_data_starts: FxHashSet<usize>,
     linked: Option<Linked>,
     /// Why the link that made this layout could not edit the one before it.
     pub(super) refused: Option<&'static str>,
@@ -77,12 +75,10 @@ impl Layout {
     pub(super) fn new(
         members: &[Arc<LinkMember>],
         ranges: FxHashMap<(usize, usize), (Band, Range<usize>)>,
-        shared_data_starts: FxHashSet<usize>,
     ) -> Self {
         Self {
             members: members.to_vec(),
             ranges,
-            shared_data_starts,
             linked: None,
             refused: None,
         }
@@ -162,11 +158,13 @@ impl Layout {
     /// and its fixups replace the ones it had. Roots and binding tables come
     /// from the new verified publication.
     ///
-    /// A replacement may rename a symbol it defines (an emitter names an
-    /// object's statics and code sections by the object's key). A local name
-    /// reaches no resolution. A global one is taken only when it resolved to
+    /// A replacement may rename a debug alias it defines (an emitter names an
+    /// object's aliases by the object's key), which no cell key reads. A local
+    /// name reaches no resolution. An alias is taken only when it resolved to
     /// this member alone and no member, root or callable row reads the old or
     /// the new name, so the full link would resolve every reference as before.
+    /// Any other global name keys the cells of its member, and a constant's
+    /// bytes key its cell, so a change to either moves cells: the full link.
     pub(super) fn edit(
         &self,
         header: Header,
@@ -242,6 +240,10 @@ impl Layout {
                 {
                     return Err("a member renamed a reference or a function");
                 }
+                let alias = |name: &[u8]| name.starts_with(member::DEBUG_ALIAS);
+                if old.global() && !(alias(old_name) && alias(new_name)) {
+                    return Err("a member renamed a global name that keys its cells");
+                }
                 if old.global()
                     && (linked.names.defined.get(old_name) != Some(&(object, index))
                         || linked.names.defined.contains_key(new_name)
@@ -280,8 +282,8 @@ impl Layout {
                 if raw.len() == range.len() && raw == original {
                     continue;
                 }
-                if *band == Band::Data && self.shared_data_starts.contains(&range.start) {
-                    return Err("a deduplicated constant section changed");
+                if section.dedup_digest.is_some() {
+                    return Err("a constant changed, and its bytes key its cell");
                 }
                 // A changed zero-filled section takes the full linker.
                 if raw.len() != range.len() {

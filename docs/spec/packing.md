@@ -43,70 +43,122 @@ the image (PACK-9).
    Place code, no ELF or Mach-O reader and no compiler. It contains the `.hirsel-mod`
    reader and the loader.
 
-## PACK-2: `.hirsel-mod` v1
+## PACK-2: `.hirsel-mod` v2
 
 A `.hirsel-mod` is one whole release image for one target: every function the release
 reaches that the host image does not already hold, laid out and resolved as far as it can
 be without knowing a load address. It is a cache artifact. It can always be rebuilt from
-the release's CoreIR, and it is never an interchange format. A reader accepts version 1
+the release's CoreIR, and it is never an interchange format. A reader accepts version 2
 only.
 
 All integers are little-endian. The file holds no address. Every reference is an offset
 into a section, an index into a table, or an identifier from a closed list.
 
-### Header (232 bytes)
+A module is a head, its geometry, a block table and ten sections. The geometry fixes the
+capacity of every section, so a section that changes within its capacity moves nothing
+after it, and the block table lets a reader or writer tell which 64 KiB blocks of the file
+two modules share.
+
+### Head (136 bytes)
 
 | offset | bytes | field | meaning |
 |---:|---:|---|---|
-| 0 | 8 | `magic` | `HIRMOD` `00` `02` |
+| 0 | 8 | `magic` | `HIRMOD` `00` `03` |
 | 8 | 4 | `target` | index of the target in the toolchain's target list |
 | 12 | 1 | `backend` | `0` Cranelift, `1` LLVM |
-| 13 | 3 | zero | |
+| 13 | 1 | `density` | `0` edit, `1` packed: how the linker sized cell tables and section capacities |
+| 14 | 2 | zero | |
 | 16 | 8 | `policy` | policy bits, below |
 | 24 | 32 | `abi` | runtime ABI digest: `SHA-256("hirsel.mod-abi.v1", revision, row table)`, where the revision is a number that changes with any runtime layout or calling rule loaded code depends on |
 | 56 | 32 | `compiler` | compiler identity |
 | 88 | 32 | `coreir` | digest of the release's CoreIR closure |
 | 120 | 4 | `text_align` | power of two, at least 64 |
 | 124 | 4 | `data_align` | power of two, at least 64 |
-| 128 | 8 × 13 | section table | `(offset: u32, length: u32)` for each section below, in order |
+| 128 | 4 | `geometry` | byte length of the geometry |
+| 132 | 4 | `blocks` | number of block table entries |
 
-Sections follow the header in table order with no gaps other than zero padding to 8 bytes,
-and the last ends the file. Unknown policy bits, a nonzero reserved byte, an overlap, a gap
-or trailing bytes refuse the module.
+Unknown policy bits, an unknown density, a nonzero reserved byte, a geometry or block count
+other than the one the geometry gives, or a file length other than the one it gives refuse
+the module.
 
 **Policy bits.** Bit 0: the code carries tape recording instrumentation. Bit 1: the code
-masks indices against speculative reads. Every other bit is zero in version 1. A pool
+masks indices against speculative reads. Every other bit is zero in version 2. A pool
 installs a module only when its policy bits equal the pool's.
 
-**Module key.** `key = SHA-256("hirsel.mod-key.v1", target, backend, policy, abi, compiler,
-coreir)`. Two modules with one key are the same code. The backend is part of the key, so a
-Cranelift image and an LLVM image of one release are different generations, and moving a
-Place between them is an explicit `activate` (PACK-6).
+**Density.** The Cranelift backend links at edit density and the LLVM backend at packed
+density. At edit density every cell table and section capacity is the power of two at
+least twice its count, so an edit moves little; packed, each is exactly its count.
 
-**Module digest.** `SHA-256("hirsel.mod.v1", file bytes)`.
+**Module key.** `key = SHA-256("hirsel.mod-key.v2", target, [backend, density], policy,
+abi, compiler, coreir)`. Two modules with one key are the same code. The backend and the
+density are part of the key, so a Cranelift image and an LLVM image of one release are
+different generations, and moving a Place between them is an explicit `activate` (PACK-6).
+
+**Module digest.** `SHA-256("hirsel.mod.v2", head and geometry, block table)`. A reader
+that computes it hashes every block again and checks it against the table. Bytes that are
+no module, or whose blocks disagree with their table, get `SHA-256("hirsel.mod.v2.malformed",
+bytes)`, which names no module.
 
 Both digests use the repository's framed hash: the domain string, then each part, every one
-preceded by its length. Integers in the key are little-endian (`target` and `backend` as in
-the header, `policy` as `u64`).
+preceded by its length. Integers in the key are little-endian (`target` as `u32`,
+`backend` and `density` as one byte each, `policy` as `u64`).
+
+### Geometry
+
+The geometry follows the head as `u32` words, zero padded to 8 bytes:
+
+1. the text length and the data length in bytes;
+2. `(capacity, count)` of `imports`, `entries`, `cfi` and `sites`;
+3. for each 64 KiB block of text, `(capacity, count)` of its `text_fixups`, `spans` and
+   `names` partitions;
+4. for each 64 KiB block of data, `(capacity, count)` of its `data_fixups` partition.
+
+Counts and capacities are in records, and in bytes for `names`, `cfi` and `sites`. Every
+capacity must be the one its count and the density give: packed, the count; at edit
+density, the power of two at least twice the count and at least the section's floor (8 for
+`imports`, `entries` and `spans`; 16 for fixups; 256 bytes for `names`, `cfi` and
+`sites`). So a module has one encoding. The records of a section or partition come first
+and the rest of its capacity is zero.
+
+A fixup, span or name lives in the partition of the 64 KiB band block its offset (`site`
+or `start`) falls in. A record in another partition, or past its partition's capacity,
+refuses the module.
+
+### Block table
+
+Each section, padded to 8 bytes, is cut into 64 KiB blocks, the last one shorter. The
+table holds one 32-byte digest per block, in section order:
+`SHA-256("hirsel.mod.v2.block", section: u32, index: u32, offset: u64, length: u32,
+bytes)`, where `offset` is the block's place in the file. A block's digest changes when its
+bytes or its place change, so a writer stores only the blocks whose digests changed and a
+host compares tables to find the bytes two modules share.
 
 ### Sections
+
+Sections follow the block table in this order with no gaps other than zero padding to 8
+bytes, and the last ends the file.
 
 | # | section | loaded | contents |
 |---:|---|---|---|
 | 0 | `text` | text band | machine code; frame pointers always kept |
-| 1 | `data` | data band | literals, function and task descriptors, drop recipes, replay indexes, site pool words |
+| 1 | `data` | data band | import slots, literals, function and task descriptors, drop recipes, replay indexes, site pool words |
 | 2 | `imports` | bound | import records |
-| 3 | `text_fixups` | applied | fixup records whose site is in `text` |
-| 4 | `data_fixups` | applied | fixup records whose site is in `data` |
+| 3 | `text_fixups` | applied | fixup records whose site is in `text`, partitioned by text block |
+| 4 | `data_fixups` | applied | fixup records whose site is in `data`, partitioned by data block |
 | 5 | `entries` | resident | entry records |
-| 6 | `spans` | no | function spans: `(start: u32, length: u32)`, sorted, disjoint |
-| 7 | `cfi` | no | call frame information for final text offsets (PACK-9) |
-| 8 | `sites` | no | the release's source position table |
-| 9 | `names` | no | one name per span, in span order: one `u32` end offset per span, then the names' UTF-8 bytes end to end |
-| 10 to 12 | reserved | | length zero in version 1 |
+| 6 | `spans` | no | function spans: `(start: u32, length: u32, name: u32)`, sorted, disjoint, partitioned by text block; `name` is the end of the span's name in its partition's `names` |
+| 7 | `names` | no | each text block's span names, UTF-8 end to end in span order |
+| 8 | `cfi` | no | call frame information for final text offsets (PACK-9) |
+| 9 | `sites` | no | the release's source position table |
 
-Loaded data is read-only once published. Version 1 has no writable data: a build that
+Loaded data is read-only once published. Version 2 has no writable data: a build that
 needs it (coverage counters) is not loadable and the `Compiler` refuses it as `Unsupported`.
+
+**Layout.** The linker places every code section and data object as a cell keyed by its
+unit identity (deduplicated constants by their digest, pointer slots by their target), in
+size classes that step by a quarter, with linear probing in Robin Hood order from a home
+slot the key gives. Where a cell lies is a function of the set of cells, never of member
+order or of an edit's history. Calls inside the text are direct.
 
 **Site words** are the release-local ordinals a static link of the same closure gives
 ([PROG-10](programs.md#prog-10-code-addresses)). The `Compiler` writes them as plain
@@ -115,18 +167,14 @@ or linked.
 
 ### Imports
 
-An import record is 40 bytes: `kind: u32`, `row: u32`, `instance: [u8; 32]`.
+An import record is a `row: u32` that indexes the closed row table of the module's `abi`.
+Rows are strictly ascending.
 
-| kind | names | binds to |
-|---:|---|---|
-| 0 | a runtime row: `row` indexes the closed row table of the module's `abi`; `instance` is zero | the row's address in the host |
-| 1 | a host-image instance: `instance` is its instance digest; `row` is zero | the host image's copy of that instance |
-
-Import *i* owns the 8-byte **slot** at `data[8 * i]`: the first `8 * imports` bytes of
-`data` are zero in the file and the loader writes each bound address there. Code reaches an
-import only by loading its slot. Text never holds a direct branch out of its own module, so
-a module's text bytes do not depend on where the host image or the slab is mapped, and no
-target needs a reach zone or a veneer.
+Row *r* owns the 8-byte **slot** at `data[8 * r]`: the first `8 * rows` bytes of `data`,
+for every row of the table, are zero in the file, and the loader writes each imported row's
+bound address there. Code reaches an import only by loading its slot. Text never holds a
+direct branch out of its own module, so a module's text bytes do not depend on where the
+host image or the slab is mapped, and no target needs a reach zone or a veneer.
 
 The row table is closed. Each row has an identifier, a symbol, and one **class**:
 
@@ -722,26 +770,22 @@ from the admitted recipe, by digest. Release admission checks each private call
 in its defining toolchain Runner module before assembly. Native installation
 needs no module provenance. A Loader grant cannot issue this authority.
 
-A kind 1 import binds only when the host image holds that instance digest under the
-module's `abi` and policy; otherwise the load is refused `Unbound(instance)`.
-
 A module build reports its root roles and PACK-7 import admission for the pure,
 provider, and launcher serving pools. The provider pool adds `provider` to the
 pure mask. The serving installer uses that same mask with access to Runner-only
 rows. For a refusal the report lists all blocking runtime imports and their
-classes. The concrete host binds row addresses and instance digests when it loads
-the module.
+classes. The concrete host binds row addresses when it loads the module.
 
 ## PACK-8: Fetching and sharing
 
 - A module is stored and fetched by its digest. A host that lacks one asks its content
   store for exactly that digest.
 - Images are interned per whole release (PACK-6), always.
-- `core` and `std` instances known when the host is built are prelinked into the host
-  image and bound as kind 1 imports. They cost nothing to load and are shared between pool
-  processes by the page cache.
+- A module imports only runtime rows. The `core` and `std` code a release reaches is in
+  its own module.
 - Sharing below a whole release (a package or partition group across different releases)
-  is not in version 1.
+  is not in version 2. Two modules share the 64 KiB blocks whose table digests are equal,
+  and a writer stores only the blocks that changed.
 - A package image ([packages §10](packages.md#package-images)) is the checker's
   result for one package, shared between a user's builds. It holds no native
   code, a pack host never opens one, and it changes nothing above: the
@@ -853,10 +897,9 @@ ends the host.
 | refusal | when |
 |---|---|
 | `NotAdmitted` | the host holds no admission binding this module's key to its digest |
-| `Malformed(what)` | the bytes are not a well-formed version 1 module |
+| `Malformed(what)` | the bytes are not a well-formed version 2 module |
 | `Mismatch(field)` | `target`, `abi` or `policy` differs from the loader's |
 | `Import(row)` | an import's class is outside the mask, or the host image lacks the row |
-| `Unbound(instance)` | the host image lacks a kind 1 import |
 | `Fixup(index)` | a fixup is refused by PACK-2; the text table's records count first |
 | `NoEntry` | the module has no entry with the requested identity and signature |
 | `Capacity` | the installed-code budget or the band is exhausted |

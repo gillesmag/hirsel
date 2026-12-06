@@ -60,6 +60,7 @@ fn shaped(n: u32, length: usize, align: u32, fixups: u32) -> Vec<u8> {
             coreir: ContentHash(std::array::from_fn(|at| n.to_le_bytes()[at % 4])),
             text_align: align,
             data_align: 64,
+            density: hirsel_mod::Density::Packed,
         },
         spans: vec![Span {
             start: 0,
@@ -72,7 +73,7 @@ fn shaped(n: u32, length: usize, align: u32, fixups: u32) -> Vec<u8> {
         text_fixups: vec![],
         data_fixups: (0..fixups)
             .map(|at| Fixup {
-                site: 8 * at,
+                site: hirsel_mod::SLOTS as u32 + 8 * at,
                 kind: Kind::Abs64Text,
                 bias: 0,
                 addend: i64::from(at),
@@ -288,7 +289,6 @@ fn main() {
         retired_bytes: 64 << 20,
         batch: Config::BATCH,
         row: Box::new(|_| Some(stub as *const () as usize)),
-        instance: Box::new(|_| None),
         prelinked: &[],
         cause_data: None,
     };

@@ -463,6 +463,7 @@ fn assemble_place_closure(
         coreir: root,
         text_align: 64,
         data_align: 64,
+        density: options.backend.density(),
     };
     let mut table = module_link::Binding {
         schema,
@@ -854,11 +855,12 @@ fn assemble_place_closure(
         .read(true)
         .write(true)
         .create(true)
-        .truncate(true)
+        .truncate(false)
         .open(&options.output);
     let (file, identity, write_error) = match opened {
+        // Over the module the last build left, only the blocks that changed are stored.
         Ok(mut file) => match linked.write_and_digest(&mut file) {
-            Ok(identity) => (Some(file), identity, None),
+            Ok(written) => (Some(file), written.digest, None),
             Err(error) => {
                 drop(file);
                 let _ = std::fs::remove_file(&options.output);
@@ -866,9 +868,7 @@ fn assemble_place_closure(
             }
         },
         Err(error) => {
-            let identity = linked
-                .write_and_digest(&mut std::io::sink())
-                .unwrap_or_default();
+            let identity = hirsel_mod::digest(&linked.encode());
             (None, identity, Some(error))
         }
     };

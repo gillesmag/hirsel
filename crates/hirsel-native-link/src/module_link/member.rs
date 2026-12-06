@@ -21,7 +21,17 @@ pub(super) struct MemberHeader {
     sections: Box<[Section]>,
     /// Dense map from object section index to position in `sections`, or `u32::MAX`.
     section_map: Box<[u32]>,
+    /// What names the member's cells: the global names it defines, or its bytes
+    /// when it defines none. Member order never reaches it.
+    pub(super) key: ContentHash,
+    /// The digest of the member's bytes, which settles a weak definition two
+    /// members of one key give.
+    pub(super) digest: ContentHash,
 }
+
+/// The prefix of the debug aliases an emitter names by an object's key: they
+/// change with every edit of the object, so no cell key reads them.
+pub(super) const DEBUG_ALIAS: &[u8] = b"__hirsel_debug_";
 
 const SYM_GLOBAL: u8 = 1 << 0;
 const SYM_WEAK: u8 = 1 << 1;
@@ -545,6 +555,20 @@ impl MemberHeader {
             .collect::<Result<Vec<_>, String>>()?
             .into_boxed_slice();
 
+        let digest = ContentHash::of_bytes(bytes);
+        let mut defined: Vec<&[u8]> = symbols
+            .iter()
+            .filter(|symbol| symbol.global() && !symbol.undefined())
+            .map(|symbol| &names[symbol.name_start as usize..][..symbol.name_len as usize])
+            .filter(|name| !name.starts_with(DEBUG_ALIAS))
+            .collect();
+        defined.sort_unstable();
+        defined.dedup();
+        let key = if defined.is_empty() {
+            ContentHash::of_parts("hirsel.link.member.bytes", [&digest.0[..]])
+        } else {
+            ContentHash::of_parts("hirsel.link.member", defined)
+        };
         Ok(Self {
             format,
             arch: file.architecture(),
@@ -552,6 +576,8 @@ impl MemberHeader {
             symbols: symbols.into_boxed_slice(),
             sections,
             section_map: section_map.into_boxed_slice(),
+            key,
+            digest,
         })
     }
 

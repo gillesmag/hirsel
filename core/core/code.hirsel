@@ -16,7 +16,6 @@ pub type LoadError =
     | Malformed(String)
     | Mismatch(String)
     | Import(u32)
-    | Unbound(Inline[u8, 32])
     | Fixup(u32)
     | NoEntry
     | Capacity

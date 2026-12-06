@@ -138,8 +138,10 @@ pub(super) struct Placement {
     places: Vec<SectionPlace>,
     /// Dense map from import row index to slot index, or `u32::MAX` if absent.
     rows: Vec<u32>,
+    /// The slots before the data cells: every row's for a pack image.
     pub(super) row_count: u32,
-    pub(super) pointers: FxHashMap<Target, u32>,
+    /// The data offset of the pointer cell each loaded target has.
+    pub(super) pointers: FxHashMap<Target, u64>,
     /// Dense map from import row index to text stub offset, or `u64::MAX` if absent.
     pub(super) row_stubs: Vec<u64>,
 }
@@ -307,15 +309,24 @@ impl Placement {
         self.row_stubs[idx] = 0;
     }
 
-    pub(super) fn finalize_rows(&mut self) -> Vec<u32> {
+    /// The rows the code reaches, in order. A pack image reads row `r` through the
+    /// data word at `8 * r`, so its slot prefix is one ABI constant; a slab host's
+    /// imports take dense slots in name order of first reach.
+    pub(super) fn finalize_rows(&mut self, imports: Imports) -> Vec<u32> {
         let mut ordered = Vec::new();
         for (row, slot) in self.rows.iter_mut().enumerate() {
             if *slot != u32::MAX {
-                *slot = ordered.len() as u32;
+                *slot = match imports {
+                    Imports::Rows => row as u32,
+                    Imports::Host => ordered.len() as u32,
+                };
                 ordered.push(row as u32);
             }
         }
-        self.row_count = ordered.len() as u32;
+        self.row_count = match imports {
+            Imports::Rows => ROWS.len() as u32,
+            Imports::Host => ordered.len() as u32,
+        };
         ordered
     }
 
@@ -325,18 +336,6 @@ impl Placement {
             .enumerate()
             .filter_map(|(row, &offset)| (offset != u64::MAX).then_some(row as u32))
             .collect()
-    }
-
-    pub(super) fn finalize_pointers(&mut self) -> Vec<Target> {
-        let mut ordered: Vec<Target> = self.pointers.keys().copied().collect();
-        ordered.sort_unstable();
-        for (i, &target) in ordered.iter().enumerate() {
-            *self
-                .pointers
-                .get_mut(&target)
-                .expect("pointer key came from map") = i as u32;
-        }
-        ordered
     }
 
     #[inline]
@@ -377,7 +376,7 @@ impl Placement {
     pub(super) fn slot(&self, target: Target) -> u64 {
         match target {
             Target::Import(row) => 8 * u64::from(self.row_slot(row)),
-            _ => 8 * (u64::from(self.row_count) + u64::from(self.pointers[&target])),
+            _ => self.pointers[&target],
         }
     }
 }

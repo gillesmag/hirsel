@@ -225,15 +225,17 @@ fn retired_text_traps_while_its_shared_page_neighbor_runs() {
     replacement.text.resize(WIDE, 0);
     replacement.spans[0].length = WIDE as u32;
     replacement.data.extend_from_slice(&[0; 8]);
+    // The word after `k`, past the import slots.
+    let at = hirsel_mod::SLOTS + 8;
     replacement
         .data_fixups
-        .push(fixup(16, Kind::Abs64Text, 0, 0));
+        .push(fixup(at as u32, Kind::Abs64Text, 0, 0));
     let replacement = load(&loader, &replacement.encode()).unwrap();
     let data = loader.0.slab.lock().unwrap().cohorts[&replacement.image.cohort.unwrap()]
         .data
         .0;
-    // SAFETY: the replacement's read-only data holds its aligned text-address fixup at byte 16.
-    assert_eq!(unsafe { *(loader.0.data(data + 16) as *const usize) }, text);
+    // SAFETY: the replacement's read-only data holds its aligned text-address fixup at `at`.
+    assert_eq!(unsafe { *(loader.0.data(data + at) as *const usize) }, text);
     assert_eq!(replacement.text(), text);
     std::thread::scope(|scope| {
         scope

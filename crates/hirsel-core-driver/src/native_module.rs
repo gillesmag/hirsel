@@ -189,6 +189,7 @@ pub(super) fn pack(
                 coreir: address,
                 text_align: 64,
                 data_align: 64,
+                density: options.backend.density(),
             };
             let mut inputs: Vec<&[u8]> = vec![&support];
             inputs.extend(baseline_fma(target));
@@ -413,6 +414,7 @@ impl CheckProduct {
             coreir,
             text_align: 64,
             data_align: 64,
+            density: options.backend.density(),
         };
         let mut inputs: Vec<&[u8]> = vec![&support];
         inputs.extend(baseline_fma(target));

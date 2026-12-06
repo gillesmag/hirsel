@@ -18,6 +18,7 @@ fn header() -> Header {
         coreir: ContentHash([3; 32]),
         text_align: 0,
         data_align: 0,
+        density: hirsel_mod::Density::Packed,
     }
 }
 
@@ -174,41 +175,48 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
         .encode();
     let module = Module::parse(&image).unwrap();
     let text = module.text();
-    // `.text.a` at 0, `.text.b` at the next multiple of 16 past its 20 bytes.
-    assert_eq!(text.len(), 33);
-    assert!(text[20..32].iter().all(|byte| *byte == 0xcc));
-    // The call's field is at 1 and its instruction ends at 5: 32 - 5.
-    assert_eq!(text[1..5], 27i32.to_le_bytes());
-    assert_eq!(text[13], 0x8d);
+    // Derived by hand. The stub slots of the 395 rows (6320 bytes) round up to a
+    // page, so the text cells start at 8192. Packed, each class has one slot per
+    // cell, and the tables follow by size: `.text.b` (1 byte) takes the 16-byte
+    // class at 8192, `.text.a` (20 bytes) the 32-byte class at 8208. The data cells
+    // start at the page past the 3160 bytes of slots: `k` at 4096.
+    let (a, b, k) = (8208usize, 8192usize, 4096usize);
+    assert_eq!(text.len(), 8240);
+    assert!(text[..b].iter().all(|byte| *byte == 0xcc));
+    assert!(text[a + 20..].iter().all(|byte| *byte == 0xcc));
+    assert_eq!(
+        text[a + 1..a + 5],
+        (b as i32 - (a as i32 + 5)).to_le_bytes()
+    );
+    assert_eq!(text[a + 13], 0x8d);
     let alloc = hirsel_mod::row("hirsel_core_alloc").unwrap();
-    assert_eq!(module.imports().collect::<Vec<_>>(), [Import::Row(alloc)]);
-    // One import slot, then `k` at 8.
-    assert_eq!(module.data().len(), 24);
-    assert_eq!(module.data()[8..16], [0x11; 8]);
+    assert_eq!(module.imports().collect::<Vec<_>>(), [alloc]);
+    assert_eq!(module.data().len(), k + 16);
+    assert_eq!(module.data()[k..k + 8], [0x11; 8]);
     assert_eq!(
         module.text_fixups().collect::<Vec<_>>(),
         [
             Fixup {
-                site: 8,
+                site: a as u32 + 8,
                 kind: Kind::Rel32Data,
                 bias: 4,
-                addend: 0
+                addend: 8 * i64::from(alloc)
             },
             Fixup {
-                site: 15,
+                site: a as u32 + 15,
                 kind: Kind::Rel32Data,
                 bias: 4,
-                addend: 8
+                addend: k as i64
             },
         ]
     );
     assert_eq!(
         module.data_fixups().collect::<Vec<_>>(),
         [Fixup {
-            site: 16,
+            site: k as u32 + 8,
             kind: Kind::Abs64Text,
             bias: 0,
-            addend: 32
+            addend: b as i64
         }]
     );
     assert_eq!(
@@ -217,7 +225,7 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
             role: hirsel_mod::EntryRole::Program,
             identity: ContentHash([0xaa; 32]),
             signature: ContentHash([9; 32]),
-            text: 0,
+            text: a as u32,
             descriptor: NO_DESCRIPTOR,
             waits: false,
         }]
@@ -225,23 +233,30 @@ fn a_link_resolves_each_reference_kind_to_its_laid_out_target() {
     assert_eq!(
         module.spans().collect::<Vec<_>>(),
         [
-            Span {
-                start: 0,
-                length: 20
-            },
-            Span {
-                start: 32,
-                length: 1
-            }
+            (
+                Span {
+                    start: b as u32,
+                    length: 1
+                },
+                "b"
+            ),
+            (
+                Span {
+                    start: a as u32,
+                    length: 20
+                },
+                ENTRY
+            ),
         ]
     );
-    assert_eq!((module.name(0), module.name(1)), (ENTRY, "b"));
 }
 
 /// The aarch64 forms: a `bl` is encoded in its 26-bit word field, and a GOT pair
 /// becomes a page fixup and a load fixup against the slot it reads. Derived by hand:
-/// `.text.a` is 24 bytes, `.text.b` follows at 32, one import slot then one pointer
-/// slot then `k`.
+/// the 4104 bytes of `.text.a` (aligned to 4) take the class of 4440 (16, 20, 28,
+/// 36, ... each a quarter more, rounded to 4) at 8192, the first table; `.text.b`
+/// takes the 16-byte class at the next multiple of 16 past it, 12640. The data
+/// cells `k` and the pointer to it share the 8-byte class: two slots at 4096.
 #[test]
 fn a_link_resolves_the_aarch64_reference_forms() {
     for (format, target) in [
@@ -259,9 +274,9 @@ fn a_link_resolves_the_aarch64_reference_forms() {
             0x9000_0002, // 24: adrp x2, b
             0x9100_0042, // 28: add x2, x2, low 12 of b
         ];
-        let mut a: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-        a.resize(4104, 0);
-        let code = section(&mut object, ".text.a", SectionKind::Text, &a, 4);
+        let mut a_bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        a_bytes.resize(4104, 0);
+        let code = section(&mut object, ".text.a", SectionKind::Text, &a_bytes, 4);
         let other = section(
             &mut object,
             ".text.b",
@@ -359,53 +374,64 @@ fn a_link_resolves_the_aarch64_reference_forms() {
             .encode();
         let module = Module::parse(&image).unwrap();
         let text = module.text();
-        assert_eq!(text.len(), 4116);
-        // b starts at 0x1010: 0x404 instructions ahead, one page plus 16 bytes.
-        assert_eq!(text[0..4], 0x9400_0404u32.to_le_bytes());
+        let (a, b) = (8192usize, 12640usize);
+        assert_eq!(text.len(), b + 16);
+        // b is 4448 bytes ahead: 0x458 instructions.
+        assert_eq!(text[a..a + 4], 0x9400_0458u32.to_le_bytes());
         assert_eq!(module.header.text_align, 4096);
-        assert_eq!(text[24..28], 0xb000_0002u32.to_le_bytes());
-        assert_eq!(text[28..32], 0x9100_4042u32.to_le_bytes());
-        // The pointer loads stay loads, and the gap is two `brk #0`.
-        assert_eq!(text[4..24], a[4..24]);
-        assert_eq!(text[4104..4108], 0xd420_0000u32.to_le_bytes());
-        assert_eq!(text[4108..4112], 0xd420_0000u32.to_le_bytes());
+        // One page from 0x2000 to 0x3000, then b's 0x160 within its page.
+        assert_eq!(text[a + 24..a + 28], 0xb000_0002u32.to_le_bytes());
+        assert_eq!(text[a + 28..a + 32], 0x9105_8042u32.to_le_bytes());
+        // The pointer loads stay loads, and the rest of the cells trap.
+        assert_eq!(text[a + 4..a + 24], a_bytes[4..24]);
+        let brk = 0xd420_0000u32.to_le_bytes();
+        for at in (a + 4104..b).step_by(4).chain((0..a).step_by(4)) {
+            assert_eq!(text[at..at + 4], brk, "{at}");
+        }
+        let k_at = module.data()[4096..4112]
+            .chunks(8)
+            .position(|word| word == [0x11; 8])
+            .map(|cell| 4096 + 8 * cell)
+            .unwrap();
+        let pointer = 4096 + 4104 - k_at;
+        let alloc = 8 * i64::from(hirsel_mod::row("hirsel_core_alloc").unwrap());
         assert_eq!(
             module.text_fixups().collect::<Vec<_>>(),
             [
                 Fixup {
-                    site: 4,
+                    site: a as u32 + 4,
                     kind: Kind::PageData,
                     bias: 0,
-                    addend: 0
+                    addend: alloc
                 },
                 Fixup {
-                    site: 8,
+                    site: a as u32 + 8,
                     kind: Kind::Low12LoadData,
                     bias: 0,
-                    addend: 0
+                    addend: alloc
                 },
                 Fixup {
-                    site: 12,
+                    site: a as u32 + 12,
                     kind: Kind::PageData,
                     bias: 0,
-                    addend: 8
+                    addend: pointer as i64
                 },
                 Fixup {
-                    site: 16,
+                    site: a as u32 + 16,
                     kind: Kind::Low12LoadData,
                     bias: 0,
-                    addend: 8
+                    addend: pointer as i64
                 },
             ]
         );
-        assert_eq!(module.data().len(), 24);
+        assert_eq!(module.data().len(), 4112);
         assert_eq!(
             module.data_fixups().collect::<Vec<_>>(),
             [Fixup {
-                site: 8,
+                site: pointer as u32,
                 kind: Kind::Abs64Data,
                 bias: 0,
-                addend: 16
+                addend: k_at as i64
             }]
         );
     }
@@ -512,11 +538,12 @@ fn local_data_aarch64_relocations_keep_the_symbol_offset() {
     let expected: Vec<_> = forms
         .iter()
         .enumerate()
+        // The text cell starts at 8192 and `.rodata` at 4096, past the slots.
         .map(|(i, &(_, _, kind))| Fixup {
-            site: 4 * i as u32,
+            site: 8192 + 4 * i as u32,
             kind,
             bias: 0,
-            addend: 16,
+            addend: 4096 + 16,
         })
         .collect();
     assert_eq!(module.text_fixups().collect::<Vec<_>>(), expected);
@@ -546,14 +573,16 @@ fn local_data_pc32_uses_instruction_end_and_checks_target() {
         assert_eq!(
             module.text_fixups().next().unwrap(),
             Fixup {
-                site: 2,
+                site: 8192 + 2,
                 kind: Kind::Rel32Data,
                 bias: 5,
-                addend: offset,
+                addend: 4096 + offset,
             }
         );
     }
-    for addend in [-6, 12, i64::MIN, i64::MAX] {
+    // `.rodata` (16 bytes aligned to 1) takes the 17-byte class at 4096, so data
+    // ends at 4113.
+    for addend in [-4096 - 6, 13, i64::MIN, i64::MAX] {
         assert!(link_cmp(addend).unwrap_err().contains("PC32"));
     }
 }
@@ -567,10 +596,10 @@ fn pc32_text_accepts_both_signed_limits_and_refuses_overflow() {
         relocate(&mut obj, section, 1, target, elf::R_X86_64_PC32, addend);
         link(header(), &[&obj.write().unwrap()], &root(), vec![], None)
     };
-    // S = 0, P = 1: the displacement is A - 1.
+    // S = 8192, P = 8193: the displacement is A - 1.
     for limit in [i32::MIN, i32::MAX] {
         let image = branch(i64::from(limit) + 1).unwrap();
-        assert_eq!(image.text[1..5], limit.to_le_bytes());
+        assert_eq!(image.text[8193..8197], limit.to_le_bytes());
     }
     for addend in [i64::from(i32::MIN), i64::from(i32::MAX) + 2, i64::MIN] {
         assert_eq!(branch(addend).unwrap_err(), "a branch farther than 2 GiB");
@@ -701,13 +730,7 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
         symbol(&mut obj, ENTRY, Some((text, 15)), true);
         let code = section(&mut obj, ".text.callee", SectionKind::Text, &[0xc3], 1);
         let callee = symbol(&mut obj, "callee", Some((code, 1)), true);
-        let data = section(
-            &mut obj,
-            ".rodata",
-            SectionKind::ReadOnlyData,
-            &[value; 8],
-            8,
-        );
+        let data = section(&mut obj, ".rodata", SectionKind::ReadOnlyData, &[7; 8], 8);
         let k = symbol(&mut obj, "k", Some((data, 8)), false);
         relocate(&mut obj, text, 3, callee, elf::R_X86_64_PLT32, -4);
         relocate(&mut obj, text, 10, k, elf::R_X86_64_PC32, -4);
@@ -732,18 +755,18 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
         assert_eq!(actual.encode(), expected.encode());
     }
 
-    // An emitter names a rebuilt object's private symbols by the object's key.
-    // A rename no resolution reads keeps the edit. One another member reads
-    // does not: a stale edit would keep the caller's branch to a symbol the
-    // new members no longer define. The renamed member's own branch to its
-    // renamed code resolves as the full link resolved it, by the old name.
-    let keyed = |value: u8, key: &str| {
+    // An emitter names a rebuilt object's debug aliases by the object's key, and
+    // no cell key reads them. A rename no resolution reads keeps the edit. One
+    // another member reads does not: a stale edit would keep the caller's branch
+    // to a symbol the new members no longer define. The renamed member's own
+    // branch to its renamed alias resolves as the full link resolved it, by the
+    // old name. A renamed global of any other name renames the member's cells.
+    let keyed = |value: u8, own: &str| {
         let mut obj = x86();
         let code = [0xb0, value, 0xe9, 0, 0, 0, 0, 0xc3];
         let text = section(&mut obj, ".text.keyed", SectionKind::Text, &code, 1);
         symbol(&mut obj, "work", Some((text, 0)), true);
-        let own = symbol(&mut obj, &format!("code_{key}"), Some((text, 0)), true);
-        symbol(&mut obj, &format!("static_{key}"), Some((text, 0)), false);
+        let own = symbol(&mut obj, own, Some((text, 0)), true);
         relocate(&mut obj, text, 3, own, elf::R_X86_64_PC32, -4);
         obj.write().unwrap()
     };
@@ -755,20 +778,34 @@ fn leaf_edits_reuse_only_an_unchanged_relocation_plan() {
         relocate(&mut obj, text, 1, target, elf::R_X86_64_PLT32, -4);
         obj.write().unwrap()
     };
-    for (callee, renames) in [("work", true), ("code_a", false)] {
+    for (callee, (from, to), edits, links) in [
+        (
+            "work",
+            ("__hirsel_debug_a_0", "__hirsel_debug_b_0"),
+            true,
+            true,
+        ),
+        (
+            "__hirsel_debug_a_0",
+            ("__hirsel_debug_a_0", "__hirsel_debug_b_0"),
+            false,
+            false,
+        ),
+        ("work", ("code_a", "code_b"), false, true),
+    ] {
         let entry = caller(callee);
-        let original = keyed(1, "a");
+        let original = keyed(1, from);
         let kept = Arc::new(LinkMember::read(&entry).unwrap());
         let before = [kept.clone(), Arc::new(LinkMember::read(&original).unwrap())];
         link_members(h, &before, &root(), vec![], None, Some(&mut layout)).unwrap();
-        let replacement = keyed(2, "b");
+        let replacement = keyed(2, to);
         let after = [kept, Arc::new(LinkMember::read(&replacement).unwrap())];
-        assert_eq!(layout.edit(h, &after, &root()).is_ok(), renames);
+        assert_eq!(layout.edit(h, &after, &root()).is_ok(), edits, "{to}");
         let actual =
             link_members(h, &after, &root(), vec![], None, Some(&mut layout)).map(Image::encode);
         let expected = link(h, &[&entry, &replacement], &root(), vec![], None).map(Image::encode);
         assert_eq!(actual, expected);
-        assert_eq!(expected.is_ok(), renames);
+        assert_eq!(expected.is_ok(), links);
     }
 }
 
@@ -864,7 +901,9 @@ fn streaming_cold_link_matches_retained_layout_byte_for_byte() {
         .encode();
     assert_eq!(cold, retained);
     let parsed = Module::parse(&cold).unwrap();
-    assert_eq!(parsed.text()[20], 0x8d);
+    // The 27-byte entry takes the 32-byte class past the 16-byte one of the
+    // strong `helper`, which the cells start with at 8192.
+    assert_eq!(parsed.text()[8208 + 20], 0x8d);
     assert_eq!(parsed.spans().count(), 2);
 
     // Two-pass streaming link must match both cold and retained links byte-for-byte
@@ -902,3 +941,6 @@ fn streaming_cold_link_matches_retained_layout_byte_for_byte() {
 
 #[path = "tests_streaming.rs"]
 mod streaming;
+
+#[path = "tests_cells.rs"]
+mod cells_laws;

@@ -14,7 +14,7 @@
 //! writable. Nothing but the import policy differs.
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, ObjectFormat};
-use hirsel_mod::{Class, Entry, Fixup, Header, Image, Import, Kind, NO_DESCRIPTOR, ROWS, Span};
+use hirsel_mod::{Class, Entry, Fixup, Header, Image, Kind, NO_DESCRIPTOR, ROWS, Span};
 use object::elf;
 use object::{
     Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget, SectionFlags,
@@ -25,6 +25,7 @@ use std::sync::Arc;
 mod member;
 pub use member::LinkMember;
 use member::{MemberHeader, Section};
+mod cells;
 mod tables;
 use tables::{
     HeaderStore, Placement, PrehashedMap, PrehashedName, ResolvedLink, chunk_size_for,
@@ -82,6 +83,17 @@ type Part = (usize, usize);
 
 /// Sentinel dense section position for a symbol referencing an unallocated or missing section.
 const MISSING_SECTION: usize = usize::MAX;
+
+/// The cells of each band start on a page past its stubs or slots, so neither the
+/// rows a link reaches nor its alignments below a page move a cell.
+const PAGE: u64 = 4096;
+
+/// A data cell: a kept section of this many bytes, or the pointer a load reads.
+#[derive(Clone, Copy)]
+enum DataCell {
+    Section(Part, usize),
+    Pointer(Target),
+}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum Target {
@@ -361,7 +373,9 @@ where
     let retain_layout = layout.is_some();
 
     // Pass 1: build the prehashed global symbol table.
-    // A strong definition replaces a weak one; among weak ones the first holds.
+    // A strong definition replaces a weak one; among weak ones the member of the
+    // least key holds, then the member of the least bytes, so member order never
+    // chooses.
     let estimated_globals: usize = (0..headers.len())
         .map(|i| {
             headers
@@ -393,7 +407,13 @@ where
                         String::from_utf8_lossy(name.bytes)
                     ));
                 }
-                Some(_) if symbol.weak() => {}
+                Some(&(_, _, true)) => {}
+                Some(&(other, _, false)) if symbol.weak() => {
+                    let prior = headers.get(other);
+                    if (&file.key, &file.digest) < (&prior.key, &prior.digest) {
+                        globals.insert(name, (i, SymbolIndex(index), false));
+                    }
+                }
                 _ => {
                     globals.insert(name, (i, SymbolIndex(index), !symbol.weak()));
                 }
@@ -541,134 +561,225 @@ where
         }
     }
 
-    let ordered_rows = at.finalize_rows();
+    let ordered_rows = at.finalize_rows(imports);
     let ordered_row_stubs = at.finalize_row_stubs();
-    let ordered_pointers = at.finalize_pointers();
-
-    // Pass 1: assign exact band offsets in `(object, section)` order and gather spans.
     let slots = 8 * u64::from(at.row_count);
-    let mut text_cap = 0usize;
-    let mut data_cap = 8 * ordered_pointers.len();
+
+    // Pass 1: name every kept section and pointer by a key member order never
+    // reaches. A section that holds the definition of a global name takes the least
+    // such name; a constant the link shares takes its bytes; any other takes its
+    // member's key, its name and its place among the member's sections of that name.
+    let mut definers: FxHashMap<Part, &'a [u8]> = FxHashMap::default();
+    for (name, &(object, symbol, _)) in &globals {
+        if name.bytes.starts_with(member::DEBUG_ALIAS) {
+            continue;
+        }
+        let file = headers.get(object);
+        let SymbolSection::Section(section) = file.symbol(symbol)?.home() else {
+            continue;
+        };
+        let Some(pos) = file.section_pos_opt(section.0) else {
+            continue;
+        };
+        definers
+            .entry((object, pos))
+            .and_modify(|least| *least = (*least).min(name.bytes))
+            .or_insert(name.bytes);
+    }
     let (mut text_align, mut data_align) = (64u64, 64u64);
-    let mut kept_sections: Vec<KeptSectionSpec> = Vec::new();
-    let mut dedup_rodata: FxHashMap<(u64, usize, ContentHash), (u64, usize)> = FxHashMap::default();
-    let mut deduped_sections: Vec<(Part, std::ops::Range<usize>)> = Vec::new();
-    let mut shared_data_starts: FxHashSet<usize> = FxHashSet::default();
-    let mut spans: Vec<(u64, u64, &str)> = Vec::new();
+    let mut part_keys: FxHashMap<Part, ContentHash> = FxHashMap::default();
+    let mut text_cells: Vec<(Part, usize)> = Vec::new();
+    let mut text_items: Vec<cells::Item> = Vec::new();
+    let mut data_cells: Vec<DataCell> = Vec::new();
+    let mut data_items: Vec<cells::Item> = Vec::new();
+    let mut consts: FxHashMap<ContentHash, usize> = FxHashMap::default();
+    let mut deduped: Vec<(Part, usize)> = Vec::new();
     for object in 0..headers.len() {
         let file = headers.get(object);
+        let mut ordinals: FxHashMap<&str, u64> = FxHashMap::default();
         for (pos, section) in file.sections().iter().enumerate() {
+            let ordinal = ordinals.entry(&section.name).or_insert(0);
+            let nth = *ordinal;
+            *ordinal += 1;
             let part = (object, pos);
             let Some(band) = at.band_of(part) else {
                 continue;
             };
             let align = section.align.max(1);
             let len = section.band_len(band);
+            let key = match (band, section.dedup_digest, definers.get(&part)) {
+                (Band::Data, Some(digest), _) => ContentHash::of_parts(
+                    "hirsel.link.cell.constant",
+                    [
+                        &align.to_le_bytes()[..],
+                        &(len as u64).to_le_bytes(),
+                        &digest.0,
+                    ],
+                ),
+                (_, _, Some(name)) => ContentHash::of_parts("hirsel.link.cell.global", [*name]),
+                _ => ContentHash::of_parts(
+                    "hirsel.link.cell.local",
+                    [&file.key.0[..], section.name.as_bytes(), &nth.to_le_bytes()],
+                ),
+            };
+            part_keys.insert(part, key);
+            let item = cells::Item {
+                key,
+                align,
+                len: len as u64,
+            };
             match band {
                 Band::Text => {
                     text_align = text_align.max(align);
-                    let start = text_cap.next_multiple_of(align as usize);
-                    at.set_start(part, start as u64);
-                    kept_sections.push(KeptSectionSpec {
-                        part,
-                        band,
-                        buf_start: start,
-                        len,
-                    });
-                    text_cap = start + len;
-                    for function in &*section.functions {
-                        if function.size != 0 {
-                            let name =
-                                std::str::from_utf8(file.symbol_name(file.symbol(function.name)?))
-                                    .map_err(|e| e.to_string())?;
-                            spans.push((start as u64 + function.address, function.size, name));
-                        }
-                    }
+                    text_cells.push((part, len));
+                    text_items.push(item);
                 }
                 Band::Data => {
-                    if let Some(digest) = section.dedup_digest
-                        && let Some(&(canonical_start, canonical_buf_start)) =
-                            dedup_rodata.get(&(align, len, digest))
-                    {
-                        at.set_start(part, canonical_start);
-                        if retain_layout {
-                            shared_data_starts.insert(canonical_buf_start);
-                            deduped_sections
-                                .push((part, canonical_buf_start..canonical_buf_start + len));
+                    if section.dedup_digest.is_some() {
+                        if let Some(&cell) = consts.get(&key) {
+                            // The copy of the least member key is the one relocated.
+                            let DataCell::Section(held, _) = &mut data_cells[cell] else {
+                                unreachable!("a constant's cell is a section")
+                            };
+                            if file.key < headers.get(held.0).key {
+                                deduped.push((std::mem::replace(held, part), cell));
+                            } else {
+                                deduped.push((part, cell));
+                            }
+                            continue;
                         }
-                        continue;
+                        consts.insert(key, data_cells.len());
                     }
                     data_align = data_align.max(align);
-                    let start = (slots as usize + data_cap).next_multiple_of(align as usize);
-                    let buf_start = start - slots as usize;
-                    at.set_start(part, start as u64);
-                    if let Some(digest) = section.dedup_digest {
-                        dedup_rodata.insert((align, len, digest), (start as u64, buf_start));
-                    }
-                    kept_sections.push(KeptSectionSpec {
-                        part,
-                        band,
-                        buf_start,
-                        len,
-                    });
-                    data_cap = buf_start + len;
+                    data_cells.push(DataCell::Section(part, len));
+                    data_items.push(item);
                 }
             }
         }
     }
-
-    let stub_size = match arch {
-        Arch::X86_64 => 6,
-        Arch::Aarch64 => 12,
-    };
-    let mut stub_offsets = Vec::with_capacity(ordered_row_stubs.len());
-    for &row in &ordered_row_stubs {
-        let start = text_cap.next_multiple_of(16);
-        at.row_stubs[row as usize] = start as u64;
-        stub_offsets.push((row, start));
-        text_cap = start + stub_size;
+    let mut pointer_cells: FxHashMap<ContentHash, usize> = FxHashMap::default();
+    let mut pointer_of: Vec<(Target, usize)> = Vec::with_capacity(at.pointers.len());
+    for &target in at.pointers.keys() {
+        let key = match target {
+            Target::Absolute(value) => {
+                ContentHash::of_parts("hirsel.link.cell.absolute", [&value.to_le_bytes()[..]])
+            }
+            Target::Place(part, offset) => {
+                let Some(cell) = part_keys.get(&part) else {
+                    return refuse("a pointer into a section the image does not hold");
+                };
+                ContentHash::of_parts(
+                    "hirsel.link.cell.pointer",
+                    [&cell.0[..], &offset.to_le_bytes()],
+                )
+            }
+            Target::Import(_) => unreachable!("a load of an import reads its slot"),
+        };
+        let cell = *pointer_cells.entry(key).or_insert_with(|| {
+            data_cells.push(DataCell::Pointer(target));
+            data_items.push(cells::Item {
+                key,
+                align: 8,
+                len: 8,
+            });
+            data_cells.len() - 1
+        });
+        pointer_of.push((target, cell));
     }
 
-    // Pass 2: allocate bands once and emit stubs + pointer slots.
-    let mut text = vec![0u8; text_cap];
-    let mut data = vec![0u8; data_cap];
+    // Pass 1: place the cells. Text holds a 16-byte stub slot for every slot in
+    // data, then the text cells; data holds the slots, then the data cells.
+    let density = header.density;
+    let text_placed = cells::place(&text_items, density, 16)?;
+    let data_placed = cells::place(&data_items, density, 8)?;
+    let text_base = (16 * u64::from(at.row_count)).next_multiple_of(PAGE.max(text_align));
+    let data_base = slots.next_multiple_of(PAGE.max(data_align)) - slots;
+    let mut kept_sections: Vec<KeptSectionSpec> =
+        Vec::with_capacity(text_cells.len() + data_cells.len());
+    let mut spans: Vec<(u64, u64, &str)> = Vec::new();
+    for (&(part, len), &offset) in text_cells.iter().zip(&text_placed.offsets) {
+        let start = text_base + offset;
+        at.set_start(part, start);
+        kept_sections.push(KeptSectionSpec {
+            part,
+            band: Band::Text,
+            buf_start: start as usize,
+            len,
+        });
+        let file = headers.get(part.0);
+        for function in &*file.section_at(part.1).functions {
+            if function.size != 0 {
+                let name = std::str::from_utf8(file.symbol_name(file.symbol(function.name)?))
+                    .map_err(|e| e.to_string())?;
+                spans.push((start + function.address, function.size, name));
+            }
+        }
+    }
+    let cell_starts: Vec<u64> = data_placed
+        .offsets
+        .iter()
+        .map(|&offset| slots + data_base + offset)
+        .collect();
+    for (cell, &start) in data_cells.iter().zip(&cell_starts) {
+        if let DataCell::Section(part, len) = *cell {
+            at.set_start(part, start);
+            kept_sections.push(KeptSectionSpec {
+                part,
+                band: Band::Data,
+                buf_start: (start - slots) as usize,
+                len,
+            });
+        }
+    }
+    let mut deduped_sections: Vec<(Part, std::ops::Range<usize>)> = Vec::new();
+    for &(part, cell) in &deduped {
+        at.set_start(part, cell_starts[cell]);
+        if retain_layout {
+            let DataCell::Section(_, len) = data_cells[cell] else {
+                unreachable!("a constant's cell is a section")
+            };
+            let buf_start = (cell_starts[cell] - slots) as usize;
+            deduped_sections.push((part, buf_start..buf_start + len));
+        }
+    }
+    for &(target, cell) in &pointer_of {
+        at.pointers.insert(target, cell_starts[cell]);
+    }
+    for &row in &ordered_row_stubs {
+        at.row_stubs[row as usize] = 16 * u64::from(at.row_slot(row));
+    }
+
+    // Pass 2: allocate bands once and emit stubs + pointer cells.
+    let mut text =
+        vec![0u8; usize::try_from(text_base + text_placed.len).map_err(|e| e.to_string())?];
+    pass2::fill_trap(arch, &mut text);
+    let mut data =
+        vec![0u8; usize::try_from(data_base + data_placed.len).map_err(|e| e.to_string())?];
     let stub_fixups = match arch {
         Arch::X86_64 => ordered_row_stubs.len(),
         Arch::Aarch64 => 2 * ordered_row_stubs.len(),
     };
     let mut text_fixups = Vec::with_capacity(stub_fixups + text_fixups_cap);
-    let mut data_fixups = Vec::with_capacity(ordered_pointers.len() + data_fixups_cap);
+    let mut data_fixups = Vec::with_capacity(pointer_cells.len() + data_fixups_cap);
     let mut words = Vec::new();
 
     // Emit one indirect-jump stub in `.text` for each runtime row called through a
     // direct PLT/PC-relative branch (e.g. LLVM PIC calls / synthesized libcalls).
-    let text_sections_end = kept_sections
-        .iter()
-        .rev()
-        .find(|s| s.band == Band::Text)
-        .map_or(0, |s| s.buf_start + s.len);
-    emit_stubs(
-        arch,
-        &at,
-        &stub_offsets,
-        stub_size,
-        text_sections_end,
-        &mut text,
-        &mut text_fixups,
-    )?;
+    emit_stubs(arch, &at, &ordered_row_stubs, &mut text, &mut text_fixups)?;
 
-    for &target in &ordered_pointers {
-        let slot = at.pointers[&target];
-        let site = offset32(slots + 8 * u64::from(slot), "data")?;
+    for (cell, &start) in data_cells.iter().zip(&cell_starts) {
+        let DataCell::Pointer(target) = *cell else {
+            continue;
+        };
         match target {
             Target::Absolute(value) => {
-                let at_byte = (u64::from(site) - slots) as usize;
+                let at_byte = (start - slots) as usize;
                 data[at_byte..at_byte + 8].copy_from_slice(&value.to_le_bytes());
             }
             target => {
                 let (band, offset) = at.place(target)?;
                 data_fixups.push(Fixup {
-                    site,
+                    site: offset32(start, "data")?,
                     kind: match band {
                         Band::Text => Kind::Abs64Text,
                         Band::Data => Kind::Abs64Data,
@@ -701,7 +812,7 @@ where
                 (Band::Data, range),
             );
         }
-        Some(Layout::new(objects, ranges, shared_data_starts))
+        Some(Layout::new(objects, ranges))
     } else {
         None
     };
@@ -725,8 +836,6 @@ where
         load_member,
         retain_layout,
         slots,
-        8 * ordered_pointers.len(),
-        text_sections_end,
         &kept_sections,
         &mut text,
         &mut data,
@@ -736,7 +845,8 @@ where
     )?;
     text_align = text_align.max(pass_align);
 
-    spans.sort_by_key(|&(start, _, _)| start);
+    // Two names of one function keep the least.
+    spans.sort_unstable_by(|a, b| (a.0, a.2).cmp(&(b.0, b.2)));
     spans.dedup_by_key(|span| span.0);
 
     let mut image = Image {
@@ -746,7 +856,7 @@ where
             ..header
         },
         imports: match imports {
-            Imports::Rows => ordered_rows.into_iter().map(Import::Row).collect(),
+            Imports::Rows => ordered_rows,
             Imports::Host => Vec::new(),
         },
         text_fixups,
@@ -773,7 +883,6 @@ where
     }
     let mut free = 0;
     for (start, size, name) in spans {
-        // Two names of one function keep its first.
         if start >= free {
             image.spans.push(Span {
                 start: start as u32,

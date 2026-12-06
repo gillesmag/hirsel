@@ -243,9 +243,9 @@ HOSTS = {
     },
     "module": {
         "crate": "hirsel_mod", "test": "tests::host_target::libfuzzer", "bundle": "module.json",
-        "symbols": "10hirsel_mod", "root": "crates/hirsel-mod/src", "sources": ("lib.rs", "read.rs", "rows.rs"),
+        "symbols": "10hirsel_mod", "root": "crates/hirsel-mod/src", "sources": ("lib.rs", "read.rs", "geometry.rs", "rows.rs"),
         "accepted": ("parsed",), "limit": 32768,
-        "tokens": (b"HIRMOD\x00\x02", b"\x00", b"\xff", b"\x00\x00\x00\x00", b"\xff\xff\xff\xff", b"\x01\x00\x00\x00",
+        "tokens": (b"HIRMOD\x00\x03", b"\x00", b"\xff", b"\x00\x00\x00\x00", b"\xff\xff\xff\xff", b"\x01\x00\x00\x00",
                    b"\x08\x00\x00\x00", b"\x40\x00\x00\x00", b"\x00\x10\x00\x00", b"\x80"),
         "pair": ("cranelift-product", "refused-short-header"), "mismatch": ("cranelift-product", "malformed"),
     },

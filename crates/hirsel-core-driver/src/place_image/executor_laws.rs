@@ -66,7 +66,7 @@ fn process_only_grants_select_a_dedicated_process() {
 fn serving_pack7_refuses_disallowed_import_rows() {
     use hirsel_core_ids::ContentHash;
     use hirsel_core_layout::Target;
-    use hirsel_mod::{Backend, Class, Header, Image, Import, Module};
+    use hirsel_mod::{Backend, Class, Header, Image, Module};
 
     let module_with = |row: u32| {
         let image = Image {
@@ -79,10 +79,11 @@ fn serving_pack7_refuses_disallowed_import_rows() {
                 coreir: ContentHash([0; 32]),
                 text_align: 64,
                 data_align: 64,
+                density: hirsel_mod::Density::Packed,
             },
             text: vec![0xc3],
             data: Vec::new(),
-            imports: vec![Import::Row(row)],
+            imports: vec![row],
             text_fixups: Vec::new(),
             data_fixups: Vec::new(),
             entries: Vec::new(),

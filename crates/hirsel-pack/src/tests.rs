@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use hirsel_code::{Code, Loader, Refusal, Signature};
 use hirsel_core_ids::ContentHash;
-use hirsel_mod::{Backend, Entry, Fixup, Header, Import, Kind, Mask, NO_DESCRIPTOR, Span};
+use hirsel_mod::{Backend, Entry, Fixup, Header, Kind, Mask, NO_DESCRIPTOR, SLOTS, Span};
 use hirsel_rt_kernel::run_stop::EndReason;
 use hirsel_rt_kernel::run_stop::{Execution, run_contained_worker};
 use hirsel_rt_kernel::tasks::SchedulerProvider;
@@ -98,22 +98,22 @@ fn trap() -> (Vec<u8>, u32) {
     }
 }
 
-/// A jump to import 0.
-fn jump() -> (Vec<u8>, Vec<Fixup>) {
+/// A jump to the slot of import `row`.
+fn jump(row: u32) -> (Vec<u8>, Vec<Fixup>) {
     let fixup = |site, kind, bias| Fixup {
         site,
         kind,
         bias,
-        addend: 0,
+        addend: 8 * i64::from(row),
     };
     if x86() {
-        // jmp [rip + slot 0]
+        // jmp [rip + slot]
         (
             vec![0xff, 0x25, 0, 0, 0, 0],
             vec![fixup(2, Kind::Rel32Data, 4)],
         )
     } else {
-        // adrp x16, slot 0; ldr x16, [x16, low 12]; br x16
+        // adrp x16, slot; ldr x16, [x16, low 12]; br x16
         (
             words(&[0x9000_0010, 0xf940_0210, 0xd61f_0200]),
             vec![
@@ -131,7 +131,7 @@ fn module(
     name: &str,
     signature: ContentHash,
     text: Vec<u8>,
-    imports: Vec<Import>,
+    imports: Vec<u32>,
     text_fixups: Vec<Fixup>,
 ) -> Vec<u8> {
     hirsel_mod::Image {
@@ -144,6 +144,7 @@ fn module(
             coreir: ContentHash([seed; 32]),
             text_align: 64,
             data_align: 64,
+            density: hirsel_mod::Density::Packed,
         },
         spans: vec![Span {
             start: 0,
@@ -279,16 +280,9 @@ fn a_stale_code_address_stops_its_execution_and_names_no_image() {
 #[test]
 fn a_row_import_binds_to_the_named_symbol_of_this_image() {
     let _alone = alone();
-    let (text, fixups) = jump();
     let row = hirsel_mod::row("memset").unwrap();
-    let bytes = module(
-        5,
-        "fill",
-        Fill::DIGEST,
-        text,
-        vec![Import::Row(row)],
-        fixups,
-    );
+    let (text, fixups) = jump(row);
+    let bytes = module(5, "fill", Fill::DIGEST, text, vec![row], fixups);
     let code = load::<Fill>(&bytes).unwrap();
     let mut filled = [0u8; 5];
     // SAFETY: the module's text is a jump to `memset`, and the range is `filled`.
@@ -353,18 +347,20 @@ unsafe impl Signature for RaiseEntry {
 }
 
 /// Build an L2 law module whose entry:
-/// 1. Loads `*hirsel_core_cause_owner` (import 0) and writes it to `[ctx + CONTEXT_SITE_OWNER]`.
+/// 1. Loads `*hirsel_core_cause_owner` from its slot and writes it to `[ctx + CONTEXT_SITE_OWNER]`.
 /// 2. If `rdx/x2` (`foreign_lit_ptr`) is null, loads the module's own literal pointer
 ///    and length from `data` after the import slots; otherwise uses `(foreign_lit_ptr, foreign_lit_len)`.
-/// 3. Tail-calls `hirsel_core_raise_string(ctx, site_ordinal, data_ptr, len, 0)` (import 1).
+/// 3. Tail-calls `hirsel_core_raise_string(ctx, site_ordinal, data_ptr, len, 0)` through its slot.
 fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
     let owner_row = hirsel_mod::row("hirsel_core_cause_owner").unwrap();
     let raise_row = hirsel_mod::row("hirsel_core_raise_string").unwrap();
-    let imports = vec![Import::Row(owner_row), Import::Row(raise_row)];
-    // `Image::encode` prepends `8 * imports.len()` = 16 bytes of import slots.
-    // Our `data` layout after the 16-byte import slots:
-    //   data_offset 16..24: literal length (u64 LE)
-    //   data_offset 24..24 + literal.len(): literal UTF-8 bytes
+    let imports = vec![owner_row.min(raise_row), owner_row.max(raise_row)];
+    // Row `r`'s slot is the data word at `8 * r`, and `Image::encode` lays down every
+    // row's slot before `data`:
+    //   SLOTS..SLOTS + 8: literal length (u64 LE)
+    //   SLOTS + 8..: literal UTF-8 bytes
+    let (owner, raise) = (8 * i64::from(owner_row), 8 * i64::from(raise_row));
+    let (len, lit) = (SLOTS as i64, SLOTS as i64 + 8);
     let mut data = Vec::with_capacity(8 + literal.len());
     data.extend_from_slice(&(literal.len() as u64).to_le_bytes());
     data.extend_from_slice(literal);
@@ -375,13 +371,13 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
         // Call hirsel_core_raise_string(rdi=ctx, rsi=site, rdx=ptr, rcx=len, r8=0)
         let mut t = Vec::new();
         let mut fx = Vec::new();
-        // mov rax, [rip + slot 0]  ; &cause_owner_slot
+        // mov rax, [rip + owner slot]  ; &cause_owner_slot
         t.extend_from_slice(&[0x48, 0x8b, 0x05, 0, 0, 0, 0]);
         fx.push(Fixup {
             site: 3,
             kind: Kind::Rel32Data,
             bias: 4,
-            addend: 0,
+            addend: owner,
         });
         // mov rax, [rax]           ; CauseData*
         t.extend_from_slice(&[0x48, 0x8b, 0x00]);
@@ -390,34 +386,34 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
         t.extend_from_slice(&site_owner_off.to_le_bytes());
         // test rdx, rdx ; jnz +14 (skip own-literal load: 7-byte lea + 7-byte mov)
         t.extend_from_slice(&[0x48, 0x85, 0xd2, 0x75, 14]);
-        // lea rdx, [rip + data_offset 24]
+        // lea rdx, [rip + literal]
         let lea_site = t.len() as u32 + 3;
         t.extend_from_slice(&[0x48, 0x8d, 0x15, 0, 0, 0, 0]);
         fx.push(Fixup {
             site: lea_site,
             kind: Kind::Rel32Data,
             bias: 4,
-            addend: 24,
+            addend: lit,
         });
-        // mov rcx, [rip + data_offset 16]
+        // mov rcx, [rip + literal length]
         let len_site = t.len() as u32 + 3;
         t.extend_from_slice(&[0x48, 0x8b, 0x0d, 0, 0, 0, 0]);
         fx.push(Fixup {
             site: len_site,
             kind: Kind::Rel32Data,
             bias: 4,
-            addend: 16,
+            addend: len,
         });
         // xor r8d, r8d             ; capacity = 0
         t.extend_from_slice(&[0x45, 0x31, 0xc0]);
-        // jmp [rip + slot 1]       ; hirsel_core_raise_string
+        // jmp [rip + raise slot]  ; hirsel_core_raise_string
         let jmp_site = t.len() as u32 + 2;
         t.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
         fx.push(Fixup {
             site: jmp_site,
             kind: Kind::Rel32Data,
             bias: 4,
-            addend: 8,
+            addend: raise,
         });
         (t, fx)
     } else {
@@ -427,18 +423,18 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
         let imm12 = (site_owner_off / 8) & 0xfff;
         let str_x9_ctx = 0xf900_0009 | (imm12 << 10); // str x9, [x0, #CONTEXT_SITE_OWNER]
         let insts: [u32; 12] = [
-            0x9000_0009, //  0: adrp x9, slot 0
-            0xf940_0129, //  4: ldr  x9, [x9, lo12(slot 0)]
+            0x9000_0009, //  0: adrp x9, owner slot
+            0xf940_0129, //  4: ldr  x9, [x9, lo12(owner slot)]
             0xf940_0129, //  8: ldr  x9, [x9]
             str_x9_ctx,  // 12: str  x9, [x0, #CONTEXT_SITE_OWNER]
             0xb500_00a2, // 16: cbnz x2, +20 (skip 4 insts -> offset 36)
-            0x9000_0002, // 20: adrp x2, data+24
-            0x9100_0042, // 24: add  x2, x2, lo12(data+24)
-            0x9000_0003, // 28: adrp x3, data+16
-            0xf940_0063, // 32: ldr  x3, [x3, lo12(data+16)]
+            0x9000_0002, // 20: adrp x2, literal
+            0x9100_0042, // 24: add  x2, x2, lo12(literal)
+            0x9000_0003, // 28: adrp x3, literal length
+            0xf940_0063, // 32: ldr  x3, [x3, lo12(literal length)]
             0xd280_0004, // 36: mov  x4, #0
-            0x9000_0010, // 40: adrp x16, slot 1
-            0xf940_0210, // 44: ldr  x16, [x16, lo12(slot 1)]
+            0x9000_0010, // 40: adrp x16, raise slot
+            0xf940_0210, // 44: ldr  x16, [x16, lo12(raise slot)]
         ];
         let mut all = insts.to_vec();
         all.push(0xd61f_0200); // 48: br x16
@@ -447,49 +443,49 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
                 site: 0,
                 kind: Kind::PageData,
                 bias: 0,
-                addend: 0,
+                addend: owner,
             },
             Fixup {
                 site: 4,
                 kind: Kind::Low12LoadData,
                 bias: 0,
-                addend: 0,
+                addend: owner,
             },
             Fixup {
                 site: 20,
                 kind: Kind::PageData,
                 bias: 0,
-                addend: 24,
+                addend: lit,
             },
             Fixup {
                 site: 24,
                 kind: Kind::Low12AddData,
                 bias: 0,
-                addend: 24,
+                addend: lit,
             },
             Fixup {
                 site: 28,
                 kind: Kind::PageData,
                 bias: 0,
-                addend: 16,
+                addend: len,
             },
             Fixup {
                 site: 32,
                 kind: Kind::Low12LoadData,
                 bias: 0,
-                addend: 16,
+                addend: len,
             },
             Fixup {
                 site: 40,
                 kind: Kind::PageData,
                 bias: 0,
-                addend: 8,
+                addend: raise,
             },
             Fixup {
                 site: 44,
                 kind: Kind::Low12LoadData,
                 bias: 0,
-                addend: 8,
+                addend: raise,
             },
         ];
         (words(&all), fx)
@@ -507,6 +503,7 @@ fn cause_module(seed: u64, literal: &[u8], sites: Vec<u8>) -> Vec<u8> {
             coreir: ContentHash(coreir),
             text_align: 64,
             data_align: 64,
+            density: hirsel_mod::Density::Packed,
         },
         spans: vec![Span {
             start: 0,
@@ -606,7 +603,7 @@ fn l2_owned_cause_metadata_survives_full_rx_reclaim_and_address_reuse() {
     let code_a = load::<RaiseEntry>(&mod_a).unwrap();
     let code_b = load::<RaiseEntry>(&mod_b).unwrap();
     let text_a = code_a.text();
-    let data_a_lit_ptr = (code_a.data() + 24) as *const u8;
+    let data_a_lit_ptr = (code_a.data() + SLOTS + 8) as *const u8;
     let owner_a_ptr =
         code_a.cause_owner().unwrap() as *const hirsel_rt_kernel::cause_data::CauseData;
     let owner_b_ptr =

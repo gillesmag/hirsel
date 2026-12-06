@@ -145,7 +145,7 @@ fn serving_mask_applies_before_interning() {
     .unwrap();
     let row = hirsel_mod::row("hirsel_core_launch_word").unwrap();
     let mut module = image(1);
-    module.imports[0] = Import::Row(row);
+    module.imports[0] = row;
     let bytes = module.encode();
     let digest = hirsel_mod::digest(&bytes);
     assert_eq!(
@@ -178,7 +178,7 @@ fn guest_loaders_refuse_private_runner_rows() {
         checked.push(symbol);
         let row = index as u32;
         let mut program = image(u64::from(row));
-        program.imports[0] = Import::Row(row);
+        program.imports[0] = row;
         let key = program.header.key();
         let bytes = program.encode();
         let before = loader.installed();

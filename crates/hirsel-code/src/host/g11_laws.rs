@@ -51,7 +51,9 @@ pub(super) fn check(loader: &Loader, replacement: Code<Leaf>) {
                 // refuses to synchronize it, its cohort keeps its run and its bytes.
                 assert_eq!(loader.resolve(at), None);
                 assert!(loader.installed() >= expected);
-                assert!(loader.unrevoked() >= expected - 24);
+                // Every installed byte but the replacement's data: its import slots,
+                // `k` and its fixup word.
+                assert!(loader.unrevoked() >= expected - (hirsel_mod::SLOTS as u64 + 16));
             })
             .join()
             .unwrap();

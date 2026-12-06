@@ -3,7 +3,7 @@
 
 use super::*;
 use hirsel_core_layout::{Arch, Target};
-use hirsel_mod::{Backend, Class, Entry, Fixup, Header, Import, Kind, NO_DESCRIPTOR, Span};
+use hirsel_mod::{Backend, Class, Entry, Fixup, Header, Kind, NO_DESCRIPTOR, Span};
 
 type Leaf = unsafe extern "C" fn(u64) -> u64;
 // SAFETY: the law modules' one entry takes and returns a word.
@@ -31,21 +31,30 @@ fn fixup(site: u32, kind: Kind, bias: u8, addend: i64) -> Fixup {
     }
 }
 
-/// `leaf(x) = row(x) + k`, where the row is import 0 and `k` is the word at `data[8]`.
+/// The data offsets `leaf` reads: the slot of its one import row, and `k`, the first
+/// word after the import slots.
+fn slot_and_k() -> (i64, i64) {
+    let row = hirsel_mod::row("hirsel_core_alloc").unwrap();
+    (8 * i64::from(row), hirsel_mod::SLOTS as i64)
+}
+
+/// `leaf(x) = row(x) + k`, where the row is `hirsel_core_alloc` and `k` follows the
+/// import slots.
 #[cfg(target_arch = "x86_64")]
 fn leaf() -> (Vec<u8>, Vec<Fixup>) {
     #[rustfmt::skip]
     let text = vec![
-        0x48, 0x8b, 0x05, 0, 0, 0, 0, // 0: mov rax, [rip + slot 0]
+        0x48, 0x8b, 0x05, 0, 0, 0, 0, // 0: mov rax, [rip + slot]
         0x48, 0x83, 0xec, 0x08,       // 7: sub rsp, 8
         0xff, 0xd0,                   // 11: call rax
         0x48, 0x83, 0xc4, 0x08,       // 13: add rsp, 8
         0x48, 0x03, 0x05, 0, 0, 0, 0, // 17: add rax, [rip + k]
         0xc3,                         // 24: ret
     ];
+    let (slot, k) = slot_and_k();
     let fixups = vec![
-        fixup(3, Kind::Rel32Data, 4, 0),
-        fixup(20, Kind::Rel32Data, 4, 8),
+        fixup(3, Kind::Rel32Data, 4, slot),
+        fixup(20, Kind::Rel32Data, 4, k),
     ];
     (text, fixups)
 }
@@ -54,7 +63,7 @@ fn leaf() -> (Vec<u8>, Vec<Fixup>) {
 fn leaf() -> (Vec<u8>, Vec<Fixup>) {
     let words: [u32; 9] = [
         0xa9bf_7bfd, // 0: stp x29, x30, [sp, #-16]!
-        0x9000_0010, // 4: adrp x16, slot 0
+        0x9000_0010, // 4: adrp x16, slot
         0xf940_0210, // 8: ldr x16, [x16, low 12]
         0xd63f_0200, // 12: blr x16
         0x9000_0010, // 16: adrp x16, k
@@ -63,11 +72,12 @@ fn leaf() -> (Vec<u8>, Vec<Fixup>) {
         0xa8c1_7bfd, // 28: ldp x29, x30, [sp], #16
         0xd65f_03c0, // 32: ret
     ];
+    let (slot, k) = slot_and_k();
     let fixups = vec![
-        fixup(4, Kind::PageData, 0, 0),
-        fixup(8, Kind::Low12LoadData, 0, 0),
-        fixup(16, Kind::PageData, 0, 8),
-        fixup(20, Kind::Low12LoadData, 0, 8),
+        fixup(4, Kind::PageData, 0, slot),
+        fixup(8, Kind::Low12LoadData, 0, slot),
+        fixup(16, Kind::PageData, 0, k),
+        fixup(20, Kind::Low12LoadData, 0, k),
     ];
     (
         words.iter().flat_map(|word| word.to_le_bytes()).collect(),
@@ -89,6 +99,7 @@ fn image(k: u64) -> hirsel_mod::Image {
             coreir: ContentHash([k as u8; 32]),
             text_align: 64,
             data_align: 64,
+            density: hirsel_mod::Density::Packed,
         },
         spans: vec![Span {
             start: 0,
@@ -97,7 +108,7 @@ fn image(k: u64) -> hirsel_mod::Image {
         names: vec!["leaf".into()],
         text,
         data,
-        imports: vec![Import::Row(hirsel_mod::row("hirsel_core_alloc").unwrap())],
+        imports: vec![hirsel_mod::row("hirsel_core_alloc").unwrap()],
         text_fixups,
         data_fixups: vec![],
         entries: vec![Entry {
@@ -123,7 +134,6 @@ pub(super) fn config() -> Config {
         retired_bytes: 64 << 20,
         batch: Config::BATCH,
         row: Box::new(|_| Some(double as *const () as usize)),
-        instance: Box::new(|_| None),
         prelinked: &[],
         cause_data: None,
     }
@@ -133,7 +143,7 @@ pub(super) fn config() -> Config {
 fn net_permits_connect_import_refuses_a_no_host_loader() {
     let row = hirsel_mod::row("hirsel_core_net_permits_connect").unwrap();
     let mut module = image(2000);
-    module.imports[0] = Import::Row(row);
+    module.imports[0] = row;
     let loader = Loader::new(config()).unwrap();
     assert_eq!(
         load(&loader, &module.encode()).err(),
@@ -151,7 +161,7 @@ fn pure_loader_refuses_staged_compiler_socket_imports() {
     ] {
         let row = hirsel_mod::row(symbol).unwrap();
         let mut candidate = image(1);
-        candidate.imports[0] = Import::Row(row);
+        candidate.imports[0] = row;
         assert!(
             matches!(load(&loader, &candidate.encode()), Err(Refusal::Import(found)) if found == row)
         );
@@ -197,7 +207,8 @@ fn call(code: &Code<Leaf>, x: u64) -> u64 {
 
 /// The bytes of one law image: its text and its two data words.
 fn size() -> u64 {
-    leaf().0.len() as u64 + 16
+    // The text, then the data: the import slots and `k`.
+    (leaf().0.len() + hirsel_mod::SLOTS + 8) as u64
 }
 
 /// Each kind's field holds the value its row of the PACK-2 table gives, and each way a
@@ -414,14 +425,6 @@ fn a_loaded_entry_runs_and_a_refused_module_installs_nothing() {
         load(&loader, &bytes[..bytes.len() - 1]),
         Err(Refusal::Malformed(_))
     ));
-    let instance = ContentHash([5; 32]);
-    assert_eq!(
-        refused(
-            &|image| image.imports[0] = Import::Instance(instance),
-            &loader
-        ),
-        Some(Refusal::Unbound(instance))
-    );
 
     let row = hirsel_mod::row("hirsel_core_alloc").unwrap();
     let pure = Loader::new(Config {
@@ -453,7 +456,9 @@ fn a_loaded_entry_runs_and_a_refused_module_installs_nothing() {
         (kept.text(), owned.installed(), kept.cause_owner().is_some()),
         (owned.text_band().0, size(), true)
     );
-    let literal = owned.resolve_literal(kept.data() + 8, 8).unwrap();
+    let literal = owned
+        .resolve_literal(kept.data() + hirsel_mod::SLOTS, 8)
+        .unwrap();
     // SAFETY: the law owner's copy of the literal word lives as long as the process.
     assert_eq!(unsafe { *(literal.1 as *const u64) }, 2000);
 

@@ -1,5 +1,5 @@
 use hirsel_core_ir::release_recipe::Placement;
-use hirsel_mod::{Class, Import, Mask, Module, ROWS, private_runner_row};
+use hirsel_mod::{Class, Mask, Module, ROWS, private_runner_row};
 use serde::Serialize;
 use std::fmt;
 
@@ -59,17 +59,15 @@ pub fn check_serving_pack7(module: &Module<'_>) -> Result<(), crate::NativeStop>
 
 /// Check an unencoded module's import table against the serving pool's PACK-7 mask
 /// before streaming it to disk.
-pub fn check_serving_pack7_imports(imports: &[Import]) -> Result<(), crate::NativeStop> {
+pub fn check_serving_pack7_imports(imports: &[u32]) -> Result<(), crate::NativeStop> {
     check_serving_pack7_iter(imports.iter().copied())
 }
 
 fn check_serving_pack7_iter(
-    imports: impl IntoIterator<Item = Import>,
+    imports: impl IntoIterator<Item = u32>,
 ) -> Result<(), crate::NativeStop> {
-    for import in imports {
-        if let Import::Row(row) = import
-            && !Mask::PROVIDER.admits_row(row, true)
-        {
+    for row in imports {
+        if !Mask::PROVIDER.admits_row(row, true) {
             let (symbol, class) = ROWS[row as usize];
             return Err(crate::NativeStop::Pack7 {
                 row,
@@ -127,7 +125,7 @@ impl ModulePlacement {
         Self::new(roots, module)
     }
 
-    /// The host binds runtime rows and prelinked instances after the PACK-7 check.
+    /// The host binds runtime rows after the PACK-7 check.
     fn new(roots: Vec<Root>, module: &Module<'_>) -> Self {
         let pools = [
             ("pure", Mask::PURE, false),
@@ -137,17 +135,15 @@ impl ModulePlacement {
         .map(|(pool, mask, serving)| {
             let imports: Vec<_> = module
                 .imports()
-                .filter_map(|import| match import {
-                    Import::Row(row) if !mask.admits_row(row, serving) => {
-                        let (symbol, class) = ROWS[row as usize];
-                        Some(BlockingImport {
-                            row,
-                            symbol,
-                            class: class_name(class),
-                            runner_only: private_runner_row(row),
-                        })
+                .filter(|&row| !mask.admits_row(row, serving))
+                .map(|row| {
+                    let (symbol, class) = ROWS[row as usize];
+                    BlockingImport {
+                        row,
+                        symbol,
+                        class: class_name(class),
+                        runner_only: private_runner_row(row),
                     }
-                    _ => None,
                 })
                 .collect();
             let verdict = if imports.is_empty() {
@@ -188,5 +184,16 @@ impl fmt::Display for ModulePlacement {
             }
         }
         Ok(())
+    }
+}
+
+impl crate::native::Backend {
+    /// How a module this backend builds places its cells: a development backend leaves
+    /// room for edits, a release backend packs.
+    pub fn density(self) -> hirsel_mod::Density {
+        match self {
+            Self::Cranelift => hirsel_mod::Density::Edit,
+            Self::Llvm => hirsel_mod::Density::Packed,
+        }
     }
 }

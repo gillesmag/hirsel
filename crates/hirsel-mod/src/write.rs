@@ -1,15 +1,12 @@
 //! The writer: [`Image::encode`] and [`Image::write_and_digest`].
 
-use crate::{ENTRY, FIXUP, Fixup, HEADER, IMPORT, Image, Import, MAGIC, SECTIONS, SPAN};
+use crate::geometry::{
+    BLOCK, Counts, File, Geometry, SectionId, block_digest, blocks_of, composed, front_lengths,
+    read_front,
+};
+use crate::{FIXUP, Fixup, HEADER, Image, MAGIC, SLOTS};
 use hirsel_core_ids::ContentHash;
-use std::io::{self, BufWriter, Write};
-
-struct Layout {
-    order: Vec<usize>,
-    import_slots: usize,
-    lengths: [usize; SECTIONS],
-    total_len: usize,
-}
+use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
 /// Text bytes supplied to the canonical module writer. The writer emits exactly
 /// `byte_len` bytes of text before the other sections.
@@ -28,244 +25,400 @@ impl TextBand for Vec<u8> {
     }
 }
 
+/// A file a module is written over in place.
+pub trait ModuleFile: Read + Write + Seek {
+    fn set_len(&mut self, len: u64) -> io::Result<()>;
+}
+
+impl ModuleFile for std::fs::File {
+    fn set_len(&mut self, len: u64) -> io::Result<()> {
+        std::fs::File::set_len(self, len)
+    }
+}
+
+impl ModuleFile for Cursor<Vec<u8>> {
+    fn set_len(&mut self, len: u64) -> io::Result<()> {
+        self.get_mut().resize(len as usize, 0);
+        Ok(())
+    }
+}
+
+/// What a write did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Written {
+    pub digest: ContentHash,
+    /// The file's block count.
+    pub blocks: usize,
+    /// The blocks the write stored: those whose bytes the file did not hold.
+    pub stored: usize,
+}
+
+/// Records of one partitioned section, by partition.
+struct Partitioned<T> {
+    parts: Vec<Vec<T>>,
+}
+
+impl<T> Partitioned<T> {
+    fn new(count: usize) -> Self {
+        Self {
+            parts: (0..count).map(|_| Vec::new()).collect(),
+        }
+    }
+}
+
+struct Plan {
+    geometry: Geometry,
+    file: File,
+    text_fixups: Partitioned<Fixup>,
+    data_fixups: Partitioned<Fixup>,
+    spans: Partitioned<(crate::Span, String)>,
+}
+
+/// Writes the sections block by block, storing a block only where the prior table
+/// differs.
+struct Sink<'a, F: ModuleFile> {
+    out: &'a mut F,
+    prior: Option<Vec<u8>>,
+    blocks: Vec<(SectionId, u32, u64, u32)>,
+    next: usize,
+    buf: Vec<u8>,
+    table: Vec<u8>,
+    stored: usize,
+}
+
+impl<F: ModuleFile> Sink<'_, F> {
+    fn flush_block(&mut self) -> io::Result<()> {
+        let (id, index, offset, _) = self.blocks[self.next];
+        let digest = block_digest(id, index, offset, &self.buf);
+        let at = 32 * self.next;
+        if self
+            .prior
+            .as_ref()
+            .is_none_or(|prior| prior[at..at + 32] != digest.0)
+        {
+            self.out.seek(SeekFrom::Start(offset))?;
+            self.out.write_all(&self.buf)?;
+            self.stored += 1;
+        }
+        self.table.extend_from_slice(&digest.0);
+        self.buf.clear();
+        self.next += 1;
+        Ok(())
+    }
+
+    fn zeros(&mut self, mut len: usize) -> io::Result<()> {
+        const ZERO: [u8; 4096] = [0; 4096];
+        while len > 0 {
+            let chunk = len.min(ZERO.len());
+            self.write_all(&ZERO[..chunk])?;
+            len -= chunk;
+        }
+        Ok(())
+    }
+}
+
+impl<F: ModuleFile> Write for Sink<'_, F> {
+    fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
+        let total = bytes.len();
+        while !bytes.is_empty() {
+            let Some(&(_, _, _, len)) = self.blocks.get(self.next) else {
+                return Err(io::Error::other("a section overran the module geometry"));
+            };
+            let take = (len as usize - self.buf.len()).min(bytes.len());
+            self.buf.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.buf.len() == len as usize {
+                self.flush_block()?;
+            }
+        }
+        Ok(total)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn partition<T>(
+    records: impl IntoIterator<Item = T>,
+    parts: usize,
+    at: impl Fn(&T) -> usize,
+) -> Result<Partitioned<T>, &'static str> {
+    let mut out = Partitioned::new(parts);
+    for record in records {
+        let p = at(&record) / BLOCK;
+        out.parts
+            .get_mut(p)
+            .ok_or("a record lies outside its band")?
+            .push(record);
+    }
+    Ok(out)
+}
+
+fn fixup_bytes(fixup: &Fixup) -> [u8; FIXUP] {
+    let mut buf = [0u8; FIXUP];
+    buf[0..4].copy_from_slice(&fixup.site.to_le_bytes());
+    buf[4] = fixup.kind as u8;
+    buf[5] = fixup.bias;
+    buf[8..16].copy_from_slice(&fixup.addend.to_le_bytes());
+    buf
+}
+
 impl<Text: TextBand> Image<Text> {
-    fn prepare(&mut self) -> Layout {
+    /// Sort the tables into canonical order (fixups by site, entries by identity,
+    /// spans by start with their names), partition them and fix the geometry.
+    fn plan(&mut self) -> io::Result<Plan> {
+        let invalid = |e: &str| io::Error::new(io::ErrorKind::InvalidInput, e.to_owned());
         self.text_fixups.sort_by_key(|f| f.site);
         self.data_fixups.sort_by_key(|f| f.site);
         self.entries
             .sort_by_key(|e| (e.role == crate::EntryRole::LocalCallable, e.identity));
-        let mut order: Vec<usize> = (0..self.spans.len()).collect();
-        order.sort_by_key(|&i| self.spans[i].start);
-
-        let import_slots = 8 * self.imports.len();
-        let data_len = import_slots + self.data.len();
-        let imports_len = IMPORT * self.imports.len();
-        let text_fixups_len = FIXUP * self.text_fixups.len();
-        let data_fixups_len = FIXUP * self.data_fixups.len();
-        let entries_len = ENTRY * self.entries.len();
-        let spans_len = SPAN * self.spans.len();
-        let names_bytes: usize = order
-            .iter()
-            .filter_map(|&i| self.names.get(i))
-            .map(String::len)
-            .sum();
-        let ends_len = 4 * order.len() + names_bytes;
-
-        let lengths: [usize; SECTIONS] = [
-            self.text.byte_len(),
-            data_len,
-            imports_len,
-            text_fixups_len,
-            data_fixups_len,
-            entries_len,
-            spans_len,
-            self.cfi.len(),
-            self.sites.len(),
-            ends_len,
-            0,
-            0,
-            0,
-        ];
-        let total_len: usize = HEADER
-            + lengths
+        if self.names.len() != self.spans.len() {
+            return Err(invalid("a span without a name"));
+        }
+        let mut spans: Vec<_> = std::mem::take(&mut self.spans)
+            .into_iter()
+            .zip(std::mem::take(&mut self.names))
+            .collect();
+        spans.sort_by_key(|(span, _)| span.start);
+        self.imports.sort_unstable();
+        let text = self.text.byte_len();
+        let data = SLOTS + self.data.len();
+        let (pt, pd) = (blocks_of(text), blocks_of(data));
+        let text_fixups = partition(std::mem::take(&mut self.text_fixups), pt, |f| {
+            f.site as usize
+        })
+        .map_err(invalid)?;
+        let data_fixups = partition(std::mem::take(&mut self.data_fixups), pd, |f| {
+            f.site as usize
+        })
+        .map_err(invalid)?;
+        let spans = partition(spans, pt, |(span, _)| span.start as usize).map_err(invalid)?;
+        let counts = Counts {
+            imports: self.imports.len(),
+            entries: self.entries.len(),
+            cfi: self.cfi.len(),
+            sites: self.sites.len(),
+            text_fixups: text_fixups.parts.iter().map(Vec::len).collect(),
+            spans: spans.parts.iter().map(Vec::len).collect(),
+            names: spans
+                .parts
                 .iter()
-                .map(|len| len.next_multiple_of(8))
-                .sum::<usize>();
-        Layout {
-            order,
-            import_slots,
-            lengths,
-            total_len,
-        }
-    }
-
-    /// Stream canonical `.hirsel-mod` bytes into `out`, freeing each section's
-    /// backing buffer as soon as it is written.
-    fn write_sections(mut self, layout: Layout, out: &mut impl Write) -> io::Result<()> {
-        let Layout {
-            order,
-            import_slots,
-            lengths,
-            total_len: _,
-        } = layout;
-        let header = &self.header;
-        out.write_all(&MAGIC)?;
-        out.write_all(&(header.target.index() as u32).to_le_bytes())?;
-        out.write_all(&[header.backend as u8, 0, 0, 0])?;
-        out.write_all(&header.policy.to_le_bytes())?;
-        out.write_all(&header.abi.0)?;
-        out.write_all(&header.compiler.0)?;
-        out.write_all(&header.coreir.0)?;
-        out.write_all(&header.text_align.to_le_bytes())?;
-        out.write_all(&header.data_align.to_le_bytes())?;
-        let mut offset = HEADER;
-        for len in lengths {
-            out.write_all(&(offset as u32).to_le_bytes())?;
-            out.write_all(&(len as u32).to_le_bytes())?;
-            offset += len.next_multiple_of(8);
-        }
-
-        const ZERO: [u8; 8] = [0; 8];
-        let pad = |out: &mut dyn Write, len: usize| -> io::Result<()> {
-            let rem = len.next_multiple_of(8) - len;
-            if rem != 0 {
-                out.write_all(&ZERO[..rem])?;
-            }
-            Ok(())
+                .map(|part| part.iter().map(|(_, name)| name.len()).sum())
+                .collect(),
+            data_fixups: data_fixups.parts.iter().map(Vec::len).collect(),
         };
-
-        // 0: text
-        self.text.write_to(out)?;
-        pad(out, lengths[0])?;
-
-        // 1: data (import slots zero prefix followed by self.data)
-        let mut zeros = import_slots;
-        let zbuf = [0u8; 4096];
-        while zeros > 0 {
-            let chunk = zeros.min(zbuf.len());
-            out.write_all(&zbuf[..chunk])?;
-            zeros -= chunk;
-        }
-        let data = std::mem::take(&mut self.data);
-        out.write_all(&data)?;
-        pad(out, import_slots + data.len())?;
-        drop(data);
-
-        // 2: imports
-        let imports = std::mem::take(&mut self.imports);
-        for import in &imports {
-            let (kind, row, instance) = match import {
-                Import::Row(row) => (0u32, *row, [0; 32]),
-                Import::Instance(instance) => (1, 0, instance.0),
-            };
-            out.write_all(&kind.to_le_bytes())?;
-            out.write_all(&row.to_le_bytes())?;
-            out.write_all(&instance)?;
-        }
-        pad(out, IMPORT * imports.len())?;
-        drop(imports);
-
-        // 3: text_fixups
-        let text_fixups = std::mem::take(&mut self.text_fixups);
-        write_fixups_io(out, &text_fixups)?;
-        pad(out, FIXUP * text_fixups.len())?;
-        drop(text_fixups);
-
-        // 4: data_fixups
-        let data_fixups = std::mem::take(&mut self.data_fixups);
-        write_fixups_io(out, &data_fixups)?;
-        pad(out, FIXUP * data_fixups.len())?;
-        drop(data_fixups);
-
-        // 5: entries
-        let entries = std::mem::take(&mut self.entries);
-        for entry in &entries {
-            out.write_all(&entry.identity.0)?;
-            out.write_all(&entry.signature.0)?;
-            out.write_all(&entry.text.to_le_bytes())?;
-            out.write_all(&entry.descriptor.to_le_bytes())?;
-            out.write_all(&u32::from(entry.waits).to_le_bytes())?;
-            out.write_all(&(entry.role as u32).to_le_bytes())?;
-        }
-        pad(out, ENTRY * entries.len())?;
-        drop(entries);
-
-        // 6: spans
-        let spans = std::mem::take(&mut self.spans);
-        for &i in &order {
-            out.write_all(&spans[i].start.to_le_bytes())?;
-            out.write_all(&spans[i].length.to_le_bytes())?;
-        }
-        pad(out, SPAN * order.len())?;
-        drop(spans);
-
-        // 7: cfi
-        let cfi = std::mem::take(&mut self.cfi);
-        out.write_all(&cfi)?;
-        pad(out, cfi.len())?;
-        drop(cfi);
-
-        // 8: sites
-        let sites = std::mem::take(&mut self.sites);
-        out.write_all(&sites)?;
-        pad(out, sites.len())?;
-        drop(sites);
-
-        // 9: ends + names
-        let names = std::mem::take(&mut self.names);
-        let mut pos = 0u32;
-        for &i in &order {
-            if let Some(name) = names.get(i) {
-                pos += name.len() as u32;
-            }
-            out.write_all(&pos.to_le_bytes())?;
-        }
-        for &i in &order {
-            if let Some(name) = names.get(i) {
-                out.write_all(name.as_bytes())?;
-            }
-        }
-        pad(out, lengths[9])?;
-        drop(names);
-        Ok(())
+        let geometry = Geometry::new(self.header.density, text, data, counts).map_err(invalid)?;
+        let file = geometry.file();
+        Ok(Plan {
+            geometry,
+            file,
+            text_fixups,
+            data_fixups,
+            spans,
+        })
     }
 
-    /// The file bytes. Tables are written in canonical order: fixups by site, entries
-    /// by identity, spans by start (names follow their spans).
-    pub fn encode(mut self) -> Vec<u8> {
-        let layout = self.prepare();
-        let total_len = layout.total_len;
-        let mut out = Vec::with_capacity(total_len);
-        self.write_sections(layout, &mut out)
-            .expect("writing into Vec<u8> cannot fail");
-        debug_assert_eq!(out.len(), total_len);
+    fn front(&self, geometry: &Geometry, file: &File) -> Vec<u8> {
+        let header = &self.header;
+        let mut out = Vec::with_capacity(file.front);
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&(header.target.index() as u32).to_le_bytes());
+        out.extend_from_slice(&[header.backend as u8, header.density as u8, 0, 0]);
+        out.extend_from_slice(&header.policy.to_le_bytes());
+        out.extend_from_slice(&header.abi.0);
+        out.extend_from_slice(&header.compiler.0);
+        out.extend_from_slice(&header.coreir.0);
+        out.extend_from_slice(&header.text_align.to_le_bytes());
+        out.extend_from_slice(&header.data_align.to_le_bytes());
+        let encoded = geometry.encode();
+        out.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(file.blocks as u32).to_le_bytes());
+        debug_assert_eq!(out.len(), HEADER);
+        out.extend_from_slice(&encoded);
         out
     }
 
-    /// Stream the canonical `.hirsel-mod` bytes directly into `writer` without
-    /// materializing a whole-module buffer, returning [`crate::digest`].
-    pub fn write_and_digest(mut self, writer: &mut impl Write) -> io::Result<ContentHash> {
-        struct Tee<'a, W: Write> {
-            hasher: &'a mut dyn Write,
-            writer: BufWriter<&'a mut W>,
+    /// Stream every section through `sink` in file order, each padded to its
+    /// capacity and to eight bytes.
+    fn sections<F: ModuleFile>(self, plan: Plan, sink: &mut Sink<'_, F>) -> io::Result<()> {
+        let Plan {
+            geometry,
+            file,
+            text_fixups,
+            data_fixups,
+            spans,
+        } = plan;
+        let Self {
+            header: _,
+            text,
+            data,
+            imports,
+            text_fixups: _,
+            data_fixups: _,
+            entries,
+            spans: _,
+            cfi,
+            sites,
+            names: _,
+        } = self;
+        let pad = |sink: &mut Sink<'_, F>, id: SectionId| {
+            let len = file.sections[id as usize].1;
+            sink.zeros(len.next_multiple_of(8) - len)
+        };
+        text.write_to(sink)?;
+        pad(sink, SectionId::Text)?;
+
+        sink.zeros(SLOTS)?;
+        sink.write_all(&data)?;
+        drop(data);
+        pad(sink, SectionId::Data)?;
+
+        for row in &imports {
+            sink.write_all(&row.to_le_bytes())?;
         }
-        impl<W: Write> Write for Tee<'_, W> {
-            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-                self.hasher.write_all(buf)?;
-                self.writer.write_all(buf)?;
-                Ok(buf.len())
+        sink.zeros(crate::IMPORT * (geometry.imports.cap as usize - imports.len()))?;
+        pad(sink, SectionId::Imports)?;
+
+        for (fixups, parts, id) in [
+            (&text_fixups, &geometry.text_fixups, SectionId::TextFixups),
+            (&data_fixups, &geometry.data_fixups, SectionId::DataFixups),
+        ] {
+            for (records, part) in fixups.parts.iter().zip(parts) {
+                for fixup in records {
+                    sink.write_all(&fixup_bytes(fixup))?;
+                }
+                sink.zeros(FIXUP * (part.cap as usize - records.len()))?;
             }
-            fn flush(&mut self) -> io::Result<()> {
-                self.writer.flush()
-            }
+            pad(sink, id)?;
         }
-        let layout = self.prepare();
-        let total_len = layout.total_len as u64;
-        ContentHash::of_stream("hirsel.mod.v1", total_len, |hasher| {
-            let mut tee = Tee {
-                hasher,
-                writer: BufWriter::with_capacity(64 * 1024, writer),
-            };
-            self.write_sections(layout, &mut tee)?;
-            tee.flush()
+
+        for entry in &entries {
+            sink.write_all(&entry.identity.0)?;
+            sink.write_all(&entry.signature.0)?;
+            sink.write_all(&entry.text.to_le_bytes())?;
+            sink.write_all(&entry.descriptor.to_le_bytes())?;
+            sink.write_all(&u32::from(entry.waits).to_le_bytes())?;
+            sink.write_all(&(entry.role as u32).to_le_bytes())?;
+        }
+        sink.zeros(crate::ENTRY * (geometry.entries.cap as usize - entries.len()))?;
+        pad(sink, SectionId::Entries)?;
+
+        for (records, part) in spans.parts.iter().zip(&geometry.spans) {
+            let mut end = 0u32;
+            for (span, name) in records {
+                end += name.len() as u32;
+                sink.write_all(&span.start.to_le_bytes())?;
+                sink.write_all(&span.length.to_le_bytes())?;
+                sink.write_all(&end.to_le_bytes())?;
+            }
+            sink.zeros(crate::SPAN * (part.cap as usize - records.len()))?;
+        }
+        pad(sink, SectionId::Spans)?;
+        for (records, part) in spans.parts.iter().zip(&geometry.names) {
+            for (_, name) in records {
+                sink.write_all(name.as_bytes())?;
+            }
+            sink.zeros((part.cap - part.count) as usize)?;
+        }
+        pad(sink, SectionId::Names)?;
+
+        for (bytes, part, id) in [
+            (&cfi, geometry.cfi, SectionId::Cfi),
+            (&sites, geometry.sites, SectionId::Sites),
+        ] {
+            sink.write_all(bytes)?;
+            sink.zeros((part.cap - part.count) as usize)?;
+            pad(sink, id)?;
+        }
+        Ok(())
+    }
+
+    /// The file bytes.
+    pub fn encode(self) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        self.write_and_digest(&mut out)
+            .expect("writing into Vec<u8> cannot fail");
+        out.into_inner()
+    }
+
+    /// Write the module over `out` and return its digest. Where `out` already holds
+    /// a module of the same geometry, only the blocks whose digests differ from its
+    /// table are stored, with the head and the table.
+    pub fn write_and_digest(mut self, out: &mut impl ModuleFile) -> io::Result<Written> {
+        let plan = self.plan()?;
+        let front = self.front(&plan.geometry, &plan.file);
+        let file = plan.file;
+        let table_len = 32 * file.blocks;
+        let held = out.seek(SeekFrom::End(0))?;
+        let prior = if held == file.len as u64 {
+            prior_table(out, &file)?
+        } else {
+            None
+        };
+        // The file is no module until its head and table are written last, so a
+        // write cut short leaves no table for the next write to trust.
+        if held >= 8 {
+            out.seek(SeekFrom::Start(0))?;
+            out.write_all(&[0; 8])?;
+            out.flush()?;
+        }
+        if held != file.len as u64 {
+            out.set_len(file.len as u64)?;
+        }
+        let mut sink = Sink {
+            out,
+            prior,
+            blocks: file.blocks().collect(),
+            next: 0,
+            buf: Vec::with_capacity(BLOCK),
+            table: Vec::with_capacity(table_len),
+            stored: 0,
+        };
+        self.sections(plan, &mut sink)?;
+        if sink.next != sink.blocks.len() || !sink.buf.is_empty() {
+            return Err(io::Error::other(
+                "the sections fell short of the module geometry",
+            ));
+        }
+        let Sink {
+            out, table, stored, ..
+        } = sink;
+        out.seek(SeekFrom::Start(0))?;
+        out.write_all(&front)?;
+        out.write_all(&table)?;
+        out.flush()?;
+        Ok(Written {
+            digest: composed(&front, &table),
+            blocks: file.blocks,
+            stored,
         })
     }
 }
 
-fn write_fixups_io(out: &mut impl Write, list: &[Fixup]) -> io::Result<()> {
-    for fixup in list {
-        let mut buf = [0u8; FIXUP];
-        buf[0..4].copy_from_slice(&fixup.site.to_le_bytes());
-        buf[4] = fixup.kind as u8;
-        buf[5] = fixup.bias;
-        buf[8..16].copy_from_slice(&fixup.addend.to_le_bytes());
-        out.write_all(&buf)?;
+/// The block table of the module `out` holds, when its blocks lie where `file`'s
+/// do: each prior digest then binds the bytes now at that block's place.
+fn prior_table(out: &mut impl ModuleFile, file: &File) -> io::Result<Option<Vec<u8>>> {
+    out.seek(SeekFrom::Start(0))?;
+    let mut front = vec![0; HEADER];
+    out.read_exact(&mut front)?;
+    if front[..8] != MAGIC {
+        return Ok(None);
     }
-    Ok(())
+    let (geometry_len, _) = front_lengths(&front);
+    if HEADER + geometry_len != file.front {
+        return Ok(None);
+    }
+    front.resize(file.front, 0);
+    out.read_exact(&mut front[HEADER..])?;
+    if read_front(&front).map(|(_, prior)| prior) != Ok(*file) {
+        return Ok(None);
+    }
+    let mut table = vec![0; 32 * file.blocks];
+    out.read_exact(&mut table)?;
+    Ok(Some(table))
 }
 
 pub(crate) fn fixups(list: &[Fixup]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(FIXUP * list.len());
-    write_fixups_io(&mut out, list).expect("writing into Vec<u8> cannot fail");
-    out
+    list.iter().flat_map(fixup_bytes).collect()
 }
