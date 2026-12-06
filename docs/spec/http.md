@@ -292,6 +292,7 @@ close. Their numbers also identify the checks used by handlers and bindings.
     has neither framing field, and the connection closes after its body (RFC 9112 §6.3,
     §7.1); a HEAD reply has no body to delimit and keeps the connection. An empty flush is
     not a chunk. A body its writer abandons gets no last chunk, and the connection closes.
+    A relayed reply takes its length from the upstream decoder (HTTP-10).
     `response_typed` uses the prepared format and B-5 to measure and write
     `application/json`. Streams use chunked framing on HTTP/1.1 or close delimiting on
     HTTP/1.0, with `Connection: close`.
@@ -312,8 +313,9 @@ relative to the stated start.
 | Later head | Its first byte | `head_ms` |
 | Request-body progress | Granted pull, after Continue | `body_ms`, capped by the handler deadline |
 | Relayed response | Complete request head | Listener stream lease, lowerable by the handler |
+| Relayed reply body read | Start of the read, after the previous block is written | The reply's `idle_ms`, capped by the relay lifetime |
 | Handler | Complete head | `handler_ms`, exposed by `http.handler_deadline(req)` |
-| Output unit | Before first send | `write_ms` for the whole response, or one stream event or control item |
+| Output unit | Before first send | `write_ms` for the whole response, for one stream event or control item, or since the last delivered byte of a relayed reply's block |
 | Drain | Handler returns with unread body | Earliest of handler deadline, return + `body_ms` and return + `drain_ms` |
 | Linger | Start of close | `linger_ms` for `net.finish` |
 
@@ -383,7 +385,7 @@ byte of that field.
 ### HTTP-10: Outcomes
 
 The sendable `Outcome` variants are `Reply(Response)`, `Stream(stream.Spec)` and
-`Upgrade(upgrade.Spec)`. A response owns its status, fields and known-length body. HTTP-9 writes it. A stream or upgrade transfers ownership only
+`Upgrade(upgrade.Spec)`. A response owns its status, fields and body: bytes, a body writer, a file span, or an upstream connection to relay. HTTP-9 writes it. A stream or upgrade transfers ownership only
 after admission. A refused promotion returns the socket to the connection for a 503 and
 close.
 
@@ -412,6 +414,46 @@ progress allowance when it has body data to send and renews it after a successfu
 write. The connection deadline, handler deadline and absolute relay lifetime bound the
 upload. Both connections retire after an
 early final with unread request bytes. The relay never replays the exchange.
+
+`http.response_relayed(status, take upstream, idle_ms)` makes a reply whose body is the rest
+of the upstream response. It requires a fresh response head and a nonzero `idle_ms`;
+otherwise it refuses with `InvalidRelay` and drops the connection. The reply owns the
+connection as data. The handler sets its fields with `header` and returns it as `Reply`, and
+the connection task writes it. Fields undergo HTTP-4(11). `relay_fields` preserves their
+order, excluding hop-by-hop and `Connection`-nominated fields (RFC 9110 §7.6.1),
+`Content-Length`, `Date` and fields the downstream writer would refuse. Proxy authentication
+fields apply to the immediate hop (RFC 9110 §11.7) and are excluded.
+
+The reply's length is the upstream decoder's, read when the reply is made. `ContentLength(n)`
+gives n. `Chunked` and `CloseDelimited` give an unmeasured body. `Empty` gives zero, or on a
+HEAD exchange the length the head advertised, unmeasured if it advertised none. HTTP-4(11)
+frames the reply as any other of that length. A HEAD request or a status without a body sends
+the head alone and drops the connection unread. The body bound is the one the handler gave
+`finish_request` or `limit_response`.
+
+The connection task sends the head as one output unit. It then reads at most `out_cap`
+decoded bytes from upstream into its output buffer and writes them as one block, one chunk
+when chunked, and repeats. It reads the next block only after the client's socket has accepted
+the previous one, so it holds at most one block beyond the upstream connection's own input
+buffer (HTTP-16). Each read has a fresh deadline `idle_ms` after its start. Each delivered
+byte of a block renews a `write_ms` allowance. Neither bounds the whole body. Both are capped
+by the relay lifetime: `http.relay_deadline(req)`, which `http.limit_relay` can lower, clamped
+by stop and binding expiry. A lifetime already ended before the head gives HTTP-5's 503.
+
+Upstream's clean end completes the body. A chunked reply then sends its last chunk under its
+own `write_ms`, and HTTP-7 decides reuse. Any other end leaves the body incomplete: an upstream
+error or short body, an expired idle bound, write allowance or lifetime, a failed write, a
+revoked binding or stop. An incomplete body gets no last chunk, leaves a declared length
+unmet, and closes the connection (RFC 9112 §8). Every end drops the upstream connection, which
+closes it. A relayed connection is never reused or parked. The relay sends no heartbeat and
+adds no field. The client's input is not read during the body, so its loss is seen by a later
+write.
+
+A relayed reply is an ordinary reply for admission and hooks. It takes no stream slot and no
+group reservation. It holds its route claim, read permit and send credit until the body ends.
+`request_done` then sees `Completed` for a whole body, `TimedOut` for an expired bound,
+`Draining` under stop and `PeerLost` otherwise. Under `serve_planned` the head's plan and the
+connection context stay bound until then.
 
 `spec_relay(req, status, room, fields, upstream, idle_ms)` requires a fresh response head,
 `room.event_max ≥ 8` and a final response status permitting a body. It refuses 204, 304 or a
@@ -637,6 +679,7 @@ promotion while the connection still owns its slot.
 | 8–9 · Handler | X funds the shared input carrier, a one-slot demand channel, a one-slot reply channel and a task with a result large enough for the state handle and handler outcome. The target and its normalized segments draw on `handler_bytes`; the child gets the balance. It returns state on success. The connection funds the failure write independently. Measured response callbacks remain in the child’s account through their last flush. |
 | 13c · Stream handover | The handler funds one block of `round8(out_cap + state_max)` for the head and encoded state, or `round8(out_cap)` for a relay's head alone. The charge survives until the writer copies the head and the source releases the block. |
 | 13d · Relayed upstream connection | The handler also funds the boxed connection, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. Its allocation record follows MEM-20 through connection exit until the stream owner or producer drops it. |
+| 13e · Relayed reply | The handler funds the boxed upstream connection from `handler_bytes`, including its wire buffer, final-head storage (HTTP-16), authority and encoding buffer. It stays charged there, as an owned reply body does, until the connection task drops the reply at the end of the body, before the next head is read. |
 | 10–13b · Stream group S | Admit before head commit and release at group end. The sum in §2 includes every child, credit and control slot. |
 | 14, 14a · Subscription and one-shot frame | Publisher's session budget pays for held content until retirement (§2, B-11). `reads_max` bounds waiting reads. |
 | 14b · Release fences | Each read or group funds its root, first `Arc[Fence]` and two handles. At `Joined` the publisher reserves two further `Arc[Fence]` and one `Arc[u64]` on its ledger. The writer shares the Place's round register (runner §3). |

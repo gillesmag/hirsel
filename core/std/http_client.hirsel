@@ -1384,7 +1384,7 @@ pub fn close_response(take c: Connection) -> ResponseHead noalloc {
 }
 
 /// Whether the connection holds a final response head and none of its body
-/// has been read: what `stream.spec_relay` takes.
+/// has been read: what `http.response_relayed` and `stream.spec_relay` take.
 pub fn fresh_response(c: Connection) -> bool noalloc {
     c.phase == Download && c.response_fresh
 }
@@ -1465,6 +1465,36 @@ fn relay_next(mut r: Relaying) -> Result[Option[Bytes], Error] waits {
         return Ok(None)
     }
     Ok(Some(take chunk))
+}
+
+/// The length a relayed reply takes from this fresh response (HTTP-10): the
+/// Content-Length, nothing for a chunked or close-delimited body, and for an empty
+/// body zero, or on a HEAD exchange the length its head advertised.
+pkg fn relay_length(c: Connection) -> Option[u64] noalloc {
+    let Some(d) = view c.wire.body else {
+        return None
+    }
+    match d.state {
+        Fixed => Some(d.remaining),
+        Finished => if c.head_request {
+            c.wire.head.advertised_length
+        } else {
+            Some(0u64)
+        },
+        _ => None,
+    }
+}
+
+/// Reads the next block of a relayed reply's body under a fresh deadline
+/// `idle_ms` after now, capped by the relay lifetime `end`. Zero is body EOF.
+pkg fn relay_read(
+    mut c: Connection,
+    mut into: Bytes,
+    idle_ms: u64,
+    end: u64,
+) -> Result[u64, Error] waits {
+    c.deadline = order.min(end, clock.deadline_after_ms(host.mono_ns(c.clock), idle_ms))
+    read(mut c, mut into)
 }
 
 pub type Redirects: key + send = Follow(u8) | Return

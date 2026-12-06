@@ -1,7 +1,7 @@
 // G-57 §4 credit coverage through the shipped entry points: a Front admission
-// credit attached to a fixed (stream.spec_fixed) or relayed
-// (stream.spec_relay_fixed) stream stays held until the body has settled on
-// the wire, and returns exactly once. A planned owned-state server keeps a
+// credit attached to a fixed stream (stream.spec_fixed) or a relayed reply
+// (http.response_relayed) stays held until the body has settled on the wire,
+// and returns exactly once. A planned owned-state server keeps a
 // slow sink's credit across a plan publication, refuses a fresh connection
 // while its class is full, and admits one once the credit's own drop refills
 // the class.
@@ -135,8 +135,15 @@ fn stream_credit_route(
     if let Error(_) = http_client.finish_request(mut up, 64) {
         return http.empty_reply(502, true)
     }
-    let spec = stream.spec_relay_fixed(req, 200, 8, room, list.new(), take up, 1000)?
-    hold_credit(take spec, state.pool)
+    let mut reply = http.response_relayed(200, take up, 1000)?
+    let credit = match http.send_credit(channel.sender(state.pool)) {
+        Ok(take credit) => take credit,
+        Error(_) => return http.empty_reply(503, true),
+    }
+    let Ok(()) = http.hold_send_credit(mut reply, take credit) else {
+        return http.empty_reply(503, true)
+    }
+    Ok(Reply(take reply))
 }
 
 // The relayed body's origin: four bytes, then the last four once released.
@@ -198,9 +205,11 @@ fn run_stream_credit_server(take job: StreamCreditServer) waits {
     list.push(mut listeners, take listener)
     let mut builder: router.Builder[StreamCredit] = router.builder()
     for path in ["/fixed", "/relayed"] {
-        let mut streaming = router.raw(stream_credit_route)
-        streaming.stream_bytes = Some(131072)
-        result.unwrap(router.add(mut builder, "GET", path, take streaming))
+        let mut route = router.raw(stream_credit_route)
+        if path == "/fixed" {
+            route.stream_bytes = Some(131072)
+        }
+        result.unwrap(router.add(mut builder, "GET", path, take route))
     }
     let make: scoped[view] fn() -> StreamCredit = fn() -> StreamCredit {
         StreamCredit(
@@ -227,7 +236,7 @@ fn run_stream_credit_server(take job: StreamCreditServer) waits {
 }
 
 // The first four body bytes arrive while the source holds the last four, so
-// the stream's transport owner is still live: its credit must not be back.
+// the body's writer is still live: its credit must not be back.
 // Once all eight bytes have been written the credit returns, and only once.
 fn credit_spans_gated_body(n: Net, c: Clock, tasks: Tasks, relayed: bool) -> bool waits {
     let until = At(c, clock.deadline_after_ms(host.mono_ns(c), 5000))

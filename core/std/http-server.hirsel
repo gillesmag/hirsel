@@ -294,7 +294,7 @@ fn reject(mut b: WireBody, status: u16) -> Step waits {
 fn send_response(
     mut b: WireBody,
     mut out: Bytes,
-    r: Response,
+    mut r: Response,
     version: u8,
     suppress: bool,
     close: bool,
@@ -343,6 +343,9 @@ fn send_response(
                 mut b.committed,
             )))
         }
+    }
+    if let RelayBody(..) = r.body {
+        return send_relayed(mut b, mut out, mut r, version, suppress, cfg, write_end)
     }
     let chunked = version == 1 && response_length(r) == None
     let sent = if suppress || !http_writer.has_body(r.status) {
@@ -431,6 +434,7 @@ fn send_response(
                 r.auth_guard,
                 mut b.committed,
             ),
+            RelayBody(..) => false,
         }
     }
     if !sent {
@@ -442,6 +446,112 @@ fn send_response(
         }
     }
     FinalReply(sent)
+}
+
+// HTTP-10: the head as one output unit, then one upstream block at a time. Each
+// read has its own idle bound and each delivered byte renews `write_ms`; the relay
+// lifetime caps both. Only upstream's clean end earns the last chunk. The upstream
+// connection drops when this returns, which closes it.
+fn send_relayed(
+    mut b: WireBody,
+    mut out: Bytes,
+    mut r: Response,
+    version: u8,
+    suppress: bool,
+    cfg: Config,
+    write_end: u64,
+) -> OutputResult waits {
+    let RelayBody(take boxed, length, idle_ms, limit) = replace(mut r.body, WorkerBody(None)) else {
+        fail("relayed body changed")
+    }
+    let mut upstream = box.unbox(take boxed)
+    let end = stream.release_deadline(
+        b.clock,
+        r.auth_end,
+        clamp_deadline(b.stop, order.min(b.relay_end, limit)),
+    )
+    if host.mono_ns(b.clock) >= end {
+        b.committed = true
+        return EndedReply(
+            write_succeeded(http_writer.reply_error_until(
+                mut b.writer,
+                503,
+                b.clock,
+                clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms),
+                b.stop,
+            )),
+            TimedOut,
+        )
+    }
+    if let Error(
+        e,
+    ) = http_writer.write_guarded_progress(
+        mut b.writer,
+        out,
+        b"",
+        b.clock,
+        order.min(write_end, end),
+        b.stop,
+        r.auth_guard,
+        mut b.committed,
+    ) {
+        return EndedReply(false, relay_cause(b, r, e))
+    }
+    if suppress || !http_writer.has_body(r.status) {
+        return FinalReply(true)
+    }
+    let chunked = version == 1 && length == None
+    let mut prefix: Bytes = if chunked {
+        list.with_capacity(http_writer.CHUNK_PREFIX_BYTES)
+    } else {
+        list.new()
+    }
+    loop {
+        list.clear(mut out)
+        let n = match http_client.relay_read(mut upstream, mut out, idle_ms, end) {
+            Ok(n) => n,
+            Error(Deadline) => return EndedReply(false, relay_cause(b, r, TimedOut)),
+            Error(_) => return EndedReply(false, relay_cause(b, r, Reset)),
+        }
+        if n == 0 {
+            break
+        }
+        if let Error(
+            e,
+        ) = http_writer.write_piece(
+            mut b.writer,
+            mut prefix,
+            out,
+            chunked,
+            b.clock,
+            end,
+            b.stop,
+            r.auth_guard,
+            Some(cfg.write_ms),
+        ) {
+            return EndedReply(false, relay_cause(b, r, e))
+        }
+    }
+    let last = order.min(end, clock.deadline_after_ms(host.mono_ns(b.clock), cfg.write_ms))
+    if !http_writer.end_blocks(mut b.writer, chunked, b.clock, last, b.stop, r.auth_guard) {
+        let failed: NetError = if host.mono_ns(b.clock) >= last {
+            TimedOut
+        } else {
+            Reset
+        }
+        return EndedReply(false, relay_cause(b, r, failed))
+    }
+    FinalReply(true)
+}
+
+fn relay_cause(b: WireBody, r: Response, cause: NetError) -> RequestEnd waits {
+    if stream_watch.revoked(r.auth_guard, b.clock) || stream.auth_lapsed(b.clock, r.auth_end) {
+        return AuthExpired
+    }
+    match cause {
+        TimedOut => TimedOut,
+        _ => PeerLost,
+    }
 }
 
 /// Writes an ordinary refusal from the stream writer before its head commits.
@@ -1243,7 +1353,17 @@ fn handle_reply[S: send, E: send](
         || b.fault != None
         || abandon_expect
         || close_delimited(reply, version, suppress)
-    let sent = send_response(mut b, mut out, reply, version, suppress, close, cfg, mut cache, pipe)
+    let sent = send_response(
+        mut b,
+        mut out,
+        mut reply,
+        version,
+        suppress,
+        close,
+        cfg,
+        mut cache,
+        pipe,
+    )
     reply.release = None
     if let Some(take permit) = replace(mut reply.read_permit, None) {
         let mut held = take permit

@@ -163,6 +163,7 @@ fn report_failure(err: Stderr, cfg: http.Config, take report: Note) waits {
                 DateInvalid => " DateInvalid",
                 InvalidUpgrade => " InvalidUpgrade",
                 InvalidStream => " InvalidStream",
+                InvalidRelay => " InvalidRelay",
                 StateLimit(..) => " StateLimit",
                 UpgradeLimit(..) => " UpgradeLimit",
                 ProducerLimit(..) => " ProducerLimit",

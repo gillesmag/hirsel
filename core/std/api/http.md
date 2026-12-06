@@ -271,6 +271,20 @@ body (RFC 9112 §6.3, §7.1). A writer that returns false leaves the body withou
 its last chunk, and the connection closes. A `HEAD` reply sends the same framing
 fields and no body.
 
+`response_relayed(status, take upstream, idle_ms)` makes a reply whose body is the
+rest of an upstream `http_client.Connection` response
+([HTTP-10](../../../docs/spec/http.md)). It needs a fresh response head and a nonzero
+`idle_ms`; otherwise it refuses with `InvalidRelay` and drops the connection. The
+length is upstream's: its Content-Length, unmeasured for a chunked or close-delimited
+body, and on a `HEAD` exchange the length the head advertised. Set fields with
+`header` and return it as `Reply`. Each upstream read waits at most `idle_ms`, each
+delivered byte renews `write_ms`, and the relay lifetime `relay_deadline(req)` caps
+both. Only upstream's clean end completes the body; any other end closes the
+connection without the last chunk or the declared length. The upstream connection
+closes when the body ends and is never reused.
+`limit_relay(mut response, until)` lowers a relayed reply's lifetime to `until` and
+refuses any other reply with `InvalidRelay`.
+
 `response_typed(status, format, value)` sends
 `application/json` using a prepared [JSON format](json.md). It encodes the
 value once and measures the exact length before the connection streams the

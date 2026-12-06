@@ -18,6 +18,9 @@ type ResponseBody: send =
     | MeasuredBody(Option[u64], BodyWriter)
     | FileBody(http_writer.FileSpan)
     | WorkerBody(Option[u64])
+    // The upstream connection, its derived length, the per-read idle bound and
+    // the lifetime `limit_relay` lowered (HTTP-10).
+    | RelayBody(Box[http_client.Connection], Option[u64], u64, u64)
 
 pub opaque type Response: send {
     status: u16,
@@ -43,6 +46,7 @@ pub type ResponseError: send =
     | ProducerLimit(u64, u64)
     | InvalidUpgrade
     | InvalidStream
+    | InvalidRelay
     | Allocation(Capacity)
     | DateInvalid
 
@@ -144,6 +148,40 @@ pub fn response_unmeasured(
     response_with(status, MeasuredBody(None, take write), false)
 }
 
+/// A reply whose body is the rest of the upstream response (HTTP-10). The reply owns
+/// the connection; every end of the body drops it. Its length is the upstream
+/// decoder's. A connection without a fresh response head or a zero `idle_ms` is
+/// refused with `InvalidRelay` and dropped.
+pub fn response_relayed(
+    status: u16,
+    take upstream: http_client.Connection,
+    idle_ms: u64,
+) -> Result[Response, ResponseError] {
+    if idle_ms == 0 || !http_client.fresh_response(upstream) {
+        return Error(InvalidRelay)
+    }
+    let length = http_client.relay_length(upstream)
+    response_with(
+        status,
+        RelayBody(box.new(take upstream), length, idle_ms, 18446744073709551615u64),
+        false,
+    )
+}
+
+/// Lowers a relayed reply's lifetime to `until` (monotonic ns). It never raises it.
+pub fn limit_relay(mut r: Response, until: u64) -> Result[(), ResponseError] noalloc {
+    match replace(mut r.body, WorkerBody(None)) {
+        RelayBody(take upstream, length, idle_ms, end) => {
+            r.body = RelayBody(take upstream, length, idle_ms, order.min(end, until))
+            Ok(())
+        },
+        take other => {
+            r.body = take other
+            Error(InvalidRelay)
+        },
+    }
+}
+
 /// Returns the HTTP status code of a built response.
 pub fn response_status(r: Response) -> u16 noalloc {
     r.status
@@ -180,6 +218,7 @@ fn response_length(r: Response) -> Option[u64] noalloc {
         MeasuredBody(length, _) => length,
         WorkerBody(length) => length,
         FileBody(span) => Some(span.length),
+        RelayBody(_, length, _, _) => length,
     }
 }
 
