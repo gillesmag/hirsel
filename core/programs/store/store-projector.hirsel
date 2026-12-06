@@ -558,6 +558,13 @@ fn pin_projection_target[K, V](
         return Ok(Some(0))
     }
     let name = pages.projector_pin_name(p.decl.name, slot)
+    // The image is about to name this slot, so its pin is no longer stale. A
+    // release already in a cut drops the pin at its install, and the pin is
+    // requested again after it; a release still queued is withdrawn.
+    if pin_release_in_flight(db, name) {
+        return Ok(None)
+    }
+    cancel_pin_release(mut db, name)
     if projector_pin_holds(db, name, target) {
         return Ok(Some(slot))
     }
@@ -576,7 +583,6 @@ fn pin_projection_target[K, V](
         None => true,
     }
     if free {
-        cancel_pin_release(mut db, name)
         db.tend.pin_request = Some((take name, clone(target)))
     }
     Ok(None)

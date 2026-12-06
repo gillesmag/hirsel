@@ -1438,6 +1438,87 @@ fn test_projector_stale_pin_release_keeps_snapshot(
     law_stale_pin_release_keeps_snapshot(d, c, r, tasks, true)
 }
 
+// A publishing pin installed ahead of its commit sits in the slot the image
+// does not name. A new registration's first step queues that pin for release,
+// and with the head unmoved its publish then reuses the same pin. `in_flight`
+// re-registers once more after the release's cut has pinned.
+fn law_reused_pin_outlives_its_release(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    in_flight: bool,
+) -> Result[(), Error] waits {
+    let limits = Limits(rows: 8, byte_limit: 4096, postings: 4096)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let mut db = open_funded(tasks, disk_test_directory(d), c, r, options)?
+    let single = single_projector_fixture(mut db, Migrate, cadence())?
+    bounded_put(mut db, single.source_table, 1, 10)?
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    bounded_put(mut db, single.source_table, 2, 20)?
+    let wanted = pages.projector_pin_name("fixture", 1)
+    let mut installed = false
+    for _ in 0u64 .. 256 {
+        let _ = tend(mut db, limits) ?=> projector_refusal
+        if option.is_some(owned_pin(db, ProjectorPin, wanted)) {
+            installed = true
+            break
+        }
+    }
+    let Some(before) = read_projection(db, single.decl)?.image else {
+        fail("reused pin law: first image did not publish")
+    }
+    if !installed || before.slot != 0 {
+        fail("reused pin law: never held the slot 1 pin ahead of its publish")
+    }
+    if in_flight {
+        // A lazy registration queues the release and folds nothing.
+        let _ = single_projector_fixture(mut db, Open, Cadence(tail: 100, ratio: 1))?
+        let mut cut_pinned = false
+        for _ in 0u64 .. 8 {
+            let debt = tend(mut db, limits) ?=> projector_refusal
+            if let Cut(Pin) = debt.did {
+                cut_pinned = true
+                break
+            }
+        }
+        if !cut_pinned || !pin_release_in_flight(db, wanted) {
+            fail("reused pin law: the release's cut never pinned")
+        }
+    }
+    let again = single_projector_fixture(mut db, Open, cadence())?
+    project_until_idle(mut db, limits)?
+    let _ = tend_until_idle(mut db)?
+    let Some(image) = read_projection(db, again.decl)?.image else {
+        fail("reused pin law: the image is gone")
+    }
+    if image.slot != 1 {
+        fail("reused pin law: the second image did not publish into slot 1")
+    }
+    match owned_pin(db, ProjectorPin, wanted) {
+        Some(held) if version(held) == image.position => (),
+        _ => fail("a stale-slot release dropped the pin of the image published into its slot"),
+    }
+    if projector_pin_count(db) != 1 {
+        fail("reused pin law: the old slot's pin was not released")
+    }
+    close(take db)
+}
+
+// The pin a publish names is never released, whether its release was still
+// queued or already in a cut when the publish reached it (STORE-SPEC §1.14).
+@test
+fn test_projector_reused_pin_outlives_its_release(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    law_reused_pin_outlives_its_release(d, c, r, tasks, false)?
+    law_reused_pin_outlives_its_release(d, c, r, tasks, true)
+}
+
 fn bytes_projector_apply_law(
     mut tx: Tx,
     image_table: Table[(u32, u64), Slot],
