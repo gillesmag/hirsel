@@ -221,6 +221,7 @@ static void attribute(HirselLlvmBuilder *u, LLVMValueRef value, unsigned index, 
     case 13: attr = Attribute::getWithDereferenceableBytes(u->context, n); break;
     case 14: attr = Attribute::get(u->context, Attribute::NoFree); break;
     case 15: attr = Attribute::get(u->context, Attribute::NoReturn); break;
+    case 16: attr = Attribute::get(u->context, Attribute::MinSize); break;
     default: attr = Attribute::getWithMemoryEffects(u->context, MemoryEffects::argMemOnly(ModRefInfo::Ref)); break;
     }
     if (auto *f = dyn_cast<Function>(unwrap(value))) f->addAttributeAtIndex(index, attr);

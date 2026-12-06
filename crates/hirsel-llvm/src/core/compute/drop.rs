@@ -472,7 +472,11 @@ pub(super) fn dispatch(input: &Input<'_>, sink: &mut dyn Sink, unit: &mut Unit) 
     let sig = drop_signature();
     let params: Vec<Local> = (0..4).map(Local::Param).collect();
     for &number in &numbers {
-        sink.begin_function(&format!("drop{number}"), &sig, &params, &attrs());
+        let minsize = FnAttrs {
+            minsize: true,
+            ..attrs()
+        };
+        sink.begin_function(&format!("drop{number}"), &sig, &params, &minsize);
         let mut c = Code {
             sink: &mut *sink,
             unit: &mut *unit,

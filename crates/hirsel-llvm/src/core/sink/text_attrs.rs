@@ -1,4 +1,4 @@
-//! LLVM text attributes for function signatures and declarations.
+//! LLVM text attributes for function signatures, declarations and calls.
 use super::*;
 
 pub(super) fn parameter(out: &mut String, p: &Parameter) {
@@ -28,6 +28,24 @@ pub(super) fn function_parameter(out: &mut String, p: &Parameter) {
         write!(out, " \"{TASK_CONTEXT_ATTRIBUTE}\"").unwrap();
     }
 }
+/// A call's attributes and metadata, after its argument list.
+pub(super) fn call_attrs(out: &mut String, attrs: &CallAttrs) {
+    match attrs.inline {
+        Inline::Default => {}
+        Inline::Always => out.push_str(" alwaysinline"),
+        Inline::Never => out.push_str(" noinline"),
+    }
+    if attrs.cold {
+        out.push_str(" cold");
+    }
+    if attrs.step_neutral {
+        out.push_str(" \"hirsel-step-neutral\"");
+    }
+    if let Some(tag) = attrs.tbaa {
+        write!(out, ", !tbaa !{tag}").unwrap();
+    }
+    scopes(out, &attrs.scopes);
+}
 pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs, no_jump_tables: bool) {
     match attrs.inline {
         Inline::Default => {}
@@ -36,6 +54,9 @@ pub(super) fn function_attrs(out: &mut String, attrs: &FnAttrs, no_jump_tables: 
     }
     if attrs.cold {
         out.push_str(" cold");
+    }
+    if attrs.minsize {
+        out.push_str(" minsize");
     }
     if attrs.noreturn {
         out.push_str(" noreturn");

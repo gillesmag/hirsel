@@ -26,6 +26,7 @@ const ARGMEM_READ: u32 = 12;
 const DEREFERENCEABLE: u32 = 13;
 const NOFREE: u32 = 14;
 const NORETURN: u32 = 15;
+const MINSIZE: u32 = 16;
 const ALIAS_SCOPE: u32 = 0;
 const NOALIAS_SCOPE: u32 = 1;
 const INVARIANT: u32 = 2;
@@ -391,6 +392,9 @@ impl NativeSink {
         }
         if attrs.cold {
             self.attribute(f, FUNCTION, COLD, None, 0);
+        }
+        if attrs.minsize {
+            self.attribute(f, FUNCTION, MINSIZE, None, 0);
         }
         if attrs.noreturn {
             self.attribute(f, FUNCTION, NORETURN, None, 0);

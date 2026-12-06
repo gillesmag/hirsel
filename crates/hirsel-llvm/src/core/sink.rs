@@ -453,6 +453,8 @@ pub(super) struct FnAttrs {
     pub inline: Inline,
     /// LANG-8 `cold fn`: the definition is cold (with `inline: Never`).
     pub cold: bool,
+    /// Optimise for size over speed (the compute path's drop functions, D1).
+    pub minsize: bool,
     pub noreturn: bool,
     pub nounwind: bool,
     pub argmem_read: bool,
@@ -473,6 +475,7 @@ impl Default for FnAttrs {
             linkage: Linkage::External,
             inline: Inline::Default,
             cold: false,
+            minsize: false,
             noreturn: false,
             nounwind: false,
             argmem_read: false,
@@ -715,7 +718,7 @@ fn rebind(code: &str, bound: &std::collections::HashMap<String, String>) -> Stri
     out
 }
 mod text_attrs;
-use text_attrs::{function_attrs, function_parameter, parameter};
+use text_attrs::{call_attrs, function_attrs, function_parameter, parameter};
 
 impl Sink for TextSink {
     fn global(&mut self, g: &Global) {
@@ -1030,21 +1033,7 @@ impl Sink for TextSink {
                     write!(out, " {arg}").unwrap();
                 }
                 out.push(')');
-                match attrs.inline {
-                    Inline::Default => {}
-                    Inline::Always => out.push_str(" alwaysinline"),
-                    Inline::Never => out.push_str(" noinline"),
-                }
-                if attrs.cold {
-                    out.push_str(" cold");
-                }
-                if attrs.step_neutral {
-                    out.push_str(" \"hirsel-step-neutral\"");
-                }
-                if let Some(tag) = attrs.tbaa {
-                    write!(out, ", !tbaa !{tag}").unwrap();
-                }
-                scopes(out, &attrs.scopes);
+                call_attrs(out, attrs);
             }
             Operation::Branch(target) => write!(out, "br label %{target}").unwrap(),
             Operation::Conditional(test, yes, no, likely) => {
