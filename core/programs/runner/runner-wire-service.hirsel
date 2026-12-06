@@ -1582,7 +1582,7 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](
         AcceptHello(take caller) => {
             Ok(ReplySlots(wire_accept_hello(mut s, r, take caller)?))
         },
-        RebindSession => Ok(Rebound),
+        RebindSession(_) => Ok(Rebound),
         PlanCall => {
             let queued = replace(mut s.calls.pending, list.new())
             let mut plans: Deque[ServicePlan] = deque.new()

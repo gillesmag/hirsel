@@ -12,7 +12,7 @@ fn wire_owner_renew[C: send](
     generation: u64,
 ) -> Result[(), u16] {
     wire_owner_step(mut row, WRenew(generation))?
-    match wire_owner_allocate(mut row, shared, RebindSession) {
+    match wire_owner_allocate(mut row, shared, RebindSession(generation)) {
         Some(Ok(_)) => Ok(()),
         Some(Error(code)) => Error(code),
         None => Error(1011u16),
@@ -29,9 +29,16 @@ fn wire_bind_generation[G: send, H: shareable + inert + send](
 ) -> Result[(), u16] {
     match request {
         AcceptHello(_) => (),
-        RebindSession => {
+        RebindSession(renewing) => {
             if s.seat.place_generation == generation {
                 return Ok(())
+            }
+            // The step that found this session quiet took a renew of another generation,
+            // which a later switch replaced. For that one, a session bound to it passes
+            // the step with calls in flight, so only a renew of this allocator's own
+            // generation rebinds.
+            if renewing != generation {
+                return Error(1012u16)
             }
             // A session before Hello holds no entry; its Hello reaches the activated
             // allocator.

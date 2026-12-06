@@ -612,8 +612,9 @@ pub type ServiceAllocation: send =
     | ValidateSubscribe(u32, u32, Bytes, Option[Bytes], Option[Freshness])
     | DeliverUpdate(DeliveryJob)
     // A generation switch: the activated allocator rebinds a quiet session that it
-    // answers as at Hello (RUNNER-SPEC §6 "Resident switch").
-    | RebindSession
+    // answers as at Hello (RUNNER-SPEC §6 "Resident switch"). It names the generation
+    // the session was found quiet for.
+    | RebindSession(u64)
 
 pub opaque type DeliveryJob: send {
     updates: List[Update],
