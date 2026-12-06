@@ -128,13 +128,12 @@ pub(super) fn attempt(n: u64) -> Attempt {
     Attempt { hi: n, lo: n }
 }
 
-fn launch(image: u8, workdir: &Path, mode: Mode) -> Request {
+fn launch(image: u8, mode: Mode) -> Request {
     let mut assembly = vec![0; 32];
     assembly[0] = image;
     Request::Start(Launch {
         group: group(),
         assembly,
-        workdir: workdir.to_str().unwrap().into(),
         args: vec!["app".into()],
         mode,
         recording: None,
@@ -163,8 +162,18 @@ fn ended(events: &[Event], child: &Child) -> bool {
 }
 
 impl<I: Images> Rig<I> {
+    /// Group `g`'s directory, made if missing: its children run there, so a law puts what
+    /// they read and finds what they write there.
     fn work(&self) -> PathBuf {
-        self.dir.path().to_owned()
+        let work = self.group_dir();
+        fs::create_dir_all(&work).unwrap();
+        work
+    }
+
+    /// Group `g`'s directory, where its children run: `STATE/groups/g`, spelled out rather
+    /// than derived, so a law reads it independently of the launcher's derivation.
+    fn group_dir(&self) -> PathBuf {
+        self.dir.path().join("state/groups/g")
     }
 
     pub(super) fn ask(&mut self, request: Request) -> Vec<Event> {
@@ -397,7 +406,6 @@ int main(int argc, char **argv) {
         Request::Start(Launch {
             group: group(),
             assembly: identity.0.to_vec(),
-            workdir: rig.work().to_str().unwrap().into(),
             args: vec![],
             mode: Mode::Serving(generation, serve(0, None)),
             recording: None,
@@ -432,23 +440,20 @@ fn group_one_head() {
     rig.bind();
     let started = |c| vec![Event::Launched(c, Phase::Started)];
     let held = |c| vec![Event::Refused(c, Refusal::Held)];
-    let first = launch(0, &work, Mode::Serving(1, serve(1, None)));
+    let first = launch(0, Mode::Serving(1, serve(1, None)));
     assert_eq!(rig.ask(first.clone()), started(serving(1)));
-    let second = |candidate| launch(0, &work, Mode::Serving(2, serve(2, candidate)));
+    let second = |candidate| launch(0, Mode::Serving(2, serve(2, candidate)));
     assert_eq!(rig.ask(second(None)), held(serving(2)));
     assert_eq!(rig.ask(second(Some(7))), held(serving(2)));
     assert_eq!(rig.ask(second(Some(1))), started(serving(2)));
     // A cutover has two heads at most: a second candidate is refused.
     assert_eq!(
-        rig.ask(launch(0, &work, Mode::Serving(3, serve(2, Some(1))))),
+        rig.ask(launch(0, Mode::Serving(3, serve(2, Some(1))))),
         held(serving(3))
     );
     let preparing = role(Role::Prepare(attempt(9)));
     let prepare = Mode::Prepare(attempt(9), "x".into(), Vec::new());
-    assert_eq!(
-        rig.ask(launch(1, &work, prepare)),
-        started(preparing.clone())
-    );
+    assert_eq!(rig.ask(launch(1, prepare)), started(preparing.clone()));
     // The same identity again answers its phase and starts no second process.
     assert_eq!(rig.ask(first), started(serving(1)));
     assert_eq!(rig.inventory().0.len(), 3);
@@ -457,7 +462,7 @@ fn group_one_head() {
     rig.ask(Request::Kill(serving(2)));
     rig.until(|e| ended(e, &serving(1)) && ended(e, &serving(2)));
     assert_eq!(
-        rig.ask(launch(0, &work, Mode::Serving(4, serve(2, None)))),
+        rig.ask(launch(0, Mode::Serving(4, serve(2, None)))),
         started(serving(4))
     );
     rig.ask(Request::Kill(serving(4)));
@@ -471,7 +476,7 @@ fn workload_residents_sample_only_the_requested_live_leader() {
     rig.bind();
     let live = serving(7);
     assert_eq!(
-        rig.ask(launch(0, &work, Mode::Serving(7, serve(1, None)))),
+        rig.ask(launch(0, Mode::Serving(7, serve(1, None)))),
         [Event::Launched(live.clone(), Phase::Started)]
     );
     let mut foreign = live.clone();
@@ -513,7 +518,7 @@ fn end_samples_listener_before_watch() {
     let mut rig = rig(&[clean]);
     let work = rig.work();
     let address = rig.bind();
-    rig.ask(launch(0, &work, Mode::Serving(1, serve(1, None))));
+    rig.ask(launch(0, Mode::Serving(1, serve(1, None))));
     let waiting = TcpStream::connect(address).unwrap();
     let armed = Instant::now() + Duration::from_secs(10);
     while !work.join("armed").exists() {
@@ -538,7 +543,7 @@ fn end_samples_listener_before_watch() {
     let mut rig = self::rig(&[clean]);
     let work = rig.work();
     let address = rig.bind();
-    rig.ask(launch(0, &work, Mode::Serving(1, serve(1, None))));
+    rig.ask(launch(0, Mode::Serving(1, serve(1, None))));
     rig.ask(Request::Stop(serving(1)));
     let events = rig.until(|e| ended(e, &serving(1)));
     assert!(matches!(
@@ -578,7 +583,7 @@ exit 0"#
         let mut failed = self::rig(&[&script]);
         let work = failed.work();
         failed.bind();
-        failed.ask(launch(0, &work, Mode::Serving(1, serve(1, None))));
+        failed.ask(launch(0, Mode::Serving(1, serve(1, None))));
         let events = failed.until(|events| ended(events, &serving(1)));
         assert!(events.contains(&Event::Ended(
             serving(1),
@@ -643,7 +648,7 @@ fn launcher_restart_stateless() {
     let bound = exchange(&mut launcher, &mut host, bind);
     let address = launcher.listener_addr(&group()).unwrap();
     assert_eq!(bound, Event::Bound(group(), address.to_string()));
-    let start = launch(0, &work, Mode::Serving(1, serve(1, None)));
+    let start = launch(0, Mode::Serving(1, serve(1, None)));
     assert_eq!(
         exchange(&mut launcher, &mut host, start),
         Event::Launched(serving(1), Phase::Started)
@@ -836,7 +841,7 @@ fn session_admission() {
     let (head, tail) = objects.split_at(objects.len() / 2);
     rig.ask(Request::AdmitData(attempt(2), head.to_vec()));
     let child = serving(1);
-    rig.ask(launch(0, &rig.work(), Mode::Serving(1, serve(1, None))));
+    rig.ask(launch(0, Mode::Serving(1, serve(1, None))));
     rig.ask(Request::Kill(child.clone()));
     let seen = rig.until(|seen| ended(seen, &child));
     assert!(
@@ -980,22 +985,5 @@ fn host_restart_wired() {
     assert_eq!(starts, 1, "a host that ended 74 was started again");
     assert_eq!(rig.launcher.bootstrap.as_ref().unwrap().stopped(), Some(74));
 }
-
-/// RUNNER-SPEC §14.5 "Removing a group", step 4: `DeleteStore` removes the whole store
-/// directory and answers `StoreDeleted` only then, and a store already gone (a deletion the
-/// last launcher finished unanswered) is answered the same.
-#[test]
-fn delete_store_answers_when_gone() {
-    let mut rig = rig(&[]);
-    let store = rig.work().join("store");
-    std::fs::create_dir_all(store.join("log")).unwrap();
-    std::fs::write(store.join("log/0"), b"x").unwrap();
-    let path = store.to_str().unwrap().to_owned();
-    let deleted = [Event::StoreDeleted("g".into())];
-    for _ in 0..2 {
-        rig.ask(Request::DeleteStore("g".into(), path.clone()));
-        assert_eq!(rig.until(|e| !e.is_empty()), deleted);
-        assert!(!store.exists());
-    }
-}
+include!("group_dir_law.rs");
 include!("pack_host_law.rs");

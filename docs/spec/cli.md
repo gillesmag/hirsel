@@ -467,9 +467,12 @@ If the target group is already active at the exact submitted recipe and desired 
 
 For `hirsel deploy --wait`, the observer defaults to a ten-minute idle deadline. Use `--wait=DURATION` to set the idle window. Matching progress replies renew the window. An idle deadline detaches the observer and leaves the operation on the host.
 
-The host binds a loopback listener on an available port and uses `STATE/groups/NAME` as its working
-directory, with its store in `live` and recordings in `recordings`. Operator settings
-`deploy.listen`, `deploy.workdir`, `deploy.store`, `deploy.arguments` and `deploy.recordings` select these local bindings globally or per member (`deploy.<field>.MEMBER`).
+The host binds a loopback listener on an available port. Each group runs in, and keeps its
+local store in, its group directory `STATE/groups/LEAF`, which the launcher derives from the
+group's name ([launch.md "Group directories"](launch.md)); recordings default to its `recordings`.
+Operator settings `deploy.listen`, `deploy.store`, `deploy.arguments` and `deploy.recordings`
+select these local bindings globally or per member (`deploy.<field>.MEMBER`). No setting
+chooses a group's directory.
 Use `--set deploy.memory_bytes.MEMBER=BYTES` to set the release allowance for a stack member or a
 standalone package's full name. Dev uses the same setting and checked declaration. `deploy.target` selects an explicit
 target triple. `deploy.arguments` takes a JSON array of additional host-local arguments.

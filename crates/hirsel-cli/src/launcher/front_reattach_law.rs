@@ -88,7 +88,7 @@ if os.path.getsize("visits") >= 84:
     rig.launcher
         .supervise_ingress(ingress, work.clone(), None, Vec::new())
         .unwrap();
-    let Request::Start(mut start) = launch(0, &work, Mode::Serving(5, serve(0, None))) else {
+    let Request::Start(mut start) = launch(0, Mode::Serving(5, serve(0, None))) else {
         unreachable!()
     };
     start.group = group;

@@ -38,23 +38,21 @@ fn owed(r: Rig) -> String waits {
         if out != "" {
             string.push(mut out, ",")
         }
-        string.push(mut out, d.name)
+        string.push(mut out, d)
     }
     out
 }
 
-// Every `DeleteStore` the host asked since the rig's host started, as `name=store`, joined
-// by commas.
+// Every group the host asked `DeleteStore` for since the rig's host started, joined by
+// commas.
 fn deleting(r: Rig) -> String {
     let mut out = string.new()
     for req in r.asked {
-        if let DeleteStore(name, dir) = req {
+        if let DeleteStore(name) = req {
             if out != "" {
                 string.push(mut out, ",")
             }
             string.push(mut out, name)
-            string.push(mut out, "=")
-            string.push(mut out, dir)
         }
     }
     out
@@ -73,7 +71,6 @@ fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits 
     let spec = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "/work/g",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
@@ -107,22 +104,21 @@ fn retire_delete_owed_until_done(c: Clock, rnd: Random) -> Result[(), ()] waits 
     )
     finish(mut r, serving, Code(0i32), None)
     expect(gone_row(r.h, "g") && owed(r) == "g", "L4: a drained Delete retirement owes no deletion")
-    expect(deleting(r) == "g=/stores/g", "L4: the launcher was not asked for the store directory")
+    expect(deleting(r) == "g", "L4: the launcher was not asked to delete the group's store")
     let kept = must(remove(mut r.h, "k", Keep), "retire k")
     pump(mut r, take kept)
     expect(
-        gone_row(r.h, "k") && owed(r) == "g" && deleting(r) == "g=/stores/g",
+        gone_row(r.h, "k") && owed(r) == "g" && deleting(r) == "g",
         "L4: a Keep retirement owes a deletion",
     )
     let mut again = restart(take r, 3u64)
     expect(
-        owed(again) == "g" && deleting(again) == "g=/stores/g",
+        owed(again) == "g" && deleting(again) == "g",
         "L4: a restart did not ask again for an unfinished deletion",
     )
     let reused = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "g",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
@@ -252,7 +248,6 @@ fn retire_store_refusal_retries_via_tick(
     let spec = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "/work/g",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
@@ -282,7 +277,7 @@ fn retire_store_refusal_retries_via_tick(
     expect(
         gone_row(r.h, "g")
             && owed(r) == "g"
-            && deleting(r) == "g=/stores/g"
+            && deleting(r) == "g"
             && closed(r, "g")
             && option.is_none(timers(r.h).mono_ns),
         "V-07 finish_retire: tick() did not drop rows, ask DeleteStore, and Close group",
@@ -296,7 +291,6 @@ fn retire_store_refusal_retries_via_tick(
     let spec2 = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "/work/g",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),

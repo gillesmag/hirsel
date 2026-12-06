@@ -66,7 +66,7 @@ fn check_front_binding(dev: bool, key: Option<&str>, expected: &str) {
         .unwrap();
 
     let child = serving(5);
-    rig.ask(launch(0, &work, Mode::Serving(5, serve(0, None))));
+    rig.ask(launch(0, Mode::Serving(5, serve(0, None))));
     rig.until(|events| {
         events
             .iter()

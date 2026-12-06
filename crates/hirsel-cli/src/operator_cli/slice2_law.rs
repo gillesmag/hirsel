@@ -496,7 +496,6 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
             name: "hub".into(),
             tenant: "t".into(),
             desired: b"row".to_vec(),
-            workdir: "/srv/hub".into(),
             trusted: true,
             listen: "127.0.0.1:8080".into(),
             store: "/srv/hub/live".into(),

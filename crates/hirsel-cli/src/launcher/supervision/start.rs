@@ -154,6 +154,7 @@ impl ChildSupervisor {
                     poll,
                     self.cgroup_root.as_deref(),
                     self.scratch.parent().expect("host state contains scratch"),
+                    &self.groups,
                     &scratch,
                     &launch,
                     &image,
@@ -172,6 +173,7 @@ impl ChildSupervisor {
                     spawn::spawn_store_control(
                         poll,
                         self.cgroup_root.as_deref(),
+                        &self.groups,
                         &scratch,
                         &launch,
                         &program,

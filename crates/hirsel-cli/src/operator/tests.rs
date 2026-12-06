@@ -25,7 +25,6 @@ fn registration() -> Box<Registration> {
         name: "g".into(),
         tenant: "t".into(),
         desired: b"row".to_vec(),
-        workdir: "/w".into(),
         trusted: false,
         listen: "127.0.0.1:9".into(),
         store: "/store".into(),

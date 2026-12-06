@@ -10,7 +10,7 @@ pub type ClassId: codec + send {
 }
 
 // The approved facts of a class line. `prefix` is the host's store prefix: a child's
-// workdir and store are `<prefix>/<PlaceKey>`.
+// store is `<prefix>/<PlaceKey>`.
 pub type ClassLine: codec + send {
     template: operator.ClassTemplate,
     children: u32,
@@ -855,7 +855,6 @@ fn place_ensure_turn(
                 let spec = NewGroup(
                     name: string.from(place),
                     tenant: string.from(hub.tenant),
-                    workdir: string.from(dir),
                     author: author,
                     listen: string.new(),
                     fronts: list.new(),

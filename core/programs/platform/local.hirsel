@@ -404,16 +404,10 @@ fn stop_kid(mut k: Kid) {
     }
 }
 
-// Carries out a Start of a serving child: the group's store at root/<workdir>, the
+// Carries out a Start of a serving child: the group's store at root/<group name>, the
 // activation the host names, and the host's idle bound.
 fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]) waits {
-    let launcher.Launch(
-        group: take group,
-        workdir: take workdir,
-        mode: take mode,
-        assembly: take assembly,
-        ..,
-    ) = take l
+    let launcher.Launch(group: take group, mode: take mode, assembly: take assembly, ..) = take l
     let role = launcher.role_of(mode)
     if let Install(_) = role {
         list.push(mut events, Refused(launcher.Child(group: clone(group), role: role), Mismatch))
@@ -448,7 +442,7 @@ fn start(mut a: Actor, take l: launcher.Launch, mut events: List[launcher.Event]
     }
     let built: Result[LaunchBacking, Refused] = match take bucket_session {
         None => {
-            match local_store_directory(mut a, workdir) {
+            match local_store_directory(mut a, group.name) {
                 Error(take problem) => Error(take problem),
                 Ok(dir) => Ok(LaunchDisk(dir)),
             }
@@ -728,7 +722,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         Bind(take g, take address) => list.push(mut events, Bound(take g, take address)),
         Close(take g) => closed(mut a, take g),
         // A session's store is named by its id, which is its workdir and its Bucket prefix.
-        DeleteStore(take name, _) => delete_store(mut a, take name, mut events),
+        DeleteStore(take name) => delete_store(mut a, take name, mut events),
         Start(take l) => start(mut a, take l, mut events),
         Stop(take c) => if let Some(i) = kid_index(a, c) {
             stop_kid(mut a.kids[i])
@@ -781,7 +775,6 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         StageAssets(
             _,
             take attempt,
-            _,
             _,
             _,
             _,

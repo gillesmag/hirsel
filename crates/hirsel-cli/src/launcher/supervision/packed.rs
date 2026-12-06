@@ -42,6 +42,8 @@ pub(in crate::launcher) struct PackHost {
     program: PathBuf,
     cwd: PathBuf,
     dev_store: Option<OwnedFd>,
+    /// Dev's working directory, which its Place runs in instead of a group directory.
+    dev_workdir: Option<OwnedFd>,
     sinks: Option<Sinks>,
     running: Option<Running>,
     /// Starts the pack host has not answered.
@@ -88,6 +90,7 @@ impl PackHost {
             program,
             cwd,
             dev_store: None,
+            dev_workdir: None,
             sinks,
             running: None,
             starting: FxHashMap::default(),
@@ -187,6 +190,7 @@ impl PackHost {
         poll: &Readiness,
         launch: Launch,
         image: &Image,
+        groups: &super::super::group_dir::GroupDirs,
         scratch: PathBuf,
         bucket: Option<&super::super::seat::Credentials>,
         journal: Option<(UnixStream, UnixStream)>,
@@ -197,12 +201,12 @@ impl PackHost {
         };
         let packed = image.place().expect("a packed image");
         std::fs::create_dir_all(&scratch)?;
-        let workdir = self.cwd.join(&launch.workdir);
-        if self.dev_store.is_none() && serve.seat.is_none() {
-            crate::host::wsl_storage::create_store_dir_all(&workdir)?;
-        } else {
-            std::fs::create_dir_all(&workdir)?;
-        }
+        // The pack host receives the group's directory as a right, never a path.
+        let workdir = match &self.dev_workdir {
+            Some(dev) => dev.try_clone()?,
+            None if serve.seat.is_none() => groups.create_store(&launch.group.name)?,
+            None => groups.create(&launch.group.name)?,
+        };
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
         // A Hub's `places` stream follows its lifecycle and Front streams.
@@ -236,10 +240,9 @@ impl PackHost {
             (None, None)
         };
         let has_journal = journal.is_some();
-        let rights: Vec<RawFd> = [&theirs, &place]
+        let rights: Vec<RawFd> = [theirs.as_raw_fd(), place.as_raw_fd(), workdir.as_raw_fd()]
             .into_iter()
-            .chain(&hub)
-            .map(AsRawFd::as_raw_fd)
+            .chain(hub.iter().map(AsRawFd::as_raw_fd))
             .chain(seat.iter().map(AsRawFd::as_raw_fd))
             .chain(resolver.iter().map(AsRawFd::as_raw_fd))
             .chain(
@@ -336,9 +339,11 @@ impl ChildSupervisor {
         program: PathBuf,
         cwd: PathBuf,
         store: OwnedFd,
+        workdir: OwnedFd,
     ) {
         let mut pack = PackHost::new(program, cwd, self.sinks.clone());
         pack.dev_store = Some(store);
+        pack.dev_workdir = Some(workdir);
         self.pack = Some(pack);
     }
 
@@ -382,6 +387,7 @@ impl ChildSupervisor {
             poll,
             launch,
             &image,
+            &self.groups,
             scratch,
             self.bucket.as_ref(),
             journal,

@@ -222,11 +222,6 @@
   "core/twins/json/matched_float.rs": {
     "lines": 1263
   },
-  "crates/hirsel-cli/src/launcher/laws.rs": {
-    "lines": 1002,
-    "raise_revision": 1,
-    "reason": "9387: VC-04 Launch.assets names the asset generation each start serves"
-  },
   "crates/hirsel-cli/src/request.rs": {
     "lines": 1114,
     "raise_revision": 18,

@@ -8,7 +8,6 @@ fn group_with_front(name: String, listen: String, take front: operator.Front) ->
     NewGroup(
         name: string.from(name),
         tenant: "t",
-        workdir: string.from(name),
         author: Trusted,
         listen: string.from(listen),
         fronts: [take front],

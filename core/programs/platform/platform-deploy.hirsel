@@ -1658,7 +1658,6 @@ fn helper_launch(
     Start(launcher.Launch(
         group: group_of(name, g.incarnation),
         assembly: clone(assembly),
-        workdir: string.from(g.workdir),
         args: list.new(),
         mode: take mode,
         recording: None,

@@ -85,7 +85,6 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
     let start = Launch {
         group: group(),
         assembly: actual.identity.0.to_vec(),
-        workdir: source.to_str().unwrap().into(),
         args: vec![],
         mode: Mode::Serving(1, serve_fixture(0, None)),
         recording: Some(Recording {

@@ -54,7 +54,6 @@ fn group_spec(name: String) -> platform.NewGroup {
     platform.NewGroup(
         name: string.from(name),
         tenant: string.new(),
-        workdir: string.from(name),
         author: Trusted,
         listen: string.new(),
         fronts: list.new(),

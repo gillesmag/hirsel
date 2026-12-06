@@ -75,6 +75,7 @@ impl Admissions {
         attempt: Attempt,
         input: Input,
         approvals: Approvals,
+        workdir: std::path::PathBuf,
         deadline_ms: u64,
     ) -> Option<Event> {
         let refusal = match state {
@@ -156,6 +157,7 @@ impl Admissions {
             attempt,
             source,
             approvals,
+            workdir,
             deadline,
             move |note| {
                 let _ = sender.send(note);

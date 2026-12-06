@@ -1125,7 +1125,6 @@ fn publish_ask(
                 recording: false,
                 foreign: list.new(),
                 exec: list.new(),
-                workdir: string.from(hub.workdir),
                 old: None,
                 packages: clone(line.package_roots),
                 publish: Some(limits),

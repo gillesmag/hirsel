@@ -6,7 +6,7 @@ use crate::launcher::supervision::PlacesStream;
 pub(super) fn spawn(
     poll: &Readiness,
     cgroup_root: Option<&Path>,
-    workdir: &Path,
+    workdir: BorrowedFd<'_>,
     scratch: &Path,
     launch: &Launch,
     image: &Image,
@@ -18,7 +18,6 @@ pub(super) fn spawn(
         unreachable!("Packed Prepare is a Prepare launch");
     };
     let path = prepare_export(scratch, export)?;
-    std::fs::create_dir_all(workdir)?;
     let program = match pack_host {
         Some(path) => path.to_path_buf(),
         None => crate::operator_cli::installed("pack_host")

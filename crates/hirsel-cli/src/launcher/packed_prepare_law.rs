@@ -43,7 +43,6 @@ fn packed_prepare_keeps_failed_report_out_of_retry() {
     let failed = role(Role::Prepare(attempt(1)));
     let mut events = rig.ask(launch(
         0,
-        &workdir,
         Mode::Prepare(attempt(1), "export-1".into(), b"A".to_vec()),
     ));
     if !ended(&events, &failed) {
@@ -73,7 +72,6 @@ fn packed_prepare_keeps_failed_report_out_of_retry() {
     let retry = role(Role::Prepare(attempt(2)));
     let mut events = rig.ask(launch(
         0,
-        &workdir,
         Mode::Prepare(attempt(2), "export-2".into(), b"B".to_vec()),
     ));
     let ready = Event::Placed(retry.clone(), ready);

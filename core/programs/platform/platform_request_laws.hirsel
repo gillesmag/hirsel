@@ -496,7 +496,6 @@ fn admission_case(c: Clock, rnd: Random, memory: Option[u64], author: Author) ->
     let spec = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "g",
         author: author,
         listen: "127.0.0.1:0",
         fronts: list.new(),

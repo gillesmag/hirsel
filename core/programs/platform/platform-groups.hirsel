@@ -4,7 +4,6 @@
 pub type NewGroup: send {
     name: String,
     tenant: String,
-    workdir: String,
     author: Author,
     listen: String,
     fronts: List[operator.Front],
@@ -429,7 +428,6 @@ fn add_group_rows(
     }
     let mut g = GroupRow(
         tenant: string.from(spec.tenant),
-        workdir: string.from(spec.workdir),
         author: spec.author,
         listen: string.from(spec.listen),
         fronts: resolve_fronts(spec.fronts),
@@ -506,7 +504,6 @@ pub fn undeployed_group_bytes(spec: NewGroup) -> Option[u64] {
     list.fill(mut identity, 32, 255u8)
     let g = GroupRow(
         tenant: string.from(spec.tenant),
-        workdir: string.from(spec.workdir),
         author: spec.author,
         listen: string.from(spec.listen),
         fronts: resolve_fronts(spec.fronts),
@@ -638,7 +635,7 @@ fn drop_rows(
     st(store.put(mut tx, t.usage, g.tenant, u))?
     match disposition {
         Keep => Ok(()),
-        Delete => st(store.put(mut tx, t.deleting, name, string.from(g.store))),
+        Delete => st(store.put(mut tx, t.deleting, name, 0u8)),
     }
 }
 
@@ -721,7 +718,6 @@ fn hold_certs(mut h: Host) waits {
     let spec = NewGroup(
         name: string.from(CERTS_GROUP),
         tenant: "host",
-        workdir: ".",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),

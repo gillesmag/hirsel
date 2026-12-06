@@ -884,7 +884,6 @@ fn archive_start(
     let launcher.Launch(
         group: take group,
         assembly: take assembly,
-        workdir: take workdir,
         args: take args,
         mode: take mode,
         recording: take recording,
@@ -903,7 +902,6 @@ fn archive_start(
         launch: launcher.Launch(
             group: take group,
             assembly: take assembly,
-            workdir: take workdir,
             args: take args,
             mode: ServingMode(expected, take serving_mode),
             recording: take recording,

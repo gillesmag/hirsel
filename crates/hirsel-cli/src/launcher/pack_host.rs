@@ -570,6 +570,7 @@ impl Host<'_> {
         start: Start,
         control: OwnedFd,
         front: OwnedFd,
+        workdir: OwnedFd,
         places: Option<OwnedFd>,
         seat: Option<SeatRights>,
         resolver: Resolver,
@@ -619,7 +620,7 @@ impl Host<'_> {
             .with_witness(serve.witness)
             .with_move_envelope(serve.move_envelope.clone());
         let scope = ExecutionScope {
-            workdir: File::open(&start.launch.workdir)?.into(),
+            workdir,
             assets,
             args: program_arguments(&start.launch, serve.activation),
             launch,
@@ -796,6 +797,7 @@ impl Host<'_> {
                     let absent = || malformed("pack host start rights");
                     let control = rights.next().ok_or_else(absent)?;
                     let front = rights.next().ok_or_else(absent)?;
+                    let workdir = rights.next().ok_or_else(absent)?;
                     let places = start
                         .places
                         .then(|| rights.next().ok_or_else(absent))
@@ -853,8 +855,8 @@ impl Host<'_> {
                         .map_err(Error::from)
                         .and_then(|seat| {
                             self.start(
-                                runtime, *start, control, front, places, seat, resolver, assets,
-                                dev_store,
+                                runtime, *start, control, front, workdir, places, seat, resolver,
+                                assets, dev_store,
                             )
                         });
                     if let Err(error) = started {

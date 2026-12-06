@@ -267,6 +267,7 @@ impl Worker {
         attempt: Attempt,
         source: Source,
         approvals: Approvals,
+        workdir: PathBuf,
         deadline: Instant,
         tell: impl Fn(Note) + Send + 'static,
     ) -> io::Result<Self> {
@@ -364,6 +365,7 @@ impl Worker {
                     recovered,
                     green,
                     &approvals,
+                    &workdir,
                     &gone,
                     hub,
                     deadline,
@@ -726,6 +728,7 @@ fn work(
     recovered: Option<super::recovery::Verified>,
     green: Option<Green>,
     approvals: &Approvals,
+    workdir: &Path,
     go: &mpsc::Receiver<()>,
     hub: Option<open_publish::Hub<'_>>,
     deadline: Instant,
@@ -740,7 +743,6 @@ fn work(
     }
     let foreign: BTreeSet<String> = approvals.foreign.iter().cloned().collect();
     let exec: BTreeSet<String> = approvals.exec.iter().cloned().collect();
-    let workdir = PathBuf::from(&approvals.workdir);
     let mut connection = ControlConnection::local(peer);
     let published = publication.as_ref().map(|(root, _)| *root);
     let admitted = std::thread::scope(|scope| {
@@ -757,7 +759,7 @@ fn work(
             &NativeSemantics,
             approvals.recording,
             Some(&foreign),
-            Some((&exec, &workdir)),
+            Some((&exec, workdir)),
             attested,
             recovered.as_ref().map(|prior| prior.record.link_closure),
             &passes,

@@ -24,6 +24,7 @@ mod embedded_host;
 mod flight;
 pub(crate) mod found;
 mod grants;
+pub(crate) mod group_dir;
 #[cfg(test)]
 mod incident_law;
 mod ingress;
@@ -232,6 +233,8 @@ pub(crate) struct Launcher<I> {
     session: ControlSession,
     admitting: Option<Admissions>,
     deleting: deleting::Deletions,
+    /// The open `STATE/groups`, beneath which every group's directory is derived.
+    groups: group_dir::GroupDirs,
     restoring: restoring::Restoring,
     captures: capture::Captures,
     erasures: seat_erasure::Erasures,
@@ -336,11 +339,13 @@ impl<I: Images> Launcher<I> {
             _ => {}
         }
         std::fs::create_dir_all(&scratch)?;
-        let deleting = deleting::Deletions::new(&poll)?;
+        let groups = group_dir::GroupDirs::open(state)?;
+        let deleting = deleting::Deletions::new(&poll, groups.clone())?;
         let captures = capture::Captures::new(&poll, scratch.clone())?;
         let restoring = restoring::Restoring::new(&poll, state)?;
         Ok(Self {
-            supervisor: ChildSupervisor::new(&poll, cgroup_root, scratch)?,
+            supervisor: ChildSupervisor::new(&poll, cgroup_root, scratch, groups.clone())?,
+            groups,
             poll,
             deleting,
             restoring,
@@ -609,7 +614,7 @@ impl<I: Images> Launcher<I> {
                     eprintln!("hirsel launcher: cannot start seat eraser for Place {place}: {e}");
                 }
             }
-            Request::DeleteStore(name, store) => self.deleting.delete(name, store),
+            Request::DeleteStore(name) => self.deleting.delete(name),
             Request::RestoreOperation(conn, ask) => {
                 if let Some(reply) = self.restoring.start(conn, &ask) {
                     self.emit(reply);
@@ -639,10 +644,8 @@ impl<I: Images> Launcher<I> {
                 self.session.extend(failed);
             }
             Request::EdgeRoutes(table) => self.supervisor.set_edge_routes(table),
-            Request::StageAssets(group, attempt, workdir, roots, files, deadline_ms) => {
-                let events = self
-                    .assets
-                    .start(group, attempt, workdir, roots, files, deadline_ms);
+            Request::StageAssets(group, attempt, roots, files, deadline_ms) => {
+                let events = self.assets.start(group, attempt, roots, files, deadline_ms);
                 self.session.extend(events);
             }
             Request::StageAssetsData(attempt, bytes) => {
@@ -670,6 +673,14 @@ impl<I: Images> Launcher<I> {
         approvals: Approvals,
         deadline_ms: u64,
     ) {
+        // An Exec policy file is read in the group's directory, derived here from its name.
+        let workdir = match self.groups.path(&group.name) {
+            Ok(path) => path,
+            Err(why) => {
+                self.emit(admitting::invalid(attempt, why.to_string()));
+                return;
+            }
+        };
         let failed = match &mut self.admitting {
             None => Some(admitting::invalid(
                 attempt,
@@ -681,6 +692,7 @@ impl<I: Images> Launcher<I> {
                 attempt,
                 input,
                 approvals,
+                workdir,
                 deadline_ms,
             ),
         };

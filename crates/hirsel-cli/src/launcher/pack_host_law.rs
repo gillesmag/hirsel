@@ -25,7 +25,7 @@ def order():
 def tell(body):
     orders.sendall(struct.pack("<I", len(body)) + body)
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 2 and child[:-12] in body
+assert tag == 1 and len(fds) == 3 and child[:-12] in body
 tell(struct.pack("<I", 1) + child)
 life = socket.socket(fileno=fds[0])
 life.sendall(open("opened", "rb").read())
@@ -58,7 +58,7 @@ tag, body, _ = order()
 assert tag == 2 and body[4:] == child and quiet()
 tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 2 and child[:-12] in body
+assert tag == 1 and len(fds) == 3 and child[:-12] in body
 assert struct.pack("<I", 32) + bytes([2] * 32) in body
 tell(struct.pack("<I", 1) + child)
 life = socket.socket(fileno=fds[0])
@@ -108,7 +108,7 @@ impl Images for Modules {
 }
 
 #[test]
-fn first_packed_describe_runs_in_a_new_workdir() {
+fn first_packed_describe_runs_in_its_new_group_directory() {
     let dir = tempfile::tempdir().unwrap();
     let state = super::private_dir(dir.path().join("state")).unwrap();
     let helper = dir.path().join("pack-host");
@@ -122,12 +122,13 @@ fn first_packed_describe_runs_in_a_new_workdir() {
         Launcher::new(&state, Leader, || Ok(Modules(images(dir.path(), &[""])))).unwrap();
     let mut rig = Rig { dir, launcher };
     rig.bind();
-    rig.launcher.supervise_pack_host(helper, rig.work());
+    rig.launcher
+        .supervise_pack_host(helper, rig.dir.path().to_owned());
 
-    let workdir = state.join("new/deep/place");
+    let workdir = rig.group_dir();
     assert!(!workdir.exists());
     let child = role(Role::Describe(attempt(1)));
-    let mut events = rig.ask(launch(0, &workdir, Mode::Describe(attempt(1))));
+    let mut events = rig.ask(launch(0, Mode::Describe(attempt(1))));
     let complete = |events: &[Event]| {
         ended(events, &child)
             || events
@@ -167,7 +168,7 @@ fn packed_preview_passes_input_and_returns_the_helpers_answer() {
     let a = attempt(1);
     let child = role(Role::Preview(a));
     let input = vec![3, 0, 0, 5];
-    let mut events = rig.ask(launch(0, &workdir, Mode::Preview(a, input.clone())));
+    let mut events = rig.ask(launch(0, Mode::Preview(a, input.clone())));
     let complete = |events: &[Event]| {
         ended(events, &child)
             || events
@@ -237,7 +238,7 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher.supervise_pack_host(host, work.clone());
 
-    rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));
+    rig.ask(launch(0, Mode::Serving(3, serve(0, None))));
     rig.until(|events| {
         events
             .iter()
@@ -320,7 +321,7 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     });
     assert_eq!(status, Some(Status::Code(0)));
 
-    rig.ask(launch(1, &work, Mode::Serving(4, serve(0, None))));
+    rig.ask(launch(1, Mode::Serving(4, serve(0, None))));
     let end = Instant::now() + Duration::from_secs(10);
     while !work.join("ran-1").exists() {
         assert!(Instant::now() < end, "the process image never ran");
@@ -330,7 +331,7 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     rig.until(|e| ended(e, &serving(4)));
 
     let lost = serving(5);
-    rig.ask(launch(0, &work, Mode::Serving(5, serve(0, None))));
+    rig.ask(launch(0, Mode::Serving(5, serve(0, None))));
     let events = rig.until(|events| {
         events
             .iter()
@@ -346,8 +347,8 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     );
 }
 
-/// Stand-in pack host that mirrors `pack_host.rs`: opens `launch.workdir` directly and
-/// exchanges `places.Seed` on the inherited `places` stream *before* sending `Notice::Started`,
+/// Stand-in pack host that mirrors `pack_host.rs`: checks that the third right is the group's
+/// directory (the same inode as `STATE/groups/g`), exchanges `places.Seed` on the inherited `places` stream *before* sending `Notice::Started`,
 /// then sends a second `places` request after `Started` to prove seamless promotion with zero
 /// double-watch, and finally refuses a second child mid-start to verify clean teardown.
 const SEED_PACK_HOST: &str = r#"#!/usr/bin/env python3
@@ -355,8 +356,10 @@ import os, socket, struct
 orders = socket.socket(fileno=3)
 child1 = open("child1", "rb").read()
 child2 = open("child2", "rb").read()
-workdir1 = open("workdir1", "r").read()
-workdir2 = open("workdir2", "r").read()
+group = os.stat(open("group", "r").read())
+def is_group(fd):
+    st = os.fstat(fd)
+    return (st.st_dev, st.st_ino) == (group.st_dev, group.st_ino)
 def order():
     head, fds, _, _ = socket.recv_fds(orders, 4, 8)
     size = struct.unpack("<I", head)[0]
@@ -372,15 +375,14 @@ def seed_exchange(places):
     size = struct.unpack("<Q", head)[0]
     return places.recv(size, socket.MSG_WAITALL)
 
-# 1. Missing absolute nested workdir + places.Seed before Started, then post-Started places request.
+# 1. The group's directory as a right + places.Seed before Started, then a post-Started request.
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 3, (tag, len(fds))
-assert workdir1.encode() in body
-fd = os.open(workdir1, os.O_RDONLY | os.O_DIRECTORY)
-os.close(fd)
+assert tag == 1 and len(fds) == 4, (tag, len(fds))
+assert is_group(fds[2])
+os.close(fds[2])
 life = socket.socket(fileno=fds[0])
 front = socket.socket(fileno=fds[1])
-places = socket.socket(fileno=fds[2])
+places = socket.socket(fileno=fds[3])
 reply0 = seed_exchange(places)
 assert reply0 == b"\x00seed-before-started", reply0
 tell(struct.pack("<I", 1) + child1)
@@ -394,17 +396,15 @@ life.close()
 front.close()
 places.close()
 
-# 2. Missing relative nested workdir + Refused before Started (teardown of pre-watched places).
+# 2. The same group's directory + Refused before Started (teardown of pre-watched places).
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 3, (tag, len(fds))
-assert workdir2.encode() in body
-fd = os.open(workdir2, os.O_RDONLY | os.O_DIRECTORY)
-os.close(fd)
-places2 = socket.socket(fileno=fds[2])
+assert tag == 1 and len(fds) == 4, (tag, len(fds))
+assert is_group(fds[2])
+places2 = socket.socket(fileno=fds[3])
 places2.sendall(struct.pack("<Q", 1) + b"\x04")
 why = b"seed start refused"
 tell(struct.pack("<I", 2) + child2 + struct.pack("<I", len(why)) + why)
-for raw in fds[:2]:
+for raw in fds[:3]:
     os.close(raw)
 places2.close()
 "#;
@@ -446,12 +446,12 @@ impl Images for SeedModules {
     }
 }
 
-/// A packed class child whose `launch.workdir` does not exist yet has its directory created
-/// before `Order::Start`, completes `places.Seed` before `Notice::Started` without deadlocking,
-/// preserves the live `places` stream across `promote_started`, tears it down cleanly on
-/// `Notice::Refused`, and dedicated children also create missing `launch.workdir`.
+/// A packed child whose group directory does not exist yet has it created and handed to the
+/// pack host as a right with `Order::Start`, completes `places.Seed` before `Notice::Started`
+/// without deadlocking, preserves the live `places` stream across `promote_started`, tears it
+/// down cleanly on `Notice::Refused`, and a process child of the group runs in that directory.
 #[test]
-fn packed_child_creates_missing_workdir_and_serves_seed_before_started() {
+fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
     let dir = tempfile::tempdir().unwrap();
     let state = super::private_dir(dir.path().join("state")).unwrap();
     let scripts = [
@@ -483,28 +483,23 @@ fn packed_child_creates_missing_workdir_and_serves_seed_before_started() {
 
     let child1 = serving(10);
     let child2 = serving(11);
-    let workdir1 = work.join("nested/class-child-1");
-    let workdir2_rel = PathBuf::from("rel-nested/class-child-2");
-    let workdir2_abs = work.join(&workdir2_rel);
-    assert!(!workdir1.exists());
-    assert!(!workdir2_abs.exists());
+    let group = rig.group_dir();
 
     fs::write(work.join("child1"), child1.encode()).unwrap();
     fs::write(work.join("child2"), child2.encode()).unwrap();
-    fs::write(work.join("workdir1"), workdir1.to_str().unwrap()).unwrap();
-    fs::write(work.join("workdir2"), workdir2_rel.to_str().unwrap()).unwrap();
+    fs::write(work.join("group"), group.to_str().unwrap()).unwrap();
 
     let host = work.join("seed-pack-host");
     fs::write(&host, SEED_PACK_HOST).unwrap();
     fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher.supervise_pack_host(host, work.clone());
 
-    // 1. Packed child with missing absolute nested workdir + places.Seed before Notice::Started.
+    // 1. Packed child with a missing group directory + places.Seed before Notice::Started.
     rig.launcher
-        .handle(launch(0, &workdir1, Mode::Serving(10, serve(0, None))));
+        .handle(launch(0, Mode::Serving(10, serve(0, None))));
     assert!(
-        workdir1.is_dir(),
-        "Order::Start must create missing launch.workdir"
+        group.is_dir(),
+        "Order::Start must create the group directory"
     );
     let asked0 = rig.until(|events| {
         events
@@ -550,15 +545,11 @@ fn packed_child_creates_missing_workdir_and_serves_seed_before_started() {
     ));
     rig.ask(Request::Stop(child1.clone()));
     rig.until(|e| ended(e, &child1));
-    assert!(!workdir1.join("ran-packed-as-process").exists());
+    assert!(!group.join("ran-packed-as-process").exists());
 
-    // 2. Packed child with missing relative nested workdir refused mid-start cleans up places watch.
+    // 2. Packed child refused mid-start cleans up its places watch.
     rig.launcher
-        .handle(launch(0, &workdir2_rel, Mode::Serving(11, serve(0, None))));
-    assert!(
-        workdir2_abs.is_dir(),
-        "Order::Start must create missing relative launch.workdir under pack host cwd"
-    );
+        .handle(launch(0, Mode::Serving(11, serve(0, None))));
     let refused = rig.until(|events| {
         events
             .iter()
@@ -574,16 +565,10 @@ fn packed_child_creates_missing_workdir_and_serves_seed_before_started() {
     rig.launcher
         .handle(Request::PlacesAnswered(child2, 0, b"\x00stale".to_vec()));
 
-    // 3. Dedicated child with missing nested launch.workdir also creates it and starts cleanly.
+    // 3. A dedicated process child of the group runs in the group's directory.
     let dedicated = serving(12);
-    let dedicated_workdir = work.join("nested/dedicated-child");
-    assert!(!dedicated_workdir.exists());
-    rig.ask(launch(
-        1,
-        &dedicated_workdir,
-        Mode::Serving(12, serve(0, None)),
-    ));
-    assert!(dedicated_workdir.is_dir());
+    let dedicated_workdir = group.clone();
+    rig.ask(launch(1, Mode::Serving(12, serve(0, None))));
     let marker = dedicated_workdir.join("ran-in-workdir");
     let end = Instant::now() + Duration::from_secs(10);
     while !marker.exists() {

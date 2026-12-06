@@ -1,3 +1,4 @@
+use super::group_dir::GroupDirs;
 use super::ready::Readiness;
 use super::secret_rights::SecretDelivery;
 use super::session::{InstallKind, Launch, Mode, Status, Wire};
@@ -9,7 +10,7 @@ use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::{self, Seek, Write};
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
@@ -122,7 +123,12 @@ pub(super) fn start<D: Destination>(
         prepared.program = cstring(host.get_program())?;
         prepared.argv.insert(0, prepared.program.clone());
     }
-    platform::start(&prepared, workdir, cgroup, serving)
+    platform::start(
+        &prepared,
+        platform::open_cwd(workdir)?.as_fd(),
+        cgroup,
+        serving,
+    )
 }
 
 pub(crate) fn pointers(words: &[CString]) -> Vec<*const libc::c_char> {
@@ -238,6 +244,7 @@ pub(super) struct PreparedChild {
 pub(super) fn spawn_store_control(
     poll: &Readiness,
     cgroup_root: Option<&Path>,
+    groups: &GroupDirs,
     scratch: &Path,
     launch: &Launch,
     program: &Path,
@@ -245,9 +252,9 @@ pub(super) fn spawn_store_control(
     let Mode::StoreControl(_, selected) = &launch.mode else {
         unreachable!("Store control launch")
     };
-    let workdir = Path::new(&launch.workdir);
     std::fs::create_dir_all(scratch)?;
-    let store = File::open(workdir)?;
+    // The group's directory is both the Store slot and the working directory.
+    let store = File::from(groups.create(&launch.group.name)?);
     let scratch = File::open(scratch)?;
     let (ours, theirs) = UnixStream::pair()?;
     let null = File::options().write(true).open("/dev/null")?;
@@ -273,7 +280,7 @@ pub(super) fn spawn_store_control(
         .transpose()?;
     let started = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        platform::begin(&prepared, workdir, directory.as_ref(), false)
+        platform::begin(&prepared, store.as_fd(), directory.as_ref(), false)
     })();
     match started {
         Ok(outcome) => Ok((
@@ -314,6 +321,7 @@ pub(super) fn spawn_child(
     poll: &Readiness,
     cgroup_root: Option<&Path>,
     state: &Path,
+    groups: &GroupDirs,
     scratch: &Path,
     launch: &Launch,
     image: &Image,
@@ -324,9 +332,18 @@ pub(super) fn spawn_child(
     assets: Option<OwnedFd>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
-    let workdir = match &image.edge {
-        Some(edge) => edge.state.clone(),
-        None => state.join(&launch.workdir),
+    // An edge child works in the edge's own state; every other child in its group's directory,
+    // which a serving child without a seat holds its Store in.
+    let name = &launch.group.name;
+    let (workdir, shown) = match &image.edge {
+        Some(edge) => {
+            std::fs::create_dir_all(&edge.state)?;
+            (platform::open_cwd(&edge.state)?, edge.state.clone())
+        }
+        None if matches!(&launch.mode, Mode::Serving(_, serve) if serve.seat.is_none()) => {
+            (groups.create_store(name)?, groups.path(name)?)
+        }
+        None => (groups.create(name)?, groups.path(name)?),
     };
     let (path, file) = match &image.artifact {
         Artifact::Executable { path, file } => (path, file),
@@ -334,7 +351,7 @@ pub(super) fn spawn_child(
             return packed_prepare::spawn(
                 poll,
                 cgroup_root,
-                &workdir,
+                workdir.as_fd(),
                 scratch,
                 launch,
                 image,
@@ -349,7 +366,7 @@ pub(super) fn spawn_child(
         {
             return spawn_packed_inspection(
                 cgroup_root,
-                &workdir,
+                workdir.as_fd(),
                 launch,
                 image.n_place,
                 packed,
@@ -364,26 +381,21 @@ pub(super) fn spawn_child(
             ));
         }
     };
-    if matches!(&launch.mode, Mode::Serving(_, serve) if serve.seat.is_none()) {
-        crate::host::wsl_storage::create_store_dir_all(&workdir)?;
-    } else {
-        std::fs::create_dir_all(&workdir)?;
-    }
     let n_place = format!("--hirsel-n-place={}", image.n_place);
     // Only a child that binds the program's grants inherits what its `Env` grant covers
     // and resolves `xdg-*` directories, under its own working directory. The `certs@1`
     // host is the installation's own helper, which runs in the host's state directory
     // and binds no grant of an image.
-    let workdir = std::path::absolute(&workdir)?;
+    let shown = std::path::absolute(&shown)?;
     let kind = if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) {
         crate::child_env::Kind::Inspection
     } else if image.edge.is_some() {
         crate::child_env::Kind::Helper
     } else {
-        crate::child_env::make_xdg_bases(&workdir)?;
+        crate::child_env::make_xdg_bases(workdir.as_fd(), &shown)?;
         crate::child_env::Kind::Application {
             env: image.env.as_ref(),
-            workdir: &workdir,
+            workdir: &shown,
         }
     };
     let mut command = crate::child_env::command(path, kind);
@@ -679,7 +691,7 @@ pub(super) fn spawn_child(
         .transpose()?;
     let outcome = (|| {
         let directory = group.as_ref().map(cgroup::Group::directory).transpose()?;
-        platform::begin(&prepared, &workdir, directory.as_ref(), false)
+        platform::begin(&prepared, workdir.as_fd(), directory.as_ref(), false)
     })();
     match outcome {
         Ok(outcome) => Ok((
@@ -730,14 +742,13 @@ fn prepare_export(scratch: &Path, export: &str) -> io::Result<PathBuf> {
 /// Run a Packed Place's grant-free Describe or Preview in a one-shot helper.
 fn spawn_packed_inspection(
     cgroup_root: Option<&Path>,
-    workdir: &Path,
+    workdir: BorrowedFd<'_>,
     launch: &Launch,
     n_place: u64,
     packed: &super::PackedRelease,
     pack_host: Option<&Path>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
-    std::fs::create_dir_all(workdir)?;
     let program = match pack_host {
         Some(path) => path.to_path_buf(),
         None => crate::operator_cli::installed("pack_host")

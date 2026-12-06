@@ -35,7 +35,7 @@ fn cutover_reply_retained() {
     rig.bind();
     let old = serving(1);
     assert_eq!(
-        rig.ask(launch(0, &work, Mode::Serving(1, serve(1, None)))),
+        rig.ask(launch(0, Mode::Serving(1, serve(1, None)))),
         [Event::Launched(old.clone(), Phase::Started)]
     );
     let send = |c: &Child, a: u64, d: u8| Request::Command(c.clone(), cutover(a, d));
@@ -84,7 +84,7 @@ fn cutover_reply_retained() {
     rig.until(|seen| ended(seen, &old));
     rig.ask(Request::Acknowledge(old.clone()));
     let silent_old = serving(2);
-    rig.ask(launch(1, &work, Mode::Serving(2, serve(2, None))));
+    rig.ask(launch(1, Mode::Serving(2, serve(2, None))));
     rig.ask(send(&silent_old, 4, 0xbb));
     let seen = rig.until(|seen| ended(seen, &silent_old));
     let uncertain = Event::CutoverResult(silent_old.clone(), attempt(4), HostReply::Uncertain);

@@ -200,7 +200,6 @@ mod laws {
                 incarnation: 1,
             },
             assembly: Vec::new(),
-            workdir: String::new(),
             args: vec!["app-option".into(), format!("{ARGUMENT}=15,20")],
             mode: Mode::Serving(1, serve_fixture(0, None)),
             recording: None,

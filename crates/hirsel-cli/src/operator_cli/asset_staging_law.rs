@@ -286,7 +286,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
         let events = stager.start(
             group.clone(),
             attempt,
-            registration.workdir.clone(),
             manifest.roots.clone(),
             mfiles,
             60_000,
@@ -349,7 +348,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
                 other => panic!("unexpected Ask during asset stream: {other:?}"),
             }
         };
-        (registration.workdir, staged)
+        staged
     });
 
     let args = vec![
@@ -371,13 +370,13 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     assert_eq!(env.exit, 0, "expected exit 0, got: {:?}", env.error);
     assert_eq!(env.outcome["kind"], "Completed");
 
-    let (staged_workdir, generation) = server.join().unwrap();
-    let workdir = Path::new(&staged_workdir);
-    fs::create_dir_all(workdir).unwrap();
+    let generation = server.join().unwrap();
+    let workdir = root.join("work");
+    fs::create_dir_all(&workdir).unwrap();
     // A start is handed its generation's tree, and each read-only Dir grant opens there
     // first: `ReadOnlyDir("web")` at a root, `ReadOnlyDir("pub")` above the nested root.
     let tree = crate::launcher::assets::open_tree(&state, &generation).unwrap();
-    let work = fs::File::open(workdir).unwrap();
+    let work = fs::File::open(&workdir).unwrap();
     let grant = |path: &str| {
         hirsel_rt_host::os::directory_grant::open_read_only(
             Some(work.as_fd()),
@@ -430,7 +429,7 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     // A root nested under the grant reads beneath it.
     assert_eq!(read(&grant("pub"), "dist/index.html"), nested_page);
     // Nothing was linked into the workdir.
-    assert_eq!(fs::read_dir(workdir).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&workdir).unwrap().count(), 0);
 
     // A directory the staged root no longer holds is not served from the workdir, where
     // an earlier release (or the program itself) left a writable `web/img`.
@@ -474,6 +473,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     grant("data");
 
     // Restore writable permissions so `tempfile::TempDir` cleans up cleanly.
-    make_writable(workdir);
+    make_writable(&workdir);
     make_writable(&state);
 }

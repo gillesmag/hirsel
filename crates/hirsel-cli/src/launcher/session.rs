@@ -49,12 +49,11 @@ pub(crate) struct Child {
 pub(crate) struct Launch {
     pub(crate) group: Group,
     pub(crate) assembly: Vec<u8>,
-    pub(crate) workdir: String,
     pub(crate) args: Vec<String>,
     pub(crate) mode: Mode,
     pub(crate) recording: Option<Recording>,
     /// The asset generation (`STATE/assets/generations/<digest>`) whose tree the launcher
-    /// opens and hands the child, so its read-only grants open there before the workdir;
+    /// opens and hands the child, so its read-only grants open there before the group directory;
     /// `None` hands no tree.
     pub(crate) assets: Option<Vec<u8>>,
 }
@@ -260,8 +259,9 @@ pub(crate) enum Request {
     CutoverAck(Child, Attempt),
     CollectAbort,
     SelectServing(Child, u64),
-    /// Delete the store directory a `Delete` retirement owes for this group name.
-    DeleteStore(String, String),
+    /// Delete the directory a `Delete` retirement owes for this group name; the launcher
+    /// derives the directory from the name.
+    DeleteStore(String),
     /// The reply body to the child's `places` request with this number.
     PlacesAnswered(Child, u64, Vec<u8>),
     /// The host's answer about a key the ingress sought.
@@ -278,7 +278,7 @@ pub(crate) enum Request {
     RestoreOperation(u64, Vec<u8>),
     EraseSeat(u64, u64, Seat, Vec<u8>),
     InstallWorkerBucket(u64, Vec<u8>),
-    StageAssets(Group, Attempt, String, Vec<String>, Vec<ManifestFile>, u64),
+    StageAssets(Group, Attempt, Vec<String>, Vec<ManifestFile>, u64),
     StageAssetsData(Attempt, Vec<u8>),
     StageAssetsEnd(Attempt),
     StartCapture(Launch, Attempt, Vec<u8>),
@@ -594,7 +594,6 @@ impl Wire for Launch {
     fn put(&self, w: &mut Writer) {
         self.group.put(w);
         w.bytes(&self.assembly);
-        w.bytes(self.workdir.as_bytes());
         w.strings(&self.args);
         self.mode.put(w);
         w.option(&self.recording, |w, recording| {
@@ -606,12 +605,10 @@ impl Wire for Launch {
     fn get(r: &mut Reader<'_>) -> io::Result<Self> {
         let group = Group::get(r)?;
         let assembly = r.bytes()?;
-        let workdir = r.string()?;
         let args = r.strings()?;
         let launch = Self {
             group,
             assembly,
-            workdir,
             args,
             mode: Mode::get(r)?,
             recording: r.option(|r| {
@@ -707,7 +704,6 @@ session_wire!(Request, "request tag", w, r;
         w.bool(approvals.recording);
         w.strings(&approvals.foreign);
         w.strings(&approvals.exec);
-        w.bytes(approvals.workdir.as_bytes());
         w.option(&approvals.old, |w, old| w.bytes(old));
         put_roots(w, &approvals.packages);
         w.option(&approvals.publish, |w, publish| publish.put(w));
@@ -720,7 +716,6 @@ session_wire!(Request, "request tag", w, r;
             recording: r.bool()?,
             foreign: r.strings()?,
             exec: r.strings()?,
-            workdir: r.string()?,
             old: r.option(Reader::bytes)?,
             packages: get_roots(r)?,
             publish: r.option(PublishLimits::get)?,
@@ -742,10 +737,9 @@ session_wire!(Request, "request tag", w, r;
         child.put(w);
         w.u64(*cut);
     } => Self::SelectServing(Child::get(r)?, r.u64()?),
-    19 => DeleteStore(name, store) {
+    19 => DeleteStore(name) {
         w.bytes(name.as_bytes());
-        w.bytes(store.as_bytes());
-    } => Self::DeleteStore(r.string()?, r.string()?),
+    } => Self::DeleteStore(r.string()?),
     20 => PlacesAnswered(child, n, reply) {
         child.put(w);
         w.u64(*n);
@@ -791,10 +785,9 @@ session_wire!(Request, "request tag", w, r;
     27 => RestoreOperation(conn, ask) { w.u64(*conn); w.bytes(ask); } => Self::RestoreOperation(r.u64()?, r.bytes()?),
     28 => EraseSeat(place, generation, seat, claim) { w.u64(*place); w.u64(*generation); seat.put(w); w.bytes(claim); } => Self::EraseSeat(r.u64()?, r.u64()?, Seat::get(r)?, r.bytes()?),
     29 => InstallWorkerBucket(conn, envelope) { w.u64(*conn); w.bytes(envelope); } => Self::InstallWorkerBucket(r.u64()?, r.bytes()?),
-    30 => StageAssets(g, a, workdir, roots, files, deadline_ms) {
+    30 => StageAssets(g, a, roots, files, deadline_ms) {
         g.put(w);
         a.put(w);
-        w.bytes(workdir.as_bytes());
         w.strings(roots);
         w.len(files.len());
         for f in files {
@@ -804,11 +797,10 @@ session_wire!(Request, "request tag", w, r;
     } => {
         let g = Group::get(r)?;
         let a = Attempt::get(r)?;
-        let workdir = r.string()?;
         let roots = r.strings()?;
         let n = r.count(16)?;
         let files = (0..n).map(|_| ManifestFile::get(r)).collect::<io::Result<_>>()?;
-        Self::StageAssets(g, a, workdir, roots, files, r.u64()?)
+        Self::StageAssets(g, a, roots, files, r.u64()?)
     },
     31 => StageAssetsData(a, bytes) {
         a.put(w);

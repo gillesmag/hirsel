@@ -15,6 +15,7 @@ use listening::Listening;
 use rustc_hash::FxHashMap;
 use std::fs::File;
 use std::io;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -109,10 +110,7 @@ pub(super) enum ChildProgram {
 struct QueuedStart {
     launch: Launch,
     program: ChildProgram,
-    journal: Option<(
-        std::os::unix::net::UnixStream,
-        std::os::unix::net::UnixStream,
-    )>,
+    journal: Option<(UnixStream, UnixStream)>,
 }
 
 pub(super) struct ChildSupervisor {
@@ -122,6 +120,7 @@ pub(super) struct ChildSupervisor {
     cleanup_at: Option<Instant>,
     cgroup_root: Option<PathBuf>,
     scratch: PathBuf,
+    groups: super::group_dir::GroupDirs,
     #[cfg(test)]
     pub(super) stderr: Option<File>,
     pub(super) listeners: FxHashMap<Box<str>, Listening>,
@@ -167,6 +166,7 @@ impl ChildSupervisor {
         poll: &Readiness,
         cgroup_root: Option<PathBuf>,
         scratch: PathBuf,
+        groups: super::group_dir::GroupDirs,
     ) -> io::Result<Self> {
         Ok(Self {
             control: control::Control::start(poll, &scratch)?,
@@ -175,6 +175,7 @@ impl ChildSupervisor {
             cleanup_at: None,
             cgroup_root,
             scratch,
+            groups,
             #[cfg(test)]
             stderr: None,
             listeners: FxHashMap::default(),
@@ -325,10 +326,7 @@ impl ChildSupervisor {
         poll: &Readiness,
         launch: Launch,
         program: ChildProgram,
-        journal: Option<(
-            std::os::unix::net::UnixStream,
-            std::os::unix::net::UnixStream,
-        )>,
+        journal: Option<(UnixStream, UnixStream)>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {
@@ -382,10 +380,7 @@ impl ChildSupervisor {
         poll: &Readiness,
         mut launch: Launch,
         program: ChildProgram,
-        journal: Option<(
-            std::os::unix::net::UnixStream,
-            std::os::unix::net::UnixStream,
-        )>,
+        journal: Option<(UnixStream, UnixStream)>,
         pending_signal: Option<i32>,
         notices: &mut Vec<ChildNotice>,
     ) {

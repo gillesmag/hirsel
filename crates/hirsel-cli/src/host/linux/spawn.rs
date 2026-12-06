@@ -5,7 +5,7 @@
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -227,9 +227,18 @@ fn test_exec_delay_ms(program: &CString) -> u64 {
         .unwrap_or(0)
 }
 
+/// Open `path` as a working directory for [`begin`].
+pub(crate) fn open_cwd(path: &Path) -> io::Result<OwnedFd> {
+    Ok(OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+        .open(path)?
+        .into())
+}
+
 pub(crate) fn begin(
     prepared: &Prepared,
-    workdir: &Path,
+    cwd: BorrowedFd<'_>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<StartOutcome> {
@@ -243,10 +252,6 @@ pub(crate) fn begin(
         envp.pop();
         envp.extend([std::ptr::null(), std::ptr::null()]);
     }
-    let cwd = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
-        .open(workdir)?;
     let fds: Vec<_> = prepared.layout.mappings().collect();
     let parent = std::process::id() as libc::pid_t;
     let report_slot = fds
@@ -329,11 +334,11 @@ pub(crate) fn begin(
 
 pub(crate) fn start(
     prepared: &Prepared,
-    workdir: &Path,
+    cwd: BorrowedFd<'_>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<Spawned> {
-    match begin(prepared, workdir, cgroup, serving)? {
+    match begin(prepared, cwd, cgroup, serving)? {
         StartOutcome::Started(spawned) => Ok(spawned),
         StartOutcome::Pending(pending) => pending.wait(),
     }
@@ -503,4 +508,16 @@ pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// Open the directory `leaf` beneath `dir`, refusing any link on the way.
+pub(crate) fn open_beneath(dir: BorrowedFd<'_>, leaf: &str) -> io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, ResolveFlags};
+    Ok(rustix::fs::openat2(
+        dir,
+        leaf,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )?)
 }

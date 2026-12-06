@@ -7,7 +7,7 @@
 use std::ffi::{CString, OsString};
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -177,18 +177,23 @@ impl PendingSpawn {
     }
 }
 
+/// Open `path` as a working directory for [`begin`].
+pub(crate) fn open_cwd(path: &Path) -> io::Result<OwnedFd> {
+    Ok(hirsel_pkg::package_files::open_directory(path)?.into())
+}
+
 pub(crate) fn begin(
     prepared: &Prepared,
-    workdir: &Path,
+    cwd: BorrowedFd<'_>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<StartOutcome> {
-    start(prepared, workdir, cgroup, serving).map(StartOutcome::Started)
+    start(prepared, cwd, cgroup, serving).map(StartOutcome::Started)
 }
 
 pub(crate) fn start(
     prepared: &Prepared,
-    workdir: &Path,
+    cwd: BorrowedFd<'_>,
     cgroup: Option<&File>,
     serving: bool,
 ) -> io::Result<Spawned> {
@@ -210,7 +215,6 @@ pub(crate) fn start(
     if let Some(activation) = &activation {
         envp.insert(envp.len() - 1, activation.as_ptr());
     }
-    let cwd = hirsel_pkg::package_files::open_directory(workdir)?;
     let mut actions = Actions::new()?;
     // Change directory and install the clone before any target can overwrite their sources.
     actions.add_fchdir(cwd.as_raw_fd())?;
@@ -278,4 +282,22 @@ pub(crate) fn child_exited(pid: libc::pid_t) -> io::Result<bool> {
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+/// Open the directory `leaf` beneath `dir`, refusing any link on the way.
+pub(crate) fn open_beneath(dir: BorrowedFd<'_>, leaf: &str) -> io::Result<OwnedFd> {
+    let name = CString::new(leaf).map_err(io::Error::other)?;
+    // SAFETY: `dir` is an open descriptor and `name` a NUL-terminated string.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `openat` returned a new descriptor this call owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }

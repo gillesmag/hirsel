@@ -175,7 +175,6 @@ fn restore_group_spec(restored: store.Restored) -> NewGroup {
     NewGroup(
         name: "restored",
         tenant: "t",
-        workdir: "group",
         author: Trusted,
         listen: "127.0.0.1:8020",
         fronts: list.new(),

@@ -593,9 +593,22 @@ says which.
 when the executable starts, against the launch's working directory, which is an input of the
 launch and never of the recipe. `hirsel run` and `hirsel build --manifest` launch in the
 caller's working directory. The launcher starts every child of a group (describe, preview,
-prepare and serving) in that group's working directory, set by the group specification’s `workdir`
-when the group is added to the host. A recipe that moves to another host therefore resolves its relative paths
-against that host's place directory.
+prepare, serving and Store control) in that group's directory. A recipe that moves to another
+host therefore resolves its relative paths against that host's group directory.
+
+**Group directories.** No request names a path the launcher opens, creates or deletes. The
+launcher opens `STATE/groups` once and derives each group's directory beneath it from the
+group's name alone. The leaf keeps each of `a-z`, `0-9`, `-` and `_` and writes every other
+byte as `=` followed by its two lowercase hex digits. This is injective, never `.` or `..`, never
+holds a separator, and stays distinct on a case- or normalization-insensitive file system. A
+name whose leaf exceeds 255 bytes is refused. The leaf is opened beneath that descriptor
+without following any link (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` on Linux,
+`O_NOFOLLOW_ANY` on Darwin), so a start over a link planted at a leaf is refused. A child
+receives the opened directory as its working directory and, for a local Store, as its Store;
+a packed child's directory reaches the pack host as a right with `Order::Start`.
+`DeleteStore(name)` removes the leaf and everything beneath it relative to the open
+descriptors, unlinking a link rather than following it. A name is never reused while its
+deletion is owed, so a group's leaf never names another group's data.
 
 **Authority.** A host takes a recipe only when an authorised deploy request names its R. That
 is a request on the host's operator socket ("The operator socket" below), whose directory
@@ -1681,7 +1694,7 @@ The **platform host** is a Hirsel program. It is itself a place with its own sto
 runs under the launcher like a group, as the operator's group. Its catalog is ordinary
 tables of that store:
 
-- `groups`: per group name, its tenant, its working directory, its author class (trusted or
+- `groups`: per group name, its tenant, its author class (trusted or
   untrusted), its store directory and release memory allowance, its current assembly record
   and activation version, its retained activations' assembly records, and its listener address;
 - `wake`: per group name, the one wake row of RUNNER-SPEC §14 (`Dirty(gen)` or

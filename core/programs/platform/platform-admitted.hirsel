@@ -561,7 +561,7 @@ fn request_assets(body: Bytes) -> Option[operator.AssetManifest] {
     }
 }
 
-// Stage declared `deploy.assets` read-only under `workdir` via the launcher before the
+// Stage declared `deploy.assets` read-only for the group via the launcher before the
 // release itself is admitted. Returns false when no assets remain to stage.
 fn asset_staging(
     mut h: Host,
@@ -596,7 +596,6 @@ fn asset_staging(
     let req: launcher.Request = StageAssets(
         group_of(name, g.incarnation),
         a,
-        string.from(g.workdir),
         clone(manifest.roots),
         take files,
         deadline_ms,
@@ -816,7 +815,6 @@ fn end_received_recipe(
             recording: false,
             foreign: list.new(),
             exec: list.new(),
-            workdir: string.from(g.workdir),
             old: None,
             packages: clone(g.packages),
             publish: None,
@@ -870,7 +868,6 @@ fn admission_approvals(
         recording: option.is_some(g.record),
         foreign: clone(foreign),
         exec: clone(exec),
-        workdir: string.from(g.workdir),
         old: take old,
         packages: clone(g.packages),
         publish: None,
@@ -1000,7 +997,6 @@ fn template_admission(
         recording: false,
         foreign: list.new(),
         exec: list.new(),
-        workdir: string.from(g.workdir),
         old: None,
         packages: clone(g.packages),
         publish: None,

@@ -32,7 +32,7 @@ pub(super) struct Exchange<'a> {
 
 pub(super) fn plan_json(p: &DeployPlan, hash: &[u8]) -> Value {
     let create=p.create.as_ref().map(|g| json!({
-        "name":g.name,"tenant":g.tenant,"listen":g.listen,"workdir":g.workdir,"store":g.store,
+        "name":g.name,"tenant":g.tenant,"listen":g.listen,"store":g.store,
         "trusted":g.trusted,"memory_bytes":g.memory.map(|v|v.to_string()),"args":g.args,
         "package_roots":g.packages.iter().map(|v|hex::encode(v)).collect::<Vec<_>>(),
         "recording":g.record.as_ref().map(|r|json!({"dir":r.dir,"retention_seconds":r.retention_s.to_string()})),

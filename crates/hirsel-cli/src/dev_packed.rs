@@ -177,7 +177,7 @@ impl Supervisor<'_> {
                 ready.check_registration(version, store, n_place, identity)
             }
         };
-        let (workdir, arguments) = (&self.options.workdir, &self.options.arguments);
+        let arguments = &self.options.arguments;
         let packed = match &mut self.packed {
             Some(packed) => packed,
             packed => packed.insert(Packed::start(
@@ -185,13 +185,13 @@ impl Supervisor<'_> {
                 &self.listener,
                 crate::launcher::place_key(&self.options.name),
                 self.directory.store_fd(),
+                &self.options.workdir,
                 self.options.platform_host.as_deref(),
                 self.options.timing,
             )?),
         };
         let mut opened = packed.open(
             host,
-            workdir,
             arguments,
             (store, version.unwrap_or(0)),
             check(version, store),
@@ -220,7 +220,6 @@ impl Supervisor<'_> {
             let packed = self.packed.as_mut().expect("started above");
             let reopened = packed.open(
                 host,
-                workdir,
                 arguments,
                 (Some(id), current),
                 check(Some(current), Some(id)),

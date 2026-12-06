@@ -45,7 +45,7 @@ exec sleep 60"#]);
         .unwrap();
 
     let child = serving(3);
-    rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));
+    rig.ask(launch(0, Mode::Serving(3, serve(0, None))));
     rig.until(|events| {
         events
             .iter()
@@ -326,7 +326,7 @@ fn telemetry_unit_gets_derived_grants_and_each_serving_childs_region() {
             )
             .unwrap();
 
-        rig.ask(launch(0, &work, Mode::Serving(3, serve(0, None))));
+        rig.ask(launch(0, Mode::Serving(3, serve(0, None))));
         let end = Instant::now() + Duration::from_secs(20);
         while !work.join("sink").exists() {
             assert!(
@@ -529,7 +529,7 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     // Run 1 exits after its 2nd order. Start a selected+accepted serving child BEFORE run 2
     // confirms so run 2 has both a kept routes table and a pending Attach.
     let child = serving(1);
-    rig.ask(launch(0, &work, Mode::Serving(1, serve(0, None))));
+    rig.ask(launch(0, Mode::Serving(1, serve(0, None))));
     rig.until(|events| {
         events
             .iter()
@@ -660,7 +660,7 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
         .unwrap();
 
     let child = serving(7);
-    rig.ask(launch(0, &work, Mode::Serving(7, serve(0, None))));
+    rig.ask(launch(0, Mode::Serving(7, serve(0, None))));
     rig.until(|events| {
         events
             .iter()
@@ -801,7 +801,7 @@ open("rights_received", "x").close()
         let bound = launcher.ask_request(Request::Bind(group(), "127.0.0.1:0".into()));
         let address = launcher.listener_addr(&group()).unwrap();
         assert_eq!(bound, [Event::Bound(group(), address.to_string())]);
-        let mut events = launcher.ask_request(launch(0, &work, Mode::Serving(1, serve(0, None))));
+        let mut events = launcher.ask_request(launch(0, Mode::Serving(1, serve(0, None))));
         loop {
             for event in events {
                 match event {
@@ -898,7 +898,7 @@ fn launcher_refuses_certs_start_on_missing_dns_credential() {
         let bound = launcher.ask_request(Request::Bind(group(), "127.0.0.1:0".into()));
         let address = launcher.listener_addr(&group()).unwrap();
         assert_eq!(bound, [Event::Bound(group(), address.to_string())]);
-        let events = launcher.ask_request(launch(0, &work, Mode::Serving(1, serve(0, None))));
+        let events = launcher.ask_request(launch(0, Mode::Serving(1, serve(0, None))));
         let refused = events.iter().find_map(|event| match event {
             Event::Refused(child, Refusal::Spawn(why)) if *child == serving(1) => Some(why.clone()),
             _ => None,

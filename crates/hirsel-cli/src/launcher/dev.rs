@@ -621,6 +621,7 @@ impl Packed {
         listener: &TcpListener,
         key: Option<&str>,
         store_fd: RawFd,
+        workdir: &Path,
         program: Option<&Path>,
         timing: DevTiming,
     ) -> io::Result<Self> {
@@ -652,6 +653,7 @@ impl Packed {
             pack_host,
             state,
             above_launch_slots(store_fd)?,
+            crate::host::spawn::open_cwd(workdir)?,
         );
         let group = Group {
             name: "dev".into(),
@@ -763,7 +765,6 @@ impl Packed {
     pub(crate) fn open(
         &mut self,
         image: Image,
-        workdir: &Path,
         arguments: &[String],
         (store, activation): (Option<StoreId>, u64),
         validate: impl FnOnce(&PlaceReady) -> Result<(), Box<dyn std::error::Error>>,
@@ -777,10 +778,6 @@ impl Packed {
         let launch = Launch {
             group: self.group.clone(),
             assembly: digest.to_vec(),
-            workdir: workdir
-                .to_str()
-                .ok_or_else(|| io::Error::other("workdir is not UTF-8"))?
-                .into(),
             args: arguments.to_vec(),
             mode: session::Mode::Serving(
                 generation,

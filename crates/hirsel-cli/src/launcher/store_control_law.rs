@@ -63,7 +63,6 @@ cat aborted
         Request::Start(Launch {
             group: group(),
             assembly: vec![assembly; 32],
-            workdir: work.to_str().unwrap().into(),
             args: Vec::new(),
             mode: Mode::StoreControl(
                 1,
@@ -95,7 +94,7 @@ cat aborted
         let waiting = TcpStream::connect(addr).unwrap();
         rig.ask(Request::SelectServing(control.clone(), 1));
         assert_eq!(
-            rig.ask(launch(0, &work, Mode::Serving(2, serve(5, None)))),
+            rig.ask(launch(0, Mode::Serving(2, serve(5, None)))),
             [Event::Refused(serving(2), Refusal::Held)]
         );
         let history = rig.ask(Request::Hello);
@@ -121,7 +120,7 @@ cat aborted
         rig.ask(Request::Acknowledge(control.clone()));
     }
     assert_eq!(
-        rig.ask(launch(0, &work, Mode::Serving(2, serve(5, None)))),
+        rig.ask(launch(0, Mode::Serving(2, serve(5, None)))),
         [Event::Launched(serving(2), Phase::Started)]
     );
     rig.ask(Request::Kill(serving(2)));

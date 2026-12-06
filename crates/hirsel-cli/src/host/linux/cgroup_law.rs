@@ -45,7 +45,7 @@ fn cgroup_lifecycle() {
         let mut first = launcher(&work.join("state"), &work);
         assert!(first.has_cgroup_root(), "scope did not delegate cgroup v2");
         first.handle(Request::Bind(group(), "127.0.0.1:0".into()));
-        first.handle(launch(0, &work, Mode::Serving(1, serve(1, None))));
+        first.handle(launch(0, Mode::Serving(1, serve(1, None))));
         assert_eq!(
             first.wait_start_reply(&serving(1)),
             Event::Launched(serving(1), Phase::Started)
@@ -99,7 +99,7 @@ fn cgroup_lifecycle() {
     // Start a new live child after recovery. Hello and cgroupfs describe the
     // same live inventory.
     assert!(
-        rig.ask(launch(0, &work, Mode::Serving(2, serve(2, None))))
+        rig.ask(launch(0, Mode::Serving(2, serve(2, None))))
             .contains(&Event::Launched(serving(2), Phase::Started))
     );
     let (children, _) = rig.inventory();
@@ -121,7 +121,7 @@ fn cgroup_lifecycle() {
     // A natural leader exit must kill and reap the left-behind grandchild.
     let work = rig.work();
     let queue = TcpStream::connect(address).unwrap();
-    rig.ask(launch(1, &work, Mode::Serving(3, serve(3, None))));
+    rig.ask(launch(1, Mode::Serving(3, serve(3, None))));
     let events = rig.until(|events| ended(events, &serving(3)));
     assert!(
         events.iter().any(|event| matches!(
@@ -250,7 +250,6 @@ fn workload_exit_counters_survive_group_removal() {
         let path = root.join(format!("c-67-1-{generation}-serving"));
         let events = rig.ask(launch(
             (generation - 1) as u8,
-            &work,
             Mode::Serving(generation, serve(1, None)),
         ));
         assert!(

@@ -99,14 +99,13 @@ pub type AssetManifest: codec + send {
 }
 
 // A group the operator registers (launch.md "Registering a group"): its catalog name, the
-// tenant it is charged to, its working directory, whether its author is a trusted publisher,
+// tenant it is charged to, whether its author is a trusted publisher,
 // its listener address, store directory and release memory allowance,
 // the program's arguments for every serving start, recording settings and the TLS front.
 // A Turn forward carries the Place's resolved place.turn.lifetime_max_s in seconds.
 pub type Registration: codec + send {
     name: String,
     tenant: String,
-    workdir: String,
     trusted: bool,
     listen: String,
     store: String,
@@ -120,7 +119,7 @@ pub type Registration: codec + send {
     classes: List[ClassLine],
     // Canonical desired catalog rows reviewed by the operator.
     desired: Bytes,
-    // Static-asset directories staged read-only under `workdir` before release cutover.
+    // Static-asset directories staged read-only for the group before release cutover.
     assets: Option[AssetManifest],
     pitr_days: Option[u32],
 }

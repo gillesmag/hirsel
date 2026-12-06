@@ -43,7 +43,6 @@ fn untrusted_source_admission(c: Clock, rnd: Random) -> Result[(), ()] waits {
     let spec = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "g",
         author: Untrusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),

@@ -871,7 +871,6 @@ fn fleet_genesis_floor_survives_group_creation(c: Clock, rnd: Random) -> Result[
     let group = NewGroup(
         name: "a",
         tenant: "t",
-        workdir: "a",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: [],
@@ -961,7 +960,6 @@ fn catalog_fences_only_unlaunched_genesis(c: Clock, rnd: Random) -> Result[(), (
     let group = NewGroup(
         name: "a",
         tenant: "t",
-        workdir: "a",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: [],
@@ -1030,7 +1028,6 @@ fn catalog_remove_requires_launcher_completion(c: Clock, rnd: Random) -> Result[
     let grp = NewGroup(
         name: "a",
         tenant: "t",
-        workdir: "a",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: [],
@@ -1273,7 +1270,6 @@ fn fleet_stream_grant_precedes_use(c: Clock, rnd: Random) -> Result[(), ()] wait
     let group = NewGroup(
         name: "a",
         tenant: "t",
-        workdir: "a",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: [],

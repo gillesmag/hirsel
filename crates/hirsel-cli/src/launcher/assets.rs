@@ -101,7 +101,6 @@ impl AssetStager {
         &mut self,
         _group: Group,
         attempt: Attempt,
-        _workdir: String,
         roots: Vec<String>,
         files: Vec<ManifestFile>,
         _deadline_ms: u64,
@@ -466,7 +465,6 @@ mod tests {
     fn a_corrupt_cached_blob_is_refetched_not_served() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
-        let workdir = tmp.path().join("work");
         let mut stager = AssetStager::new(&state);
         let body = b"<h1>served</h1>";
         let digest: [u8; 32] = Sha256::digest(body).into();
@@ -479,12 +477,10 @@ mod tests {
             name: "hub".into(),
             incarnation: 1,
         };
-        let workdir_arg: String = workdir.to_str().unwrap().into();
         let stage = |stager: &mut AssetStager, attempt: Attempt| {
             stager.start(
                 group.clone(),
                 attempt,
-                workdir_arg.clone(),
                 vec!["web".into()],
                 files.clone(),
                 10_000,
@@ -558,18 +554,15 @@ mod tests {
     fn a_failed_staging_leaves_the_served_generation_untouched() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
-        let workdir = tmp.path().join("work");
         let mut stager = AssetStager::new(&state);
         let group = Group {
             name: "hub".into(),
             incarnation: 1,
         };
-        let workdir_arg: String = workdir.to_str().unwrap().into();
         let stage = |stager: &mut AssetStager, attempt: Attempt, files: &[(&str, &[u8])]| {
             let events = stager.start(
                 group.clone(),
                 attempt,
-                workdir_arg.clone(),
                 vec!["web".into()],
                 manifest_of(files),
                 10_000,
@@ -633,7 +626,6 @@ mod tests {
     fn launcher_stages_dotfiles_readonly_and_caches_blobs() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
-        let workdir = tmp.path().join("work");
         let mut stager = AssetStager::new(&state);
 
         let body1 = b"export const app = 'svelte-kit';";
@@ -663,14 +655,7 @@ mod tests {
             incarnation: 1,
         };
         let a1 = Attempt { hi: 0, lo: 1 };
-        let events = stager.start(
-            group.clone(),
-            a1,
-            workdir.to_str().unwrap().into(),
-            vec!["web".into()],
-            files.clone(),
-            10_000,
-        );
+        let events = stager.start(group.clone(), a1, vec!["web".into()], files.clone(), 10_000);
         assert_eq!(
             events,
             vec![Event::AssetsNeed(a1, vec![h1.to_vec(), h2.to_vec()], true)]
@@ -704,26 +689,12 @@ mod tests {
 
         // Second deploy with same blobs hits cache and completes immediately with 0 AssetsNeed.
         let a2 = Attempt { hi: 0, lo: 2 };
-        let events2 = stager.start(
-            group.clone(),
-            a2,
-            workdir.to_str().unwrap().into(),
-            vec!["web".into()],
-            files,
-            20_000,
-        );
+        let events2 = stager.start(group.clone(), a2, vec!["web".into()], files, 20_000);
         assert_eq!(events2, vec![Event::AssetsStaged(a2, digest)]);
 
         // Negative control: path traversal refused.
         let a4 = Attempt { hi: 0, lo: 4 };
-        let events4 = stager.start(
-            group,
-            a4,
-            workdir.to_str().unwrap().into(),
-            vec!["../escape".into()],
-            vec![],
-            40_000,
-        );
+        let events4 = stager.start(group, a4, vec!["../escape".into()], vec![], 40_000);
         assert!(
             matches!(events4.as_slice(), [Event::AssetsFailed(a, _)] if *a == a4),
             "expected traversal refusal, got {events4:?}"

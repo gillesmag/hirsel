@@ -249,7 +249,7 @@ fn finish_retire(
     }
     let _ = map.remove(mut h.vol, name)
     if let Delete = disposition {
-        list.push(mut out, DeleteStore(string.from(name), string.from(g.store)))
+        list.push(mut out, DeleteStore(string.from(name)))
     }
     list.push(mut out, Close(clone(grp)))
     if let Some(class) = g.class {
@@ -277,21 +277,15 @@ fn clear_retire_pending(mut h: Host, name: String) {
     }
 }
 
-// A store a `Delete` retirement owes its deletion (§14.5 step 3).
-type Deletion: send {
-    name: String,
-    store: String
-}
-
 // The stores whose deletion is owed, in name order (§14.5 step 3). A `Delete` retirement
 // commits its entry with the removal of the group's rows, so a crash at any point of the
 // deletion leaves the entry for the next start, and deleting again is harmless.
-fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
+fn deletions(h: Host) -> Result[List[String], Refused] waits {
     let reader = result.unwrap(store.reader(h.db))
     let mut rows = st(store.scan(reader, store.snapshot(h.db), h.t.deleting, Unbounded, Unbounded))?
-    let mut out: List[Deletion] = list.new()
-    while let Some((name, dir)) = st(store.next(reader, mut rows))? {
-        list.push(mut out, Deletion(name: string.from(name), store: string.from(dir)))
+    let mut out: List[String] = list.new()
+    while let Some((name, _)) = st(store.next(reader, mut rows))? {
+        list.push(mut out, string.from(name))
     }
     Ok(take out)
 }
@@ -299,8 +293,8 @@ fn deletions(h: Host) -> Result[List[Deletion], Refused] waits {
 // Asks the store's holder to delete the store `name` owes, if it owes one (§14.5 step 4).
 fn ask_deletion(h: Host, name: String, mut out: List[launcher.Request]) waits {
     let reader = result.unwrap(store.reader(h.db))
-    if let Ok(Some(dir)) = store.get(reader, store.snapshot(h.db), h.t.deleting, name) {
-        list.push(mut out, DeleteStore(string.from(name), string.from(dir)))
+    if let Ok(Some(_)) = store.get(reader, store.snapshot(h.db), h.t.deleting, name) {
+        list.push(mut out, DeleteStore(string.from(name)))
     }
 }
 
@@ -308,8 +302,8 @@ fn ask_deletion(h: Host, name: String, mut out: List[launcher.Request]) waits {
 // last host or the last holder did not finish goes on until `StoreDeleted` answers it.
 fn ask_deletions(h: Host, mut out: List[launcher.Request]) waits {
     if let Ok(rows) = deletions(h) {
-        for d in rows {
-            list.push(mut out, DeleteStore(string.from(d.name), string.from(d.store)))
+        for name in rows {
+            list.push(mut out, DeleteStore(string.from(name)))
         }
     }
 }

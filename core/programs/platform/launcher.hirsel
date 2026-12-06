@@ -88,15 +88,15 @@ pub type Recording: codec + send {
     destination: String
 }
 
-// `assembly` is the 32-byte name of the assembly record the child runs. `workdir` is the
-// group's working directory; `args` are the program's arguments after the runtime prefix.
+// `assembly` is the 32-byte name of the assembly record the child runs. The launcher derives
+// the group's directory from `group` (launch.md "Group directories"); no path crosses this
+// wire. `args` are the program's arguments after the runtime prefix.
 // `assets` names the staged asset generation (`AssetsStaged`) whose tree the launcher opens
-// and hands the child, so its read-only grants open there before the workdir; `None` hands
+// and hands the child, so its read-only grants open there before the group directory; `None` hands
 // no tree.
 pub type Launch: codec + send {
     group: Group,
     assembly: Bytes,
-    workdir: String,
     args: List[String],
     mode: Mode,
     recording: Option[Recording],
@@ -261,14 +261,13 @@ pub type PublishChild: codec + send = BuildChild | GateChild | DescribeChild
 pub type PublishLimit: codec + send = CpuLimit(u64) | MemoryLimit(u64) | WallLimit(u64)
 
 // The host's policy for one admission: whether the image records, the approved Foreign
-// grants and Exec requests, the group's working directory, the assembly a deploy
+// grants and Exec requests, the assembly a deploy
 // would replace, the package roots the group's source may link, and optional Source
 // publish child bounds overriding the host policy.
 pub type Approvals: codec + send {
     recording: bool,
     foreign: List[String],
     exec: List[String],
-    workdir: String,
     old: Option[Bytes],
     // The package roots the group may link (launch.md "Package roots per group"): a source
     // whose `hirsel.lock` binds another fails as that root's absence from the store does.
@@ -426,11 +425,11 @@ pub type Request: codec + send =
     | CollectAbort
     // Select the child for new Front sessions at this committed cut generation.
     | SelectServing(Child, u64)
-    // Delete the store a `Delete` retirement owes, by the retired group's name and its store
-    // directory (§14.5 "Removing a group", step 4). Answered `StoreDeleted` once nothing of the
+    // Delete the directory a `Delete` retirement owes, by the retired group's name (§14.5
+    // "Removing a group", step 4); the launcher derives the directory from the name. Answered `StoreDeleted` once nothing of the
     // store is left; a deletion that fails is answered with nothing, and the host asks again at
     // its next start.
-    | DeleteStore(String, String)
+    | DeleteStore(String)
     // The answer to `PlacesAsked` with the same child and number: one `places` reply frame
     // body, `tag ‖ payload` (RUNNER-SPEC §14.5 "The places relay").
     | PlacesAnswered(Child, u64, Bytes)
@@ -449,8 +448,8 @@ pub type Request: codec + send =
     | RestoreOperation(u64, Bytes)
     | EraseSeat(u64, u64, Seat, Bytes)
     | InstallWorkerBucket(u64, Bytes)
-    // Stage static-asset directories read-only under `workdir` for attempt A.
-    | StageAssets(Group, Attempt, String, List[String], List[ManifestFile], u64)
+    // Stage static-asset directories read-only for the group's attempt A.
+    | StageAssets(Group, Attempt, List[String], List[ManifestFile], u64)
     | StageAssetsData(Attempt, Bytes)
     | StageAssetsEnd(Attempt)
     | StartCapture(Launch, Attempt, Bytes)
@@ -1055,14 +1054,14 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
             let _ = supervision.cutover(mut f.supervisor, Ack(take c, a))
         },
         // A test answers `StoreDeleted` itself, as a store's holder that finished would.
-        DeleteStore(_, _) => (),
+        DeleteStore(_) => (),
         PlacesAnswered(_, _, _) => (),
         // A test reads the host's answer from the requests it returned.
         PlaceFound(_, _) => (),
         // A test reads the start from the requests it returned and answers `LinkEnded`.
         StartLink(_, _, _, _) => (),
         InstallWorkerBucket(_, _) => (),
-        StageAssets(_, _, _, _, _, _) => (),
+        StageAssets(_, _, _, _, _) => (),
         StageAssetsData(_, _) => (),
         StageAssetsEnd(_) => (),
         StartCapture(take launch, _, _) => return handle(mut f, Start(take launch)),

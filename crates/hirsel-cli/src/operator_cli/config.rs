@@ -171,7 +171,6 @@ fn group_name(id: &str, is_stack: bool) -> &str {
 
 #[derive(Default)]
 struct MemberSettings {
-    workdir: Option<String>,
     store: Option<String>,
     listen: Option<String>,
     arguments: Option<String>,
@@ -364,7 +363,6 @@ impl Declaration {
         let remaining_keys: Vec<String> = settings.keys().map(str::to_owned).collect();
         for key in remaining_keys {
             let scoped = [
-                "deploy.workdir.",
                 "deploy.store.",
                 "deploy.listen.",
                 "deploy.arguments.",
@@ -382,7 +380,6 @@ impl Declaration {
             let value = settings.take(&key).expect("present assignment");
             let entry = member_settings.entry(member.to_owned()).or_default();
             match prefix {
-                "deploy.workdir." => entry.workdir = Some(value),
                 "deploy.store." => entry.store = Some(value),
                 "deploy.listen." => entry.listen = Some(value),
                 "deploy.arguments." => entry.arguments = Some(value),
@@ -624,20 +621,18 @@ impl Declaration {
             return Err("pitr_days must be positive".into());
         }
         let member = self.member_settings.get(name);
-        let group_dir = state.join("groups").join(name);
-        let global_workdir = settings.take("deploy.workdir");
-        let workdir = member
-            .and_then(|m| m.workdir.clone())
-            .or(global_workdir)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| group_dir.clone());
+        // The launcher derives the group's directory from its name; a local Store is that
+        // directory (launch.md "Group directories").
+        let group_dir = state
+            .join("groups")
+            .join(crate::launcher::group_dir::leaf(name)?);
         let global_store = settings.take("deploy.store");
         let store = member
             .and_then(|m| m.store.clone())
             .or(global_store)
             .map(PathBuf::from)
-            .unwrap_or_else(|| workdir.join("live"));
-        if !workdir.is_absolute() || !store.is_absolute() {
+            .unwrap_or_else(|| group_dir.clone());
+        if !store.is_absolute() {
             return Err("host binding paths must be absolute".into());
         }
         let global_listen = settings.take("deploy.listen");
@@ -793,7 +788,6 @@ impl Declaration {
                 tenant,
                 listen: listen.to_string(),
                 store: store.to_str().ok_or("non-UTF-8 store path")?.into(),
-                workdir: workdir.to_str().ok_or("non-UTF-8 workdir")?.into(),
                 trusted,
                 memory: deploy.memory_bytes,
                 args,

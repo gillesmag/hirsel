@@ -252,7 +252,6 @@ pub fn main(
     let hub = platform.NewGroup(
         name: HUB,
         tenant: "harness",
-        workdir: HUB,
         author: Trusted,
         listen: string.new(),
         fronts: list.new(),

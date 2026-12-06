@@ -19,7 +19,6 @@ pub type Disposition: codec + send = Keep | Delete
 
 pub type GroupRow: codec + send {
     tenant: String,
-    workdir: String,
     author: Author,
     listen: String,
     fronts: List[operator.Front],

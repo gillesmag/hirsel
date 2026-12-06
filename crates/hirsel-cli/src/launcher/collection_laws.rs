@@ -342,7 +342,6 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
     let start = Request::Start(Launch {
         group: group(),
         assembly: old.identity.0.to_vec(),
-        workdir: dir.path().to_str().unwrap().into(),
         args: vec!["app".into()],
         mode: Mode::Serving(1, serve(1, None)),
         recording: None,

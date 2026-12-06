@@ -60,7 +60,7 @@ pub(crate) enum PublishLimit {
 }
 
 /// The host's policy for one admission: whether the image records, the Foreign and Exec
-/// approvals, the group's working directory, the assembly the deploy would replace, the
+/// approvals, the assembly the deploy would replace, the
 /// package roots the group's source may link (launch.md "Package roots per group"), and
 /// optional Source publish child bounds overriding the host policy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -68,7 +68,6 @@ pub(crate) struct Approvals {
     pub(crate) recording: bool,
     pub(crate) foreign: Vec<String>,
     pub(crate) exec: Vec<String>,
-    pub(crate) workdir: String,
     pub(crate) old: Option<Vec<u8>>,
     pub(crate) packages: Vec<[u8; 32]>,
     pub(crate) publish: Option<PublishLimits>,

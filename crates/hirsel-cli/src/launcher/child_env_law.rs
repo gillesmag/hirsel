@@ -145,8 +145,9 @@ fn a_linked_xdg_base_refuses() {
             fs::remove_dir(workdir.join(".xdg")).unwrap();
         }
         std::os::unix::fs::symlink(&outside, workdir.join(linked)).unwrap();
+        let dir = fs::File::open(&workdir).unwrap();
         assert!(
-            crate::child_env::make_xdg_bases(&workdir).is_err(),
+            crate::child_env::make_xdg_bases(std::os::fd::AsFd::as_fd(&dir), &workdir).is_err(),
             "{linked}: a link was followed"
         );
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{linked}");
@@ -264,8 +265,9 @@ fn children_inherit_only_their_allowlist() {
             Mode::Preview(a, _) => (role(Role::Preview(a)), false),
             _ => (role(Role::Describe(attempt(4))), false),
         };
-        let workdir = work.join(format!("app-{n}"));
-        rig.ask(launch(image, &workdir, mode));
+        // Every child of group `g` runs in its group directory.
+        let workdir = state.join("groups/g");
+        rig.ask(launch(image, mode));
         rig.until(|e| ended(e, &child));
         let seen = launchers(names(&fs::read(workdir.join("names")).unwrap()));
         check(&format!("application {n}"), seen, wanted);
@@ -282,7 +284,7 @@ fn children_inherit_only_their_allowlist() {
     }
 
     // The Store control helper.
-    let control_dir = work.join("control");
+    let control_dir = state.join("groups/g");
     fs::create_dir_all(&control_dir).unwrap();
     rig.launcher.supervisor.store_control = Some(script(
         work,
@@ -293,7 +295,6 @@ fn children_inherit_only_their_allowlist() {
     rig.ask(Request::Start(Launch {
         group: group(),
         assembly: vec![0; 32],
-        workdir: control_dir.to_str().unwrap().into(),
         args: Vec::new(),
         mode: Mode::StoreControl(
             1,

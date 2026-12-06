@@ -53,7 +53,6 @@ fn installed_policy(
     Ok(operator.Registration(
         name: string.from(name),
         tenant: string.from(g.tenant),
-        workdir: string.from(g.workdir),
         trusted: trusted,
         listen: string.from(g.listen),
         store: string.from(g.store),
@@ -88,7 +87,6 @@ fn group_policy(spec: operator.Registration) -> operator.Registration {
     operator.Registration(
         name: string.from(spec.name),
         tenant: string.from(spec.tenant),
-        workdir: string.from(spec.workdir),
         trusted: spec.trusted,
         listen: string.from(spec.listen),
         store: string.from(spec.store),
@@ -1078,7 +1076,6 @@ fn registered_row(spec: operator.Registration, incarnation: u64) -> GroupRow {
     }
     GroupRow(
         tenant: string.from(spec.tenant),
-        workdir: string.from(spec.workdir),
         author: author,
         listen: string.from(spec.listen),
         fronts: resolve_fronts(spec.fronts),

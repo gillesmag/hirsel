@@ -56,7 +56,6 @@ fn launch(mode: Mode) -> Request {
     Request::Start(Launch {
         group: group(),
         assembly: (0..32).collect(),
-        workdir: "/w".into(),
         args: vec!["a".into()],
         mode,
         recording: None,
@@ -225,7 +224,6 @@ fn session_vectors() {
             Request::Start(Launch {
                 group: group(),
                 assembly: (0..32).collect(),
-                workdir: "/w".into(),
                 args: vec!["a".into()],
                 mode: Mode::Serving(
                     7,
@@ -258,7 +256,6 @@ fn session_vectors() {
                     recording: true,
                     foreign: vec!["f".into()],
                     exec: vec!["e".into()],
-                    workdir: "/w".into(),
                     old: Some((0..32).collect()),
                     packages: vec![[0xdd; 32]],
                     publish: None,
@@ -273,7 +270,6 @@ fn session_vectors() {
                 attempt(),
                 Input::Publication(vec![1]),
                 Approvals {
-                    workdir: "/w".into(),
                     ..Approvals::default()
                 },
                 0x0102_0304_0506_0708,
@@ -286,7 +282,6 @@ fn session_vectors() {
                 attempt(),
                 Input::Source(vec![1], true),
                 Approvals {
-                    workdir: "/w".into(),
                     publish: Some(PublishLimits {
                         cpu_seconds: 5,
                         memory_bytes: 1024,
@@ -314,8 +309,8 @@ fn session_vectors() {
             "12000000010000006703000000000000000100000007000000000000000700000000000000".into(),
         ),
         (
-            Request::DeleteStore("g".into(), "/s".into()),
-            "130000000100000067020000002f73".into(),
+            Request::DeleteStore("g".into()),
+            "130000000100000067".into(),
         ),
         (
             Request::PlacesAnswered(serving(), 2, vec![0]),

@@ -44,11 +44,10 @@ fn deploy_assets_stage_before_release_admission(c: Clock, rnd: Random) -> Result
     expect(admits(r) == 0u64, "B10: Admit opened before StageAssets completed")
     let mut stage_attempt: Option[launcher.Attempt] = None
     for req in r.asked {
-        if let StageAssets(g, a, workdir, roots, files, _) = req {
+        if let StageAssets(g, a, roots, files, _) = req {
             if g.name == "web" {
                 expect(
-                    workdir == "web"
-                        && list.len(roots) == 1u64
+                    list.len(roots) == 1u64
                         && roots[0u64] == "web"
                         && list.len(files) == 1u64
                         && files[0u64].path == "web/.svelte-kit/app.js",
@@ -362,7 +361,7 @@ fn one_asset() -> operator.AssetManifest {
 
 fn staging_attempt(r: Rig) -> launcher.Attempt {
     for req in r.asked {
-        if let StageAssets(_, a, _, _, _, _) = req {
+        if let StageAssets(_, a, _, _, _) = req {
             return a
         }
     }

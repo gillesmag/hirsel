@@ -82,12 +82,12 @@ print("connected prepare endpoint")
         );
     };
     let describing = role(Role::Describe(attempt(1)));
-    rig.ask(launch(1, &work, Mode::Describe(attempt(1))));
+    rig.ask(launch(1, Mode::Describe(attempt(1))));
     let events = rig.until(|e| ended(e, &describing));
     answer_before_end(&events, describing, b"described".to_vec());
     let previewing = role(Role::Preview(attempt(2)));
     let old = b"old entries".to_vec();
-    rig.ask(launch(2, &work, Mode::Preview(attempt(2), old.clone())));
+    rig.ask(launch(2, Mode::Preview(attempt(2), old.clone())));
     let events = rig.until(|e| ended(e, &previewing));
     answer_before_end(&events, previewing, old);
     let preparing = role(Role::Prepare(attempt(3)));
@@ -104,7 +104,6 @@ print("connected prepare endpoint")
     fs::write(work.join("row-command"), bytes).unwrap();
     rig.ask(launch(
         3,
-        &work,
         Mode::Prepare(attempt(3), "export-1".into(), vec![0xf0]),
     ));
     rig.until(|events| events.contains(&Event::Placed(preparing.clone(), ready.clone())));
@@ -132,7 +131,7 @@ print("connected prepare endpoint")
 
     let install = Mode::Install(1, InstallKind::Genesis, Vec::new());
     let forwarding = |image, mode| {
-        let Request::Start(mut launch) = launch(image, &work, mode) else {
+        let Request::Start(mut launch) = launch(image, mode) else {
             unreachable!()
         };
         launch.args = vec!["app".into()];

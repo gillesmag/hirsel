@@ -33,7 +33,6 @@ fn host_online_backup_routes_through_serving_place(c: Clock, rnd: Random) -> Res
     let spec = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "g",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),
@@ -172,7 +171,6 @@ fn host_desk_answers_only_the_operator_socket(c: Clock, rnd: Random) -> Result[(
     let spec = NewGroup(
         name: "g",
         tenant: "t",
-        workdir: "g",
         author: Trusted,
         listen: "127.0.0.1:0",
         fronts: list.new(),

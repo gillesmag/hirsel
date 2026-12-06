@@ -202,7 +202,6 @@ fn capture_ask(
                 recording: true,
                 foreign: list.new(),
                 exec: list.new(),
-                workdir: string.from(g.workdir),
                 old: Some(clone(g.assembly)),
                 packages: clone(g.packages),
                 publish: None,
