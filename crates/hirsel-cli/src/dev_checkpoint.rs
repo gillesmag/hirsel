@@ -115,8 +115,33 @@ fn save(store: &Path, checkpoints: &Path, name: &str) -> io::Result<Copied> {
     remove(&partial)?;
     fs::create_dir(&partial)?;
     let copied = copy_tree(store, &partial)?;
-    remove(&checkpoints.join(name))?;
-    hirsel_host_tools::durable_publish(&partial, &checkpoints.join(name))?;
+    let target = checkpoints.join(name);
+    match hirsel_host_tools::durable_publish(&partial, &target) {
+        Ok(()) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
+            ) =>
+        {
+            // The old checkpoint leaves only once the exchange is durable, so a crash
+            // keeps one whole checkpoint under `name`.
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "durable exchange by hand: the refused durable_publish synced the copy; the parent is synced below"
+            )]
+            rustix::fs::renameat_with(
+                rustix::fs::CWD,
+                &partial,
+                rustix::fs::CWD,
+                &target,
+                rustix::fs::RenameFlags::EXCHANGE,
+            )?;
+            hirsel_host_tools::sync_dir(checkpoints)?;
+            remove(&partial)?;
+        }
+        Err(error) => return Err(error),
+    }
     Ok(copied)
 }
 

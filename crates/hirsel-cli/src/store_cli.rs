@@ -178,7 +178,18 @@ pub(in crate::request) fn online_snapshot(
     };
     match answer {
         Some(Answer::Snapshot(_, bytes)) => {
-            fs::write(to, bytes)?;
+            // Stage beside `to` at the mode `fs::write` would create, so a crash leaves
+            // the old file or the whole snapshot, never a partial one at `to`.
+            let beside = to
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut staged = tempfile::Builder::new()
+                .prefix(".snapshot-")
+                .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666))
+                .tempfile_in(beside)?;
+            io::Write::write_all(&mut staged, &bytes)?;
+            hirsel_host_tools::durable_publish(&staged.into_temp_path(), to)?;
             Ok(0)
         }
         other => host_refused(other, "snapshot"),

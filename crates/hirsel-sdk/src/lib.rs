@@ -1,4 +1,5 @@
 //! TypeScript bindings from the runner's describe output and codec schemas.
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;

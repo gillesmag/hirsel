@@ -112,7 +112,7 @@ pub(super) fn write_client(parent: &Path) -> Result<(), Error> {
         fs::create_dir_all(parent)?;
         let stage = tempfile::tempdir_in(parent)?;
         write_files(&files, stage.path())?;
-        match fs::rename(stage.path(), &client) {
+        match hirsel_host_tools::durable_publish(stage.path(), &client) {
             Ok(()) => return Ok(()),
             Err(error)
                 if matches!(
@@ -131,5 +131,7 @@ pub(super) fn write_client(parent: &Path) -> Result<(), Error> {
         }
         return Err(format!("shared SDK client does not match this Hirsel toolchain at {}; regenerate all Place SDKs in a fresh directory", path.display()).into());
     }
+    // Another publisher may have renamed the client into place without its parent sync yet.
+    hirsel_host_tools::sync_dir(parent)?;
     Ok(())
 }

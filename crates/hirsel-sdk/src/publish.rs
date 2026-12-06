@@ -1,5 +1,7 @@
-//! Publish a complete Place binding while preserving unrelated user files.
+//! Publish a complete Place binding while preserving unrelated user files, and the
+//! content-named kernels Place bindings share (invariant D).
 use super::Error;
+use hirsel_host_tools::{durable_publish, sync_dir};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     collections::BTreeMap,
@@ -27,7 +29,7 @@ pub(crate) fn place<K: AsRef<str>, V: AsRef<str>>(
     // All Place publishers in this parent see the same inode across an exchange.
     let parent_dir = File::open(parent)?;
     parent_dir.lock()?;
-    match fs::rename(stage.path(), out) {
+    match durable_publish(stage.path(), out) {
         Ok(()) => return Ok(()),
         Err(e)
             if matches!(
@@ -66,6 +68,40 @@ pub(crate) fn place<K: AsRef<str>, V: AsRef<str>>(
             }
         }
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "durable exchange by hand: the refused durable_publish synced the stage; the parent is synced below"
+    )]
     renameat_with(CWD, stage.path(), CWD, out, RenameFlags::EXCHANGE)?;
+    // The old tree, now at the stage's name, is deleted only once the exchange is durable.
+    sync_dir(parent)?;
+    drop(stage);
+    Ok(())
+}
+
+/// Publishes the content-named kernel `out` in `parent`. Two Place generations can
+/// publish the same kernel at once: the loser checks that the winner's tree holds
+/// these bytes and syncs `parent`, so it never names a kernel that is not yet durable.
+pub(crate) fn kernel<K: AsRef<str>, V: AsRef<str>>(
+    parent: &Path,
+    out: &Path,
+    files: &BTreeMap<K, V>,
+) -> Result<(), Error> {
+    fs::create_dir_all(parent)?;
+    let staging = tempfile::tempdir_in(parent)?;
+    for (path, contents) in files {
+        let path = staging.path().join(path.as_ref());
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, contents.as_ref())?;
+    }
+    if let Err(error) = durable_publish(staging.path(), out) {
+        if !files.iter().all(|(path, content)| {
+            fs::read(out.join(path.as_ref()))
+                .is_ok_and(|bytes| bytes == content.as_ref().as_bytes())
+        }) {
+            return Err(error.into());
+        }
+        sync_dir(parent)?;
+    }
     Ok(())
 }

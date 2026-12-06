@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::fs;
 use std::path::Path;
 
 /// The kernel crate's sources. `protocol.rs` is generated beside them.
@@ -134,22 +133,7 @@ fn write_kernel(frame: &[u8], parent: &Path) -> Result<String, Error> {
         "hirsel-client-{}",
         hirsel_core_ids::hex::encode(&hash.finalize())
     );
-    fs::create_dir_all(parent)?;
-    let out = parent.join(&kernel);
-    let staging = tempfile::tempdir_in(parent)?;
-    for (path, contents) in &files {
-        let path = staging.path().join(path);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, contents)?;
-    }
-    if let Err(error) = fs::rename(staging.path(), &out) {
-        // Two Place generations can publish the same kernel at once.
-        if !files.iter().all(|(path, content)| {
-            fs::read(out.join(path)).is_ok_and(|bytes| bytes == content.as_bytes())
-        }) {
-            return Err(error.into());
-        }
-    }
+    crate::publish::kernel(parent, &parent.join(&kernel), &files)?;
     Ok(kernel)
 }
 

@@ -1925,6 +1925,7 @@ dependencies = [
  "hirsel-core-layout",
  "hirsel-core-syntax",
  "hirsel-guard",
+ "hirsel-host-tools",
  "rustix",
  "serde",
  "serde_json",

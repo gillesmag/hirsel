@@ -7,7 +7,6 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::fs;
 use std::path::Path;
 
 // HIRSEL_TAP=1 selects the Tap build: it compiles the recorder hook into HirselLive and adds the
@@ -133,27 +132,8 @@ pub(super) fn write_kernel(frame: &[u8], parent: &Path) -> Result<String, Error>
         hirsel_core_ids::hex::encode(&hash.finalize())
     );
 
-    fs::create_dir_all(parent)?;
-    publish(parent, &parent.join(&kernel), &kernel_files)?;
+    crate::publish::kernel(parent, &parent.join(&kernel), &kernel_files)?;
     Ok(kernel)
-}
-
-fn publish(parent: &Path, out: &Path, files: &BTreeMap<&str, &str>) -> Result<(), Error> {
-    let staging = tempfile::tempdir_in(parent)?;
-    for (path, contents) in files {
-        let path = staging.path().join(path);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, contents)?;
-    }
-    if let Err(error) = fs::rename(staging.path(), out) {
-        // Two Place generations can concurrently publish the same kernel.
-        if !files.iter().all(|(path, content)| {
-            fs::read(out.join(path)).is_ok_and(|bytes| bytes == content.as_bytes())
-        }) {
-            return Err(error.into());
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn render_place(manifest: &Value, identity: &str) -> Result<String, Error> {

@@ -305,36 +305,26 @@ fn link_recipe(
             )));
         }
         // The link reads the object from the store's support directory, named
-        // by its SHA-256; the recipe records its bytes among the files the
-        // link reads, so an object since removed recaptures.
+        // by its SHA-256. A kept object is whole: it is staged in `support`,
+        // synced and published under its hash name only if that name is free,
+        // so an existing name already holds these bytes.
         let bytes = std::fs::read(&compiled_path)?;
         let support = store.root().join("support");
         let kept = support.join(format!("{}.o", crate::store::Bare::of(&bytes).address));
         if !kept.is_file() {
             std::fs::create_dir_all(&support)?;
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "content-addressed support object: the recipe records its bytes, so a torn object recaptures"
-            )]
-            if let Err(error) = std::fs::rename(&compiled_path, &kept) {
-                if error.kind() == io::ErrorKind::CrossesDevices {
-                    let mut staged = tempfile::NamedTempFile::new_in(&support)?;
-                    std::io::Write::write_all(&mut staged, &bytes)?;
-                    #[expect(
-                        clippy::disallowed_methods,
-                        reason = "content-addressed support object: the recipe records its bytes, so a torn object recaptures"
-                    )]
-                    staged.persist_noclobber(&kept).or_else(|e| {
-                        if e.error.kind() == io::ErrorKind::AlreadyExists {
-                            Ok(e.file.into_file())
-                        } else {
-                            Err(e.error)
-                        }
-                    })?;
-                } else {
-                    return Err(error);
+            let mut staged = tempfile::NamedTempFile::new_in(&support)?;
+            std::io::Write::write_all(&mut staged, &bytes)?;
+            match hirsel_host_tools::durable_publish_new(&staged.into_temp_path(), &kept) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    hirsel_host_tools::sync_dir(&support)?;
                 }
+                Err(error) => return Err(error),
             }
+        } else {
+            // A concurrent capture may have published it without its directory sync yet.
+            hirsel_host_tools::sync_dir(&support)?;
         }
         compiled_objects.insert(transient_output, kept);
         let source = PathBuf::from(source);
