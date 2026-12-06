@@ -28,8 +28,8 @@ pkg_v1.Lock(
         ("hirsel.ai/certs@1", LockRow(
             kind: Published(
                 version: "1.1.0",
-                root: "sha256:5f7a3fad856ea06acacc5b8808944c1f4d0c6e5938c85488be64a3594dfe9054",
-                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "d89f168af400fc86a4e491cffbf8fd527e4f4f04", dir: Some("certs")),
+                root: "sha256:e29781489cc8cf3e194854d28266b8af02da7f28c87656903054d4cb70c6ea1b",
+                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "908c64ed469be39ddb60e1c426182f6981007ea0", dir: Some("certs")),
             ),
             edges: ["hirsel.ai/acme@1", "hirsel.ai/dns_cloudflare@1", "hirsel.ai/dns_route53@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "runner@1", "std@1", "store@1"],
         )),
@@ -45,7 +45,7 @@ pkg_v1.Lock(
             kind: Published(
                 version: "1.1.0",
                 root: "sha256:6f947cd7c4f4e49a0b9f95b6d1e28661504b811aeba488e0856b6ef7dd24a241",
-                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "d89f168af400fc86a4e491cffbf8fd527e4f4f04", dir: Some("dns_route53")),
+                source: Git(url: "https://github.com/hirsel-lang/certs", rev: "908c64ed469be39ddb60e1c426182f6981007ea0", dir: Some("dns_route53")),
             ),
             edges: ["hirsel.ai/aws_sigv4@1", "std@1"],
         )),
@@ -60,7 +60,7 @@ pkg_v1.Lock(
         ("hirsel.ai/h3@1", LockRow(
             kind: Published(
                 version: "1.0.0",
-                root: "sha256:cb7e5efe0067b63c36e542f044bffb8737ccddb55a9fb1526e2a47f3da4ddbf9",
+                root: "sha256:95e8ba985d9fbc5ad321ee1bb29b2703920838bae80c711115d3e066c8cf1fdf",
                 source: Via("runner@1"),
             ),
             edges: ["hirsel.ai/bitpack@1", "hirsel.ai/quic@1", "std@1"],
@@ -68,7 +68,7 @@ pkg_v1.Lock(
         ("hirsel.ai/quic@1", LockRow(
             kind: Published(
                 version: "1.2.0",
-                root: "sha256:a23ef90eb5329b5d8a6534859a033a70554f2571c7ddf1db12803f2581d2a703",
+                root: "sha256:9c4314ae19c01eda2cd38ce9e286c25a6ac82b56b6de2deef897103455d3dcc6",
                 source: Via("hirsel.ai/certs@1"),
             ),
             edges: ["hirsel.ai/bitpack@1", "std@1"],
