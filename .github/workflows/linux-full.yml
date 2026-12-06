@@ -181,6 +181,9 @@ jobs:
         shell: bash
     env:
       SEEDS: '128'
+      # The leaf's wall budget in leaf_timeouts.bzl (619 s) is measured on the smoke's 24 seeds.
+      # 128 seeds took 1187 s in run 47531014473; give the campaign 3x that, as leaf_timeouts does.
+      WALL_BUDGET_S: '3600'
       TARGET: //:hirsel-core-program-tests-test-native_differential
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -217,7 +220,7 @@ jobs:
           set -o pipefail
           status=0
           .buck2/bin/buck2 test -j 4 "$TARGET" -- --env "HIRSEL_DIFFERENTIAL_SEEDS=$SEEDS" \
-            --env "HIRSEL_DIFFERENTIAL_FIRST=$first" 2>&1 | tee "$RUNNER_TEMP/campaign.log" || status=$?
+            --env "HIRSEL_DIFFERENTIAL_FIRST=$first" --env "HIRSEL_TEST_TIMEOUT_S=$WALL_BUDGET_S" 2>&1 | tee "$RUNNER_TEMP/campaign.log" || status=$?
           if (( status )); then
             echo "Failing seeds (an empty list means the run stopped before reporting; replay $first..$((first + SEEDS)) in chunks):" >> "$GITHUB_STEP_SUMMARY"
             grep -oE 'seed [0-9]+( [A-Za-z]+)*' "$RUNNER_TEMP/campaign.log" | sort -u | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY" || true
