@@ -39,7 +39,6 @@ fn run_source_admit(
         hirsel_compiler_id::IDENTITY,
         &state,
         Duration::from_secs(86400),
-        hirsel_core_driver::code_admission::limits::control_limits(),
     )
     .unwrap();
     let admission = super::super::Admission::open(

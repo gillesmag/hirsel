@@ -252,16 +252,15 @@ pub fn read_serve_services(
 }
 
 /// Recover launch facts for a module the launcher has already admitted and
-/// assembled under `admitted`. Its installer must verify the exact module digest
-/// from that assembly, and check its private descriptors against the returned recipe.
+/// assembled. Its installer must verify the exact module digest from that
+/// assembly, and check its private descriptors against the returned recipe.
 pub fn read_packed_launch(
     code: &CodeStore,
     listed: ObjectRef,
     compiler: hirsel_core_ids::CompilerIdentity,
-    admitted: &crate::code_admission::AdmissionLimits,
 ) -> Result<(hirsel_mod::ServingRecipe, hirsel_core_net::LaunchPlan), String> {
     let root = listed.hash;
-    let recipe = crate::code_admission::read_listed_recipe(code, listed, admitted)
+    let recipe = crate::code_admission::read_listed_recipe(code, listed)
         .map_err(|error| error.to_string())?;
     let main = recipe.serve().ok_or("recipe lacks a Serve export")?;
     let Role::Serve(wire::Serve::Place(placement)) = &main.role else {

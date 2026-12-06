@@ -223,7 +223,6 @@ pub(crate) fn run(
                 compiler,
                 &state,
                 std::time::Duration::from_secs(policy.publication_grace),
-                envelope,
             )?;
             if let Some(edge) = certs.take() {
                 stores.host_edge(edge);

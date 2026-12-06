@@ -148,20 +148,14 @@ impl AssemblyRecord {
         })
     }
 
-    /// Read the recipe this record names, bounded by its admitted length and the
-    /// decoded bytes of the envelope it was admitted under.
-    pub fn read_recipe(
-        &self,
-        code: &CodeStore,
-        admitted: &crate::code_admission::AdmissionLimits,
-    ) -> std::io::Result<Recipe> {
+    /// Read the recipe this record names, bounded by its admitted length.
+    pub fn read_recipe(&self, code: &CodeStore) -> std::io::Result<Recipe> {
         crate::code_admission::read_listed_recipe(
             code,
             ObjectRef {
                 hash: self.recipe,
                 len: self.recipe_len,
             },
-            admitted,
         )
     }
 

@@ -17,8 +17,6 @@ pub(crate) struct Stores {
     records: Arc<Records>,
     code_root: std::path::PathBuf,
     code: CodeStore,
-    /// The admission envelope its recipes were admitted under, which bounds their re-reads.
-    admitted: hirsel_core_driver::code_admission::AdmissionLimits,
     edge: Option<Arc<super::EdgeHost>>,
 }
 
@@ -29,7 +27,6 @@ impl Stores {
         compiler: hirsel_core_ids::CompilerIdentity,
         state: &Path,
         publication_grace: std::time::Duration,
-        admitted: hirsel_core_driver::code_admission::AdmissionLimits,
     ) -> io::Result<Self> {
         let objects = state.join("objects");
         std::fs::create_dir_all(&objects)?;
@@ -39,7 +36,6 @@ impl Stores {
             records: Arc::new(Records::open(&objects)?),
             code_root: state.join("code"),
             code: CodeStore::new(state.join("code")),
-            admitted,
             edge: None,
         })
     }
@@ -86,7 +82,7 @@ impl Stores {
 impl Stores {
     fn image(&self, record: hirsel_core_driver::AssemblyRecord) -> Result<Image, String> {
         let recipe = record
-            .read_recipe(&self.code, &self.admitted)
+            .read_recipe(&self.code)
             .map_err(|e| format!("recipe: {e}"))?;
         hirsel_core_driver::foreign_archive::late_load::require_stored_p3(
             self.compiler,
@@ -208,7 +204,7 @@ impl Images for Stores {
             }
             // A kept record whose recipe cannot be read stops the collection: what it
             // lists is unknown, so no code object may go.
-            let recipe = record.read_recipe(&self.code, &self.admitted)?;
+            let recipe = record.read_recipe(&self.code)?;
             let key = key_of;
             code.insert(key(ObjectKind::Recipe, record.recipe));
             code.extend(recipe.groups.iter().map(|g| key(ObjectKind::Group, g.hash)));

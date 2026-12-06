@@ -369,9 +369,7 @@ fn stored_recipe_reads_within_the_admission_limits() {
 }
 
 // 9389b: an assembly record re-reads its recipe within the length admission listed, so a
-// stored recipe one byte over the record's length is refused, not decoded unbounded. Its
-// decode is charged to the admitted envelope's decoded bytes, so a recipe that envelope
-// could not have decoded is refused too.
+// stored recipe one byte over the record's length is refused, not decoded unbounded.
 #[test]
 fn recorded_recipe_reads_within_its_listed_length() {
     use hirsel_core_ir::release_recipe::ObjectRef;
@@ -389,24 +387,42 @@ fn recorded_recipe_reads_within_its_listed_length() {
             b"module",
         )
     };
-    let error = record(stored.len - 1)
-        .read_recipe(&store, &limits())
-        .unwrap_err();
+    let error = record(stored.len - 1).read_recipe(&store).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::OutOfMemory);
     assert!(
         error.to_string().starts_with("Limit(RecipeBytes"),
         "{error}"
     );
-    let starved = AdmissionLimits {
+    record(stored.len).read_recipe(&store).unwrap();
+}
+
+// 9389e: the admission envelope governs new admissions only (launch.md), so a recipe
+// admitted earlier still re-reads after the operator lowers `admission.decoded_bytes`
+// below its decode: its listed length is the only bound.
+#[test]
+fn admitted_recipe_rereads_after_the_envelope_is_lowered() {
+    use hirsel_core_ir::release_recipe::ObjectRef;
+    let harness = Harness::new(LARGE);
+    let bytes = Fixture::leaf().recipe.encode();
+    let store = CodeStore::new(harness.root());
+    let stored = store.put(ObjectKind::Recipe, &bytes).unwrap();
+    crate::code_admission::read_stored_recipe(&store, stored.hash, &limits()).unwrap();
+    let lowered = AdmissionLimits {
         decoded_bytes: 1,
         ..limits()
     };
-    let error = record(stored.len)
-        .read_recipe(&store, &starved)
-        .unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::OutOfMemory);
+    let error =
+        crate::code_admission::read_stored_recipe(&store, stored.hash, &lowered).unwrap_err();
     assert!(error.to_string().contains("Bytes (used="), "{error}");
-    record(stored.len).read_recipe(&store, &limits()).unwrap();
+    let record = crate::AssemblyRecord::new_packed(
+        ObjectRef {
+            hash: stored.hash,
+            len: stored.len,
+        },
+        ContentHash::default(),
+        b"module",
+    );
+    assert_eq!(record.read_recipe(&store).unwrap().encode(), bytes);
 }
 
 #[test]

@@ -395,7 +395,6 @@ int main(int argc, char **argv) {
                 hirsel_compiler_id::IDENTITY,
                 &state,
                 std::time::Duration::from_secs(86400),
-                hirsel_core_driver::code_admission::limits::control_limits(),
             )?,
             replacement,
         })

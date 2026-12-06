@@ -920,7 +920,7 @@ impl Admission {
             return Err(Failure::Denied("the selection already records".into()));
         }
         let recipe = ordinary
-            .read_recipe(&self.code, &self.limits)
+            .read_recipe(&self.code)
             .map_err(|e| Failure::Invalid(e.to_string()))?;
         if !super::sealed::Entry::recipe(&recipe.launch.grants).is_empty() {
             return Err(Failure::Denied(
@@ -937,7 +937,7 @@ fn old_recipe(ad: &Admission, old: &[u8]) -> Result<Recipe, Failure> {
         .map_err(|_| Failure::Invalid("the old assembly name is not 32 bytes".into()))?;
     ad.records
         .assembly(ContentHash(key))
-        .and_then(|record| record.read_recipe(&ad.code, &ad.limits))
+        .and_then(|record| record.read_recipe(&ad.code))
         .map_err(|e| Failure::Invalid(format!("old assembly: {e}")))
 }
 
