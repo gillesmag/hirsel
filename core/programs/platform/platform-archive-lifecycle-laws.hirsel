@@ -180,3 +180,334 @@ fn archive_inspection_uses_signed_owner_and_exact_prefix(tasks: Tasks) -> Result
     result.unwrap(task.join(take time))
     Ok(())
 }
+
+fn archive_channel_rig(
+    c: Clock,
+    rnd: Random,
+    network: Net,
+    credential: Cred,
+) -> (Rig, Sender[PlacementCall], Receiver[PlacementCall]) waits {
+    let mut cfg = settings(Some(8u64), Some(1000u64))
+    cfg.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("sealed:law-seat")))
+    let mut fx = rig_on(
+        result
+            .unwrap(store.memory(
+            c,
+            rnd,
+            store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+        )),
+        rnd,
+        launcher.fake(),
+        cfg,
+        Now(wall_ms: T0, mono_ns: SECOND_NS),
+    )
+    let coordinates = operator.BucketCoordinates(
+        endpoint: "https://s3.us-east-1.amazonaws.com",
+        aws_region: "us-east-1",
+        name: "enrolled-bucket",
+        prefix: "fleet/",
+    )
+    let inspection_scope = operator.ArchiveInspectionScope(
+        attachment: b"0123456789abcdef",
+        coordinates: clone(coordinates),
+        expected_owner: INSPECTION_TEST_OWNER,
+    )
+    let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
+    let rights = operator.ArchiveCatalogRights(
+        scope: clone(inspection_scope),
+        roles: Some(operator.ArchiveRoles(
+            read: clone(grant),
+            write: clone(grant),
+            expire: clone(grant),
+        )),
+    )
+    attach_archive_inspector(mut fx.h, c, network, credential, take rights)
+    let enrollment = operator.Seed(
+        controller: b"\x01",
+        fleet_key: fleet_key(),
+        bucket: Some(clone(coordinates)),
+    )
+    must(enroll(mut fx.h, 1u64, take enrollment), "enroll founder")
+    let table = store.copy_env(fx.h.t.bucket_attachment)
+    let committed = store.run(
+        mut fx.h.db,
+        None,
+        (take table, store.copy_env(inspection_scope.attachment)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0, 0u64, e.1))
+        },
+    )
+    must(decided(mut fx.h, take committed), "fixture Catalog attachment")
+    must(synced(mut fx.h), "sync fixture attachment")
+    let own = store.identity(fx.h.db)
+    let authority = operator.ArchiveAuthority(
+        control: operator.CatalogStore(hi: 55, lo: 66),
+        catalog: operator.CatalogStore(hi: own.hi, lo: own.lo),
+        epoch: 1u64,
+        scope: clone(inspection_scope),
+    )
+    send(
+        mut fx,
+        900u64,
+        ArchiveAuthorityAsk(
+            clone(authority),
+            fleet_signed_by_key(rnd, operator.archive_authority_message(authority)),
+        ),
+    )
+    let (take to, take inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(16u64)
+    let filler = channel.sender(to)
+    attach_placement(mut fx.h, take to)
+    (take fx, take filler, take inbox)
+}
+
+fn seed_archive_group(
+    mut fx: Rig,
+    name: String,
+    req_id: Bytes,
+    place_id: u64,
+) -> (GroupRow, ArchiveIntent, operator.Ask) waits {
+    add(mut fx, name, "archive-\(name)")
+    let g = option.unwrap(must(group_row(fx.h, name), "group"))
+    let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
+    let coords = operator.BucketCoordinates(
+        endpoint: "https://s3.us-east-1.amazonaws.com",
+        aws_region: "us-east-1",
+        name: "enrolled-bucket",
+        prefix: "fleet/",
+    )
+    let intent = ArchiveIntent(
+        request: clone(req_id),
+        opening: store.ArchiveOpen(
+            binding: store.ArchiveBinding(
+                id: place_id,
+                fleet: fleet_key(),
+                group_incarnation: g.incarnation,
+                attachment_epoch: 1u64,
+                sink: operator.archive_sink(coords, place_id),
+                target: Genesis,
+            ),
+            policy: store.ArchiveRetentionPolicy(revision: 1u64, pitr_days: Some(30u32)),
+            read: clone(grant),
+            write: clone(grant),
+            op_ms: fx.h.policy.admission_ms,
+        ),
+    )
+    let ask: operator.Ask = RegisterAsk(
+        clone(req_id),
+        registration(name, "archive-\(name)"),
+        AttestedInput(image_two()),
+        list.new(),
+        list.new(),
+        must(subject_of(fx.h, name), "subject"),
+        false,
+    )
+    let row = RequestRow(
+        principal: OperatorPrincipal(Uid(1001u32)),
+        begin: operator.ask_bytes(ask),
+        group: group_of(name, g.incarnation),
+        input: AttestedInput(image_two()),
+        attempt: launcher.Attempt(hi: 0u64, lo: 1u64),
+        deadline_ms: T0 + 60000u64,
+        status: Done(AwaitStorePhase(operator.Report(
+            fetch_ns: None,
+            assemble_ns: None,
+            pause: NotStarted,
+            preview: operator.no_preview(),
+            archive: None,
+        ))),
+        approved: launcher.no_grants(),
+        admission_plan: None,
+        prepared_plan: None,
+        entries: None,
+        approved_entries: None,
+        fates: None,
+        shown: list.new(),
+        gate: None,
+        assets_staged: false,
+    )
+    let made = {
+        let t = view fx.h.t
+        store.run(
+            mut fx.h.db,
+            None,
+            (
+                store.copy_env(t),
+                g.incarnation,
+                store.copy_env(intent),
+                store.copy_env(req_id),
+                store.copy_env(row),
+                string.from(name),
+            ),
+            fn(mut tx, e) -> Result[(), Refused] {
+                st(store.put(mut tx, e.0.archive_intents, e.1, e.2))?
+                st(store.put(mut tx, e.0.requests, e.3, e.4))?
+                st(store.put(mut tx, e.0.active, e.5, e.3))
+            },
+        )
+    }
+    must(decided(mut fx.h, take made), "seed archive intent")
+    must(synced(mut fx.h), "sync archive intent")
+    (g, intent, take ask)
+}
+
+fn sign_seeded_archive_plan(mut fx: Rig, rnd: Random, name: String) -> ArchiveLaunchPlan waits {
+    let g = option.unwrap(must(group_row(fx.h, name), "group"))
+    let Some(plan0) = must(archive_plan(fx.h, g.incarnation), "archive plan") else {
+        fail("\(name) has no archive launch plan")
+    }
+    let mut plan = plan0
+    let sig = fleet_signed_by_key(
+        rnd,
+        operator.archive_selection_message(archive_selection(plan), b""),
+    )
+    plan.signature = Some(take sig)
+    let made = store.run(
+        mut fx.h.db,
+        None,
+        (store.copy_env(fx.h.t.archive_plans), g.incarnation, store.copy_env(plan)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0, e.1, e.2))
+        },
+    )
+    must(decided(mut fx.h, take made), "sign seeded archive plan")
+    must(synced(mut fx.h), "sync seeded archive plan")
+    pump(mut fx, [Start(clone(plan.launch))])
+    plan
+}
+
+fn fill_placement_channel(to: Sender[PlacementCall], count: u64) {
+    for i in 0u64 .. count {
+        result.unwrap(channel.try_send(to, ArchiveSelectCall(request_id(9000u64 + i))))
+    }
+}
+
+fn drain_n_placements(rx: Receiver[PlacementCall], n: u64) -> List[PlacementCall] {
+    let mut out: List[PlacementCall] = list.new()
+    for _ in 0u64 .. n {
+        match channel.try_receive(rx) {
+            Ok(take call) => list.push(mut out, take call),
+            Error(_) => break,
+        }
+    }
+    take out
+}
+
+// V-08: saturating the 16-slot placement channel must delay archive placement, selection,
+// and signing calls in a deduplicated pending set that `tick()` re-drives — never dropping
+// them with `let _ = channel.try_send`.
+@test
+fn archive_settlement_queues_when_placement_channel_full(
+    c: Clock,
+    rnd: Random,
+    network: Net,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let (take base, take filler, take inbox) = archive_channel_rig(c, rnd, network, credential)
+    let mut fx = take base
+    let req_place = request_id(801u64)
+    let req_select = request_id(802u64)
+    let req_sign = request_id(803u64)
+    let (_, _, take reattach_ask) = seed_archive_group(mut fx, "p-place", clone(req_place), 101u64)
+    let (_, _, _) = seed_archive_group(mut fx, "p-select", clone(req_select), 102u64)
+    let (_, _, _) = seed_archive_group(mut fx, "p-sign", clone(req_sign), 103u64)
+    // Prepare p-sign through selection + Start so its PlaceOpened triggers queue_archive_signing.
+    stack_archive_assign(mut fx, rnd, "p-sign")
+    op_wake(mut fx, "p-sign")
+    let sign_plan = sign_seeded_archive_plan(mut fx, rnd, "p-sign")
+    let sign_child = last(fx, "p-sign")
+    // Drain the setup selection call from the channel before saturating all 16 slots.
+    let setup_calls = drain_n_placements(inbox, 16u64)
+    expect(list.len(setup_calls) == 1u64, "setup did not queue p-sign's selection call")
+    // Saturate all 16 slots of the placement channel.
+    fill_placement_channel(filler, 16u64)
+    // 1) queue_archive_placement via RegisterAsk reattach -> retry_archive_open.
+    send(mut fx, 911u64, clone(reattach_ask))
+    stack_archive_refusal(fx, 911u64, "p-place reattach")
+    expect(
+        list.len(fx.h.pending_placement)
+            == 1u64, "V-08: p-place did not enqueue into pending_placement (len=\(list.len(fx.h.pending_placement)))",
+    )
+    // Repeat once to verify deduplication in the pending set.
+    send(mut fx, 912u64, take reattach_ask)
+    stack_archive_refusal(fx, 912u64, "p-place duplicate reattach")
+    expect(
+        list.len(fx.h.pending_placement)
+            == 1u64, "V-08: duplicate p-place was not deduplicated (len=\(list.len(fx.h.pending_placement)))",
+    )
+    // 2) queue_archive_selection via assign -> wake -> activate -> archive_start.
+    stack_archive_assign(mut fx, rnd, "p-select")
+    op_wake(mut fx, "p-select")
+    expect(
+        list.len(fx.h.pending_placement)
+            == 2u64, "V-08: p-select did not enqueue into pending_placement (len=\(list.len(fx.h.pending_placement)))",
+    )
+    // 3) queue_archive_signing via Placed(PlaceOpened) -> archive_opened.
+    old_says(
+        mut fx,
+        sign_child,
+        stack_archive_opened(
+            image_two(),
+            stack_archive_store(0u64),
+            1u64,
+            sign_plan.opening.binding,
+            list.new(),
+        ),
+    )
+    expect(
+        list.len(fx.h.pending_placement)
+            == 3u64, "V-08: p-sign did not enqueue into pending_placement (len=\(list.len(fx.h.pending_placement)))",
+    )
+    // A monotonic retry timer must be armed while archive calls wait for channel room.
+    let Some(first_retry) = timers(fx.h).mono_ns else {
+        fail("V-08: full 16-slot channel armed no retry timer for pending archive calls")
+    }
+    // Tick while still full: calls remain pending and timer stays armed (backed off).
+    fx.now = Now(wall_ms: fx.now.wall_ms + 1000u64, mono_ns: first_retry)
+    let _ = tick(mut fx.h, fx.now)
+    let Some(second_retry) = timers(fx.h).mono_ns else {
+        fail("V-08: tick while channel full dropped pending archive calls")
+    }
+    expect(
+        second_retry > first_retry,
+        "V-08: retry timer did not back off while channel stayed full",
+    )
+    // Drain the 16 filler calls and re-fill 14 slots so only 2 slots are open (partial drain).
+    let fillers = drain_n_placements(inbox, 16u64)
+    expect(list.len(fillers) == 16u64, "V-08: expected 16 filler calls in channel")
+    fill_placement_channel(filler, 14u64)
+    fx.now = Now(wall_ms: fx.now.wall_ms + 2000u64, mono_ns: second_retry)
+    let _ = tick(mut fx.h, fx.now)
+    let Some(third_retry) = timers(fx.h).mono_ns else {
+        fail("V-08: partial drain did not keep retry timer armed for the 3rd pending call")
+    }
+    let batch1 = drain_n_placements(inbox, 16u64)
+    expect(
+        list.len(batch1) == 16u64,
+        "V-08: partial drain did not push 2 pending calls into free slots",
+    )
+    // Now the channel is completely empty: next tick drains the 3rd call and clears the timer.
+    fx.now = Now(wall_ms: fx.now.wall_ms + 1000u64, mono_ns: third_retry)
+    let _ = tick(mut fx.h, fx.now)
+    expect(
+        option.is_none(timers(fx.h).mono_ns),
+        "V-08: retry timer stayed armed after pending set drained",
+    )
+    let batch2 = drain_n_placements(inbox, 16u64)
+    expect(list.len(batch2) == 1u64, "V-08: expected exactly 1 remaining call (deduplicated)")
+    match view batch1[14u64] {
+        PlaceCall(
+            0u64,
+            p,
+        ) if p.request == req_place && p.group == "p-place" && p.place == 101u64 => (),
+        _ => fail("V-08: first drained pending call was not p-place's archive placement"),
+    }
+    match view batch1[15u64] {
+        ArchiveSelectCall(req) if req == req_select => (),
+        _ => fail("V-08: second drained pending call was not p-select's archive selection"),
+    }
+    match view batch2[0u64] {
+        ArchiveSignCall(req) if req == req_sign => (),
+        _ => fail("V-08: third drained pending call was not p-sign's archive signing"),
+    }
+    Ok(())
+}

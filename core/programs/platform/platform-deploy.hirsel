@@ -743,7 +743,7 @@ fn reattach(
     // A creation waiting for its archive, or a release whose candidate waits for its
     // archive selection, asks Fleet again.
     if !operator.terminal(p) {
-        retry_archive_open(h, r.group, d)
+        retry_archive_open(mut h, r.group, d)
     }
     if let Some(other) = owner_of(h, d) {
         if other != conn {

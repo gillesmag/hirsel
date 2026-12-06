@@ -17,6 +17,157 @@ pub fn attach_placement(mut h: Host, take queue: Sender[PlacementCall]) {
     h.placement = Some(take queue)
 }
 
+fn same_placement_call(a: PlacementCall, b: PlacementCall) -> bool {
+    match a {
+        ArchiveSignCall(x) => match b {
+            ArchiveSignCall(y) => x == y,
+            _ => false,
+        },
+        ArchiveSelectCall(x) => match b {
+            ArchiveSelectCall(y) => x == y,
+            _ => false,
+        },
+        PlaceCall(ac, ap) => match b {
+            PlaceCall(
+                bc,
+                bp,
+            ) => ac == bc
+                && ap.request == bp.request
+                && ap.group == bp.group
+                && ap.place == bp.place
+                && ap.move_existing == bp.move_existing,
+            _ => false,
+        },
+    }
+}
+
+fn placement_retry_delay_ns(policy: Policy, count: u64) -> u64 noalloc {
+    let attempt = if count == 0u64 {
+        2u64
+    } else {
+        int.saturating_add(count, 1u64)
+    }
+    order.max(1u64, backoff_ns(policy, attempt))
+}
+
+fn placement_timer(h: Host, mono: Option[u64]) -> Option[u64] {
+    match (mono, h.placement_retry_at) {
+        (Some(m), Some(at)) => Some(order.min(m, at)),
+        (None, at) => at,
+        (m, None) => m,
+    }
+}
+
+fn enqueue_pending_placement(mut h: Host, take call: PlacementCall) {
+    for existing in h.pending_placement {
+        if same_placement_call(existing, call) {
+            return
+        }
+    }
+    list.push(mut h.pending_placement, take call)
+    if option.is_none(h.placement_retry_at) {
+        h.placement_retry_count = 1u64
+        h
+            .placement_retry_at = Some(int.saturating_add(
+            h.observed_mono_ns,
+            placement_retry_delay_ns(h.policy, 1u64),
+        ))
+    }
+}
+
+fn drain_pending_placements(mut h: Host) -> (u64, bool) {
+    let queue: Sender[PlacementCall] = match view h.placement {
+        Some(q) => channel.sender(q),
+        None => return (0u64, false),
+    }
+    let mut sent = 0u64
+    while list.len(h.pending_placement) > 0u64 {
+        let next = list.remove(mut h.pending_placement, 0u64)
+        match channel.try_send(queue, take next) {
+            Ok(()) => {
+                sent += 1u64
+            },
+            Error(Full(take held)) => {
+                let mut rest = replace(mut h.pending_placement, list.new())
+                list.push(mut h.pending_placement, take held)
+                for take item in take rest {
+                    list.push(mut h.pending_placement, take item)
+                }
+                return (sent, false)
+            },
+            // The placement worker ended (process shutting down): nothing remains to receive.
+            Error(Closed(_)) => {
+                list.clear(mut h.pending_placement)
+                h.placement_retry_at = None
+                h.placement_retry_count = 0u64
+                return (sent, true)
+            },
+        }
+    }
+    h.placement_retry_at = None
+    h.placement_retry_count = 0u64
+    (sent, false)
+}
+
+fn queue_archive_call(mut h: Host, take call: PlacementCall) {
+    let queue: Sender[PlacementCall] = match view h.placement {
+        Some(q) => channel.sender(q),
+        None => return,
+    }
+    let (_, stopped) = drain_pending_placements(mut h)
+    if stopped {
+        return
+    }
+    if list.len(h.pending_placement) == 0u64 {
+        match channel.try_send(queue, take call) {
+            Ok(()) => return,
+            Error(Full(take held)) => {
+                enqueue_pending_placement(mut h, take held)
+                return
+            },
+            // The placement worker ended (process shutting down): nothing remains to receive.
+            Error(Closed(_)) => return,
+        }
+    }
+    enqueue_pending_placement(mut h, take call)
+}
+
+fn retry_pending_placements(mut h: Host, now_ns: u64) {
+    if list.len(h.pending_placement) == 0u64 {
+        h.placement_retry_at = None
+        h.placement_retry_count = 0u64
+        return
+    }
+    let (sent, stopped) = drain_pending_placements(mut h)
+    if stopped || list.len(h.pending_placement) == 0u64 {
+        return
+    }
+    if sent > 0u64 {
+        h.placement_retry_count = 1u64
+        h
+            .placement_retry_at = Some(int.saturating_add(
+            now_ns,
+            placement_retry_delay_ns(h.policy, 1u64),
+        ))
+    } else if let Some(at) = h.placement_retry_at {
+        if at <= now_ns {
+            h.placement_retry_count = int.saturating_add(h.placement_retry_count, 1u64)
+            h
+                .placement_retry_at = Some(int.saturating_add(
+                now_ns,
+                placement_retry_delay_ns(h.policy, h.placement_retry_count),
+            ))
+        }
+    } else {
+        h.placement_retry_count = 1u64
+        h
+            .placement_retry_at = Some(int.saturating_add(
+            now_ns,
+            placement_retry_delay_ns(h.policy, 1u64),
+        ))
+    }
+}
+
 fn forward_placement(mut h: Host, conn: u64, command: operator.Placement) {
     let queued = match view h.placement {
         Some(queue) => match channel.try_send(queue, PlaceCall(conn, clone(command))) {

@@ -340,6 +340,9 @@ pub opaque type Host {
     archive_inspector: Option[ArchiveInspector],
     link: LinkState,
     placement: Option[Sender[PlacementCall]],
+    pending_placement: List[PlacementCall],
+    placement_retry_at: Option[u64],
+    placement_retry_count: u64,
     // The last encoded edge routing table sent to the launcher in this process.
     routes_sent: Option[Bytes],
     listeners: Map[String, (u64, String)],
@@ -1403,6 +1406,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
     h.observed_ms = now.wall_ms
     h.observed_mono_ns = now.mono_ns
     let mut out: List[launcher.Request] = list.new()
+    retry_pending_placements(mut h, now.mono_ns)
     capture_tick(mut h, now, mut out)
     let mut retry: List[String] = list.new()
     for (name, v) in h.vol {

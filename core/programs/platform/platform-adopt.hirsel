@@ -223,7 +223,7 @@ fn install_first(
     match decided(mut h, take made) {
         Ok(()) => {
             if let Ok(Some(intent)) = archive_intent(h, d.incarnation) {
-                queue_archive_placement(h, name, intent)
+                queue_archive_placement(mut h, name, intent)
             } else if let Error(e) = wake_cause(mut h, name, Operator, now, mut out) {
                 start_failed(mut h, name, refused_text(e))
             }

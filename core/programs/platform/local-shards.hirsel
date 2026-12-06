@@ -389,6 +389,8 @@ fn watch_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: share
         Error(Cancelled(causes)) => shard_failure(causes),
     }
     if let Ok(()) = channel.try_send(deaths, (index, take why)) {
+        // Wake-only notice: the death report is already queued in `deaths`; if the actor inbox
+        // is full, the actor drains `deaths` right after handling the message already queued.
         let _ = channel.try_send(wake, ShardEnded)
     }
 }
@@ -528,7 +530,13 @@ fn run_shard[T: cross, G: send, H: shareable + inert + send, S: send, A: shareab
                 if let Error(_) = conn.send(events, take admission) {
                     return
                 }
-                let _ = channel.try_send(start_to, ())
+                // Capacity-1 one-shot start gate: never full; Closed means the child failed before
+                // waiting on it.
+                match channel.try_send(start_to, ()) {
+                    Ok(()) => (),
+                    Error(Closed(_)) => (),
+                    Error(Full(_)) => assert(false),
+                }
             },
             Finished(job, take ended) => {
                 for i in 0u64 .. list.len(running) {

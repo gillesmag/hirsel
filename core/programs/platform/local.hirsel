@@ -677,6 +677,16 @@ fn delete_store(mut a: Actor, take name: String, mut events: List[launcher.Event
 
 // A removed group's listener closes, after the host asked for its store's deletion when it
 // retired it Delete.
+// Sends one answer on a dedicated capacity-1 RPC reply channel: never full; Closed means the
+// caller stopped waiting.
+fn reply_once[T: send](to: Sender[T], take value: T) {
+    match channel.try_send(to, take value) {
+        Ok(()) => (),
+        Error(Closed(_)) => (),
+        Error(Full(_)) => assert(false),
+    }
+}
+
 fn closed(mut a: Actor, take g: launcher.Group) {
     let remove_selection = match map.get(a.serving, g.name) {
         Some(held) => launcher.same_group(held.group, g),
@@ -688,7 +698,7 @@ fn closed(mut a: Actor, take g: launcher.Group) {
     let mut kept: List[(String, Sender[Result[(), Refused]])] = list.new()
     while let Some((name, take reply)) = list.pop(mut a.removes) {
         if name == g.name {
-            let _ = channel.try_send(reply, Ok(()))
+            reply_once(reply, Ok(()))
         } else {
             list.push(mut kept, (take name, take reply))
         }
@@ -879,9 +889,7 @@ fn answer_routes(mut a: Actor) waits {
             },
         }
         match take answer {
-            Some(take answered) => {
-                let _ = channel.try_send(reply, take answered)
-            },
+            Some(take answered) => reply_once(reply, take answered),
             None => list.push(mut kept, (take name, take reply)),
         }
     }
@@ -892,7 +900,7 @@ fn refuse_routes(mut a: Actor, name: String, why: Refused) {
     let mut kept: List[(String, AccessReply)] = list.new()
     while let Some((take at, take reply)) = list.pop(mut a.routes) {
         if at == name {
-            let _ = channel.try_send(reply, Error(clone(why)))
+            reply_once(reply, Error(clone(why)))
         } else {
             list.push(mut kept, (take at, take reply))
         }
@@ -950,6 +958,8 @@ fn on_up(mut a: Actor, i: u64, take dialing: std.wsock.Dialer) waits {
             count_up(mut a, id)
         }
         if let Some(w) = a.watch {
+            // Wake/observer-only notice: optional lifecycle watch feed must never block the actor
+            // on a slow or closed observer.
             let _ = channel.try_send(w, Up(string.from(name)))
         }
     }
@@ -1038,6 +1048,8 @@ fn on_down(mut a: Actor, i: u64, take ended: Result[runner.Ended, runner.StartEr
         count_down(mut a, id)
     }
     if let Some(w) = a.watch {
+        // Wake/observer-only notice: optional lifecycle watch feed must never block the actor on
+        // a slow or closed observer.
         let _ = channel.try_send(w, Down(take unloaded))
     }
     let reqs = apply_events(mut a, take events)
@@ -1053,7 +1065,7 @@ fn answer_unloads(mut a: Actor, name: String, answer: Result[Unloaded, Refused])
     let mut waiting: List[(String, Sender[Result[Unloaded, Refused]])] = list.new()
     while let Some((take at, take reply)) = list.pop(mut a.unloads) {
         if at == name {
-            let _ = channel.try_send(reply, clone(answer))
+            reply_once(reply, clone(answer))
         } else {
             list.push(mut waiting, (take at, take reply))
         }
@@ -1411,70 +1423,64 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
                 } else {
                     on_create(mut a, take key, take seeding)
                 }
-                let _ = channel.try_send(reply, take answer)
+                reply_once(reply, take answer)
             },
             Delete(id, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_delete(mut a, id, take reply)
             },
-            Listing(take reply) => {
-                let _ = channel.try_send(reply, on_listing(a))
-            },
+            Listing(take reply) => reply_once(reply, on_listing(a)),
             Route(id, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_route(mut a, id, take reply)
             },
             Access(id, take check, wake, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_access(mut a, id, check, wake, take reply)
             },
-            Peek(id, take reply) => {
-                let _ = channel.try_send(
-                    reply,
-                    if a.halting {
-                        Error(Stopping)
-                    } else {
-                        on_peek(a, id)
-                    },
-                )
-            },
+            Peek(id, take reply) => reply_once(
+                reply,
+                if a.halting {
+                    Error(Stopping)
+                } else {
+                    on_peek(a, id)
+                },
+            ),
             Unload(id, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_unload(mut a, id, take reply)
             },
             Nudge(id) => on_nudge(mut a, id),
             ShardEnded => (),
-            Marked(id, take reply) => {
-                let _ = channel.try_send(reply, marks_of(a, id))
-            },
+            Marked(id, take reply) => reply_once(reply, marks_of(a, id)),
             WatchMarks(id, take notify, take reply) => on_watch(mut a, id, take notify, reply),
             UnwatchMarks(id, token) => on_unwatch(mut a, id, token),
             Read(id, take r, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_read(mut a, id, take r, take reply)
             },
             SetPin(id, take name, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_set_pin(mut a, id, take name, take reply)
             },
             Unpin(id, take name, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_unpin(mut a, id, take name, take reply)
             },
             ProjectPin(id, take name, expected, budget, take r, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_project_pin(mut a, id, take name, expected, budget, take r, take reply)
             },
             AwaitDown(id, after, take reply) => if a.halting {
-                let _ = channel.try_send(reply, Error(Stopping))
+                reply_once(reply, Error(Stopping))
             } else {
                 on_await(mut a, id, after, take reply)
             },
@@ -1485,7 +1491,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
                     stop_kid(mut a.kids[i])
                 }
                 while let Some((_, take r)) = list.pop(mut a.routes) {
-                    let _ = channel.try_send(r, Error(Stopping))
+                    reply_once(r, Error(Stopping))
                 }
             },
             Janitor => {
@@ -1506,13 +1512,13 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     }
     let _ = take janitor
     while let Some((_, take r)) = list.pop(mut a.unloads) {
-        let _ = channel.try_send(r, Error(Stopping))
+        reply_once(r, Error(Stopping))
     }
     while let Some((_, take r)) = list.pop(mut a.removes) {
-        let _ = channel.try_send(r, Error(Stopping))
+        reply_once(r, Error(Stopping))
     }
     while let Some((_, _, take r)) = list.pop(mut a.reads) {
-        let _ = channel.try_send(r, Error(Stopping))
+        reply_once(r, Error(Stopping))
     }
     while let Some(take op) = list.pop(mut a.pin_ops) {
         let InflightPin(shard: shard, charge: charge, reply: take pin_reply, ..) = take op
@@ -1530,7 +1536,7 @@ fn run_local[T: cross](take begin: Begin[T]) -> () waits {
     ) = take a
     for take (_, waiting) in take waiters {
         for take (_, r) in take waiting {
-            let _ = channel.try_send(r, Error(Stopping))
+            reply_once(r, Error(Stopping))
         }
     }
     platform.stop(take ended_timers)

@@ -674,7 +674,13 @@ fn journal_request(
         },
     }
     if !h.failed {
-        let _ = channel.try_send(to, take response)
+        // Capacity-1 one-shot reply channel from serve_journal: never full; Closed means the
+        // journal session task ended.
+        match channel.try_send(to, take response) {
+            Ok(()) => (),
+            Error(Closed(_)) => (),
+            Error(Full(_)) => assert(false),
+        }
     }
     take requests
 }

@@ -159,7 +159,7 @@ fn archive_opened(
     }
     let settled = decided(mut h, take made)?
     if !settled {
-        queue_archive_signing(h, plan.request)
+        queue_archive_signing(mut h, plan.request)
     }
     Ok(settled)
 }
@@ -256,10 +256,8 @@ fn start_candidate(
     }
 }
 
-fn queue_archive_signing(h: Host, request: Bytes) {
-    if let Some(queue) = view h.placement {
-        let _ = channel.try_send(queue, ArchiveSignCall(clone(request)))
-    }
+fn queue_archive_signing(mut h: Host, request: Bytes) {
+    queue_archive_call(mut h, ArchiveSignCall(clone(request)))
 }
 
 fn archive_policy_proof(
@@ -555,20 +553,18 @@ fn requires_archive_region(spec: operator.Registration) -> bool {
     }
 }
 
-fn queue_archive_placement(h: Host, name: String, intent: ArchiveIntent) {
-    if let Some(queue) = view h.placement {
-        let command = operator.Placement(
-            request: clone(intent.request),
-            group: string.from(name),
-            place: intent.opening.binding.id,
-            allowed: Some([1u64]),
-            move_existing: false,
-        )
-        let _ = channel.try_send(queue, PlaceCall(0u64, take command))
-    }
+fn queue_archive_placement(mut h: Host, name: String, intent: ArchiveIntent) {
+    let command = operator.Placement(
+        request: clone(intent.request),
+        group: string.from(name),
+        place: intent.opening.binding.id,
+        allowed: Some([1u64]),
+        move_existing: false,
+    )
+    queue_archive_call(mut h, PlaceCall(0u64, take command))
 }
 
-fn retry_archive_open(h: Host, group: launcher.Group, request: Bytes) waits {
+fn retry_archive_open(mut h: Host, group: launcher.Group, request: Bytes) waits {
     let Ok(Some(intent)) = archive_intent(h, group.incarnation) else {
         return
     }
@@ -577,18 +573,18 @@ fn retry_archive_open(h: Host, group: launcher.Group, request: Bytes) waits {
         if let Ok(Some(plan)) = archive_plan(h, group.incarnation) {
             if option.is_none(plan.signature)
                 && archive_live(h, group.name, plan.serving.serving_generation) {
-                queue_archive_selection(h, intent.request)
+                queue_archive_selection(mut h, intent.request)
             }
         }
         return
     }
     let Ok(Some(plan)) = archive_plan(h, group.incarnation) else {
-        queue_archive_placement(h, group.name, intent)
+        queue_archive_placement(mut h, group.name, intent)
         return
     }
-    queue_archive_selection(h, request)
+    queue_archive_selection(mut h, request)
     if option.is_some(plan.signature) {
-        queue_archive_signing(h, request)
+        queue_archive_signing(mut h, request)
     }
 }
 
@@ -675,14 +671,12 @@ fn archive_start(
         },
     )
     decided(mut h, take made)?
-    queue_archive_selection(h, intent.request)
+    queue_archive_selection(mut h, intent.request)
     Ok(None)
 }
 
-fn queue_archive_selection(h: Host, request: Bytes) {
-    if let Some(queue) = view h.placement {
-        let _ = channel.try_send(queue, ArchiveSelectCall(clone(request)))
-    }
+fn queue_archive_selection(mut h: Host, request: Bytes) {
+    queue_archive_call(mut h, ArchiveSelectCall(clone(request)))
 }
 
 fn current_archive_plan(
