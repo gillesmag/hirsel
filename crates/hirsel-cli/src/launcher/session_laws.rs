@@ -208,6 +208,10 @@ fn session_vectors() {
             "070000000100000067030000000000000001000000070000000000000007000000".into(),
         ),
         (
+            Request::Command(serving(), HostCommand::Hold(vec![0xaa])),
+            "07000000010000006703000000000000000100000007000000000000001000000001000000aa".into(),
+        ),
+        (
             Request::Retire(group()),
             "0800000001000000670300000000000000".into(),
         ),
@@ -403,6 +407,10 @@ fn session_vectors() {
         (
             Event::Placed(serving(), HostReply::Installed(4, true)),
             "090000000100000067030000000000000001000000070000000000000005000000040000000000000001",
+        ),
+        (
+            Event::Placed(serving(), HostReply::Held(true)),
+            "09000000010000006703000000000000000100000007000000000000001800000001",
         ),
         (
             Event::Placed(serving(), HostReply::Staged(4, vec![6])),

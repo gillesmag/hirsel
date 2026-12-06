@@ -368,6 +368,11 @@ fn session_vectors() -> Result[(), ()] {
         "070000000100000067030000000000000001000000070000000000000007000000",
     )
         && ok
+    ok = vector_request(
+        Command(serving(), HostHold(hex_bytes(b"aa"))),
+        "07000000010000006703000000000000000100000007000000000000001000000001000000aa",
+    )
+        && ok
     ok = vector_request(Retire(group()), "0800000001000000670300000000000000") && ok
     ok = vector_request(Release(attempt()), "0900000008070605040302011817161514131211") && ok
     ok = vector_request(CollectBegin, "0a000000") && ok
@@ -421,6 +426,11 @@ fn session_vectors() -> Result[(), ()] {
     ok = vector_event(
         Placed(serving(), PlaceInstalled(4u64, true)),
         "090000000100000067030000000000000001000000070000000000000005000000040000000000000001",
+    )
+        && ok
+    ok = vector_event(
+        Placed(serving(), PlaceHeld(true)),
+        "09000000010000006703000000000000000100000007000000000000001800000001",
     )
         && ok
     ok = vector_event(

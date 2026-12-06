@@ -1345,11 +1345,18 @@ fn held_deploy_case(
             Some(CutSessions(_)) => fail("held deploy: the idle stop cut a held deploy"),
             _ => fail("held deploy: the parked Front was not resumed"),
         }
+        // Another attempt's abort releases nothing.
+        let other = trigger_scan_law_bytes(16u64, 62u8)
+        deploy_law_send(mut old_out, HostAbort(clone(other), None))
+        let Some(PlaceAborted) = deploy_law_receive(mut old_in, c) else {
+            fail("held deploy: another attempt's HostAbort was not answered PlaceAborted")
+        }
         // A held head reports busy, so no idle round starts across several intervals.
         if let Some(_) = held_front_next(mut front_in, c, 5u64 * HELD_IDLE_MS) {
             fail("held deploy: a held head started another idle round")
         }
-        deploy_law_send(mut old_out, HostAbort(clone(attempt), None))
+        // The abort of a drift retry names the held attempt as the one it retries.
+        deploy_law_send(mut old_out, HostAbort(take other, Some(clone(attempt))))
         let Some(PlaceAborted) = deploy_law_receive(mut old_in, c) else {
             fail("held deploy: HostAbort was not answered PlaceAborted")
         }
