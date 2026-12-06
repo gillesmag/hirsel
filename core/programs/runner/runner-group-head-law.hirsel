@@ -200,6 +200,7 @@ fn group_arm(
             .unwrap(serve_head(
             mut rig.head,
             take from_head,
+            place_order(),
             None,
             mut no_triggers,
             mut failed_cleanup,

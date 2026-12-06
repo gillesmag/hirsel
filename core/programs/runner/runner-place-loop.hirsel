@@ -21,7 +21,11 @@ type PlaceLoopSeed {
     connected: Option[Socket],
     routes_to_readers: bool,
     hosting: Option[HostControl],
-    finish_to: Sender[()],
+    // The Place's orders and payload slots for its children (RUNNER-SPEC invariant A).
+    orders: Latest[PlaceOrder],
+    hint_to: Sender[(Sender[Bytes], u64, bool)],
+    archive_to: Sender[Box[ArchivePolicyRequest]],
+    front_to: Sender[Box[PlaceFront]],
     serve_to: Sender[ServeInput],
     drain: Latest[Option[DrainWindow]],
     app_sockets: u64,
@@ -32,6 +36,49 @@ type PlaceLoopSeed {
     cut: Latest[CutStatus],
     heading: Option[Task[()]],
     probe: Option[Sender[PlaceChargeProbe]],
+}
+
+// RUNNER-SPEC invariant A: the Place loop never blocks on a child inbox. It raises the order
+// cell and wakes the child; a full inbox already holds a message that brings the child to
+// the top of its turn, where it reads the cell.
+pub fn order_head(
+    orders: Latest[PlaceOrder],
+    head_to: Sender[HeadInput],
+    advance: bool,
+    closes: bool,
+    ends: bool,
+) {
+    raise_order(orders, advance, closes, ends, false)
+    wake_head(head_to)
+}
+
+fn wake_head(head_to: Sender[HeadInput]) {
+    // wake-only: the head reads the order cell and drain window at the top of each turn.
+    let _ = channel.try_send(head_to, HeadWake)
+}
+
+fn wake_serve(serve_to: Sender[ServeInput]) {
+    // wake-only: serve loop already checks order/drain/stop/close state on its next turn.
+    let _ = channel.try_send(serve_to, ServeWake)
+}
+
+// The newest replacement front waits here until the serving loop takes the one before it.
+fn offer_front(
+    front_to: Sender[Box[PlaceFront]],
+    mut pending: Option[Box[PlaceFront]],
+    serve_to: Sender[ServeInput],
+) {
+    let Some(take front) = replace(mut pending, None) else {
+        return
+    }
+    match channel.try_send(front_to, take front) {
+        Ok(()) => wake_serve(serve_to),
+        Error(Full(take kept)) => {
+            pending = Some(take kept)
+        },
+        // The serving loop has ended; its front ends with it.
+        Error(Closed(_)) => (),
+    }
 }
 
 fn serve_place_publish(
@@ -47,6 +94,7 @@ fn serve_place_publish(
     tasks: Tasks,
     clock: Clock,
     shared_routes: Option[(u64, u64)],
+    orders: Latest[PlaceOrder],
     head_to: Sender[HeadInput],
     status: Latest[Status],
     watch: Option[Sender[Phase]],
@@ -78,7 +126,7 @@ fn serve_place_publish(
             },
             Error(take problem) => {
                 start_failure = Some(take problem)
-                let _ = channel.send(head_to, HeadClose)
+                order_head(orders, head_to, false, true, false)
             },
         }
         return Ok(())
@@ -89,7 +137,7 @@ fn serve_place_publish(
     ] = conn.new(1u64, bytes 0u64)
     let Ok((take address_to, take addressed)) = take made else {
         start_failure = Some(Missing("Front start answer"))
-        let _ = channel.send(head_to, HeadClose)
+        order_head(orders, head_to, false, true, false)
         return Ok(())
     }
     let (source, binds): (FrontSource, bool) = match replace(mut listening, None) {
@@ -120,7 +168,7 @@ fn serve_place_publish(
             false,
         ),
         _ => {
-            let _ = channel.send(head_to, HeadClose)
+            order_head(orders, head_to, false, true, false)
             return Ok(())
         },
     }
@@ -170,7 +218,7 @@ fn serve_place_publish(
                                 _ => Missing("Front Unit"),
                             },
                         )
-                        let _ = channel.send(head_to, HeadClose)
+                        order_head(orders, head_to, false, true, false)
                         return Ok(())
                     },
                 }
@@ -191,7 +239,7 @@ fn serve_place_publish(
                     take problem
                 },
             )
-            let _ = channel.send(head_to, HeadClose)
+            order_head(orders, head_to, false, true, false)
         },
     }
     Ok(())
@@ -233,7 +281,10 @@ fn serve_place_loop(
         connected: take initial_connected,
         routes_to_readers,
         hosting: take hosting,
-        finish_to: take finish_to,
+        orders: take orders,
+        hint_to: take hint_to,
+        archive_to: take archive_to,
+        front_to: take front_to,
         serve_to: take serve_to,
         drain: take drain,
         app_sockets,
@@ -254,6 +305,7 @@ fn serve_place_loop(
     let mut charge_probe = take probe
     let mut front_control: Option[FrontControl] = None
     let mut hint_front: Option[(Sender[Bytes], u64, bool)] = None
+    let mut pending_front: Option[Box[PlaceFront]] = None
     let mut local_intake: Option[Sender[Bytes]] = None
     let mut _front_owner: Option[LocalHttpFront] = None
     let mut _attached_sessions: Option[FrontTasks] = None
@@ -295,8 +347,7 @@ fn serve_place_loop(
                 if let Some(window) = drain_window(latest.read(drain)) {
                     if host.mono_ns(clock) >= window.deadline {
                         phase = ExpiredPlace(was_online)
-                        // wake-only: serve loop already checks drain/stop/close state on its next turn.
-                        let _ = channel.try_send(serve_to, ServeWake)
+                        wake_serve(serve_to)
                     }
                 }
             }
@@ -355,8 +406,7 @@ fn serve_place_loop(
                     _ => false
                 }
                 if can_finish {
-                    let _ = channel.try_send(finish_to, ())
-                    let _ = channel.send(head_to, HeadFinish)
+                    order_head(orders, head_to, false, false, true)
                     finishing = if place_retiring(finishing) {
                         FinishingRetired
                     } else {
@@ -471,26 +521,23 @@ fn serve_place_loop(
                 }
                 publish_phase(status, watch, observer, mut current, Draining)?
                 idle_state = IdleWaiting
-                if idle_stop || awaiting_store {
-                    awaiting_store = false
-                    let _ = channel.send(head_to, HeadClose)
-                } else {
-                    let _ = channel.send(head_to, PauseDeadline(0u64))
-                    if let Some(_) = replace(mut ready, None) {
-                        let _ = channel.send(head_to, HeadClose)
-                    }
-                }
+                // The drain window is published: the head ends its write pause, and a head
+                // still starting stops, on its next turn.
+                let close = idle_stop || awaiting_store || option.is_some(replace(mut ready, None))
+                awaiting_store = false
+                order_head(orders, head_to, false, close, false)
+                // No step between the idle vote and here waits on a child, so the voter's
+                // permit always comes back.
                 let _ = take hold_head
                 if !was_online {
-                    // wake-only: serve loop already checks drain/stop/close state on its next turn.
-                    let _ = channel.try_send(serve_to, ServeWake)
+                    wake_serve(serve_to)
                 }
             },
             Recovered => if place_stopping(phase) {
-                let _ = channel.send(head_to, HeadClose)
+                order_head(orders, head_to, false, true, false)
             } else {
                 publish_phase(status, watch, observer, mut current, Starting(Activating))?
-                let _ = channel.send(head_to, HeadContinue)
+                order_head(orders, head_to, true, false, false)
             },
             Activated(
                 take release,
@@ -508,7 +555,7 @@ fn serve_place_loop(
                 current.store_id = identity
                 if place_stopping(phase) {
                     publish_phase(status, None, observer, mut current, Draining)?
-                    let _ = channel.send(head_to, HeadClose)
+                    order_head(orders, head_to, false, true, false)
                 } else {
                     publish_phase(status, watch, observer, mut current, Starting(Publishing))?
                     if let Some(control) = hosting {
@@ -524,7 +571,7 @@ fn serve_place_loop(
                             return Error(Missing("host control"))
                         }
                     } else {
-                        let _ = channel.send(head_to, HeadContinue)
+                        order_head(orders, head_to, true, false, false)
                     }
                 }
             },
@@ -533,7 +580,7 @@ fn serve_place_loop(
                 counts,
             ) => publish_store(status, observer, mut current, take seen, counts)?,
             Published(take pub_to) => if place_stopping(phase) {
-                let _ = channel.send(head_to, HeadClose)
+                order_head(orders, head_to, false, true, false)
             } else {
                 serve_place_publish(
                     take pub_to,
@@ -548,6 +595,7 @@ fn serve_place_loop(
                     tasks,
                     clock,
                     shared_routes,
+                    orders,
                     head_to,
                     status,
                     watch,
@@ -563,26 +611,29 @@ fn serve_place_loop(
                 )?
             },
             ServePrepared if !place_stopping(phase) => {
-                let start_message = match replace(mut hint_front, None) {
-                    Some((take front, gen, send_hints)) => HintFront(take front, gen, send_hints),
-                    None => HeadContinue,
+                if let Some(take hint) = replace(mut hint_front, None) {
+                    // The slot holds the one start hint a head ever takes; only a head that
+                    // has ended leaves it unread.
+                    if let Error(Full(_)) = channel.try_send(hint_to, take hint) {
+                        return Error(Missing("front hint slot"))
+                    }
                 }
-                let _ = channel.send(head_to, take start_message)
                 publish_ready(status, watch, observer, mut current, head_to)?
                 on_ready(wire_config.socket.max_frame)
                 phase = match phase {
                     DeferredStop(_) => DeferredStop(true),
                     _ => OnlinePlace
                 }
-                let _ = channel.send(serve_to, ServeStart)
+                // One step starts both: the head's last startup wait and the serving loop.
+                order_head(orders, head_to, true, false, false)
+                wake_serve(serve_to)
                 if let Some(take done) = replace(mut accept_answer, None) {
                     let _ = channel.try_send(done, ())
                 }
             },
             ServePrepared => {
-                // wake-only: serve loop already checks drain/stop/close state on its next turn.
-                let _ = channel.try_send(serve_to, ServeWake)
-                let _ = channel.send(head_to, HeadClose)
+                wake_serve(serve_to)
+                order_head(orders, head_to, false, true, false)
             },
             ReplacementFront(take socket) => if replace_front && !place_stopping(phase) {
                 if let Some(take old) = replace(mut _attached_sessions, None) {
@@ -601,34 +652,49 @@ fn serve_place_loop(
                     funding,
                 )?
                 _attached_sessions = Some(take owners)
-                let _ = channel.send(serve_to, ReplaceFront(box.new(take front)))
+                pending_front = Some(box.new(take front))
+                offer_front(front_to, mut pending_front, serve_to)
             },
+            FrontTaken => offer_front(front_to, mut pending_front, serve_to),
             StoreAccepted(take done, reattach) => if awaiting_store {
                 replace_front = reattach && routes_to_readers && option.is_none(shared_routes)
                 awaiting_store = false
                 accept_answer = Some(take done)
-                let _ = channel.send(head_to, HeadContinue)
+                order_head(orders, head_to, true, false, false)
             },
-            ArchivePolicyRequested(take request) => if awaiting_store && !place_stopping(phase) {
-                let _ = channel.send(head_to, ArchivePolicyCommand(take request))
-            } else {
-                let _ = channel.try_send(request.answer, Error("Store is not awaiting acceptance"))
+            ArchivePolicyRequested(take request) => {
+                let refused = if awaiting_store && !place_stopping(phase) {
+                    // The host waits for each answer before it asks again, so the slot is
+                    // free unless the head has ended.
+                    match channel.try_send(archive_to, take request) {
+                        Ok(()) => {
+                            wake_head(head_to)
+                            None
+                        },
+                        Error(Full(take back)) => Some((take back, "Store archive slot is full")),
+                        Error(Closed(take back)) => Some((take back, "Store head has ended")),
+                    }
+                } else {
+                    Some((take request, "Store is not awaiting acceptance"))
+                }
+                if let Some((take back, why)) = take refused {
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
+                    let _ = channel.try_send(back.answer, Error(why))
+                }
             },
             StageRequested(take asked) => {
                 staging = start_staging(take asked)
             },
             AdmissionClose => {
                 if let Some(_) = serving {
-                    let _ = channel.send(head_to, HeadClose);
-                    // wake-only: serve loop already checks drain/stop/close state on its next turn.
-                    let _ = channel.try_send(serve_to, ServeWake)
+                    order_head(orders, head_to, false, true, false);
+                    wake_serve(serve_to)
                 }
             },
             DrainExpired => {
                 if !latest.read(cut).started {
                     phase = ExpiredPlace(place_online(phase))
-                    // wake-only: serve loop already checks drain/stop/close state on its next turn.
-                    let _ = channel.try_send(serve_to, ServeWake)
+                    wake_serve(serve_to)
                 }
             },
             IdleDeadline(at) => if !place_stopping(phase) && !place_retiring(finishing) {
@@ -695,9 +761,11 @@ fn serve_place_loop(
                     _ => RetiringPlace
                 }
                 idle_state = IdleWaiting
-                if let Error(_) = channel.send(serve_to, ServeRetire) {
+                raise_order(orders, false, false, false, true)
+                if option.is_none(serving) && serve_done == None {
                     serve_done = Some(0u64)
                 }
+                wake_serve(serve_to)
             },
             HeadEnded(take ending) => {
                 if let Some(take handle) = replace(mut heading, None) {
@@ -744,7 +812,7 @@ fn serve_place_loop(
                         return Error(take problem)
                     } else {
                         start_failure = Some(take problem)
-                        let _ = channel.send(head_to, HeadClose)
+                        order_head(orders, head_to, false, true, false)
                     },
                 }
             },

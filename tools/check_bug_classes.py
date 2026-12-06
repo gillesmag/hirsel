@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flag two silent bug classes in production sources.
+"""Flag three silent bug classes in production sources.
 
 `try-send-drop`: `let _ = ...try_send(` in production Hirsel and Rust under core/ and deploy/
 discards a full or closed channel error. Each site carries `// wake-only: <why>` (a coalescing
@@ -9,6 +9,11 @@ can be lost: a requester-owned reply, reserved capacity, a fresh channel).
 `unbounded-read`: `Debit::unlimited()`, or `u64::MAX`/`usize::MAX` as the limit of `read_optional`
 or `read_checked`, in non-test Rust. Each site carries `// unbounded-ok: <why>` (trusted or already
 bounded input) or sits under an UNBOUNDED_PATHS prefix.
+
+`place-child-send`: `channel.send(` on `head_to` or `serve_to` in the Place loop's files. A
+blocking send from the Place to a child inbox can wedge the Place against a child parked on the
+Place's own inbox (RUNNER-SPEC invariant A). It has no marker: raise the order cell and wake with
+`try_send`, or hand a payload over in a one-slot channel.
 
 The marker sits on the statement's first line or in the comment block directly above it. Unjustified sites known on main
 are listed in BASELINE; the list only shrinks: a fixed or justified site fails until its entry
@@ -31,7 +36,11 @@ except ModuleNotFoundError:
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = 'tools/bug_class_baseline.tsv'
-MARKERS = {'try-send-drop': ('wake-only', 'try_send-drop-ok'), 'unbounded-read': ('unbounded-ok',)}
+MARKERS = {'try-send-drop': ('wake-only', 'try_send-drop-ok'), 'unbounded-read': ('unbounded-ok',),
+           'place-child-send': ()}
+# The Place loop and the code that builds it, where a send to a child inbox must never wait.
+PLACE_LOOP_PATHS = ('core/programs/runner/runner-place-loop.hirsel', 'core/programs/runner/runner-place-setup.hirsel',
+                    'core/programs/runner/runner-serve.hirsel')
 
 # Hirsel and Rust outside package [sources] that is not production: benchmark workloads and their
 # Rust twins, coordinate-sensitive front-end cases, and generator tooling.
@@ -50,6 +59,7 @@ DROP = re.compile(r'\blet\s+_\s*=\s*([^;=\n]*?\btry_send\s*)\(')
 UNLIMITED = re.compile(r'\bDebit::unlimited\(\)')
 MAX_READ = re.compile(r'\b(?:read_optional|read_checked)\s*\(')
 MAX_LIMIT = re.compile(r'\b(?:u64|usize)::MAX\b')
+CHILD_SEND = re.compile(r'\bchannel\s*\.\s*send\s*\(\s*(?:[\w.]+\.)?(head_to|serve_to)\s*[,)]')
 CFG_TEST = re.compile(r'^\s*#\[cfg\(test\)\]\s*$')
 MOD_DECL = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
 INCLUDE = re.compile(r'^\s*include!\("[^"]+\.rs"\)')
@@ -164,6 +174,12 @@ def try_send_violations(path, text):
             yield path, line + 1, 'try-send-drop', key
 
 
+def child_send_violations(path, text):
+    code = '\n'.join(code_part(line) for line in text.split('\n'))
+    for match in CHILD_SEND.finditer(code):
+        yield path, code.count('\n', 0, match.start()) + 1, 'place-child-send', f'channel.send({match[1]}'
+
+
 def test_items(text):
     """Line ranges of `#[cfg(test)]` items, and the `mod x;` names among them."""
     ranges, modules = [], []
@@ -268,6 +284,8 @@ def violations(root):
         yield from try_send_violations(path, (root / path).read_text(errors='replace'))
     for path, tests in unbounded_paths(root, hits):
         yield from unbounded_violations(path, (root / path).read_text(errors='replace'), tests)
+    for path in PLACE_LOOP_PATHS:
+        yield from child_send_violations(path, (root / path).read_text(errors='replace'))
 
 
 def baseline(root):
@@ -291,9 +309,13 @@ def check(root=ROOT):
     for path, line, rule, key in sorted(found):
         seen[rule, path, key] += 1
         if seen[rule, path, key] > known[rule, path, key]:
-            marker = ' or '.join(f'`// {m}: <why>`' for m in MARKERS[rule])
-            print(f'{path}:{line}: {rule}: {key}. Handle the failure, or justify it with {marker}.',
-                  file=sys.stderr)
+            if MARKERS[rule]:
+                marker = ' or '.join(f'`// {m}: <why>`' for m in MARKERS[rule])
+                print(f'{path}:{line}: {rule}: {key}. Handle the failure, or justify it with {marker}.',
+                      file=sys.stderr)
+            else:
+                print(f'{path}:{line}: {rule}: {key}. The Place never waits on a child inbox (RUNNER-SPEC '
+                      'invariant A): raise the order cell and wake with try_send.', file=sys.stderr)
             ok = False
     for (rule, path, key), count in sorted((known - seen).items()):
         print(f'{path}: {rule}: {count} baselined `{key}` no longer found. Delete it from {BASELINE}.',

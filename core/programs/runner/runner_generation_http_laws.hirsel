@@ -393,7 +393,18 @@ fn http_switch_law(
     result.unwrap(store.close(take db))
     let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
     let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
-    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
+    let (
+        _,
+        hint_from,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        _,
+        archive_from,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
     let (
         stage_to,
         staged_from,
@@ -472,7 +483,9 @@ fn http_switch_law(
         n_place: n_place,
         n_publisher: 1048576u64,
         inbox: take inbox,
-        finish_from: take finish_from,
+        orders: latest.handle(orders),
+        hint: take hint_from,
+        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -497,16 +510,16 @@ fn http_switch_law(
     if let Ok(Recovered) = channel.receive(events) {} else {
         fail("resident head did not recover")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let Ok(Activated(..)) = channel.receive(events) else {
         fail("resident head did not activate")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let publisher_post = match next_life_event(events) {
         Ok(Published(take published)) => take published,
         _ => fail("resident head did not publish"),
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let (take app_listener, app_addr) = result.unwrap(host.listen(n, std.net.localhost(0u16), 8u16))
     let (
         routes_to,
@@ -553,6 +566,7 @@ fn http_switch_law(
         Sender[SessionPool[WireSession[TriggerContext]]],
         Receiver[SessionPool[WireSession[TriggerContext]]],
     ) = channel.new(1u64)
+    let (_, serve_fronts): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
     let serving = task.spawn(
         tasks,
         bytes 41943040u64,
@@ -577,6 +591,8 @@ fn http_switch_law(
             rooms,
             head: channel.sender(head_to),
             replace_front: false,
+            orders: latest.handle(orders),
+            fronts: take serve_fronts,
             inbox: take serve_inbox,
             to: channel.sender(serve_to),
             events: take serve_events_to,
@@ -595,7 +611,8 @@ fn http_switch_law(
     if let Ok(ServePrepared) = channel.receive(serve_events) {} else {
         fail("the serving task did not prepare")
     }
-    result.unwrap(channel.send(serve_to, ServeStart))
+    raise_order(orders, true, false, false, false)
+    result.unwrap(channel.send(serve_to, ServeWake))
     let Ok(take pool) = channel.receive(pool_from) else {
         fail("the serving task announced no pool")
     }
@@ -725,7 +742,7 @@ fn http_switch_law(
     let _ = take session
     let _ = std.task.cancel_join(take serving)
     let _ = (take front, take wire_owner)
-    result.unwrap(channel.send(head_to, HeadClose))
+    order_head(orders, head_to, false, true, false)
     loop {
         match next_life_event(events) {
             Ok(Settled) => break,
@@ -734,8 +751,7 @@ fn http_switch_law(
             _ => fail("resident head did not settle"),
         }
     }
-    result.unwrap(channel.send(finish_to, ()))
-    result.unwrap(channel.send(head_to, HeadFinish))
+    order_head(orders, head_to, false, false, true)
     if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
         fail("resident head did not close")
     }

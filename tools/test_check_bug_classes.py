@@ -25,6 +25,19 @@ class BugClasses(unittest.TestCase):
         found = [line for _, line, _, _ in check_bug_classes.unbounded_violations('crates/x/src/y.rs', source)]
         self.assertEqual(found, [2, 5])
 
+    def test_place_never_waits_on_a_child_inbox(self):
+        source = ('fn f(seed: PlaceLoopSeed) {\n'
+                  '    // wake-only: the child reads the order cell every turn\n'
+                  '    let _ = channel.try_send(head_to, HeadWake)\n'
+                  '    let _ = channel.send(serve_to, ServeWake) // channel.send(head_to, x)\n'
+                  '    result.unwrap(channel.send(\n'
+                  '        seed.head_to,\n'
+                  '        CheckHeadIdle,\n'
+                  '    ))\n'
+                  '}\n')
+        found = [(line, key) for _, line, _, key in check_bug_classes.child_send_violations('p.hirsel', source)]
+        self.assertEqual(found, [(4, 'channel.send(serve_to'), (5, 'channel.send(head_to')])
+
 
 if __name__ == '__main__':
     unittest.main()

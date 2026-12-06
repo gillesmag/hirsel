@@ -725,6 +725,7 @@ fn served_on_with_place(
         N_PLACE,
         declare,
         take inbox,
+        runner.place_order(),
         take mail,
         tasks,
         1048576u64,

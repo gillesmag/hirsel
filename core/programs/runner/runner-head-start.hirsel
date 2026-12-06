@@ -1,0 +1,113 @@
+// Where a starting head waits for the Place (RUNNER-SPEC invariant A): the order cell and the
+// drain window. The head's inbox wakes it.
+type HeadStartWait {
+    orders: Latest[PlaceOrder],
+    window: Latest[Option[DrainWindow]],
+}
+
+// One look at a startup wait. It passes once the Place's stage has risen past `served`, and
+// fails once the Place has closed the head or published a drain window. A wake looks again;
+// any other message fails the wait.
+fn head_start_turn(
+    inbox: Receiver[HeadInput],
+    wait: HeadStartWait,
+    served: u64,
+) -> Option[bool] waits {
+    let ordered = latest.read(wait.orders)
+    if ordered.stage > served {
+        return Some(true)
+    }
+    if ordered.closed || ordered.finish || option.is_some(drain_window(latest.read(wait.window))) {
+        return Some(false)
+    }
+    match channel.receive(inbox) {
+        Ok(HeadWake) => None,
+        _ => Some(false),
+    }
+}
+
+fn head_start_wait(inbox: Receiver[HeadInput], wait: HeadStartWait, served: u64) -> bool waits {
+    loop {
+        if let Some(passed) = head_start_turn(inbox, wait, served) {
+            return passed
+        }
+    }
+}
+
+// The first startup wait: Recovered, then stage 1.
+fn head_advance(
+    to: Sender[LifeEvent],
+    inbox: Receiver[HeadInput],
+    wait: HeadStartWait,
+    take progress: LifeEvent,
+) -> bool waits {
+    if let Error(_) = channel.send(to, take progress) {
+        return false
+    }
+    head_start_wait(inbox, wait, 0u64)
+}
+
+// The second startup wait: Activated, then stage 2, installing each archive policy the host
+// asks for meanwhile.
+fn head_await_store_acceptance(
+    mut db: store.Db,
+    inbox: Receiver[HeadInput],
+    wait: HeadStartWait,
+    requests: Receiver[Box[ArchivePolicyRequest]],
+    to: Sender[LifeEvent],
+    take activated: LifeEvent,
+    archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
+) -> bool waits {
+    if let Error(_) = channel.send(to, take activated) {
+        return false
+    }
+    loop {
+        if let Ok(take request) = channel.try_receive(requests) {
+            let outcome = install_open_archive_policy(mut db, archive, request.proof)
+            // try_send-drop-ok: requester-owned reply; a bounced value runs cleanup
+            let _ = channel.try_send(request.answer, take outcome)
+            continue
+        }
+        if let Some(passed) = head_start_turn(inbox, wait, 1u64) {
+            return passed
+        }
+    }
+}
+
+// The last startup wait: Published, then stage 3, taking the Front's start hint when the
+// Place left one.
+fn head_await_serving[G: send, H: shareable + inert + send](
+    mut hd: Head[G, H],
+    events: Sender[LifeEvent],
+    inbox: Receiver[HeadInput],
+    wait: HeadStartWait,
+    hint: Receiver[(Sender[Bytes], u64, bool)],
+) -> bool waits {
+    if let Error(_) = channel.send(events, Published(share_post(hd.out))) {
+        return false
+    }
+    if !head_start_wait(inbox, wait, 2u64) {
+        return false
+    }
+    if let Ok((take front, generation, send_hints)) = channel.try_receive(hint) {
+        send_front_watermark(front, generation, store.main_commit_version(hd.db))
+        hd.ports.front = Some((take front, generation, send_hints))
+    }
+    true
+}
+
+fn install_open_archive_policy(
+    mut db: store.Db,
+    archive: Option[(store.ArchiveBinding, ArchivePolicyInstaller)],
+    proof: store.ArchivePolicyDecisionProof,
+) -> Result[store.ArchivePolicyReceipt, String] waits {
+    let Some((binding, install)) = archive else {
+        return Error("Store has no managed archive open")
+    }
+    let actual = store.identity(db)
+    if proof.decision.store_id != actual
+        || !store.same_archive_lineage(binding, proof.decision.binding, actual) {
+        return Error("Archive policy does not match the open Store")
+    }
+    Ok(install(mut db, proof) ?=> |take why| store.refusal_name(why))
+}

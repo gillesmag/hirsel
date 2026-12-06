@@ -298,6 +298,7 @@ fn completion_law_serve(
         Sender[ServeInput],
         Sender[LifeEvent],
         Sender[HeadInput],
+        Latest[PlaceOrder],
         Latest[Option[DrainWindow]],
         Latest[Status],
     ),
@@ -313,9 +314,11 @@ fn completion_law_serve(
         take to,
         take events,
         take head,
+        take orders,
         take window,
         take status,
     ) = take job
+    let (_, fronts): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
     let transport = ServeTransport(
         listener: take place,
         config: take config,
@@ -356,6 +359,8 @@ fn completion_law_serve(
             events: take events,
             head: take head,
             replace_front: false,
+            orders: take orders,
+            fronts: take fronts,
             window: take window,
             status: take status,
             idle: None,
@@ -433,6 +438,7 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     let no_drain: Option[DrainWindow] = None
     let drain: Latest[Option[DrainWindow]] = latest.new(arc.new(no_drain))
     let status = result.unwrap(status_root())
+    let orders = place_order()
     let (pub_to, _rounds) = publisher_channel(4u64, WithEvents)
     let server = task.spawn(
         tasks,
@@ -448,6 +454,7 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
             channel.sender(to),
             take events_tx,
             take head_tx,
+            latest.handle(orders),
             take drain,
             take status,
         ),
@@ -459,7 +466,8 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
         let _ = task.cancel_join(take keepalive)
         return Error("missing ServePrepared")
     }
-    result.unwrap(channel.send(to, ServeStart))
+    raise_order(orders, true, false, false, false)
+    result.unwrap(channel.send(to, ServeWake))
     let Routes(_) = completion_law_next(out_rx, "routes")? else {
         let _ = task.cancel_join(take server)
         let _ = task.cancel_join(take reader)

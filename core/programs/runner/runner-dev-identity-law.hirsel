@@ -388,6 +388,7 @@ fn ordinary_serving_keeps_no_incident(
         65536u64,
         code.describe(incident_effects),
         take inbox,
+        place_order(),
         take mail,
         tasks,
         1048576u64,

@@ -1111,6 +1111,8 @@ type LifeEvent: send =
     | StoreAccepted(Sender[()], bool)
     | ArchivePolicyRequested(Box[ArchivePolicyRequest])
     | ReplacementFront(Socket)
+    // The serving loop took the replacement front from its slot; the Place offers a newer one.
+    | FrontTaken
     | Settled
     | HeadEnded(Result[Option[u64], StartError])
     | AdmissionClose

@@ -18,11 +18,9 @@ try-send-drop	core/programs/runner/runner-lifecycle.hirsel	channel.try_send(guar
 try-send-drop	core/programs/runner/runner-live-writer.hirsel	channel.try_send(to, LiveWriter(head: channel.sender(head_to)))	S&R: LiveWriter handle: the requester never gets the writer
 try-send-drop	core/programs/runner/runner-local-status.hirsel	channel.try_send(to, phase)	S&R: phase: the status watcher misses a phase change
 try-send-drop	core/programs/runner/runner-mint.hirsel	channel.try_send(lease.returned, take job)	S&R: returned job: the mint lease pool loses a job
-try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(finish_to, ())	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( announce_probe, PlaceChargeProbe( serve: channel.sender(serve_to), publisher: share_post(pub_to), front: replace(mut front_control, None), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( app_to, order.min( std.clock.deadline_after_ms(started, bounds.grace_ms), std.clock.deadline_after_ms(started, app_drain_ms), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(done, ())	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(request.answer, Error("Store is not awaiting acceptance"))	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send( told, Admit(who: minted, round: latest.handle(rounds.round)), )	S&R: Admit: a reader misses its admission round
 try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send( told, Admit(who: 0u64, round: latest.handle(rounds.round)), )	S&R: Admit: a reader misses its admission round
 try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send(to, RelayTold(id, take released))	S&R: RelayTold: the relay never learns its release

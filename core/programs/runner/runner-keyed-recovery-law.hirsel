@@ -75,15 +75,15 @@ fn recovery_law_policy() -> store.KeyedPolicy {
     )
 }
 
-fn recovery_law_tick(take job: (ClockHand, Sender[HeadInput])) waits {
-    let (take handed, take stop_to) = take job
-    recovery_law_ticks((take handed, take stop_to, 1000000000u64))
+fn recovery_law_tick(take job: (ClockHand, Sender[HeadInput], Latest[PlaceOrder])) waits {
+    let (take handed, take stop_to, take orders) = take job
+    recovery_law_ticks((take handed, take stop_to, 1000000000u64, take orders))
 }
 
 // Advances the idle clock through each due timer until `last` (mono ns), so
 // the head's recovery timer fires with an empty inbox, then finishes the head.
-fn recovery_law_ticks(take job: (ClockHand, Sender[HeadInput], u64)) waits {
-    let (take handed, take stop_to, last) = take job
+fn recovery_law_ticks(take job: (ClockHand, Sender[HeadInput], u64, Latest[PlaceOrder])) waits {
+    let (take handed, take stop_to, last, take orders) = take job
     let mut ticks = take handed
     let mut reached_tick = false
     while !reached_tick {
@@ -94,7 +94,7 @@ fn recovery_law_ticks(take job: (ClockHand, Sender[HeadInput], u64)) waits {
         reached_tick = due >= last
     }
     let _ = clock.idle(mut ticks)
-    let _ = channel.send(stop_to, HeadFinish)
+    order_head(orders, stop_to, false, false, true)
 }
 
 @test
@@ -177,15 +177,16 @@ fn retired_quota_checked_before_idle_keyed_recovery(
     )
     let (take woken, take helpers, setup) = head_wakes(mut hd, take from_head, None, tasks)
     setup?
+    let orders = place_order()
     let driving = task.spawn(
         tasks,
         bytes 65536,
-        (take clock_handle, take to_head),
+        (take clock_handle, take to_head, latest.handle(orders)),
         recovery_law_tick,
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut hd, take woken, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(mut hd, take woken, orders, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     for take helper in take helpers {
         let mut running = take helper
@@ -368,10 +369,11 @@ fn quiet_reopen_recovers_bound_claims_once(
     ))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
+    let orders = place_order()
     let driving = task.spawn(
         tasks,
         bytes 65536u64,
-        (take clock_handle, take head, 2000000000u64),
+        (take clock_handle, take head, 2000000000u64, latest.handle(orders)),
         recovery_law_ticks,
     )
     if let Error(
@@ -384,6 +386,7 @@ fn quiet_reopen_recovers_bound_claims_once(
         operator.defaults(),
         HTTP_LAW_PLACE_BYTES,
         take requests,
+        orders,
         take mail,
         tasks,
         1048576u64,
@@ -565,7 +568,8 @@ fn front_drive(take job: KeyedHorizonDrive) waits {
     // front Failed(OutOfBytes).
     front_tick(mut ticks, 2000000000u64)
     front_tick(mut ticks, 3000000000u64)
-    result.unwrap(channel.send(head, HeadFinish))
+    // The closed inbox ends the head.
+    let _ = take head
     let _ = take ticks
 }
 
@@ -703,6 +707,7 @@ fn refused_front_fails_after_recover_max(
         operator.defaults(),
         HTTP_LAW_PLACE_BYTES,
         take requests,
+        place_order(),
         take mail,
         tasks,
         1048576u64,
@@ -804,10 +809,11 @@ fn first_keyed_refusal_uses_reserved_reply(
     ))
     let (head, requests): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(16u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
+    let orders = place_order()
     let work = task.spawn(
         tasks,
         bytes 65536u64,
-        (take clock_handle, take head, 10000000u64),
+        (take clock_handle, take head, 10000000u64, latest.handle(orders)),
         recovery_law_ticks,
     )
     if let Error(
@@ -820,6 +826,7 @@ fn first_keyed_refusal_uses_reserved_reply(
         settings,
         HTTP_LAW_PLACE_BYTES,
         take requests,
+        orders,
         take mail,
         tasks,
         1048576u64,

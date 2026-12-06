@@ -1436,6 +1436,7 @@ fn http_law_run(
         HTTP_LAW_PLACE_BYTES,
         code.describe(http_law_schema),
         take inbox,
+        place_order(),
         take mail,
         tasks,
         1048576u64,

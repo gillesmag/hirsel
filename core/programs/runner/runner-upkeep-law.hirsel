@@ -9,13 +9,13 @@ fn upkeep_law_keys(_k: u64, v: u64) -> Result[List[u64], Capacity] {
 }
 
 // Lets the head run until every task waits with no timer due, then finishes it.
-fn upkeep_law_finish(take job: (ClockHand, Sender[HeadInput])) waits {
-    let (take handed, take stop_to) = take job
+fn upkeep_law_finish(take job: (ClockHand, Sender[HeadInput], Latest[PlaceOrder])) waits {
+    let (take handed, take stop_to, take orders) = take job
     let mut ticks = take handed
     while let Some(due) = clock.idle(mut ticks) {
         clock.advance_to(mut ticks, due)
     }
-    let _ = channel.send(stop_to, HeadFinish)
+    order_head(orders, stop_to, false, false, true)
 }
 
 fn upkeep_law_count(
@@ -112,15 +112,16 @@ fn test_head_builds_demoted_index(
         upkeep: upkeep(operator.upkeep_defaults()),
         tel: head_telemetry(trace_sink, random, 1000000),
     )
+    let orders = place_order()
     let driving = task.spawn(
         tasks,
         bytes 65536u64,
-        (take clock_handle, take to_head),
+        (take clock_handle, take to_head, latest.handle(orders)),
         upkeep_law_finish,
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(mut hd, take from_head, orders, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let mut built = take kept
@@ -206,15 +207,16 @@ fn test_head_sweeps_log_retention(
         upkeep: upkeep(operator.upkeep_policy(policy)),
         tel: head_telemetry(trace_sink, random, 1000000),
     )
+    let orders = place_order()
     let driving = task.spawn(
         tasks,
         bytes 65536u64,
-        (take clock_handle, take to_head),
+        (take clock_handle, take to_head, latest.handle(orders)),
         upkeep_law_finish,
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(mut hd, take from_head, orders, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let swept = take kept
@@ -546,15 +548,16 @@ fn upkeep_law_serve(
         upkeep: upkeep(operator.upkeep_defaults()),
         tel: HeadTelemetry(t: Some(trace_sink), ids: trace_ids(1, 1, 1000000)),
     )
+    let orders = place_order()
     let driving = task.spawn(
         tasks,
         bytes 65536u64,
-        (take clock_handle, take to_head),
+        (take clock_handle, take to_head, latest.handle(orders)),
         upkeep_law_finish,
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(mut hd, take from_head, orders, None, mut no_triggers, mut failed_cleanup)?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let mut last: Option[store.Snapshot] = None
@@ -786,8 +789,9 @@ fn projector_under_load(
         from_head,
     ): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(second_turn + 2)
     let (reply_to, _replies): (Sender[WireEvent], Receiver[WireEvent]) = channel.new(1)
-    // Each request commits its admission edits with the write. The queued stop
-    // leaves no idle turn, and a write is waiting after each configured interval.
+    // Each request commits its admission edits with the write. The queued writes leave
+    // no idle turn before the last one, and a write is waiting after each configured
+    // interval.
     for key in 0u64 .. second_turn + 1 {
         let author = store.Caller(issuer: 1u8, subject: list.new())
         let mut arg: Bytes = list.new()
@@ -802,7 +806,8 @@ fn projector_under_load(
         )
         result.unwrap(channel.send(to_head, RunRequests(take req)))
     }
-    result.unwrap(channel.send(to_head, HeadFinish))
+    // The closed inbox ends the head once the queued requests have run.
+    let _ = take to_head
     let (out, published): (PublisherPost, PublisherInbox) = publisher_channel(128, RowsOnly)
     let mut head = Head(
         publisher_funded: store.reader_pins_active(db),
@@ -831,7 +836,14 @@ fn projector_under_load(
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(
+        mut head,
+        take from_head,
+        place_order(),
+        None,
+        mut no_triggers,
+        mut failed_cleanup,
+    )?
     let Head(db: take kept, ..) = take head
     let r = store.reader(kept)?
     let mut rebound = false

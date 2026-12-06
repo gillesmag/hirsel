@@ -818,7 +818,18 @@ fn app_http_granted_calls_follow_the_cut(
     result.unwrap(store.close(take db))
     let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
     let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
-    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
+    let (
+        _,
+        hint_from,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        _,
+        archive_from,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
     let (
         stage_to,
         staged_from,
@@ -905,7 +916,9 @@ fn app_http_granted_calls_follow_the_cut(
         n_place: n_place,
         n_publisher: 1048576u64,
         inbox: take inbox,
-        finish_from: take finish_from,
+        orders: latest.handle(orders),
+        hint: take hint_from,
+        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -930,16 +943,16 @@ fn app_http_granted_calls_follow_the_cut(
     if let Ok(Recovered) = channel.receive(events) {} else {
         fail("resident head did not recover")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let Ok(Activated(..)) = channel.receive(events) else {
         fail("resident head did not activate")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let publisher_post = match next_life_event(events) {
         Ok(Published(take published)) => take published,
         _ => fail("resident head did not publish"),
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let (running_to, running): (Sender[u32], Receiver[u32]) = channel.new(4u64)
     let serial = latest.new(arc.new(0u32))
     let mut entries = triggers.empty_entries()
@@ -1014,6 +1027,7 @@ fn app_http_granted_calls_follow_the_cut(
         Sender[SessionPool[WireSession[GrantCutGrant]]],
         Receiver[SessionPool[WireSession[GrantCutGrant]]],
     ) = channel.new(1u64)
+    let (_, serve_fronts): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
     let serving = task.spawn(
         tasks,
         bytes 41943040u64,
@@ -1038,6 +1052,8 @@ fn app_http_granted_calls_follow_the_cut(
             rooms,
             head: channel.sender(head_to),
             replace_front: false,
+            orders: latest.handle(orders),
+            fronts: take serve_fronts,
             inbox: take serve_inbox,
             to: channel.sender(serve_to),
             events: take serve_events_to,
@@ -1056,7 +1072,8 @@ fn app_http_granted_calls_follow_the_cut(
     if let Ok(ServePrepared) = channel.receive(serve_events) {} else {
         fail("the serving task did not prepare")
     }
-    result.unwrap(channel.send(serve_to, ServeStart))
+    raise_order(orders, true, false, false, false)
+    result.unwrap(channel.send(serve_to, ServeWake))
     let Ok(take pool) = channel.receive(pool_from) else {
         fail("the serving task announced no pool")
     }
@@ -1214,7 +1231,7 @@ fn app_http_granted_calls_follow_the_cut(
     }
     let _ = std.task.cancel_join(take serving)
     let _ = (take front, take wire_owner, take pool)
-    result.unwrap(channel.send(head_to, HeadClose))
+    order_head(orders, head_to, false, true, false)
     loop {
         match next_life_event(events) {
             Ok(Settled) => break,
@@ -1223,8 +1240,7 @@ fn app_http_granted_calls_follow_the_cut(
             _ => fail("resident head did not settle"),
         }
     }
-    result.unwrap(channel.send(finish_to, ()))
-    result.unwrap(channel.send(head_to, HeadFinish))
+    order_head(orders, head_to, false, false, true)
     if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
         fail("resident head did not close")
     }
@@ -1232,5 +1248,268 @@ fn app_http_granted_calls_follow_the_cut(
     release_activation(take made_new)
     release_activation(take made_old)
     stop_grants(Some(take grants))
+    Ok(())
+}
+
+// VN-01 (RUNNER-SPEC invariant A): the Place loop never waits on a child's inbox. These
+// laws run the real Place loop and play its head and serve loops, which never receive
+// after the point each law names. The Place must still reach its drain deadline and end.
+type PlaceWedgeRig {
+    to: Sender[LifeEvent],
+    head_to: Sender[HeadInput],
+    head_held: Receiver[HeadInput],
+    serve_to: Sender[ServeInput],
+    serve_held: Receiver[ServeInput],
+    head_hold: Sender[()],
+    done: Receiver[bool],
+    place: Task[()],
+}
+
+type PlaceWedgeRun: send {
+    to: Sender[LifeEvent],
+    inbox: Receiver[LifeEvent],
+    head_to: Sender[HeadInput],
+    serve_to: Sender[ServeInput],
+    hold: Receiver[()],
+    clock: Clock,
+    tasks: Tasks,
+    idle: Option[u64],
+    done: Sender[bool],
+}
+
+type PlaceWedgeVoter: send {
+    to: Sender[LifeEvent],
+    head: bool,
+}
+
+fn place_wedge_head(take hold: Receiver[()]) -> () waits {
+    let _ = channel.receive(hold)
+}
+
+fn place_wedge_vote(take voter: PlaceWedgeVoter) -> () waits {
+    idle_vote(voter.to, voter.head, true)
+}
+
+fn place_wedge_events(take to: Sender[LifeEvent]) -> () waits {
+    let _ = channel.send(to, StopRequested(RequestedStop))
+    for _ in 0u64 .. 12u64 {
+        let _ = channel.send(to, HeadIdle(false))
+    }
+}
+
+fn place_wedge_run(take run: PlaceWedgeRun) -> () waits {
+    let PlaceWedgeRun(
+        to: take to,
+        inbox: take inbox,
+        head_to: take head_to,
+        serve_to: take serve_to,
+        hold: take hold,
+        clock: c,
+        tasks: tasks,
+        idle: idle,
+        done: take done,
+    ) = take run
+    let status = result.unwrap(status_root())
+    let current = copy_status(latest.read(status))
+    let initial: Option[DrainWindow] = None
+    let CutActivity(root: take cut, ..) = result.unwrap(cut_activity())
+    let heading = task.spawn(tasks, bytes 4096u64, take hold, place_wedge_head)
+    let (
+        hint_to,
+        hint_held,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        archive_to,
+        archive_held,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
+    let (
+        front_to,
+        front_held,
+    ): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
+    let seed = PlaceLoopSeed(
+        report_wake: false,
+        front_generation: 1u64,
+        wire_config: wire_defaults(65536u64, std.http_origin.native_origin()),
+        limit: 1u64,
+        listen: Attached,
+        net: None,
+        tasks: tasks,
+        clock: c,
+        telemetry: None,
+        stop_config: Stop(lag_ms: 0u64, grace_ms: 200u64),
+        idle: idle,
+        status: take status,
+        watch: None,
+        observer: None,
+        current: take current,
+        to: take to,
+        inbox: take inbox,
+        head_to: take head_to,
+        connected: None,
+        routes_to_readers: false,
+        hosting: None,
+        orders: place_order(),
+        hint_to: take hint_to,
+        archive_to: take archive_to,
+        front_to: take front_to,
+        serve_to: take serve_to,
+        drain: latest.new(arc.new(initial)),
+        app_sockets: 0u64,
+        app_drain_ms: 0u64,
+        sockets_max: 1u64,
+        app_stop: None,
+        shared_routes: None,
+        cut: take cut,
+        heading: Some(take heading),
+        probe: None,
+    )
+    let on_ready = scoped fn(_frame: u64) {}
+    let start_serving = scoped fn(
+        take _listener: PlaceFront,
+        take _pub_to: PublisherPost,
+        take _app_front: Option[http_front.Front],
+        take _target: String,
+        take _digest: Bytes,
+        _replace_front: bool,
+        _measure_charge: bool,
+    ) -> Task[()] {
+        fail("the wedge law never publishes a front")
+    }
+    let start_staging = scoped fn(take _asked: Box[StageRequest]) -> Option[Task[()]] {
+        None
+    }
+    let ended = serve_place_loop(take seed, on_ready, start_serving, start_staging)
+    let _ = (take hint_held, take archive_held, take front_held)
+    // try_send-drop-ok: the law's one-slot result channel, sent once
+    let _ = channel.try_send(
+        done,
+        match ended {
+            Ok(Forced(_)) => true,
+            _ => false
+        },
+    )
+}
+
+fn place_wedge_rig(c: Clock, tasks: Tasks, idle: Option[u64], child_slots: u64) -> PlaceWedgeRig {
+    let (to, inbox): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(12u64)
+    let (head_to, head_held): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(child_slots)
+    let (
+        serve_to,
+        serve_held,
+    ): (Sender[ServeInput], Receiver[ServeInput]) = channel.new(child_slots)
+    let (head_hold, hold): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let (done_to, done): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    let run = PlaceWedgeRun(
+        to: channel.sender(to),
+        inbox: take inbox,
+        head_to: channel.sender(head_to),
+        serve_to: channel.sender(serve_to),
+        hold: take hold,
+        clock: c,
+        tasks: tasks,
+        idle: idle,
+        done: take done_to,
+    )
+    let place = task.spawn(tasks, bytes 1048576u64, take run, place_wedge_run)
+    PlaceWedgeRig(
+        to: take to,
+        head_to: take head_to,
+        head_held: take head_held,
+        serve_to: take serve_to,
+        serve_held: take serve_held,
+        head_hold: take head_hold,
+        done: take done,
+        place: take place,
+    )
+}
+
+// The Place ends Forced within a bound far past its 200 ms drain deadline. A Place parked
+// on a child inbox never does; the law then cancels it, so a red is this assertion.
+fn place_wedge_ends(c: Clock, take rig: PlaceWedgeRig) -> bool waits {
+    let bound = std.clock.deadline_after_ms(host.mono_ns(c), 10000u64)
+    let ended = match channel.receive_until(rig.done, At(c, bound)) {
+        Ok(forced) => forced,
+        _ => false,
+    }
+    let PlaceWedgeRig(place: take place, ..) = take rig
+    let _ = task.cancel_join(take place)
+    ended
+}
+
+fn place_wedge_receive_head(c: Clock, held: Receiver[HeadInput]) -> bool waits {
+    let bound = std.clock.deadline_after_ms(host.mono_ns(c), 10000u64)
+    loop {
+        match channel.receive_until(held, At(c, bound)) {
+            Ok(CheckHeadIdle) => return true,
+            Ok(_) => continue,
+            _ => return false,
+        }
+    }
+}
+
+fn place_wedge_receive_serve(c: Clock, held: Receiver[ServeInput]) -> bool waits {
+    let bound = std.clock.deadline_after_ms(host.mono_ns(c), 10000u64)
+    loop {
+        match channel.receive_until(held, At(c, bound)) {
+            Ok(CheckServeIdle) => return true,
+            Ok(_) => continue,
+            _ => return false,
+        }
+    }
+}
+
+// Both child inboxes and the Place's own inbox are full, a child is parked on that inbox,
+// and then a stop arrives.
+@test
+fn app_http_place_stop_with_full_child_inboxes(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let rig = place_wedge_rig(c, tasks, None, 4u64)
+    while let Ok(()) = channel.try_send(rig.head_to, SyncWake) {}
+    while let Ok(()) = channel.try_send(rig.serve_to, ServeWake) {}
+    while let Ok(()) = channel.try_send(rig.to, HeadIdle(false)) {}
+    let events = task.spawn(tasks, bytes 4096u64, channel.sender(rig.to), place_wedge_events)
+    let ended = place_wedge_ends(c, take rig)
+    let _ = task.cancel_join(take events)
+    if !ended {
+        fail("the Place did not reach its drain deadline with full child inboxes")
+    }
+    Ok(())
+}
+
+// The head's inbox fills between its idle vote and the Place's idle stop, while the head
+// is parked in the vote until the Place drops its permit.
+@test
+fn app_http_place_idle_stop_with_full_head_inbox(c: Clock, tasks: Tasks) -> Result[(), ()] waits {
+    let rig = place_wedge_rig(c, tasks, Some(1u64), 4u64)
+    result.unwrap(channel.send(rig.to, ServePrepared))
+    result.unwrap(channel.send(rig.to, HeadIdle(true)))
+    result.unwrap(channel.send(rig.to, ServeIdle(true)))
+    if !place_wedge_receive_serve(c, rig.serve_held) {
+        fail("the Place did not ask the serve loop for its idle vote")
+    }
+    let serve_vote = task.spawn(
+        tasks,
+        bytes 4096u64,
+        PlaceWedgeVoter(to: channel.sender(rig.to), head: false),
+        place_wedge_vote,
+    )
+    if !place_wedge_receive_head(c, rig.head_held) {
+        fail("the Place did not ask the head for its idle vote")
+    }
+    while let Ok(()) = channel.try_send(rig.head_to, SyncWake) {}
+    let head_vote = task.spawn(
+        tasks,
+        bytes 4096u64,
+        PlaceWedgeVoter(to: channel.sender(rig.to), head: true),
+        place_wedge_vote,
+    )
+    let ended = place_wedge_ends(c, take rig)
+    let _ = task.cancel_join(take serve_vote)
+    let _ = task.cancel_join(take head_vote)
+    if !ended {
+        fail("the Place did not reach its drain deadline after an idle vote")
+    }
     Ok(())
 }

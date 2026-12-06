@@ -34,7 +34,8 @@ fn snapshot_law_drive(take drive: SnapshotLawDrive) -> (HostReply, HostReply) wa
         at += 1u64
     }
     let last = host_snapshot(to_head)
-    result.unwrap(channel.send(to_head, HeadFinish))
+    // The closed inbox ends the head.
+    let _ = take to_head
     let Some(take first) = take middle else {
         fail("the drive took no snapshot between the writes")
     }
@@ -128,7 +129,14 @@ fn runner_live_snapshot_matches_quiescent_catalog(
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(
+        mut head,
+        take from_head,
+        place_order(),
+        None,
+        mut no_triggers,
+        mut failed_cleanup,
+    )?
     let (take middle, take last) = result.unwrap(task.join(take driving))
     let Head(db: take kept, ..) = take head
     let quiet = store.catalog_snapshot(kept, describe_version())?

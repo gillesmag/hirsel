@@ -258,7 +258,18 @@ fn trigger_scan_last_entry(
     result.unwrap(store.close(take db))
     let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(12u64)
     let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
-    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
+    let (
+        _,
+        hint_from,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        _,
+        archive_from,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
     let initial_window: Option[DrainWindow] = None
     let drain = latest.new(arc.new(initial_window))
     let triggering = if explicit_empty {
@@ -292,7 +303,9 @@ fn trigger_scan_last_entry(
         n_place: n_place,
         n_publisher: 1048576u64,
         inbox: take inbox,
-        finish_from: take finish_from,
+        orders: latest.handle(orders),
+        hint: take hint_from,
+        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -312,22 +325,26 @@ fn trigger_scan_last_entry(
     if let Ok(Recovered) = channel.receive(events) {} else {
         fail("L40: serving head did not recover")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     if let Ok(Activated(_, _, _, _, _, _, _)) = channel.receive(events) {} else {
         fail("L40: serving head did not activate")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     if let Ok(Published(_)) = channel.receive(events) {} else {
         fail("L40: serving head did not publish")
     }
     host.sleep_until_wall(c, due)
-    result.unwrap(channel.send(head_to, HeadContinue))
-    // The serving loop dispatches due rows before it receives HeadClose.
-    result.unwrap(channel.send(head_to, HeadClose))
+    order_head(orders, head_to, true, false, false)
+    // The head answers this no-op after the turn that took the wake above, so the serving loop
+    // has dispatched the due rows before it sees the close order.
+    let (barrier_to, barrier): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    result.unwrap(channel.send(head_to, ResumeRowWrites(list.new(), take barrier_to)))
+    let _ = channel.receive(barrier)
+    order_head(orders, head_to, false, true, false)
     if let Ok(Settled) = next_life_event(events) {} else {
         fail("L40: serving head did not settle")
     }
-    result.unwrap(channel.send(head_to, HeadFinish))
+    order_head(orders, head_to, false, false, true)
     if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
         fail("L40: serving head did not close")
     }

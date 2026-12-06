@@ -14,8 +14,8 @@ fn backup_law_drive(
     let r1 = host_backup(to_head, scratch_dir, backup_law_attempt(1u8))
     let r2 = host_backup(to_head, scratch_dir, backup_law_attempt(2u8))
     let r3 = host_backup(to_head, scratch_dir, b"short")
-    let _ = channel.send(to_head, HeadClose)
-    let _ = channel.send(to_head, HeadFinish)
+    // The closed inbox ends the head.
+    let _ = take to_head
     (take r1, take r2, take r3)
 }
 
@@ -98,7 +98,14 @@ fn runner_online_backup_copies_without_stopping_head(
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(
+        mut hd,
+        take from_head,
+        place_order(),
+        None,
+        mut no_triggers,
+        mut failed_cleanup,
+    )?
     let (take reply1, take reply2, take bad_reply) = result.unwrap(task.join(take driving))
     let Head(db: take kept, ..) = take hd
     store.close(take kept)?

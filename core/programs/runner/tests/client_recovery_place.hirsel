@@ -268,6 +268,7 @@ fn recovery_http(take job: RecoveryHttp) waits {
 type RecoveryServers: send {
     net: Net,
     head: Sender[HeadInput],
+    orders: Latest[PlaceOrder],
     publisher: PublisherPost,
     clock: Clock,
     random: Random,
@@ -285,6 +286,7 @@ fn recovery_servers(take job: RecoveryServers) waits {
     let RecoveryServers(
         net,
         head: take head,
+        orders: take orders,
         publisher: take post_to,
         clock,
         random,
@@ -334,7 +336,7 @@ fn recovery_servers(take job: RecoveryServers) waits {
     let _ = task.cancel_join(take http)
     let _ = task.cancel_join(take ws)
     let _ = task.cancel_join(take relay_task)
-    result.unwrap(channel.send(head, HeadFinish))
+    order_head(orders, head, false, false, true)
 }
 
 fn recovery_inspect(directory: Dir, clock: Clock, out: Stdout, options: store.Opening) waits {
@@ -401,12 +403,14 @@ pub fn recovery_main(
             let db = result.unwrap(store.open(tasks, directory, clock, random, options))
             let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
             let mail = result.unwrap(mailbox(16u64, RowsOnly))
+            let orders = place_order()
             let work = task.spawn(
                 tasks,
                 bytes 50331648u64,
                 RecoveryServers(
                     net,
                     head: take head,
+                    orders: latest.handle(orders),
                     publisher: post(mail),
                     clock,
                     random,
@@ -424,6 +428,7 @@ pub fn recovery_main(
                 RECOVERY_PLACE_BYTES,
                 code.describe(recovery_schema),
                 take inbox,
+                orders,
                 take mail,
                 tasks,
                 4194304u64,

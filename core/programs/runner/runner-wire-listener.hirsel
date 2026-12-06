@@ -9,7 +9,6 @@ type Arrival: send = Web(std.http.Exchange) | FrontDial(FrontLocalExchange)
 type ServeInput: send =
     Arrived(Box[Arrival], u64, bool)
     | AcceptEnded
-    | ReplaceFront(Box[PlaceFront])
     | Seat(u64)
     | RowEvent(u64, Box[WireEvent])
     | RowNudge(u64, WireNudge)
@@ -17,7 +16,6 @@ type ServeInput: send =
     | WallDue(u64)
     | RowEnded(u64, u64)
     | CreditsBack(List[CreditRelease])
-    | ServeStart
     | ServeWake
     | Regenerated(Sender[()])
     // The switch's cut came back: the rows take the activated generation.
@@ -216,6 +214,9 @@ type ServeDrain {
     events: Sender[LifeEvent],
     head: Sender[HeadInput],
     replace_front: bool,
+    // The Place's orders and its replacement-front slot (RUNNER-SPEC invariant A).
+    orders: Latest[PlaceOrder],
+    fronts: Receiver[Box[PlaceFront]],
     window: Latest[Option[DrainWindow]],
     status: Latest[Status],
     idle: Option[u64],
@@ -254,6 +255,8 @@ type ServePlace[G: send, H: shareable + inert + send, A: send]: send {
     rooms: RoomPlan,
     head: Sender[HeadInput],
     replace_front: bool,
+    orders: Latest[PlaceOrder],
+    fronts: Receiver[Box[PlaceFront]],
     inbox: Receiver[ServeInput],
     to: Sender[ServeInput],
     events: Sender[LifeEvent],
@@ -301,6 +304,8 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
         rooms,
         head: take head_to,
         replace_front,
+        orders: take orders,
+        fronts: take fronts,
         inbox: take inbox,
         to: take to,
         events: take events,
@@ -449,6 +454,8 @@ fn supervise_serve[G: send, H: shareable + inert + send, A: send](
             events: take events,
             head: channel.sender(head_to),
             replace_front,
+            orders: take orders,
+            fronts: take fronts,
             window: take drain,
             status: take status,
             idle: idle,
@@ -1020,11 +1027,23 @@ fn serve_rows_loop(
     let mut ending: Map[u64, bool] = map.new()
     let pool = std.wsock.pending(config.socket)?
     if let Some(control) = lifecycle {
+        // The Place's next step starts this loop (RUNNER-SPEC invariant A); its retire or a
+        // drain window ends it unstarted. A wake looks again; any other message ends it.
+        let served = latest.read(control.orders).stage
         if let Error(_) = channel.send(control.events, ServePrepared) {
             return Ok(0u64)
         }
-        if let Ok(ServeStart) = channel.receive(inbox) {} else {
-            return Ok(0u64)
+        loop {
+            let ordered = latest.read(control.orders)
+            if ordered.stage > served {
+                break
+            }
+            if ordered.retire || option.is_some(drain_window(latest.read(control.window))) {
+                return Ok(0u64)
+            }
+            if let Ok(ServeWake) = channel.receive(inbox) {} else {
+                return Ok(0u64)
+            }
         }
     }
     let PlaceFront(
@@ -1177,6 +1196,18 @@ fn serve_rows_loop(
     // The Front admits one connection beyond the session limit, so one arrival can wait.
     let mut parked: Option[(Arrival, u64)] = None
     loop {
+        // The Place's retire and replacement front (RUNNER-SPEC invariant A), read each turn.
+        if let Some(control) = lifecycle {
+            if latest.read(control.orders).retire {
+                retiring = true
+            }
+            if let Ok(take front) = channel.try_receive(control.fronts) {
+                // The newest front waits to replace the running one; the Place offers a newer
+                // one once told this one is taken.
+                replacement = Some(box.unbox(take front))
+                let _ = channel.send(control.events, FrontTaken)
+            }
+        }
         drain_exchange_completions(completed_rx, mut effects)
         let active_owners = serve_row_count(
             step_ops(front_fence, OwnersCount, mut due, mut wall_due, mut effects, mut ready)?,
@@ -1366,7 +1397,6 @@ fn serve_rows_loop(
             },
         }
         match take message {
-            ServeStart => (),
             MeasureServe(reply) => {
                 let (
                     owner_count,
@@ -1496,9 +1526,6 @@ fn serve_rows_loop(
                     mut effects,
                     mut ready,
                 )?
-            },
-            ReplaceFront(take front) => {
-                replacement = Some(box.unbox(take front))
             },
             AcceptEnded => {
                 relay_live = false

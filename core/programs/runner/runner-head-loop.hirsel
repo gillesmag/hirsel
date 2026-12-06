@@ -2,11 +2,10 @@ pub type HeadInput: send =
     RunRequests(Requests)
     | OwnerLeft(u64)
     | RetireCaller(Caller)
-    | HeadContinue
+    // Brings the head to the top of its turn, where it reads the Place's orders.
+    | HeadWake
     | HintFront(Sender[Bytes], u64, bool)
     | HoldReaderCapture(Box[ReaderHoldAdmission])
-    | HeadClose
-    | HeadFinish
     | TriggerWake(u64)
     | TriggerMessage(Box[TriggerInput])
     | TriggerDone(triggers.Attempt, Option[Outcome])
@@ -43,7 +42,6 @@ pub type HeadInput: send =
     | DeskTimelineCommand(u64)
     | DeskTimelineStats(Sender[(u64, u64, u64)])
     | LiveWriterCommand(Box[LiveWriterOp])
-    | ArchivePolicyCommand(Box[ArchivePolicyRequest])
 
 type HeadLoop {
     closed: bool,
@@ -80,6 +78,7 @@ type HeadWait = AwaitInput | AwaitHeld | HeadDone(bool)
 fn serve_head[G: send, H: shareable + inert + send](
     mut head: Head[G, H],
     take inbox: Receiver[HeadInput],
+    orders: Latest[PlaceOrder],
     take drain: Option[HeadDrain],
     mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)],
@@ -88,6 +87,7 @@ fn serve_head[G: send, H: shareable + inert + send](
     serve_generations(
         mut head,
         take inbox,
+        orders,
         take drain,
         mut tables,
         mut failed_cleanup,
@@ -98,6 +98,7 @@ fn serve_head[G: send, H: shareable + inert + send](
 fn serve_generations[G: send, H: shareable + inert + send, A: send](
     mut head: Head[G, H],
     take inbox: Receiver[HeadInput],
+    orders: Latest[PlaceOrder],
     take drain: Option[HeadDrain],
     mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)],
@@ -132,6 +133,7 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
         let wait = head_until_wait(
             mut head,
             inbox,
+            orders,
             drain,
             mut tables,
             mut failed_cleanup,
@@ -157,9 +159,23 @@ fn serve_generations[G: send, H: shareable + inert + send, A: send](
     }
 }
 
+// A retiring head parks until the Place orders it to finish. What reaches the inbox meanwhile
+// ends with the head, as it would unread.
+fn head_await_finish(inbox: Receiver[HeadInput], orders: Latest[PlaceOrder]) -> () waits {
+    loop {
+        if latest.read(orders).finish {
+            return
+        }
+        if let Error(_) = channel.receive(inbox) {
+            return
+        }
+    }
+}
+
 fn head_until_wait[G: send, H: shareable + inert + send, A: send](
     mut head: Head[G, H],
     inbox: Receiver[HeadInput],
+    orders: Latest[PlaceOrder],
     drain: Option[HeadDrain],
     mut tables: Option[triggers.Tables],
     mut failed_cleanup: Option[(SessionId, CloseCause)],
@@ -188,11 +204,17 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 state.flight = true
             }
         }
+        // The Place's orders (RUNNER-SPEC invariant A), read every turn.
+        let ordered = latest.read(orders)
+        if ordered.finish {
+            gate(mut head)?;
+            return Ok(HeadDone(false))
+        }
+        if ordered.closed && !state.closed {
+            state.closed = true
+            close_head_admission(mut head)?
+        }
         if let Some(control) = drain {
-            if let Ok(()) = channel.try_receive(control.finish) {
-                gate(mut head)?;
-                return Ok(HeadDone(false))
-            }
             if let Some(_) = drain_window(latest.read(control.window)) {
                 end_write_pause(mut head.db, mut state.pause, control, AttemptBusy)
                 // A drain cuts running attempts. Their current rows stay until
@@ -644,17 +666,6 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 head.ports.front = Some((take front, generation, send_hints))
                 continue
             },
-            Some(HeadClose) => {
-                if !state.closed {
-                    state.closed = true;
-                    close_head_admission(mut head)?
-                };
-                continue
-            },
-            Some(HeadFinish) => {
-                gate(mut head)?;
-                return Ok(HeadDone(false))
-            },
             Some(StageGeneration) => {
                 if let Some(from) = generations {
                     if let Some(control) = drain {
@@ -738,7 +749,7 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                 if pause_progress(mut head, mut state.pause, control, state.held_write)? {
                     let _ = send_input(head.out, Halt)
                     let _ = channel.send(control.events, RetirePlace)
-                    let _ = channel.receive(control.finish)
+                    head_await_finish(inbox, orders)
                     return Ok(HeadDone(true))
                 }
                 if option.is_none(state.pause) {

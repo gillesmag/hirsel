@@ -182,6 +182,7 @@ pub fn no_jwt_at_rest(
         N_PLACE,
         code.describe(schema),
         take inbox,
+        runner.place_order(),
         take mail,
         tasks,
         1048576u64,

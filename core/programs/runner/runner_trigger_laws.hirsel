@@ -405,7 +405,7 @@ pub fn journal_law_trigger_transact(
     if result.unwrap(advance_triggers(mut head)) {
         return false
     }
-    if let Ok(HeadContinue) = channel.try_receive(inbox) {} else {
+    if let Ok(HeadWake) = channel.try_receive(inbox) {} else {
         return false
     }
     if option.is_some(trigger_law_outcome(head, faulted)) {

@@ -1865,8 +1865,10 @@ fn storm_post(n: Net, c: Clock, addr: Addr, credential: Bytes, birth: u64) -> Ht
     )
 }
 
-fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, Random)) waits {
-    let (take head, take pub_to, tasks, net, time, random) = take job
+fn storm_drive(
+    take job: (Sender[HeadInput], Latest[PlaceOrder], PublisherPost, Tasks, Net, Clock, Random),
+) waits {
+    let (take head, take orders, take pub_to, tasks, net, time, random) = take job
     let (arrival_time, ticks) = provide.clock(0u64, 0u64)
     let mut refill_hand = take ticks
     let (limits, take limiter) = start_admission_owner(tasks, arrival_time, 3u64)
@@ -2015,7 +2017,7 @@ fn storm_drive(take job: (Sender[HeadInput], PublisherPost, Tasks, Net, Clock, R
     result.unwrap(task.join(take http_task))
     drop(take limits)
     result.unwrap(task.join(take limiter))
-    result.unwrap(channel.send(head, HeadFinish))
+    order_head(orders, head, false, false, true)
 }
 
 @test
@@ -2030,10 +2032,11 @@ fn lifecycle_mixed_transport_storm(
     let db = result.unwrap(store.memory(time, random, info))
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(32u64)
     let mail = result.unwrap(mailbox(16u64, RowsOnly))
+    let orders = place_order()
     let work = task.spawn(
         tasks,
         bytes 201326592u64,
-        (take head, post(mail), tasks, net, time, random),
+        (take head, latest.handle(orders), post(mail), tasks, net, time, random),
         storm_drive,
     )
     result
@@ -2043,6 +2046,7 @@ fn lifecycle_mixed_transport_storm(
         HTTP_LAW_PLACE_BYTES,
         code.describe(http_law_schema),
         take inbox,
+        orders,
         take mail,
         tasks,
         1048576u64,

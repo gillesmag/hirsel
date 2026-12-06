@@ -358,6 +358,8 @@ def python_gates(out, reads, root):
          ["tools/check_doc_refs.py", "tools/check_repo_hygiene.py", "tools/check_spec_narration.py",
           "tools/check_workflows.py", "tools/doc_gate.py", "tools/doc_constants.py", "tools/sanitizers/run.py"]),
         ("test-check-file-lengths", "tools/test_check_file_lengths.py", source_checks),
+        ("test-check-bug-classes", "tools/test_check_bug_classes.py",
+         ["tools/check_bug_classes.py", "tools/bug_class_baseline.tsv"]),
         ("test-check-boundaries", "tools/test_check_boundaries.py", ["tools/check_boundaries.py", *source_checks]),
         ("test-check-bug-classes", "tools/test_check_bug_classes.py", ["tools/check_bug_classes.py"]),
         ("test-ignored-tests", "tools/tests/ignored_tests.py", ["tools/check_test_runners.py", event_log_source]),

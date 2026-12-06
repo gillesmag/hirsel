@@ -249,8 +249,10 @@ serving process ([recording](../../../docs/recording.md)) and replays its tape w
 `hirsel tape replay`. Only the operator turns recording on, and a default deploy records
 nothing ([RUNNER-SPEC §7](../../programs/runner/RUNNER-SPEC.md#7-recording-r5)).
 
-Call `place_head(db, place, n_place, schema, inbox, mail, tasks, n_publisher)`
-on the task that opened the `store.Db`. The head runs `place` under `bytes n_place`
+Call `place_head(db, place, n_place, schema, inbox, orders, mail, tasks, n_publisher)`
+on the task that opened the `store.Db`. `orders` is the Place's order cell from
+`place_order()`. The head reads it every turn, and `order_head(orders, head_to, step,
+close, finish)` closes admission or ends the head, then wakes the head. The head runs `place` under `bytes n_place`
 and calls `schema` once: in `Migrate` mode at genesis,
 install and prepare, and in `Open` mode otherwise.
 `schema(mut d: store.Declare) -> Result[H, store.Error]` declares every table and

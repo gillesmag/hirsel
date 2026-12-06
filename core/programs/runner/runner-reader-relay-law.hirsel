@@ -444,10 +444,20 @@ fn test_reader_wire_relays_anonymous_sessions(
     let (head, intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let holder_publisher = post(mail)
+    let orders = place_order()
     let writer = task.spawn(
         tasks,
         bytes 134217728u64,
-        (bucket.endpoint, time, rnd, take intake, take mail, tasks, trace_sink),
+        (
+            bucket.endpoint,
+            time,
+            rnd,
+            take intake,
+            take mail,
+            tasks,
+            trace_sink,
+            latest.handle(orders),
+        ),
         fn(take job) waits {
             let (
                 endpoint,
@@ -457,6 +467,7 @@ fn test_reader_wire_relays_anonymous_sessions(
                 take mailbox_in,
                 workers,
                 trace,
+                take held_orders,
             ) = take job
             let client = result
                 .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
@@ -477,6 +488,7 @@ fn test_reader_wire_relays_anonymous_sessions(
                 1048576u64,
                 code.describe(subs_data),
                 take requests,
+                held_orders,
                 take mailbox_in,
                 workers,
                 4194304u64,
@@ -672,7 +684,7 @@ fn test_reader_wire_relays_anonymous_sessions(
     drop(take directory)
     let _ = task.join(take routing)
     reader_law_stop(take replica)
-    result.unwrap(channel.send(head, HeadFinish))
+    order_head(orders, head, false, false, true)
     result.unwrap(task.join(take writer))
     let _ = s3.bucket.finish(take bucket)
     Ok(())
@@ -723,10 +735,20 @@ fn test_reader_b_l2_outcome_with_its_state(
     let (head, intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let holder_publisher = post(mail)
+    let orders = place_order()
     let writer = task.spawn(
         tasks,
         bytes 134217728u64,
-        (bucket.endpoint, time, rnd, take intake, take mail, tasks, trace_sink),
+        (
+            bucket.endpoint,
+            time,
+            rnd,
+            take intake,
+            take mail,
+            tasks,
+            trace_sink,
+            latest.handle(orders),
+        ),
         fn(take job) waits {
             let (
                 endpoint,
@@ -736,6 +758,7 @@ fn test_reader_b_l2_outcome_with_its_state(
                 take mailbox_in,
                 workers,
                 trace,
+                take held_orders,
             ) = take job
             let client = result
                 .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
@@ -756,6 +779,7 @@ fn test_reader_b_l2_outcome_with_its_state(
                 1048576u64,
                 code.describe(subs_data),
                 take requests,
+                held_orders,
                 take mailbox_in,
                 workers,
                 4194304u64,
@@ -1059,7 +1083,7 @@ fn test_reader_b_l2_outcome_with_its_state(
     let _ = task.join(take routing)
     reader_law_stop(take replica)
     stop_grants(Some(take grants))
-    result.unwrap(channel.send(head, HeadFinish))
+    order_head(orders, head, false, false, true)
     result.unwrap(task.join(take writer))
     let _ = s3.bucket.finish(take bucket)
     // Part 2: R5 deadline miss under 250 ms link latency — holder commits and returns Done
@@ -1085,10 +1109,20 @@ fn test_reader_b_l2_outcome_with_its_state(
     let (s_head, s_intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let s_mail = result.unwrap(mailbox(8u64, RowsOnly))
     let s_holder_pub = post(s_mail)
+    let s_orders = place_order()
     let s_writer = task.spawn(
         tasks,
         bytes 134217728u64,
-        (slow_bucket.endpoint, slow_time, rnd, take s_intake, take s_mail, tasks, trace_sink),
+        (
+            slow_bucket.endpoint,
+            slow_time,
+            rnd,
+            take s_intake,
+            take s_mail,
+            tasks,
+            trace_sink,
+            latest.handle(s_orders),
+        ),
         fn(take job) waits {
             let (
                 endpoint,
@@ -1098,6 +1132,7 @@ fn test_reader_b_l2_outcome_with_its_state(
                 take mailbox_in,
                 workers,
                 trace,
+                take held_orders,
             ) = take job
             let client = result
                 .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
@@ -1118,6 +1153,7 @@ fn test_reader_b_l2_outcome_with_its_state(
                 1048576u64,
                 code.describe(subs_data),
                 take requests,
+                held_orders,
                 take mailbox_in,
                 workers,
                 4194304u64,
@@ -1522,7 +1558,7 @@ fn test_reader_b_l2_outcome_with_its_state(
     let _ = task.join(take s_routing)
     reader_law_stop(take s_replica)
     stop_grants(Some(take s_grants))
-    result.unwrap(channel.send(s_head, HeadFinish))
+    order_head(s_orders, s_head, false, false, true)
     result.unwrap(task.join(take s_writer))
     let _ = s3.bucket.finish(take slow_bucket)
     Ok(())
@@ -1556,10 +1592,20 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     let (head, intake): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let mail = result.unwrap(mailbox(8u64, RowsOnly))
     let holder_publisher = post(mail)
+    let orders = place_order()
     let writer = task.spawn(
         tasks,
         bytes 134217728u64,
-        (bucket.endpoint, time, rnd, take intake, take mail, tasks, trace_sink),
+        (
+            bucket.endpoint,
+            time,
+            rnd,
+            take intake,
+            take mail,
+            tasks,
+            trace_sink,
+            latest.handle(orders),
+        ),
         fn(take job) waits {
             let (
                 endpoint,
@@ -1569,6 +1615,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
                 take mailbox_in,
                 workers,
                 trace,
+                take held_orders,
             ) = take job
             let client = result
                 .unwrap(fate_bucket_client(endpoint, time_used, workers, random, "spare.test"))
@@ -1589,6 +1636,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
                 1048576u64,
                 code.describe(subs_data),
                 take requests,
+                held_orders,
                 take mailbox_in,
                 workers,
                 4194304u64,
@@ -2103,7 +2151,7 @@ fn test_reader_b_l4_write_leg_dedup_and_rebind(
     reader_law_stop(take replica)
     stop_grants(Some(take bad_grants))
     stop_grants(Some(take grants))
-    result.unwrap(channel.send(head, HeadFinish))
+    order_head(orders, head, false, false, true)
     result.unwrap(task.join(take writer))
     let _ = s3.bucket.finish(take bucket)
     Ok(())

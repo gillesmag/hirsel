@@ -317,19 +317,16 @@ fn desk_law_pages(to_head: Sender[HeadInput]) -> Result[(), String] waits {
 
 fn desk_law_drive_denied(take to_head: Sender[HeadInput]) -> Result[(), String] waits {
     let verdict = desk_law_denied(to_head)
-    result.unwrap(channel.send(to_head, HeadFinish))
     take verdict
 }
 
 fn desk_law_drive_secret(take to_head: Sender[HeadInput]) -> Result[(), String] waits {
     let verdict = desk_law_secret(to_head)
-    result.unwrap(channel.send(to_head, HeadFinish))
     take verdict
 }
 
 fn desk_law_drive_pages(take to_head: Sender[HeadInput]) -> Result[(), String] waits {
     let verdict = desk_law_pages(to_head)
-    result.unwrap(channel.send(to_head, HeadFinish))
     take verdict
 }
 
@@ -421,7 +418,14 @@ fn desk_law_served(
     let driving = task.spawn(tasks, bytes 16777216u64, take to_head, drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(
+        mut head,
+        take from_head,
+        place_order(),
+        None,
+        mut no_triggers,
+        mut failed_cleanup,
+    )?
     if let Error(why) = result.unwrap(task.join(take driving)) {
         fail("\(why)")
     }
@@ -660,7 +664,14 @@ fn desk_law_run_timeline(
     )
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut head, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(
+        mut head,
+        take from_head,
+        place_order(),
+        None,
+        mut no_triggers,
+        mut failed_cleanup,
+    )?
     if let Error(why) = result.unwrap(task.join(take driving)) {
         fail("\(why)")
     }
@@ -685,20 +696,16 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     let v1_key2 = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 2u64)
     let at_t1 = desk_timeline_get_bytes(to_head, DeskAt(0u32, 2000u64), 1u64)
     if !desk_expect_payload(at_v1, Some(desk_timeline_payload(11u8, 64u64))) {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("dev timeline at v1 did not return commit 1 payload")
     }
     if !desk_expect_payload(at_t1, Some(desk_timeline_payload(11u8, 64u64))) {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("dev timeline at wall_ms 2000 did not return commit 1 payload")
     }
     if !desk_expect_payload(at_v2, Some(desk_timeline_payload(22u8, 64u64))) {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("dev timeline at v2 did not return commit 2 payload")
     }
     if !desk_expect_payload(v1_key2, None)
         || !desk_expect_payload(at_latest, Some(desk_timeline_payload(33u8, 64u64))) {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("dev timeline leaked newer key into older snapshot")
     }
     // Secret canary and credential-bearing reserved table never leak on historical reads either.
@@ -722,7 +729,6 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     match cls_reply {
         Refused(Reserved(name)) if name == "platform.classes" && cls_note.refused => (),
         _ => {
-            result.unwrap(channel.send(to_head, HeadFinish))
             return Error("dev timeline did not refuse platform.classes as Reserved")
         },
     }
@@ -748,7 +754,6 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     let note_codec: std.codec.Codec[DeskNote] = std.codec.of()
     result.unwrap(std.codec.encode(note_codec, mut seen, wrap_note))
     if desk_law_holds(seen, desk_law_canary()) || !desk_law_holds(seen, desk_law_wrapped()) {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("dev timeline leaked canary or missed wrapped row")
     }
     // Drive commits past `budget` (4096 B) and assert oldest entries evict + bound holds.
@@ -763,11 +768,9 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
             desk_timeline_payload(int.narrow(i), 1024u64),
         )?
         let Some((entries, retained, cap)) = desk_timeline_stats(to_head) else {
-            result.unwrap(channel.send(to_head, HeadFinish))
             return Error("missing timeline stats")
         }
         if cap != budget || retained > budget || entries == 0u64 {
-            result.unwrap(channel.send(to_head, HeadFinish))
             return Error("dev timeline exceeded budget: retained \(retained) > \(budget)")
         }
     }
@@ -775,14 +778,12 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
     match desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 1u64) {
         Error(Store(name)) if name == "BelowFloor" => (),
         _ => {
-            result.unwrap(channel.send(to_head, HeadFinish))
             return Error("evicted dev timeline version was not refused BelowFloor")
         },
     }
     match desk_timeline_get_bytes(to_head, DeskAt(0u32, 2000u64), 1u64) {
         Error(Store(name)) if name == "Past" => (),
         _ => {
-            result.unwrap(channel.send(to_head, HeadFinish))
             return Error("evicted dev timeline timestamp was not refused Past")
         },
     }
@@ -790,16 +791,13 @@ fn drive_dev_timeline(take arg: TimelineDriveArg) -> Result[(), String] waits {
         desk_timeline_get_bytes(to_head, DeskVersion(0u32, last_v), 111u64),
         Some(desk_timeline_payload(11u8, 1024u64)),
     ) {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("newest retained dev timeline version did not return its row")
     }
     // A single commit larger than `budget` leaves retained == 0 <= budget.
     let _ = desk_timeline_commit(to_head, key, 12u64, 999u64, desk_timeline_payload(99u8, 6144u64))?
     let Some((after_entries, after_retained, _)) = desk_timeline_stats(to_head) else {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("missing timeline stats after oversize commit")
     }
-    result.unwrap(channel.send(to_head, HeadFinish))
     if after_entries != 0u64 || after_retained != 0u64 {
         return Error("oversize commit retained \(after_retained) bytes over budget")
     }
@@ -824,12 +822,10 @@ fn drive_prod_zero_timeline(take arg: TimelineDriveArg) -> Result[(), String] wa
         }
     }
     let Some((entries, retained, budget)) = desk_timeline_stats(to_head) else {
-        result.unwrap(channel.send(to_head, HeadFinish))
         return Error("missing production timeline stats")
     }
     let hist = desk_timeline_get_bytes(to_head, DeskVersion(0u32, v1), 1u64)
     let latest = desk_timeline_get_bytes(to_head, DeskLatest, 1u64)
-    result.unwrap(channel.send(to_head, HeadFinish))
     if entries != 0u64 || retained != 0u64 || budget != 0u64 {
         return Error(
             "production desk retained non-zero timeline: (\(entries), \(retained), \(budget))",

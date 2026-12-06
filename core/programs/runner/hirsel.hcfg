@@ -30,6 +30,7 @@ pkg_v1.Package(
         ("runner-wire-service.hirsel", "runner"),
         ("runner-wire-output.hirsel", "runner"),
         ("runner-managed-head.hirsel", "runner"),
+        ("runner-head-start.hirsel", "runner"),
         ("runner-managed-backing.hirsel", "runner"),
         ("runner-schema.hirsel", "runner"),
         ("runner-prepare.hirsel", "runner"),
@@ -539,6 +540,14 @@ pkg_v1.Package(
             ),
             (
                 "runner@1/runner/app_http_granted_calls_follow_the_cut",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_place_stop_with_full_child_inboxes",
+                TestRun(root_limit: Some(1342177280)),
+            ),
+            (
+                "runner@1/runner/app_http_place_idle_stop_with_full_head_inbox",
                 TestRun(root_limit: Some(1342177280)),
             ),
             (

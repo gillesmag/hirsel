@@ -7,16 +7,45 @@ fn disk_options() -> store.Opening {
     o
 }
 
+type DrainCloser: send {
+    to: Sender[runner.HeadInput],
+    orders: Latest[runner.PlaceOrder],
+    barrier: Receiver[bool],
+    birth: u64,
+}
+
+// Closes admission once the head has taken the barrier, then sends the calls that arrive
+// after the close: the next position behind the admitted call and a fresh call.
+fn drain_close(
+    take job: DrainCloser,
+) -> (Receiver[runner.WireEvent], Receiver[runner.WireEvent]) waits {
+    let DrainCloser(to: take to, orders: take orders, barrier: take barrier, birth) = take job
+    let _ = channel.receive(barrier)
+    runner.order_head(orders, to, false, true, false)
+    let fifo = drain_send(to, "held", birth, 1u64, 41u64)
+    let fresh_request = drain_send(to, "new", birth, 0u64, 42u64)
+    (take fifo, take fresh_request)
+}
+
 fn drained(take fresh: store.Db, tasks: Tasks, birth: u64, trace_sink: Telemetry) -> bool waits {
     let mut db = take fresh
     let _ = result.unwrap(store.bind_declaration(mut db, Migrate, schema))
     let (to, from): (Sender[runner.HeadInput], Receiver[runner.HeadInput]) = channel.new(8u64)
+    let orders = runner.place_order()
     let first = drain_send(to, "held", birth, 0u64, 40u64)
-    let fifo = drain_send(to, "held", birth, 1u64, 41u64)
-    result.unwrap(channel.send(to, HeadClose))
+    // The head answers this no-op only after it has taken the call above, and the join behind
+    // it keeps the inbox from emptying, so the admitted call is still held when the head takes
+    // the join, on either side of the close. The close is read at the top of a turn (RUNNER-SPEC
+    // invariant A), so the calls sent after it are refused when they arrive.
+    let (barrier_to, barrier): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    result.unwrap(channel.send(to, ResumeRowWrites(list.new(), take barrier_to)))
     let join = drain_send(to, "held", birth, 0u64, 40u64)
-    let fresh_request = drain_send(to, "new", birth, 0u64, 42u64)
-    let _ = take to
+    let closer = task.spawn(
+        tasks,
+        bytes 65536u64,
+        DrainCloser(to: take to, orders: latest.handle(orders), barrier: take barrier, birth),
+        drain_close,
+    )
     let mail = result.unwrap(runner.mailbox(4u64, RowsOnly))
     result
         .unwrap(runner.place_head(
@@ -25,11 +54,13 @@ fn drained(take fresh: store.Db, tasks: Tasks, birth: u64, trace_sink: Telemetry
         N_PLACE,
         code.describe(schema),
         take from,
+        orders,
         take mail,
         tasks,
         1048576u64,
         runner.HeadTelemetry(t: Some(trace_sink), ids: runner.trace_ids(1, 1, 1000000)),
     ))
+    let (take fifo, take fresh_request) = result.unwrap(task.join(take closer))
     let admitted = drain_answer(first, "held", birth, 0u64)
     let joined = drain_answer(join, "held", birth, 0u64)
     match (

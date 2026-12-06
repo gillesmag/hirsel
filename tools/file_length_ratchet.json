@@ -26,8 +26,8 @@
   },
   "core/programs/runner/admission-laws.hirsel": {
     "lines": 2152,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "raise_revision": 2,
+    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/client-events-law.hirsel": {
     "lines": 2631,
@@ -45,9 +45,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-call-restart.hirsel": {
-    "lines": 2113,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2099,
+    "raise_revision": 2,
+    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-front-edge-law.hirsel": {
     "lines": 3029,
@@ -85,14 +85,14 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-reader-relay-law.hirsel": {
-    "lines": 2110,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2158,
+    "raise_revision": 2,
+    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-wire-listener.hirsel": {
-    "lines": 2633,
-    "raise_revision": 4,
-    "reason": "runner-renew-cut-30357: a generation switch shares the drain's Front cut"
+    "lines": 2619,
+    "raise_revision": 5,
+    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/runner/runner-wire-owner.hirsel": {
     "lines": 2384,
@@ -104,15 +104,20 @@
     "raise_revision": 1,
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
+  "core/programs/runner/runner_generation_laws.hirsel": {
+    "lines": 2040,
+    "raise_revision": 1,
+    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
+  },
   "core/programs/runner/runner_owner_laws.hirsel": {
     "lines": 2684,
     "raise_revision": 3,
     "reason": "runner-renew-cut-30357: a generation switch shares the drain's Front cut"
   },
   "core/programs/runner/session-laws.hirsel": {
-    "lines": 2603,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2613,
+    "raise_revision": 2,
+    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
   },
   "core/programs/store/bucket_laws.hirsel": {
     "lines": 2238,

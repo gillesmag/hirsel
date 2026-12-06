@@ -459,17 +459,18 @@ fn expiry_sweep_keeps_time_and_limits(random: Random) -> Result[(), store.Error]
 }
 
 // Lets the head go idle at each wall time in turn, waking it after each
-// change, then finishes it.
+// change, then closes its inbox, which ends it.
 fn expiry_law_drive(take job: (ClockHand, Sender[HeadInput])) waits {
     let (take handed, take to) = take job
     let mut ticks = take handed
     for wall in [1199u64, 1200u64, 5000u64] {
         let _ = clock.idle(mut ticks)
         clock.set_wall(mut ticks, wall)
-        let _ = channel.send(to, HeadContinue)
+        let _ = channel.send(to, HeadWake)
     }
     let _ = clock.idle(mut ticks)
-    let _ = channel.send(to, HeadFinish)
+    // The closed inbox ends the idle head.
+    let _ = take to
 }
 
 @test
@@ -522,7 +523,14 @@ fn head_sweeps_expired_rows(
     let driving = task.spawn(tasks, bytes 65536u64, (take control, take to_head), expiry_law_drive)
     let mut no_triggers: Option[triggers.Tables] = None
     let mut failed_cleanup: Option[(SessionId, CloseCause)] = None
-    let _ = serve_head(mut hd, take from_head, None, mut no_triggers, mut failed_cleanup)?
+    let _ = serve_head(
+        mut hd,
+        take from_head,
+        place_order(),
+        None,
+        mut no_triggers,
+        mut failed_cleanup,
+    )?
     let _ = task.join(take driving)
     let Head(db: take kept, ..) = take hd
     let db = take kept

@@ -451,6 +451,7 @@ fn serve_place(
         1048576u64,
         schema_descriptor(),
         take inbox,
+        runner.place_order(),
         take mail,
         tasks,
         8388608u64,

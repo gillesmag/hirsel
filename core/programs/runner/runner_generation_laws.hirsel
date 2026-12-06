@@ -366,7 +366,18 @@ fn generation_law_switch(
     result.unwrap(store.close(take db))
     let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
     let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
-    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
+    let (
+        _,
+        hint_from,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        _,
+        archive_from,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
     let (
         stage_to,
         staged_from,
@@ -429,7 +440,9 @@ fn generation_law_switch(
         n_place: n_place,
         n_publisher: 1048576u64,
         inbox: take inbox,
-        finish_from: take finish_from,
+        orders: latest.handle(orders),
+        hint: take hint_from,
+        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -454,7 +467,7 @@ fn generation_law_switch(
     if let Ok(Recovered) = channel.receive(events) {} else {
         fail("resident head did not recover")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     // A hosted head reports its release's Describe with the tables its schema declares.
     let Ok(Activated(_, _, _, _, reported_open, _, _)) = channel.receive(events) else {
         fail("resident head did not activate")
@@ -477,12 +490,12 @@ fn generation_law_switch(
     if reported != declared {
         fail("the opened Describe lost the declared tables")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     match next_life_event(events) {
         Ok(Published(_)) => (),
         _ => fail("resident head did not publish"),
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let birth = host.wall_ms(c)
     let old_key = generation_law_key(code.identity(code.describe(generation_law_old_write)))
     let new_key = generation_law_key(code.identity(code.describe(generation_law_new_write)))
@@ -655,7 +668,7 @@ fn generation_law_switch(
         fail("a new session did not get the activated generation's launch identity")
     }
     let _ = (take replaced, take second, calls_from)
-    result.unwrap(channel.send(head_to, HeadClose))
+    order_head(orders, head_to, false, true, false)
     loop {
         match next_life_event(events) {
             Ok(Settled) => break,
@@ -664,8 +677,7 @@ fn generation_law_switch(
             _ => fail("resident head did not settle"),
         }
     }
-    result.unwrap(channel.send(finish_to, ()))
-    result.unwrap(channel.send(head_to, HeadFinish))
+    order_head(orders, head_to, false, false, true)
     if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
         fail("resident head did not close")
     }
@@ -727,7 +739,18 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
     result.unwrap(store.close(take db))
     let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
     let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
-    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
+    let (
+        _,
+        hint_from,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        _,
+        archive_from,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
     let (
         stage_to,
         staged_from,
@@ -807,7 +830,9 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
         n_place: n_place,
         n_publisher: 1048576u64,
         inbox: take inbox,
-        finish_from: take finish_from,
+        orders: latest.handle(orders),
+        hint: take hint_from,
+        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -832,16 +857,16 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
     if let Ok(Recovered) = channel.receive(events) {} else {
         fail("resident head did not recover")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let Ok(Activated(..)) = channel.receive(events) else {
         fail("resident head did not activate")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     match next_life_event(events) {
         Ok(Published(_)) => (),
         _ => fail("resident head did not publish"),
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     let birth = host.wall_ms(c)
     if generation_law_returned(generation_law_call(head_to, birth, 1u64, clone(old_key), 11u64))
         != Some(1u64) {
@@ -890,7 +915,7 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
     ))) {
         fail("a refused candidate answered")
     }
-    result.unwrap(channel.send(head_to, HeadClose))
+    order_head(orders, head_to, false, true, false)
     loop {
         match next_life_event(events) {
             Ok(Settled) => break,
@@ -899,8 +924,7 @@ fn resident_head_refuses_candidate_its_http_routes_cannot_bind(
             _ => fail("resident head did not settle"),
         }
     }
-    result.unwrap(channel.send(finish_to, ()))
-    result.unwrap(channel.send(head_to, HeadFinish))
+    order_head(orders, head_to, false, false, true)
     if let Ok(HeadEnded(Ok(None))) = next_life_event(events) {} else {
         fail("resident head did not close")
     }
@@ -951,7 +975,18 @@ fn resident_head_runs_released_trigger(
     result.unwrap(store.close(take db))
     let (to, events): (Sender[LifeEvent], Receiver[LifeEvent]) = channel.new(32u64)
     let (head_to, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
-    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
+    let (
+        _,
+        hint_from,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        _,
+        archive_from,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
     let (
         stage_to,
         staged_from,
@@ -994,7 +1029,9 @@ fn resident_head_runs_released_trigger(
         n_place: n_place,
         n_publisher: 1048576u64,
         inbox: take inbox,
-        finish_from: take finish_from,
+        orders: latest.handle(orders),
+        hint: take hint_from,
+        archive: take archive_from,
         to: take to,
         drain: take drain,
         head_to: channel.sender(head_to),
@@ -1019,16 +1056,16 @@ fn resident_head_runs_released_trigger(
     if let Ok(Recovered) = channel.receive(events) {} else {
         fail("resident head did not recover")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     if let Ok(Activated(_, _, _, _, _, _, _)) = channel.receive(events) {} else {
         fail("resident head did not activate")
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     match next_life_event(events) {
         Ok(Published(_)) => (),
         _ => fail("resident head did not publish"),
     }
-    result.unwrap(channel.send(head_to, HeadContinue))
+    order_head(orders, head_to, true, false, false)
     // The switch hands the replaced generation to the session pool; no session holds it.
     let (
         regenerate_to,
@@ -1059,7 +1096,12 @@ fn resident_head_runs_released_trigger(
     }
     let (applied, _did_apply): (Sender[()], Receiver[()]) = channel.new(1u64)
     result.unwrap(channel.send(publish_to, take applied))
-    result.unwrap(channel.send(head_to, HeadClose))
+    // The head answers this no-op in inbox order, after the turns that run the released
+    // trigger, so the close order reaches it where HeadClose did.
+    let (barrier_to, barrier): (Sender[bool], Receiver[bool]) = channel.new(1u64)
+    result.unwrap(channel.send(head_to, ResumeRowWrites(list.new(), take barrier_to)))
+    let _ = channel.receive(barrier)
+    order_head(orders, head_to, false, true, false)
     loop {
         match next_life_event(events) {
             Ok(Settled) => break,
@@ -1068,8 +1110,7 @@ fn resident_head_runs_released_trigger(
             _ => fail("resident head did not settle"),
         }
     }
-    result.unwrap(channel.send(finish_to, ()))
-    result.unwrap(channel.send(head_to, HeadFinish))
+    order_head(orders, head_to, false, false, true)
     if let Ok(HeadEnded(Ok(_))) = next_life_event(events) {} else {
         fail("resident head did not close")
     }
@@ -1515,6 +1556,7 @@ fn switch_closes_old_sessions_after_their_jobs(
         1048576u64,
         code.describe(reclaim_law_table),
         take inbox,
+        place_order(),
         take mail,
         tasks,
         1048576u64,

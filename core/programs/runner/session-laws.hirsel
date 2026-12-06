@@ -1685,6 +1685,7 @@ fn test_credit_recovery_two_caller(
             1048576u64,
             code.describe(reclaim_law_table),
             take inbox,
+            place_order(),
             take mail,
             tasks,
             1048576u64,
@@ -2479,12 +2480,22 @@ fn test_reader_hint(
     let s = s3.bucket.start(tasks, real, take spec)
     let (head, inbox): (Sender[HeadInput], Receiver[HeadInput]) = channel.new(8u64)
     let (ready, opened): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
     let serving = task.spawn(
         tasks,
         bytes 134217728u64,
-        (s.endpoint, s.time, rnd, take inbox, tasks, trace_sink, take ready),
+        (s.endpoint, s.time, rnd, take inbox, tasks, trace_sink, take ready, latest.handle(orders)),
         fn(take job) -> bool waits {
-            let (endpoint, time, random, take from, workers, trace, take initialized) = take job
+            let (
+                endpoint,
+                time,
+                random,
+                take from,
+                workers,
+                trace,
+                take initialized,
+                take held_orders,
+            ) = take job
             let holder_client = result
                 .unwrap(fate_bucket_client(endpoint, time, workers, random, "spare.test"))
             let authority = store.object_authority(take holder_client, "bucket", 30000u64)
@@ -2503,6 +2514,7 @@ fn test_reader_hint(
                 1048576u64,
                 code.describe(subs_data),
                 take from,
+                held_orders,
                 result.unwrap(mailbox(8u64, RowsOnly)),
                 workers,
                 4194304u64,
@@ -2586,7 +2598,7 @@ fn test_reader_hint(
         || second_durable <= first_durable {
         fail("B3: the poll did not recover the lost holder hint")
     }
-    result.unwrap(channel.send(head, HeadFinish))
+    order_head(orders, head, false, false, true)
     if !result.unwrap(task.join(take serving)) {
         fail("B3: the holder stopped with an error")
     }

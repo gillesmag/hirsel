@@ -408,7 +408,7 @@ fn run_trigger_transaction[G: send, H: shareable + inert + send](
             // Yield to an inbox turn, then scan for other ready rows or arm a timer.
             // A full inbox already guarantees another turn.
             // wake-only: a pending wake already wakes the receiver
-            let _ = channel.try_send(drive.to, HeadContinue)
+            let _ = channel.try_send(drive.to, HeadWake)
             return Ok(false)
         },
         TriggerNotDue => {
@@ -989,13 +989,7 @@ fn advance_trigger[G: send, H: shareable + inert + send](
                 drive
                     .retry_alarm = Some(ArmedTimer(
                     at: at,
-                    task_handle: std.clock.alarm(
-                        drive.tasks,
-                        drive.clock,
-                        at,
-                        drive.to,
-                        HeadContinue,
-                    ),
+                    task_handle: std.clock.alarm(drive.tasks, drive.clock, at, drive.to, HeadWake),
                 ))
             }
             break

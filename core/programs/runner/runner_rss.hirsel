@@ -157,6 +157,7 @@ pub fn main(
         1048576u64,
         code.describe(schema),
         take inbox,
+        runner.place_order(),
         take mail,
         tasks,
         1048576u64,

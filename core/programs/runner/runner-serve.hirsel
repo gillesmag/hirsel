@@ -31,6 +31,49 @@ type CutActivity: send {
     stopped: Arc[CutStatus]
 }
 
+// What the Place loop has ordered its head and serving loop (RUNNER-SPEC invariant A). Only
+// the Place loop writes it, and never waits to: each child reads it at the top of every turn,
+// and the Place's wake-only try_send brings a waiting child to that top.
+pub type PlaceOrder: shareable + send {
+    // Startup steps granted. The head passes a startup wait, and the serving loop starts,
+    // each time the stage rises past the last one it served.
+    stage: u64,
+    // The head closes admission.
+    closed: bool,
+    // The head gates its last group and ends.
+    finish: bool,
+    // The serving loop retires.
+    retire: bool,
+}
+
+pub fn place_order() -> Latest[PlaceOrder] {
+    latest.new(arc.new(PlaceOrder(stage: 0u64, closed: false, finish: false, retire: false)))
+}
+
+// Every order only rises: one more step, or a flag that stays set.
+pub fn raise_order(
+    orders: Latest[PlaceOrder],
+    advance: bool,
+    closes: bool,
+    ends: bool,
+    retires: bool,
+) {
+    let now = latest.read(orders)
+    latest.publish(
+        orders,
+        arc.new(PlaceOrder(
+            stage: if advance {
+                now.stage + 1u64
+            } else {
+                now.stage
+            },
+            closed: now.closed || closes,
+            finish: now.finish || ends,
+            retire: now.retire || retires,
+        )),
+    )
+}
+
 fn cut_activity() -> Result[CutActivity, StartError] {
     let started = arc.new(CutStatus(started: true))
     let stopped = arc.new(CutStatus(started: false))
@@ -197,7 +240,24 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         Some(host) => Some(channel.sender(host.ack)),
         None => None
     }
-    let (finish_to, finish_from): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let orders = place_order()
+    // The Place's payloads for its children, each handed over in a slot of one that the
+    // child takes; the Place keeps what does not fit (RUNNER-SPEC invariant A).
+    let (
+        hint_to,
+        hint_from,
+    ): (
+        Sender[(Sender[Bytes], u64, bool)],
+        Receiver[(Sender[Bytes], u64, bool)],
+    ) = channel.new(1u64)
+    let (
+        archive_to,
+        archive_from,
+    ): (Sender[Box[ArchivePolicyRequest]], Receiver[Box[ArchivePolicyRequest]]) = channel.new(1u64)
+    let (
+        front_to,
+        front_from,
+    ): (Sender[Box[PlaceFront]], Receiver[Box[PlaceFront]]) = channel.new(1u64)
     check_room_shortage(rooms, wire_config, limit)?
     let wire_total = place_wire_serving_bytes(
         wire_config,
@@ -288,7 +348,9 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         n_place: n_place,
         n_publisher: n_publisher,
         inbox: take inbox_head,
-        finish_from: take finish_from,
+        orders: latest.handle(orders),
+        hint: take hint_from,
+        archive: take archive_from,
         to: channel.sender(to),
         drain: latest.handle(drain),
         head_to: channel.sender(head_to),
@@ -323,6 +385,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         take inbox_serve,
         take session_registry,
         channel.sender(pool_to),
+        take front_from,
     ))
     let seed = PlaceLoopSeed(
         report_wake,
@@ -346,7 +409,10 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
         connected: take stream,
         routes_to_readers,
         hosting: take hosting,
-        finish_to: take finish_to,
+        orders: latest.handle(orders),
+        hint_to: take hint_to,
+        archive_to: take archive_to,
+        front_to: take front_to,
         serve_to: channel.sender(serve_to),
         drain: latest.handle(drain),
         app_sockets,
@@ -377,6 +443,7 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             take from_serve,
             take for_sessions,
             take session_pool,
+            take fronts,
         ) = option.unwrap(replace(mut unused_listener_inputs, None))
         let serving_config = ServePlace(
             listener: take listener,
@@ -399,6 +466,8 @@ fn serve_place_until_end[G: send, H: shareable + inert + send, S: send, A: send]
             rooms,
             head: channel.sender(head_to),
             replace_front,
+            orders: latest.handle(orders),
+            fronts: take fronts,
             inbox: take from_serve,
             to: channel.sender(serve_to),
             events: channel.sender(to),

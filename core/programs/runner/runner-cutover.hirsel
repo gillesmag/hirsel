@@ -19,7 +19,6 @@ type WritePause {
 }
 
 type HeadDrain {
-    finish: Receiver[()],
     events: Sender[LifeEvent],
     window: Latest[Option[DrainWindow]],
     clock: Clock,
