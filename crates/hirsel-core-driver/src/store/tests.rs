@@ -609,3 +609,111 @@ fn gc_keeps_a_recently_used_old_entry_over_a_newer_unused_one() {
     assert!(used_product.exists() && used_slab.exists());
     assert!(!idle_product.exists() && !idle_slab.exists());
 }
+
+/// Law (5397b): a root whose `FORMAT` holds the current store format is
+/// ours whatever else it holds. Every name in it outside the store's own
+/// entries is dead, left by our older code. `gc` removes it, a symlink
+/// itself and never its target, and counts it. A store current code wrote
+/// (packs, the layer, marker and check-index selections, an entry of each
+/// kind) sheds nothing and keeps every live entry. Bug: `gc` refused a root
+/// holding any such name before reading `FORMAT`, so old HCORE files,
+/// package-store dirs and selection files left by pre-pack binaries
+/// blocked every collection (61.6 GiB on one host). Buck target:
+/// hirsel-core-driver unittest.
+#[test]
+fn gc_sheds_dead_root_names_of_a_claimed_store_and_never_a_live_one() {
+    use super::collect;
+    use std::os::unix::ffi::OsStrExt;
+    use std::{ffi::OsStr, fs};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    let store = Store::cas(&root).unwrap();
+    let key = store.put(b"a record").unwrap();
+    for name in [
+        crate::layers::SELECTION,
+        crate::layers::MARKER,
+        crate::check_index::SELECTION,
+    ] {
+        store.select(name, key).unwrap();
+    }
+    drop(store);
+    let live = [
+        root.join("images").join(gc_key(1)),
+        root.join("products").join(gc_key(2)),
+        root.join("slab").join(gc_key(3)),
+    ];
+    for path in &live {
+        gc_entry(path, 4096, 100);
+    }
+    let names = || {
+        let mut names = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    let current = names();
+    let collected = collect::gc(&root, u64::MAX, u64::MAX).unwrap();
+    assert_eq!(collected.dead.entries, 0);
+    assert_eq!(names(), current);
+    let opened = Store::cas(&root).unwrap();
+    assert_eq!(
+        opened.selection(crate::check_index::SELECTION).unwrap(),
+        Some(key)
+    );
+    drop(opened);
+
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("kept"), b"the user's").unwrap();
+    fs::write(root.join(gc_key(4)), b"HCORE\0 frame").unwrap();
+    fs::create_dir_all(root.join("1b/git")).unwrap();
+    fs::write(root.join("1b/git").join(gc_key(5)), [0u8; 32]).unwrap();
+    fs::write(root.join(OsStr::from_bytes(b"not\xffutf-8")), b"x").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("package-images")).unwrap();
+    let collected = collect::gc(&root, u64::MAX, u64::MAX).unwrap();
+    assert_eq!(collected.dead.entries, 4);
+    assert!(collected.dead.bytes > 0 && collected.freed >= collected.dead.bytes);
+    assert_eq!(names(), current);
+    assert_eq!(fs::read(outside.join("kept")).unwrap(), b"the user's");
+    assert!(live.iter().all(|path| path.exists()));
+}
+
+/// Law (5397b): without the current `FORMAT` (none, or another store
+/// revision's), a root holding one name outside the store's entries is not
+/// ours: `gc` and `clean` refuse and change nothing, so a mistyped
+/// `--store` never loses a file. Buck target: hirsel-core-driver unittest.
+#[test]
+fn gc_and_clean_refuse_an_unclaimed_root_with_a_stray_and_change_nothing() {
+    use super::collect;
+    use std::fs;
+    for format in [None, Some(&b"hirsel store 2\n"[..])] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        fs::create_dir_all(root.join("packs")).unwrap();
+        fs::write(root.join("notes.txt"), b"the user's").unwrap();
+        if let Some(format) = format {
+            fs::write(root.join("FORMAT"), format).unwrap();
+        }
+        let listing = || {
+            let mut names = walkdir(dir.path());
+            names.sort();
+            names
+        };
+        let before = listing();
+        assert!(collect::gc(&root, 0, 0).is_err());
+        assert!(collect::clean(&root).is_err());
+        assert_eq!(listing(), before);
+    }
+}
+
+fn walkdir(path: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = vec![path.to_owned()];
+    if std::fs::symlink_metadata(path).unwrap().is_dir() {
+        for entry in std::fs::read_dir(path).unwrap() {
+            found.extend(walkdir(&entry.unwrap().path()));
+        }
+    }
+    found
+}

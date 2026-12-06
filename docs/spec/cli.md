@@ -1118,17 +1118,21 @@ not evict; the packs' generations also rotate within it.
 first, and separately bounds the guest archives (10 GiB unless set).
 `--max-bytes` overrides all of them for this invocation. `gc` collects only
 a directory `clean` would accept as a compiler store, and refuses any
-other.
+other. In a store root whose `FORMAT` holds the current store format, every
+name other than the store's own entries is dead, left by an older Hirsel:
+`gc` removes each first (a symlink itself, never its target) and prints how
+many and their bytes.
 `hirsel cache clean` checks every directory before it removes anything,
 and refuses, naming the first offending path and changing nothing, unless
 each is Hirsel's. It renames the compiler store aside and removes it. It
-cleans only a directory that is, in full, a compiler store: the root is a
-directory, not a symlink; `FORMAT` in it is a regular file, not a symlink,
-holding exactly `hirsel store 1` and a newline; and every other entry in the
-root is one the store writes (`packs`, `tmp`, `links`, `slab`, `support`,
+cleans only a directory that is a compiler store: the root is a directory,
+not a symlink, and either `FORMAT` in it is a regular file, not a symlink,
+holding exactly `hirsel store 1` and a newline, which claims every name in
+the root as the store's, or the root has no such `FORMAT` and every entry in
+it is one the store writes (`packs`, `tmp`, `links`, `slab`, `support`,
 `code-store`, `products`, `images`, `locks`, `disputes`, `tapes`). A
-store directory claimed while empty and later given the user's own files is
-therefore never removed. It refuses while another Hirsel process has the
+directory that holds anything else and no current `FORMAT` is therefore
+never removed. It refuses while another Hirsel process has the
 store open. It removes every fetched package and guest archive, and keeps
 each registry's verified state: the checkpoints the package store trusts.
 `cache export DIR [--max-bytes N] [--older-than D]` selects signed packs in

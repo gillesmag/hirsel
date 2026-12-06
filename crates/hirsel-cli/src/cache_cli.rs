@@ -180,7 +180,15 @@ pub(crate) fn run(
             for class in CacheDir::ALL {
                 freed += match class {
                     CacheDir::Store => {
-                        collect::gc(&root, max.unwrap_or(collect::capacity()?), images)?
+                        let store =
+                            collect::gc(&root, max.unwrap_or(collect::capacity()?), images)?;
+                        if store.dead.entries > 0 {
+                            println!(
+                                "{} dead store root entries removed ({} bytes)",
+                                store.dead.entries, store.dead.bytes
+                            );
+                        }
+                        store.freed
                     }
                     // A lockfile may pin any fetched package: none is collected.
                     CacheDir::Packages => 0,

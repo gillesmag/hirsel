@@ -167,14 +167,20 @@ pub fn stats(root: &Path) -> io::Result<Stats> {
 /// counts against `capacity` but is not evicted here.
 ///
 /// It collects only a store root (`owned`), and holds the store open while
-/// it runs, so a `clean` refuses beside it.
-pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<u64> {
+/// it runs, so a `clean` refuses beside it. A claimed root (`Owned::Claimed`)
+/// first sheds its dead names (`shed`), so their bytes free no live entry.
+pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<Collected> {
     if !owned(root)?.ours(root, "collect")? {
-        return Ok(0);
+        return Ok(Collected::default());
     }
     let _open = hold(root)?;
+    // Looked at again under `hold`: a `clean` may have retired the root.
+    let dead = match owned(root)? {
+        Owned::Claimed => shed(root)?,
+        _ => Usage::default(),
+    };
     let out = |path: &Path| evict(root, path);
-    let mut freed = rotate(root, capacity)?;
+    let mut freed = dead.bytes + rotate(root, capacity)?;
     freed += lru(entries(root, Kind::Image)?, images, out)?;
     let mut evictable = Vec::new();
     for kind in Kind::ALL {
@@ -183,7 +189,54 @@ pub fn gc(root: &Path, capacity: u64, images: u64) -> io::Result<u64> {
     let held: u64 = evictable.iter().map(|(_, _, bytes)| bytes).sum();
     let rest = allocated(root)?.saturating_sub(held);
     freed += lru(evictable, capacity.saturating_sub(rest), out)?;
-    Ok(freed)
+    Ok(Collected { freed, dead })
+}
+
+/// What `gc` removed: every byte it freed, and of those the dead root
+/// names it shed (`shed`).
+#[derive(Default)]
+pub struct Collected {
+    pub freed: u64,
+    pub dead: Usage,
+}
+
+/// Remove every name in the claimed store root at `root` outside `ENTRIES`
+/// and return how many and their allocated bytes. `FORMAT` proves the root
+/// is ours, and nothing current writes another root name, so each is dead:
+/// what our own older code left. A symlink goes, never its target.
+fn shed(root: &Path) -> io::Result<Usage> {
+    let names = match fs::read_dir(root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Usage::default()),
+        names => names?,
+    };
+    let mut dead = Usage::default();
+    for name in names {
+        let name = name?.file_name();
+        if name.to_str().is_some_and(|name| ENTRIES.contains(&name)) {
+            continue;
+        }
+        let path = root.join(name);
+        let bytes = allocated(&path)?;
+        if unlink(&path)? {
+            dead.entries += 1;
+            dead.bytes += bytes;
+        }
+    }
+    Ok(dead)
+}
+
+/// Remove the name `path`, all of it when it is a directory, and never a
+/// symlink's target. Whether it was there.
+fn unlink(path: &Path) -> io::Result<bool> {
+    let removed = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) => Err(e),
+    };
+    match removed {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        removed => removed.map(|()| true),
+    }
 }
 
 fn rotate(root: &Path, capacity: u64) -> io::Result<u64> {
@@ -425,7 +478,8 @@ fn evict(root: &Path, path: &Path) -> io::Result<bool> {
 /// The names a compiler store keeps in its root. Each is written by the
 /// store (`packs`, `tmp`, `links`), a build (`slab`, `support`, `code-store`,
 /// `products`, `images`) or the test cache (`locks`, `disputes`, `tapes`).
-/// `clean` removes no root that holds anything else.
+/// A root without the current `FORMAT` that holds anything else is not
+/// ours (`owned`); a claimed root's other names are dead (`shed`).
 const ENTRIES: &[&str] = &[
     "FORMAT",
     super::PACKS,
@@ -515,16 +569,7 @@ pub(super) fn claim(store: &Store) -> io::Result<()> {
         }
         #[cfg(test)]
         step()?;
-        let path = root.join(name);
-        let removed = match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
-            Ok(_) => fs::remove_file(&path),
-            Err(e) => Err(e),
-        };
-        match removed {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
+        unlink(&root.join(name))?;
     }
     // Staged in a locked scratch directory, which a later open sweeps if
     // this one is killed: the root never holds a name outside `ENTRIES`.
@@ -546,7 +591,8 @@ pub(super) fn claim(store: &Store) -> io::Result<()> {
 /// What a directory is to the store that names it.
 enum Owned {
     Absent,
-    /// A store root: `FORMAT` holds the store format.
+    /// A store root: `FORMAT` holds the store format. Any name it holds
+    /// outside `ENTRIES` is dead, left by our own older code (`shed`).
     Claimed,
     /// Nothing but store entries, and no `FORMAT` or a regular-file
     /// `FORMAT` that is empty, torn or not a store format at all: a cache
@@ -554,7 +600,8 @@ enum Owned {
     Claimable,
     /// Not a store root, and why: not a directory, a symlink, a `FORMAT`
     /// that is not a regular file or names another store format
-    /// revision, or an entry that is not a store entry.
+    /// revision, or, without the current `FORMAT`, an entry that is not a
+    /// store entry.
     Foreign(String),
 }
 
@@ -583,6 +630,25 @@ fn owned(root: &Path) -> io::Result<Owned> {
         }
         Ok(_) => {}
     }
+    let format = root.join("FORMAT");
+    // `None` when `FORMAT` is there but is not a regular file.
+    let held = match fs::symlink_metadata(&format) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Vec::new()),
+        Ok(meta) if meta.is_file() => {
+            let mut held = Vec::new();
+            io::Read::read_to_end(
+                &mut io::Read::take(fs::File::open(&format)?, FORMAT_BOUND),
+                &mut held,
+            )?;
+            Some(held)
+        }
+        _ => None,
+    };
+    // The current `FORMAT` proves the root ours whatever else it holds;
+    // without it, one stray name refuses (a mistyped `--store`).
+    if held.as_deref() == Some(FORMAT) {
+        return Ok(Owned::Claimed);
+    }
     let mut names = fs::read_dir(root)?
         .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<io::Result<Vec<_>>>()?;
@@ -596,27 +662,14 @@ fn owned(root: &Path) -> io::Result<Owned> {
             root.join(stray).display()
         ));
     }
-    let format = root.join("FORMAT");
-    match fs::symlink_metadata(&format) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Owned::Claimable),
-        Ok(meta) if meta.is_file() => {
-            let mut held = Vec::new();
-            io::Read::read_to_end(
-                &mut io::Read::take(fs::File::open(&format)?, FORMAT_BOUND),
-                &mut held,
-            )?;
-            match parses(&held) {
-                true if held == FORMAT => return Ok(Owned::Claimed),
-                true => {}
-                false => return Ok(Owned::Claimable),
-            }
-        }
-        _ => {}
+    match held {
+        // Absent, empty, torn or no store format at all.
+        Some(held) if !parses(&held) => Ok(Owned::Claimable),
+        _ => refuse(format!(
+            "{} is not a regular file holding the compiler store format",
+            format.display()
+        )),
     }
-    refuse(format!(
-        "{} is not a regular file holding the compiler store format",
-        format.display()
-    ))
 }
 
 /// How much of `FORMAT` the store reads: a longer one does not parse.
@@ -630,10 +683,12 @@ fn parses(held: &[u8]) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.iter().all(u8::is_ascii_digit))
 }
 
-/// Remove the compiler store at `root`, only when `root` is, in full, a
-/// store: a directory, not a symlink, whose every entry is a store entry
-/// (`ENTRIES`) and whose `FORMAT`, if it has one, is a regular file that
-/// holds the store format or does not parse (`Owned::Claimable`). Otherwise refuse and leave the tree as it is.
+/// Remove the compiler store at `root`, only when `root` is a store: a
+/// directory, not a symlink, whose `FORMAT` is a regular file holding the
+/// store format (`Owned::Claimed`, any other name in it dead), or whose
+/// every entry is a store entry (`ENTRIES`) and whose `FORMAT`, if it has
+/// one, is a regular file that does not parse (`Owned::Claimable`).
+/// Otherwise refuse and leave the tree as it is.
 ///
 /// `clean` takes the store's identity lock exclusive and refuses while any
 /// process holds the store open, a resident compiler included. Under the
@@ -862,16 +917,7 @@ fn discard(trash: &Path) -> io::Result<()> {
     for name in names {
         #[cfg(test)]
         step()?;
-        let path = trash.join(name);
-        let removed = match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
-            Ok(_) => fs::remove_file(&path),
-            Err(e) => Err(e),
-        };
-        match removed {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
+        unlink(&trash.join(name))?;
     }
     #[cfg(test)]
     step()?;

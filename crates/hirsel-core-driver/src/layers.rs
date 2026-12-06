@@ -16,7 +16,7 @@ use std::io;
 /// The selection naming the published record.
 pub(crate) const SELECTION: &str = "core-layers-v1";
 /// The selection holding the last successful request's shape mark.
-const MARKER: &str = "core-layer-marker-v1";
+pub(crate) const MARKER: &str = "core-layer-marker-v1";
 
 /// The store's record state for one shape, read once per request.
 pub(crate) struct Layer {
