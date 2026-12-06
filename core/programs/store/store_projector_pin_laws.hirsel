@@ -309,8 +309,8 @@ fn refusing_seal(mut raw: Bytes, context: format.DiskContext, fence: u32) -> Res
 }
 
 // Runs the queued release of `name` to its Pin through `tend`, then refuses
-// the cut at its seal. The release is dropped with the cut: the pin stays,
-// no cut is due, and no projector is refused.
+// the cut at its seal. The pin stays, no cut is due again at once, and no
+// projector is refused.
 fn refuse_release(mut db: Db, limits: Limits, name: String) -> Result[(), Error] waits {
     let mut cut_pinned = false
     for _ in 0u64 .. 64 {
@@ -328,10 +328,8 @@ fn refuse_release(mut db: Db, limits: Limits, name: String) -> Result[(), Error]
         Error(Full(Allocation(_))) => (),
         _ => fail("TEND-9 release: the injected seal did not refuse the cut"),
     }
-    if option.is_some(db.tend.flight)
-        || list.len(db.tend.pin_releases) != 0
-        || !option.is_some(owned_pin(db, ProjectorPin, name)) {
-        fail("TEND-9 release: a refused release cut kept its release or lost its pin")
+    if option.is_some(db.tend.flight) || !option.is_some(owned_pin(db, ProjectorPin, name)) {
+        fail("TEND-9 release: a refused release cut stayed in flight or lost its pin")
     }
     if cut_due(db) || map.len(db.tend.refused) != 0 {
         fail("TEND-9 release: a refused release cut is due again at once or refused a projector")
@@ -339,11 +337,12 @@ fn refuse_release(mut db: Db, limits: Limits, name: String) -> Result[(), Error]
     Ok(())
 }
 
-// TEND-9: a refused release cut drops its queued release without disabling
-// the projector. A stale-slot release is re-queued by the projector's next
-// publish; a dropped projector's release by the next seal (or reopen).
+// TEND-9: a refused release cut makes no cut due again at once and disables
+// no projector. Its releases stay queued: a publish into the stale slot
+// withdraws that one, the next seal makes a dropped projector's due again,
+// and with neither it rides the cut the next `checkpoint_bytes` makes due.
 @test
-fn test_refused_release_cut_drops_its_release(
+fn test_refused_release_cut_keeps_its_release(
     d: Dir,
     c: Clock,
     r: Random,
@@ -376,11 +375,11 @@ fn test_refused_release_cut_drops_its_release(
         for _ in 0u64 .. 8 {
             let debt = tend(mut db, limits) ?=> projector_refusal
             if let Cut(_) = debt.did {
-                fail("TEND-9 release: the dropped release ran another cut")
+                fail("TEND-9 release: the refused release ran another cut at once")
             }
         }
         if file_seq(db) != seq {
-            fail("TEND-9 release: the dropped release rotated a segment")
+            fail("TEND-9 release: the refused release rotated a segment")
         }
         bounded_put(mut db, single.source_table, 3, 30)?
         project_until_idle(mut db, limits)?
@@ -408,6 +407,42 @@ fn test_refused_release_cut_drops_its_release(
         let _ = tend_until_idle(mut db)?
         if !pins_are_images(db, fixture_owners(fixture, false))? {
             fail("TEND-9 release: the next seal did not release the dropped projector's pin")
+        }
+        close(take db)?
+    }
+    // A dropped projector's release in a Store that never seals again.
+    {
+        let mut small = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+        small.checkpoint_bytes = 32768
+        let mut db = open_funded(tasks, disk_test_directory(d), c, r, small)?
+        let fixture = projector_fixture(mut db, Migrate, Own, cadence())?
+        bounded_put(mut db, fixture.source_table, 1, 10)?
+        project_until_idle(mut db, limits)?
+        let _ = tend_until_idle(mut db)?
+        let Some(image) = read_projection(db, fixture.decl)?.image else {
+            fail("TEND-9 release: the dropped projector's image did not publish")
+        }
+        let dropped = pages.projector_pin_name("fixture", image.slot)
+        let _ = whole_only_projector(mut db)?
+        refuse_release(mut db, limits, dropped)?
+        // Bounded by the frames that pass `checkpoint_bytes` and the cut's quanta.
+        let mut released = false
+        for key in 0u64 .. 4096 {
+            bounded_put(mut db, fixture.source_table, 100 + key, key)?
+            let _ = tend(mut db, limits) ?=> projector_refusal
+            if option.is_none(owned_pin(db, ProjectorPin, dropped)) {
+                released = true
+                break
+            }
+        }
+        if !released {
+            fail(
+                "a refused release held the dropped projector's pin with no seal to queue it again",
+            )
+        }
+        let _ = tend_until_idle(mut db)?
+        if !pins_are_images(db, fixture_owners(fixture, false))? {
+            fail("TEND-9 release: the ridden release left a pin no declared projector owns")
         }
         close(take db)?
     }

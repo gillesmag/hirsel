@@ -69,7 +69,11 @@ type TendState {
     // Stale-slot projector pins queued for release after an image-publishing
     // commit (or observed on reopen); the cut class drops them after Pin makes
     // the image commit durable (§1.14 "Publishing", TEND-5).
-    pin_releases: List[String]
+    pin_releases: List[String],
+    // A refused release cut left its releases in `pin_releases` (TEND-9): they
+    // make no cut due, and go in the next cut `tend` pins. A newly queued
+    // release or a seal makes them due again.
+    releases_refused: bool
 }
 
 fn tend_state() -> TendState {
@@ -85,6 +89,7 @@ fn tend_state() -> TendState {
         pin_request: None,
         pin_refusal: None,
         pin_releases: list.new(),
+        releases_refused: false,
     )
 }
 
@@ -229,7 +234,8 @@ fn work_stage(work: CutWork) -> CutStage {
 
 // C-5 and §13.7: a cut is due while none is in flight and `since` passed
 // `checkpoint_bytes`, or open left a replay overlay, or a projector requested
-// its publishing pin or a stale-slot pin release. Due is a level.
+// its publishing pin, or a projector pin release is queued and no release cut
+// was refused since (TEND-9). Due is a level.
 fn cut_due(db: Db) -> bool {
     if let Some(_) = db.tend.flight {
         return false
@@ -237,7 +243,7 @@ fn cut_due(db: Db) -> bool {
     if let Some(_) = db.tend.pin_request {
         return true
     }
-    if has_pending_pin_release(db) {
+    if !db.tend.releases_refused && has_pending_pin_release(db) {
         return true
     }
     if !is_disk(db) {
@@ -1192,10 +1198,14 @@ fn finish_cut_flight(
         let Some(take flight) = replace(mut db.tend.flight, None) else {
             return Ok(None)
         }
-        if let Some(
-            t,
-        ) = cut_quantum(mut db, take flight, write_seal, mut emitted_out, db.limits.frame)? {
-            return Ok(Some(t))
+        let releasing = released_pin_names(db, flight.delta)
+        match cut_quantum(mut db, take flight, write_seal, mut emitted_out, db.limits.frame) {
+            Ok(Some(t)) => return Ok(Some(t)),
+            Ok(None) => (),
+            Error(take problem) => {
+                keep_refused_releases(mut db, releasing)
+                return Error(take problem)
+            },
         }
     }
 }
@@ -1276,9 +1286,11 @@ fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
         Some(take flight) => {
             let ran = work_stage(flight.work)
             let asked = projector_pin_of(flight.delta)
+            let releasing = released_pin_names(db, flight.delta)
             if let Error(
                 take problem,
             ) = cut_quantum(mut db, take flight, seal_page_manifest_file, mut none, units) {
+                keep_refused_releases(mut db, releasing)
                 return Error(refuse_requested_pin(mut db, take asked, take problem))
             }
             Ok(ran)
@@ -1296,8 +1308,10 @@ fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
                 return Ok(Pin)
             }
             let asked = projector_pin_of(requested)
+            let releasing = released_pin_names(db, requested)
             if !is_disk(db) || object_writer_open(db) || db.accounting.tiered != 0 {
                 if let Error(take problem) = cut_install(mut db, take requested) {
+                    keep_refused_releases(mut db, releasing)
                     return Error(refuse_requested_pin(mut db, take asked, take problem))
                 }
                 return Ok(Install)
@@ -1312,9 +1326,10 @@ fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
                 Ok(take flight) => {
                     db.tend.flight = Some(take flight)
                 },
-                Error(
-                    take problem,
-                ) => return Error(refuse_requested_pin(mut db, take asked, take problem)),
+                Error(take problem) => {
+                    keep_refused_releases(mut db, releasing)
+                    return Error(refuse_requested_pin(mut db, take asked, take problem))
+                },
             }
             Ok(Pin)
         },
@@ -1411,6 +1426,40 @@ fn pin_release_in_flight(db: Db, name: String) -> bool {
     false
 }
 
+// The projector pins a holder change releases, by name.
+fn released_pin_names(db: Db, delta: HolderDelta) -> List[String] {
+    let mut names: List[String] = list.new()
+    let RemovePins(slots) = delta else {
+        return names
+    }
+    let pins = pages.holder_pins(db.holders)
+    for slot in slots {
+        if slot < list.len(pins) {
+            let held = pins[slot]
+            if held.owner == ProjectorPin {
+                list.push(mut names, clone(held.name))
+            }
+        }
+    }
+    names
+}
+
+// TEND-9: a refused cut's releases stay queued for the pins still held, and
+// make no cut due (C-5): a cut refused Full would be refused again at once.
+// They stay in the one queue, so a publish into the slot or a declaration
+// that brings the projector back withdraws them as it does any other.
+fn keep_refused_releases(mut db: Db, names: List[String]) {
+    let total = list.len(pages.holder_pins(db.holders))
+    for name in names {
+        if pin_index(db, ProjectorPin, name) != total {
+            if !contains_name(db.tend.pin_releases, name) {
+                list.push(mut db.tend.pin_releases, clone(name))
+            }
+            db.tend.releases_refused = true
+        }
+    }
+}
+
 fn has_pending_pin_release(db: Db) -> bool {
     let total = list.len(pages.holder_pins(db.holders))
     for queued in db.tend.pin_releases {
@@ -1432,6 +1481,7 @@ fn request_pin_release(mut db: Db, name: String) {
         return ()
     }
     list.push(mut db.tend.pin_releases, clone(name))
+    db.tend.releases_refused = false
 }
 
 fn cancel_pin_release(mut db: Db, name: String) {
@@ -1448,10 +1498,11 @@ fn cancel_pin_release(mut db: Db, name: String) {
     db.tend.pin_releases = take kept
 }
 
-// The holder change for queued stale-slot projector pin releases (merged with
-// any orphan owner-3 pins in ascending slot order), or NoHolderChange.
+// The holder change for queued projector pin releases (merged with any orphan
+// owner-3 pins in ascending slot order), or NoHolderChange.
 fn requested_pin_releases(mut db: Db) -> HolderDelta {
     let names = replace(mut db.tend.pin_releases, list.new())
+    db.tend.releases_refused = false
     if list.len(names) == 0 {
         return NoHolderChange
     }
@@ -1588,6 +1639,7 @@ fn install_projectors(mut db: Db, take registered: List[DeclaredProjector]) {
     db.tend.next_projector = 0
     db.tend.pin_request = None
     db.tend.pin_refusal = None
+    db.tend.releases_refused = false
     let drop_flight = match view db.tend.flight {
         Some(flight) => match flight.work {
             WorkInstall(..) => false,
