@@ -375,6 +375,7 @@ unsafe fn exec(
         if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0
             || libc::setsid() < 0
             || libc::fchdir(cwd) != 0
+            // sigpipe-child-pre-exec: the child restores the default disposition before execve.
             || libc::signal(libc::SIGPIPE, libc::SIG_DFL) == libc::SIG_ERR
         {
             failed(report, *libc::__errno_location());

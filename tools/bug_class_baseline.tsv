@@ -1,5 +1,5 @@
 # Unjustified sites known on main. Delete a row when its site is fixed or justified.
-# rule	path	call	owner: what a dropped send or an unbounded read loses
+# rule	path	call	owner: what a dropped send, an unbounded read or a reset SIGPIPE loses
 try-send-drop	core/std/http-body.hirsel	channel.try_send(credit.returned, ())	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-body.hirsel	channel.try_send(source.returned, take wire)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here
@@ -14,3 +14,4 @@ unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	&Debit::u
 unbounded-read	crates/hirsel-core-driver/src/release_recipe_foreign.rs	sealed.definitions(&Debit::unlimited())?;	Compiler: reads sealed foreign archives without a budget
 unbounded-read	crates/hirsel-core-ir/src/normal/packed.rs	let unlimited = Debit::unlimited();	Compiler: packs bodies without a budget; input trust unconfirmed
 unbounded-read	crates/hirsel-core-ir/src/normal/packed.rs	let unlimited = Debit::unlimited();	Compiler: packs bodies without a budget; input trust unconfirmed
+sigpipe-outside-child	crates/hirsel-prof/src/main.rs	libc::signal(libc::SIGPIPE, libc::SIG_DFL)	Runtime (VN-07 residue): the separate profiler binary resets SIG_DFL, so a write to a closed pipe ends it by signal 13 instead of an error; print through hirsel_guard::output and delete the reset

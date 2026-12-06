@@ -105,7 +105,9 @@ def listing(binary, graph, config, arguments, *, target=None):
         result = subprocess.run([*command[:2], '--event-log', str(log), *command[2:]],
                                 cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if result.returncode:
-            raise ValueError(f'{binary}: compiled inventory failed\n' + (result.stdout or ''))
+            stale = 'generated inputs are stale' in (result.stdout or '')
+            reason = ': generated inputs are stale; run python3 tools/buck2/sync.py --if-stale' if stale else ''
+            raise ValueError(f'{binary}: compiled inventory failed{reason}\n' + (result.stdout or ''))
     reports = event_logs.test_results(log)
     if len(reports) != 1:
         raise ValueError(f'{binary}: expected one compiled inventory, got {len(reports)}')

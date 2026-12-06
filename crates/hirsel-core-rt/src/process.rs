@@ -849,6 +849,7 @@ impl PipePolicy {
                 let mut previous: libc::sigaction = std::mem::zeroed();
                 action.sa_sigaction = libc::SIG_IGN;
                 libc::sigemptyset(&mut action.sa_mask);
+                // sigpipe-no-rust-startup: installs the ignore that Rust startup would have.
                 if libc::sigaction(libc::SIGPIPE, &action, &mut previous) != 0 {
                     stop(b"Signal");
                 }
@@ -869,6 +870,7 @@ impl Drop for PipePolicy {
         if state.users == 0 {
             // SAFETY: the final run restores exactly the host action saved at entry.
             unsafe {
+                // sigpipe-no-rust-startup: restores the embedding host's saved action.
                 libc::sigaction(
                     libc::SIGPIPE,
                     &state.previous.take().unwrap_or_else(|| stop(b"Signal")),

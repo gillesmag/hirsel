@@ -38,6 +38,19 @@ class BugClasses(unittest.TestCase):
         found = [(line, key) for _, line, _, key in check_bug_classes.child_send_violations('p.hirsel', source)]
         self.assertEqual(found, [(4, 'channel.send(serve_to'), (5, 'channel.send(head_to')])
 
+    def test_sigpipe_is_set_only_in_a_child_before_exec(self):
+        source = ('fn run() {\n'
+                  '    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };\n'
+                  '    unsafe {\n'
+                  '        command.pre_exec(|| {\n'
+                  '            libc::signal(libc::SIGPIPE, libc::SIG_DFL);\n'
+                  '            Ok(())\n'
+                  '        });\n'
+                  '    }\n'
+                  '}\n')
+        found = [(line, key) for _, line, _, key in check_bug_classes.sigpipe_violations('crates/x/src/y.rs', source)]
+        self.assertEqual(found, [(2, 'libc::signal(libc::SIGPIPE, libc::SIG_DFL)')])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flag three silent bug classes in production sources.
+"""Flag four silent bug classes in production sources.
 
 `try-send-drop`: `let _ = ...try_send(` in production Hirsel and Rust under core/ and deploy/
 discards a full or closed channel error. Each site carries `// wake-only: <why>` (a coalescing
@@ -14,6 +14,14 @@ bounded input) or sits under an UNBOUNDED_PATHS prefix.
 blocking send from the Place to a child inbox can wedge the Place against a child parked on the
 Place's own inbox (RUNNER-SPEC invariant A). It has no marker: raise the order cell and wake with
 `try_send`, or hand a payload over in a one-slot channel.
+
+`sigpipe-outside-child`: `signal` or `sigaction` setting `SIGPIPE` in non-test Rust or C under
+crates/, core/ and deploy/ (Hirsel has no call that sets a signal disposition). Every process
+keeps Rust's ignored SIGPIPE and turns a closed standard stream into a quiet exit in
+`hirsel_guard::output` (VN-07, invariant D). A child may reset it between fork and exec: inside
+a `pre_exec` closure, or with `// sigpipe-child-pre-exec: <why>`. An entry that has no Rust
+startup and installs (or restores) Rust's ignore policy itself carries
+`// sigpipe-no-rust-startup: <why>`. A `sigaction` with a null new action only reads.
 
 The marker sits on the statement's first line or in the comment block directly above it. Unjustified sites known on main
 are listed in BASELINE; the list only shrinks: a fixed or justified site fails until its entry
@@ -37,7 +45,7 @@ except ModuleNotFoundError:
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = 'tools/bug_class_baseline.tsv'
 MARKERS = {'try-send-drop': ('wake-only', 'try_send-drop-ok'), 'unbounded-read': ('unbounded-ok',),
-           'place-child-send': ()}
+           'place-child-send': (), 'sigpipe-outside-child': ('sigpipe-child-pre-exec', 'sigpipe-no-rust-startup')}
 # The Place loop and the code that builds it, where a send to a child inbox must never wait.
 PLACE_LOOP_PATHS = ('core/programs/runner/runner-place-loop.hirsel', 'core/programs/runner/runner-place-setup.hirsel',
                     'core/programs/runner/runner-serve.hirsel')
@@ -60,6 +68,9 @@ UNLIMITED = re.compile(r'\bDebit::unlimited\(\)')
 MAX_READ = re.compile(r'\b(?:read_optional|read_checked)\s*\(')
 MAX_LIMIT = re.compile(r'\b(?:u64|usize)::MAX\b')
 CHILD_SEND = re.compile(r'\bchannel\s*\.\s*send\s*\(\s*(?:[\w.]+\.)?(head_to|serve_to)\s*[,)]')
+SIGPIPE_SET = re.compile(r'\b(?:libc::)?(signal|sigaction)\s*\(\s*(?:libc::)?SIGPIPE\b')
+NULL_ACTION = re.compile(r'\s*,\s*(?:NULL|(?:(?:std::|core::)?ptr::)?null(?:_mut)?\(\)|0)\s*,')
+PRE_EXEC = re.compile(r'\.\s*pre_exec\s*\(')
 CFG_TEST = re.compile(r'^\s*#\[cfg\(test\)\]\s*$')
 MOD_DECL = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])')
 INCLUDE = re.compile(r'^\s*include!\("[^"]+\.rs"\)')
@@ -73,6 +84,7 @@ NEEDLES = {
     'cfg_test': ('#[cfg(test)]',),
     'include': ('include!("',),
     'unbounded': ('Debit::unlimited()', 'read_optional', 'read_checked'),
+    'sigpipe': ('SIGPIPE',),
 }
 
 
@@ -80,7 +92,8 @@ def grep(root):
     """Start the scan; the caller reads its output once it has the manifest sources."""
     patterns = [arg for needles in NEEDLES.values() for needle in needles for arg in ('-e', needle)]
     return subprocess.Popen(['git', 'grep', '-nIF', *patterns, '--', 'core/*.hirsel', 'deploy/*.hirsel',
-                             'core/*.rs', 'deploy/*.rs', 'crates/*.rs'],
+                             'core/*.rs', 'deploy/*.rs', 'crates/*.rs',
+                             'core/*.c', 'deploy/*.c', 'crates/*.c'],
                             cwd=root, stdout=subprocess.PIPE, text=True, errors='surrogateescape')
 
 
@@ -93,7 +106,9 @@ def found(process):
     for row in out.splitlines():
         path, line, body = row.split(':', 2)
         for name, needles in NEEDLES.items():
-            if (name == 'try_send' or path.startswith('crates/')) and any(n in body for n in needles):
+            if path.endswith('.c') and name != 'sigpipe':
+                continue
+            if (name in ('try_send', 'sigpipe') or path.startswith('crates/')) and any(n in body for n in needles):
                 hits[name].setdefault(path, []).append((int(line) - 1, body))
     return hits
 
@@ -228,7 +243,7 @@ def test_code(root, hits):
         for line, body in rows:
             if INCLUDE.match(body):
                 includes.append((path, line, str(Path(path).parent / re.search(r'"([^"]+)"', body)[1])))
-    scanned = {*hits['unbounded'], *(p for p, _, _ in includes), *(i for _, _, i in includes)}
+    scanned = {*hits['unbounded'], *hits['sigpipe'], *(p for p, _, _ in includes), *(i for _, _, i in includes)}
     dirs = {str(parent) for path in scanned for parent in Path(path).parents}
     paths, ranges = set(), {}
     for path in hits['cfg_test']:
@@ -254,9 +269,11 @@ def test_path(path, test_paths):
             or path in test_paths or any(path.startswith(d) for d in test_paths if d.endswith('/')))
 
 
-def unbounded_paths(root, hits):
+def production_paths(root, hits, *scans):
+    """(path, test ranges) for each hit file of `scans` that is not test code."""
     test_paths, ranges = test_code(root, hits)
-    return [(path, ranges.get(path, ())) for path in hits['unbounded'] if not test_path(path, test_paths)]
+    return {scan: [(path, ranges.get(path, ())) for path in hits[scan] if not test_path(path, test_paths)]
+            for scan in scans}
 
 
 def unbounded_violations(path, text, tests=()):
@@ -274,6 +291,21 @@ def unbounded_violations(path, text, tests=()):
             yield path, i + 1, 'unbounded-read', ' '.join(code.split())
 
 
+def sigpipe_violations(path, text, tests=()):
+    lines = text.split('\n')
+    code = '\n'.join(code_part(line) for line in lines)
+    children = [(m.end(), closing(code, m.end())) for m in PRE_EXEC.finditer(code)]
+    for match in SIGPIPE_SET.finditer(code):
+        end = closing(code, code.index('(', match.start()) + 1)
+        if match[1] == 'sigaction' and NULL_ACTION.match(code, match.end()):
+            continue
+        line = code.count('\n', 0, match.start())
+        if any(a <= line <= b for a, b in tests) or any(a <= match.start() < b for a, b in children):
+            continue
+        if not has_marker(lines, line, MARKERS['sigpipe-outside-child']):
+            yield path, line + 1, 'sigpipe-outside-child', ' '.join(code[match.start():end].split())
+
+
 def violations(root):
     process = grep(root)
     try:
@@ -282,8 +314,12 @@ def violations(root):
         hits = found(process)
     for path in try_send_paths(hits, sources):
         yield from try_send_violations(path, (root / path).read_text(errors='replace'))
-    for path, tests in unbounded_paths(root, hits):
+    production = production_paths(root, hits, 'unbounded', 'sigpipe')
+    for path, tests in production['unbounded']:
         yield from unbounded_violations(path, (root / path).read_text(errors='replace'), tests)
+    for path, tests in production['sigpipe']:
+        if not path.startswith(TRY_SEND_EXCLUDED):
+            yield from sigpipe_violations(path, (root / path).read_text(errors='replace'), tests)
     for path in PLACE_LOOP_PATHS:
         yield from child_send_violations(path, (root / path).read_text(errors='replace'))
 
@@ -309,7 +345,11 @@ def check(root=ROOT):
     for path, line, rule, key in sorted(found):
         seen[rule, path, key] += 1
         if seen[rule, path, key] > known[rule, path, key]:
-            if MARKERS[rule]:
+            if rule == 'sigpipe-outside-child':
+                print(f'{path}:{line}: {rule}: {key}. A process keeps Rust\'s ignored SIGPIPE and ends on a closed '
+                      'standard stream in hirsel_guard::output (VN-07); only a child between fork and exec resets '
+                      'it: use a pre_exec closure or `// sigpipe-child-pre-exec: <why>`.', file=sys.stderr)
+            elif MARKERS[rule]:
                 marker = ' or '.join(f'`// {m}: <why>`' for m in MARKERS[rule])
                 print(f'{path}:{line}: {rule}: {key}. Handle the failure, or justify it with {marker}.',
                       file=sys.stderr)
