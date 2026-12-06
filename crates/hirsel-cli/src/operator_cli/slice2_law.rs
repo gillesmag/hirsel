@@ -332,6 +332,56 @@ fn pitr_single_region_direct_hcfg_and_offline_plan_agree() {
         );
     }
 
+    // 9408: a PITR root's archive covers its own Store only, so the offline plan reports the
+    // host's InvalidRetention refusal for a root with Place classes or recordings, and for a
+    // spread over two regions, instead of `Planned`. The text names the root and the check.
+    let child = r#"("child", StackMember(role: Template, package: Package(
+            name: "local/child", version: "1.0.0", min_hirsel: "0.4.4", charge: ChargeV1,
+            sources: [("main.hirsel", "main")], dependencies: [],
+            program: Some(Program(grants: Some([Clock]))), deploy: Some(Deploy(places: [])),
+        )))"#;
+    let with_class = manifest
+        .replace(
+            "places: [],",
+            r#"places: [Open(param: "child", templates: 1, children: 1, retire: Delete)],"#,
+        )
+        .replace("    ))],\n)", &format!("    )), {child}],\n)"));
+    assert_ne!(with_class, manifest);
+    for (label, text, check) in [
+        (
+            "class",
+            with_class,
+            "cannot declare Place classes (`child`)",
+        ),
+        (
+            "recordings",
+            manifest.replace("recordings_days: None", "recordings_days: Some(7)"),
+            "cannot keep recordings (`recordings_days`)",
+        ),
+        (
+            "two regions",
+            manifest.replace(r#"["fr-par"]"#, r#"["fr-par", "nl-ams"]"#),
+            "multi-region",
+        ),
+    ] {
+        let refused = root.join(format!("{}.hcfg", label.replace(' ', "-")));
+        fs::write(&refused, text).unwrap();
+        let (res, _) = run_submit(&[
+            "deploy",
+            refused.to_str().unwrap(),
+            "--plan",
+            "--offline",
+            "--json",
+        ]);
+        let failure = res.expect_err(label);
+        assert_eq!(failure.field, Some("manifest"), "{label}");
+        let detail = failure.to_string();
+        assert!(detail.contains(check), "{label}: {detail}");
+        if label != "two regions" {
+            assert!(detail.starts_with("root `web`: "), "{label}: {detail}");
+        }
+    }
+
     // 4. --offline refuses invalid flag combinations and missing recipes in --code-store.
     let (res, _) = run_submit(&["deploy", direct_manifest.to_str().unwrap(), "--offline"]);
     assert_eq!(res.unwrap_err().field, Some("offline"));

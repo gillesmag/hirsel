@@ -1,0 +1,184 @@
+// 9408: what a root with a managed PITR archive may declare (fleet.md "Managed archive
+// enrollment"). The archive covers the root's own Store only and the root is seated on the
+// Fleet's one host, so Place classes, recordings and a spread over more than one region are
+// refused InvalidRetention, at creation and at each release, by a text that names the root
+// and the check. A spread over one region is accepted (platform-stack-archive-laws.hirsel).
+
+// The refused shape k of a root keeping 30 days of PITR history: 0 a Place class, 1
+// recordings, 2 a spread over two regions.
+fn refused_shape(name: String, k: u64) -> operator.Registration {
+    let mut spec = registration(name, "archive-\(name)")
+    spec.pitr_days = Some(30u32)
+    spec.desired = stack_archive_desired(name, Some(30u32))
+    if k == 0u64 {
+        spec.classes = [repos_class()]
+    } else if k == 1u64 {
+        spec.record = Some(operator.Record(dir: "/tapes", retention_s: 60u64))
+    } else {
+        spec.desired = stack_archive_spread_desired(name, Some(30u32), TWO_REGIONS)
+    }
+    spec
+}
+
+// The check refused shape k's text names.
+fn refused_check(k: u64) -> String {
+    if k == 0u64 {
+        return "cannot declare Place classes (`repos`)"
+    }
+    if k == 1u64 {
+        return "cannot keep recordings (`recordings_days`)"
+    }
+    "declares spread over 2 regions"
+}
+
+// Connection `conn` was refused InvalidRetention by a text that names root `control` and
+// refused shape k's check.
+fn shape_refused(r: Rig, conn: u64, k: u64, what: String) {
+    for frame in got_on(r, conn) {
+        if let ErrorAnswer(class, detail) = frame {
+            if class_bytes(class) != class_bytes(InvalidRetentionClass) {
+                let mut encoded = string.new()
+                std.hex.encode(mut encoded, class_bytes(class))
+                fail("\(what) refused with \(encoded) \(detail)")
+            }
+            if !string.starts_with(detail, "root `control`: ")
+                || !string.contains(detail, refused_check(k)) {
+                fail("\(what) was refused without naming control and its check: \(detail)")
+            }
+            return
+        }
+    }
+    fail("\(what) was not refused")
+}
+
+// A two-root Stack creating a plain PITR root `integrations` and a root `control` carrying
+// each refused shape in turn is refused whole: the text names `control` and the check, not
+// `integrations`, and neither root has a group or a request. `integrations` is admitted first, so each
+// Stack costs one lifecycle inspection before `control` is refused.
+@test
+fn stack_pitr_root_shapes_refuse_the_stack_by_root(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let ArchiveHostRig(
+        fx: take host_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+    ) = stack_archive_host(rnd, tasks, credential, 3u64)
+    let mut fx = take host_fx
+    for k in 0u64 .. 3u64 {
+        let mut roots: List[operator.StackRoot] = list.new()
+        let mut i = 0u64
+        for name in ["integrations", "control"] {
+            let spec = if name == "control" {
+                refused_shape(name, k)
+            } else {
+                let mut plain = registration(name, "archive-\(name)")
+                plain.pitr_days = Some(30u32)
+                plain.desired = stack_archive_desired(name, Some(30u32))
+                plain
+            }
+            let ask: operator.Ask = RegisterAsk(
+                request_id(800u64 + 10u64 * k + i),
+                take spec,
+                AttestedInput(image_two()),
+                list.new(),
+                list.new(),
+                must(subject_of(fx.h, name), "absence"),
+                false,
+            )
+            let frame = operator.ask_bytes(ask)
+            list.push(
+                mut roots,
+                operator.StackRoot(
+                    begin: clone(frame),
+                    intent_digest: digest_of(frame),
+                    dependencies: list.new(),
+                    job: false,
+                ),
+            )
+            i += 1u64
+        }
+        send(
+            mut fx,
+            410u64 + k,
+            StackSaveAsk(operator.StackPlan(
+                name: "pitr",
+                previous: None,
+                parallel: 2u64,
+                roots: take roots,
+            )),
+        )
+        shape_refused(fx, 410u64 + k, k, "the Stack with refused shape \(k)")
+        for j in 0u64 .. 2u64 {
+            let name = ["integrations", "control"][j]
+            if option.is_some(must(group_row(fx.h, name), "group"))
+                || option
+                    .is_some(must(
+                    request_row(fx.h, request_id(800u64 + 10u64 * k + j)),
+                    "request",
+                )) {
+                fail("\(name) was registered by a refused Stack")
+            }
+        }
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+// A release of an existing PITR root that adds each refused shape in turn is refused by a
+// text naming the root and the check, before any lifecycle inspection, and leaves the
+// root's archive intent and installed decision unchanged.
+@test
+fn stack_pitr_release_refuses_root_shapes(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: created_intent,
+        installed,
+    ) = stack_archive_single_root(rnd, tasks, credential, 3u64)
+    let mut fx = take init_fx
+    for k in 0u64 .. 3u64 {
+        let ask: operator.Ask = BeginAsk(
+            request_id(810u64 + k),
+            must(subject_of(fx.h, "control"), "existing root"),
+            AttestedBegin(image_three()),
+            list.new(),
+            list.new(),
+            refused_shape("control", k),
+            false,
+        )
+        send(mut fx, 480u64 + k, take ask)
+        shape_refused(fx, 480u64 + k, k, "the release with refused shape \(k)")
+        let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
+        let after = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
+        if plan_bytes(after) != plan_bytes(created_intent) {
+            fail("the refused release \(k) changed the archive intent")
+        }
+        if plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed {
+            fail("the refused release \(k) changed the installed archive decision")
+        }
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}

@@ -2621,6 +2621,9 @@ approves the class once, in the Hub's deploy decision. Each Place of the class i
 while live and no grant shared with the Hub or with another child ("Authority groups").
 The Hub holds the class as a `Places` entry grant and uses it through `places.ensure`,
 `places.remove` and `places.list` ([CAP-5](capabilities.md#cap-5-provider-operations)).
+A Hub with a managed PITR archive (`pitr_days`) declares no class: the archive covers the
+Hub's own Store only, so the registration is refused `InvalidRetention`
+([Managed archive enrollment](fleet.md#managed-archive-enrollment)).
 
 #### The class line
 

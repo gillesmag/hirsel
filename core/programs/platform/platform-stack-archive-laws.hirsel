@@ -59,15 +59,43 @@ fn stack_archive_refusal(r: Rig, conn: u64, what: String) {
 }
 
 fn stack_archive_desired(name: String, days: Option[u32]) -> Bytes {
+    stack_archive_spread_desired(name, days, "")
+}
+
+// The `spread` of a reviewed desired row, in the CLI's lowering of `Some(Regions([...]))`
+// (hirsel-data projects a case as {"case", "fields"}).
+const ONE_REGION: String =
+    "{\"case\":\"Some\",\"fields\":[{\"case\":\"Regions\",\"fields\":[[\"nl-ams\"]]}]}"
+
+const TWO_REGIONS: String =
+    "{\"case\":\"Some\",\"fields\":[{\"case\":\"Regions\",\"fields\":[[\"nl-ams\",\"fr-par\"]]}]}"
+
+// A reviewed desired row of root `name` keeping `days` of PITR history, whose Deploy
+// declares `spread` when it is not "".
+fn stack_archive_spread_desired(name: String, days: Option[u32], spread: String) -> Bytes {
     let keep = match days {
         Some(
             n,
         ) => "{\"case\":\"Some\",\"fields\":[{\"pitr_days\":{\"case\":\"Some\",\"fields\":[\(n)]},\"recordings_days\":{\"case\":\"None\",\"fields\":[]}}]}",
         None => "{\"case\":\"None\",\"fields\":[]}",
     }
+    let spread_field = if spread == "" {
+        ""
+    } else {
+        ",\"spread\":\(spread)"
+    }
     string.into_bytes(
-        "[\"hirsel.deploy.desired.v1\",{\"\(name)\":{\"package\":{\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":\(keep)}]}}}}]",
+        "[\"hirsel.deploy.desired.v1\",{\"\(name)\":{\"package\":{\"deploy\":{\"case\":\"Some\",\"fields\":[{\"keep\":\(keep)\(spread_field)}]}}}}]",
     )
+}
+
+// The desired row of a root of the two-root PITR Stack: `integrations` declares a spread
+// over one region, which a single-host Fleet seats on its host (9408).
+fn stack_archive_root_desired(name: String, days: Option[u32]) -> Bytes {
+    if name == "integrations" {
+        return stack_archive_spread_desired(name, days, ONE_REGION)
+    }
+    stack_archive_desired(name, days)
 }
 
 // A later Stack over both existing roots: root k a Begin of `images[k]` whose registration
@@ -85,7 +113,7 @@ fn stack_archive_release(
     for name in ["control", "integrations"] {
         let mut spec = registration(name, "archive-\(name)")
         spec.pitr_days = days[i]
-        spec.desired = stack_archive_desired(name, days[i])
+        spec.desired = stack_archive_root_desired(name, days[i])
         let ask: operator.Ask = BeginAsk(
             request_id(first + i),
             must(subject_of(r.h, name), "existing root"),
@@ -433,6 +461,7 @@ fn stack_archive_intents(r: Rig) -> List[ArchiveIntent] waits {
 // pitr_days on a new image and drops the other's on the image it runs commits each cutover
 // at revision 2, and the candidate is admitted and the request installed only on the
 // Place's receipt of the revision 2 decision.
+// 9408: `integrations` declares a spread over one region at creation and at each release.
 @test
 fn stack_pitr_roots_keep_their_archive_across_releases(
     rnd: Random,
@@ -529,7 +558,7 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         i += 1u64
         let mut spec = registration(name, "archive-\(name)")
         spec.pitr_days = Some(30u32)
-        spec.desired = stack_archive_desired(name, Some(30u32))
+        spec.desired = stack_archive_root_desired(name, Some(30u32))
         let id = request_id(600u64 + i)
         let ask: operator.Ask = RegisterAsk(
             clone(id),
@@ -942,12 +971,25 @@ fn stack_archive_single_begin(r: Rig, req_num: u64, days: Option[u32]) -> operat
     )
 }
 
-fn stack_archive_single_root(
+type ArchiveHostRig {
+    fx: Rig,
+    clock: Clock,
+    network: Net,
+    rights: operator.ArchiveCatalogRights,
+    cfg: Settings,
+    peer: Task[()],
+    sim: Task[()],
+    time: Task[()],
+}
+
+// A host enrolled in a Fleet with a bucket, its archive authority selected and its archive
+// inspector attached, whose lifecycle provider answers `expected_inspections` inspections.
+fn stack_archive_host(
     rnd: Random,
     tasks: Tasks,
     credential: Cred,
     expected_inspections: u64,
-) -> SingleArchiveRig waits {
+) -> ArchiveHostRig waits {
     let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
     let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
     let (network, take port) = provide.net(bytes 65536u64)
@@ -1034,6 +1076,35 @@ fn stack_archive_single_root(
     )
     let (take to, _inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
     attach_placement(mut fx.h, take to)
+    ArchiveHostRig(
+        fx: take fx,
+        clock,
+        network,
+        rights: take rights,
+        cfg: take cfg,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+    )
+}
+
+fn stack_archive_single_root(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+    expected_inspections: u64,
+) -> SingleArchiveRig waits {
+    let ArchiveHostRig(
+        fx: take host_fx,
+        clock,
+        network,
+        rights: take rights,
+        cfg: take cfg,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+    ) = stack_archive_host(rnd, tasks, credential, expected_inspections)
+    let mut fx = take host_fx
 
     let mut spec = registration("control", "archive-control")
     spec.pitr_days = Some(30u32)

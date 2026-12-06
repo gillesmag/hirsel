@@ -535,10 +535,7 @@ fn register_archive_admission(
     if let Some(policy) = registration_policy_refusal(h, spec, true) {
         return Error(take policy)
     }
-    match archive_register_intent(h, request, spec, input) {
-        Ok(take selection) => Ok(take selection),
-        Error(class) => Error((class, archive_refusal_text(class))),
-    }
+    archive_register_intent(h, request, spec, input)
 }
 
 // The policy admission of a release for an existing group, shared by Begin and both Stack
@@ -587,8 +584,8 @@ fn edit_policy_refusal(
     let Some(decision) = settled else {
         return Some((BusyClass, "the group's archive is still being installed"))
     }
-    if let Some(class) = archive_spec_refusal(spec) {
-        return Some((class, "a managed archive keeps the release's retention constraints"))
+    if let Some(why) = archive_spec_refusal(spec) {
+        return Some((InvalidRetentionClass, take why))
     }
     let scope = match committed_archive_scope(h) {
         Ok(Some(take found)) => take found,
@@ -638,14 +635,37 @@ fn edit_policy_refusal(
     None
 }
 
-// The registration shapes a managed archive cannot serve, for a creation and each release.
-fn archive_spec_refusal(spec: operator.Registration) -> Option[operator.Class] {
-    if option.is_some(spec.record)
-        || list.len(spec.classes) != 0u64
-        || requires_archive_region(spec) {
-        return Some(InvalidRetentionClass)
+// The registration shapes a managed archive cannot serve, for a creation and each release
+// (fleet.md "Managed archive enrollment"). The archive covers the root's own Store only, so
+// Place classes and recordings are refused; the Place is seated on this Fleet's one host,
+// so a spread over more than one region is refused. Each text names the root and the check.
+fn archive_spec_refusal(spec: operator.Registration) -> Option[String] {
+    let root = "root `\(spec.name)`"
+    if list.len(spec.classes) != 0u64 {
+        let mut quoted: List[String] = list.new()
+        for line in spec.classes {
+            list.push(mut quoted, "`\(line.param)`")
+        }
+        let mut params = string.new()
+        string.join(mut params, quoted, ", ")
+        return Some(
+            "\(root): a root with a managed PITR archive cannot declare Place classes (\(params)): the archive covers only the root's own Store, so a restore would miss every class child's Store; remove the `places` classes, or register the root without `pitr_days`",
+        )
     }
-    None
+    if option.is_some(spec.record) {
+        return Some(
+            "\(root): a root with a managed PITR archive cannot keep recordings (`recordings_days`): its Place is Bucket-seated, and a Bucket seat has no recording build; remove `recordings_days`, or register the root without `pitr_days`",
+        )
+    }
+    match archive_spread_regions(spec) {
+        Some(1u64) => None,
+        Some(
+            n,
+        ) => Some(
+            "\(root): a root with a managed PITR archive declares spread over \(n) regions; this Fleet seats it on one host and archives it to the one Fleet bucket; declare one region or no spread",
+        ),
+        None => Some("\(root): the spread of the reviewed desired row cannot be read"),
+    }
 }
 
 fn archive_intent(h: Host, incarnation: u64) -> Result[Option[ArchiveIntent], Refused] waits {
@@ -653,18 +673,33 @@ fn archive_intent(h: Host, incarnation: u64) -> Result[Option[ArchiveIntent], Re
     st(store.get(reader, store.snapshot(h.db), h.t.archive_intents, incarnation))
 }
 
+// Register's reviewed archive selection for a root with pitr_days, or none without it. A
+// refusal gives its class and operator text.
 fn archive_register_intent(
     h: Host,
     request: Bytes,
     spec: operator.Registration,
     input: operator.Input,
-) -> Result[Option[ArchiveIntent], operator.Class] waits {
+) -> Result[Option[ArchiveIntent], (operator.Class, String)] waits {
     let Some(days) = spec.pitr_days else {
         return Ok(None)
     }
-    if let Some(class) = archive_spec_refusal(spec) {
-        return Error(class)
+    if let Some(why) = archive_spec_refusal(spec) {
+        return Error((InvalidRetentionClass, take why))
     }
+    match archive_register_selection(h, request, spec, input, days) {
+        Ok(take intent) => Ok(Some(take intent)),
+        Error(class) => Error((class, archive_refusal_text(class))),
+    }
+}
+
+fn archive_register_selection(
+    h: Host,
+    request: Bytes,
+    spec: operator.Registration,
+    input: operator.Input,
+    days: u32,
+) -> Result[ArchiveIntent, operator.Class] waits {
     if let RecoveredInput(_) = input {
         return Error(InvalidRetentionClass)
     }
@@ -704,22 +739,46 @@ fn archive_register_intent(
     )
     let target = registered_row(spec, counts.next_incarnation)
     let verified = verify_archive_open(h, spec.pitr_days, target, take opening)?
-    Ok(Some(ArchiveIntent(request: clone(request), opening: take verified)))
+    Ok(ArchiveIntent(request: clone(request), opening: take verified))
 }
 
-fn requires_archive_region(spec: operator.Registration) -> bool {
+// The number of regions the reviewed desired row spreads the root over: 1 for no spread,
+// since the Place is then seated on the Fleet's one host. None when the spread cannot be
+// read, which refuses: only `None` and `Some(Regions([...]))` of text regions are read.
+fn archive_spread_regions(spec: operator.Registration) -> Option[u64] {
     let member = member_desired(spec.name, spec.desired)
     let Ok(text) = string.from_utf8(take member) else {
-        return true
+        return None
     }
     region r {
         let Ok(parsed) = std.json.parse(r, text) else {
-            return true
+            return None
         }
         let Some(spread) = std.json.pointer(parsed, "/package/deploy/fields/0/spread") else {
-            return false
+            return Some(1u64)
         }
-        !desired_case(spread, "None", 0u64)
+        if desired_case(spread, "None", 0u64) {
+            return Some(1u64)
+        }
+        let Some(regions) = std.json.pointer(spread, "/fields/0") else {
+            return None
+        }
+        if !desired_case(spread, "Some", 1u64) || !desired_case(regions, "Regions", 1u64) {
+            return None
+        }
+        let Some(Arr(names)) = std.json.pointer(regions, "/fields/0") else {
+            return None
+        }
+        for name in names {
+            if option.is_none(std.json.as_text(name)) {
+                return None
+            }
+        }
+        let n = seq.len(names)
+        if n == 0u64 {
+            return None
+        }
+        Some(n)
     }
 }
 

@@ -797,8 +797,8 @@ fn create_approved(
         ArchiveIntent,
     ] = match archive_register_intent(h, d, spec, requested) {
         Ok(take selection) => take selection,
-        Error(class) => {
-            refuse(mut h, conn, class, archive_refusal_text(class))
+        Error((class, why)) => {
+            refuse(mut h, conn, class, why)
             return
         },
     }

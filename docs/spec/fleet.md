@@ -1763,6 +1763,15 @@ control Store after the enrolled Catalog attests its committed attachment and
 bucket owner. The attachment epoch identifies the archive binding. The Place
 Store's writer epoch fences its live writer.
 
+A managed archive covers the root's own Store only. A root with `pitr_days`
+that declares `places` classes is refused `InvalidRetention`, because a restore
+would miss every class child's Store; one that declares `recordings_days` is
+refused too, because its Place is Bucket-seated and a Bucket seat has no
+recording build. Its `spread` selects where the Place may be seated and never
+where the archive is kept, which is always the Fleet bucket: a single-host
+Fleet accepts a spread over one region and refuses more. Each refusal names the
+root and the check, at creation and at every release.
+
 The Catalog checks lifecycle under the enrolled owner with the founder's
 inspection credential. Fleet signs the binding for the selected assignment and
 serving generation. After that generation reports `PlaceOpened`, the Catalog
@@ -1783,8 +1792,9 @@ policy decision is the one installed through Fleet above. Every serving
 generation that opens the Store takes the same path to its archive: the
 creation's first start, a wake, a restart, a release's cutover candidate
 (also when a Catalog restart resumes the cutover) and a control cut's first
-serving start. A group with a managed archive has no capture generation, and
-capture is refused.
+serving start. A group with a managed archive has no capture generation and
+keeps no recordings: capture is refused, and so is a registration or release
+that declares `recordings_days`.
 
 1. The Catalog writes the incarnation's archive launch plan: the intent's
    binding aimed at the Store the incarnation already has, the serving cut

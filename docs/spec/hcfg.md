@@ -775,7 +775,7 @@ The checked root refuses cycles, unknown or mismatched references, conflicting
 serving names and invalid route limits. Each HTTP route selects a served hostname
 and path, an exposure, optional body, concurrency and rate limits, and response
 headers. Class templates and prerequisite jobs retain distinct roles in the
-desired catalog. Single-host deployments accept declared PITR retention and single-region spread, and refuse multi-region spread until a multi-region Fleet can apply it. Each region label is a nonblank single line of at most 128 UTF-8 bytes. A Place may serve HTTP and TURN on distinct SNI names. For example,
+desired catalog. Single-host deployments accept declared PITR retention and single-region spread, together or apart, and refuse multi-region spread until a multi-region Fleet can apply it. `spread` selects where the Place may be seated and never where its archive is kept: a managed archive is always in the Fleet bucket. A managed PITR archive covers the root's own Store only, so a root that has one is refused `InvalidRetention` if it declares `places` classes or `recordings_days`. Each region label is a nonblank single line of at most 128 UTF-8 bytes. A Place may serve HTTP and TURN on distinct SNI names. For example,
 `serve: Some([Http(["media.example.org"]), Turn(["turn.example.org"], 14400)])`
 selects the same owner for signaling and the four-hour TURN binding. The edge
 sends PROXY v2 to its loopback listener. Exact hostnames default to TLS-ALPN-01

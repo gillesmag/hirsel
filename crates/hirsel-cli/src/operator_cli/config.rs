@@ -735,6 +735,27 @@ impl Declaration {
                 retention_s: u64::from(days) * 86400,
             });
         settings.finish()?;
+        // The host refuses these shapes InvalidRetention (fleet.md "Managed archive
+        // enrollment"): a managed archive covers the root's own Store only.
+        if pitr_days.is_some() {
+            if !classes.is_empty() {
+                let params = classes
+                    .iter()
+                    .map(|c| format!("`{}`", c.param))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "root `{name}`: a root with a managed PITR archive cannot declare Place classes ({params}): the archive covers only the root's own Store, so a restore would miss every class child's Store; remove the `places` classes, or register the root without `pitr_days`"
+                )
+                .into());
+            }
+            if record.is_some() {
+                return Err(format!(
+                    "root `{name}`: a root with a managed PITR archive cannot keep recordings (`recordings_days`): its Place is Bucket-seated, and a Bucket seat has no recording build; remove `recordings_days`, or register the root without `pitr_days`"
+                )
+                .into());
+            }
+        }
         use crate::operator::{StackCondition, StackDependency};
         let mut dependencies = Vec::new();
         for condition in deploy.readiness.into_iter().flatten() {
