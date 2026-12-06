@@ -401,6 +401,55 @@ fn arch_select_signed(mut r: Rig, rnd: Random, name: String, conn: u64) -> Archi
     plan
 }
 
+// An S3 client on the archive sink of `opening`, independent of every Runner's.
+fn arch_head_reader(
+    s3_net: Net,
+    tasks: Tasks,
+    clock: Clock,
+    rnd: Random,
+    opening: store.ArchiveOpen,
+) -> s3.Client waits {
+    let sink = view opening.binding.sink
+    let key = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let bucket = s3.Bucket(
+        endpoint: string.from(sink.endpoint),
+        aws_region: string.from(sink.aws_region),
+        bucket: string.from(sink.bucket),
+        prefix: string.from(sink.prefix),
+        style: Path,
+    )
+    let creds = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key, "")
+    let due = std.clock.deadline_after_ms(host.mono_ns(clock), 30000u64)
+    result
+        .unwrap(s3.start(
+        s3_net,
+        tasks,
+        take bucket,
+        take creds,
+        None,
+        System,
+        clock,
+        rnd,
+        s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+        due,
+    ))
+}
+
+// The archive head of `parent` and its tag, read through `reader`.
+fn arch_head(mut reader: s3.Client, parent: store.StoreId, dir: Dir) -> store.ArchiveReview waits {
+    match store.review_archive(mut reader, parent, DescribeArchive, dir, 30000u64) {
+        Ok(take review) => take review,
+        Error(_) => fail("the archive head could not be read"),
+    }
+}
+
+fn arch_proof_bytes(proof: store.ArchivePolicyDecisionProof) -> Bytes {
+    let co: std.codec.Codec[store.ArchivePolicyDecisionProof] = std.codec.of()
+    let mut out: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut out, proof))
+    out
+}
+
 // 9382 (2d): Exercises the real Runner (not the stack_archive_opened stub) across genesis
 // archive open, policy decision installation, real export/prepare/import/cutover, and the
 // real candidate Runner's archived open under `Existing(store_id)` accepted by the Catalog.
@@ -412,6 +461,36 @@ fn stack_pitr_real_runner_candidate_open(
     telemetry: Telemetry,
     credential: Cred,
 ) -> Result[(), ()] waits {
+    real_runner_cutover(rnd, tasks, dir, telemetry, credential, Some(30u32))
+}
+
+// 9403 (5): A release that takes `pitr_days` 30 -> 7 installs revision 2 through the real
+// candidate Runner's archive writer before the candidate is accepted or routed.
+// bug: the stub accepts what the real head loop refuses, or the install bypasses the
+// serving writer's ship-access check, or the candidate serves before the head holds r+1.
+// oracle: an independent read of the archive head after the receipt holds the law's own
+// r+1 proof as `installed` and its r proof as the one residual's `began`, under the
+// receipt's tag; a later decision after acceptance leaves that head unchanged.
+@test
+fn stack_pitr_real_runner_installs_policy_before_serving(
+    rnd: Random,
+    tasks: Tasks,
+    dir: Dir,
+    telemetry: Telemetry,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    real_runner_cutover(rnd, tasks, dir, telemetry, credential, Some(7u32))
+}
+
+fn real_runner_cutover(
+    rnd: Random,
+    tasks: Tasks,
+    dir: Dir,
+    telemetry: Telemetry,
+    credential: Cred,
+    days: Option[u32],
+) -> Result[(), ()] waits {
+    let changed = days != Some(30u32)
     let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
     let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
     let (s3_net, take s3_port) = provide.net(bytes 65536u64)
@@ -448,7 +527,15 @@ fn stack_pitr_real_runner_candidate_open(
     let peer = task.spawn(
         tasks,
         bytes 1048576u64,
-        (take listener, clock, 4u64),
+        (
+            take listener,
+            clock,
+            if changed {
+                5u64
+            } else {
+                4u64
+            },
+        ),
         stack_archive_provider_n,
     )
     let mut cfg = settings(Some(4u64), Some(1000u64))
@@ -657,9 +744,9 @@ fn stack_pitr_real_runner_candidate_open(
     let created_intent = option.unwrap(must(archive_intent(fx.h, g1.incarnation), "intent"))
     let installed_decision = plan_bytes(stack_archive_decision(fx, created_intent.opening))
 
-    // Release 2 (image_three keeping pitr_days = Some(30)): drive Describe/Snapshot/Preview/
+    // Release 2 (image_three with pitr_days = `days`): drive Describe/Snapshot/Preview/
     // Export/Prepare/Import against REAL Runner gen 1 and real describe/prepare helpers.
-    let rel_ask = stack_archive_single_begin(fx, 740u64, Some(30u32))
+    let rel_ask = stack_archive_single_begin(fx, 740u64, days)
     let mut pending_reqs: List[launcher.Request] = list.new()
     let before_rel = list.len(fx.asked)
     send(mut fx, 480u64, take rel_ask)
@@ -749,6 +836,10 @@ fn stack_pitr_real_runner_candidate_open(
     assert(serving_gen(cand_child) == 2u64)
     let expected_id = store.StoreId(hi: ready1.store_hi, lo: ready1.store_lo)
     assert(plan2.opening.binding.target == Existing(expected_id))
+    let r_next = store.ArchiveRetentionPolicy(revision: 2u64, pitr_days: days)
+    if changed && plan2.opening.policy != r_next {
+        fail("the policy cutover's candidate selection does not carry revision 2")
+    }
     let mut cutover_cmd: Option[runner.HostCommand] = None
     for idx in before_sel2 .. list.len(fx.asked) {
         if let Command(_, HostCutover(a, d, p, r)) = fx.asked[idx] {
@@ -828,7 +919,9 @@ fn stack_pitr_real_runner_candidate_open(
             accepted2 = true
         }
     }
-    assert(accepted2)
+    if accepted2 == changed {
+        fail("Catalog's acceptance of real Runner candidate gen 2 on its open was wrong")
+    }
     old_says(mut fx, old_child, take cut_reply)
     finish(mut fx, old_child, Code(0i32), Some(None))
     if run_gen(fx.h, "control") != Some(2u64) || option.is_some(cut_of(fx.h, "control")) {
@@ -839,9 +932,108 @@ fn stack_pitr_real_runner_candidate_open(
         fail("Catalog group row after real Runner cutover missed activation 2 or StoreId")
     }
     let after_intent = option.unwrap(must(archive_intent(fx.h, g2.incarnation), "intent"))
-    if plan_bytes(after_intent) != plan_bytes(created_intent)
-        || plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed_decision {
-        fail("real Runner candidate open changed the archive intent or installed decision")
+    if plan_bytes(stack_archive_decision(fx, created_intent.opening)) != installed_decision {
+        fail("real Runner candidate open changed the revision 1 decision")
+    }
+    if !changed && plan_bytes(after_intent) != plan_bytes(created_intent) {
+        fail("real Runner candidate open changed the archive intent")
+    }
+    if changed {
+        let release = request_id(740u64)
+        if after_intent.opening.policy != r_next
+            || !awaits_receipt(fx, release)
+            || candidate_admitted(fx, cand_child) != (false, false)
+            || launcher.routes_to(fx.f, cand_child) {
+            fail("commit of the policy cutover did not leave revision 2 waiting for its receipt")
+        }
+        let before_proof2 = list.len(fx.asked)
+        let decision2 = stack_archive_prove(mut fx, rnd, after_intent.opening, 495u64)
+        let mut sent2: Option[store.ArchivePolicyDecisionProof] = None
+        for idx in before_proof2 .. list.len(fx.asked) {
+            if let Command(c, HostArchivePolicy(p)) = fx.asked[idx] {
+                if launcher.same_child(c, cand_child) {
+                    sent2 = Some(clone(p))
+                }
+            }
+        }
+        let Some(take proof2) = take sent2 else {
+            fail("the Catalog did not ask the candidate to install revision 2")
+        }
+        if proof2.decision != decision2
+            || decision2.request != release
+            || decision2.policy != r_next {
+            fail("the candidate was asked to install a decision other than the release's r+1")
+        }
+        arch_send_cmd(mut cand_out, HostArchivePolicy(clone(proof2)))
+        let installed_reply = arch_read_reply(mut cand_in)
+        let PlaceArchivePolicy(Ok(receipt2)) = view installed_reply else {
+            match view installed_reply {
+                PlaceArchivePolicy(
+                    Error(why),
+                ) => fail("real Runner candidate refused revision 2 over revision 1: \(why)"),
+                _ => fail("real Runner candidate did not answer its revision 2 install"),
+            }
+        }
+        let receipt = clone(receipt2)
+        // Nothing routes to the candidate until the Catalog holds the receipt.
+        if candidate_admitted(fx, cand_child) != (false, false)
+            || launcher.routes_to(fx.f, cand_child) {
+            fail("the candidate was admitted before the Catalog took its policy receipt")
+        }
+        let mut reader = arch_head_reader(s3_net, tasks, clock, rnd, after_intent.opening)
+        let head = arch_head(mut reader, expected_id, dir)
+        let Some(record) = view head.head.protection else {
+            fail("the archive head lost its managed protection")
+        }
+        let installed_bytes = arch_proof_bytes(proof2)
+        if record.installed != Some(clone(installed_bytes))
+            || list.len(record.residuals) != 1u64
+            || record.residuals[0u64].began != arch_proof_bytes(proof)
+            || record.residuals[0u64].ended != installed_bytes {
+            fail("the head does not hold revision 2 with revision 1's window as its residual")
+        }
+        let mut tag: Bytes = list.new()
+        s3.push_tag(mut tag, head.tag)
+        if tag != receipt.head_etag || head.head.rev != receipt.head_revision {
+            fail("the policy receipt does not name the head that holds revision 2")
+        }
+        let before_accept2 = list.len(fx.asked)
+        old_says(mut fx, cand_child, PlaceArchivePolicy(Ok(clone(receipt))))
+        let mut accepted_late = false
+        for idx in before_accept2 .. list.len(fx.asked) {
+            if let Command(c, HostStoreAccepted) = fx.asked[idx] {
+                if launcher.same_child(c, cand_child) {
+                    arch_send_cmd(mut cand_out, HostStoreAccepted)
+                    accepted_late = true
+                }
+            }
+        }
+        if !accepted_late
+            || !installed_with(fx, release, clone(receipt))
+            || !launcher.routes_to(fx.f, cand_child) {
+            fail("the receipt did not admit the candidate and install the release")
+        }
+        // An accepted Store takes no further decision, even a newer one Fleet signed.
+        let mut decision3 = clone(decision2)
+        decision3.policy = store.ArchiveRetentionPolicy(revision: 3u64, pitr_days: Some(1u32))
+        let signature3 = fleet_signed_by_key(rnd, store.archive_policy_decision_message(decision3))
+        arch_send_cmd(
+            mut cand_out,
+            HostArchivePolicy(store.ArchivePolicyDecisionProof(
+                decision: take decision3,
+                signature: take signature3,
+            )),
+        )
+        let late = arch_read_reply(mut cand_in)
+        let PlaceArchivePolicy(Error(_)) = view late else {
+            fail("the accepted candidate answered a later policy decision without refusing it")
+        }
+        let after = arch_head(mut reader, expected_id, dir)
+        let mut after_tag: Bytes = list.new()
+        s3.push_tag(mut after_tag, after.tag)
+        if after_tag != tag || after.head.rev != head.head.rev {
+            fail("a decision after acceptance changed the archive head")
+        }
     }
     let _ = channel.try_send(cand_stop, ())
     let _ = result.unwrap(task.join(take cand_job))
