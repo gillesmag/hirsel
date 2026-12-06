@@ -1,12 +1,16 @@
 pub type Health = status.Health
+pub type Duty = status.Duty
+pub type OwedCause = status.OwedCause
+pub type Owed = status.Owed
 
-fn reclaim_state(db: Db) -> object_writer.ReclaimFailures {
+// The object journal task's owed duties (§1.16); none off Bucket.
+fn journal_owed_state(db: Db) -> object_writer.JournalOwed {
     if let Some(connection) = db.disk {
         if let ObjectBackend(writer) = connection.backend {
-            return object_writer.reclaims(writer)
+            return object_writer.journal_owed(writer)
         }
     }
-    object_writer.ReclaimFailures(count: 0, pending: false)
+    object_writer.no_journal_owed()
 }
 
 pub fn health(db: Db) -> Health {
@@ -17,7 +21,7 @@ pub fn health(db: Db) -> Health {
     }
     match journal_poison(db) {
         Some(problem) => Poisoned(problem),
-        None => Ok(0),
+        None => Ok,
     }
 }
 

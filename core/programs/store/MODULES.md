@@ -254,9 +254,9 @@ Rules for reading the table:
 | 98 | `store-sim-levels.hirsel` | 11/20 | `object_writer` (L9) | `SimLevels`, `LevelWorld`, `LevelSync`, `LevelUntil`, `LevelHold`, `LevelKind`, `LevelEvent`, `level_world`, `level_sync`, `level_mark`, `level_log` | — | — |
 | 99 | `store-object-writer.hirsel` | 4/20 | `object_writer` (L9) | `Refusal`, `open_authority`, `claim_of`, `fresh_snapshot` | `log_directory`, `object_writer_healthy`, `object_writer_open`, `object_state`, `object_cut_due`, `open_object_writer`, `object_stream_close`, `object_cut_close`, `take_object_journal`, `take_object_journal_with`, `object_cut_state`, `object_cut_work` | — |
 | 100 | `store-levels.hirsel` | 6/3 | `object_writer` (L9) | `Level`, `levels`, `level`, `durable_at`, `Position`, `position` | `store_level_name`, `weak_covered`, `durable_weak` | — |
-| 101 | `store-health.hirsel` | 3/10 | `object_writer` (L9) | `Health`, `health`, `on_unhealthy` | `reclaim_state` | — |
+| 101 | `store-health.hirsel` | 3/10 | `object_writer` (L9) | `Health`, `health`, `on_unhealthy` | `journal_owed_state` | — |
 | 102 | `store-attention.hirsel` | 7/6 | `store` (unchanged) | `Accounts`, `accounts`, `IndexDrift`, `IndexReport`, `Attention`, `attention`, `attention_mark` | — | — |
-| 103 | `store-health-types.hirsel` | 2/0 | `status` (unchanged) | `Health`, `StreamLatch` | — | — |
+| 103 | `store-health-types.hirsel` | 5/0 | `status` (unchanged) | `Health`, `StreamLatch`, `Duty`, `OwedCause`, `Owed` | — | — |
 | 104 | `store-followers.hirsel` | 13/30 | `object_writer` (L9) | `Authority`, `log_authority`, `Followers`, `followers`, `Follower`, `follower`, `follower_branch`, `snapshot_follower`, `applied`, `catch_up`, `fresh`, `at_least`, `follower_floor` | — | — |
 | 105 | `store-follower-service.hirsel` | 7/17 | `object_writer` (L9) | `FollowerService`, `FollowerOwner`, `FollowerSlot`, `follower_service`, `follower_owner`, `close_follower_service`, `follower_slot` | — | — |
 | 106 | `store-object-follower.hirsel` | 5/10 | `object_writer` (L9) | `object_authority`, `sim_authority`, `Claim`, `HeadView`, `follower_head` | — | — |
@@ -522,7 +522,7 @@ L2 adds the root-owned follower list described in §3.5. Replacing or deleting a
 | 1 | `workers` | `Option[s3.Workers]` | `ObjectWriterState` | Upload worker pool. |
 | 2 | `tasks` | `Tasks` | **Consolidated into `DiskState.tasks`** | The same capability; it is not duplicated. |
 | 3 | `health` | `Latest[Health]` | `ObjectWriterState` | Holds root `Health` from `"status"`, which the lower module may name. |
-| 4 | `reclaims` | `Latest[ReclaimFailures]` | `ObjectWriterState` | |
+| 4 | `owed` | `Latest[JournalOwed]` | `ObjectWriterState` | Reclaim and HeadPoll owed work (STORE-SPEC §1.16). |
 | 5 | `unhealthy` | `Option[Receiver[()]]` | `ObjectWriterState` | Handed out once by `on_unhealthy`. |
 | 6 | `export_lifetime` | `Option[Sender[()]]` | `ObjectWriterState` | Cleared by `forget_import` through an owner operation. |
 | 7 | `watch` | `Option[Task[()]]` | `ObjectWriterState` | |

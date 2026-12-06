@@ -494,6 +494,64 @@ fn disk_test_db_refusal(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(),
     }
 }
 
+// L-OW2 Cut, beside L28. A due cut that `tend` runs is refused for room: it
+// owes Cut as Capacity, a commit beside it pays nothing and moves no mark,
+// and the next cut that installs pays it. An explicit `checkpoint` refused
+// above returns its refusal to its caller instead.
+fn disk_law_owed_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let mut options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    options.resident_limit = 2097152 + 1048639
+    options.pack_bytes = 512
+    // The large row makes a cut due (since >= checkpoint_bytes) without the
+    // commit relieving it (U < 2 x checkpoint_bytes, TEND-6).
+    options.checkpoint_bytes = 1000000
+    let mut db = open_funded(tasks, d, c, r, options)?
+    let _ = law_table(mut db, "large", std.codec.key_u64(), std.codec.of_string())?
+    let t = table(mut db, "large", std.codec.key_u64(), std.codec.of_string())?
+    let (_, opened) = attention_mark(db)
+    let mut raw: Bytes = list.with_capacity(1048566)
+    list.fill(mut raw, 1048566, 97u8)
+    let large = string.from_utf8(take raw) ?=> |_| Missing("row")
+    let Committed(_) = run(
+        mut db,
+        None,
+        (copy_env(t), copy_env(large)),
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env.0, 1, call_env.1)
+        },
+    )? else {
+        fail("L-OW2 Cut: the large row did not commit")
+    }
+    let _ = owed_law_check(db, None, opened, false)?
+    let squeezed = bound bytes 524288 {
+        tend_until_idle(mut db)
+    }
+    match take squeezed {
+        Ok(Error(Full(_))) => (),
+        _ => fail("L-OW2 Cut: the due cut was not refused for room"),
+    }
+    let refused = owed_law_check(db, Some(Cut), opened, true)?
+    let Committed(_) = run(
+        mut db,
+        None,
+        t,
+        fn(mut tx, call_env) -> Result[(), Error] {
+            put(mut tx, call_env, 2, "small")
+        },
+    )? else {
+        fail("L-OW2 Cut: the small row did not commit")
+    }
+    let kept = owed_law_check(db, Some(Cut), refused, false)?
+    let _ = checkpoint(mut db)?
+    let _ = owed_law_check(db, None, kept, true)?
+    close(take db)
+}
+
+@test
+fn disk_test_owed_cut(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    disk_law_owed_cut(disk_test_directory(d), c, r, tasks)
+}
+
 // base and rows, as one schema commit.
 fn schema_refusal_tables(mut db: Db) -> Result[Ticket, Error] waits {
     let mut d = declare(db, Migrate)?

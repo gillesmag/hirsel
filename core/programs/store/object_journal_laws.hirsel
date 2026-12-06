@@ -250,7 +250,7 @@ fn object_fresh_holder_law(
     if version(initial) != 0 {
         fail("304 altered the holder's durable snapshot")
     }
-    if let Ok(0) = health(writer) {} else {
+    if let Ok = health(writer) {} else {
         fail("unchanged HEAD altered writer health")
     }
     let successor_client = bucket_law_client_with(sim, tasks, "s3.test", 2, true)?
@@ -454,9 +454,10 @@ fn journal_turn(db: Db) -> Result[bool, Error] waits {
     Ok(pending)
 }
 
-// The bucket drops every attempt of the first DELETE of a dead entry, so
-// the first reclaim pass fails. The pass must stay pending and run again on
-// the journal's next turn, without another cut.
+// The bucket drops every attempt of the first two DELETE passes of a dead
+// entry, so both fail. The pass must stay pending and run again on the
+// journal's next turn, without another cut, and `Attention.owed` lists
+// Reclaim from the first failure until the third pass succeeds.
 fn object_reclaim_retry_law(
     c: Clock,
     r: Random,
@@ -499,29 +500,30 @@ fn object_reclaim_retry_law(
         mut workspace.compare,
         deadline,
     ))?
+    let (_, opened) = attention_mark(writer)
     let _ = law_table(mut writer, "kept", std.codec.key_u64(), std.codec.of_u64())?
     result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", orphan, RECLAIM_DELETE_ATTEMPTS))
     if !journal_turn(writer)? {
         fail("the journal dropped a reclaim whose delete failed")
     }
-    let failed = attention(writer)?
-    if failed.reclaim_failures != 1 {
-        fail("the failed reclaim pass was not counted once")
+    // L-OW2 Reclaim: the failed pass owes Reclaim, and the commit beside it
+    // pays nothing.
+    let failed = owed_law_check(writer, Some(Reclaim), opened, true)?
+    result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", orphan, 2 * RECLAIM_DELETE_ATTEMPTS))
+    if !journal_turn(writer)? {
+        fail("the journal dropped a reclaim whose second delete failed")
     }
-    if !failed.reclaim_pending {
-        fail("attention did not report the failed reclaim as pending")
-    }
-    result.unwrap(s3.sim.requested(sim.endpoint, "DELETE", orphan, RECLAIM_DELETE_ATTEMPTS + 1))
+    let repeated = owed_law_check(writer, Some(Reclaim), failed, false)?
+    result.unwrap(s3.sim.requested(
+        sim.endpoint,
+        "DELETE",
+        orphan,
+        2 * RECLAIM_DELETE_ATTEMPTS + 1,
+    ))
     if journal_turn(writer)? {
         fail("the retried reclaim stayed pending")
     }
-    let retried = attention(writer)?
-    if retried.reclaim_failures != 1 {
-        fail("the retried reclaim pass was counted as a failure")
-    }
-    if retried.reclaim_pending {
-        fail("attention still reports the retried reclaim as pending")
-    }
+    let _ = owed_law_check(writer, None, repeated, true)?
     let _ = failure_result_from_rep(history.history_fetch(
         mut witness,
         "head",
@@ -553,7 +555,7 @@ fn bucket_test_m2_reclaim_retry(c: Clock, r: Random, tasks: Tasks) -> Result[(),
             method: "DELETE",
             key: clone(orphan),
             from: 1,
-            count: RECLAIM_DELETE_ATTEMPTS,
+            count: 2 * RECLAIM_DELETE_ATTEMPTS,
             until: At(0),
             then: Drop,
         ),
@@ -575,6 +577,140 @@ fn bucket_test_m2_reclaim_retry(c: Clock, r: Random, tasks: Tasks) -> Result[(),
         if !list.contains(deleted, name) || map.contains(report.objects, name) {
             fail("a dead object of the failed pass survived its retry")
         }
+    }
+    Ok(())
+}
+
+// L-OW2 (STORE-SPEC §1.16): the cause each Place case injects. One arm per
+// duty and no wildcard, so a new duty does not compile without its case.
+fn owed_law_entry(duty: Duty, seen: Owed) -> bool {
+    match duty {
+        // Every DELETE attempt of the pass dropped by the bucket.
+        Reclaim => match (seen.duty, seen.cause) {
+            (Reclaim, Transient) => true,
+            _ => false,
+        },
+        // A cut quantum refused for room (L28).
+        Cut => match (seen.duty, seen.cause) {
+            (Cut, Capacity) => true,
+            _ => false,
+        },
+        // A retained source entry missing inside the floor (L-A3).
+        Archive => match (seen.duty, seen.cause) {
+            (Archive, Corrupt) => true,
+            _ => false,
+        },
+        // An idle poll the bucket answered 403 AccessDenied.
+        HeadPoll => match (seen.duty, seen.cause) {
+            (HeadPoll, Permanent) => true,
+            _ => false,
+        },
+    }
+}
+
+// L-OW2: `db` owes exactly `owes`, for the cause its case injected (O1, O2),
+// and the owed mark moved from `before` exactly when `moved` (O5). Returns
+// the mark.
+fn owed_law_check(db: Db, owes: Option[Duty], before: u64, moved: bool) -> Result[u64, Error] {
+    let seen = attention(db)?.owed
+    let listed = match owes {
+        Some(duty) => list.len(seen) == 1 && owed_law_entry(duty, seen[0u64]),
+        None => list.len(seen) == 0,
+    }
+    if !listed {
+        fail("L-OW2: attention did not list exactly the duty the fault left owed")
+    }
+    let (_, mark) = attention_mark(db)
+    if (mark != before) != moved {
+        fail("L-OW2: the owed mark moved other than on a record or a clear")
+    }
+    Ok(mark)
+}
+
+// The first held GET of `head` the witness meets; the writer's idle polls
+// meet the other two.
+const OWED_POLL_FROM: u64 = 64
+
+// L-OW2 HeadPoll. Two idle polls the bucket denies leave HeadPoll owed as
+// Permanent, the repeat with no edge, and the next poll that answers pays it.
+fn object_owed_head_poll_law(
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+    sim: s3.bucket.Bucket,
+) -> Result[(), Error] waits {
+    let client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
+    let mut witness = bucket_law_client_lanes(sim, tasks, "s3.test", 2, true, 1)?
+    let mut options = object_law_options(1)
+    options.group_bytes = 65536
+    // No timer poll lands among the held reads.
+    options.head_poll_ms = 600000
+    let mut writer = open_authority_funded(
+        tasks,
+        object_authority(take client, "bucket", BUCKET_LAW_OP_MS),
+        c,
+        r,
+        options,
+    )
+        ?=> |Refusal(error: take problem, ..)| take problem
+    let (_, opened) = attention_mark(writer)
+    let deadline = s3.deadline_after_ms(witness, BUCKET_LAW_OP_MS)
+    let mut workspace = failure_result_from_rep(history.history_buffers(65536))?
+    let mut reached = false
+    for _ in 0u64 .. OWED_POLL_FROM {
+        match history.history_fetch(mut witness, "head", mut workspace.witness, deadline) {
+            Ok(_) => (),
+            Error(Remote(Fatal(_))) => {
+                reached = true
+                break
+            },
+            Error(take problem) => return Error(failure_from_rep(take problem)),
+        }
+    }
+    if !reached {
+        fail("the witness never reached the held head reads")
+    }
+    result.unwrap(channel.send(object_sender(disk_state(writer)), IdleCheck))
+    let _ = journal_turn(writer)?
+    let denied = owed_law_check(writer, Some(HeadPoll), opened, true)?
+    result.unwrap(channel.send(object_sender(disk_state(writer)), IdleCheck))
+    let _ = journal_turn(writer)?
+    let repeated = owed_law_check(writer, Some(HeadPoll), denied, false)?
+    result.unwrap(channel.send(object_sender(disk_state(writer)), IdleCheck))
+    let _ = journal_turn(writer)?
+    let _ = owed_law_check(writer, None, repeated, true)?
+    close(take writer)
+}
+
+@test
+fn bucket_test_owed_head_poll(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let mut holds: List[s3.sim.Hold] = list.new()
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: "head",
+            from: OWED_POLL_FROM,
+            count: 3,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
+    let mut sim_spec = s3.bucket.spec(536)
+    sim_spec.holds = take holds
+    let sim = s3.bucket.start(tasks, c, take sim_spec)
+    let outcome = object_owed_head_poll_law(c, r, tasks, sim)
+    let report = bucket_law_finish(take sim)
+    outcome?
+    // The oracle is the bucket's own record: it denied exactly the held reads.
+    let mut denied = 0u64
+    for request in report.requests {
+        if request.method == "GET" && request.key == "head" && request.status == 403 {
+            denied += 1
+        }
+    }
+    if denied != 3 {
+        fail("the bucket did not deny exactly the three held head reads")
     }
     Ok(())
 }

@@ -244,8 +244,13 @@ fn soak_measure(mut db: Db, dir: Dir, out: Stdout, ship: bool) -> Result[(), Err
         let Some(progress) = view health_report.archive else {
             fail("missing archive lane")
         }
-        if progress.state != ArchiveActive || progress.last_error != None {
+        if progress.state != ArchiveActive {
             fail("archive lane is unhealthy")
+        }
+        for owed in health_report.owed {
+            if let Archive = owed.duty {
+                fail("archive lane owes a step")
+            }
         }
         let Some(committed) = progress.archived_through else {
             fail("archive has no durable head")

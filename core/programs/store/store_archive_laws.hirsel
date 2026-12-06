@@ -844,6 +844,7 @@ fn la3_run(
     ))? else {
         fail("L-A3: missing archive-head before Bucket source damage")
     }
+    let (_, intact) = attention_mark(obj_db)
     df_marker(sim, tasks, "spare.test", "la3-damage-start")?
     let result = archive_step(mut obj_db)
     df_marker(sim, tasks, "spare.test", "la3-damage-observed")?
@@ -869,9 +870,17 @@ fn la3_run(
     let Some(status) = attention(obj_db)?.archive else {
         fail("L-A3: missing archive attention after source damage")
     }
-    if status.state != ArchiveUnknown || status.last_error != Some(string.from("Corrupt")) {
+    if status.state != ArchiveUnknown {
         fail("L-A3: archive attention did not report source corruption")
     }
+    // L-OW2 Archive: the damage owes Archive; a step that meets it again
+    // moves no mark, and the step that adopts the staged successor pays it.
+    let damaged = owed_law_check(obj_db, Some(Archive), intact, true)?
+    match archive_step(mut obj_db) {
+        Error(Corrupt(Fault(file: name, why: Absent, ..))) if name == key => (),
+        _ => fail("L-A3: a second step over the damage did not report its source fault"),
+    }
+    let repeated = owed_law_check(obj_db, Some(Archive), damaged, false)?
     let staged = format.archive_key(store_key_to_rep(obj_id), oh.incarnation, key)
     let (
         take staged_put,
@@ -879,6 +888,7 @@ fn la3_run(
     ) = s3.store(mut obj_probe, staged, clone(raw), s3.deadline_after_ms(obj_probe, DF_OP_MS))
     let _ = staged_put ?=> Remote
     let _ = archive_step(mut obj_db)?
+    let _ = owed_law_check(obj_db, None, repeated, true)?
     let adopted = archive_verify_closure(mut obj_probe, obj_id, DF_OP_MS)?
     let Some(adopted_cur) = adopted.through else {
         fail("L-A3: missing cursor after staged successor")
@@ -1523,7 +1533,8 @@ fn archive_stop_reaches_full_control(
         acked_digest: 0,
         acked_seg: 0,
         acked_entry: 0,
-        last_error: None,
+        owed: None,
+        owed_edges: 0,
     )))
     let input = ArchiveWorkerInput(
         random: r,

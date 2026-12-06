@@ -107,26 +107,22 @@ pub type ArchiveAttention: codec + shareable + send {
     archived_through: Option[ArchiveProgressView],
     settled_through: Option[u64],
     acked_unsettled: Option[u64],
-    observation_age_ms: Option[u64],
-    last_error: Option[String]
+    observation_age_ms: Option[u64]
 }
 
-/// Conditions a working store reports to its operator (§II.3), unlike
-/// `Health`, which signals once when the store stops working.
+/// Conditions a working store reports to its operator (STORE-SPEC §1.16),
+/// unlike `Health`, which signals once when the store stops working.
 ///
 /// `indexes` lists every index on main's head in catalog order (table id,
 /// then name), with its state.
 ///
-/// `reclaim_failures` counts Bucket reclaim passes since this open that failed
-/// with an error other than a fence. Each failed pass stays pending and runs
-/// again on a later journal turn (§II.4); `reclaim_pending` is true from a
-/// failure until a pass succeeds. Both are 0 and false off Bucket.
+/// `owed` lists each background duty owed since its last failed attempt, in
+/// `Duty` declaration order, until that duty next succeeds (§1.16 O1, O2).
 pub type Attention: codec + shareable + send {
     indexes: List[IndexReport],
     drift: List[IndexDrift],
-    reclaim_failures: u64,
-    reclaim_pending: bool,
-    archive: Option[ArchiveAttention]
+    archive: Option[ArchiveAttention],
+    owed: List[Owed]
 }
 
 pub fn attention(db: Db) -> Result[Attention, Error] {
@@ -145,28 +141,48 @@ pub fn attention(db: Db) -> Result[Attention, Error] {
             ),
         )
     }
-    let reclaims = reclaim_state(db)
     Ok(Attention(
         indexes: index_reports(db)?,
         drift: take drift,
-        reclaim_failures: reclaims.count,
-        reclaim_pending: reclaims.pending,
         archive: archive_attention(db),
+        owed: owed_list(db)?,
     ))
 }
 
+fn push_owed(mut out: List[Owed], duty: Duty, cause: Option[OwedCause]) -> Result[(), Error] {
+    if let Some(owed) = cause {
+        failure_result_from_rep(types.capacity(list.try_reserve(mut out, 1)))?
+        list.push(mut out, status.Owed(duty: duty, cause: owed))
+    }
+    Ok(())
+}
+
+// Each duty's owner keeps its own entry (§1.16): the journal task Reclaim and
+// HeadPoll, `tend` Cut, the archiver Archive.
+fn owed_list(db: Db) -> Result[List[Owed], Error] {
+    let journal = journal_owed_state(db)
+    let (archive, _) = archive_owed_state(db)
+    let mut out: List[Owed] = list.new()
+    push_owed(mut out, Reclaim, journal.reclaim)?
+    push_owed(mut out, Cut, db.tend.cut_owed)?
+    push_owed(mut out, Archive, archive)?
+    push_owed(mut out, HeadPoll, journal.head_poll)?
+    Ok(take out)
+}
+
 // `Db.attention_seq` moves on every schema commit and every drift or demotion
-// counted; the reclaim counters come from the journal task (§II.3).
+// counted; the owed part sums each owner's edge count (§1.16 O5).
 /// Changes whenever `attention(db)` may answer differently, so a caller can
 /// read it often and call `attention` only on a change. Equal marks give
-/// equal answers.
-pub fn attention_mark(db: Db) -> (u64, u64, bool) {
-    let reclaims = reclaim_state(db)
-    (
-        int.saturating_add(db.attention_seq, archive_attention_seq(db)),
-        reclaims.count,
-        reclaims.pending,
+/// equal answers. The second part counts owed edges and moves on nothing else.
+pub fn attention_mark(db: Db) -> (u64, u64) {
+    let journal = journal_owed_state(db)
+    let (_, archive_edges) = archive_owed_state(db)
+    let owed_edges = int.saturating_add(
+        int.saturating_add(journal.edges, db.tend.cut_edges),
+        archive_edges,
     )
+    (int.saturating_add(db.attention_seq, archive_attention_seq(db)), owed_edges)
 }
 
 fn index_reports(db: Db) -> Result[List[IndexReport], Error] {

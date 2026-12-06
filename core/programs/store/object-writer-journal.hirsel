@@ -4,7 +4,6 @@ pub opaque type ObjectJournalStart: send {
     authority: Bytes,
     buffers: history.HistoryBuffers,
     op_ms: u64,
-    failed_polls: u32,
     sweep: manifest.SweepCursor,
     issued_generation: u64,
     next_pack: u64,
@@ -26,7 +25,7 @@ type ObjectJournalTask: send {
     group_commits: u64,
     idle: Option[Sender[()]],
     health_signal: Option[ObjectHealthSignal],
-    reclaims: Option[Latest[ReclaimFailures]],
+    owed: Option[Latest[JournalOwed]],
     archive_observed: Option[Latest[ArchiveObservedState]],
     clock: Option[Clock]
 }
@@ -89,7 +88,6 @@ pub opaque type ObjectJournalSession {
     authority: Bytes,
     buffers: history.HistoryBuffers,
     op_ms: u64,
-    failed_polls: u32,
     sweep: manifest.SweepCursor,
     issued_generation: u64,
     next_pack: u64,
@@ -108,7 +106,6 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         authority: take authority,
         buffers: take buffers,
         op_ms,
-        failed_polls,
         sweep,
         issued_generation,
         next_pack,
@@ -124,7 +121,6 @@ pub fn object_journal_begin(take input: ObjectJournalStart) -> ObjectJournalSess
         authority: take authority,
         buffers: take buffers,
         op_ms,
-        failed_polls,
         sweep,
         issued_generation,
         next_pack,
@@ -143,7 +139,6 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         authority: take authority,
         buffers: take buffers,
         op_ms,
-        failed_polls,
         sweep,
         issued_generation,
         next_pack,
@@ -160,7 +155,6 @@ pub fn object_journal_pause(take active: ObjectJournalSession) -> ObjectJournalS
         authority: take authority,
         buffers: take buffers,
         op_ms,
-        failed_polls,
         sweep,
         issued_generation,
         next_pack,
@@ -287,10 +281,8 @@ fn object_journal_loop(
     let mut idle_position: Option[u64] = None
     // A failed reclaim stays pending and runs again only after the loop has
     // taken a message (a write, the idle check, a pause), never back to back.
+    // Until a pass succeeds it is owed (§1.16).
     let mut reclaim_due = true
-    let mut failed_reclaims = 0u64
-    // The pending reclaim failed and waits for a retry (`attention`).
-    let mut reclaim_failed = false
     // Attached Place streaming state (§12.11.4, §12.11.6, §12.11.12).
     let mut stream_in_flight: Option[(u64, u64)] = None
     let mut is_stalled = false
@@ -333,35 +325,12 @@ fn object_journal_loop(
                     if reclaim_due {
                         if let Some(take pending_reclaim) = replace(mut lane.reclaim, None) {
                             match history_execute_reclaim(mut lane, pending_reclaim) {
-                                Ok(()) => if reclaim_failed {
-                                    reclaim_failed = false
-                                    if let Some(shared) = input.reclaims {
-                                        latest.publish(
-                                            shared,
-                                            arc
-                                                .new(ReclaimFailures(
-                                                count: failed_reclaims,
-                                                pending: false,
-                                            )),
-                                        )
-                                    }
-                                },
+                                Ok(()) => owe_reclaim(input.owed, None),
                                 Error(Fenced(e)) => return Error(Fenced(e)),
-                                Error(_) => {
+                                Error(take problem) => {
                                     lane.reclaim = Some(take pending_reclaim)
                                     reclaim_due = false
-                                    failed_reclaims = int.saturating_add(failed_reclaims, 1)
-                                    reclaim_failed = true
-                                    if let Some(shared) = input.reclaims {
-                                        latest.publish(
-                                            shared,
-                                            arc
-                                                .new(ReclaimFailures(
-                                                count: failed_reclaims,
-                                                pending: true,
-                                            )),
-                                        )
-                                    }
+                                    owe_reclaim(input.owed, Some(owed_cause(problem)))
                                 },
                             }
                             continue
@@ -470,12 +439,8 @@ fn object_journal_loop(
                 }
                 // wake-only: a pending wake already wakes the receiver
                 let _ = channel.try_send(input.synced, ())
-                if lane.failed_polls != 0 {
-                    lane.failed_polls = 0
-                    if let Some(signal) = input.health_signal {
-                        emit_health(signal, Ok(0))
-                    }
-                }
+                // A head advance confirms the head as a poll does (§1.16).
+                owe_head_poll(input.owed, None)
             },
             StreamAnswer(take ack) => {
                 match take ack {
@@ -756,20 +721,10 @@ fn object_journal_loop(
                     mut lane.buffers,
                     due,
                 )
-                let previous = lane.failed_polls
                 match take observed {
-                    Ok(()) => {
-                        lane.failed_polls = 0
-                    },
+                    Ok(()) => owe_head_poll(input.owed, None),
                     Error(Fenced(e)) => return Error(Fenced(e)),
-                    Error(_) => {
-                        lane.failed_polls = int.saturating_add(lane.failed_polls, 1)
-                    },
-                }
-                if previous != lane.failed_polls {
-                    if let Some(signal) = input.health_signal {
-                        emit_health(signal, Ok(lane.failed_polls))
-                    }
+                    Error(take problem) => owe_head_poll(input.owed, Some(owed_cause(problem))),
                 }
             },
             ObjectFresh(take destination, deadline) => {
@@ -778,6 +733,11 @@ fn object_journal_loop(
                 let terminal = match observed {
                     Error(Fenced(e)) => Some(e),
                     _ => None
+                }
+                // A probe that answers confirms the head (§1.16 O2); its
+                // failure is the caller's, so it records nothing.
+                if let Ok(()) = observed {
+                    owe_head_poll(input.owed, None)
                 }
                 let _ = channel.send(destination, take observed)
                 if let Some(e) = terminal {

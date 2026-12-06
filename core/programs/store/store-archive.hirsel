@@ -132,7 +132,10 @@ type ArchiveStatusSnapshot: shareable + send {
     acked_digest: u64,
     acked_seg: u64,
     acked_entry: u64,
-    last_error: Option[String]
+    // `Archive` owed (§1.16): from a failed step until a step returns, and
+    // its edge count, `attention_mark`'s owed part (O5).
+    owed: Option[OwedCause],
+    owed_edges: u64
 }
 
 type ArchiveLane {
@@ -192,18 +195,6 @@ fn archive_progress_from_cursor(c: format.ArchiveCursorRep) -> ArchiveProgressVi
     )
 }
 
-fn archive_error_summary(problem: types.Failure) -> String {
-    match problem {
-        Diverged(_) => string.from("Diverged"),
-        Fenced(_) => string.from("Fenced"),
-        Lost => string.from("Lost"),
-        Corrupt(_) => string.from("Corrupt"),
-        Remote(_) => string.from("Remote"),
-        Undecided => string.from("Undecided"),
-        _ => string.from("Error"),
-    }
-}
-
 fn archive_lane_step_once(
     r: Random,
     source: ArchiveLaneSource,
@@ -231,6 +222,13 @@ fn archive_lane_step_once(
             mut sink,
             deadline,
         ),
+    }
+}
+
+fn archive_owed(mut snap: ArchiveStatusSnapshot, wanted: Option[OwedCause]) {
+    if object_writer.owed_moves(snap.owed, wanted) {
+        snap.owed = wanted
+        snap.owed_edges = int.saturating_add(snap.owed_edges, 1)
     }
 }
 
@@ -262,10 +260,10 @@ fn archive_update_status(
             if step.acked_entry > snap.acked_entry {
                 snap.acked_entry = step.acked_entry
             }
-            snap.last_error = None
+            archive_owed(mut snap, None)
         },
         Error(problem) => {
-            snap.last_error = Some(archive_error_summary(problem))
+            archive_owed(mut snap, Some(object_writer.owed_cause(problem)))
             snap.state = match problem {
                 Diverged(_) => ArchiveDiverged,
                 _ => ArchiveUnknown,
@@ -353,7 +351,8 @@ fn reserve_archive_worker(
                 acked_digest: 0,
                 acked_seg: 0,
                 acked_entry: 0,
-                last_error: None,
+                owed: None,
+                owed_edges: 0,
             )))
             Ok(ArchiveWorkerGrant(
                 worker: take worker,
@@ -410,7 +409,8 @@ fn archive_lane_worker(take input: ArchiveWorkerInput) waits {
         acked_digest: 0,
         acked_seg: 0,
         acked_entry: 0,
-        last_error: None,
+        owed: None,
+        owed_edges: 0,
     )
     let mut stopped = false
     let mut access_now = take access
@@ -859,6 +859,20 @@ fn archive_attention_seq(db: Db) -> u64 {
     int.saturating_add(lane_seq, obs_seq)
 }
 
+// The archiver's owed cause and its edge count (§1.16); none without a lane.
+fn archive_owed_state(db: Db) -> (Option[OwedCause], u64) {
+    let Some(state) = view db.disk else {
+        return (None, 0u64)
+    }
+    match view state.archiver {
+        Some(lane) => {
+            let snap = latest.read(lane.status)
+            (snap.owed, snap.owed_edges)
+        },
+        None => (None, 0u64),
+    }
+}
+
 fn archive_attention(db: Db) -> Option[ArchiveAttention] {
     if !is_disk(db) {
         return None
@@ -897,7 +911,6 @@ fn archive_attention(db: Db) -> Option[ArchiveAttention] {
                 settled_through: settled_opt,
                 acked_unsettled: unsettled_opt,
                 observation_age_ms: age_opt,
-                last_error: clone(snap.last_error),
             ))
         },
         None => if bound_id != 0 {
@@ -913,7 +926,6 @@ fn archive_attention(db: Db) -> Option[ArchiveAttention] {
                 settled_through: settled_opt,
                 acked_unsettled: unsettled_opt,
                 observation_age_ms: age_opt,
-                last_error: None,
             ))
         } else {
             None

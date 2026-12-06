@@ -147,7 +147,7 @@ fn head_wakes[G: send, H: shareable + inert + send](
 
 fn check_store_health(db: store.Db) -> Result[(), store.Error] {
     match store.health(db) {
-        Ok(_) => Ok(()),
+        Ok => Ok(()),
         Fenced(epoch) => Error(Fenced(epoch)),
         Undecided => Error(Undecided),
         Poisoned(problem) => Error(Poisoned(problem)),

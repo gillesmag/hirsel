@@ -76,7 +76,12 @@ type TendState {
     // A refused release cut left its releases in `pin_releases` (TEND-9): they
     // make no cut due, and go in the next cut `tend` pins. A newly queued
     // release or a seal makes them due again.
-    releases_refused: bool
+    releases_refused: bool,
+    // `Cut` owed (§1.16): set when a due cut no caller asked for is refused
+    // and the store keeps working, cleared when a cut publishes. `cut_edges`
+    // is its part of `attention_mark`'s owed count (O5).
+    cut_owed: Option[OwedCause],
+    cut_edges: u64
 }
 
 fn tend_state() -> TendState {
@@ -94,7 +99,58 @@ fn tend_state() -> TendState {
         pinning: map.new(),
         pin_releases: list.new(),
         releases_refused: false,
+        cut_owed: None,
+        cut_edges: 0,
     )
+}
+
+fn set_cut_owed(mut db: Db, wanted: Option[OwedCause]) {
+    if object_writer.owed_moves(db.tend.cut_owed, wanted) {
+        db.tend.cut_owed = wanted
+        db.tend.cut_edges = int.saturating_add(db.tend.cut_edges, 1)
+    }
+}
+
+// Every cut install goes through here: a published cut pays `Cut` (§1.16 O2).
+fn cut_install_emitted(
+    mut db: Db,
+    take delta: HolderDelta,
+    mut emitted: Option[Map[u64, page_layout.PagePtr]],
+) -> Result[Ticket, Error] waits {
+    let installed = cut_install_any(mut db, take delta, mut emitted)?
+    set_cut_owed(mut db, None)
+    Ok(installed)
+}
+
+// O1/O3: a refused cut that leaves the store working owes `Cut`; a refusal
+// that ended the store is health's and records nothing.
+fn owe_cut(mut db: Db, problem: Error) {
+    if let Ok(()) = healthy(db) {
+        set_cut_owed(mut db, Some(cut_owed_cause(problem)))
+    }
+}
+
+// The §1.16 cause table over `Error`, read in place: a cut refused for room
+// runs inside the bound that refused it, so classifying it allocates nothing.
+// `object_writer.owed_cause` is the same table over `types.Failure`.
+fn cut_owed_cause(problem: Error) -> OwedCause {
+    match problem {
+        Remote(Fatal(_)) => Permanent,
+        Remote(TooLarge) => Permanent,
+        Remote(Retriable(_)) => Transient,
+        Remote(Uncertain(_)) => Transient,
+        Remote(Precondition) => Transient,
+        Remote(NotFound) => Corrupt,
+        Undecided => Transient,
+        Io(_) => Transient,
+        Full(_) => Capacity,
+        Limit(_) => Capacity,
+        Corrupt(_) => Corrupt,
+        Decode(_) => Corrupt,
+        Lost => Corrupt,
+        Diverged(_) => Corrupt,
+        _ => Refused,
+    }
 }
 
 // The stage inputs a plan quantum hands to the next one.
@@ -1182,7 +1238,9 @@ fn cut_quantum(
     let work = replace(mut flying.work, WorkParticipants)
     if let WorkInstall(..) = work {
         flying.work = take work
-        return Ok(Some(install_cut(mut db, take flying, mut emitted_out)?))
+        let installed = install_cut(mut db, take flying, mut emitted_out)?
+        set_cut_owed(mut db, None)
+        return Ok(Some(installed))
     }
     let next_work = pinned_quantum(mut db, mut flying, take work, write_seal, units)?
     flying.work = take next_work
@@ -1234,7 +1292,16 @@ fn drive_cut_with_limit(
             wanted = orphan_owner3_delta(db)
         }
         healthy(db)?
-        return object_cut_state(mut db, take wanted, write_seal, target, pack_bytes, limit)
+        let published = object_cut_state(
+            mut db,
+            take wanted,
+            write_seal,
+            target,
+            pack_bytes,
+            limit,
+        )?
+        set_cut_owed(mut db, None)
+        return Ok(published)
     }
     let flight = pin_cut(mut db, take delta, target, pack_bytes, limit)?
     let started = flight.started
@@ -1280,11 +1347,23 @@ fn tend_class(db: Db) -> Option[u8] {
     None
 }
 
+// A cut quantum that `tend` or a commit's backpressure runs: no caller asked
+// for this cut, so its refusal leaves `Cut` owed (§1.16).
+fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
+    match tend_cut_quantum(mut db, units) {
+        Ok(ran) => Ok(ran),
+        Error(take problem) => {
+            owe_cut(mut db, problem)
+            Error(take problem)
+        },
+    }
+}
+
 // One cut quantum: the pin of a due cut, or the next stage of the one in
 // flight. On objects@1 every commit waits from pin to publish (TEND-6), so
 // its cut is one quantum; a Tiered cut is one quantum until the install
 // re-bases a head that changed after the pin (§13.10a).
-fn tend_cut(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
+fn tend_cut_quantum(mut db: Db, units: u64) -> Result[CutStage, Error] waits {
     let mut none: Option[Map[u64, page_layout.PagePtr]] = None
     match replace(mut db.tend.flight, None) {
         Some(take flight) => {

@@ -532,7 +532,7 @@ fn cut_install(mut db: Db, take delta: HolderDelta) -> Result[Ticket, Error] wai
     cut_install_emitted(mut db, take delta, mut emitted)
 }
 
-fn cut_install_emitted(
+fn cut_install_any(
     mut db: Db,
     take delta: HolderDelta,
     mut emitted: Option[Map[u64, page_layout.PagePtr]],

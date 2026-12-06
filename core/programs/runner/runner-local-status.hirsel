@@ -15,9 +15,8 @@ pub fn status_root() -> Result[Latest[Status], Capacity] {
         store: store.Attention(
             indexes: list.new(),
             drift: list.new(),
-            reclaim_failures: 0u64,
-            reclaim_pending: false,
             archive: None,
+            owed: list.new(),
         ),
         upkeep: UpkeepCounts(
             swept: 0u64,

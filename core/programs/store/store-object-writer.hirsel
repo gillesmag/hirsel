@@ -1039,10 +1039,14 @@ fn open_bucket_writer(
             ),
         ))
     }
-    // Forced open-time cut (§12.11.5 step 7, AP16): a refused cut does not fail open.
+    // Forced open-time cut (§12.11.5 step 7, AP16): a refused cut does not
+    // fail open; it leaves `Cut` owed (§1.16).
     if force_open_cut {
-        if let Ok(cut_ticket) = checkpoint(mut db) {
-            let _ = durable(mut db, cut_ticket)
+        match checkpoint(mut db) {
+            Ok(cut_ticket) => {
+                let _ = durable(mut db, cut_ticket)
+            },
+            Error(take problem) => owe_cut(mut db, problem),
         }
     }
     if let Some(take arch) = take attached {

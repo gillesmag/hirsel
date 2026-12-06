@@ -2,7 +2,7 @@ pub opaque type ObjectWriterState {
     workers: Option[s3.Workers],
     source_bucket: s3.Bucket,
     health: Latest[status.Health],
-    reclaims: Latest[ReclaimFailures],
+    owed: Latest[JournalOwed],
     archive_observed: Latest[ArchiveObservedState],
     unhealthy: Option[Receiver[()]],
     export_lifetime: Option[Sender[()]],
@@ -54,7 +54,7 @@ pub opaque type ObjectWorkerOpen {
     written_receive: Receiver[journal.WriteNotice],
     synced_receive: Receiver[()],
     health_state: Latest[status.Health],
-    reclaims_state: Latest[ReclaimFailures],
+    owed_state: Latest[JournalOwed],
     archive_observed_state: Latest[ArchiveObservedState],
     health_tx: Sender[()],
     health_rx: Receiver[()],
@@ -90,7 +90,7 @@ pub fn prepare_worker(
             types.Failure,
         ] {
             let startup: (Sender[ObjectJournalStart], Receiver[ObjectJournalStart]) = channel.new(1)
-            let initial_health: status.Health = Ok(0)
+            let initial_health: status.Health = Ok
             let live_health = latest.new(arc.new(take initial_health))
             let signal: (Sender[()], Receiver[()]) = channel.new(1)
             let idle: (Sender[()], Receiver[()]) = channel.new(1)
@@ -103,9 +103,9 @@ pub fn prepare_worker(
             ))
         },
     )?
-    let reclaims_state = manifest.disk_allocation(
-        scoped fn() -> Result[Latest[ReclaimFailures], types.Failure] {
-            Ok(latest.new(arc.new(ReclaimFailures(count: 0, pending: false))))
+    let owed_state = manifest.disk_allocation(
+        scoped fn() -> Result[Latest[JournalOwed], types.Failure] {
+            Ok(latest.new(arc.new(no_journal_owed())))
         },
     )?
     let archive_observed_state = manifest.disk_allocation(
@@ -174,7 +174,7 @@ pub fn prepare_worker(
             value: latest.handle(health_state),
             terminal: channel.sender(health_tx),
         )),
-        reclaims: Some(latest.handle(reclaims_state)),
+        owed: Some(latest.handle(owed_state)),
         archive_observed: Some(latest.handle(archive_observed_state)),
         clock: Some(c),
     )
@@ -192,7 +192,7 @@ pub fn prepare_worker(
             written_receive: take written_receive,
             synced_receive: take synced_receive,
             health_state: take health_state,
-            reclaims_state: take reclaims_state,
+            owed_state: take owed_state,
             archive_observed_state: take archive_observed_state,
             health_tx: take health_tx,
             health_rx: take health_rx,
@@ -242,7 +242,7 @@ pub fn stage_worker(
         written_receive: take written_receive,
         synced_receive: take synced_receive,
         health_state: take health_state,
-        reclaims_state: take reclaims_state,
+        owed_state: take owed_state,
         archive_observed_state: take archive_observed_state,
         health_tx: take health_tx,
         health_rx: take health_rx,
@@ -293,7 +293,6 @@ pub fn stage_worker(
         authority: take metadata,
         buffers: take workspace,
         op_ms,
-        failed_polls: 0,
         sweep,
         issued_generation: generation,
         next_pack,
@@ -307,7 +306,7 @@ pub fn stage_worker(
         workers: take workers,
         source_bucket: take src_bucket,
         health: take health_state,
-        reclaims: take reclaims_state,
+        owed: take owed_state,
         archive_observed: take archive_observed_state,
         unhealthy: Some(take health_rx),
         export_lifetime: None,
@@ -446,9 +445,11 @@ pub fn health_handle(writer: ObjectWriterState) -> Latest[status.Health] {
     latest.handle(writer.health)
 }
 
-pub fn reclaims(writer: ObjectWriterState) -> ReclaimFailures {
-    let current = latest.read(writer.reclaims)
-    ReclaimFailures(count: current.count, pending: current.pending)
+// The journal task's owed duties and their edge count, read as one value
+// (§1.16 O5).
+pub fn journal_owed(writer: ObjectWriterState) -> JournalOwed {
+    let current = latest.read(writer.owed)
+    JournalOwed(reclaim: current.reclaim, head_poll: current.head_poll, edges: current.edges)
 }
 
 pub fn source_bucket(writer: ObjectWriterState) -> View[s3.Bucket] in writer {
@@ -597,7 +598,7 @@ pub fn close_worker(
     let ObjectWriterState(
         workers: take workers,
         health: take live_health,
-        reclaims: take live_reclaims,
+        owed: take live_owed,
         archive_observed: take live_archive_obs,
         unhealthy: take unhealthy,
         export_lifetime: take export_lifetime,
@@ -653,7 +654,7 @@ pub fn close_worker(
     let _ = (
         take workers,
         take live_health,
-        take live_reclaims,
+        take live_owed,
         take live_archive_obs,
         take unhealthy,
         take export_lifetime,

@@ -59,7 +59,7 @@ type HeadLoop {
     idle: bool,
     // The forwarded request channel closed (InboxEnded); the head ends once idle.
     ended: bool,
-    reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))],
+    reported: Option[((u64, u64), (u64, u64, u64, u64, u64, u64))],
     waiting: Deque[Requests],
     take_waiter: bool,
     // H3: the Directory writer's completions clock the seal.
@@ -862,7 +862,7 @@ fn report_attention(
     db: store.Db,
     done: Upkeep,
     drain: Option[HeadDrain],
-    mut reported: Option[((u64, u64, bool), (u64, u64, u64, u64, u64, u64))],
+    mut reported: Option[((u64, u64), (u64, u64, u64, u64, u64, u64))],
 ) {
     let Some(control) = view drain else {
         return
@@ -890,7 +890,7 @@ fn report_attention(
 }
 
 // `Status.store` is what the store reports to its operator (`store.attention`):
-// each index's state, drift and demotions, and Bucket reclaim failures. It is
+// each index's state, drift and demotions, and owed work (STORE-SPEC §1.16). It is
 // empty until the head's first turn. `Status.upkeep` counts the head's idle
 // upkeep (Head.upkeep) beside it, republished when a count moves. Republished
 // at the current phase, so the watch channel gets no send.

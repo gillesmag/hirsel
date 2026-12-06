@@ -26,7 +26,7 @@ pub fn group_law_worker(
         group_commits: 2,
         idle: None,
         health_signal: None,
-        reclaims: None,
+        owed: None,
         archive_observed: None,
         clock: None,
     )
@@ -48,7 +48,6 @@ pub fn start_group_law_worker(
         authority: take metadata,
         buffers: take workspace,
         op_ms,
-        failed_polls: 0,
         sweep: sweep_start(),
         issued_generation: 1,
         next_pack: 1,
