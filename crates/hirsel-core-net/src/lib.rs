@@ -12,7 +12,7 @@ pub mod exec;
 mod host;
 pub mod own_address;
 pub mod udp;
-pub use env::{EnvPatterns, EnvSnapshot};
+pub use env::{EnvPatterns, EnvSnapshot, TEST_PROPERTY_CORPUS, TEST_SIM_SEED};
 pub use hirsel_resolver as resolver;
 pub use hirsel_resolver::{Name, Pattern, ResolveRule, StsSource, pool};
 pub use host::darwin_spawn;

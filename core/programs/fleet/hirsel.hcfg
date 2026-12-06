@@ -239,7 +239,7 @@ pkg_v1.Package(
                         Clock,
                         Telemetry,
                         Tasks,
-                        Env(["HIRSEL_TEST_SIM_SEED", "HIRSEL_TEST_SIM_REPLAY"]),
+                        Env(["HIRSEL_TEST_SIM_SEED", "LAW_SIM_REPLAY"]),
                     ])),
                 ),
             ),

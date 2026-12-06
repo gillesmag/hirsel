@@ -5,6 +5,7 @@ use hirsel_core_driver::code_store::CodeStore;
 use hirsel_core_driver::native::EntryDecl;
 use hirsel_core_driver::{CheckProduct, NativeOptions, NativeStop};
 use hirsel_core_ids::{DefPath, launch::TestSweep};
+use hirsel_core_net::TEST_SIM_SEED as SEED_ENV;
 
 mod build_grant;
 mod cache;
@@ -53,7 +54,6 @@ pub enum Runner {
         sysroot: std::path::PathBuf,
     },
 }
-const SEED_ENV: &str = "HIRSEL_TEST_SIM_SEED";
 
 /// An engine `hirsel test --backend` runs a test on (`docs/spec/cli.md`, "Test
 /// engines"): the evaluator in the compiler's own process, or a native build.

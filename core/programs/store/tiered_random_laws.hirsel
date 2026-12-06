@@ -1274,7 +1274,7 @@ fn test_l69_random_arm(tasks: Tasks, seed_grant: Env) -> Result[(), ()] waits {
     // Admit the existing per-transaction bound inside the property's task.
     cfg.case_steps = (RANDOM_ARM_OPS + 2) * RANDOM_TX_STEPS
     // Use the token from the property report with the same --seed.
-    let replayable = match env.get(seed_grant, "HIRSEL_TEST_SWARM_REPLAY") {
+    let replayable = match env.get(seed_grant, "LAW_SWARM_REPLAY") {
         Ok(Some(token)) => std.prop.replay(take cfg, token),
         _ => take cfg,
     }

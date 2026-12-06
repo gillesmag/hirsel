@@ -185,7 +185,7 @@ pub fn main(i: Stdin, e: Env, out: Stdout) -> Result[(), Exit] waits {
     if result.unwrap(stdin.read(i, mut prefix, Never)) != 3 {
         return Error(Exit(status: 3))
     }
-    let value = match env.get(e, "HIRSEL_FIXTURE_VALUE") {
+    let value = match env.get(e, "APPENV_FIXTURE_VALUE") {
         Ok(Some(s)) => s,
         _ => return Error(Exit(status: 4)),
     }
@@ -218,11 +218,11 @@ pub fn main(i: Stdin, e: Env, out: Stdout) -> Result[(), Exit] waits {
     options.grant_mask = (1 << grant_kind("Stdin").unwrap())
         | (1 << grant_kind("Env").unwrap())
         | (1 << grant_kind("Stdout").unwrap());
-    options.env_patterns = hirsel_core_net::EnvPatterns::parse("HIRSEL_FIXTURE_VALUE");
+    options.env_patterns = hirsel_core_net::EnvPatterns::parse("APPENV_FIXTURE_VALUE");
     let recorded = product.build(&entry, &options).unwrap();
     let output = Command::new(&recorded.executable)
         .env_clear()
-        .env("HIRSEL_FIXTURE_VALUE", "snapshot:")
+        .env("APPENV_FIXTURE_VALUE", "snapshot:")
         .env("HIRSEL_RECORD", &tape)
         .stdin(Stdio::from(std::fs::File::open(input).unwrap()))
         .output()

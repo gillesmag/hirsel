@@ -4,6 +4,7 @@
 //! descriptors, scratch, image, rights) is set by the code that starts that child.
 use hirsel_core_net::EnvPatterns;
 use std::ffi::OsStr;
+use std::path::Path;
 use std::process::Command;
 
 /// What a child is, which decides the names it inherits.
@@ -15,8 +16,15 @@ pub(crate) enum Kind<'a> {
     Helper,
     /// The launcher's own `hirsel` building submitted source.
     Compiler,
-    /// An admitted application image, with the patterns of its `Env` grant if it has one.
-    Application(Option<&'a EnvPatterns>),
+    /// An admitted application image binding its grants (install, prepare, serving), with
+    /// the patterns of its `Env` grant if it has one, in its absolute working directory
+    /// `workdir`.
+    Application {
+        env: Option<&'a EnvPatterns>,
+        workdir: &'a Path,
+    },
+    /// An application image that binds no grant (describe, preview).
+    Inspection,
 }
 
 /// Names every Hirsel runtime child reads from the launcher's environment.
@@ -52,30 +60,15 @@ const COMPILER: &[(&str, &str)] = &[
     ("TMPDIR", "where the build puts its scratch"),
 ];
 
-/// Names an application image reads beyond `RUNTIME`.
-const APPLICATION: &[(&str, &str)] = &[
-    (
-        "HOME",
-        "the base of an `xdg-*` directory grant when its variable is unset",
-    ),
-    (
-        "XDG_CONFIG_HOME",
-        "the base of an `xdg-config` directory grant",
-    ),
-    (
-        "XDG_CACHE_HOME",
-        "the base of an `xdg-cache` directory grant",
-    ),
-    ("XDG_DATA_HOME", "the base of an `xdg-data` directory grant"),
-    (
-        "XDG_STATE_HOME",
-        "the base of an `xdg-state` directory grant",
-    ),
+/// Each XDG base an application's `xdg-*` directory grants resolve under, and its
+/// directory below the application's `.xdg` (launch.md "Launcher-resolved directories").
+/// The launcher's own bases are its credentials and caches, never the application's.
+pub(crate) const XDG_BASES: [(&str, &str); 4] = [
+    ("XDG_CONFIG_HOME", "config"),
+    ("XDG_CACHE_HOME", "cache"),
+    ("XDG_DATA_HOME", "data"),
+    ("XDG_STATE_HOME", "state"),
 ];
-
-/// Prefixes no `Env` grant carries in: `HIRSEL_` names are the toolchain's own (child
-/// protocol, operator credentials) and `LISTEN_` names are the launcher's activation.
-const RESERVED: [&str; 2] = ["HIRSEL_", "LISTEN_"];
 
 impl Kind<'_> {
     fn inherits(self, name: &OsStr) -> bool {
@@ -84,26 +77,29 @@ impl Kind<'_> {
         };
         let listed = |list: &[(&str, &str)]| list.iter().any(|(listed, _)| *listed == name);
         match self {
-            Kind::Helper => listed(RUNTIME),
+            Kind::Helper | Kind::Inspection => listed(RUNTIME),
             Kind::Compiler => listed(COMPILER),
-            Kind::Application(env) => {
-                listed(RUNTIME)
-                    || listed(APPLICATION)
-                    || env.is_some_and(|env| {
-                        env.covers(name) && !RESERVED.iter().any(|p| name.starts_with(p))
-                    })
+            Kind::Application { env, .. } => {
+                listed(RUNTIME) || env.is_some_and(|env| env.covers(name))
             }
         }
     }
 }
 
-/// `program` with an environment of exactly the names `kind` inherits from this process.
+/// `program` with an environment of exactly the names `kind` inherits from this process,
+/// and an application's own XDG bases.
 pub(crate) fn command(program: impl AsRef<OsStr>, kind: Kind) -> Command {
     let mut command = Command::new(program);
     command.env_clear();
     for (name, value) in std::env::vars_os() {
         if kind.inherits(&name) {
             command.env(name, value);
+        }
+    }
+    if let Kind::Application { workdir, .. } = kind {
+        let root = workdir.join(".xdg");
+        for (name, dir) in XDG_BASES {
+            command.env(name, root.join(dir));
         }
     }
     command

@@ -179,7 +179,7 @@ fn child(
     // Describe and preview bind no grant, so an `Env` grant gives the child nothing here.
     let mut command = crate::child_env::command(
         std::path::absolute(executable)?,
-        crate::child_env::Kind::Application(None),
+        crate::child_env::Kind::Inspection,
     );
     if let Some(workdir) = workdir {
         command.current_dir(workdir);

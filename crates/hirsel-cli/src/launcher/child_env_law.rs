@@ -16,14 +16,13 @@ const SECRETS: [&str; 7] = [
     "HIRSEL_ARCHIVE_SECRET",
     "HIRSEL_DEPOT_TOKEN",
 ];
-/// The names each kind may inherit (launch.md "Child environments").
-const APPLICATION: [&str; 6] = [
-    "HOME",
+/// The names each kind may inherit (launch.md "Child environments"). An application that
+/// binds its grants also gets its own XDG bases.
+const XDG: [&str; 4] = [
     "XDG_CONFIG_HOME",
     "XDG_CACHE_HOME",
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",
-    "HIRSEL_NETWORK_SETTINGS",
 ];
 const HELPER: [&str; 1] = ["HIRSEL_NETWORK_SETTINGS"];
 const COMPILER: [&str; 11] = [
@@ -39,6 +38,9 @@ const COMPILER: [&str; 11] = [
     "PATH",
     "TMPDIR",
 ];
+
+/// Prefixes no `Env` grant reads, even `*` (launch.md "Child environments").
+const RESERVED: [&str; 4] = ["HIRSEL_", "LISTEN_", "LD_", "DYLD_"];
 
 /// Writes the names of the shell's environment, one per line, sorted, less the `PWD` the
 /// shell sets itself.
@@ -77,15 +79,18 @@ fn check(kind: &str, seen: BTreeSet<String>, wanted: BTreeSet<String>) {
     );
 }
 
-/// Script images, of which image 1's recipe grants `Env=GRANTED_*,HIRSEL_*`.
+/// Script images, of which image 1's recipe grants `Env=GRANTED_*,HIRSEL_*` and image 2's
+/// grants `Env=*`.
 struct Granted(Scripts);
 
 impl Images for Granted {
     fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
         let mut image = self.0.resolve(assembly)?;
-        if assembly[0] == 1 {
-            image.env = hirsel_core_net::EnvPatterns::parse("GRANTED_*,HIRSEL_*");
-        }
+        image.env = match assembly[0] {
+            1 => hirsel_core_net::EnvPatterns::parse("GRANTED_*,HIRSEL_*"),
+            2 => hirsel_core_net::EnvPatterns::parse("*"),
+            _ => None,
+        };
         Ok(image)
     }
 
@@ -107,7 +112,8 @@ impl Images for Granted {
 fn children_inherit_only_their_allowlist() {
     if std::env::var_os(ROLE).is_none() {
         // The launcher is a fresh process whose environment holds the secrets, a random
-        // unlisted name, a random `HIRSEL_` name, and a name its `Env` grant covers.
+        // unlisted name, a random name under each reserved prefix, a name its `Env` grant
+        // covers, and its own XDG bases (the credentials directory of an installed host).
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -117,12 +123,16 @@ fn children_inherit_only_their_allowlist() {
         law.args(["--exact", LAW, "--nocapture"])
             .env(ROLE, &tag)
             .env(format!("UNLISTED_{tag}"), "secret")
-            .env(format!("HIRSEL_{tag}"), "secret")
             .env(format!("GRANTED_{tag}"), "granted")
-            .env("HIRSEL_NETWORK_SETTINGS", "/nonexistent")
-            .env("XDG_CONFIG_HOME", "/nonexistent/config");
+            .env("HIRSEL_NETWORK_SETTINGS", "/nonexistent");
         for secret in SECRETS {
             law.env(secret, "secret");
+        }
+        for prefix in RESERVED {
+            law.env(format!("{prefix}{tag}"), "secret");
+        }
+        for name in XDG {
+            law.env(name, "/nonexistent/launcher");
         }
         let status = law.status().unwrap();
         assert!(status.success(), "the launcher process failed: {status}");
@@ -133,21 +143,35 @@ fn children_inherit_only_their_allowlist() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path();
 
-    // An application image without an `Env` grant, and one granting `GRANTED_*` and
-    // `HIRSEL_*`. Install binds the grants; Describe binds none.
-    let report = format!("{NAMES} > \"$PWD/names\"");
+    // An application image without an `Env` grant, one granting `GRANTED_*` and `HIRSEL_*`,
+    // and one granting `*`. Install binds the grants; Describe binds none. Each image that
+    // binds its grants reports its XDG bases too, which are its own and never the
+    // launcher's.
+    let report = format!(
+        "{NAMES} > \"$PWD/names\"; \
+         printf '%s\\n' \"$XDG_CONFIG_HOME\" \"$XDG_CACHE_HOME\" \"$XDG_DATA_HOME\" \
+         \"$XDG_STATE_HOME\" > \"$PWD/bases\""
+    );
     let state = super::super::private_dir(work.join("state")).unwrap();
-    let scripts = images(work, &[&report, &report]);
+    let scripts = images(work, &[&report, &report, &report]);
     let launcher = Launcher::new(&state, Leader, || Ok(Granted(scripts))).unwrap();
     let mut rig = Rig {
         dir: tempfile::tempdir().unwrap(),
         launcher,
     };
     rig.bind();
-    let mut install = inherited(&APPLICATION);
+    let mut install = inherited(&HELPER);
+    install.extend(XDG.map(str::to_owned));
     install.insert("HIRSEL_HOST_PID".into());
     let mut granted_install = install.clone();
     granted_install.insert(granted);
+    // `*` covers every name of the launcher's but the reserved ones.
+    let mut everything = install.clone();
+    everything.extend(
+        std::env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .filter(|name| name != "PWD" && !RESERVED.iter().any(|p| name.starts_with(p))),
+    );
     for (n, image, mode, wanted) in [
         (
             1,
@@ -161,17 +185,33 @@ fn children_inherit_only_their_allowlist() {
             Mode::Install(2, InstallKind::Genesis, Vec::new()),
             granted_install,
         ),
-        (3, 1, Mode::Describe(attempt(3)), inherited(&APPLICATION)),
+        (
+            3,
+            2,
+            Mode::Install(3, InstallKind::Genesis, Vec::new()),
+            everything,
+        ),
+        (4, 2, Mode::Describe(attempt(4)), inherited(&HELPER)),
     ] {
-        let child = role(match mode {
-            Mode::Install(g, ..) => Role::Install(g),
-            _ => Role::Describe(attempt(3)),
-        });
+        let (child, binds) = match mode {
+            Mode::Install(g, ..) => (role(Role::Install(g)), true),
+            _ => (role(Role::Describe(attempt(4))), false),
+        };
         let workdir = work.join(format!("app-{n}"));
         rig.ask(launch(image, &workdir, mode));
         rig.until(|e| ended(e, &child));
         let seen = names(&fs::read(workdir.join("names")).unwrap());
         check(&format!("application {n}"), seen, wanted);
+        if binds {
+            let bases = String::from_utf8(fs::read(workdir.join("bases")).unwrap()).unwrap();
+            let own = ["config", "cache", "data", "state"]
+                .map(|dir| format!("{}/.xdg/{dir}", workdir.display()));
+            assert_eq!(
+                bases.lines().collect::<Vec<_>>(),
+                own,
+                "application {n}: XDG bases"
+            );
+        }
     }
 
     // The Store control helper.
@@ -217,7 +257,7 @@ fn children_inherit_only_their_allowlist() {
         b"",
     )
     .unwrap();
-    check("describe", names(&described), inherited(&APPLICATION));
+    check("describe", names(&described), inherited(&HELPER));
 
     // A Store helper.
     let directory = fs::File::open(work).unwrap();

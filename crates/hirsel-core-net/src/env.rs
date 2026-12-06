@@ -29,8 +29,12 @@ impl EnvPatterns {
         self.0.extend(other.0);
     }
 
+    /// Whether a run holding these patterns reads `name`. No pattern covers a reserved
+    /// name (`RESERVED_PREFIXES`), so `*` is every name but those.
     pub fn covers(&self, name: &str) -> bool {
-        valid_env_name(name) && self.0.iter().any(|pattern| covers(pattern, name))
+        valid_env_name(name)
+            && !reserved(name)
+            && self.0.iter().any(|pattern| covers(pattern, name))
     }
 
     pub fn intersect(&self, other: &Self) -> Self {
@@ -67,6 +71,24 @@ impl EnvPatterns {
             .checked_add(7)
             .map(|n| n & !7)
     }
+}
+
+/// Prefixes of the names no `Env` grant reads (launch.md "Child environments"): `HIRSEL_`
+/// names are the toolchain's own (child protocol, operator credentials), `LISTEN_` names
+/// are the activation's, and `LD_` and `DYLD_` names steer the dynamic loader before any
+/// program code runs.
+const RESERVED_PREFIXES: [&str; 4] = ["HIRSEL_", "LISTEN_", "LD_", "DYLD_"];
+
+/// The seed `hirsel test --sim` hands a program through `Env`.
+pub const TEST_SIM_SEED: &str = "HIRSEL_TEST_SIM_SEED";
+/// The replay record `hirsel test --property-corpus` hands a property through `Env`.
+pub const TEST_PROPERTY_CORPUS: &str = "HIRSEL_TEST_PROPERTY_CORPUS";
+
+/// Whether no `Env` grant reads `name`: the toolchain's own names but the two `hirsel
+/// test` hands the program.
+fn reserved(name: &str) -> bool {
+    !matches!(name, TEST_SIM_SEED | TEST_PROPERTY_CORPUS)
+        && RESERVED_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
 fn valid_env_name(name: &str) -> bool {

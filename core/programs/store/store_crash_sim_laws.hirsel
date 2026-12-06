@@ -2141,7 +2141,7 @@ fn twin_scenario(tasks: Tasks, extra: Option[u64]) -> Result[(), String] waits {
 
 fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
     let cfg = csim_config(seed)
-    let replayable = match env.get(seed_grant, "HIRSEL_TEST_CSIM_REPLAY") {
+    let replayable = match env.get(seed_grant, "LAW_CSIM_REPLAY") {
         Ok(Some(token)) => std.prop.replay(take cfg, token),
         _ => take cfg,
     }
@@ -2150,11 +2150,11 @@ fn csim_seed(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
 
 fn csim_seed_soak(tasks: Tasks, seed_grant: Env, seed: u64) -> Result[(), ()] waits {
     let cfg = csim_config(seed)
-    let replayable = match env.get(seed_grant, "HIRSEL_TEST_CSIM_REPLAY") {
+    let replayable = match env.get(seed_grant, "LAW_CSIM_REPLAY") {
         Ok(Some(token)) => std.prop.replay(take cfg, token),
         _ => take cfg,
     }
-    let gen = match env.get(seed_grant, "HIRSEL_TEST_CSIM_PROFILE") {
+    let gen = match env.get(seed_grant, "LAW_CSIM_PROFILE") {
         Ok(Some(name)) if name == "fault" => std.prop.make(csim_draw_profile_fault, csim_show),
         Ok(Some(name)) if name == "soak" => std.prop.make(csim_draw_profile_soak, csim_show),
         _ => std.prop.make(csim_draw_soak, csim_show),

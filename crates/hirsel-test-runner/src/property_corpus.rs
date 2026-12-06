@@ -8,7 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-pub(crate) const ENV: &str = "HIRSEL_TEST_PROPERTY_CORPUS";
+pub(crate) use hirsel_core_net::TEST_PROPERTY_CORPUS as ENV;
 const MAX_INPUT: usize = 96 * 1024;
 const MAX_FILE: usize = MAX_INPUT + 4096;
 const VERSION: u32 = 2;

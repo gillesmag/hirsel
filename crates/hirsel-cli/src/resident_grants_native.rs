@@ -20,7 +20,7 @@ fn default_test_store_rebuilds_when_named_grants_change() {
         r#"
 @test
 fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
-    match env.get(e, "HIRSEL_TEST_FIXTURE") {
+    match env.get(e, "APPENV_TEST_FIXTURE") {
         Ok(Some(value)) => result.unwrap(stdout.write(out, value)),
         _ => result.unwrap(stdout.write(out, "denied")),
     }
@@ -59,7 +59,7 @@ fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
         request
             .env("XDG_CACHE_HOME", law.path("cache"))
             .env("XDG_RUNTIME_DIR", law.path("runtime"))
-            .env("HIRSEL_TEST_FIXTURE", "visible");
+            .env("APPENV_TEST_FIXTURE", "visible");
         request
     };
     let run = || {
@@ -70,7 +70,7 @@ fn reads_env(e: Env, out: Stdout) -> Result[(), ()] waits {
         assert_eq!(result["tests"][0]["source"], "executed");
         result["tests"][0]["stdout"].as_str().unwrap().to_owned()
     };
-    configure("HIRSEL_TEST_FIXTURE");
+    configure("APPENV_TEST_FIXTURE");
     assert_eq!(run(), "visible");
     assert!(
         !law.path("app/.hirsel-core").exists() && law.path("cache/hirsel/store/packs").is_dir()

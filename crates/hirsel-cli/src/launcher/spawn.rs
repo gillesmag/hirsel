@@ -370,12 +370,18 @@ pub(super) fn spawn_child(
         std::fs::create_dir_all(&workdir)?;
     }
     let n_place = format!("--hirsel-n-place={}", image.n_place);
-    // Only a child that binds the program's grants inherits what its `Env` grant covers.
-    let grants = !matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..));
-    let mut command = crate::child_env::command(
-        path,
-        crate::child_env::Kind::Application(image.env.as_ref().filter(|_| grants)),
-    );
+    // Only a child that binds the program's grants inherits what its `Env` grant covers
+    // and resolves `xdg-*` directories, under its own working directory.
+    let workdir = std::path::absolute(&workdir)?;
+    let kind = if matches!(launch.mode, Mode::Describe(_) | Mode::Preview(..)) {
+        crate::child_env::Kind::Inspection
+    } else {
+        crate::child_env::Kind::Application {
+            env: image.env.as_ref(),
+            workdir: &workdir,
+        }
+    };
+    let mut command = crate::child_env::command(path, kind);
     let mut slots = Vec::new();
     let mut endpoint = None;
     let mut front = None;

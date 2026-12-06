@@ -99,6 +99,110 @@ pub fn main(e: Env, secret: Secret) -> Result[(), Exit] {
     );
 }
 
+/// Launch "Child environments": no `Env` grant, not even `*`, reads a name under a
+/// reserved prefix (the toolchain's, the activation's and the dynamic loader's), in the
+/// evaluator and in a native build alike.
+#[test]
+fn env_authority_never_covers_reserved_names() {
+    use hirsel_core_net::{EnvPatterns, EnvSnapshot};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+pub fn access(e: Env) -> u8 {
+    match (env.get(e, "HIRSEL_X"), env.get(e, "LISTEN_X")) {
+        (Error(Denied), Error(Denied)) => {},
+        _ => return 11,
+    }
+    match (env.get(e, "LD_X"), env.get(e, "DYLD_X")) {
+        (Error(Denied), Error(Denied)) => {},
+        _ => return 12,
+    }
+    match env.get(e, "APP_A") {
+        Ok(Some(value)) if value == "a" => {},
+        _ => return 13,
+    }
+    0
+}
+
+fn names(e: Env, out: Stdout, i: u64) waits {
+    match env.name(e, i) {
+        Some(name) => {
+            result.unwrap(stdout.write(out, name))
+            result.unwrap(stdout.write(out, "\n"))
+            names(e, out, i + 1)
+        },
+        None => {},
+    }
+}
+
+pub fn main(e: Env, out: Stdout) -> Result[(), Exit] waits {
+    names(e, out, 0)
+    let status = access(e)
+    if status == 0 { Ok(()) } else { Error(Exit(status: status)) }
+}
+"#;
+    let mut request = source_request(source, dir.path());
+    request.inputs.packages[1] =
+        PackageManifest::directory(&root.join("core/core"), package("core"), true).unwrap();
+    let product = Driver::new(hirsel_compiler_id::IDENTITY)
+        .check(request, &mut Meter::new(false))
+        .unwrap();
+    assert!(
+        product.accepted(),
+        "{:?} {:?}",
+        product.diagnostics,
+        product.incomplete
+    );
+    const WHY: &str = "11 means a toolchain or activation name escaped, 12 a loader name, 13 means `*` lost an ordinary name";
+    let names = [
+        ("APP_A", "a"),
+        ("DYLD_X", "x"),
+        ("HIRSEL_X", "x"),
+        ("LD_X", "x"),
+        ("LISTEN_X", "x"),
+    ];
+    let access = hirsel_core_ir::Identity::plain(DefPath::from_full("app@1/main/access").unwrap());
+    let checked = product.units([access.clone()], 65536).unwrap();
+    let modules = checked.modules().unwrap();
+    let (module, function) = hirsel_core_materialize::join(&modules, &access).unwrap();
+    let env = EnvSnapshot {
+        patterns: EnvPatterns::parse("*").unwrap(),
+        entries: names
+            .iter()
+            .map(|(name, value)| ((*name).into(), value.as_bytes().to_vec()))
+            .collect(),
+    };
+    assert_eq!(
+        hirsel_core_eval::run_stdio(&module, function, &[0], 1 << 20, &[], Some(env)).outcome,
+        hirsel_core_eval::Outcome::Returned(vec![0]),
+        "{WHY}",
+    );
+
+    let entry = DefPath::from_full("app@1/main/main").unwrap();
+    let mut options = native_options(Backend::Cranelift, dir.path());
+    options.grant_mask = (1 << grant_kind("Env").unwrap()) | (1 << grant_kind("Stdout").unwrap());
+    options.env_patterns = EnvPatterns::parse("*");
+    let built = product.build(&entry, &options).unwrap();
+    let output = Command::new(&built.executable)
+        .env_clear()
+        .envs(names)
+        .output()
+        .unwrap();
+    // The run sets names of its own (`PWD`), so only the reserved ones are checked.
+    let listed = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        listed.lines().any(|name| name == "APP_A")
+            && !listed.lines().any(|name| {
+                ["HIRSEL_", "LISTEN_", "LD_", "DYLD_"]
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+            }),
+        "the names `*` lists: {listed:?}"
+    );
+    assert_eq!(output.status.code(), Some(0), "{WHY}: {:?}", output.stderr);
+}
+
 /// TLS-5. A Dir grant whose root holds a Secret's source file would hand the
 /// program the Secret's bytes through `file.read`, so startup refuses it.
 #[test]

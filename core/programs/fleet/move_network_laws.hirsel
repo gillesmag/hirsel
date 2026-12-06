@@ -581,7 +581,7 @@ const SEAT_PARTITION_DRAWS: u64 = 24
 /// `HIRSEL_TEST_SIM_SEED` (or `fallback` without one). A failing Script is
 /// shrunk to fewer and smaller draw words; a scripted zero picks index 0,
 /// the no-fault choice at every Fleet fault site. With
-/// `HIRSEL_TEST_SIM_REPLAY` it replays the token a failure reported.
+/// `LAW_SIM_REPLAY` it replays the token a failure reported.
 fn fleet_script_config(seed_grant: Env, fallback: u64, max_shrinks: u64) -> std.prop.Config {
     let seed = match std.sim.world.test_seed(seed_grant) {
         Some(n) => n,
@@ -597,7 +597,7 @@ fn fleet_script_config(seed_grant: Env, fallback: u64, max_shrinks: u64) -> std.
     cfg.max_shrinks = max_shrinks
     cfg.case_bytes = 536870912
     cfg.case_steps = 1u64 << 50
-    match env.get(seed_grant, "HIRSEL_TEST_SIM_REPLAY") {
+    match env.get(seed_grant, "LAW_SIM_REPLAY") {
         Ok(Some(token)) => std.prop.replay(take cfg, token),
         _ => take cfg,
     }

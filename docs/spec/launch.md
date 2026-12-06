@@ -128,6 +128,8 @@ give the entry parameter the same authority as `host.read_only`.
   `xdg-data`, `$XDG_DATA_HOME` or `$HOME/.local/share`; for `xdg-state`,
   `$XDG_STATE_HOME` or `$HOME/.local/state`. A relative value is ignored, as the XDG
   specification says, and `$HOME` too must be absolute. The directory is `<base>/<app>`.
+  Under the launcher these variables are the child's own bases under its working
+  directory ("Child environments"), never the launcher's.
   When neither variable gives a base the run does not start (status 103), with the
   line `not started: directory grant `<form>:<app>` needs $<VAR> or $HOME set to an
   absolute path`. The program sees neither value unless it also holds an `Env` that
@@ -3985,16 +3987,24 @@ every child it runs (application images, Store control, Store helpers, pack and 
 hosts, telemetry images, the compiler building submitted source) with an empty
 environment plus the names its kind reads, then the names that child's start sets itself
 (its descriptors, scratch, image, rights). Every Hirsel runtime child inherits
-`HIRSEL_NETWORK_SETTINGS` ([net](net.md)); an application image also inherits `HOME`
-and the `XDG_*_HOME` bases of its directory grants ("Launcher-resolved directories");
-the compiler inherits `HOME`, `PATH`, `TMPDIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`,
-`XDG_STATE_HOME`, `XDG_RUNTIME_DIR` and the `HIRSEL_CACHE_DIR`, `HIRSEL_HOME`,
-`HIRSEL_OFFLINE` and `HIRSEL_JOBS` settings ([cli](cli.md)). A child that binds the
-program's grants (install, prepare, serving) also inherits each name its `Env` grant
-covers, except names starting `HIRSEL_` or `LISTEN_`, which are the toolchain's and the
-activation's own. Describe and preview bind no grant and inherit none of them. So an
-operator credential in the launcher's environment reaches no child unless a list names
-it. `hirsel dev` runs the program in the developer's session and passes that session's
+`HIRSEL_NETWORK_SETTINGS` ([net](net.md)); the compiler inherits `HOME`, `PATH`,
+`TMPDIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` and the
+`HIRSEL_CACHE_DIR`, `HIRSEL_HOME`, `HIRSEL_OFFLINE` and `HIRSEL_JOBS` settings
+([cli](cli.md)). A child that binds the program's grants (install, prepare, serving) also
+inherits each name its `Env` grant covers, and is given its own XDG bases: the launcher
+sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` to
+`config`, `cache`, `data` and `state` under `.xdg` in the child's working directory, and
+never passes its own bases or `HOME` (an installed host's `XDG_CONFIG_HOME` is its
+credentials directory). Describe and preview bind no grant and inherit only the runtime
+names. So an operator credential in the launcher's environment reaches no child unless a
+list names it.
+
+No `Env` grant covers a name starting `HIRSEL_`, `LISTEN_`, `LD_` or `DYLD_`, whatever its
+patterns, under the launcher, `hirsel run` and `hirsel test` alike: `HIRSEL_` names are
+the toolchain's own (its child protocol and operator credentials), `LISTEN_` names are the
+activation's, and `LD_` and `DYLD_` names steer the dynamic loader before program code
+runs. So `Env=*` is every other name. The exceptions are the two names `hirsel test`
+hands the program, `HIRSEL_TEST_SIM_SEED` and `HIRSEL_TEST_PROPERTY_CORPUS` ([cli](cli.md)). `hirsel dev` runs the program in the developer's session and passes that session's
 environment, as `hirsel run` does.
 
 ### Launcher services

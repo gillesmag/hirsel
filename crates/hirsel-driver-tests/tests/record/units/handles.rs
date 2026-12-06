@@ -167,18 +167,18 @@ fn fetcher(take p: (Env, Cred)) -> u64 waits {
     let mut key_id = string.with_capacity(64)
     let mut token = string.with_capacity(64)
     let (_key, _expires) = result.unwrap(cred.fetch(c, mut key_id, mut token, Never))
-    match env.get(e, "HIRSEL_U3F") {
+    match env.get(e, "APPENV_U3F") {
         Ok(Some(_)) => 7,
         _ => 8,
     }
 }
 
 pub fn main(e: Env, c: Cred, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
-    let narrowed = result.unwrap(env.narrow(e, "HIRSEL_U3F"))
+    let narrowed = result.unwrap(env.narrow(e, "APPENV_U3F"))
     let (ec, ei): (Client[Env], Inbox[Env]) = result.unwrap(conn.new(1, bytes 0))
     result.unwrap(conn.try_send(ec, narrowed))
     let read = result.unwrap(conn.try_receive(ei))
-    let value = match env.get(read, "HIRSEL_U3F") {
+    let value = match env.get(read, "APPENV_U3F") {
         Ok(Some(s)) => s,
         _ => return Error(Exit(status: 4)),
     }
@@ -195,13 +195,13 @@ pub fn main(e: Env, c: Cred, tasks: Tasks, out: Stdout) -> Result[(), Exit] wait
 /// An Env and a Cred cross in an item, a narrowed Env in the item, and an
 /// Env and a Cred in an entry (recording.md, "Snapshots", tag 5),
 /// hand-derived before the first run. The run's Env is granted the patterns
-/// `HIRSEL_U3F,HIRSEL_U3G`, with only `HIRSEL_U3F` set, to `env`; its Cred `c`
+/// `APPENV_U3F,APPENV_U3G`, with only `APPENV_U3F` set, to `env`; its Cred `c`
 /// is `imds:127.0.0.1:<port>` with policy `mac`.
 /// - Their stored bytes are what the header writes after the kind byte. An
 ///   Env's: its patterns' text as bytes, the entry count 1, then the entry's
-///   name and value as bytes (10, `HIRSEL_U3F`; 3, `env`). The granted Env's
+///   name and value as bytes (10, `APPENV_U3F`; 3, `env`). The granted Env's
 ///   patterns are 21 bytes, so it is 38 bytes; the narrowing keeps the one
-///   pattern both cover, `HIRSEL_U3F`, so it is 27. A Cred's: parameter,
+///   pattern both cover, `APPENV_U3F`, so it is 27. A Cred's: parameter,
 ///   source and policy as bytes.
 /// - An item holding one is 8 plain bytes (the zeroed word), one part, a
 ///   handle (1): tag 5, its ordinal, kind (Env 7, Cred 14), the stored
@@ -222,17 +222,17 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
 
     let field = |text: &str| [vec![text.len() as u8], text.as_bytes().to_vec()].concat();
     let env = [
-        field("HIRSEL_U3F"),
+        field("APPENV_U3F"),
         vec![1],
-        field("HIRSEL_U3F"),
+        field("APPENV_U3F"),
         field("env"),
     ]
     .concat();
     assert_eq!(env.len(), 27);
     let granted = [
-        field("HIRSEL_U3F,HIRSEL_U3G"),
+        field("APPENV_U3F,APPENV_U3G"),
         vec![1],
-        field("HIRSEL_U3F"),
+        field("APPENV_U3F"),
         field("env"),
     ]
     .concat();
@@ -275,11 +275,11 @@ fn rl9_env_and_cred_cross_in_an_item_and_an_entry() {
             (backend, "env"),
             &["Env", "Tasks", "Stdout"],
             |options| {
-                options.env_patterns = hirsel_core_net::EnvPatterns::parse("HIRSEL_U3F,HIRSEL_U3G");
+                options.env_patterns = hirsel_core_net::EnvPatterns::parse("APPENV_U3F,APPENV_U3G");
                 options.cred_grants =
                     vec![hirsel_core_net::CredGrant::new("c", &source, "mac").unwrap()];
             },
-            &[("HIRSEL_U3F", "env")],
+            &[("APPENV_U3F", "env")],
         );
         server.join().unwrap();
         let streams = rl9_streams(&path, &format!("{backend:?}"));
