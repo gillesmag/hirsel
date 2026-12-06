@@ -54,11 +54,11 @@ try-send-drop	core/programs/runner/runner-host-wire.hirsel	channel.try_send(sent
 try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(entry.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
 try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(entry.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
 try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(kept.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
+try-send-drop	core/programs/runner/runner-http-router.hirsel	channel.try_send(link.serve, FrontReleased)	S&R: FrontReleased: the front hold is never released
 try-send-drop	core/programs/runner/runner-lifecycle.hirsel	channel.try_send(guard.to, SessionEnding(guard.id, Draining))	S&R: SessionEnding: the session never learns it is draining
 try-send-drop	core/programs/runner/runner-live-writer.hirsel	channel.try_send(to, LiveWriter(head: channel.sender(head_to)))	S&R: LiveWriter handle: the requester never gets the writer
 try-send-drop	core/programs/runner/runner-local-status.hirsel	channel.try_send(to, phase)	S&R: phase: the status watcher misses a phase change
 try-send-drop	core/programs/runner/runner-mint.hirsel	channel.try_send(lease.returned, take job)	S&R: returned job: the mint lease pool loses a job
-try-send-drop	core/programs/runner/runner-place-http.hirsel	channel.try_send(hold.released, FrontReleased)	S&R: FrontReleased: the front hold is never released
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(head_to, HeadClose)	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
