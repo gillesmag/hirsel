@@ -106,6 +106,7 @@ impl<'m> CleanupWork<'m> {
 impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn clean(&mut self, t: &mut Task, mut cleanup: CleanupWork) -> X<bool> {
         while let Some((f, at)) = self.next_finalizer(t, &mut cleanup)? {
+            self.count_call(CallKey::Hook(f));
             match self.call(t, f, &[at]) {
                 Err(stop @ Stop::Run(_)) => return Err(stop),
                 Err(_) => cleanup.failed = true,

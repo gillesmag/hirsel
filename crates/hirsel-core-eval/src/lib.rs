@@ -192,6 +192,8 @@ pub struct Checked {
     pub roles: u64,
     /// Executed copies of the size selected by [run_counting_copies].
     pub copies: u64,
+    /// The calls of a [run_counting_calls] run, by how each entered its callee.
+    pub calls: BTreeMap<CallKey, u64>,
     /// Spawned tasks' native stack high-water mark at evaluator call entry.
     /// Helper frames below that boundary use the reserved headroom.
     pub task_stack_peak: usize,
@@ -499,6 +501,7 @@ struct Machine<'m, H = WorldHost<'m>> {
     role_checks: u64,
     copy_size: Option<u64>,
     copies: u64,
+    calls: Option<BTreeMap<CallKey, u64>>,
     /// Whether each function inherits its caller's site (`source::inherits_site`).
     inherits: Vec<bool>,
     /// By item, its first site word (`SourceMap::item_sites`), by default the
@@ -696,6 +699,37 @@ pub fn run_counting_copies(
     )
 }
 
+/// How a counted call entered its callee.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub enum CallKey {
+    Direct(FuncId),
+    /// Through a code pointer, at a call site of `signature`.
+    Indirect {
+        signature: SigId,
+        callee: FuncId,
+    },
+    /// A finalizer the cleanup worklist entered.
+    Hook(FuncId),
+}
+
+/// A run that counts every call into a function body by [`CallKey`]; engine
+/// operations are not counted.
+pub fn run_counting_calls(m: &Module, f: FuncId, args: &[u64], limit: u64) -> (Report, Checked) {
+    run_world(
+        m,
+        f,
+        args,
+        limit,
+        WorldInput {
+            core: Core {
+                count_calls: true,
+                ..Core::default()
+            },
+            ..WorldInput::default()
+        },
+    )
+}
+
 /// Each described instance's code revision, supplied by the program's reach.
 pub type Revisions = std::collections::BTreeMap<ContentHash, ContentHash>;
 /// A run whose descriptors' revision carriers hold the supplied revisions.
@@ -830,6 +864,7 @@ struct Core<'a> {
     /// The executed-instruction budget.
     instructions: u64,
     copy_size: Option<u64>,
+    count_calls: bool,
     sites: &'a [u64],
     /// Test mode: check each call's loans and each activation's role footprints
     /// (crate docs, "Loans" and "Roles"). A pure run for a constant leaves it off.
@@ -848,6 +883,7 @@ impl Default for Core<'_> {
             nans: Nans::Canonical,
             instructions: u64::MAX,
             copy_size: None,
+            count_calls: false,
             sites: &[],
             checks: true,
             activations: usize::MAX,

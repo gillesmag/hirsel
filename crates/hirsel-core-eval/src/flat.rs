@@ -774,6 +774,13 @@ impl<'m> Machine<'m, Pure<'m>> {
                             Callee::Runtime(_) => None,
                         };
                         if let Some(f) = target {
+                            self.count_call(match c.callee {
+                                Callee::Direct(_) => CallKey::Direct(f),
+                                _ => CallKey::Indirect {
+                                    signature: c.signature,
+                                    callee: f,
+                                },
+                            });
                             self.host.admit(PureOperation::Enter(f))?;
                             self.reserve_frame(t, f)?;
                             if !self.checks && !l.vectors {

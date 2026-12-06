@@ -168,6 +168,41 @@ impl Driver {
         )
     }
 
+    /// The closed module a raw-word compute build of `roots` lowers, before any
+    /// engine sees it. For the gate harnesses only.
+    #[doc(hidden)]
+    pub fn compute_module(
+        &mut self,
+        request: CheckRequest,
+        package: &PackageId,
+        roots: &[DefPath],
+        profile: ComputeProfile,
+        meter: &mut Meter,
+    ) -> io::Result<(ComputeDescriptor, hirsel_core_ir::Module)> {
+        profile.admit(0)?;
+        let mut units = raw::Units::default();
+        let (descriptor, _) = self.compute_selection(
+            request,
+            package,
+            roots,
+            None,
+            &[],
+            None,
+            meter,
+            BuildTarget::Wasm32,
+            false,
+            Some(&mut units),
+            Some(&BTreeMap::new()),
+        )?;
+        let exports: Vec<_> = descriptor
+            .exports
+            .iter()
+            .map(|e| Identity::plain(e.definition.clone()))
+            .collect();
+        let module = units.join(&exports)?;
+        Ok((descriptor, module))
+    }
+
     /// Link the checked entry set behind the compute ABI v2 call boundary.
     /// `state` names the type an open leaves in the instance.
     #[allow(clippy::too_many_arguments)]

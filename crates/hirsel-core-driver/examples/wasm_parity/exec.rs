@@ -183,32 +183,42 @@ fn scalar_word(ty: Ty, word: u64) -> u64 {
     }
 }
 
+/// The words Eval is called with: native and Wasm entry points narrow each
+/// scalar to its ABI width.
+pub fn eval_args(module: &IrModule, call: &CallSpec) -> Vec<u64> {
+    let sig = &module.signatures[module.functions[call.func.index()].signature.index()];
+    let mut args = call.args.clone();
+    for (arg, param) in args.iter_mut().zip(&sig.params) {
+        if let Param::Value(ty) = *param {
+            *arg = scalar_word(ty, *arg);
+        }
+    }
+    args
+}
+
+pub fn eval_outcome(module: &IrModule, call: &CallSpec, outcome: EvalOutcome) -> Outcome {
+    let sig = &module.signatures[module.functions[call.func.index()].signature.index()];
+    match outcome {
+        EvalOutcome::Returned(words) => Outcome::Returned(
+            words
+                .into_iter()
+                .zip(&sig.results)
+                .map(|(w, &ty)| eval::observed(ty, w))
+                .collect(),
+        ),
+        EvalOutcome::Failed(causes) => {
+            Outcome::Failed(causes.iter().map(|c| cause_code(c)).collect())
+        }
+        EvalOutcome::Stopped(stop) => Outcome::Stopped(stop.to_string()),
+    }
+}
+
 pub fn run_eval(module: &IrModule, calls: &[CallSpec]) -> Vec<Outcome> {
     calls
         .iter()
         .map(|call| {
-            let sig = &module.signatures[module.functions[call.func.index()].signature.index()];
-            // Native and Wasm entry points narrow each scalar to its ABI width.
-            let mut args = call.args.clone();
-            for (arg, param) in args.iter_mut().zip(&sig.params) {
-                if let Param::Value(ty) = *param {
-                    *arg = scalar_word(ty, *arg);
-                }
-            }
-            let run = eval::run(module, call.func, &args, call.limit);
-            match run.outcome {
-                EvalOutcome::Returned(words) => Outcome::Returned(
-                    words
-                        .into_iter()
-                        .zip(&sig.results)
-                        .map(|(w, &ty)| eval::observed(ty, w))
-                        .collect(),
-                ),
-                EvalOutcome::Failed(causes) => {
-                    Outcome::Failed(causes.iter().map(|c| cause_code(c)).collect())
-                }
-                EvalOutcome::Stopped(stop) => Outcome::Stopped(stop.to_string()),
-            }
+            let run = eval::run(module, call.func, &eval_args(module, call), call.limit);
+            eval_outcome(module, call, run.outcome)
         })
         .collect()
 }
@@ -599,6 +609,8 @@ pub struct ParityEnv {
     /// `--emit DIR`: each source module's bytes, and each of its returning
     /// calls timed under Wasmtime, for the G4 size and speed baselines.
     pub emit: Option<PathBuf>,
+    /// `--classify`: the file W2.6 report rows are appended to; no engine runs.
+    pub classify: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -618,15 +630,26 @@ pub fn run_source_batch(
     let mut driver = Driver::new(hirsel_compiler_id::IDENTITY);
     let mut meter = Meter::new(false);
 
-    // 1. Compile to Wasm32 through the real compute admission + lowering pipeline.
-    let (descriptor, wasm_bytes) = driver.compile_compute(
-        request.clone(),
-        package,
-        roots,
-        &env.kit,
-        profile,
-        &mut meter,
-    )?;
+    // 1. Compile to Wasm32 through the real compute admission + lowering pipeline,
+    // or, for a classifier report, only to the closed module that lowering takes.
+    let (compiled, classified) = match &env.classify {
+        None => (
+            Some(driver.compile_compute(
+                request.clone(),
+                package,
+                roots,
+                &env.kit,
+                profile,
+                &mut meter,
+            )?),
+            None,
+        ),
+        Some(file) => {
+            let (_, module) =
+                driver.compute_module(request.clone(), package, roots, profile, &mut meter)?;
+            (None, Some((file, module)))
+        }
+    };
 
     // 2. Lower the exact same source request to CoreIR for Eval and Native x86_64.
     let product = driver.check(request, &mut meter)?;
@@ -641,15 +664,36 @@ pub fn run_source_batch(
     let (ir_module, _) = hirsel_core_materialize::join(&unit_modules, &identities[0])
         .map_err(|e| format!("join: {e}"))?;
 
-    let mut func_by_def = BTreeMap::new();
-    for (idx, fun) in ir_module.functions.iter().enumerate() {
-        if fun.body.is_some() {
-            let id = ir_module.identity(fun.instance);
-            if id == Identity::plain(id.definition.clone()) {
-                func_by_def.insert(id.definition.clone(), FuncId(idx as u32));
-            }
+    let func_by_def = plain_functions(&ir_module);
+    if let Some((file, module)) = classified {
+        let in_module = plain_functions(&module);
+        let mut native = Vec::new();
+        let mut counted = Vec::new();
+        for c in calls {
+            let spec = |func: Option<&FuncId>| {
+                Ok::<_, String>(CallSpec {
+                    label: c.label.clone(),
+                    func: *func.ok_or_else(|| format!("missing function for {}", c.export))?,
+                    args: c.args.clone(),
+                    limit: c.limit,
+                })
+            };
+            native.push(spec(func_by_def.get(&c.export))?);
+            counted.push(spec(in_module.get(&c.export))?);
         }
+        let baseline = run_eval(&ir_module, &native);
+        let label = &calls[0].label;
+        return Ok(
+            super::classify::record(file, label, &module, &counted, Some(&baseline))?
+                .into_iter()
+                .map(|detail| CallFailure {
+                    label: label.clone(),
+                    detail,
+                })
+                .collect(),
+        );
     }
+    let (descriptor, wasm_bytes) = compiled.expect("compiled unless classifying");
     let export_index: BTreeMap<DefPath, usize> = descriptor
         .exports
         .iter()
@@ -733,6 +777,20 @@ pub fn run_source_batch(
         emit_module(dir, &calls[0].label, &wasm_bytes, timed)?;
     }
     Ok(failures)
+}
+
+/// The module's non-generic functions with bodies, by definition.
+fn plain_functions(module: &IrModule) -> BTreeMap<DefPath, FuncId> {
+    let mut out = BTreeMap::new();
+    for (idx, fun) in module.functions.iter().enumerate() {
+        if fun.body.is_some() {
+            let id = module.identity(fun.instance);
+            if id == Identity::plain(id.definition.clone()) {
+                out.insert(id.definition.clone(), FuncId(idx as u32));
+            }
+        }
+    }
+    out
 }
 
 /// The fastest of repeated runs of one call, in nanoseconds: at least three,

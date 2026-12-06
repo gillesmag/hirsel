@@ -8,6 +8,7 @@ mod bytes;
 mod case;
 mod cleanup;
 mod collections;
+pub mod compute;
 mod contain;
 mod context_reg;
 #[cfg(all(test, not(hirsel_lazy_core)))]
@@ -90,8 +91,7 @@ use sink::{
     Value,
 };
 
-use hirsel_core_ir::failure;
-use hirsel_core_ir::*;
+use hirsel_core_ir::{failure, *};
 use hirsel_core_layout::{
     Target,
     isa::{Level, X86_64_LEVELS},

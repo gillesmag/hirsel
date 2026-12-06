@@ -228,6 +228,16 @@ pub fn run_core_ir(
             continue;
         }
         report.executed += 1;
+        if let Some(file) = &env.classify {
+            let problems = super::classify::record(file, &name, &module, &calls, None)?;
+            if problems.is_empty() {
+                report.passed += 1;
+            } else {
+                report.failed += 1;
+                report.failures.extend(problems);
+            }
+            continue;
+        }
         let exports: Vec<Identity> = export_funcs
             .iter()
             .map(|&f| module.identity(module.functions[f.index()].instance))

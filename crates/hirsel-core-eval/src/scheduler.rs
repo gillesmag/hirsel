@@ -371,6 +371,7 @@ pub(super) fn run_world(
         loans: mach.loans,
         roles: mach.role_checks,
         copies: mach.copies,
+        calls: mach.calls.take().unwrap_or_default(),
         task_stack_peak: mach.host.task_stack_peak,
         task_call_depth: mach.host.task_call_depth,
         #[cfg(feature = "map-observation")]
@@ -599,6 +600,7 @@ impl<'m> Machine<'m> {
             role_checks: 0,
             copy_size: None,
             copies: 0,
+            calls: None,
             inherits: Vec::new(),
             sites: self.sites.clone(),
             scrambled: None,

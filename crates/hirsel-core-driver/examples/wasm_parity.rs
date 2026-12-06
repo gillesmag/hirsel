@@ -1,4 +1,6 @@
 //! Permanent wasm32 pure-compute parity sweep across Eval, Native x86_64, and Wasmtime.
+#[path = "wasm_parity/classify.rs"]
+mod classify;
 #[path = "wasm_parity/corpora.rs"]
 mod corpora;
 #[path = "wasm_parity/exec.rs"]
@@ -30,6 +32,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut keep_going = false;
     let mut emit: Option<PathBuf> = None;
     let mut summary_json: Option<PathBuf> = None;
+    let mut classify: Option<PathBuf> = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -55,6 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             "--keep-going" => keep_going = true,
             "--emit" => emit = Some(PathBuf::from(args.next().ok_or("--emit value")?)),
+            "--classify" => classify = Some(PathBuf::from(args.next().ok_or("--classify value")?)),
             "--summary-json" => {
                 summary_json = Some(PathBuf::from(args.next().ok_or("--summary-json value")?))
             }
@@ -92,13 +96,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("{}: {error}", exclusions_path.display()))?;
     exclusions.check()?;
 
-    let env = ParityEnv {
+    let mut env = ParityEnv {
         checkout,
         kit: ComputeKit::open(&kit_dir)
             .map_err(|error| format!("compute kit {}: {error}", kit_dir.display()))?,
         runtime_archive,
         cc,
         emit,
+        classify: None,
     };
     let filter = Filter {
         substr: filter_sub,
@@ -123,6 +128,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut reports: Vec<CorpusReport> = Vec::new();
     for name in selected {
+        // `--classify DIR` runs no engine: each corpus's report rows go to DIR/<corpus>.jsonl.
+        if let Some(dir) = &classify {
+            fs::create_dir_all(dir)?;
+            let file = dir.join(format!("{name}.jsonl"));
+            if file.exists() {
+                fs::remove_file(&file)?;
+            }
+            env.classify = Some(file);
+        }
         let rep = match name {
             "core_ir" => corpora::run_core_ir(&env, &exclusions, &filter)?,
             "front_cases" => corpora::run_front_cases(&env, &exclusions, &filter)?,

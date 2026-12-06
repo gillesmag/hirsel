@@ -47,6 +47,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             role_checks: 0,
             copy_size: input.copy_size,
             copies: 0,
+            calls: input.count_calls.then(BTreeMap::new),
             inherits: m
                 .functions
                 .iter()

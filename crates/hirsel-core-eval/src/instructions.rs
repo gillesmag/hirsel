@@ -1,6 +1,13 @@
 use super::*;
 
 impl<'m, H: Host<'m>> Machine<'m, H> {
+    /// Count a call in a [`run_counting_calls`] run.
+    pub(super) fn count_call(&mut self, key: CallKey) {
+        if let Some(calls) = &mut self.calls {
+            *calls.entry(key).or_default() += 1;
+        }
+    }
+
     pub(super) fn address(
         &self,
         b: &Body,
@@ -113,9 +120,15 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             self.lend(&self.m.signatures[site.signature.index()], &args);
         }
         let r = match site.callee {
-            Callee::Direct(f) => self.call(t, f, &args),
+            Callee::Direct(f) => {
+                self.count_call(CallKey::Direct(f));
+                self.call(t, f, &args)
+            }
             Callee::Indirect(v) | Callee::PackExport(v) => {
-                self.call(t, FuncId((vals[v.index()] - FN_BASE) as u32), &args)
+                let callee = FuncId((vals[v.index()] - FN_BASE) as u32);
+                let signature = site.signature;
+                self.count_call(CallKey::Indirect { signature, callee });
+                self.call(t, callee, &args)
             }
             Callee::Runtime(op) => self.rt(t, op, &args).map(|r| {
                 self.results.clear();
