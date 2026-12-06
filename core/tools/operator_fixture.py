@@ -5,6 +5,7 @@ from pathlib import Path
 import socket
 import struct
 import subprocess
+import time
 
 from scratch_xdg import scratch_xdg
 
@@ -73,10 +74,16 @@ def deploy_fixture(directory, name, address, store, workdir, recording=None, fro
     return [str(directory), *bindings]
 
 
-def submit_fixture(command, *, run=subprocess.run, exit=0, **kwargs):
+def submit_fixture(command, *, run=subprocess.run, placed=True, exit=0, **kwargs):
     """Approve only this fixture's creation and first-release admission. `exit`
-    is the status the last command must return."""
-    pin = Path(command[command.index("--context") + 1])
+    is the status the last command must return.
+
+    A genesis on a Fleet bucket host opens no Store until the controller places
+    its group, so its install is not committed before then. With `placed`
+    false the admission is not waited on: this returns once the host holds the
+    admitted request awaiting its Store."""
+    context = command[command.index("--context") + 1]
+    pin = Path(context)
     kwargs.setdefault("env", dict(os.environ, **scratch_xdg(pin.parent / "operator-cache", pin.parent / "operator-state")))
     result = run(command, capture_output=True, text=True, **kwargs)
     output = json.loads(result.stdout)
@@ -92,10 +99,23 @@ def submit_fixture(command, *, run=subprocess.run, exit=0, **kwargs):
             raise AssertionError(f"unexpected genesis admission: {plan}")
         seen.add(stage)
         doc = f'host_v1.Decision(plan_digest: "{plan["plan_digest"]}", verdict: Approve, entries: [])'
-        result = run([command[0], "op", "decide", output["operation"]["id"], "--context",
-                      command[command.index("--context") + 1], "--decision", "-", "--json", "--wait"],
-                     input=doc, capture_output=True, text=True, **kwargs)
+        operation = output["operation"]["id"]
+        wait = ["--wait"] if placed or stage != "admission" else []
+        result = run([command[0], "op", "decide", operation, "--context", context, "--decision", "-",
+                      "--json", *wait], input=doc, capture_output=True, text=True, **kwargs)
         output = json.loads(result.stdout)
+        if not wait and not result.returncode:
+            deadline = time.monotonic() + 600
+            while output["outcome"].get("effect") != "awaiting_store":
+                if (output["outcome"]["kind"] not in ("Accepted", "Observed")
+                        or output["result"].get("phase") in ("failed", "installed")):
+                    raise AssertionError(f"admission did not await its Store: {output}")
+                if time.monotonic() > deadline:
+                    raise AssertionError(f"admission still not awaiting its Store: {output}")
+                time.sleep(.05)
+                result = run([command[0], "op", "get", operation, "--context", context, "--json"],
+                             capture_output=True, text=True, **kwargs)
+                output = json.loads(result.stdout)
     if result.returncode != exit:
         raise AssertionError(f"operator returned {result.returncode}: {output}\n{result.stderr}")
     return output

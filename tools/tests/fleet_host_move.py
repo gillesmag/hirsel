@@ -182,8 +182,10 @@ def move(hirsel, work, receipt):
             cache.mkdir(parents=True)
             spec = state / "web"
             binding = deploy_fixture(spec, "web", host.listen, cache, cache.parent)
+            # Neither host opens a Store before the controller places the group.
             submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                            "--context", str(host.context), *binding, "--wait", "--json"], env=env)
+                            "--context", str(host.context), *binding, "--wait", "--json"],
+                           env=env, placed=False)
             hosts.append(host)
         stack.callback(bucket.release.set)
         source, target = hosts
