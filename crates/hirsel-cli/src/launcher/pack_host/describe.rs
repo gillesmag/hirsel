@@ -78,7 +78,8 @@ fn inspect_packed_inner(
     let (release, plan) = admit_packed(compiler, code, root, None)?;
     let recipe = release.serving_recipe()?.ok_or("the release is no Place")?;
     let bytes = std::fs::read(module)?;
-    let digest = hirsel_mod::digest(&bytes);
+    let (_, digest) =
+        hirsel_mod::named(&bytes[..]).map_err(|refused| format!("module: {refused:?}"))?;
     let installer = hirsel_pack::start_serving(hirsel_pack::config(
         0,
         hirsel_mod::Mask::PROVIDER,

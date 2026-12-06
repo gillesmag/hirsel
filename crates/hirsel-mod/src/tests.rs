@@ -6,6 +6,8 @@ use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::Target;
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
+mod assemble;
+
 fn put(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
@@ -181,8 +183,7 @@ fn the_writer_and_reader_agree_with_the_specified_layout() {
     // The module digest composes the head, the geometry and the block table.
     let composed = ContentHash::of_parts("hirsel.mod.v2", [&bytes[..TABLE], &bytes[TABLE..TEXT]]);
     assert_eq!(crate::digest(&bytes), composed);
-    let streamed = crate::digest_reader(&bytes[..], bytes.len() as u64).unwrap();
-    assert_eq!(streamed, composed);
+    assert_eq!(crate::named(&bytes[..]).unwrap().1, composed);
 }
 
 /// Edit density leaves every table at least half free: the capacities are the
@@ -397,7 +398,7 @@ fn a_tampered_block_table_fails_the_composed_digest() {
     let bytes = sample();
     let good = crate::digest(&bytes);
     let malformed = |b: &[u8]| ContentHash::of_parts("hirsel.mod.v2.malformed", [b]);
-    let streamed = |b: &[u8]| crate::digest_reader(b, b.len() as u64);
+    let streamed = |b: &[u8]| crate::assemble(b, good, None).map(|a| a.module.digest());
 
     let mut entry = bytes.clone();
     entry[TABLE + 3 * 32] ^= 1;
@@ -413,7 +414,8 @@ fn a_tampered_block_table_fails_the_composed_digest() {
 
     seal(&mut body);
     assert_ne!(crate::digest(&body), good);
-    assert_eq!(crate::digest(&body), streamed(&body).unwrap());
+    assert_eq!(crate::named(&body[..]).unwrap().1, crate::digest(&body));
+    assert!(streamed(&body).is_err());
 }
 
 /// A file that refuses every write after the first at `cut`: a writer killed

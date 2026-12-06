@@ -52,6 +52,35 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
     drop(duplicate);
     assert!(same(&live(pool, recipe, digest).unwrap(), &held[0]));
 
+    // An edit-density install is the pool's base. A file whose text block
+    // disagrees with an entry equal to the base's is not read there: the pool
+    // serves the verified image, never the tampered byte.
+    let tamper = |bytes: &[u8]| {
+        let module = hirsel_mod::Module::parse(bytes).unwrap();
+        let text = module.geometry().file().sections[hirsel_mod::SectionId::Text as usize].0;
+        let mut tampered = bytes.to_vec();
+        tampered[text] ^= 1;
+        (module.header.density, tampered)
+    };
+    let (density, tampered) = tamper(bytes);
+    assert_eq!(density, hirsel_mod::Density::Edit);
+    assert!(same(
+        &pool.install_place(recipe, &tampered, digest).unwrap(),
+        &held[0]
+    ));
+    // A packed install, which no edit relinks, is no base: its tampered block is
+    // read and refused while its image is live.
+    let (packed, packed_recipe) = &images[1];
+    pool.install_place(packed_recipe, packed, digests[1])
+        .unwrap();
+    let (density, packed_tampered) = tamper(packed);
+    assert_eq!(density, hirsel_mod::Density::Packed);
+    assert_eq!(
+        pool.install_place(packed_recipe, &packed_tampered, digests[1])
+            .err(),
+        Some(Refusal::NotAdmitted)
+    );
+
     // Another assembly digest or recipe is a miss, and the cold path refuses it.
     let mut unknown = digest;
     unknown.0[0] ^= 1;
@@ -109,7 +138,13 @@ pub(super) fn exercise(images: &[(Vec<u8>, ServingRecipe)]) {
     assert!(same(&live(pool, recipe, digest).unwrap(), &again));
 
     // Quarantine after the first install refuses the hit, not a fresh read.
+    // The live install of a quarantined digest is no base, so a tampered block
+    // is read and refused.
     pool.loader().quarantine(digest);
+    assert_eq!(
+        pool.install_place(recipe, &tampered, digest).err(),
+        Some(Refusal::NotAdmitted)
+    );
     assert_eq!(
         pool.live_place(recipe, digest).err(),
         Some(Refusal::Quarantined)

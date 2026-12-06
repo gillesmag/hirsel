@@ -85,20 +85,14 @@ impl super::Image {
         module: PathBuf,
         frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
     ) -> Result<(Self, Vec<u8>, String), String> {
-        // The launcher names the module by its header and digest. Only the pack
-        // host's open, which checks the bytes it reads against that digest,
-        // trusts the body.
-        let named = || -> io::Result<_> {
-            let mut file = File::open(&module)?;
-            let mut header = [0; hirsel_mod::HEADER];
-            io::Read::read_exact(&mut file, &mut header)?;
-            let header = hirsel_mod::Header::read(&header)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
-            io::Seek::rewind(&mut file)?;
-            let length = file.metadata()?.len();
-            Ok((header.coreir, hirsel_mod::digest_reader(file, length)?.0))
-        };
-        let (root, digest) = named().map_err(|e| format!("module: {e}"))?;
+        // The launcher names the module by the digest its head and block table
+        // compose to, reading no block. The pack host's open reads and checks
+        // every block it does not already hold verified against that digest.
+        let (header, digest) = File::open(&module)
+            .map_err(hirsel_mod::Refused::from)
+            .and_then(|file| hirsel_mod::named(&file))
+            .map_err(|e| format!("module: {e:?}"))?;
+        let (root, digest) = (header.coreir, digest.0);
         // Dev admits the recipe its own build just wrote, at its stored length.
         let root = CodeStore::new(&code)
             .open(hirsel_core_driver::code_store::ObjectKind::Recipe, root)
@@ -555,8 +549,8 @@ impl Host<'_> {
             match PackedImage::live(self.installer, &admitted.recipe, digest).map_err(install)? {
                 Some(image) => (image, true),
                 None => {
-                    let bytes = std::fs::read(module)?;
-                    let image = PackedImage::open(self.installer, &admitted.recipe, &bytes, digest)
+                    let file = File::open(module)?;
+                    let image = PackedImage::open(self.installer, &admitted.recipe, &file, digest)
                         .map_err(install)?;
                     (image, false)
                 }

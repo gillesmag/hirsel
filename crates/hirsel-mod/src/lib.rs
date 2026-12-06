@@ -14,11 +14,13 @@
 use hirsel_core_ids::ContentHash;
 use hirsel_core_layout::{Arch, Target};
 
+mod assemble;
 mod geometry;
 mod read;
 mod rows;
 pub mod slab;
 mod write;
+pub use assemble::{Assembly, Refused, Source, Verified, assemble, named};
 pub use geometry::{BLOCK, Block, Density, File, Geometry, Part, SectionId};
 pub use write::{ModuleFile, TextBand, Written};
 
@@ -190,7 +192,7 @@ impl Header {
     }
 }
 
-pub use geometry::{digest, digest_reader};
+pub use geometry::digest;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]

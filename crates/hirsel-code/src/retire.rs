@@ -176,6 +176,13 @@ impl Shared {
         if slab.images.get(&record.digest).is_some_and(mine) {
             slab.images.remove(&record.digest);
             slab.places.remove(&record.digest);
+            if slab
+                .base
+                .as_ref()
+                .is_some_and(|base| base.digest() == record.digest)
+            {
+                slab.base = None;
+            }
         }
         let (from, bytes) = record.data;
         let cohort = record

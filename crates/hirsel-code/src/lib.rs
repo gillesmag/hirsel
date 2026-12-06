@@ -69,6 +69,8 @@ pub enum Refusal {
     /// The host refused to synchronize its cores with new or dead code. The code
     /// stays out of use and the loader tries again at its next reclaim.
     Unsynchronized,
+    /// The module's bytes could not be read.
+    Read(std::io::ErrorKind),
 }
 
 /// Why an `activate` changed nothing (PACK-6, PACK-14).
@@ -238,6 +240,11 @@ struct Slab {
     /// digest. A generation owns the directory, so its last pin makes the next
     /// install of that digest cold.
     places: HashMap<ContentHash, serving::Place>,
+    /// The verified file bytes of the last edit-density serving install, while
+    /// its image is live and unquarantined: the base whose unchanged blocks the
+    /// next install takes without reading them. One per pool; retirement and
+    /// quarantine of its digest drop it.
+    base: Option<hirsel_mod::Verified>,
 }
 
 struct Shared {
@@ -456,6 +463,7 @@ impl Loader {
     /// A loader with an empty slab, or `Unsupported` on a host that cannot publish code.
     pub fn new(config: Config) -> Result<Self, Refusal> {
         let page = host::page();
+        // band_bytes <= 1 << 30 is the x86-64 Rel32Data and AArch64 ADRP reach invariant.
         assert!(config.band_bytes <= 1 << 30 && config.band_bytes.is_multiple_of(page.max(WINDOW)));
         let (mut base, mut writer) = (0, 0);
         if config.band_bytes > 0 {
@@ -478,6 +486,7 @@ impl Loader {
             quarantined: HashSet::new(),
             installed: 0,
             places: HashMap::new(),
+            base: None,
         };
         Ok(Self(Arc::new(Shared {
             config,
@@ -502,7 +511,15 @@ impl Loader {
 
     /// Refuse every later load of `digest` (PACK-9).
     pub fn quarantine(&self, digest: ContentHash) {
-        self.0.slab.lock().unwrap().quarantined.insert(digest);
+        let mut slab = self.0.slab.lock().unwrap();
+        slab.quarantined.insert(digest);
+        if slab
+            .base
+            .as_ref()
+            .is_some_and(|base| base.digest() == digest)
+        {
+            slab.base = None;
+        }
     }
 
     /// The text band `[low, high)`: every loaded code address is in it.

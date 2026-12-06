@@ -182,9 +182,55 @@ impl ServingInstaller {
         }))
     }
 
-    /// Check the package identities before publishing the image to the serving
-    /// pool. The bytes are digested and parsed once.
+    /// Install the module `assembly_digest` names from `source`, checking its
+    /// package identities before publishing the image to the serving pool. Its
+    /// head and table must compose to that digest; the blocks whose entries equal
+    /// the pool's base (the verified bytes of the last edit-density install, while
+    /// that image is live and unquarantined) are taken from the base, and every
+    /// other block is read and checked. Assembled edit-density bytes become the
+    /// next base; a packed module, which no edit relinks, leaves the pool none.
     pub fn install_place(
+        &self,
+        recipe: &ServingRecipe,
+        source: &(impl hirsel_mod::Source + ?Sized),
+        assembly_digest: ContentHash,
+    ) -> Result<ServingInstallation, Refusal> {
+        // The base's image stays pinned while its blocks are taken.
+        let (base, pin) = {
+            let mut slab = self.loader.0.slab.lock().unwrap();
+            let base = slab
+                .base
+                .take()
+                .filter(|base| !slab.quarantined.contains(&base.digest()));
+            let pin = base.as_ref().and_then(|base| {
+                slab.images
+                    .get(&base.digest())
+                    .and_then(|(_, image)| image.upgrade())
+            });
+            (base.filter(|_| pin.is_some()), pin)
+        };
+        let assembly =
+            hirsel_mod::assemble(source, assembly_digest, base).map_err(
+                |refused| match refused {
+                    hirsel_mod::Refused::Digest => Refusal::NotAdmitted,
+                    hirsel_mod::Refused::Malformed(malformed) => Refusal::Malformed(malformed),
+                    hirsel_mod::Refused::Read(kind) => Refusal::Read(kind),
+                },
+            )?;
+        drop(pin);
+        let installation = self.place(recipe, assembly.module.bytes(), assembly_digest);
+        // The bytes are verified whatever the recipe checks said; a later take
+        // uses them only while this digest's image is live.
+        let edit = hirsel_mod::Header::read(assembly.module.bytes())
+            .is_ok_and(|header| header.density == hirsel_mod::Density::Edit);
+        let mut slab = self.loader.0.slab.lock().unwrap();
+        if edit && !slab.quarantined.contains(&assembly_digest) {
+            slab.base = Some(assembly.module);
+        }
+        installation
+    }
+
+    fn place(
         &self,
         recipe: &ServingRecipe,
         bytes: &[u8],
@@ -225,7 +271,6 @@ impl ServingInstaller {
         {
             return Err(Refusal::Mismatch("class Install descriptor"));
         }
-        Self::check_digest(bytes, assembly_digest)?;
         let installed = self.install_module(&module, assembly_digest)?;
         let mut slab = self.loader.0.slab.lock().unwrap();
         if slab.quarantined.contains(&assembly_digest) {

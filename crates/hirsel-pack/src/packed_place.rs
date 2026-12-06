@@ -39,12 +39,12 @@ impl PackedImage {
     pub fn open(
         installer: &hirsel_code::ServingInstaller,
         recipe: &ServingRecipe,
-        bytes: &[u8],
+        source: &(impl hirsel_mod::Source + ?Sized),
         assembly_digest: hirsel_core_ids::ContentHash,
     ) -> Result<Self, Refusal> {
         let pool = crate::loader_handle(installer.loader())
             .ok_or(Refusal::Mismatch("unregistered pool"))?;
-        let installed = installer.install_place(recipe, bytes, assembly_digest)?;
+        let installed = installer.install_place(recipe, source, assembly_digest)?;
         Ok(Self {
             bindings: installed.bindings().clone(),
             pool,

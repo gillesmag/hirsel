@@ -185,7 +185,8 @@ unsafe fn load_by_key(
         Err(Refusal::Quarantined) => 8,
         Err(Refusal::NotPrelinked) => 9,
         // The host withheld publication; `code.hirsel` has no closer answer than this.
-        Err(Refusal::Unsupported | Refusal::Unsynchronized) => 10,
+        // A guest load hands over bytes, so it never meets a read refusal.
+        Err(Refusal::Unsupported | Refusal::Unsynchronized | Refusal::Read(_)) => 10,
     }
 }
 

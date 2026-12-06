@@ -3,12 +3,11 @@
 
 use crate::{ENTRY, FIXUP, HEADER, IMPORT, MAGIC, Malformed, SECTIONS, SLOTS, SPAN};
 use hirsel_core_ids::ContentHash;
-use std::io::{self, Read};
 
 /// The unit of the block table, and of the band blocks that partition fixups, spans
 /// and names.
 pub const BLOCK: usize = 1 << 16;
-const DIGEST: usize = 32;
+pub(crate) const DIGEST: usize = 32;
 
 /// How a link sizes cell tables and section capacities. A development link leaves
 /// half of every table and section free, so an edit moves little; a release link
@@ -413,34 +412,4 @@ pub fn digest(bytes: &[u8]) -> ContentHash {
         Ok(composed(&bytes[..file.front], table))
     };
     checked().unwrap_or_else(|_| malformed(bytes))
-}
-
-/// [`digest`] of the `length` bytes `reader` yields, holding one block at a time.
-pub fn digest_reader(reader: impl Read, length: u64) -> io::Result<ContentHash> {
-    let mut reader = io::BufReader::with_capacity(1 << 20, reader.take(length));
-    let invalid = |e: Malformed| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}"));
-    let mut front = vec![0; HEADER];
-    reader.read_exact(&mut front)?;
-    crate::Header::read(&front).map_err(invalid)?;
-    let (geometry_len, _) = front_lengths(&front);
-    if geometry_len as u64 > length {
-        return Err(invalid(Malformed::Geometry));
-    }
-    front.resize(HEADER + geometry_len, 0);
-    reader.read_exact(&mut front[HEADER..])?;
-    let (_, file) = read_front(&front).map_err(invalid)?;
-    if length != file.len as u64 {
-        return Err(invalid(Malformed::Sections));
-    }
-    let mut table = vec![0; DIGEST * file.blocks];
-    reader.read_exact(&mut table)?;
-    let mut block = vec![0; BLOCK];
-    for ((id, index, offset, len), expected) in file.blocks().zip(table.chunks_exact(DIGEST)) {
-        let bytes = &mut block[..len as usize];
-        reader.read_exact(bytes)?;
-        if block_digest(id, index, offset, bytes).0 != expected {
-            return Err(invalid(Malformed::Blocks));
-        }
-    }
-    Ok(composed(&front, &table))
 }

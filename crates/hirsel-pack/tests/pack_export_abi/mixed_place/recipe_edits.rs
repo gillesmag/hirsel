@@ -241,13 +241,25 @@ fn run(sources: bool) {
             "dev reply {reply} (worker exit {exit:?}): {}",
             diagnostic()
         );
-        // Call B as dev's host takes it: the launcher names the module by its
-        // digest, then the pack host reads it and opens it against that digest.
+        // Call B as dev's host takes it: the launcher names the module by the
+        // digest its head and table compose to, then the pack host opens the
+        // file against that digest, reading the blocks its base does not hold.
         let replied = hirsel_rt_kernel::tasks::clock::monotonic_ns();
         let digest = launcher_digest(&output);
-        let actual = std::fs::read(&output).unwrap();
-        let image = PackedImage::open(place_installer(), recipe, &actual, digest).unwrap();
+        let named = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+        let file = Counted {
+            file: std::fs::File::open(&output).unwrap(),
+            read: std::cell::Cell::new(0),
+        };
+        let image = PackedImage::open(place_installer(), recipe, &file, digest).unwrap();
         let admitted = hirsel_rt_kernel::tasks::clock::monotonic_ns();
+        let actual = std::fs::read(&output).unwrap();
+        eprintln!(
+            "Place call B sources={sources} edit={edit} named_ns={} open_ns={} read_bytes={}",
+            named - replied,
+            admitted - named,
+            file.read.get()
+        );
         let trace = diagnostic();
         let selection = records(&trace, "hirsel-build-work ")
             .into_iter()
@@ -458,9 +470,25 @@ fn changed_blocks(before: &[u8], after: &[u8]) -> BTreeMap<String, usize> {
 
 /// The digest dev's launcher names a Place module by before its host opens it.
 fn launcher_digest(module: &Path) -> hirsel_core_ids::ContentHash {
-    let file = std::fs::File::open(module).unwrap();
-    let length = file.metadata().unwrap().len();
-    hirsel_mod::digest_reader(file, length).unwrap()
+    hirsel_mod::named(&std::fs::File::open(module).unwrap())
+        .unwrap()
+        .1
+}
+
+/// A module file that counts the bytes the host reads from it.
+struct Counted {
+    file: std::fs::File,
+    read: std::cell::Cell<u64>,
+}
+
+impl hirsel_mod::Source for Counted {
+    fn len(&self) -> std::io::Result<u64> {
+        hirsel_mod::Source::len(&self.file)
+    }
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+        self.read.set(self.read.get() + buf.len() as u64);
+        self.file.read_at(buf, offset)
+    }
 }
 
 #[test]
