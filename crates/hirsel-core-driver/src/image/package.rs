@@ -217,12 +217,34 @@ impl CoreImage {
     pub(crate) fn toolchain(self: &Arc<Self>) -> &Arc<CoreImage> {
         self.composition.as_ref().map_or(self, |c| &c.toolchain)
     }
-    /// `images` composed over `toolchain`, each after the images it names.
+    /// `images` composed over `toolchain`, each after the images it names. A
+    /// resident compiler keeps the composition, and with it the bodies it
+    /// decoded, while its toolchain and images are the same ones in the same
+    /// stores.
     pub fn compose(
         toolchain: &Arc<CoreImage>,
         images: &[Arc<PackageImage>],
     ) -> io::Result<Arc<CoreImage>> {
-        hirsel_core_ids::published::catch_io(|| compose(toolchain, images))
+        let mut parts: Vec<Vec<u8>> = vec![];
+        for (identity, root) in std::iter::once((toolchain.identity, toolchain.store.root()))
+            .chain(images.iter().map(|i| (i.identity, i.store.root())))
+        {
+            parts.push(identity.0.to_vec());
+            parts.push(root.as_os_str().as_encoded_bytes().to_vec());
+        }
+        parts.extend(
+            images
+                .iter()
+                .flat_map(|i| &i.builders)
+                .map(|b| b.0.to_vec()),
+        );
+        let key = ContentHash::of_parts(
+            "hirsel.composed-image-memo.v1",
+            parts.iter().map(Vec::as_slice),
+        );
+        crate::working_sets::COMPOSED_IMAGES.get_or(Some(key), || {
+            hirsel_core_ids::published::catch_io(|| compose(toolchain, images))
+        })
     }
 }
 fn compose(toolchain: &Arc<CoreImage>, images: &[Arc<PackageImage>]) -> io::Result<Arc<CoreImage>> {

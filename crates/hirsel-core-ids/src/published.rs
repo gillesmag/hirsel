@@ -580,6 +580,10 @@ pub struct Map<K: Ord + std::hash::Hash, V> {
     /// as whatever holds the clone, a retained product included, and is
     /// bounded by the names that product's one immutable snapshot can ask.
     answers: Option<Box<Mutex<rustc_hash::FxHashMap<K, Option<u32>>>>>,
+    /// Each own key's place among the own rows, built on the first
+    /// [`Map::index_of`] and dropped by any write, so a caller that keys a
+    /// cache by index pays one hash probe, not a scan of the own rows.
+    positions: OnceLock<rustc_hash::FxHashMap<K, u32>>,
 }
 impl<K: Ord + std::hash::Hash + Clone, V: Clone> Clone for Map<K, V> {
     fn clone(&self) -> Self {
@@ -587,6 +591,7 @@ impl<K: Ord + std::hash::Hash + Clone, V: Clone> Clone for Map<K, V> {
             prefix: self.prefix.clone(),
             own: self.own.clone(),
             answers: self.prefix.as_ref().map(|_| Box::default()),
+            positions: OnceLock::new(),
         }
     }
 }
@@ -596,6 +601,7 @@ impl<K: Ord + std::hash::Hash, V> Default for Map<K, V> {
             prefix: None,
             own: rustc_hash::FxHashMap::default(),
             answers: None,
+            positions: OnceLock::new(),
         }
     }
 }
@@ -613,15 +619,20 @@ impl<K: Ord + std::hash::Hash, V> Map<K, V> {
         key: &Q,
     ) -> Option<usize>
     where
-        K: Borrow<Q>,
+        K: Borrow<Q> + Clone,
         Q::Owned: Into<K>,
     {
         if self.own.contains_key(key) {
+            let positions = self.positions.get_or_init(|| {
+                (self.own.keys().cloned())
+                    .zip(0..)
+                    .collect::<rustc_hash::FxHashMap<K, u32>>()
+            });
             return Some(
                 self.prefix
                     .as_ref()
                     .map_or(0, |p| p.descriptor.len as usize)
-                    + self.own.keys().position(|k| k.borrow() == key).unwrap(),
+                    + positions[key] as usize,
             );
         }
         self.prefix.as_ref()?;
@@ -668,6 +679,7 @@ impl<K: Ord + std::hash::Hash, V> Map<K, V> {
             prefix: Some(prefix),
             own: rustc_hash::FxHashMap::default(),
             answers: None,
+            positions: OnceLock::new(),
         }
     }
     #[inline]
@@ -723,9 +735,11 @@ impl<K: Ord + std::hash::Hash, V> Map<K, V> {
         self.get(key).is_some()
     }
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        self.positions = OnceLock::new();
         self.own.insert(key, value)
     }
     pub fn entry(&mut self, key: K) -> std::collections::hash_map::Entry<'_, K, V> {
+        self.positions = OnceLock::new();
         self.own.entry(key)
     }
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
@@ -784,6 +798,7 @@ impl<K: Ord + std::hash::Hash, V> FromIterator<(K, V)> for Map<K, V> {
             prefix: None,
             own: i.into_iter().collect(),
             answers: None,
+            positions: OnceLock::new(),
         }
     }
 }
@@ -809,6 +824,7 @@ impl<
             prefix,
             own,
             answers: None,
+            positions: OnceLock::new(),
         })
     }
 }
