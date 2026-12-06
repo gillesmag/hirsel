@@ -568,6 +568,7 @@ fn hint_released[G: send, H: shareable + inert + send](hd: Head[G, H], version: 
         if let Ok(Some(take frame)) = bound bytes 512u64 {
             encode_front_output(Advanced(at))
         } {
+            // wake-only: an Advanced hint becomes Observe; tail_run observes the head on its poll deadline anyway
             let _ = channel.try_send(front, take frame)
         }
     }

@@ -437,6 +437,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                                 signals: take signals,
                             ),
                         )
+                        // try_send-drop-ok: `told` is this Join's own fresh cap-1 channel and this is its only send
                         let _ = channel.try_send(
                             told,
                             Admit(who: minted, round: latest.handle(rounds.round)),
@@ -468,6 +469,7 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                         }
                     },
                     Error(_) => {
+                        // try_send-drop-ok: `told` is this Join's own fresh cap-1 channel and this is its only send
                         let _ = channel.try_send(
                             told,
                             Admit(who: 0u64, round: latest.handle(rounds.round)),
@@ -728,6 +730,7 @@ fn tell_relay(mut relay: List[Option[RelayTell]], at: u64) {
         ) = list.set(mut relay, i, None) {
             let mut released = take answer
             released.at = Some(at)
+            // try_send-drop-ok: relay_inbox_size reserves one slot per position (positions_max)
             let _ = channel.try_send(to, RelayTold(id, take released))
         }
     }

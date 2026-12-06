@@ -1278,6 +1278,7 @@ fn http_wake_front_release(front: Option[HttpFrontLink]) {
     if let Some(link) = view front {
         let draining: bool = latest.read(link.draining)
         if draining {
+            // wake-only: serve_rows_loop re-counts owners in its drain check every turn
             let _ = channel.try_send(link.serve, FrontReleased)
         }
     }

@@ -144,6 +144,7 @@ fn tail_hold(mut t: Tail, target: store.ReaderHoldScope) {
                 scope: target,
                 captures: clone(t.needed),
             ))) {
+                // try_send-drop-ok: a reader hold is a datagram; tail_release re-sends the full hold set every release
                 let _ = channel.try_send(front, take frame)
             }
         }

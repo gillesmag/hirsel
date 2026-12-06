@@ -5,15 +5,7 @@ try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send( done, Con
 try-send-drop	core/programs/runner/live-actor.hirsel	channel.try_send(done, ConnectErr(op_id, attempt_id, take err, code, welcomed))	S&R: Connect* completion: the actor never learns the connect finished
 try-send-drop	core/programs/runner/live-queue.hirsel	channel.try_send(a.cmd_done_tx, cmd_bytes)	S&R: command byte release: queue credit never returns
 try-send-drop	core/programs/runner/live-types.hirsel	channel.try_send(guard.to, ReleaseCredit(page_id: guard.page_id, cost: guard.cost))	S&R: ReleaseCredit: page credit never returns
-try-send-drop	core/programs/runner/runner-front-edge.hirsel	channel.try_send(lease.closed, lease.id)	S&R: lease close: the lease owner never frees the lease
-try-send-drop	core/programs/runner/runner-front-session.hirsel	channel.try_send(tail, Observe)	S&R: Observe: the tail misses an observation
-try-send-drop	core/programs/runner/runner-front-session.hirsel	channel.try_send(to, Traffic(ReaderHoldFrom(take caller, take request)))	S&R: Traffic(ReaderHoldFrom): the reader hold is lost
-try-send-drop	core/programs/runner/runner-head-calls.hirsel	channel.try_send(front, take frame)	S&R: front frame: the client loses a response frame
 try-send-drop	core/programs/runner/runner-host-wire.hirsel	channel.try_send(sent, ())	S&R: sent ack: the sender never learns the frame went out
-try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(entry.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
-try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(entry.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
-try-send-drop	core/programs/runner/runner-http-granted.hirsel	channel.try_send(kept.cut, GrantCut)	S&R: GrantCut: probably coalesced; owner to confirm
-try-send-drop	core/programs/runner/runner-http-router.hirsel	channel.try_send(link.serve, FrontReleased)	S&R: FrontReleased: the front hold is never released
 try-send-drop	core/programs/runner/runner-lifecycle.hirsel	channel.try_send(guard.to, SessionEnding(guard.id, Draining))	S&R: SessionEnding: the session never learns it is draining
 try-send-drop	core/programs/runner/runner-live-writer.hirsel	channel.try_send(to, LiveWriter(head: channel.sender(head_to)))	S&R: LiveWriter handle: the requester never gets the writer
 try-send-drop	core/programs/runner/runner-local-status.hirsel	channel.try_send(to, phase)	S&R: phase: the status watcher misses a phase change
@@ -21,10 +13,6 @@ try-send-drop	core/programs/runner/runner-mint.hirsel	channel.try_send(lease.ret
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( announce_probe, PlaceChargeProbe( serve: channel.sender(serve_to), publisher: share_post(pub_to), front: replace(mut front_control, None), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send( app_to, order.min( std.clock.deadline_after_ms(started, bounds.grace_ms), std.clock.deadline_after_ms(started, app_drain_ms), ), )	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
 try-send-drop	core/programs/runner/runner-place-loop.hirsel	channel.try_send(done, ())	S&R (V-B3 neighbourhood, not reviewed): in-flight fix; not reclassified here
-try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send( told, Admit(who: minted, round: latest.handle(rounds.round)), )	S&R: Admit: a reader misses its admission round
-try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send( told, Admit(who: 0u64, round: latest.handle(rounds.round)), )	S&R: Admit: a reader misses its admission round
-try-send-drop	core/programs/runner/runner-publisher.hirsel	channel.try_send(to, RelayTold(id, take released))	S&R: RelayTold: the relay never learns its release
-try-send-drop	core/programs/runner/runner-reader.hirsel	channel.try_send(front, take frame)	S&R: front frame: the client loses a response frame
 try-send-drop	core/programs/runner/runner-room-local.hirsel	channel.try_send( to, RoomHandle( link: copy_room_link(link), publisher: share_post(pub_to), config: clone(c), caller: clone(caller), rooms: arc.share(rooms), ), )	S&R: RoomHandle: the requester never gets the room handle
 try-send-drop	core/programs/runner/runner-room-local.hirsel	channel.try_send(m.owner.link.relay, Back(m.owner.id, take filled))	S&R: Back: the relay never gets its buffer back
 try-send-drop	core/programs/runner/runner-room-owner.hirsel	channel.try_send(lease.relay, RoomGone(lease.id, token))	S&R: RoomGone: the relay keeps a dead room lease

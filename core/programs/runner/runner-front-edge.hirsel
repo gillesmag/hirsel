@@ -797,7 +797,7 @@ pub opaque resource type EdgeLease: send {
     closed: Sender[u64],
     wake: EdgeWake,
 } drop(lease) {
-    let _ = channel.try_send(lease.closed, lease.id)
+    let _ = channel.try_send(lease.closed, lease.id) // try_send-drop-ok: cap connections_max
     match lease.wake {
         HttpsWake(wake) => {
             let _ = channel.try_send(wake, EdgeReleased) // wake-only: a pending wake suffices

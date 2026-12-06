@@ -197,10 +197,12 @@ fn watch_place_http_grant[G: send, H: shareable + inert + send, A: send](
     )
     let entry = box.unbox(take watch)
     if latest.read(running.generations).handle != entry.handle {
+        // try_send-drop-ok: the waiter's cap-2 notes channel holds one GrantFinished and this one cut
         let _ = channel.try_send(entry.cut, GrantCut)
         return
     }
     if let Error(_) = list.try_reserve(mut running.granted, 1u64) {
+        // try_send-drop-ok: the waiter's cap-2 notes channel holds one GrantFinished and this one cut
         let _ = channel.try_send(entry.cut, GrantCut)
         return
     }
@@ -218,6 +220,7 @@ fn cut_place_http_grants[G: send, H: shareable + inert + send, A: send](
             if kept.handle == current {
                 return true
             }
+            // try_send-drop-ok: the waiter's cap-2 notes channel holds one GrantFinished and this one cut
             let _ = channel.try_send(kept.cut, GrantCut)
             false
         },

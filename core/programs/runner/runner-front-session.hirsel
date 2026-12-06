@@ -464,11 +464,13 @@ fn receive_front(take job: FrontReceiver) waits {
             },
             Hint(_) => {
                 if let ReaderPlace(_, tail) = view incoming {
+                    // wake-only: tail_run observes the head on its poll deadline anyway
                     let _ = channel.try_send(tail, Observe)
                 }
             },
             ReaderHoldFrom(take caller, take request) => {
                 if let Some(to) = front_admissions(incoming) {
+                    // try_send-drop-ok: a reader hold is a datagram; tail_release re-sends the full hold set every release
                     let _ = channel.try_send(to, Traffic(ReaderHoldFrom(take caller, take request)))
                 }
             },
