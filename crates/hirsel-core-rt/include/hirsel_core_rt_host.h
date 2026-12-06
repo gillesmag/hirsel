@@ -462,7 +462,7 @@ HirselCoreHostOutcome hirsel_core_host_send_pair(HirselCoreContext *, uint64_t, 
 #define HIRSEL_CORE_TLS_CONNECT 22
 typedef struct { uint8_t bytes[64]; size_t len; } HirselCoreTlsBinding;
 typedef struct {
-    uint64_t network[21];
+    uint64_t network[22];
     HirselCoreView name;
     uint8_t trust;
     HirselCoreBuffer roots;
@@ -474,6 +474,13 @@ typedef struct {
     HirselCoreTlsBinding *binding_out;
     void *runtime_state;
 } HirselCoreTlsRequest;
+/* The network prefix is the provider's 176-byte NetworkRequest. */
+_Static_assert(sizeof(((HirselCoreTlsRequest *)0)->network) == 176, "TLS request network prefix");
+#if UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(HirselCoreTlsBinding) == 72, "HirselCoreTlsBinding layout");
+_Static_assert(offsetof(HirselCoreTlsRequest, peer_out) == 272, "HirselCoreTlsRequest.peer_out");
+_Static_assert(offsetof(HirselCoreTlsRequest, binding_out) == 280, "HirselCoreTlsRequest.binding_out");
+#endif
 HirselCoreHostOutcome hirsel_core_host_tls_connect(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreView *, uint8_t, const HirselCoreBuffer *, const HirselCoreView *, const HirselCoreView *chain, uint64_t key, HirselCoreBuffer *, uint8_t *, uint8_t, uint64_t, uint64_t, uint64_t);
 /* SEND_SECRET (23): buffer is before, the network prefix's first word points
    to after, and secret borrows the run-owned bytes. The operation returns zero
@@ -481,7 +488,7 @@ HirselCoreHostOutcome hirsel_core_host_tls_connect(HirselCoreContext *, uint64_t
 #define HIRSEL_CORE_SEND_SECRET 23
 #define HIRSEL_CORE_GRANT_SECRET 11
 typedef struct {
-    uint64_t network[21];
+    uint64_t network[22];
     HirselCoreBuffer secret;
 } HirselCoreSendSecretRequest;
 HirselCoreHostOutcome hirsel_core_host_send_secret(HirselCoreContext *, uint64_t, const HirselCoreBuffer *, const HirselCoreBuffer *, const HirselCoreBuffer *, uint8_t, uint64_t, uint64_t, uint64_t);
@@ -491,7 +498,7 @@ HirselCoreHostOutcome hirsel_core_host_send_secret(HirselCoreContext *, uint64_t
    the Hello's key; the Socket is consumed on every return. */
 #define HIRSEL_CORE_TLS_HELLO 174
 typedef struct {
-    uint64_t network[21];
+    uint64_t network[22];
     HirselCoreBuffer *name_out;
     void *runtime_state;
 } HirselCoreTlsHelloRequest;
@@ -510,7 +517,7 @@ HirselCoreHostOutcome hirsel_core_host_tls_hello(HirselCoreContext *, uint64_t, 
    (Absent 5). The Hello is consumed on every return. */
 #define HIRSEL_CORE_TLS_ACCEPT 175
 typedef struct {
-    uint64_t network[21];
+    uint64_t network[22];
     HirselCoreView chain;
     uint64_t key;
     HirselCoreView alpn;

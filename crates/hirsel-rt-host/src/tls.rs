@@ -28,7 +28,11 @@ pub struct TlsRequest {
     pub state: *mut std::ffi::c_void,
 }
 
+// `HirselCoreTlsRequest` in hirsel_core_rt_host.h asserts the same layout.
 const _: () = assert!(size_of::<NetworkRequest>() == 176);
+const _: () = assert!(size_of::<hirsel_core_net::scram::Binding>() == 72);
+const _: () = assert!(std::mem::offset_of!(TlsRequest, peer_out) == 272);
+const _: () = assert!(std::mem::offset_of!(TlsRequest, binding_out) == 280);
 
 pub struct HandshakeState {
     pub pin: TlsTrust,
