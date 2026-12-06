@@ -183,21 +183,34 @@ fn rotation_refusal() {
     let worker = fs::read_to_string(&worker_path).unwrap();
     // Only the copied worker consumes the one-shot marker. Increase the real
     // successor END payload reservation beyond its grant inside disk_allocation.
-    let worker = worker.replace(
-        "let (take path, take end_path, take journal, take end_bytes) =",
-        r#"let payload_room = if disk_exists(d, "REFUSE-END")? {
-        manifest.disk_io(host.remove(d, "REFUSE-END"))?
-        1073741824u64
-    } else {
-        8u64
-    }
-    let (take path, take end_path, take journal, take end_bytes) ="#,
+    let alloc_target = "    let (\n        take path,\n        take end_path,\n        take journal,\n        take end_bytes,\n    ) =";
+    assert!(
+        worker.contains(alloc_target),
+        "disk_new_segment allocation binding drifted"
+    );
+    let worker = worker.replacen(
+        alloc_target,
+        &format!(
+            "    let payload_room = if disk_exists(d, \"REFUSE-END\")? {{\n\
+             \x20       manifest.disk_io(host.remove(d, \"REFUSE-END\"))?\n\
+             \x20       1073741824u64\n\
+             \x20   }} else {{\n\
+             \x20       8u64\n\
+             \x20   }}\n{alloc_target}"
+        ),
+        1,
+    );
+    let cap_target = "let mut payload: Bytes = list.with_capacity(8)";
+    assert!(
+        worker.contains(cap_target),
+        "END payload reservation drifted"
     );
     fs::write(
         worker_path,
-        worker.replace(
-            "let mut payload: Bytes = list.with_capacity(8)",
+        worker.replacen(
+            cap_target,
             "let mut payload: Bytes = list.with_capacity(payload_room)",
+            1,
         ),
     )
     .unwrap();
