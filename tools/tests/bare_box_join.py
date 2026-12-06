@@ -203,7 +203,7 @@ def exercise(hirsel):
             # after, until one lands after the host state is published. An invitation names
             # one binding, so the same command must finish the one node it admitted.
             committed = []
-            for call in ('rename', 'renameat2'):
+            for call in ('rename', 'renameat', 'renameat2'):
                 for point in itertools.count(1):
                     reset()
                     known = {n['node'] for n in roster()}
@@ -211,7 +211,8 @@ def exercise(hirsel):
                     killed = interrupted(call, point, token)
                     published = STATE.exists()
                     if not published and any(n['node'] not in known for n in roster()):
-                        committed.append((call, point))
+                        enrolled = (credentials / 'pending-host/fleet/enrollment').exists()
+                        committed.append((call, point, enrolled))
                     print(f'{call} {point}: exit {killed.returncode}, committed {bool(committed)}', flush=True)
                     up(token)
                     fresh = [n['node'] for n in roster() if n['node'] not in known]
@@ -220,7 +221,8 @@ def exercise(hirsel):
                           lambda: any(n['node'] == fresh[0] and n['state'] == 'serving' for n in roster()))
                     if published or not killed.returncode:
                         break
-            assert committed, 'no kill landed between the controller commit and the published state'
+            assert any(not enrolled for *_, enrolled in committed), \
+                f'no kill landed between the controller commit and the enrollment record: {committed}'
 
             # Kill the installer at each fsync until its pending state is published. No
             # published or staged file may hold the host's sealing root in a readable form.
@@ -241,8 +243,24 @@ def exercise(hirsel):
             for path, data in pending.items():
                 assert not any(sealing_recipient(v) == recipient for v in root_candidates(data)), \
                     f'{path} holds the host sealing root'
-            print('passed systemd join, sealed delivery, monotonic node, replay, expiry, repeat, restart,'
-                  f' interrupted joins at {committed}, interrupted refusals and a sealed pending root')
+            reset()
+            known = {n['node'] for n in roster()}
+            unknown = invite()
+        until('previous Fleet controller still owns its sockets',
+              lambda: not any(listening(control / name) for name in ('fleet.sock', 'placement.sock')))
+
+        # With no controller to answer, the outcome is unknown: the command exits 75 and
+        # keeps the binding, and the same command finishes once the controller is back.
+        result = subprocess.run([hirsel, 'up', '--join', unknown], capture_output=True, text=True)
+        assert result.returncode == 75 and 'outcome unknown' in result.stderr, (result.returncode, result.stderr)
+        assert credentials.exists() and not STATE.exists()
+        with process([hirsel, 'fleet', 'control', '--state', control, '--listen', '127.0.0.2:7444'],
+                     env, control / 'fleet.sock'):
+            up(unknown)
+            until('the host whose outcome was unknown never served',
+                  lambda: [n['node'] for n in roster() if n['node'] not in known and n['state'] == 'serving'])
+        print('passed systemd join, sealed delivery, monotonic node, replay, expiry, repeat, restart,'
+              f' interrupted joins at {committed}, an unknown outcome and a sealed pending root')
 
 
 if __name__ == '__main__':

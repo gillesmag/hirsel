@@ -104,7 +104,8 @@ impl Join {
 }
 
 // The helper exits 1 only for a controller verdict that refuses the invitation, and 75
-// when no verdict arrived.
+// when no verdict arrived. Any other exit is a known failure that leaves the pending
+// state for the same command to retry.
 fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Result<Vec<u8>, Error> {
     let mut command = Command::new(helper);
     command
@@ -113,6 +114,8 @@ fn redeem(helper: &Path, state: &Path, arguments: &[&str], token: &str) -> Resul
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     hirsel_launch::services(helper)?.designate(&mut command)?;
+    // A killed installer must not leave the helper holding the listen port.
+    crate::host::kill_with_parent(&mut command);
     let mut child = command.spawn()?;
     let sent = child.stdin.take().unwrap().write_all(token.as_bytes());
     let reply = child.wait_with_output()?;

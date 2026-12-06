@@ -123,6 +123,19 @@ fn fleet_join_token_admits_once(
     let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, rebound) else {
         fail("a spent invitation admitted a second binding of the same key")
     }
+    let mut moved = clone(listen)
+    moved.port = moved.port ^ 1u16
+    let relocated = option.unwrap(live.join_request(first, key, moved, catalog, recipient, random))
+    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, relocated) else {
+        fail("a spent invitation admitted a second listen address of the same key")
+    }
+    let mut recatalogued: Bytes = list.with_capacity(32)
+    host.random(random, mut recatalogued)
+    let rekeyed = option
+        .unwrap(live.join_request(first, key, listen, recatalogued, recipient, random))
+    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, rekeyed) else {
+        fail("a spent invitation admitted a second catalog key of the same key")
+    }
     let stranger = cluster_key(random)
     let replay = option
         .unwrap(live.join_request(first, stranger, listen, catalog, list.new(), random))

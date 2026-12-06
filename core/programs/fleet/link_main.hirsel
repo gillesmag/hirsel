@@ -465,7 +465,8 @@ pub fn redeem(
         1048576u64,
         At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), HOST_MS)),
     ) else {
-        return Error(refuse(err, "catalog attestation key unavailable", 75))
+        // Nothing has been sent to the controller yet, so the outcome is known.
+        return Error(refuse(err, "catalog attestation key unavailable", 69))
     }
     let Some(
         take proof,
@@ -509,7 +510,9 @@ pub fn redeem(
         take answer
     }
     let verdicts: std.codec.Codec[live.JoinVerdict] = std.codec.of()
-    let verdict = std.codec.decode(verdicts, answer) ?=> |_| Exit(status: 75)
+    // The controller answered, so the outcome is not unknown: retrying reads its receipt.
+    let verdict = std.codec.decode(verdicts, answer)
+        ?=> |_| refuse(err, "undecodable Fleet enrollment verdict", 76)
     let (node, take signature, take recovery, take envelope) = match take verdict {
         Joined(
             id,
