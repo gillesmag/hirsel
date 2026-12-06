@@ -1707,3 +1707,77 @@ fn test_projector_refused_pin_cut_returns_refusal(
     }
     close(take db)
 }
+
+// TEND-9: a projector whose step waits on pin work (its own requested pin or
+// the cut carrying it, another projector's request, or a cut releasing the
+// pin of the slot it publishes into) is served no quantum until that work
+// ends. So a projector waits at most twice in a row before it publishes: once
+// on a pin another projector requested, once on its own. Two Local projectors
+// publish over a churned source on a Directory store, whose cuts take several
+// quanta, with commits landing between quanta. Red before the skip: each
+// projector quantum during a pin cut built the publishing page again and
+// waited again (registry `directory_projection_catchup`: 98 folds for 16).
+@test
+fn test_projector_pin_wait_takes_no_quanta(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let directory = disk_test_directory(d)
+    let options = result.unwrap(bind_settings(Directory, 2147483648u64, default_settings()))
+    let narrow = Limits(rows: 2, byte_limit: 4096, postings: 4096)
+    let quick = Cadence(tail: 1, ratio: 1)
+    let mut db = open_funded(tasks, directory, c, r, options)?
+    let fixture = projector_fixture(mut db, Migrate, Own, quick)?
+    for key in 0u64 .. 12 {
+        bounded_put(mut db, fixture.source_table, key, key)?
+    }
+    let mut waiting: Map[String, u64] = map.new()
+    let mut publishes = 0u64
+    let mut waits = 0u64
+    for round in 0u64 .. 12 {
+        churn(mut db, fixture.source_table, round)?
+        let mut quanta = 0u64
+        // Unbounded: ends when the debt is idle; the bound fails a spin.
+        loop forever {
+            if quanta == 4096 {
+                fail("TEND-9 law: tend never went idle")
+            }
+            if quanta < 40 && quanta % 5 == 4 {
+                churn(mut db, fixture.source_table, 1000 + round * 64 + quanta)?
+            }
+            let debt = tend(mut db, narrow) ?=> projector_refusal
+            quanta += 1
+            match debt.did {
+                Projected(name, Paged(0)) => {
+                    waits += 1
+                    let streak = option.unwrap_or(option.copied(map.get(waiting, name)), 0u64) + 1
+                    if streak > 2 {
+                        fail("TEND-9 law: a projector waiting on pin work was served again")
+                    }
+                    map.insert(mut waiting, clone(name), streak)
+                },
+                Projected(name, Folded(_)) => {
+                    publishes += 1
+                    map.insert(mut waiting, clone(name), 0)
+                },
+                Projected(name, Published(_)) => {
+                    publishes += 1
+                    map.insert(mut waiting, clone(name), 0)
+                },
+                _ => (),
+            }
+            if idle(debt) {
+                break
+            }
+        }
+    }
+    if publishes < 12 || waits < publishes {
+        fail("TEND-9 law: the history published too little to exercise pin waits")
+    }
+    if !projection_matches_rebuild(mut db, fixture, 24)? {
+        fail("TEND-9 law: the projection no longer matches the source")
+    }
+    close(take db)
+}

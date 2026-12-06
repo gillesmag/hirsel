@@ -66,6 +66,9 @@ type TendState {
     // A requested pin the cut class could not prepare, returned once to the
     // projector that asked for it.
     pin_refusal: Option[(String, Error)],
+    // Local projectors whose last step waited on pin work (TEND-9): skipped
+    // while a pin request or a projector pin cut is pending.
+    pinning: Map[String, ()],
     // Stale-slot projector pins queued for release after an image-publishing
     // commit (or observed on reopen); the cut class drops them after Pin makes
     // the image commit durable (§1.14 "Publishing", TEND-5).
@@ -88,6 +91,7 @@ fn tend_state() -> TendState {
         refused: map.new(),
         pin_request: None,
         pin_refusal: None,
+        pinning: map.new(),
         pin_releases: list.new(),
         releases_refused: false,
     )
@@ -1639,6 +1643,7 @@ fn install_projectors(mut db: Db, take registered: List[DeclaredProjector]) {
     db.tend.next_projector = 0
     db.tend.pin_request = None
     db.tend.pin_refusal = None
+    db.tend.pinning = map.new()
     db.tend.releases_refused = false
     let drop_flight = match view db.tend.flight {
         Some(flight) => match flight.work {
@@ -1725,6 +1730,33 @@ fn queue_unowned_pin_releases(mut db: Db, previous: List[DeclaredProjector]) {
     db.tend.pin_releases = take kept
 }
 
+// Pin work a waiting projector's step needs first: a requested projector pin,
+// or a cut in flight that adds or releases one. Each makes the cut owed, so
+// the cut class takes it and the projector is served again after it.
+fn pin_work_pending(db: Db) -> bool {
+    if let Some(_) = db.tend.pin_request {
+        return true
+    }
+    let Some(flight) = db.tend.flight else {
+        return false
+    }
+    option.is_some(projector_pin_of(flight.delta))
+        || list.len(released_pin_names(db, flight.delta)) != 0
+}
+
+// TEND-9: a projector that owes a step and is not waiting on pin work. A
+// waiting projector still owes its tail; it is just not served a quantum
+// that would build its last page again only to wait again.
+fn projector_runnable(db: Db, held: DeclaredProjector) -> bool {
+    if !projector_owes(db, held) {
+        return false
+    }
+    match map.get(db.tend.pinning, held.state.decl.name) {
+        Some(_) => !pin_work_pending(db),
+        None => true,
+    }
+}
+
 fn projector_owes(db: Db, held: DeclaredProjector) -> bool {
     if let Some(_) = map.get(db.tend.refused, held.state.decl.name) {
         return false
@@ -1751,7 +1783,7 @@ fn projector_owed(db: Db) -> bool {
         return false
     }
     for held in db.projectors {
-        if projector_owes(db, held) {
+        if projector_runnable(db, held) {
             return true
         }
     }
@@ -1796,11 +1828,12 @@ fn tend_projector(mut db: Db, limits: Limits) -> Result[Tended, ProjectError[Err
     let n = list.len(db.projectors)
     for i in 0u64 .. n {
         let k = (db.tend.next_projector + i) % n
-        if !projector_owes(db, db.projectors[k]) {
+        if !projector_runnable(db, db.projectors[k]) {
             continue
         }
         db.tend.next_projector = k + 1
         let name = clone(db.projectors[k].state.decl.name)
+        let _ = map.remove(mut db.tend.pinning, name)
         let mut held = list.remove(mut db.projectors, k)
         let stepped = (held.run)(mut held.state, mut db, limits)
         list.insert(mut db.projectors, k, take held)

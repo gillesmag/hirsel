@@ -955,8 +955,10 @@ fn publish_projection_page[K, V, E: inert + send, A](
     } else {
         let Some(slot) = pin_projection_target(p, mut db, row, target) ?=> Store else {
             // The target stays held, so the next quantum publishes the page
-            // the pin was requested for.
+            // the pin was requested for. Until the pin work ends `tend` serves
+            // this projector no quantum (TEND-9).
             p.target = Some(clone(target))
+            map.insert(mut db.tend.pinning, clone(p.decl.name), ())
             return Ok(Paged(0))
         }
         published_slot = Some(slot)
