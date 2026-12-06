@@ -163,9 +163,8 @@ def audit(work):
     compiler = Path(os.environ['HIRSEL_BACKING_COMPILER']).resolve()
     for product in ['core-product', 'std-product']:
         subprocess.run([compiler, product, '--install', prefix], check=True, stdout=subprocess.DEVNULL)
-    for package in ['RUNNER', 'STORE']:
-        archive = prefix / 'core-packages' / f'{package.lower()}-1.hpkg'
-        shutil.copyfile(os.environ[f'HIRSEL_BACKING_{package}'], archive)
+    for archive in Path(os.environ['HIRSEL_BACKING_PACKAGES']).glob('*.hpkg'):
+        shutil.copyfile(archive, prefix / 'core-packages' / archive.name)
     hirsel = prefix / 'hirsel'
     probe = work / 'probe'
     probe.mkdir()

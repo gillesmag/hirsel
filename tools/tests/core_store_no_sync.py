@@ -151,6 +151,12 @@ def tree(root, allowed=()):
     return entries
 
 
+def store_lock(root):
+    """The identity lock of the store at `root`, part of that store: `<parent>/<name>.lock`, beside
+    the root because `cache clean` renames the root (collect.rs `hold`)."""
+    return root.with_name(root.name + ".lock")
+
+
 def changed_paths(before, after):
     return {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
 
@@ -184,7 +190,8 @@ class StoreNoSync(unittest.TestCase):
                 store = work / "check-store"
                 metrics = work / "metrics.json"
                 cache = xdg / "hirsel/core-packages"
-                allowed = (store, metrics, cache, xdg / "hirsel/store")
+                stores = (store, xdg / "hirsel/store")
+                allowed = (*stores, *map(store_lock, stores), metrics, cache)
                 before = tree(root, allowed)
                 checked = cli("check", source, "--libraries", ROOT / "core",
                               "--core-product", cache, "--store", store,

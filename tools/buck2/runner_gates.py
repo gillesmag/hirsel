@@ -166,11 +166,14 @@ def _emit_runner_splits(out, splits, data_expr):
 
 
 def runner_gates(out):
+    # The runner and store archives and every toolchain package they bind (ToolchainPackageInfo
+    # closure), so a new binding reaches the audit's installed toolchain without a hand list.
+    out.append("\n" + call("hirsel_toolchain_packages", name="runner-backing-packages",
+                            packages=["//:toolchain-package-runner", "//:toolchain-package-store"]))
     out.append("\n" + call("hirsel_script_test", name="core-runner-backing-authority",
                             script="core/tools/runner_backing_authority.py",
                             files_env={"HIRSEL_BACKING_COMPILER": "//:hirsel-cli-bin-hirsel",
-                                       "HIRSEL_BACKING_RUNNER": "//:toolchain-package-runner",
-                                       "HIRSEL_BACKING_STORE": "//:toolchain-package-store"},
+                                       "HIRSEL_BACKING_PACKAGES": "//:runner-backing-packages"},
                             data=["core/programs/runner/tests/backing_authority.hirsel",
                                   "bench/place-density/hirsel.hcfg", "bench/place-density/main.hirsel"]))
     out.append("\n" + call("hirsel_script_test", name="core-sdk-recovery", script="core/tools/sdk_recovery.py",
