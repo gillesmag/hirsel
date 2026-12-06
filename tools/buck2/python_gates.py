@@ -44,6 +44,7 @@ def python_gates(out, reads, root):
                             visibility=["//bench/perf-canary:"], srcs={
         "hirsel": "//:hirsel-cli-bin-hirsel",
         "runtime.a": "//:hirsel-core-rt-archives-host[x86_64]",
+        "claim_rule-1.hpkg": "//:toolchain-package-claim_rule",
         "store-1.hpkg": "//:toolchain-package-store",
         "link-kit": "//tools/buck2/native-toolchain:kit",
         "llvm": "toolchains//:llvm",
@@ -90,8 +91,8 @@ def python_gates(out, reads, root):
                                 globs=[
                                     "bench/awfy/**", "bench/structures/**", "bench/wire/**", "core/langarena/**",
                                     "core/tools/*.py", "core/programs/checkbox/**", "core/programs/checkbox_rules/*",
-                                    "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel",
-                                    "core/programs/store/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
+                                    "core/programs/wasm_numbers/*", "core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel",
+                                    "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg", "core/programs/runner/**/*.hirsel",
                                     "core/programs/runner/hirsel.hcfg", "core/programs/runner/fixtures/**",
                                     "core/programs/runner/tests/**", "core/vendor/**", "crates/hirsel-client/src/**",
                                     "crates/hirsel-sdk/client/**", "tools/perf_board/*.py",
@@ -299,7 +300,7 @@ def python_gates(out, reads, root):
                            ]))))
     out.append("\n" + call("hirsel_script_test", name="test-doc-constants-self-test",
                            script="tools/doc_constants.py", args=["--self-test"],
-                           data=Raw('glob(["core/programs/store/*.hirsel", "core/programs/store/*.md"])'),
+                           data=Raw('glob(["core/programs/store/*.hirsel", "core/programs/claim_rule/*.hirsel", "core/programs/store/*.md"])'),
                            needs_llvm=False))
     out.append("\n" + call("hirsel_script_test", name="test-release-canary",
                             script="//tools/toolchain-dist:test_canary.py", needs_llvm=False,
@@ -358,6 +359,7 @@ def python_gates(out, reads, root):
           "tools/check_workflows.py", "tools/doc_gate.py", "tools/doc_constants.py", "tools/sanitizers/run.py"]),
         ("test-check-file-lengths", "tools/test_check_file_lengths.py", source_checks),
         ("test-check-boundaries", "tools/test_check_boundaries.py", ["tools/check_boundaries.py", *source_checks]),
+        ("test-check-bug-classes", "tools/test_check_bug_classes.py", ["tools/check_bug_classes.py"]),
         ("test-ignored-tests", "tools/tests/ignored_tests.py", ["tools/check_test_runners.py", event_log_source]),
         ("test-vopr-failure-groups", "core/tools/test_vopr_failure_groups.py", vopr),
         ("test-vopr-nightly-receipt", "core/tools/test_vopr_nightly_receipt.py", vopr),
