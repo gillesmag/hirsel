@@ -432,6 +432,24 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
     // Nothing was linked into the workdir.
     assert_eq!(fs::read_dir(workdir).unwrap().count(), 0);
 
+    // A directory the staged root no longer holds is not served from the workdir, where
+    // an earlier release (or the program itself) left a writable `web/img`.
+    fs::create_dir_all(workdir.join("web/img")).unwrap();
+    fs::write(workdir.join("web/img/stale.png"), b"stale").unwrap();
+    let dropped = hirsel_rt_host::os::directory_grant::open_read_only(
+        Some(work.as_fd()),
+        Some(tree.as_fd()),
+        Path::new("web/img"),
+    );
+    assert_eq!(
+        dropped.err().map(|e| e.kind()),
+        Some(std::io::ErrorKind::NotFound),
+        "a grant under a staged root fell back to the workdir"
+    );
+    // A grant no staged root covers still opens in the workdir.
+    fs::create_dir(workdir.join("data")).unwrap();
+    grant("data");
+
     // Restore writable permissions so `tempfile::TempDir` cleans up cleanly.
     make_writable(workdir);
     make_writable(&state);

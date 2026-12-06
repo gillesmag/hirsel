@@ -51,11 +51,12 @@ pub(crate) fn open_in(base: Option<BorrowedFd<'_>>, path: &Path) -> io::Result<O
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// Open the read-only grant `path`. A plain relative path that names a directory in the
-/// staged asset tree `assets` opens there, so a grant at, under or above a staged root
-/// reads the generation its start was given; any other path opens in `base` as [`open_in`].
-// Hirsel gap: only read-only grants consult the tree, so a staged root reached through a
-// writable grant (such as `Dir(".")`) is not served, and a read-only grant above a staged
+/// Open the read-only grant `path`. A plain relative path whose first component the staged
+/// asset tree `assets` holds opens in that tree and only there, so a grant at, under or above
+/// a staged root reads the generation its start was given and never a workdir directory a
+/// release dropped; any other path opens in `base` as [`open_in`].
+// Hirsel gap: only read-only grants naming a path consult the tree, so a staged root reached
+// through `Dir(".")` or a writable grant is not served, and a read-only grant above a staged
 // root sees only the tree's contents there, not the workdir's.
 pub fn open_read_only(
     base: Option<BorrowedFd<'_>>,
@@ -71,7 +72,8 @@ pub fn open_read_only(
 }
 
 /// `path` walked one component at a time beneath `tree`, following no link; `None` when
-/// the path is not plain and relative or the tree does not hold it.
+/// the path is not plain and relative or the tree does not hold its first component. Once
+/// that component resolves, the tree owns the path: a later missing component is an error.
 fn open_staged(tree: BorrowedFd<'_>, path: &Path) -> io::Result<Option<OwnedFd>> {
     let mut names = Vec::new();
     for component in path.components() {
@@ -85,10 +87,12 @@ fn open_staged(tree: BorrowedFd<'_>, path: &Path) -> io::Result<Option<OwnedFd>>
         return Ok(None);
     }
     let mut dir = tree.try_clone_to_owned()?;
-    for name in &names {
+    for (depth, name) in names.iter().enumerate() {
         match open_component(dir.as_raw_fd(), name) {
             Ok(next) => dir = next,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if depth == 0 && error.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
             Err(error) => return Err(error),
         }
     }
