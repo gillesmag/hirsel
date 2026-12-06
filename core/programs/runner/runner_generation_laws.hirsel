@@ -1277,11 +1277,12 @@ fn publisher_serves_switched_generation(c: Clock, r: Random, tasks: Tasks) -> Re
     Ok(())
 }
 
-// The switch's session half, over the session task's own pool: a session bound to the
-// replaced generation with a granted job in flight finishes the job and sends its reply,
-// then closes 1012, and only then does the pool release the replaced generation. The
-// adopted table stands in for that generation's registration, so the job and the law see
-// its release through the same handle.
+// The switch's session half, over the session task's own pool (RUNNER-SPEC §6 "Resident
+// switch"). The adopted table stands in for the replaced generation's registration, so the
+// job and the law see its release through the same handle. A quiet session whose Want the
+// activated registry answers alike is rebound and keeps serving; a session with a granted
+// job in flight, or whose Want changed, closes 1012 after its job's reply. Either way the
+// pool releases the replaced generation only once no session holds it.
 const REGEN_LAW_WAKE: u64 = 50000000u64
 
 const REGEN_LAW_ITEM: u64 = CALL_ITEM_HEADER_BYTES + 8u64
@@ -1294,6 +1295,18 @@ fn regen_law_job(c: Clock, _author: Caller, take handle: u64) -> Result[u64, Cap
 fn regen_law_place(mut reg: Registry[Clock, store.Table[u64, u32]]) -> Result[(), RegisterError] {
     // The job's steps cover the probe's own compute budget.
     granted(mut reg, code.describe(regen_law_job), 262144u64, 4u64 * DEFAULT_STEPS)
+}
+
+// A changed Want: the activated generation's job returns another type, so its entry key
+// differs ("Describe layout") and the session's Want is no longer registered.
+fn regen_law_changed(_c: Clock, _author: Caller, take handle: u64) -> Result[u32, Capacity] {
+    Ok(int.truncate(handle))
+}
+
+fn regen_law_changed_place(
+    mut reg: Registry[Clock, store.Table[u64, u32]],
+) -> Result[(), RegisterError] {
+    granted(mut reg, code.describe(regen_law_changed), 262144u64, 4u64 * DEFAULT_STEPS)
 }
 
 fn regen_law_mint(c: Clock, _h: (), _call: ()) -> Result[Clock, Capacity] {
@@ -1370,12 +1383,42 @@ fn regen_law_serve(take job: RegenLawServe) -> () waits {
     let _ = serve_sockets(take transport, None, make, take allocate, None, Some(take announce))
 }
 
+type RegenLawCase: send = JobInFlight | QuietRebind | ChangedWant
+
 type RegenLawDrive: send {
     tasks: Tasks,
     clock: Clock,
     hand: ClockHand,
     head: Sender[HeadInput],
     publisher: PublisherPost,
+    case: RegenLawCase,
+}
+
+// The session's next frame past credit: the job's one returned u64, or the close code.
+fn regen_law_answer(mut peer: ReclaimLawPeer, clock: Clock) -> Result[u64, u16] waits {
+    if let Some(mut input) = peer.reader {
+        loop {
+            match wire_client.receive(mut input, mut peer.writer, mut peer.outgoing, clock, Never) {
+                Ok(Credit(_, _)) => (),
+                Ok(Batch(_, _, _, _, rows, _)) if list.len(rows) == 1u64 => {
+                    let row = view rows[0u64]
+                    let Returned(payload) = row.outcome else {
+                        fail("the granted job did not return")
+                    }
+                    return Ok(result.unwrap(std.codec.decode(std.codec.of_u64(), payload)))
+                },
+                Error(Protocol(code)) => return Error(code),
+                _ => fail("the session sent other than a reply or a close"),
+            }
+        }
+    }
+    fail("the session has no reader")
+}
+
+fn regen_law_arg(handle: u64) -> Bytes {
+    let mut arg: Bytes = list.new()
+    std.codec.put_u64(mut arg, handle)
+    arg
 }
 
 fn regen_law_drive(take job: RegenLawDrive) -> () waits {
@@ -1385,6 +1428,7 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
         hand: take clock_hand,
         head: take head,
         publisher: take pub_to,
+        case,
     ) = take job
     let mut timer = take clock_hand
     let mut config = wire_defaults(65536u64, std.http_origin.native_origin())
@@ -1458,17 +1502,25 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
     }
     let replaced = bound_place(code.describe(placing_law_single), 262144u64)
     let handle = adopt_table(replaced)
-    let mut arg: Bytes = list.new()
-    std.codec.put_u64(mut arg, handle)
     let stream = store.StreamId(t: peer.birth, n: 1u64)
-    reclaim_law_send(mut peer, time, single_call(stream, 0u64, 0u32, 10000u32, take arg))
+    reclaim_law_send(mut peer, time, single_call(stream, 0u64, 0u32, 10000u32, regen_law_arg(handle)))
     let _ = clock.idle(mut timer)
-    let next = wire_allocator_at(
-        result.unwrap(placed(code.describe(regen_law_place), 1048576u64)),
-        1048576u64,
-        1u64,
-        None,
-    )
+    let in_flight = match case {
+        JobInFlight => true,
+        _ => false,
+    }
+    if !in_flight {
+        // The job replies before the switch, so the session holds no call.
+        clock.advance_to(mut timer, REGEN_LAW_WAKE)
+        if let Ok(14u64) = regen_law_answer(mut peer, time) {} else {
+            fail("the granted job did not reply before the switch")
+        }
+    }
+    let activated = match case {
+        ChangedWant => placed(code.describe(regen_law_changed_place), 1048576u64),
+        _ => placed(code.describe(regen_law_place), 1048576u64),
+    }
+    let next = wire_allocator_at(result.unwrap(take activated), 1048576u64, 1u64, None)
     let (ignored_ack, _): (Sender[()], Receiver[()]) = channel.new(1u64)
     retire_generation(GenerationRetire(
         handle: handle,
@@ -1481,31 +1533,23 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
         applied: take ignored_ack,
     ))
     let _ = clock.idle(mut timer)
-    if adopted_law_reply(handle, 0u64) != 14u64 {
-        fail("the pool released the replaced generation while its granted job ran")
-    }
-    clock.advance_to(mut timer, REGEN_LAW_WAKE)
-    let Some(take reader) = replace(mut peer.reader, None) else {
-        fail("the session has no reader")
-    }
-    let mut input = take reader
-    let mut replied = false
-    loop {
-        match wire_client.receive(mut input, mut peer.writer, mut peer.outgoing, time, Never) {
-            Ok(Credit(_, _)) => (),
-            Ok(Batch(_, _, _, _, rows, _)) if !replied && list.len(rows) == 1u64 => {
-                let row = view rows[0u64]
-                let Returned(payload) = row.outcome else {
-                    fail("the granted job did not return")
-                }
-                if let Ok(14u64) = std.codec.decode(std.codec.of_u64(), payload) {} else {
-                    fail("the granted job ran after its generation was released")
-                }
-                replied = true
-            },
-            Error(Protocol(1012u16)) if replied => break,
-            _ => fail("the session sent other than the job's reply, then a 1012 close"),
-        }
+    match case {
+        JobInFlight => {
+            if adopted_law_reply(handle, 0u64) != 14u64 {
+                fail("the pool released the replaced generation while its granted job ran")
+            }
+            clock.advance_to(mut timer, REGEN_LAW_WAKE)
+            if let Ok(14u64) = regen_law_answer(mut peer, time) {} else {
+                fail("the granted job ran after its generation was released")
+            }
+            if let Error(1012u16) = regen_law_answer(mut peer, time) {} else {
+                fail("the session sent other than the job's reply, then a 1012 close")
+            }
+        },
+        ChangedWant => if let Error(1012u16) = regen_law_answer(mut peer, time) {} else {
+            fail("a session whose Want changed was not closed 1012")
+        },
+        QuietRebind => (),
     }
     let mut rounds = 0u64
     while adopted_law_reply(handle, 0u64) != 0u64 {
@@ -1517,17 +1561,30 @@ fn regen_law_drive(take job: RegenLawDrive) -> () waits {
             clock.advance_to(mut timer, at)
         }
     }
-    let _ = (take input, take peer, take replaced)
+    if let QuietRebind = case {
+        // Only the activated allocator is left in the pool, and it closes a session bound
+        // to another generation with 1012, so this reply is the activated generation's.
+        let again = store.StreamId(t: peer.birth, n: 1u64)
+        let codec: std.codec.Codec[Frame] = std.codec.of()
+        let mut payload: Bytes = list.new()
+        let second = single_call(again, 1u64, 0u32, 10000u32, regen_law_arg(handle))
+        result.unwrap(std.codec.encode(codec, mut payload, second))
+        if let Error(_) = wire_client.send(mut peer.writer, mut peer.outgoing, 2u8, payload, time) {
+            fail("the switch closed a quiet session whose Wants it answers alike")
+        }
+        match regen_law_answer(mut peer, time) {
+            Ok(0u64) => (),
+            Ok(_) => fail("the rebound session's call saw the replaced generation's table"),
+            Error(_) => fail("the switch closed a quiet session whose Wants it answers alike"),
+        }
+    }
+    let _ = (take peer, take replaced)
     let _ = std.task.cancel_join(take serving)
     let _ = std.task.cancel_join(take network)
     stop_grants(Some(take grants))
 }
 
-@test
-fn switch_closes_old_sessions_after_their_jobs(
-    tasks: Tasks,
-    trace_sink: Telemetry,
-) -> Result[(), String] waits {
+fn regen_law_run(tasks: Tasks, trace_sink: Telemetry, case: RegenLawCase) -> Result[(), String] waits {
     let (time, take control) = provide.clock(0u64, 1369353600000u64)
     let db = result
         .unwrap(store.memory(
@@ -1546,6 +1603,7 @@ fn switch_closes_old_sessions_after_their_jobs(
             hand: take control,
             head: take head,
             publisher: post(mail),
+            case,
         ),
         regen_law_drive,
     )
@@ -1567,6 +1625,27 @@ fn switch_closes_old_sessions_after_their_jobs(
         Error(Failed(causes)) => Error(http_law_cause(causes)),
         Error(Cancelled(causes)) => Error(http_law_cause(causes)),
     }
+}
+
+@test
+fn switch_rebinds_quiet_sessions(tasks: Tasks, trace_sink: Telemetry) -> Result[(), String] waits {
+    regen_law_run(tasks, trace_sink, QuietRebind)
+}
+
+@test
+fn switch_closes_old_sessions_after_their_jobs(
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    regen_law_run(tasks, trace_sink, JobInFlight)
+}
+
+@test
+fn switch_closes_sessions_whose_want_changed(
+    tasks: Tasks,
+    trace_sink: Telemetry,
+) -> Result[(), String] waits {
+    regen_law_run(tasks, trace_sink, ChangedWant)
 }
 
 fn large_describe_schema(mut d: store.Declare) -> Result[store.Table[u64, u64], store.Error] {

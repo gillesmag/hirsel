@@ -105,9 +105,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner_generation_laws.hirsel": {
-    "lines": 2040,
-    "raise_revision": 1,
-    "reason": "30390 VN-01: the Place order cell (RUNNER-SPEC invariant A) threads through this file"
+    "lines": 2119,
+    "raise_revision": 2,
+    "reason": "runner-rebind-30385: a resident switch's session laws cover the rebound and both closing cases"
   },
   "core/programs/runner/runner_owner_laws.hirsel": {
     "lines": 2684,

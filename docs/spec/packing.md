@@ -1344,10 +1344,12 @@ generation's description from the Runner's own replies without a describe child.
 Place that no host serves reports an empty `describe`.
 
 Runner retires the predecessor once nothing can call it. The head and the publisher
-have moved to the candidate, and every session bound to the predecessor has ended: a
-switch lets each such session finish its granted jobs and send their replies, then
-closes it with 1012, and its client says Hello again to the candidate. A granted job
-that outlives its deadline ends by that deadline. A site mount can take its asset
+have moved to the candidate, and every session bound to the predecessor has been
+rebound or has ended. A quiet session whose Wants the candidate answers exactly as at
+Hello is rebound to the candidate and lets go of the predecessor's allocation; any
+other session finishes its granted jobs and sends their replies, then closes with
+1012, and its client says Hello again to the candidate (RUNNER-SPEC §6 "Resident
+switch"). A granted job that outlives its deadline ends by that deadline. A site mount can take its asset
 lookup from the active registration. The serving factory owns the directory grant,
 and each admitted static exchange keeps the lookup it started with until its task
 ends. The session task then calls
