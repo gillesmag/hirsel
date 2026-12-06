@@ -177,8 +177,10 @@ def run_case(hirsel, work, interrupt_close):
             cache.mkdir(parents=True)
             spec = work / f"manifest-{name}"
             binding = deploy_fixture(spec, name, addr, cache, cache.parent)
+            # Neither group opens a Store before the controller places it.
             submit_fixture([str(hirsel), "deploy", "--recipe", recipe, "--code-store", str(code),
-                            "--context", str(pin), *binding, "--wait", "--json"], env=env)
+                            "--context", str(pin), *binding, "--wait", "--json"],
+                           env=env, placed=False)
 
         def deploy(name, number):
             place_host(control, catalog, name, number)
@@ -186,6 +188,7 @@ def run_case(hirsel, work, interrupt_close):
         def status(name):
             return run("status", "--group", name, "--context", pin, "--json")["result"]
 
+        assert status("web")["store_id"] is None and status("other")["store_id"] is None
         deploy("web", 1)
         opened = until("PlaceOpened missing", lambda: (s := status("web"))["health"] == "Serving" and s)
         assert opened["store_id"]

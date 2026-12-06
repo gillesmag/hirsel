@@ -250,11 +250,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "7a57467ded51"
 
-[reds."//:fleet-journal"]
-ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
-owner = "Runtime"
-first_red = "96bfa904e944"
-
 [reds."//:hirsel-cli-unittest-openat2-11"]
 ticket = "orchestrators/compiler/briefs/cli-openat2-11-23.md"
 owner = "Compiler"
