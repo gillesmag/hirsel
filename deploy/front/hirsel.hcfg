@@ -33,10 +33,18 @@ pkg_v1.Package(
     ],
     schemas: Some([("front_v1.Config", "front_v1.witness")]),
     tests: Some(Tests(
-        sources: [("tests/plan.hirsel", "laws"), ("tests/reload.hirsel", "reload_laws")],
+        sources: [
+            ("tests/plan.hirsel", "laws"),
+            ("tests/reload.hirsel", "reload_laws"),
+            ("tests/service.hirsel", "service_laws"),
+        ],
         root_limit: Some(134217728),
         grants: [],
         runs: [
+            (
+                "hirsel.ai/front@1/service_laws/exhausted_accept_keeps_taking_wakes",
+                TestRun(grant_change: Some(ReplaceAll([Clock, Tasks]))),
+            ),
             (
                 "hirsel.ai/front@1/reload_laws/generations_refuse_stale_invalid_and_overlap",
                 TestRun(grant_change: Some(ReplaceDirs([ReadOnlyDir("files"), Dir(".")]))),

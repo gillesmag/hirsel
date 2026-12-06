@@ -1,0 +1,61 @@
+fn wake_listener(take input: (Net, Clock, Sender[main.Event])) waits {
+    let (n, c, take events) = take input
+    let Ok(take listener) = host.listen_unix(n, ".", "wake.sock", 4) else {
+        return
+    }
+    main.accept_wake(main.Control(listener: take listener, clock: c, events: take events))
+}
+
+// Answers the next call with `r` when it is the expected op (ListenUnix when
+// `accept` is false, AcceptUnix on listener 5 when true), else with Done.
+fn serve_wake(mut s: Served[NetOp], accept: bool, r: NetReply) -> bool waits {
+    let Some(take call) = provide.next(mut s) else {
+        return false
+    }
+    let expected = match provide.net_op(call) {
+        ListenUnix(..) => !accept,
+        AcceptUnix(listener: l) => accept && l == 5,
+        _ => false,
+    }
+    let reply = if expected {
+        r
+    } else {
+        Done
+    }
+    let _ = provide.reply(mut s, take call, provide.net_reply(reply))
+    expected
+}
+
+// accept(2) documents EMFILE, ENFILE, ENOBUFS and ENOMEM as transient: after an
+// Exhausted accept the wake listener accepts again and the next peer still
+// queues a wake, rather than ending serving.
+@test
+fn exhausted_accept_keeps_taking_wakes(c: Clock, tasks: Tasks) -> Result[(), String] waits {
+    let (n, s) = provide.net(bytes 256)
+    let mut served = take s
+    let (events, inbox): (Sender[main.Event], Receiver[main.Event]) = channel.new(4)
+    let child = task.spawn(tasks, bytes 65536, (n, c, take events), wake_listener)
+    let listened = serve_wake(mut served, false, UnixListening(5))
+    let exhausted = serve_wake(mut served, true, Failed(Exhausted))
+    let retried = serve_wake(mut served, true, UnixSocket(6))
+    let woke = retried
+        && match channel.receive(inbox) {
+            Ok(take event) => match take event {
+                Wake(take reply) => {
+                    let _ = take reply
+                    true
+                },
+                _ => false,
+            },
+            Error(_) => false,
+        }
+    while let Some(take call) = provide.next(mut served) {
+        let _ = provide.reply(mut served, take call, provide.net_reply(Done))
+    }
+    let _ = task.join(take child)
+    if listened && exhausted && retried && woke {
+        Ok(())
+    } else {
+        Error(string.from("an Exhausted accept ended the wake listener"))
+    }
+}

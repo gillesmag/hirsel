@@ -1,6 +1,6 @@
-type Event: send = Wake(Sender[String]) | Stop | ServingEnded
+pub type Event: send = Wake(Sender[String]) | Stop | ServingEnded
 
-type Control: send {
+pub type Control: send {
     listener: UnixListener,
     clock: Clock,
     events: Sender[Event],
@@ -8,17 +8,25 @@ type Control: send {
 
 // A connected peer under the private launcher grant can queue one wake. The
 // listener takes another peer only after it reports this outcome.
-fn accept_wake(take job: Control) waits {
+pub fn accept_wake(take job: Control) waits {
     let Control(listener: take owned, clock: c, events: take events) = take job
     let mut listener = take owned
-    while let Ok(take socket) = host.accept_unix(mut listener, Never) {
-        let Some(take line) = request_wake(events) else {
-            return
+    loop {
+        match host.accept_unix(mut listener, Never) {
+            Ok(take socket) => {
+                let Some(take line) = request_wake(events) else {
+                    return
+                }
+                let (take _reader, take output) = net.split(take socket)
+                let mut writer = take output
+                let deadline = clock.deadline_after_ms(host.mono_ns(c), 1000)
+                let _ = std.http.write_wire(mut writer, string.as_bytes(line), b"", c, deadline)
+            },
+            Error(Exhausted) => {
+                host.sleep_until(c, clock.deadline_after_ms(host.mono_ns(c), 50))
+            },
+            Error(_) => break,
         }
-        let (take _reader, take output) = net.split(take socket)
-        let mut writer = take output
-        let deadline = clock.deadline_after_ms(host.mono_ns(c), 1000)
-        let _ = std.http.write_wire(mut writer, string.as_bytes(line), b"", c, deadline)
     }
     let _ = channel.try_send(events, ServingEnded)
 }
