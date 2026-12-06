@@ -1,0 +1,299 @@
+type IngressServer: send {
+    ingress: http.Ingress,
+    clock: Clock,
+    tasks: Tasks,
+    config: http.Config,
+    routes: router.Router[()],
+    stop: Receiver[u64]
+}
+
+fn reply_ok(
+    _req: http.Request,
+    _region: Region,
+    mut _out: http.Responder,
+    _state: (),
+) -> Result[http.Outcome, http.ResponseError] {
+    Ok(Reply(http.response(204, list.new(), false)?))
+}
+
+fn ingress_config() -> http.Config {
+    let mut config = http.defaults()
+    config.sockets_max = 4
+    config.http_max = 4
+    config.conns_max = 4
+    config.ip_sockets_max = 4
+    config.refuse_max = 1
+    config
+}
+
+fn serve_for_result(take server: IngressServer) -> Result[(), http.ServeError] waits {
+    let IngressServer(
+        ingress: take ingress,
+        clock,
+        tasks,
+        config: take config,
+        routes: take routes,
+        stop: take stop,
+    ) = take server
+    let (log, _) = provide.stderr(bytes 0, None)
+    http.serve_with_stop(take ingress, clock, tasks, log, take config, take routes, (), take stop)
+}
+
+type ExhaustedAcceptNet: send {
+    port: Served[NetOp],
+    clock: Clock,
+    done: Sender[(u64, u64, u64, u64)]
+}
+
+fn count_204_responses(raw: Bytes) -> u64 {
+    let mut at = 0u64
+    let mut count = 0u64
+    let end = list.len(raw)
+    while at < end {
+        let mut head = http1.head()
+        let slice = list.slice(raw, at, end)
+        match http1.response(slice, mut head) {
+            Complete => {
+                assert(head.status == 204)
+                count += 1
+                at += head.end
+            },
+            Partial => break,
+            _ => fail("unexpected response head"),
+        }
+    }
+    count
+}
+
+fn serve_exhausted_accept_net(take job: ExhaustedAcceptNet) waits {
+    let ExhaustedAcceptNet(port: take port, clock, done: take done) = take job
+    let mut served = take port
+    let mut accept_step = 0u64
+    let mut recv2_step = 0u64
+    let mut recv3_step = 0u64
+    let mut exhausted_at = 0u64
+    let mut retried_at = 0u64
+    let mut resp2: Bytes = list.with_capacity(1024)
+    let mut resp3: Bytes = list.with_capacity(1024)
+    let mut parked_accept: Option[Call[NetOp]] = None
+    let mut parked_recv2: Option[Call[NetOp]] = None
+    let mut notified = false
+    while let Some(take call) = provide.next(mut served) {
+        let mut c = take call
+        match provide.net_op(c) {
+            Listen(addr: addr, ..) => {
+                let _ = provide.reply(mut served, take c, provide.net_reply(Listener(1, addr)))
+            },
+            Accept(listener: 1) => {
+                if accept_step == 0 {
+                    accept_step = 1
+                    let _ = provide.reply(
+                        mut served,
+                        take c,
+                        provide.net_reply(Socket(2, net.localhost(40001))),
+                    )
+                } else if accept_step == 1 {
+                    accept_step = 2
+                    exhausted_at = host.mono_ns(clock)
+                    let _ = provide.reply(mut served, take c, provide.net_reply(Failed(Exhausted)))
+                } else if accept_step == 2 {
+                    accept_step = 3
+                    retried_at = host.mono_ns(clock)
+                    let _ = provide.reply(
+                        mut served,
+                        take c,
+                        provide.net_reply(Socket(3, net.localhost(40002))),
+                    )
+                    if let Some(take waiting) = replace(mut parked_recv2, None) {
+                        let mut r2 = take waiting
+                        let req = b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+                        let took = provide.fill(mut served, mut r2, req)
+                        let _ = provide.reply(mut served, take r2, provide.net_reply(Count(took)))
+                    }
+                } else {
+                    parked_accept = Some(take c)
+                }
+            },
+            Recv(socket: 2, ..) => {
+                if recv2_step == 0 {
+                    recv2_step = 1
+                    let req = b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"
+                    let took = provide.fill(mut served, mut c, req)
+                    let _ = provide.reply(mut served, take c, provide.net_reply(Count(took)))
+                } else if recv2_step == 1 {
+                    recv2_step = 2
+                    if accept_step >= 3 {
+                        let req = b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+                        let took = provide.fill(mut served, mut c, req)
+                        let _ = provide.reply(mut served, take c, provide.net_reply(Count(took)))
+                    } else {
+                        parked_recv2 = Some(take c)
+                    }
+                } else {
+                    let _ = provide.reply(mut served, take c, provide.net_reply(Count(0)))
+                }
+            },
+            Recv(socket: 3, ..) => {
+                if recv3_step == 0 {
+                    recv3_step = 1
+                    let req = b"GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+                    let took = provide.fill(mut served, mut c, req)
+                    let _ = provide.reply(mut served, take c, provide.net_reply(Count(took)))
+                } else {
+                    let _ = provide.reply(mut served, take c, provide.net_reply(Count(0)))
+                }
+            },
+            Send(socket: id, prefix: p, tail: t) => {
+                if id == 2 {
+                    provide.payload(c, 1, mut resp2)
+                    provide.payload(c, 2, mut resp2)
+                } else if id == 3 {
+                    provide.payload(c, 1, mut resp3)
+                    provide.payload(c, 2, mut resp3)
+                }
+                let _ = provide.reply(mut served, take c, provide.net_reply(Count(p + t)))
+                if !notified && count_204_responses(resp2) == 2 && count_204_responses(resp3) == 1 {
+                    notified = true
+                    let _ = channel.try_send(done, (exhausted_at, retried_at, 2, 1))
+                }
+            },
+            Released(id: id, ..) => {
+                if id == 1 {
+                    let _ = replace(mut parked_accept, None)
+                }
+                if id == 2 {
+                    let _ = replace(mut parked_recv2, None)
+                }
+                let _ = provide.reply(mut served, take c, provide.net_reply(Done))
+            },
+            _ => {
+                let _ = provide.reply(mut served, take c, provide.net_reply(Failed(Denied)))
+            },
+        }
+    }
+    let _ = replace(mut parked_accept, None)
+    let _ = replace(mut parked_recv2, None)
+}
+
+// V-B2: Exhausted on accept backs off for the spec delay (50 ms) and continues,
+// keeping both the listener and already-open connections alive to serve later accepts.
+// Any other accept error keeps tearing down the listener with Network(e).
+// expect: run accept_exhausted_backs_off_and_keeps_serving(tasks) = true
+fn accept_exhausted_backs_off_and_keeps_serving(tasks: Tasks) -> bool waits {
+    let (c, take clock_hand) = provide.clock(1000u64, 0u64)
+    let mut hand = take clock_hand
+    let (n, port) = provide.net(bytes 65536)
+    let (
+        done_tx,
+        done_rx,
+    ): (Sender[(u64, u64, u64, u64)], Receiver[(u64, u64, u64, u64)]) = channel.new(1)
+    let net_task = task.spawn(
+        tasks,
+        bytes 262144,
+        ExhaustedAcceptNet(port: take port, clock: c, done: take done_tx),
+        serve_exhausted_accept_net,
+    )
+    let mut builder: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut builder, "GET", "/", router.raw(reply_ok)))
+    let (take listener, _) = result.unwrap(host.listen(n, net.localhost(0), 8))
+    let mut listeners: List[Listener] = list.with_capacity(1)
+    list.push(mut listeners, take listener)
+    let (halt, stop): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let server = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        IngressServer(
+            ingress: Listeners(take listeners, None),
+            clock: c,
+            tasks,
+            config: ingress_config(),
+            routes: result.unwrap(router.build(take builder)),
+            stop: take stop,
+        ),
+        serve_for_result,
+    )
+    let Some(backoff_at) = clock.idle(mut hand) else {
+        return false
+    }
+    if backoff_at != 1000u64 + 50000000u64 {
+        return false
+    }
+    clock.advance_to(mut hand, backoff_at)
+    let (
+        exhausted_at,
+        retried_at,
+        keep_alive_ok,
+        later_ok,
+    ) = result.unwrap(channel.receive(done_rx))
+    result.unwrap(channel.send(halt, host.mono_ns(c)))
+    let outcome = result.unwrap(task.join(take server))
+    let _ = task.cancel_join(take net_task)
+    let (n2, port2) = provide.net(bytes 65536)
+    let fatal_net = task.spawn(
+        tasks,
+        bytes 65536,
+        take port2,
+        fn(take p: Served[NetOp]) waits {
+            let mut served = take p
+            while let Some(take call) = provide.next(mut served) {
+                match provide.net_op(call) {
+                    Listen(addr: addr, ..) => {
+                        let _ = provide.reply(
+                            mut served,
+                            take call,
+                            provide.net_reply(Listener(1, addr)),
+                        )
+                    },
+                    Accept(listener: 1) => {
+                        let _ = provide.reply(
+                            mut served,
+                            take call,
+                            provide.net_reply(Failed(Denied)),
+                        )
+                    },
+                    Released(..) => {
+                        let _ = provide.reply(mut served, take call, provide.net_reply(Done))
+                    },
+                    _ => {
+                        let _ = provide.reply(
+                            mut served,
+                            take call,
+                            provide.net_reply(Failed(Denied)),
+                        )
+                    },
+                }
+            }
+        },
+    )
+    let mut b2: router.Builder[()] = router.builder()
+    result.unwrap(router.add(mut b2, "GET", "/", router.raw(reply_ok)))
+    let (take l2, _) = result.unwrap(host.listen(n2, net.localhost(0), 8))
+    let mut ls2: List[Listener] = list.with_capacity(1)
+    list.push(mut ls2, take l2)
+    let (_h2, s2): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let fatal_server = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        IngressServer(
+            ingress: Listeners(take ls2, None),
+            clock: c,
+            tasks,
+            config: ingress_config(),
+            routes: result.unwrap(router.build(take b2)),
+            stop: take s2,
+        ),
+        serve_for_result,
+    )
+    let fatal_outcome = result.unwrap(task.join(take fatal_server))
+    let _ = task.cancel_join(take fatal_net)
+    let fatal_ok = match fatal_outcome {
+        Error(Network(Denied)) => true,
+        _ => false,
+    }
+    result.is_ok(outcome)
+        && fatal_ok
+        && exhausted_at == 1000u64
+        && retried_at == 1000u64 + 50000000u64
+        && keep_alive_ok == 2
+        && later_ok == 1
+}
