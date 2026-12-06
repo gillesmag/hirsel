@@ -60,7 +60,18 @@ pub type StreamLane {
     compare: Bytes,
     pending: List[PendingSlice],
     stalled: List[PendingSlice],
-    latched: Option[status.StreamLatch]
+    latched: Option[status.StreamLatch],
+    fence: Option[FenceProbe]
+}
+
+// A won election's terminal-fence probe of `old_inc` (§12.11.7 step 4): every
+// seq in `[start, present]` exists and `absent`, once seen, did not. It stays
+// with the lane until TERM lands, so a retried election resumes it.
+pub type FenceProbe: send {
+    old_inc: u64,
+    start: u64,
+    present: u64,
+    absent: Option[u64]
 }
 
 pub fn stream_lane(
@@ -111,6 +122,7 @@ pub fn stream_lane(
         pending: list.new(),
         stalled: list.new(),
         latched: None,
+        fence: None,
     ))
 }
 
@@ -507,26 +519,38 @@ fn stream_reg_write_if(
     Error(Remote(Retriable(Deadline)))
 }
 
-// Terminal fence (§12.11.7 step 4, A5): probes `b-<old_inc>-<seq>` from
-// `start_seq` until the first 404 or an existing TERM, then creates
-// `TERM(sid, old_inc, term)` with `Absent`, advancing `term` past any late
-// batch that landed before TERM. Returns the terminal sequence `term`.
+// Terminal fence (§12.11.7 step 4, A5): finds the first absent
+// `b-<old_inc>-<seq>` at or above `probe.start` by galloping and then bisecting
+// over the bracket in `probe` (O(log N) range GETs for N batches), stopping at
+// an existing TERM, then creates `TERM(sid, old_inc, term)` with `Absent`,
+// advancing `term` past the one late batch that can still land. `probe` keeps
+// what each GET learned, so a caller that retries after an error resumes it.
+// Returns the terminal sequence `term`.
 fn stream_fence_incarnation(
     mut client: s3.Client,
     dir: String,
     sid: types.HostStreamIdRep,
-    old_inc: u64,
     authority_kind: u8,
-    start_seq: u64,
+    mut probe: FenceProbe,
     mut body: Bytes,
     mut compare: Bytes,
     deadline: u64,
 ) -> Result[u64, types.Failure] waits {
-    let mut term = order.max(start_seq, 1)
+    let old_inc = probe.old_inc
     let mut name = string.with_capacity(48)
-    // Unbounded: probes stream batches until the first absent one.
+    let mut term = 0u64
+    // Unbounded: each GET halves the bracket or doubles the gallop step.
     loop forever {
-        format.stream_batch_key(mut name, old_inc, term)
+        let at = match probe.absent {
+            Some(gone) if gone == probe.present + 1 => {
+                term = gone
+                break
+            },
+            Some(gone) => probe.present + (gone - probe.present) / 2,
+            None if probe.present < probe.start => probe.start,
+            None => 2 * probe.present + 1 - probe.start,
+        }
+        format.stream_batch_key(mut name, old_inc, at)
         let key = stream_key(dir, name)
         let probed = stream_tail_range(
             mut client,
@@ -537,12 +561,13 @@ fn stream_fence_incarnation(
             deadline,
         )?
         let Some(()) = probed else {
-            break
+            probe.absent = Some(at)
+            continue
         }
-        match manifest.stream_batch_head(key, compare, sid, old_inc, term)? {
-            Term(_, _) => return Ok(term),
+        match manifest.stream_batch_head(key, compare, sid, old_inc, at)? {
+            Term(_, _) => return Ok(at),
             Rows(_) => {
-                term += 1
+                probe.present = at
             },
         }
     }
@@ -615,6 +640,9 @@ fn stream_elect_with_check(
     trigger: Option[CollectingTrigger],
     deadline: u64,
 ) -> Result[StreamElection, types.Failure] waits {
+    if let Some(_) = lane.fence {
+        return stream_elect_resume(mut lane, mut client, deadline)
+    }
     let probe = stream_key(lane.dir, "probe")
     let reg = stream_key(lane.dir, "reg")
     match stream_reg_read(mut lane, mut client, deadline) {
@@ -733,7 +761,7 @@ fn stream_elect_with_check(
     if old_inc == 0 {
         return Ok(Elected(None))
     }
-    let start_seq = match lane.reg.index {
+    let start = match lane.reg.index {
         Some(x) if x.covers_inc == old_inc => x.covers_seq + 1,
         _ => if lane.reg.low_inc == old_inc && lane.reg.low_seq > 1 {
             lane.reg.low_seq
@@ -741,18 +769,88 @@ fn stream_elect_with_check(
             1u64
         },
     }
-    let term = stream_fence_incarnation(
+    lane.fence = Some(FenceProbe(old_inc, start, present: start - 1, absent: None))
+    stream_elect_fence(mut lane, mut client, deadline)
+}
+
+// Runs the won election's pending fence probe; on an error it stays on the
+// lane for the next attempt (§12.11.7 step 4).
+fn stream_elect_fence(
+    mut lane: StreamLane,
+    mut client: s3.Client,
+    deadline: u64,
+) -> Result[StreamElection, types.Failure] waits {
+    let Some(pending) = replace(mut lane.fence, None) else {
+        return Ok(Elected(None))
+    }
+    let mut probe = pending
+    let fenced = stream_fence_incarnation(
         mut client,
         lane.dir,
         lane.sid,
-        old_inc,
         lane.authority_kind,
-        start_seq,
+        mut probe,
         mut lane.body,
         mut lane.compare,
         deadline,
-    )?
-    Ok(Elected(Some(term)))
+    )
+    match take fenced {
+        Ok(term) => Ok(Elected(Some(term))),
+        Error(take problem) => {
+            lane.fence = Some(probe)
+            Error(take problem)
+        },
+    }
+}
+
+// A retried election whose CAS already applied resumes its fence probe once
+// a register GET shows its own incarnation still current; it never CASes again.
+fn stream_elect_resume(
+    mut lane: StreamLane,
+    mut client: s3.Client,
+    deadline: u64,
+) -> Result[StreamElection, types.Failure] waits {
+    stream_reg_read(mut lane, mut client, deadline)?
+    if lane.reg.inc != lane.inc || lane.reg.holder != lane.holder {
+        lane.fence = None
+        return Error(Latched(Superseded))
+    }
+    stream_elect_fence(mut lane, mut client, deadline)
+}
+
+// The pending probe's bracket, with an unseen absent seq as `u64::MAX`.
+fn stream_fence_bracket(lane: StreamLane) -> Option[(u64, u64)] {
+    let Some(p) = lane.fence else {
+        return None
+    }
+    match p.absent {
+        Some(gone) => Some((p.present, gone)),
+        None => Some((p.present, 18446744073709551615u64)),
+    }
+}
+
+// Service start (§12.11.7): elects, and resumes a won election's fence probe
+// with a fresh `op_ms` for as long as each attempt narrows its bracket.
+pub fn stream_start_elect(
+    mut lane: StreamLane,
+    mut client: s3.Client,
+    op_ms: u64,
+) -> Result[Option[u64], types.Failure] waits {
+    // Unbounded: every retry resolves at least one more probe seq.
+    loop forever {
+        let before = stream_fence_bracket(lane)
+        let outcome = stream_elect(mut lane, mut client, false, s3.deadline_after_ms(client, op_ms))
+        let after = stream_fence_bracket(lane)
+        let progressed = match (before, after) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some((p0, a0)), Some((p1, a1))) => p1 != p0 || a1 != a0,
+        }
+        match take outcome {
+            Error(Remote(Retriable(_))) if progressed => (),
+            other => return take other,
+        }
+    }
 }
 
 fn stream_elect(

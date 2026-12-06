@@ -698,3 +698,143 @@ fn fleet_shared_writers(
     close(take parked)?
     Ok((take x, take y, parking_store))
 }
+
+// L90-G (§12.11.8 retirement sweep, §12.11.15): X's batches 1–3 are released
+// by its cut, and the checkpoint after batch 4 CASes `low` to (1, 4). Holder A
+// dies right after that CAS (its first DELETE denied) or after its first or
+// second DELETE. A new service on the same sid elects inc 2 and fences at 5.
+// After its idle polls the bucket holds exactly the live set: no `b-` key
+// below the final `low`, one `x-` key (the published k), and X reopens with
+// all 3 acked rows. Red for a new holder whose deletes start at `low`.
+@test
+fn bucket_stream_retire_crash(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    for j in 0u64 .. 3u64 {
+        stream_retire_crash(c, r, tasks, j)?
+    }
+    Ok(())
+}
+
+fn stream_retire_batch(inc: u64, seq: u64) -> String {
+    let mut name = string.with_capacity(48)
+    format.stream_batch_key(mut name, inc, seq)
+    stream_service_key(take name)
+}
+
+fn stream_retire_crash(c: Clock, r: Random, tasks: Tasks, j: u64) -> Result[(), Error] waits {
+    let doomed = stream_retire_batch(1, j + 1)
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(1)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "DELETE",
+            key: clone(doomed),
+            from: 1,
+            count: 1,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
+    let mut s_spec = s3.bucket.spec(170 + j)
+    s_spec.holds = take holds
+    let s = s3.bucket.start(tasks, c, take s_spec)
+    let outcome = stream_retire_crash_run(s, tasks, r)
+    let report = s3.bucket.finish(take s)
+    outcome?
+    let Some(reg_obj) = map.get(report.objects, stream_service_key(string.from("reg"))) else {
+        fail("L90-G: reg missing")
+    }
+    let final_reg = failure_result_from_rep(manifest.stream_register_decode(
+        reg_obj.data,
+        host_stream_id_to_rep(stream_law_sid()),
+        0,
+    ))?
+    let Some(meta) = final_reg.index else {
+        fail("L90-G: no published XINDEX")
+    }
+    let low = stream_retire_batch(final_reg.low_inc, final_reg.low_seq)
+    let mut published = string.with_capacity(32)
+    string.push(mut published, "x-")
+    format.history_number(mut published, meta.k)
+    let published_key = stream_service_key(take published)
+    let batches = stream_service_key(string.from("b-"))
+    let indexes = stream_service_key(string.from("x-"))
+    for (key, _) in report.objects {
+        if string.starts_with(key, batches) && order.compare(key, low) == Less {
+            fail("L90-G: a retired batch below low was left behind")
+        }
+        if string.starts_with(key, indexes) && key != published_key {
+            fail("L90-G: a superseded XINDEX was left behind")
+        }
+    }
+    let mut dead = false
+    let mut reclaimed = false
+    for q in report.requests {
+        if q.method == "GET" && q.key == "l90g-dead" {
+            dead = true
+        }
+        if q.method == "DELETE" && q.key == doomed && q.applied {
+            if !dead {
+                fail("L90-G: the dead holder deleted past its crash point")
+            }
+            reclaimed = true
+        }
+    }
+    if !reclaimed {
+        fail("L90-G: the new holder never deleted the dead holder's orphan")
+    }
+    Ok(())
+}
+
+fn stream_retire_crash_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
+    let mut svc_a = stream_gc_service(s, tasks, r, 91, 6, 16, 1)?
+    stream_gc_make_place(s, tasks, r, 92, string.from("p1/"))?
+    let mut x = stream_gc_open_attached(s, tasks, r, mut svc_a, 93, string.from("p1/"))? // batch 1
+    bucket_law_commit(mut x, 1)? // batch 2
+    bucket_law_commit(mut x, 2)? // batch 3
+    let cut = checkpoint(mut x)?
+    durable(mut x, cut)? // X.live.from_seq == 4
+    bucket_law_commit(mut x, 3)? // batch 4: low CAS to (1, 4), then the denied DELETE
+    // A dies between its `low` CAS and the rest of its deletes.
+    let _ = take x
+    let _ = close_journal_service(take svc_a)
+    stream_service_marker(s, tasks, string.from("l90g-dead"))?
+    let mut svc_b = stream_gc_service(s, tasks, r, 94, 6, 16, 1)?
+    std.clock.sleep_ns(s.time, 2 * GC_IDLE_MS * 1000000)
+    for seq in 1u64 .. 4u64 {
+        if !stream_retire_absent(s, tasks, stream_retire_batch(1, seq))? {
+            let _ = close_journal_service(take svc_b)
+            fail("L90-G: the new holder's idle sweep left a retired batch")
+        }
+    }
+    let mut y = stream_gc_open_attached(s, tasks, r, mut svc_b, 95, string.from("p1/"))?
+    if bucket_law_rows(mut y)? != 3 {
+        let _ = close(take y)
+        let _ = close_journal_service(take svc_b)
+        fail("L90-G: X reopened without every acked row")
+    }
+    close(take y)?
+    close_journal_service(take svc_b)
+}
+
+fn stream_retire_absent(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    key: String,
+) -> Result[bool, Error] waits {
+    let mut client = stream_service_client(s, tasks, 99, "", "us-east-1")?
+    let mut raw: Bytes = list.with_capacity(64)
+    match failure_result_from_rep(history.history_fetch(
+        mut client,
+        key,
+        mut raw,
+        s3.deadline_after_ms(client, BUCKET_LAW_OP_MS),
+    )) {
+        Error(Remote(NotFound)) => Ok(true),
+        Ok(_) => Ok(false),
+        Error(take problem) => Error(take problem),
+    }
+}

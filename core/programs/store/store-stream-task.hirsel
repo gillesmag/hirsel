@@ -158,8 +158,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         },
     }
     lane.dir = stream_key(dir, stream_dir(plan.sid))
-    let start_due = s3.deadline_after_ms(client, op_ms)
-    let started = stream_elect(mut lane, mut client, false, start_due)
+    let started = stream_start_elect(mut lane, mut client, op_ms)
     let fenced_term = match take started {
         Ok(term) => term,
         Error(problem) => {
@@ -170,7 +169,7 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
     }
     let now = host.mono_ns(clock)
     let mut prefixes: Map[types.StoreKey, String] = map.new()
-    let mut gc = stream_gc_new(lane.reg)
+    let mut gc = stream_gc_new()
     if let Some(term) = fenced_term {
         let old_inc = lane.inc - 1
         if let Error(

@@ -182,7 +182,7 @@ fn stream_collecting_election(
     ) = stream_elect_with_check(mut lane, mut client, true, trigger, deadline)? else {
         return Ok(None)
     }
-    let mut gc = stream_gc_new(lane.reg)
+    let mut gc = stream_gc_new()
     let mut prefixes: Map[types.StoreKey, String] = map.new()
     if let Some(term) = fenced_term {
         stream_gc_rebuild(
@@ -264,7 +264,7 @@ pub fn stream_collecting_sweep(
     }
     let (new_low_inc, new_low_seq) = stream_gc_compute_low(gc, lane.reg, lane.inc, 1)
     if !format.stream_pair_below(lane.reg.low_inc, lane.reg.low_seq, new_low_inc, new_low_seq) {
-        stream_collecting_delete_below(mut gc, lane, mut client, deadline)?
+        stream_gc_delete_below(mut gc, lane, mut client, deadline)?
         return Ok(list.len(gc.pins) == 0)
     }
     let covers_inc = lane.inc - 1
@@ -285,57 +285,184 @@ pub fn stream_collecting_sweep(
         now,
         deadline,
     )?
-    stream_collecting_delete_below(mut gc, lane, mut client, deadline)?
+    stream_gc_delete_below(mut gc, lane, mut client, deadline)?
     Ok(list.len(gc.pins) == 0)
 }
 
-// Deletes every retired batch and TERM from `gc.deleted` up to `lane.reg.low`,
-// then each XINDEX below the published k, including skipped orphans. A failed DELETE ends the pass with
-// `gc.deleted` at the batch it could not delete, so the next sweep retries it.
-fn stream_collecting_delete_below(
+// One retirement-sweep LIST page; the service budget charges it (§12.11.12).
+const STREAM_SWEEP_PAGE: u32 = 32
+
+// Deletes retired batches and TERMs below `lane.reg.low` and XINDEX keys below
+// the published k (§12.11.8). A dead holder's deletes can stop anywhere below
+// `low`, so an incarnation's first pass sweeps by LIST, and only a complete
+// sweep starts the cursor. A failed DELETE ends the pass with the cursor (or
+// the unswept state) where it stood, so the next pass retries it.
+fn stream_gc_delete_below(
     mut gc: StreamGcState,
     lane: StreamLane,
     mut client: s3.Client,
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
+    let Some(from) = gc.deleted else {
+        gc.deleted = Some(stream_gc_sweep(lane, mut client, deadline)?)
+        return Ok(())
+    }
+    let mut at = from
+    let walked = stream_gc_walk(gc.fences, lane, mut client, mut at, deadline)
+    gc.deleted = Some(at)
+    walked
+}
+
+// Walks the cursor up to `low`, skipping past each fenced incarnation's TERM,
+// then up to the published k.
+fn stream_gc_walk(
+    fences: List[(u64, u64)],
+    lane: StreamLane,
+    mut client: s3.Client,
+    mut at: DeleteCursor,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
     let mut name = string.with_capacity(48)
     // Unbounded: walks batch keys from the deleted watermark up to low.
-    while format.stream_pair_below(
-        gc.deleted_inc,
-        gc.deleted_seq,
-        lane.reg.low_inc,
-        lane.reg.low_seq,
-    ) forever {
-        if gc.deleted_inc < lane.reg.low_inc {
-            let past_term = match stream_gc_fence_of(gc.fences, gc.deleted_inc) {
-                Some(term) => gc.deleted_seq > term,
+    while format.stream_pair_below(at.inc, at.seq, lane.reg.low_inc, lane.reg.low_seq) forever {
+        if at.inc < lane.reg.low_inc {
+            let past_term = match stream_gc_fence_of(fences, at.inc) {
+                Some(term) => at.seq > term,
                 None => true,
             }
             if past_term {
-                gc.deleted_inc += 1
-                gc.deleted_seq = 1
+                at.inc += 1
+                at.seq = 1
                 continue
             }
         }
-        format.stream_batch_key(mut name, gc.deleted_inc, gc.deleted_seq)
-        let key = stream_key(lane.dir, name)
-        if let Error(take problem) = s3.erase(mut client, key, deadline) {
-            return Error(Remote(take problem))
-        }
-        gc.deleted_seq += 1
+        format.stream_batch_key(mut name, at.inc, at.seq)
+        stream_gc_erase(mut client, stream_key(lane.dir, name), deadline)?
+        at.seq += 1
     }
-    gc.deleted_seq = order.max(gc.deleted_seq, 1)
     if let Some(meta) = lane.reg.index {
-        while gc.next_delete_index < meta.k forever {
-            stream_xindex_key(mut name, gc.next_delete_index)
-            let key = stream_key(lane.dir, name)
-            match s3.erase(mut client, key, deadline) {
-                Ok(_) => (),
-                Error(NotFound) => (),
-                Error(take why) => return Error(Remote(take why)),
-            }
-            gc.next_delete_index += 1
+        // Unbounded: walks XINDEX keys from the cursor up to the published k.
+        while at.index < meta.k forever {
+            stream_xindex_key(mut name, at.index)
+            stream_gc_erase(mut client, stream_key(lane.dir, name), deadline)?
+            at.index += 1
         }
     }
     Ok(())
+}
+
+// Whether the listed name after `<dir><lead>` at `at` is a canonical
+// `<20 digits>` (XINDEX) or `<20 digits>-<20 digits>` (batch or TERM) with
+// nonzero numbers, the only names the retirement sweep deletes.
+fn stream_gc_canonical(raw: Bytes, at: u64, batch: bool) -> bool {
+    let want = if batch {
+        at + 41
+    } else {
+        at + 20
+    }
+    if list.len(raw) != want {
+        return false
+    }
+    let Ok(first) = int.parse_decimal_span(raw, at, at + 20, 18446744073709551615u64) else {
+        return false
+    }
+    if !batch {
+        return first > 0
+    }
+    if raw[at + 20] != b'-' {
+        return false
+    }
+    let Ok(second) = int.parse_decimal_span(raw, at + 21, at + 41, 18446744073709551615u64) else {
+        return false
+    }
+    first > 0 && second > 0
+}
+
+fn stream_gc_erase(
+    mut client: s3.Client,
+    key: String,
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
+    match s3.erase(mut client, key, deadline) {
+        Ok(_) => Ok(()),
+        Error(NotFound) => Ok(()),
+        Error(take why) => Error(Remote(take why)),
+    }
+}
+
+// The retirement sweep (§12.11.8): LISTs `b-` keys up to `low` and `x-` keys up
+// to the published k, deleting each canonical name below them. Returns the
+// cursor the sweep has made true.
+fn stream_gc_sweep(
+    lane: StreamLane,
+    mut client: s3.Client,
+    deadline: u64,
+) -> Result[DeleteCursor, types.Failure] waits {
+    let low_inc = order.max(lane.reg.low_inc, 1)
+    let low_seq = order.max(lane.reg.low_seq, 1)
+    let k = match lane.reg.index {
+        Some(x) => order.max(x.k, 1),
+        None => 1u64,
+    }
+    let mut page: List[s3.Entry] = list.new()
+    let mut name = string.with_capacity(48)
+    if low_inc > 1 || low_seq > 1 {
+        format.stream_batch_key(mut name, low_inc, low_seq)
+        let stop = stream_key(lane.dir, name)
+        stream_gc_sweep_prefix(mut client, lane, "b-", stop, mut page, deadline)?
+    }
+    if k > 1 {
+        stream_xindex_key(mut name, k)
+        let stop = stream_key(lane.dir, name)
+        stream_gc_sweep_prefix(mut client, lane, "x-", stop, mut page, deadline)?
+    }
+    Ok(DeleteCursor(inc: low_inc, seq: low_seq, index: k))
+}
+
+// LISTs `<dir><lead>` keys in order up to `stop` and deletes each canonical one.
+// Zero-padded names sort as their numbers, so every key below `stop` is below
+// the bound it names.
+fn stream_gc_sweep_prefix(
+    mut client: s3.Client,
+    lane: StreamLane,
+    lead: String,
+    stop: String,
+    mut page: List[s3.Entry],
+    deadline: u64,
+) -> Result[(), types.Failure] waits {
+    let prefix = stream_key(lane.dir, lead)
+    let mut after = string.new()
+    // Unbounded: listing pages until the first key at or above `stop`.
+    loop forever {
+        list.clear(mut page)
+        types.capacity(list.try_reserve(mut page, int.widen(STREAM_SWEEP_PAGE)))?
+        let more = match s3.list(mut client, mut page, prefix, after, STREAM_SWEEP_PAGE, deadline) {
+            Ok(more) => more,
+            Error(take why) => return Error(Remote(take why)),
+        }
+        for entry in page {
+            let mut key = string.with_capacity(64)
+            s3.push_key(mut key, entry.key)
+            if order.compare(key, stop) != Less {
+                return Ok(())
+            }
+            let canonical = stream_gc_canonical(
+                string.as_bytes(key),
+                string.byte_len(lane.dir) + 2,
+                lead == "b-",
+            )
+            if canonical {
+                stream_gc_erase(mut client, key, deadline)?
+            }
+        }
+        if !more.truncated {
+            return Ok(())
+        }
+        let mut next = string.with_capacity(64)
+        s3.push_key(mut next, more.after)
+        if order.compare(next, after) != Greater {
+            return Error(format.disk_fault(prefix, 0, Order))
+        }
+        after = take next
+    }
 }

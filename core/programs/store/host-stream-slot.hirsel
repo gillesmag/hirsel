@@ -387,6 +387,7 @@ fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> Optio
     let fixed = STREAM_CONNECTION_BASE
         + (slots + 1) * bytes[u32]
         + STREAM_SERVICE_FIXED
+        + int.widen(STREAM_SWEEP_PAGE) * bytes[s3.Entry]
         + STREAM_TIMER_BYTES
     let buffers = 3 * order.max(batch, reg)
     int.checked_add(buffers + fixed, int.checked_mul(slots, per_slot)?)

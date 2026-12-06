@@ -641,6 +641,7 @@ fn stream_service_poll(mut s: StreamService) -> Result[(), types.Failure] waits 
                 s.last_reg_ns = host.mono_ns(s.clock)
                 stream_process_reg(mut s, deadline)?
                 stream_gc_poll_pins(mut s, deadline)?
+                stream_gc_idle_delete(mut s)
             },
             Error(Corrupt(_)) => {
                 s.lane.latched = Some(Register)

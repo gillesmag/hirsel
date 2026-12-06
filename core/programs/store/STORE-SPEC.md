@@ -4087,7 +4087,7 @@ No claimant, janitor or reader removes another's row.
 1. GET `reg` (at stream creation: create `probe` and `reg`).
 2. Run §12.11.3's probes.
 3. CAS `{rev + 1, inc + 1, holder: Random, kind: Serving, low, index, rows: []}`, with `low` and `index` copied from the body read at step 1. **On Mismatch** the elector GETs `reg` and goes on only if the fresh body still has the incarnation it read at step 1 and still meets its precondition (for a janitor, §12.11.8's trigger); otherwise it stops and elects nothing (A4). It never rebuilds an election over a fresh winner.
-4. **Terminal fence (A5).** Before its first batch, ack or `low` move, the new incarnation fences the old one: starting at the old incarnation's first seq not known to exist, it creates `b-<old_inc>-<term>` with the TERM body `{sid, old_inc, term}` (`If-None-Match: *`). A 412 whose GET shows a batch means a late batch of the old incarnation landed: `term += 1` and repeat. A 412 showing the same TERM bytes is done (another fencer wrote it). The fence is the old incarnation's durable end: no batch at or above `term` can ever be created, so pin rebuild and every no-hold claimant see one terminal sequence.
+4. **Terminal fence (A5).** Before its first batch, ack or `low` move, the new incarnation fences the old one. It first finds the old incarnation's first absent seq at or above `start`, the first seq not known to exist (`covers_through + 1` when `index` covers the old incarnation, else `low` within it, else 1). Batches of one incarnation are created in seq order with at most one create outstanding (§12.11.4) and none at or above `low` is deleted, so the present seqs at or above `start` form one run `[start, e)`, and only `e` itself can still appear. The probe gallops (range GETs at `start + 2^i − 1` for i = 0, 1, …) to the first absent seq and then bisects between the last present and that absent seq, so N batches past `start` cost at most 2⌈log₂(N + 1)⌉ GETs, and one GET when N is 0. A probe that reads a TERM stops there: that is the fence. The holder keeps the bracket (the highest seq seen present and the lowest seen absent) with its lane, so an election whose probe ran out of `op_ms` after its register CAS applied resumes the probe from that bracket on its next attempt, after a register GET shows its own incarnation still current; the bracket is in memory only, and a new process probes again from `start`. It then creates `b-<old_inc>-<term>` at the first absent seq with the TERM body `{sid, old_inc, term}` (`If-None-Match: *`). A 412 whose GET shows a batch means the one outstanding create of the old incarnation landed: `term += 1` and repeat. A 412 showing the same TERM bytes is done (another fencer wrote it). The fence is the old incarnation's durable end: no batch at or above `term` can ever be created, so pin rebuild and every no-hold claimant see one terminal sequence.
 5. Rebuild the old incarnation's pins from durable state (§12.11.8) before the first `low` move.
 
 **The zombie.** The old process's next register read shows another (inc, holder), and it latches `Superseded` (§12.11.10). Its batch create at or above the fence gets 412 with TERM bytes and latches `Superseded`. By Lemma 1 with h = the election's rev, every frame it acked lies in a batch that completed before the election.
@@ -4100,7 +4100,7 @@ No claimant, janitor or reader removes another's row.
 
 #### 12.11.8 Retirement, GC and the janitor
 
-**Invariants.** `low` only rises. A batch, TERM or XINDEX object is deleted only after the register CAS that raised `low` above it has Applied. `(inc, seq)` and `k` only rise, so names are never reused. **Containment:** batch (sid, inc_b, seq_b) lies in a `sealed` entry when that entry has the same sid and inc and `from_seq ≤ seq_b ≤ cutoff`, and in a `live` ref when it has the same sid and inc and `from_seq ≤ seq_b`.
+**Invariants.** `low` only rises. A batch, TERM or XINDEX object is deleted only after the register CAS that raised `low` above it has Applied. `(inc, seq)` and `k` only rise, so names are never reused. Every batch and TERM below `low`, and every XINDEX below the published `k`, is eventually deleted by the holder of a later incarnation, even when a holder dies between that CAS and its deletes. **Containment:** batch (sid, inc_b, seq_b) lies in a `sealed` entry when that entry has the same sid and inc and `from_seq ≤ seq_b ≤ cutoff`, and in a `live` ref when it has the same sid and inc and `from_seq ≤ seq_b`.
 
 **The release rule.** `low` passes batch b only once every Place with an INDEX row in b has a head, observed after the row was written, in which neither `live` nor any `sealed` entry contains b. For its own attached Places the service uses the head summary each Place last reported (§12.11.12).
 
@@ -4147,8 +4147,37 @@ as far as the release rule permits, and drops the rows allowed by rules (c)
 and (f). This takes two Class A operations on the ordinary path. If a failed
 publication left different bytes at the candidate key, the holder tries the
 next greater key. Only the register identifies the published XINDEX. Readers
-and clearance follow that reference. The janitor deletes retired batches below
-`low` and superseded or skipped XINDEX keys below the published `k`.
+and clearance follow that reference. The holder, Serving or Collecting, deletes
+retired batches and TERMs below `low` and superseded or skipped XINDEX keys
+below the published `k`.
+
+**Retirement sweep.** A holder's delete progress is in memory only, so a holder
+that dies between the `low` CAS and its deletes leaves objects below `low` that
+no later cursor would revisit. Each incarnation's first delete pass is therefore
+a sweep: it LISTs `b-` keys under the stream root, in key order (the
+zero-padded names sort as `(inc, seq)`), up to the first key at or above the
+`low` it last read, and deletes each canonical `b-<inc>-<seq>` below that `low`;
+then it LISTs `x-` keys and deletes each canonical `x-<k>` below the published
+`k`. A 404 on delete counts as done (another holder got there first). Only a
+complete sweep starts the incarnation's delete cursor, at that `low` and `k`;
+later passes walk the cursor up to each new `low`, skipping past each fenced
+incarnation's TERM, as before. A failed pass keeps its cursor, or its unswept
+state, and the next pass resumes. A Serving holder runs a pass after each
+checkpoint and at each idle register poll while deletion is owed; a Collecting
+holder runs one per sweep. A sweep sends no `b-` LIST while `low` is still the
+first batch, and no `x-` LIST while the published `k` is 1. Owed deletion is decided in memory, so a holder with nothing
+owed adds no request; each incarnation pays one LIST per page of `b-` keys below
+`low` and of `x-` keys.
+
+*Safety.* The sweep deletes only names strictly below a `low` (or `k`) that a
+register GET or this holder's own CAS returned. `low` only rises, so that bound
+is at or below the current one, and by the release rule every batch below it is
+no longer contained in any Place's head; a reader that meets the 404 follows
+this section's table. Batches at or above `low`, a lower but unreleased batch
+(which `low` cannot have passed), the current incarnation's unacked batches
+(at or above `low`) and every non-canonical key are never touched. A stale
+holder's sweep is therefore safe too: it deletes only below a `low` that was
+already published.
 
 **A 404 is never an end of stream by itself.** On a 404 for batch (inc, s), the reader GETs `reg` and then X's head, both issued after the 404:
 
@@ -4226,7 +4255,7 @@ The service runs in the actor's unit (CONC-17; RUNNER §14.11: only `cross` valu
 - **Per-Place admission.** Each batch takes at most `max_batch_bytes / active slots` from a slot, rounded up to one whole frame. A full slot blocks only its own Place.
 - **Head ownership (§12.3, "One owner per advance").** X's head task owns X's head tag and every write to it: a CLAIM entry, cuts, settles (including §12.11.6's unhold settle, which the service *requests* over the reply connection) and direct-service entries. The service never writes a Place's head. After each of its head writes and each stall poll, the Place sends the service a head summary over its slot: epoch, position, `live`, and the `sealed` cutoffs.
 - **What stays charged (M11).** A streamed Place's open reserves §12.9's entry buffers, head buffers and history key as any holder does, so direct service, settles and cuts need no new charge; it builds a GROUP in the entry buffers, and a frame over `group_bytes` takes the on-demand buffer as on any holder. It does not reserve the journal worker task's group buffers (`4 × group_bytes`), its timer task or its group channel: those are the per-Place frame journal the stream replaces, and the slot's room is the service's.
-- **The service's budget** is a fixed part (a batch buffer of `max_batch_bytes`, a register buffer of `REG_LIMIT` + 88, the XINDEX buffer, its client lanes, the doorbell, and the task charges) plus one budget per slot for the data connection, its typed items, a held chunk and the service slot state including its unsent ACK. `journal_service` refuses when it does not fit. The Place owns the reply connection. The memory and handoff savings are measured, not claimed.
+- **The service's budget** is a fixed part (a batch buffer of `max_batch_bytes`, a register buffer of `REG_LIMIT` + 88, the XINDEX buffer, one retirement-sweep LIST page of 32 entries (§12.11.8), its client lanes, the doorbell, and the task charges) plus one budget per slot for the data connection, its typed items, a held chunk and the service slot state including its unsent ACK. `journal_service` refuses when it does not fit. The Place owns the reply connection. The memory and handoff savings are measured, not claimed.
 
 #### 12.11.13 Liveness timers and polls
 
@@ -4246,6 +4275,8 @@ The L90 laws use `s3.sim`'s holds and request log (§12.10). The implemented cas
 | **L90-O** (orphan hold, A2 / rule f; A4) | B pre-scans, A closes X (ATTACH dropped), B's hold lands, B crashes. A removes the row by (f) at its orphan-row head poll, within `idle_poll_ms` of the hold, and the register never reaches `Full`. Variant (no head task): A's close of X has its cut refused (or X's Db is dropped), B's hold lands, B crashes. A's janitor opens and closes X once the row is `hold_ms` old, the row is removed by (c), and a janitor of host C that holds a Place sealed on S never sees the row reach `4 × hold_ms`, so it never elects and A never latches. | a row no rule removes; a healthy stream deposed over a row its own host could clear |
 | **L90-8** (direct service, A3) | Eight migrations with refused cuts; version 1 in sealed tail 1; direct service commits version 2 as an entry; crash. The next open and a cold follower recover versions 1 then 2. A follower that missed two migrations applies the middle sealed tail. A's stalled ticket, whose cutoff B cut away before A's first stall poll, ends `Undecided`. | entries applied before sealed tails; a follower that skips a sealed tail; a ticket decided without evidence |
 | **L90-T** (terminal fence, A5) | An old-incarnation batch m with X frames is held across the election, in two orders. **Order 1:** the fencer's probe meets m absent, m is released and lands, the TERM create at m gets 412 showing a batch, the fence is m + 1, and the rebuilt pins and a no-hold claimant's cutoff both include m. **Order 2:** TERM lands at m first; m's create is released and gets 412 with TERM bytes, the zombie latches `Superseded` (not `Batch`), and the pins and the cutoff both end at m − 1. In both, `low` never passes a batch X's head still contains. | pins and a no-hold cutoff that disagree; a TERM read as corruption |
+| **L90-TP** (fence probe, A5) in `bucket_stream_election_laws.hirsel` | The old incarnation has N batches past `start` and no checkpoint covers them (N from 0 to 300, the high batch-lag case). The new incarnation's election puts TERM at `start + N`, as the linear probe would, with at most 2⌈log₂(N + 1)⌉ range GETs of old-incarnation batch keys (one when N is 0). A TERM an earlier fencer left inside the run is the fence, and no create is sent. An election whose probe GET outlives `op_ms` after its CAS applied ends `Retriable`; its retry on the same lane sends no second register CAS and probes no seq the first attempt already resolved. | a probe whose cost grows with the batch lag; a retry that restarts from `start` or re-elects |
+| **L90-G** (retirement sweep, crash) in `bucket_stream_gc_laws.hirsel` | Place X writes batches 1–3, cuts past them, and writes batch 4, whose checkpoint CASes `low` to (1, 4). The holder dies at each point between that CAS and its deletes: right after the CAS (its first DELETE denied) and after each DELETE. A new service elects on the same sid and fences at 5. After its idle polls no retired batch remains, and every DELETE of the dead holder's orphans came after its death. At the end the bucket holds no `b-` key below the final `low` and one `x-` key (the published k), and X reopens with all 3 acked rows. | a delete cursor seeded from `low` that strands what a dead holder had not deleted; a sweep that deletes a live batch |
 | **L90-B4** (404 cases, A5) | **Retired, head unchanged:** batch 10 holds only Place Y's frames and batch 11 holds an acked X frame; B's claim of X scans from 10; B's GET of batch 10 is held until A has raised `low` from 10 to 11 and deleted 10. B gets 404, skips to `low`, and B's state holds X's acked frame from 11. **Head moved:** as above, but X has frames in 10 and a cut of X moves its head before the delete; B restarts the whole attempt from the new head. **Sealed range:** X's head carries a sealed entry whose range contains 10 while X is attached with `live.from` above 10; `low` never passes 10, so the 404 never occurs. **Racing create:** a reader's 404 for n, then n created and checkpointed with `low ≤ n`; the re-GET finds n and the read continues. None ends in `Corrupt` or an end of stream. | treating a 404 as an end of stream or corruption without the reread |
 | **L90-Z** (zombie election) | A's GET is held across A′'s election; A created batch m before it. A latches `Superseded`, m is never acked, A's outstanding tickets end `Undecided`, and the no-hold claim's history holds every frame A acked. | reauthorization by a dropped row or a stale GET; a `Fenced` outcome |
 | **L90-R** (register Q5) | B's and C's holds from one rev, B's reply lost. The resend gets 412, the GET shows its token with its stored `rev_hold`, and the write is done. Both rows stand, and each rev in the history is its predecessor + 1. | a non-idempotent resend; a merge that drops another row |

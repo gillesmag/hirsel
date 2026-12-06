@@ -6,7 +6,7 @@ fn report_law_service(
     let holder = types.StoreKey(hi: 3134, lo: 3)
     let sid = types.HostStreamIdRep(hi: 3134, lo: 0)
     let lane = stream_lane(sid, 1, 8, holder)?
-    let gc = stream_gc_new(lane.reg)
+    let gc = stream_gc_new()
     let (_, take control): (Sender[ServiceControl], Receiver[ServiceControl]) = channel.new(1)
     let rings: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
     let (take bell, take ring_inbox) = types.capacity(take rings)?

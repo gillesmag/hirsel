@@ -340,3 +340,220 @@ fn stream_zombie_election_run(
     close_journal_service(take svc_a)?
     close_journal_service(take svc_a2)
 }
+
+// L90-TP (§12.11.7 step 4, §12.11.15): the old incarnation has N batches past
+// `start` (1) with no checkpoint over them. The new incarnation's fence lands
+// at N + 1, as a linear probe's would, after at most 2⌈log₂(N + 1)⌉ range GETs
+// of old batch keys (one when N is 0). Gallop reads 1, 2, 4, …, 2^j until the
+// first absent seq, j = ⌈log₂(N + 1)⌉, so j + 1 GETs; bisecting the 2^(j−1)
+// seqs between the last present and that absent one takes j − 1 more.
+@test
+fn bucket_stream_fence_probe(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let lags: Inline[u64, 6] = [0, 1, 2, 5, 100, 300]
+    for i in 0u64 .. 6u64 {
+        stream_fence_probe_lag(c, tasks, lags[i], 0, false)?
+    }
+    // An earlier fencer's TERM at 21 after 20 batches is the fence: no create.
+    stream_fence_probe_lag(c, tasks, 20, 21, false)?
+    // The GET of seq 16 outlives op_ms after the CAS applied; the retry
+    // resumes from the bracket (8, ∞) without a second register CAS.
+    stream_fence_probe_lag(c, tasks, 100, 0, true)
+}
+
+// 2⌈log₂(n + 1)⌉, or 1 when n is 0.
+fn stream_fence_probe_bound(n: u64) -> u64 {
+    if n == 0 {
+        return 1
+    }
+    let mut pow = 1u64
+    let mut bits = 0u64
+    while pow < n + 1 limit 64 {
+        pow *= 2
+        bits += 1
+    }
+    2 * bits
+}
+
+fn stream_fence_probe_key(seq: u64) -> String {
+    let mut name = string.with_capacity(48)
+    format.stream_batch_key(mut name, 1, seq)
+    host_stream.stream_key(host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid())), name)
+}
+
+fn stream_fence_probe_lag(
+    c: Clock,
+    tasks: Tasks,
+    n: u64,
+    term_at: u64,
+    hold: bool,
+) -> Result[(), Error] waits {
+    let mut holds: List[s3.sim.Hold] = list.new()
+    if hold {
+        list.push(
+            mut holds,
+            s3.sim.Hold(
+                method: "GET",
+                key: stream_fence_probe_key(16),
+                from: 1,
+                count: 1,
+                until: Never,
+                then: Drop,
+            ),
+        )
+    }
+    let mut s_spec = s3.bucket.spec(160 + n + term_at)
+    s_spec.holds = take holds
+    let s = s3.bucket.start(tasks, c, take s_spec)
+    let outcome = stream_fence_probe_run(s, tasks, n, term_at)
+    let report = s3.bucket.finish(take s)
+    let fenced = outcome?
+    let expect = if term_at > 0 {
+        term_at
+    } else {
+        n + 1
+    }
+    if fenced != Some(expect) {
+        fail("L90-TP: the fence is not the old incarnation's first absent seq")
+    }
+    let Term(
+        1,
+        at,
+    ) = stream_elect_batch_body(report, stream_fence_probe_key(expect), 1, expect)? else {
+        fail("L90-TP: no TERM at the fence")
+    }
+    if at != expect || map.contains(report.objects, stream_fence_probe_key(expect + 1)) {
+        fail("L90-TP: the TERM is not at the fence alone")
+    }
+    let dir = host_stream.stream_dir(host_stream_id_to_rep(stream_law_sid()))
+    let stem = host_stream.stream_key(dir, "b-00000000000000000001-")
+    let reg = host_stream.stream_key(dir, "reg")
+    // The held GET is dropped before dispatch, so the report records only its resend.
+    let mut seen: List[String] = list.new()
+    let mut probes = 0u64
+    let mut creates = 0u64
+    let mut reg_puts = 0u64
+    let mut reg_gets = 0u64
+    let mut window = false
+    for q in report.requests {
+        if q.method == "GET" && q.key == "tp-start" {
+            window = true
+        }
+        if q.method == "GET" && q.key == "tp-end" {
+            window = false
+        }
+        if !window {
+            continue
+        }
+        if q.key == reg {
+            if q.method == "PUT" {
+                reg_puts += 1
+            }
+            if q.method == "GET" {
+                reg_gets += 1
+            }
+        }
+        if string.starts_with(q.key, stem) {
+            if q.method == "GET" {
+                probes += 1
+                if list.contains(seen, q.key) {
+                    fail("L90-TP: a resolved probe seq was read again")
+                }
+                list.push(mut seen, clone(q.key))
+            }
+            if q.method == "PUT" {
+                creates += 1
+            }
+        }
+    }
+    let lag = if term_at > 0 {
+        term_at - 1
+    } else {
+        n
+    }
+    if probes > stream_fence_probe_bound(lag) {
+        let mut msg = string.from("L90-TP: probe GETs ")
+        string.push_u64(mut msg, probes)
+        string.push(mut msg, " exceed 2⌈log₂(N + 1)⌉ for N = ")
+        string.push_u64(mut msg, lag)
+        return Error(Missing(take msg))
+    }
+    let want_creates = if term_at > 0 {
+        0u64
+    } else {
+        1u64
+    }
+    if creates != want_creates {
+        fail("L90-TP: the fence create count is wrong (a TERM over an earlier fence?)")
+    }
+    if reg_puts != 1 {
+        fail("L90-TP: the election sent other than one register CAS")
+    }
+    // The first attempt reads `reg` before its CAS; the resume reads it once more.
+    if hold && reg_gets != 2 {
+        fail("L90-TP: the probe retry did not resume after one register GET")
+    }
+    Ok(())
+}
+
+fn stream_fence_probe_put(mut client: s3.Client, seq: u64, term: bool) -> Result[(), Error] waits {
+    let sid = host_stream_id_to_rep(stream_law_sid())
+    let mut raw: Bytes = list.with_capacity(4096)
+    if term {
+        failure_result_from_rep(format.stream_term_encode(mut raw, sid, 1, seq, 1))?
+    } else {
+        let mut slices: List[format.BatchSlice] = list.new()
+        list.push(mut slices, stream_law_slice(1, stream_law_bytes(1, 3, 1)))
+        failure_result_from_rep(format.stream_batch_encode(mut raw, sid, 1, seq, 1, 1, slices))?
+    }
+    let (
+        stored,
+        _,
+    ) = s3.store(mut client, stream_fence_probe_key(seq), take raw, stream_law_due(client))
+    match stored {
+        Ok(_) => Ok(()),
+        Error(take problem) => Error(Remote(take problem)),
+    }
+}
+
+fn stream_fence_probe_run(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    n: u64,
+    term_at: u64,
+) -> Result[Option[u64], Error] waits {
+    let (
+        take made_a,
+        take lane_made_a,
+    ) = stream_law_lane(s.endpoint, s.time, tasks, 61, StoreId(hi: 50, lo: 1))?
+    let mut client_a = take made_a
+    let mut lane_a = take lane_made_a
+    failure_result_from_rep(host_stream.stream_start_fresh(
+        mut lane_a,
+        mut client_a,
+        stream_law_due(client_a),
+    ))?
+    for seq in 1u64 .. n + 1 {
+        stream_fence_probe_put(mut client_a, seq, false)?
+    }
+    if term_at > 0 {
+        stream_fence_probe_put(mut client_a, term_at, true)?
+    }
+    let _ = take client_a
+    let _ = take lane_a
+    stream_service_marker(s, tasks, string.from("tp-start"))?
+    let (
+        take made_b,
+        take lane_made_b,
+    ) = stream_law_lane(s.endpoint, s.time, tasks, 62, StoreId(hi: 50, lo: 2))?
+    let mut client_b = take made_b
+    let mut lane_b = take lane_made_b
+    let fenced = failure_result_from_rep(host_stream.stream_start_elect(
+        mut lane_b,
+        mut client_b,
+        BUCKET_LAW_OP_MS,
+    ))?
+    stream_service_marker(s, tasks, string.from("tp-end"))?
+    let _ = take client_b
+    let _ = take lane_b
+    Ok(fenced)
+}

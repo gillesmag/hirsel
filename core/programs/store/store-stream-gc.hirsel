@@ -67,35 +67,59 @@ type HeadSummary: send {
     ranges: HeadRanges
 }
 
+// This incarnation's delete progress (§12.11.8): every batch and TERM below
+// `(inc, seq)` and every XINDEX below `index` is gone.
+type DeleteCursor {
+    inc: u64,
+    seq: u64,
+    index: u64
+}
+
 // The service's in-memory GC state: batch membership, active pins, observed
-// head summaries, known old-incarnation fences, and delete progress.
+// head summaries, known old-incarnation fences, and delete progress. `deleted`
+// is `None` until this incarnation's retirement sweep has listed below `low`.
 type StreamGcState {
     entries: List[format.XIndexEntry],
     pins: List[format.StreamPin],
     heads: Map[types.StoreKey, HeadSummary],
     fences: List[(u64, u64)],
-    deleted_inc: u64,
-    deleted_seq: u64,
-    next_delete_index: u64,
+    deleted: Option[DeleteCursor],
     batches_since_checkpoint: u64
 }
 
-pub fn stream_gc_new(reg: format.StreamRegister) -> StreamGcState {
-    let (d_inc, d_seq) = if reg.low_inc == 0 {
-        (1u64, 1u64)
-    } else {
-        (reg.low_inc, order.max(reg.low_seq, 1))
-    }
+pub fn stream_gc_new() -> StreamGcState {
     StreamGcState(
         entries: list.new(),
         pins: list.new(),
         heads: map.new(),
         fences: list.new(),
-        deleted_inc: d_inc,
-        deleted_seq: d_seq,
-        next_delete_index: 1,
+        deleted: None,
         batches_since_checkpoint: 0,
     )
+}
+
+// Whether a retirement pass has anything to delete (§12.11.8).
+fn stream_gc_owed(gc: StreamGcState, reg: format.StreamRegister) -> bool {
+    let Some(at) = gc.deleted else {
+        return true
+    }
+    if format.stream_pair_below(at.inc, at.seq, reg.low_inc, reg.low_seq) {
+        return true
+    }
+    match reg.index {
+        Some(x) => at.index < x.k,
+        None => false,
+    }
+}
+
+// Idle retirement pass (§12.11.8): a Serving holder deletes what it owes at
+// its idle register poll; a failure is retried at the next one.
+fn stream_gc_idle_delete(mut s: StreamService) waits {
+    if stream_is_latched(s.lane) || !stream_gc_owed(s.gc, s.lane.reg) {
+        return
+    }
+    let deadline = s3.deadline_after_ms(s.client, s.op_ms)
+    let _ = stream_gc_delete_below(mut s.gc, s.lane, mut s.client, deadline)
 }
 
 // Fetches and validates `x-<k>`. A corrupt or missing XINDEX returns `Ok(None)`
@@ -397,13 +421,18 @@ fn stream_gc_rebuild(
                 mut buffers.slice,
                 72 + 16 + format.STREAM_TERM_BYTES + format.BINDING_BYTES,
             ))?
+            let mut probe = FenceProbe(
+                old_inc: scan_inc,
+                start: scan_seq,
+                present: scan_seq - 1,
+                absent: None,
+            )
             let fenced = stream_fence_incarnation(
                 mut client,
                 lane.dir,
                 lane.sid,
-                scan_inc,
                 lane.authority_kind,
-                scan_seq,
+                mut probe,
                 mut buffers.slice,
                 mut buffers.index,
                 deadline,
@@ -539,7 +568,7 @@ fn stream_checkpoint_publish(
     )?
     s.last_reg_ns = host.mono_ns(s.clock)
     s.gc.batches_since_checkpoint = 0
-    let _ = stream_collecting_delete_below(mut s.gc, s.lane, mut s.client, deadline)
+    let _ = stream_gc_delete_below(mut s.gc, s.lane, mut s.client, deadline)
     Ok(())
 }
 
