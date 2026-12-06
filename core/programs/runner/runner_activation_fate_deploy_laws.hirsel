@@ -1198,11 +1198,16 @@ fn held_front_next(mut input: ReadHalf, c: Clock, ms: u64) -> Option[FrontOut] w
     }
 }
 
-fn held_front_send(mut output: WriteHalf, take message: FrontIn) waits {
+// False when the Place has closed its Front stream.
+fn held_front_offer(mut output: WriteHalf, take message: FrontIn) -> bool waits {
     let codec: std.codec.Codec[FrontIn] = std.codec.of()
     let mut raw: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut raw, message))
-    assert(send_frame(mut output, take raw, 16777216u64, Never))
+    send_frame(mut output, take raw, 16777216u64, Never)
+}
+
+fn held_front_send(mut output: WriteHalf, take message: FrontIn) waits {
+    assert(held_front_offer(mut output, take message))
 }
 
 // Waits for the Place's next park and answers that its Front holds nothing.
@@ -1214,11 +1219,31 @@ fn held_park(mut input: ReadHalf, mut output: WriteHalf, c: Clock, stage: String
     g
 }
 
-fn held_hold(mut out: WriteHalf, mut input: ReadHalf, c: Clock, attempt: Bytes) -> bool waits {
-    deploy_law_send(mut out, HostHold(clone(attempt)))
+// The answer to HostHold, or None when the place ended before it read the command: a place
+// that has ended answers nothing, and a live one answers well inside the wait.
+fn held_hold(
+    mut out: WriteHalf,
+    mut input: ReadHalf,
+    c: Clock,
+    attempt: Bytes,
+) -> Option[bool] waits {
+    let codec: std.codec.Codec[HostCommand] = std.codec.of()
+    let mut raw: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut raw, HostHold(clone(attempt))))
+    let asked = host.mono_ns(c)
+    if !send_frame(mut out, take raw, 1048576u64, Never) {
+        return None
+    }
     match deploy_law_receive(mut input, c) {
-        Some(PlaceHeld(held)) => held,
-        _ => fail("held deploy: HostHold was not answered PlaceHeld"),
+        Some(PlaceHeld(held)) => Some(held),
+        Some(PlaceRefused(why)) => fail("held deploy: HostHold was refused: \(why)"),
+        Some(_) => fail("held deploy: HostHold was answered by another reply"),
+        None => {
+            if host.mono_ns(c) - asked >= 7000000000u64 {
+                fail("held deploy: a live place left HostHold unanswered")
+            }
+            None
+        },
     }
 }
 
@@ -1296,7 +1321,7 @@ fn held_deploy_case(
         clock: c,
         random: r,
         telemetry: tel,
-        // The law withholds SessionsCut while it asks; the grace outlasts that.
+        // An idle stop has no lag, and a place with no session ends without its Front's cut.
         stop: Stop(lag_ms: 0u64, grace_ms: 60000u64),
         wire: None,
         grants: None,
@@ -1326,7 +1351,8 @@ fn held_deploy_case(
         let Some(CutSessions(g)) = held_front_next(mut front_in, c, 8000u64) else {
             fail("held deploy: an idle round with nothing held did not stop the place")
         }
-        if held_hold(mut old_out, mut old_in, c, attempt) {
+        // The stop is decided. The place answers false, or has ended and answers nothing.
+        if let Some(true) = held_hold(mut old_out, mut old_in, c, attempt) {
             fail("held deploy: a head whose idle vote was confirmed took a hold")
         }
         g
@@ -1336,8 +1362,8 @@ fn held_deploy_case(
             _ => fail("held deploy: no idle round parked the Front"),
         }
         // The hold is granted while the Front is parked, before the head is asked.
-        if !held_hold(mut old_out, mut old_in, c, attempt) {
-            fail("held deploy: an open head refused the hold")
+        let Some(true) = held_hold(mut old_out, mut old_in, c, attempt) else {
+            fail("held deploy: an open head did not grant the hold")
         }
         held_front_send(mut front_out, AcceptParked(g, 0u64, 0u64))
         match held_front_next(mut front_in, c, 8000u64) {
@@ -1367,7 +1393,8 @@ fn held_deploy_case(
             _ => fail("held deploy: the released place did not stop on its next idle round"),
         }
     }
-    held_front_send(mut front_out, SessionsCut(cut))
+    // The place may already have ended; its result is the oracle.
+    let _ = held_front_offer(mut front_out, SessionsCut(cut))
     match task.join(take serving) {
         Ok(Ok(Stopped(None))) => (),
         Ok(Error(problem)) => fail(start_text(problem)),
@@ -1382,7 +1409,8 @@ fn held_deploy_case(
 
 // RUNNER-SPEC §14.4 "The deploy hold" (30409 law 3): a held head stays up past the idle
 // deadline and stops on the first idle round after HostAbort; a HostHold after a confirmed
-// idle vote is answered PlaceHeld(false) and the place ends cleanly.
+// idle vote is never granted (PlaceHeld(false), or no answer from a place that has ended)
+// and the place ends cleanly.
 pub fn law_idle_keeps_held_deploy(
     d: Dir,
     c: Clock,
