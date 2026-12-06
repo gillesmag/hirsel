@@ -9,7 +9,8 @@ use hirsel_core_ir::source::{
 };
 use hirsel_core_layout::ObjectFormat;
 use object::{Object as _, ObjectSection as _, ObjectSymbol as _, build::Id as _};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 
 type R<'a> = EndianSlice<'a, LittleEndian>;
 
@@ -76,12 +77,21 @@ fn extract(file: &object::File<'_>, unit: ContentHash) -> Result<(NativeDebug, A
     };
     let mut indices = BTreeMap::new();
     let mut origins = Vec::new();
+    let mut items = Items::default();
     let mut units = dwarf.units();
     while let Some(header) = units.next().map_err(error)? {
         let unit = dwarf.unit(header).map_err(error)?;
         let unit = unit.unit_ref(&dwarf);
-        extract_lines(unit, &addresses, &mut debug)?;
-        extract_scopes(unit, &addresses, &mut debug, &mut indices, &mut origins)?;
+        items.files.clear();
+        extract_lines(unit, &addresses, &mut debug, &mut items)?;
+        extract_scopes(
+            unit,
+            &addresses,
+            &mut debug,
+            &mut items,
+            &mut indices,
+            &mut origins,
+        )?;
     }
     for (index, offset) in origins {
         debug.scopes[index as usize].origin = Some(
@@ -101,9 +111,31 @@ struct Section {
     start: u64,
     code: CodeSection,
 }
+/// The code pieces in synthetic address order: their bases ascend, each
+/// past the end of the one before, and within one object section their
+/// object starts ascend too, so a lookup is a binary search.
 struct Addresses {
     format: ObjectFormat,
     sections: Vec<Section>,
+    /// The pieces of each object section, by its index.
+    pieces: HashMap<usize, Range<usize>>,
+}
+
+/// The piece of `pieces` (ascending and disjoint by `from`) that holds
+/// `value`. A piece holds its own first byte; its end only when no piece
+/// follows, as the first in order that ends there.
+fn holding(pieces: &[Section], from: impl Fn(&Section) -> u64, value: u64) -> Option<usize> {
+    let i = pieces
+        .partition_point(|s| from(s) <= value)
+        .checked_sub(1)?;
+    let past = |j: usize| value - from(&pieces[j]);
+    if past(i) < pieces[i].code.size {
+        Some(i)
+    } else if i > 0 && past(i - 1) == pieces[i - 1].code.size {
+        Some(i - 1)
+    } else {
+        (past(i) == pieces[i].code.size).then_some(i)
+    }
 }
 impl Addresses {
     fn new(file: &object::File<'_>, unit: ContentHash) -> Result<Self, String> {
@@ -118,11 +150,12 @@ impl Addresses {
             .ok_or("native debug address space exhausted")?;
         let format = format(file)?;
         let mut sections = Vec::new();
+        let mut pieces = HashMap::new();
         for section in file
             .sections()
             .filter(|s| s.kind() == object::SectionKind::Text)
         {
-            let pieces = match format {
+            let atoms = match format {
                 ObjectFormat::Elf => {
                     let id = u32::try_from(sections.len()).map_err(error)?;
                     vec![(debug_symbol(unit, id), section.address(), section.size())]
@@ -132,7 +165,8 @@ impl Addresses {
             // A line program advances by deltas across a Mach-O section's
             // functions, so they keep their object layout, offset as one.
             let shift = base;
-            for (symbol, start, size) in pieces {
+            let first = sections.len();
+            for (symbol, start, size) in atoms {
                 sections.push(Section {
                     index: section.index().0,
                     base: match format {
@@ -149,22 +183,33 @@ impl Addresses {
                     .and_then(|v| v.checked_add(1))
                     .ok_or("native debug address space exhausted")?;
             }
+            // The next section starts past this one's last piece, wherever
+            // its first function starts.
+            base = shift
+                .checked_add(section.size())
+                .and_then(|v| v.checked_add(1))
+                .ok_or("native debug address space exhausted")?
+                .max(base);
+            pieces.insert(section.index().0, first..sections.len());
         }
-        Ok(Self { format, sections })
+        Ok(Self {
+            format,
+            sections,
+            pieces,
+        })
+    }
+    /// The pieces of object section `index`.
+    fn of(&self, index: usize) -> &[Section] {
+        self.pieces
+            .get(&index)
+            .map_or(&[], |pieces| &self.sections[pieces.clone()])
     }
     /// The synthetic address of object address `address` in section `index`,
     /// or its offset in that section when no code piece holds it.
     fn rebase(&self, file: &object::File<'_>, index: usize, address: u64) -> u64 {
-        // A piece holds its own first byte; its end only when no piece follows.
-        let held = |inclusive: bool| {
-            self.sections.iter().find(|s| {
-                s.index == index
-                    && s.start <= address
-                    && (address - s.start < s.code.size
-                        || inclusive && address - s.start == s.code.size)
-            })
-        };
-        if let Some(piece) = held(false).or_else(|| held(true)) {
+        let pieces = self.of(index);
+        if let Some(piece) = holding(pieces, |s| s.start, address) {
+            let piece = &pieces[piece];
             return piece.base + (address - piece.start);
         }
         let start = file
@@ -173,17 +218,8 @@ impl Addresses {
         address.wrapping_sub(start)
     }
     fn address(&self, value: u64) -> Result<(u32, u64), String> {
-        // A piece holds its own first byte; its end only when no piece
-        // follows. ELF sections are a byte apart, so this is their one match.
-        let held = |inclusive: bool| {
-            self.sections.iter().enumerate().find(|(_, s)| {
-                s.base <= value
-                    && (value - s.base < s.code.size || inclusive && value - s.base == s.code.size)
-            })
-        };
-        held(false)
-            .or_else(|| held(true))
-            .map(|(id, s)| (id as u32, value - s.base))
+        holding(&self.sections, |s| s.base, value)
+            .map(|id| (id as u32, value - self.sections[id].base))
             .ok_or_else(|| format!("native debug address {value:#x} has no code section"))
     }
     /// The synthetic end of the code piece that holds `value`.
@@ -231,11 +267,7 @@ impl Addresses {
             };
             let value = match self.format {
                 ObjectFormat::Elf => {
-                    let base = self
-                        .sections
-                        .iter()
-                        .find(|s| s.index == target.0)
-                        .map_or(0, |s| s.base);
+                    let base = self.of(target.0).first().map_or(0, |s| s.base);
                     base.wrapping_add(address)
                         .wrapping_add_signed(relocation.addend())
                 }
@@ -287,11 +319,7 @@ impl Addresses {
                 || name == b".llvm_addrsig"
             {
                 section.delete = true;
-            } else if let Some(location) = self
-                .sections
-                .iter()
-                .find(|s| s.index == section.id().index() + 1)
-            {
+            } else if let Some(location) = self.of(section.id().index() + 1).first() {
                 aliases.push((section.id(), &location.code.symbol));
             }
         }
@@ -363,27 +391,47 @@ fn item(unit: gimli::UnitRef<'_, R<'_>>, index: u64) -> Result<Option<DefPath>, 
         directory.to_string_lossy()
     )))
 }
+/// The index in `NativeDebug::items` of each item, and of the current
+/// unit's item of each line-table file, so a file is resolved once per unit.
+#[derive(Default)]
+struct Items {
+    index: HashMap<DefPath, u32>,
+    files: HashMap<u64, Option<u32>>,
+}
 fn location(
     unit: gimli::UnitRef<'_, R<'_>>,
     file: u64,
     line: u64,
     debug: &mut NativeDebug,
+    items: &mut Items,
 ) -> Result<Option<NativeLocation>, String> {
     let Some(start) = line.checked_sub(1) else {
         return Ok(None);
     };
-    let Some(item) = item(unit, file)? else {
-        return Ok(None);
-    };
-    let index = match debug.items.iter().position(|p| p == &item) {
-        Some(index) => index,
+    let index = match items.files.get(&file) {
+        Some(&index) => index,
         None => {
-            debug.items.push(item);
-            debug.items.len() - 1
+            let index = match item(unit, file)? {
+                None => None,
+                Some(item) => Some(match items.index.get(&item) {
+                    Some(&index) => index,
+                    None => {
+                        let index = u32::try_from(debug.items.len()).map_err(error)?;
+                        items.index.insert(item.clone(), index);
+                        debug.items.push(item);
+                        index
+                    }
+                }),
+            };
+            items.files.insert(file, index);
+            index
         }
     };
+    let Some(item) = index else {
+        return Ok(None);
+    };
     Ok(Some(NativeLocation {
-        item: u32::try_from(index).map_err(error)?,
+        item,
         start: u32::try_from(start).map_err(error)?,
     }))
 }
@@ -391,6 +439,7 @@ fn extract_lines(
     unit: gimli::UnitRef<'_, R<'_>>,
     addresses: &Addresses,
     debug: &mut NativeDebug,
+    items: &mut Items,
 ) -> Result<(), String> {
     let Some(program) = unit.line_program.clone() else {
         return Ok(());
@@ -428,6 +477,7 @@ fn extract_lines(
             row.file_index(),
             row.line().map_or(0, |v| v.get()),
             debug,
+            items,
         )?;
         pending.push(LineRow { offset, source });
     }
@@ -443,6 +493,7 @@ fn entry_location(
     file: gimli::DwAt,
     line: gimli::DwAt,
     debug: &mut NativeDebug,
+    items: &mut Items,
 ) -> Result<Option<NativeLocation>, String> {
     let Some(gimli::AttributeValue::FileIndex(file)) = entry.attr_value(file) else {
         return Ok(None);
@@ -450,7 +501,7 @@ fn entry_location(
     let Some(line) = entry.attr_value(line).and_then(|v| v.udata_value()) else {
         return Ok(None);
     };
-    location(unit, file, line, debug)
+    location(unit, file, line, debug, items)
 }
 fn string<'a>(
     unit: gimli::UnitRef<'_, R<'a>>,
@@ -470,6 +521,7 @@ fn extract_scopes(
     unit: gimli::UnitRef<'_, R<'_>>,
     addresses: &Addresses,
     debug: &mut NativeDebug,
+    items: &mut Items,
     indices: &mut BTreeMap<gimli::DebugInfoOffset<usize>, u32>,
     origins: &mut Vec<(u32, gimli::DebugInfoOffset<usize>)>,
 ) -> Result<(), String> {
@@ -522,6 +574,7 @@ fn extract_scopes(
             gimli::DW_AT_decl_file,
             gimli::DW_AT_decl_line,
             debug,
+            items,
         )?;
         let call = entry_location(
             unit,
@@ -529,6 +582,7 @@ fn extract_scopes(
             gimli::DW_AT_call_file,
             gimli::DW_AT_call_line,
             debug,
+            items,
         )?;
         debug.scopes.push(DebugScope {
             parent: parents.last().map(|(_, index)| *index),
