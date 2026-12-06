@@ -95,8 +95,10 @@ class ApfsImageCommands(unittest.TestCase):
         attached = self.registry(**{str(self.image): self.device})
         busy = subprocess.CalledProcessError(16, self.eject.args, stderr=b'hdiutil: detach failed - Resource busy')
         with (patch('apfs.command', side_effect=[attached, busy, attached, attached, b'', self.registry()]) as command,
-              patch('apfs.time.sleep'), redirect_stderr(io.StringIO())):
+              patch('apfs.time.sleep'), patch('apfs.holders', return_value='') as holders,
+              redirect_stderr(io.StringIO())):
             detach(self.image, self.device)
+        holders.assert_called_once_with(self.image, self.device, 'detach')
         self.assertEqual(command.call_args_list, [self.info, self.eject, self.info, self.info, self.eject, self.info])
 
     def test_detach_never_retries_a_device_reused_by_another_image(self):
@@ -139,9 +141,13 @@ class ApfsImageCommands(unittest.TestCase):
 
                 with (patch('apfs.command', side_effect=backend) as command,
                       patch('apfs.time.sleep') as sleep, redirect_stderr(io.StringIO()),
+                      patch('apfs.holders', return_value='lsof: mds 42 /dev/disk7'),
                       self.assertRaises(subprocess.CalledProcessError) as raised):
                     detach(self.image, self.device)
                 self.assertIs(raised.exception, failure)
+                # A busy red names the holder captured at its first busy attempt.
+                self.assertEqual(getattr(failure, '__notes__', []),
+                                 ['lsof: mds 42 /dev/disk7'] if attempts == 5 else [])
                 ejects = command.call_args_list.count(self.eject) + command.call_args_list.count(self.force)
                 self.assertEqual(ejects, attempts)
                 self.assertEqual(command.call_args_list.count(self.force), int(attempts == 5))

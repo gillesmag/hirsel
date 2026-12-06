@@ -26,6 +26,8 @@ MINUTES = {'qualification': (0,), 'deep': (180, 180, 180)}
 BUSY_DELAYS = (0.25, 0.5, 1, 2, None)
 PRESSURE_IMAGES = 3
 DISK_NODE = re.compile(r'(/dev/disk[0-9]+)(?:s[0-9]+)?')
+HOLDER_TOOLS = re.compile(r'fsck|mds|apfs|diskimage|fseventsd|hdiutil|diskarbitration|storagekit',
+                          re.IGNORECASE)
 
 
 def command(*args, **kwargs):
@@ -64,8 +66,36 @@ def image_attached(image, device, sole=True):
     return True
 
 
-def detach(image, device, sole=True):
+def probe(*args):
+    try:
+        proc = subprocess.run(args, capture_output=True, timeout=30)
+        return (proc.stdout + proc.stderr).decode(errors='replace').rstrip() or f'(exit {proc.returncode})'
+    except (OSError, subprocess.SubprocessError) as error:
+        return f'({error})'
+
+
+def holders(image, device, stage):
+    """Name what keeps a busy image attached; best effort, never raises."""
+    try:
+        nodes = sorted({row['dev-entry'] for record in image_records(image)
+                        for row in record['system-entities'] if row.get('dev-entry')} | {device})
+    except Exception as error:  # noqa: BLE001 - the capture must not replace the busy error
+        nodes = [device]
+        print(f'image registry unavailable: {error}', file=sys.stderr)
+    raw = [node.replace('/dev/disk', '/dev/rdisk', 1) for node in nodes]
+    mounts = [line for line in probe('mount').splitlines()
+              if any(line.startswith(f'{node} ') for node in nodes)]
+    processes = [line for line in probe('ps', '-axo', 'pid,ppid,stat,etime,comm').splitlines()
+                 if HOLDER_TOOLS.search(line.rsplit('/', 1)[-1])]
+    return '\n'.join([f'APFS busy holders of {image} at {device} ({stage}); nodes {nodes}',
+                      f'mounted: {mounts or "no"}',
+                      'lsof:', probe('sudo', '-n', 'lsof', '-n', '--', *nodes, *raw),
+                      'disk daemons:', *processes])
+
+
+def detach(image, device, sole=True, stage='detach'):
     require(image_attached(image, device, sole), f'{image} disappeared before detach of {device}')
+    captured = None
     for delay in BUSY_DELAYS:
         # The last bounded attempt forces the ejection.
         force = ('-force',) if delay is None else ()
@@ -79,7 +109,13 @@ def detach(image, device, sole=True):
                 raise
             if not image_attached(image, device, sole):
                 return
+            if busy and captured is None:
+                # The first busy names the holder, even when a later attempt recovers.
+                captured = holders(image, device, stage)
+                print(captured, file=sys.stderr, flush=True)
             if not busy or delay is None:
+                if captured is not None:
+                    error.add_note(captured)
                 raise
             time.sleep(delay)
             if not image_attached(image, device, sole):
@@ -135,7 +171,7 @@ def attach(image, volume):
 
 
 @contextmanager
-def scratch_image(root):
+def scratch_image(root, case):
     volume = root / 'volume'
     volume.mkdir()
     image = create_image(root, f'Hirsel APFS {root.name}')
@@ -144,7 +180,7 @@ def scratch_image(root):
     def remount():
         nonlocal device
         previous, device = device, None
-        detach(image, previous)
+        detach(image, previous, stage=f'{case} remount')
         device = attach(image, volume)
 
     try:
@@ -152,7 +188,7 @@ def scratch_image(root):
         yield volume, remount
     finally:
         if device is not None:
-            detach(image, device)
+            detach(image, device, stage=f'{case} release')
         else:
             release_image(image)
 
@@ -252,7 +288,7 @@ def record_ack(history, op, reply):
 
 
 def recovery_case(executable, witness, root, case, op):
-    with scratch_image(root) as (volume, remount):
+    with scratch_image(root, case) as (volume, remount):
         store = volume / 'store'
         store.mkdir()
         reply = fixture(executable, witness, store, 'init')
