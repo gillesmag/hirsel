@@ -1138,23 +1138,14 @@ fn operator_listener_is_private() {
         let fd = files.sockets.fd(out.value);
         let only = os_unix::admitted(&f.os, out.value);
         let _client = UnixStream::connect(&bound).unwrap();
-        let accepted = os_unix::accept(&mut files.sockets, fd, only).unwrap();
-        assert!(
-            files.sockets.release(accepted.value),
-            "the operator's own UID is admitted"
-        );
-
+        let Ok(Some(accepted)) = os_unix::accept(&mut files.sockets, fd, only) else {
+            panic!("the operator's own UID is admitted");
+        };
+        assert!(files.sockets.release(accepted.value));
         let mut stranger = UnixStream::connect(&bound).unwrap();
-        assert_eq!(
-            os_unix::accept(&mut files.sockets, fd, only.map(|u| u + 1)).map(|o| o.value),
-            Err(libc::EAGAIN),
-            "a connection from another UID was accepted"
-        );
-        assert_eq!(
-            stranger.read(&mut [0]).unwrap(),
-            0,
-            "the stranger is closed"
-        );
+        let rejected = os_unix::accept(&mut files.sockets, fd, only.map(|u| u + 1));
+        assert!(matches!(rejected, Ok(None)), "another UID was accepted");
+        assert_eq!(stranger.read(&mut [0]).unwrap(), 0);
         unsafe { net::hirsel_core_socket_drop(f.context, out.value) };
     }
 }

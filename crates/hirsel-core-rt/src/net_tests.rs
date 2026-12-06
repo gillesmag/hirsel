@@ -1005,7 +1005,7 @@ unsafe fn socket_law(law: &str, context: *mut Context, n: u64, clock: u64) {
             "cancel_beats_ready" | "active_poll" => {
                 scheduler_socket_law(context, law == "cancel_beats_ready")
             }
-            _ => crate::net_idle_tests::socket_law(law, context),
+            _ => crate::net_idle_tests::socket_law(law, context, n),
         }
     }
 }

@@ -314,8 +314,10 @@ impl Machine<'_> {
                 ([0, 0, 0, w[0] + w[1], 0], None)
             }
             1 => {
-                let max = if op == NET_UNIX_LISTEN { 10 } else { 9 };
-                (1..=max).contains(&w[0]).then_some(())?;
+                let ok = (1..=9).contains(&w[0])
+                    || (op == NET_UNIX_LISTEN && w[0] == 10)
+                    || (w[0] == 13 && w[1] == 0);
+                ok.then_some(())?;
                 ([0, w[0], w[1] & 0xffff_ffff, 0, 0], None)
             }
             3 => {

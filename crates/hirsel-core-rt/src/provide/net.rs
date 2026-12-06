@@ -188,14 +188,17 @@ impl Port {
 
 pub(super) fn reply_error(vocab: Vocab, call: &PortCall, tag: u64, code: u64) -> Option<IoError> {
     let op = call.words[0];
-    // An IoError's tags are 1 to 5, a NetError's 1 to 9; the code is the
-    // reply word's low 32 bits.
-    let tags = match (vocab, op) {
-        (Vocab::Net, SERVED_UNIX_LISTEN) => 10,
-        (Vocab::Net, _) => 9,
-        _ => 5,
+    // An IoError's tags are 1 to 5; a NetError's are 1 to 9, plus 10
+    // (`BoundNotListening`) on ListenUnix and 13 (`Exhausted`) with code 0.
+    let ok = match vocab {
+        Vocab::Net => {
+            (1..=9).contains(&tag)
+                || (op == SERVED_UNIX_LISTEN && tag == 10)
+                || (tag == u64::from(hirsel_rt_host::os_net::EXHAUSTED) && code == 0)
+        }
+        _ => (1..=5).contains(&tag),
     };
-    (1..=tags).contains(&tag).then_some(IoError {
+    ok.then_some(IoError {
         tag: tag as u8,
         code: code as u32,
     })

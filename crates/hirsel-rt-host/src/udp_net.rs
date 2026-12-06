@@ -11,7 +11,7 @@ use crate::{
     entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
     host_file::{Files, RunGrants, RunPart},
     net::{Address, AddressOutcome, DENIED, Rules},
-    os_net::{error, signal},
+    os_net::{EXHAUSTED, error, signal},
     provider::*,
 };
 use hirsel_core_net::{
@@ -33,7 +33,6 @@ use std::{
 
 use hirsel_rt_kernel::tasks::host_input::UdpHandles;
 const OVERSIZE: u8 = 12;
-const EXHAUSTED: u8 = 13;
 
 pub use served::valid_creation;
 pub(crate) fn is_socket(key: u64) -> bool {

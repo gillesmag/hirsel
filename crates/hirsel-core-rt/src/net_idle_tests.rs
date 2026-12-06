@@ -153,10 +153,11 @@ unsafe fn short_wake_law(context: *mut Context) {
 }
 
 /// The socket laws this module owns, run in `net_tests`' isolated child.
-pub(crate) unsafe fn socket_law(law: &str, context: *mut Context) {
+pub(crate) unsafe fn socket_law(law: &str, context: *mut Context, n: u64) {
     match law {
         // SAFETY: the child pins the context and its files through the law.
         "short_wake_keeps_stack" => unsafe { short_wake_law(context) },
+        "accept_emfile_and_econnaborted" => unsafe { crate::net_accept_tests::law(context, n) },
         _ => panic!("unknown socket law {law}"),
     }
 }

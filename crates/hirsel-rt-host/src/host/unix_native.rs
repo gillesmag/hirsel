@@ -7,7 +7,7 @@ use crate::{
     },
     net::DENIED,
     os::{OsProvider, open_beneath},
-    os_net::{adopt_socket, error, retry, signal},
+    os_net::{AcceptError, accept_raw, adopt_socket, classify_accept_error, error, retry, signal},
     provider::*,
     unix_net::UnixRequest,
 };
@@ -358,14 +358,24 @@ fn connect(fd: i32, target: &Endpoint) -> Result<isize> {
 }
 
 /// Accept one connection; on a listener that admits only `uid`, a connection from any
-/// other UID is closed and the next one tried.
-pub fn accept(sockets: &mut Sockets, fd: i32, uid: Option<u32>) -> Result<Outcome> {
+/// other UID is closed and the next one tried. Returns `Ok(None)` when the accept queue
+/// is empty (`EAGAIN`/`EWOULDBLOCK`), `Ok(Some(outcome))` on an accepted socket, or
+/// `Err(outcome)` from [`classify_accept_error`].
+pub fn accept(
+    sockets: &mut Sockets,
+    fd: i32,
+    uid: Option<u32>,
+) -> std::result::Result<Option<Outcome>, Outcome> {
     let accepted = loop {
         // SAFETY: no peer address is requested. Success returns a fresh descriptor.
-        let accepted = retry(|| unsafe {
-            hirsel_rt_kernel::host::sys::accept(fd, std::ptr::null_mut(), std::ptr::null_mut())
-        })?;
-        let accepted = unsafe { OwnedFd::from_raw_fd(accepted as i32) };
+        let Some(accepted) = (unsafe {
+            accept_raw(|| {
+                hirsel_rt_kernel::host::sys::accept(fd, std::ptr::null_mut(), std::ptr::null_mut())
+            })
+        })?
+        else {
+            return Ok(None);
+        };
         if uid.is_none_or(|uid| {
             hirsel_rt_kernel::host::sys::peer_uid(accepted.as_raw_fd()) == Some(uid)
         }) {
@@ -373,8 +383,14 @@ pub fn accept(sockets: &mut Sockets, fd: i32, uid: Option<u32>) -> Result<Outcom
         }
     };
     unsafe { adopt_socket(sockets, accepted) }
-        .map(success)
-        .map_err(host)
+        .map(|key| Some(success(key)))
+        .map_err(|e| {
+            let code = host(e);
+            match classify_accept_error(code) {
+                AcceptError::Fail(outcome) => outcome,
+                AcceptError::Retry | AcceptError::WouldBlock => error(code),
+            }
+        })
 }
 
 fn send(fd: i32, buf: &Buffer, target: Option<&Endpoint>) -> Result<Outcome> {
@@ -508,23 +524,30 @@ pub(super) unsafe fn step(os: &OsProvider, request: &mut Request, token: u64, fi
         }
     }
     let fd = sockets.fd(key);
-    let attempt = match op {
-        UNIX_CONNECT | DATAGRAM_CONNECT => connect(fd, n.target.as_ref().unwrap()).map(|_| {
-            if op == UNIX_CONNECT {
-                success(key)
-            } else {
-                Outcome::default()
-            }
-        }),
-        UNIX_ACCEPT => accept(sockets, fd, admitted(os, request.handle)),
-        DATAGRAM_SEND | DATAGRAM_SEND_TO => send(fd, &request.buffer, n.target.as_ref()),
-        DATAGRAM_RECV => recv(fd, &mut request.buffer),
-        _ => unreachable!(),
-    };
-    match attempt {
-        Ok(outcome) => return finish(n, outcome),
-        Err(libc::EAGAIN) if op != DATAGRAM_CONNECT => {}
-        Err(e) => return finish(n, error(e)),
+    if op == UNIX_ACCEPT {
+        match accept(sockets, fd, admitted(os, request.handle)) {
+            Ok(Some(outcome)) => return finish(n, outcome),
+            Ok(None) => {}
+            Err(outcome) => return finish(n, outcome),
+        }
+    } else {
+        let attempt = match op {
+            UNIX_CONNECT | DATAGRAM_CONNECT => connect(fd, n.target.as_ref().unwrap()).map(|_| {
+                if op == UNIX_CONNECT {
+                    success(key)
+                } else {
+                    Outcome::default()
+                }
+            }),
+            DATAGRAM_SEND | DATAGRAM_SEND_TO => send(fd, &request.buffer, n.target.as_ref()),
+            DATAGRAM_RECV => recv(fd, &mut request.buffer),
+            _ => unreachable!(),
+        };
+        match attempt {
+            Ok(outcome) => return finish(n, outcome),
+            Err(libc::EAGAIN) if op != DATAGRAM_CONNECT => {}
+            Err(e) => return finish(n, error(e)),
+        }
     }
     let due = unsafe { DeadlineSite::Provider.query(n.until, token) };
     if due == Due::Passed {

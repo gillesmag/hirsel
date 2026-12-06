@@ -106,6 +106,74 @@ pub(crate) fn oversize(max: u32) -> Outcome {
     }
 }
 
+/// `NetError::Exhausted` IoError tag, shared by accept and UDP exhaustion paths.
+pub const EXHAUSTED: u8 = 13;
+
+/// Classification of a nonblocking `accept(2)` errno across every accept site.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AcceptError {
+    /// Transient peer-abort errno belonging to one queued connection; retry in the accept loop.
+    Retry,
+    /// Accept queue is empty; arm readiness and wait.
+    WouldBlock,
+    /// Error delivered to the caller (`NetError::Exhausted` or mapped errno).
+    Fail(Outcome),
+}
+
+/// Shared classifier for every host accept site (TCP and Unix).
+///
+/// `ECONNABORTED`, `EPROTO`, and `ECONNRESET` belong to a single aborted peer and are
+/// retried inside the accept loop. `EMFILE`, `ENFILE`, `ENOBUFS`, and `ENOMEM` map to
+/// `NetError::Exhausted` (`signal(EXHAUSTED)`).
+pub(crate) fn classify_accept_error(code: i32) -> AcceptError {
+    match code {
+        libc::ECONNABORTED | libc::EPROTO | libc::ECONNRESET => AcceptError::Retry,
+        libc::EAGAIN => AcceptError::WouldBlock,
+        #[allow(unreachable_patterns)]
+        libc::EWOULDBLOCK => AcceptError::WouldBlock,
+        libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM => {
+            AcceptError::Fail(signal(EXHAUSTED))
+        }
+        other => AcceptError::Fail(error(other)),
+    }
+}
+
+#[cfg(feature = "unit-check")]
+thread_local! {
+    /// Queued errnos injected ahead of `sys::accept` in unit tests.
+    pub static ACCEPT_FAULTS: std::cell::RefCell<std::collections::VecDeque<i32>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// Accept one nonblocking descriptor, retrying `EINTR`, `ECONNABORTED`, `EPROTO`, and
+/// `ECONNRESET` inside the loop. Returns `Ok(None)` when the queue is empty, `Ok(Some(fd))`
+/// on a fresh descriptor, or `Err(Outcome)` from [`classify_accept_error`].
+pub(crate) unsafe fn accept_raw(
+    mut call: impl FnMut() -> isize,
+) -> Result<Option<OwnedFd>, Outcome> {
+    loop {
+        #[cfg(feature = "unit-check")]
+        let fault = ACCEPT_FAULTS.with_borrow_mut(|queue| queue.pop_front());
+        #[cfg(not(feature = "unit-check"))]
+        let fault: Option<i32> = None;
+        let result = match fault {
+            Some(code) => Err(code),
+            None => retry(&mut call),
+        };
+        match result {
+            Ok(fd) => {
+                // SAFETY: `sys::accept` returned a fresh owned descriptor.
+                return Ok(Some(unsafe { OwnedFd::from_raw_fd(fd as i32) }));
+            }
+            Err(code) => match classify_accept_error(code) {
+                AcceptError::Retry => continue,
+                AcceptError::WouldBlock => return Ok(None),
+                AcceptError::Fail(outcome) => return Err(outcome),
+            },
+        }
+    }
+}
+
 pub fn signal(tag: u8) -> Outcome {
     Outcome {
         error: IoError { tag, code: 0 },
@@ -385,40 +453,37 @@ unsafe fn attempt(request: &mut Request, n: &mut NetworkRequest, first: bool) ->
                     }
                 }
             }
-            ACCEPT => {
+            ACCEPT => loop {
                 let mut peer = zeroed();
-                let mut len = size_of::<libc::sockaddr_storage>() as u32;
-                let accepted = loop {
-                    let result = retry(|| {
-                        hirsel_rt_kernel::host::sys::accept(
-                            sockets.fd(key),
-                            (&mut peer as *mut libc::sockaddr_storage).cast(),
-                            &mut len,
-                        )
-                    });
-                    // An aborted peer does not prove the accept queue is drained.
-                    if result != Err(libc::ECONNABORTED) {
-                        break result;
-                    }
+                let accepted = match accept_raw(|| {
+                    let mut len = size_of::<libc::sockaddr_storage>() as u32;
+                    hirsel_rt_kernel::host::sys::accept(
+                        sockets.fd(key),
+                        (&mut peer as *mut libc::sockaddr_storage).cast(),
+                        &mut len,
+                    )
+                }) {
+                    Ok(Some(owned)) => owned,
+                    Ok(None) => return None,
+                    Err(outcome) => return Some(outcome),
                 };
-                match accepted {
-                    Ok(fd) => {
-                        let owned = OwnedFd::from_raw_fd(fd as i32);
-                        n.address = decoded(&mut peer);
-                        match options(fd as i32, n.address.family, false, true) {
-                            Ok(()) => Ok(Outcome {
-                                value: sockets.insert(owned).unwrap_or_else(|| {
-                                    hirsel_rt_kernel::run_stop::stop_static(b"HostHandles")
-                                }),
-                                ..Outcome::default()
+                n.address = decoded(&mut peer);
+                match options(accepted.as_raw_fd(), n.address.family, false, true) {
+                    Ok(()) => {
+                        break Ok(Outcome {
+                            value: sockets.insert(accepted).unwrap_or_else(|| {
+                                hirsel_rt_kernel::run_stop::stop_static(b"HostHandles")
                             }),
-                            Err(e) => Err(e),
-                        }
+                            ..Outcome::default()
+                        });
                     }
-                    Err(libc::EAGAIN) => return None,
-                    Err(e) => Err(e),
+                    Err(e) => match classify_accept_error(e) {
+                        AcceptError::Retry => continue,
+                        AcceptError::Fail(outcome) => return Some(outcome),
+                        AcceptError::WouldBlock => break Err(e),
+                    },
                 }
-            }
+            },
             SEND_SECRET | SCRAM => {
                 let Some(stream) = n
                     .tls

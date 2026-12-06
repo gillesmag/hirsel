@@ -104,6 +104,7 @@ pub(super) fn delivery(
             (ERROR, (1..=3, 0) | (8, 1..=4095)) => {}
             (ERROR, (4, 0)) if matches!(op, UNIX_LISTEN | DATAGRAM_BIND) => {}
             (ERROR, (10, 1..=4095)) if op == UNIX_LISTEN => {}
+            (ERROR, (13, 0)) if op == UNIX_ACCEPT => {}
             _ => return Err(Fault::Corrupt),
         }
     }
