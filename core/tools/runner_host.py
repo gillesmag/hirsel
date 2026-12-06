@@ -226,9 +226,9 @@ def native_install_variants(work, engine, compiler, platform_inputs, launch_stor
         ('misordered', ['--hirsel-install', f'--hirsel-n-place={hosted}']),
     ):
         variant = work / f'T1-{label}'
-        shutil.copytree(launch_store / 'live', variant / 'live')
+        shutil.copytree(launch_store, variant)
         native([str(executable), *flags], f'T1:install-{label}-12', cwd=variant)
-        native([str(check_install), f'{variant.name}/live'], f'T1:read-{label}-12', data=bare_id)
+        native([str(check_install), variant.name], f'T1:read-{label}-12', data=bare_id)
 
 
 def unpinned(tape, copy):

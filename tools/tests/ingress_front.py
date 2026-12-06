@@ -634,7 +634,7 @@ def edge_feed_follows_catalog(hirsel, host_bin, work, h3_client, downloads, *, f
     recipe_cmd = [
         str(hirsel), 'build', str(package), '--entry', 'hirsel.ai/recovery_drill@1/main/main',
         '--emit', 'recipe', '--backend', 'cranelift', '--code-store', str(code),
-        '--dir', 'live', '--set', 'build.root_limit=2147483648', '--set', 'place.n_place=1048576',
+        '--dir', '.', '--set', 'build.root_limit=2147483648', '--set', 'place.n_place=1048576',
     ]
     if not (hirsel.parent / 'core-packages' / 'runner-1.hpkg').is_file():
         recipe_cmd += ['--libraries', str(ROOT / 'core')]

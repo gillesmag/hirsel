@@ -333,17 +333,22 @@ pub(super) fn spawn_child(
     assets: Option<OwnedFd>,
     #[cfg(test)] stderr: Option<&File>,
 ) -> io::Result<(StartOutcome, PreparedChild)> {
-    // An edge child works in the edge's own state; every other child in its group's directory,
-    // which a serving child without a seat holds its Store in.
+    // An edge child works in the edge's own state; every other child in its group's directory.
+    // An install, and a serving child without a seat (whose seat backs its Store), also
+    // receives that directory as its Store, whatever path its first `Dir` names.
     let name = &launch.group.name;
+    let holds_store = image.edge.is_none()
+        && match &launch.mode {
+            Mode::Install(..) => true,
+            Mode::Serving(..) => launch.seat.is_none(),
+            _ => false,
+        };
     let (workdir, shown) = match &image.edge {
         Some(edge) => {
             std::fs::create_dir_all(&edge.state)?;
             (platform::open_cwd(&edge.state)?, edge.state.clone())
         }
-        None if matches!(&launch.mode, Mode::Serving(..)) && launch.seat.is_none() => {
-            (groups.create_store(name)?, groups.path(name)?)
-        }
+        None if holds_store => (groups.create_store(name)?, groups.path(name)?),
         None => (groups.create(name)?, groups.path(name)?),
     };
     let (path, file) = match &image.artifact {
@@ -434,6 +439,14 @@ pub(super) fn spawn_child(
             Conn::new(poll, ours)?,
             params.clone(),
         ));
+    }
+    if holds_store {
+        let slot = Application::Store;
+        slots.push((workdir.try_clone()?, slot));
+        command.env(
+            hirsel_core_ids::launch::STORE_ENV,
+            slot.number().to_string(),
+        );
     }
     if let Some(tree) = assets {
         let slot = Application::Assets;

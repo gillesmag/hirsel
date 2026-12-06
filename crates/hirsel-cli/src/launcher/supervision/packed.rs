@@ -207,6 +207,13 @@ impl PackHost {
             None if launch.seat.is_none() => groups.create_store(&launch.group.name)?,
             None => groups.create(&launch.group.name)?,
         };
+        // A Place without a seat holds its Store in its group's directory, whatever path
+        // its first `Dir` names; dev's Place holds it in dev's pinned directory.
+        let store = match &self.dev_store {
+            Some(dev) => Some(dev.try_clone()?),
+            None if launch.seat.is_none() => Some(workdir.try_clone()?),
+            None => None,
+        };
         let (ours, theirs) = UnixStream::pair()?;
         let (front, place) = UnixStream::pair()?;
         // A Hub's `places` stream follows its lifecycle and Front streams.
@@ -251,7 +258,7 @@ impl PackHost {
                     .flat_map(|(data, control)| [data.as_raw_fd(), control.as_raw_fd()]),
             )
             .chain(assets.iter().map(AsRawFd::as_raw_fd))
-            .chain(self.dev_store.iter().map(AsRawFd::as_raw_fd))
+            .chain(store.iter().map(AsRawFd::as_raw_fd))
             .collect();
         let prepared = PreparedChild {
             secret_delivery,
@@ -286,7 +293,7 @@ impl PackHost {
             resolver: instance,
             journal: has_journal,
             assets: assets.is_some(),
-            dev_store: self.dev_store.is_some(),
+            store: store.is_some(),
         }));
         if hirsel_rt_kernel::wake_phases::enabled()
             && let Mode::Serving(generation, serve) = &kept.mode

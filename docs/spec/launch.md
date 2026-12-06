@@ -604,8 +604,16 @@ holds a separator, and stays distinct on a case- or normalization-insensitive fi
 name whose leaf exceeds 255 bytes is refused. The leaf is opened beneath that descriptor
 without following any link (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` on Linux,
 `O_NOFOLLOW_ANY` on Darwin), so a start or an admission over a link planted at a leaf is
-refused. A child receives the opened directory as its working directory and, for a local Store,
-as its Store; a packed child's directory reaches the pack host as a right with `Order::Start`.
+refused. A child receives the opened directory as its working directory. An install and a
+serving start without a seat also receive it as their Store: it takes the Place's first `Dir`
+grant, whatever path the recipe names there, as dev's store does ("The dev loop"). A dedicated
+child inherits it as FD 13 named by `HIRSEL_STORE`; a Place without a `Dir` grant leaves it
+unused, and a run that finds `HIRSEL_STORE` but is not a Place's serving or install start is
+refused. A serving start with a
+seat takes none, since its seat backs its Store. A packed child's directory reaches the pack
+host as a right with `Order::Start`, and its Store as one more. A Place's Store is therefore
+always its group's directory: backup, Fleet copy, Store control, adoption and `DeleteStore` all
+reach it there, never through a recipe path.
 A serving or other start makes a missing leaf; a Store-control start does not, and is refused.
 An admission reads each Exec policy file beneath the opened leaf; a group with no leaf yet has
 no policy file. Entry names beneath a leaf are bytes, so a child's file whose name is not UTF-8
@@ -4096,8 +4104,8 @@ hands the program, `HIRSEL_TEST_SIM_SEED` and `HIRSEL_TEST_PROPERTY_CORPUS` ([cl
 environment, as `hirsel run` does, less every `HIRSEL_` and `LISTEN_` name but
 `HIRSEL_NETWORK_SETTINGS`: those belong to whatever started the session (its launcher's
 descriptors, scratch, asset tree, tape and activation), and `hirsel dev` sets its child's
-own. `hirsel test` likewise drops a launcher's descriptor, scratch, asset-tree, tape and
-activation names from each test run.
+own. `hirsel test` likewise drops a launcher's descriptor, scratch, Store, asset-tree, tape
+and activation names from each test run.
 
 ### Launcher services
 
@@ -4111,6 +4119,7 @@ executable these services:
 | resolver | descriptor 4 and `HIRSEL_RESOLVER_INSTANCE` (32 hexadecimal digits) | a `Net` parameter whose grant has a `Resolve` rule; a `Cred` parameter whose STS endpoint is a DNS name |
 | compiler worker | `HIRSEL_LAUNCH_COMPILER` (an absolute path) | a `Compiler` parameter |
 | places | `HIRSEL_PLACES` (the decimal number of an inherited descriptor, a connected Unix stream to the platform host) | a `Places` parameter; a `places.Seed` parameter |
+| Store | `HIRSEL_STORE` (the decimal number of an inherited descriptor, the group's directory) | the first `Dir` grant of a deployed Place's install or seatless serving start ("Group directories") |
 | staged assets | `HIRSEL_ASSETS` (the decimal number of an inherited descriptor, the read-only `tree` directory of the asset generation the start names) | a read-only `Dir` grant over a `deploy.assets` root ([hcfg](hcfg.md)) |
 
 `hirsel run`, `hirsel dev`, `hirsel test`, `hirsel launcher run` and the serving launcher

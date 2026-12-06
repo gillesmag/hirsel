@@ -642,7 +642,7 @@ if __name__ == "__main__":
         args = [hirsel, "build", package, "--entry", entry,
                 "--emit", "recipe", "--backend", "cranelift", "--code-store", code,
                 "--set", "build.root_limit=2147483648", "--set", "place.n_place=1048576"]
-        args.extend(["--dir", "proof" if seated else "live"])
+        args.extend(["--dir", "proof" if seated else "."])
         for grant in ["Net=Listen 127.0.0.0/8 0-65535", "Clock", "Random", "Telemetry", "Tasks", "Process", "Stderr"]:
             args.extend(["--grant", grant])
         recipe = subprocess.check_output(args, text=True, cwd=work).strip()

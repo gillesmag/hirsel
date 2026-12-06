@@ -96,26 +96,7 @@ fn view(text: &str) -> View {
 
 impl ExecutionGrants {
     pub fn open(plan: &LaunchPlan, scope: ExecutionScope) -> Result<Self, ExecutionRefusal> {
-        Self::open_serving(plan, scope, None, Default::default())
-    }
-
-    /// Opens an installed Place with its launcher's Runner-private seat and resolver.
-    pub fn open_serving(
-        plan: &LaunchPlan,
-        scope: ExecutionScope,
-        seat: Option<crate::secret::rights::SeatRights>,
-        resolver: crate::host::resolver::Resolver,
-    ) -> Result<Self, ExecutionRefusal> {
-        Self::open_scoped(plan, scope, seat, resolver, None)
-    }
-
-    /// Open a dev Place with the Store directory the dev supervisor pinned.
-    pub fn open_dev_serving(
-        plan: &LaunchPlan,
-        scope: ExecutionScope,
-        store: OwnedFd,
-    ) -> Result<Self, ExecutionRefusal> {
-        Self::open_scoped(plan, scope, None, Default::default(), Some(store))
+        Self::open_serving(plan, scope, None, Default::default(), None)
     }
 
     /// Open the candidate's grants against the exported snapshot, without a
@@ -144,12 +125,15 @@ impl ExecutionGrants {
         )
     }
 
-    fn open_scoped(
+    /// Opens an installed Place with its launcher's Runner-private seat and resolver, and
+    /// the Store directory that takes its first `Dir` grant: the group's directory for a
+    /// deployed Place without a seat, the pinned directory for a dev Place.
+    pub fn open_serving(
         plan: &LaunchPlan,
         scope: ExecutionScope,
         seat: Option<crate::secret::rights::SeatRights>,
         resolver: crate::host::resolver::Resolver,
-        inherited_store: Option<OwnedFd>,
+        store: Option<OwnedFd>,
     ) -> Result<Self, ExecutionRefusal> {
         let (control, front, places, scratch) = match scope.serving {
             Some(serving) => (
@@ -164,7 +148,7 @@ impl ExecutionGrants {
             plan,
             Scope {
                 args: scope.args,
-                inherited_store,
+                inherited_store: store,
                 resolver,
                 seat: seat.map(|seat| hirsel_rt_kernel::installed::Installed::new(Box::new(seat))),
                 control,

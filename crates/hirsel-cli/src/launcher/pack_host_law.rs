@@ -16,7 +16,7 @@ import os, socket, struct
 orders = socket.socket(fileno=3)
 child = open("child", "rb").read()
 def order():
-    head, fds, _, _ = socket.recv_fds(orders, 4, 4)
+    head, fds, _, _ = socket.recv_fds(orders, 4, 8)
     size = struct.unpack("<I", head)[0]
     body = b""
     while len(body) < size:
@@ -25,7 +25,7 @@ def order():
 def tell(body):
     orders.sendall(struct.pack("<I", len(body)) + body)
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 3 and child[:-12] in body
+assert tag == 1 and len(fds) == 4 and child[:-12] in body
 tell(struct.pack("<I", 1) + child)
 life = socket.socket(fileno=fds[0])
 life.sendall(open("opened", "rb").read())
@@ -58,7 +58,7 @@ tag, body, _ = order()
 assert tag == 2 and body[4:] == child and quiet()
 tell(struct.pack("<I", 3) + child + struct.pack("<Ii", 0, 0))
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 3 and child[:-12] in body
+assert tag == 1 and len(fds) == 4 and child[:-12] in body
 assert struct.pack("<I", 32) + bytes([2] * 32) in body
 tell(struct.pack("<I", 1) + child)
 life = socket.socket(fileno=fds[0])
@@ -347,8 +347,8 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     );
 }
 
-/// Stand-in pack host that mirrors `pack_host.rs`: checks that the third right is the group's
-/// directory (the same inode as `STATE/groups/g`), exchanges `places.Seed` on the inherited `places` stream *before* sending `Notice::Started`,
+/// Stand-in pack host that mirrors `pack_host.rs`: checks that the third right and the last (the
+/// Store) are the group's directory (the same inode as `STATE/groups/g`), exchanges `places.Seed` on the inherited `places` stream *before* sending `Notice::Started`,
 /// then sends a second `places` request after `Started` to prove seamless promotion with zero
 /// double-watch, and finally refuses a second child mid-start to verify clean teardown.
 const SEED_PACK_HOST: &str = r#"#!/usr/bin/env python3
@@ -377,9 +377,10 @@ def seed_exchange(places):
 
 # 1. The group's directory as a right + places.Seed before Started, then a post-Started request.
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 4, (tag, len(fds))
-assert is_group(fds[2])
+assert tag == 1 and len(fds) == 5, (tag, len(fds))
+assert is_group(fds[2]) and is_group(fds[4])
 os.close(fds[2])
+os.close(fds[4])
 life = socket.socket(fileno=fds[0])
 front = socket.socket(fileno=fds[1])
 places = socket.socket(fileno=fds[3])
@@ -398,13 +399,13 @@ places.close()
 
 # 2. The same group's directory + Refused before Started (teardown of pre-watched places).
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 4, (tag, len(fds))
-assert is_group(fds[2])
+assert tag == 1 and len(fds) == 5, (tag, len(fds))
+assert is_group(fds[2]) and is_group(fds[4])
 places2 = socket.socket(fileno=fds[3])
 places2.sendall(struct.pack("<Q", 1) + b"\x04")
 why = b"seed start refused"
 tell(struct.pack("<I", 2) + child2 + struct.pack("<I", len(why)) + why)
-for raw in fds[:3]:
+for raw in fds[:3] + fds[4:]:
     os.close(raw)
 places2.close()
 "#;
@@ -603,7 +604,7 @@ def order():
 def tell(body):
     orders.sendall(struct.pack("<I", len(body)) + body)
 tag, body, fds = order()
-assert tag == 1 and len(fds) == 4 and child[:-12] in body, (tag, len(fds))
+assert tag == 1 and len(fds) == 5 and child[:-12] in body, (tag, len(fds))
 assert open(os.path.join("/dev/fd", str(fds[3]), "web/index.html"), "rb").read() == b"<h1>held</h1>"
 open("ordered", "wb").close()
 while not os.path.exists("go"):

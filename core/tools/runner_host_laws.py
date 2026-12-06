@@ -44,10 +44,9 @@ def host_law(args, root, work, engine, name):
     publish_store = work / 'published'
     state = work / 'host-state'
     state.mkdir(mode=0o700)
-    # The launcher starts group `app` in its group directory; the recipe's `--dir live`
-    # resolves beneath it.
+    # The launcher starts group `app` in its group directory, which is also its Store.
     launch_store = group_dir(state, 'app')
-    (launch_store / 'live').mkdir(parents=True)
+    launch_store.mkdir(parents=True)
     operator = state / 'operator.sock'
 
     recovery_law = name == 'cutover_survives_host_loss'
@@ -69,7 +68,7 @@ def host_law(args, root, work, engine, name):
         command = [compiler, 'build', '--emit', 'recipe', *package, '--source-core', '--source-std',
                    '--backend', engine,
                    '--code-store', str(publish_store), '--store', str(work / 'publish-cache'),
-                   '--set', f'build.root_limit={root_limit}', '--set', f'place.n_place={n_place}', '--dir', 'live',
+                   '--set', f'build.root_limit={root_limit}', '--set', f'place.n_place={n_place}', '--dir', '.',
                    '--grant', 'Net=Listen 127.0.0.0/8 0-65535']
         if capture:
             command += ['--grant', f'Secret:key=file:{secret_path} verify']
@@ -161,7 +160,7 @@ def host_law(args, root, work, engine, name):
         return
 
     if name == 'missing_store_mount':
-        live = launch_store / 'live'
+        live = launch_store
 
         def store_id(directory):
             # STORE-SPEC §2.2: the store key of the MANIFEST slot the store selects.
@@ -172,7 +171,7 @@ def host_law(args, root, work, engine, name):
             original = ready()
             expected = store_id(live)
 
-        saved = launch_store / 'unmounted'
+        saved = work / 'unmounted'
         live.rename(saved)
         live.mkdir()
         with running_host() as (_, log):
@@ -205,7 +204,7 @@ def host_law(args, root, work, engine, name):
                 except TimeoutError:
                     pass
 
-        live.rename(launch_store / 'replacement')
+        live.rename(work / 'replacement')
         saved.rename(live)
         with running_host():
             restored = ready()
@@ -303,7 +302,7 @@ def host_law(args, root, work, engine, name):
         assert registered['activation'] == '0', registered
         assert int(deployed['activation']) > 0, ('the deploy did not publish a later activation', deployed)
         assert ready()['n_place'] == new_n_place, 'NEW started with the wrong allowance'
-        assert manifest_exists(launch_store / 'live'), 'place opened outside --workdir'
+        assert manifest_exists(launch_store), 'place opened outside its group directory'
         # The same request again reports its one outcome and starts nothing new.
         again, resent = outcome([*deploy, '--request-id', request], f'{name}:resend')
         assert (again, resent) == (request, deployed), 'a resent request changed its outcome'
@@ -323,8 +322,9 @@ def host_law(args, root, work, engine, name):
 def install_child_law(compiler, state, work, old, new):
     """Drive the actual launcher by the value-codec control session."""
     place = work / 'install-place'
-    live = place / 'live'
-    live.mkdir(parents=True)
+    place.mkdir(parents=True)
+    # An install child's Store is its group's directory (launch.md "Group directories").
+    live = group_dir(state, 'g')
     control = state / 'install-control.sock'
     group = struct.pack('<I1sQ', 1, b'g', 1)
     pack = struct.pack

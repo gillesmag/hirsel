@@ -133,12 +133,21 @@ impl OsProcess {
                 exec_approvals,
                 ..
             } = options;
+            let deployed_store = startup::receive_store()?;
+            // A deployed Place's serving or install start takes its Store from the launcher;
+            // any other run that finds one is malformed. A Place without a `Dir` grant leaves
+            // it unused, as dev does.
+            if deployed_store.is_some()
+                && (dev_store || !(wake || installing) || ops.place_ops.is_null())
+            {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL).into());
+            }
             let inherited_store = if dev_store {
                 // Dev pins its directory before taking the per-inode supervisor lock.
                 const DEV_STORE_FD: i32 = 5;
                 Some(take_inherited(DEV_STORE_FD)?)
             } else {
-                None
+                deployed_store
             };
             let places = match ops.places_ops.as_ref() {
                 _ if describe_mode => None,

@@ -482,30 +482,39 @@ fn receive_places(requirements: &[Requirement]) -> Result<Option<OwnedFd>, Start
     Ok(Some(stream.into()))
 }
 
-/// The staged asset tree the launcher passed (`HIRSEL_ASSETS`). A present but malformed
-/// carrier, or a descriptor that is not a directory, refuses startup. The launcher hands
-/// a tree only to a start that binds grants, so a describing, previewing or preparing run
-/// takes none.
+/// The staged asset tree the launcher passed (`HIRSEL_ASSETS`). The launcher hands a tree
+/// only to a start that binds grants, so a describing, previewing or preparing run takes
+/// none.
 pub(crate) fn receive_assets() -> Result<Option<OwnedFd>, StartupError> {
-    let Some(value) = std::env::var_os(hirsel_core_ids::launch::ASSETS_ENV) else {
+    receive_directory(hirsel_core_ids::launch::ASSETS_ENV)
+}
+
+/// The Store directory the launcher passed (`HIRSEL_STORE`) to a deployed Place's serving
+/// or install start.
+pub(crate) fn receive_store() -> Result<Option<OwnedFd>, StartupError> {
+    receive_directory(hirsel_core_ids::launch::STORE_ENV)
+}
+
+/// An inherited directory whose descriptor number `name` carries. A present but malformed
+/// carrier, or a descriptor that is not a directory, refuses startup.
+fn receive_directory(name: &str) -> Result<Option<OwnedFd>, StartupError> {
+    let Some(value) = std::env::var_os(name) else {
         return Ok(None);
     };
-    let malformed = StartupError::Exec;
+    let malformed = |what: &str| StartupError::Exec(format!("{name} {what}"));
     let fd = value
         .to_str()
         .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|text| text.parse::<i32>().ok())
-        .ok_or_else(|| malformed("HIRSEL_ASSETS is not a descriptor number".to_owned()))?;
+        .ok_or_else(|| malformed("is not a descriptor number"))?;
     let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
     // SAFETY: fstat only writes `stat`, which holds one `struct stat`.
     if unsafe { libc::fstat(fd, stat.as_mut_ptr()) } < 0 {
-        return Err(malformed("the assets descriptor is not open".to_owned()));
+        return Err(malformed("names no open descriptor"));
     }
     // SAFETY: fstat succeeded and initialized `stat`.
     if unsafe { stat.assume_init() }.st_mode & libc::S_IFMT != libc::S_IFDIR {
-        return Err(malformed(
-            "the assets descriptor is not a directory".to_owned(),
-        ));
+        return Err(malformed("names no directory"));
     }
     Ok(Some(take_inherited(fd)?))
 }
@@ -583,7 +592,7 @@ pub(crate) unsafe fn open_slots(
         } else if index == 0
             && let Some(dir) = inherited_store.take()
         {
-            let path = Path::new("<dev store>");
+            let path = Path::new("<store>");
             exposes(&dir, path)?;
             os.adopt(dir)
                 .map_err(|error| directory_error(path, error))?

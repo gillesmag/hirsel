@@ -158,8 +158,9 @@ pub(super) struct Start {
     /// The staged asset tree the Place's read-only Dir grants open in first, sent after
     /// the journal's streams.
     pub(super) assets: bool,
-    /// Dev sends its already opened Store as the last descriptor in the order.
-    pub(super) dev_store: bool,
+    /// The Place's Store directory, the last descriptor in the order: the group's directory
+    /// for a start without a seat, dev's pinned directory under dev.
+    pub(super) store: bool,
 }
 
 /// One replacement: the Place it replaces, and where the launcher keeps the
@@ -248,7 +249,7 @@ impl Wire for Order {
                 w.option(&start.resolver, |w, instance| w.bytes(instance));
                 w.bool(start.journal);
                 w.bool(start.assets);
-                w.bool(start.dev_store);
+                w.bool(start.store);
             }
             Self::Stop(child) => {
                 w.u32(2);
@@ -299,7 +300,7 @@ impl Wire for Order {
                 })?,
                 journal: r.bool()?,
                 assets: r.bool()?,
-                dev_store: r.bool()?,
+                store: r.bool()?,
             })),
             2 => Self::Stop(Child::get(r)?),
             3 => Self::Kill(Child::get(r)?),
@@ -569,7 +570,7 @@ impl Host<'_> {
         seat: Option<SeatRights>,
         resolver: Resolver,
         assets: Option<OwnedFd>,
-        dev_store: Option<OwnedFd>,
+        store: Option<OwnedFd>,
     ) -> Result<(), Error> {
         let child = start.launch.child();
         let Mode::Serving(generation, serve) = &start.launch.mode else {
@@ -628,11 +629,8 @@ impl Host<'_> {
                 scratch: start.scratch,
             }),
         };
-        let grants = match dev_store {
-            Some(store) => ExecutionGrants::open_dev_serving(&plan, scope, store),
-            None => ExecutionGrants::open_serving(&plan, scope, seat, resolver),
-        }
-        .map_err(|refusal| format!("grants: {refusal:?}"))?;
+        let grants = ExecutionGrants::open_serving(&plan, scope, seat, resolver, store)
+            .map_err(|refusal| format!("grants: {refusal:?}"))?;
         let (stop, drain) = (place.stop_handle(), grants.stop_request());
         self.board
             .lock()
@@ -799,12 +797,8 @@ impl Host<'_> {
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
                     let has_secret_rights = matches!(&start.launch.mode, Mode::Serving(_, serve) if start.launch.seat.is_some() || serve.archive.is_some());
-                    if start.dev_store
-                        && (start.places
-                            || has_secret_rights
-                            || start.resolver.is_some()
-                            || start.journal)
-                    {
+                    // A seat backs the Store itself, so a start with one takes no directory.
+                    if start.store && start.launch.seat.is_some() {
                         return Err(absent());
                     }
                     let seat = has_secret_rights
@@ -830,8 +824,8 @@ impl Host<'_> {
                         .assets
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
-                    let dev_store = start
-                        .dev_store
+                    let store = start
+                        .store
                         .then(|| rights.next().ok_or_else(absent))
                         .transpose()?;
                     if rights.next().is_some() {
@@ -852,7 +846,7 @@ impl Host<'_> {
                         .and_then(|seat| {
                             self.start(
                                 runtime, *start, control, front, workdir, places, seat, resolver,
-                                assets, dev_store,
+                                assets, store,
                             )
                         });
                     if let Err(error) = started {

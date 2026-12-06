@@ -53,6 +53,10 @@ pub const PLACES_ENV: &str = "HIRSEL_PLACES";
 /// inherited descriptor, the generation's read-only `tree` directory. A read-only Dir grant
 /// whose path names a directory in that tree opens it there (docs/spec/hcfg.md, VC-04).
 pub const ASSETS_ENV: &str = "HIRSEL_ASSETS";
+/// A deployed Place's Store (launch.md "Group directories"): the decimal number of an
+/// inherited descriptor, the group's directory. It takes the first `Dir` grant, whatever
+/// path the recipe names, for a serving start without a seat and for an install.
+pub const STORE_ENV: &str = "HIRSEL_STORE";
 /// CAP-4 grant names in runtime ABI order.
 pub const GRANT_NAMES: [&str; 21] = [
     "Dir",

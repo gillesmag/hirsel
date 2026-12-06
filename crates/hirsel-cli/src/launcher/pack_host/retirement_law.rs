@@ -204,7 +204,7 @@ fn switch(install: &Path, work: &Path) {
         resolver: None,
         journal: false,
         assets: false,
-        dev_store: false,
+        store: false,
     };
     HostPool::scope(2, POOL_BYTES, |pool| {
         let installer = hirsel_pack::start_serving(hirsel_pack::config(
