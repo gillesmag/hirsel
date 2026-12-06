@@ -79,6 +79,14 @@ pub fn native_roots() -> Result<rustls::RootCertStore, NoTrustRoots> {
     Ok(load()?.store)
 }
 
+/// True when an `io::Error` from `ureq` / `rustls::ConnectionCommon::complete_io`
+/// wraps a `rustls::Error` (for example certificate verification or handshake failure).
+pub fn is_tls_io_error(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<rustls::Error>())
+}
+
 #[cfg(test)]
 hirsel_guard::install!();
 

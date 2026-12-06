@@ -23,8 +23,6 @@ enum Assets {
 pub struct ReleaseSource {
     assets: Assets,
     agent: std::sync::OnceLock<std::result::Result<Agent, hirsel_http::NoTrustRoots>>,
-    #[cfg(test)]
-    loopback_http: bool,
 }
 
 impl ReleaseSource {
@@ -66,9 +64,19 @@ impl ReleaseSource {
         Self {
             assets,
             agent: Default::default(),
-            #[cfg(test)]
-            loopback_http: false,
         }
+    }
+
+    #[cfg(test)]
+    fn pinned_https_with_roots(base: &str, tls: ureq::tls::TlsConfig) -> Result<Self> {
+        let source = Self::pinned_https(base)?;
+        let agent = Agent::config_builder()
+            .proxy(None)
+            .tls_config(tls)
+            .build()
+            .new_agent();
+        let _ = source.agent.set(Ok(agent));
+        Ok(source)
     }
 
     /// Stream the release archive into `file` and check its compressed
@@ -148,16 +156,13 @@ impl ReleaseSource {
             })
             .as_ref()
             .map_err(|error| Failure::new(Code::InvalidInput, format!("{name}: {error}")))?;
-        let https_only = true;
-        #[cfg(test)]
-        let https_only = https_only && !self.loopback_http;
         let mut request = agent.get(url).header("accept-encoding", "identity");
         if let Some(token) = bearer {
             request = request.header("authorization", format!("Bearer {token}"));
         }
         let response = request
             .config()
-            .https_only(https_only)
+            .https_only(true)
             .max_redirects(5)
             .redirect_auth_headers(RedirectAuthHeaders::Never)
             .timeout_connect(Some(Duration::from_secs(10)))
@@ -230,6 +235,9 @@ fn request_failure(name: &str, error: ureq::Error) -> Failure {
         Error::TooManyRedirects => "exceeded five redirects",
         Error::RedirectFailed => "could not follow redirect",
         Error::Rustls(_) | Error::Tls(_) => "TLS verification or handshake failed",
+        Error::Io(error) if hirsel_http::is_tls_io_error(&error) => {
+            "TLS verification or handshake failed"
+        }
         Error::Timeout(_) => "request timed out",
         Error::HostNotFound => "could not resolve release host",
         _ => "release request failed",

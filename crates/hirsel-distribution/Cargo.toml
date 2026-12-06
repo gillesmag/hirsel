@@ -24,6 +24,10 @@ tar = { version = "=0.4.46", default-features = false }
 tempfile = "3"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider"] }
 
+[dev-dependencies]
+hirsel-tls = { path = "../hirsel-tls" }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+
 [[bin]]
 name = "hirsel-install"
 path = "src/bin/hirsel-install.rs"
