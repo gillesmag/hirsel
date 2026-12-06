@@ -477,7 +477,7 @@ fn stack_pitr_real_runner_candidate_open(
     let inspection_scope = operator.ArchiveInspectionScope(
         attachment: b"0123456789abcdef",
         coordinates: clone(coordinates),
-        expected_owner: INSPECTION_TEST_OWNER,
+        expected_owner: Some(string.from(INSPECTION_TEST_OWNER)),
     )
     let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
     let rights = operator.ArchiveCatalogRights(
