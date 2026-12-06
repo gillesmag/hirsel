@@ -630,9 +630,9 @@ fn serve_requests(
     budget: memo::Budget,
 ) -> Result<i32, Box<dyn std::error::Error>> {
     let startup = startup_digest(&environment());
-    // A client that hangs up mid-answer is an error on the write, not a signal.
-    // SAFETY: SIG_IGN installs no handler.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+    // A client that closes its streams mid-request fails that request, not
+    // the server.
+    hirsel_guard::output::refuse_closed_streams();
     let own = Own::save()?;
     // `launched`: programs' scratch directories, until their clients hang up.
     // `held`: connections that arrived during the previous request.

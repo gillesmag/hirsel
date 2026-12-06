@@ -130,10 +130,7 @@ impl OwnerPublications {
         let mut hold = Vec::new();
         let mut diagnostic = Vec::new();
         let (sent, read, reported) = std::thread::scope(|scope| {
-            let sender = std::thread::Builder::new().spawn_scoped(scope, move || {
-                block_sigpipe_for_sender()?;
-                send(pipe)
-            });
+            let sender = std::thread::Builder::new().spawn_scoped(scope, move || send(pipe));
             // Drain diagnostics while sending. The helper writes at most one
             // 24-byte acknowledgement, which fits in stdout's pipe.
             let reported = stderr.read_to_end(&mut diagnostic);
@@ -248,23 +245,5 @@ impl OwnerPublications {
             return Err(format!("Store {verb} ended with {status}").into());
         }
         Ok(bytes)
-    }
-}
-
-// This thread exits after sending. Its pipe's pending SIGPIPE ends with it,
-// and the process keeps the caller's original disposition and signal mask.
-fn block_sigpipe_for_sender() -> io::Result<()> {
-    // SAFETY: the set is initialized before use and pthread_sigmask affects
-    // only this dedicated sender thread.
-    let error = unsafe {
-        let mut set = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        libc::sigaddset(&mut set, libc::SIGPIPE);
-        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut())
-    };
-    if error == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::from_raw_os_error(error))
     }
 }

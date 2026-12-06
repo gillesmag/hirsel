@@ -14,10 +14,38 @@
 //! [`stderr`] wait until the descriptor takes bytes again instead, and every
 //! print through [`write`] uses them. They leave the descriptor's flags alone,
 //! since the parent shares them.
+//!
+//! Every write to them may meet a reader that closed early (`hirsel explain
+//! --list | head`). The process keeps Rust's ignored `SIGPIPE`, so such a
+//! write returns `EPIPE`, here and on every other pipe the process writes,
+//! where the code beside it reports the error. A closed standard stream ends
+//! the process quietly instead: standard output with status 0, since its
+//! reader took what it wanted, and standard error with the shell's SIGPIPE
+//! status, since a diagnostic was lost. A resident compiler serves many
+//! requests, so it calls [`refuse_closed_streams`], and a closed stream is the
+//! request's write error, as any other.
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::os::fd::{AsFd, AsRawFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+
+/// Whether a closed standard stream is a write error rather than the end of
+/// the process.
+static REFUSE_CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// Make a closed standard stream a write error, for a process that outlives
+/// the readers of its streams (the resident compiler).
+pub fn refuse_closed_streams() {
+    REFUSE_CLOSED.store(true, Ordering::Relaxed);
+}
+
+/// The status a closed standard output ends the process with: its reader took
+/// what it wanted.
+const STDOUT_CLOSED: i32 = 0;
+/// The status a closed standard error ends the process with, the shell's for
+/// SIGPIPE: a diagnostic was lost.
+const STDERR_CLOSED: i32 = 128 + libc::SIGPIPE;
 
 /// What a request printed, to standard output and to standard error.
 #[derive(Default)]
@@ -68,42 +96,52 @@ pub(crate) fn within<T>(sink: Option<Sink>, run: impl FnOnce() -> T) -> T {
     run()
 }
 
-/// A standard stream whose writes wait out `EAGAIN`: see the module comment.
-pub struct Patient<W>(W);
+/// A standard stream whose writes wait out `EAGAIN`, and the status a write
+/// that finds it closed ends the process with: see the module comment.
+pub struct Patient<W>(W, i32);
 
 /// The process's standard output, waiting while it is full.
 pub fn stdout() -> Patient<io::Stdout> {
-    Patient(io::stdout())
+    Patient(io::stdout(), STDOUT_CLOSED)
 }
 
 /// The process's standard error, waiting while it is full.
 pub fn stderr() -> Patient<io::Stderr> {
-    Patient(io::stderr())
+    Patient(io::stderr(), STDERR_CLOSED)
 }
 
 impl Patient<io::Stdout> {
     /// Hold standard output for a run of writes, as [`io::Stdout::lock`].
     pub fn lock(&self) -> Patient<io::StdoutLock<'static>> {
-        Patient(self.0.lock())
+        Patient(self.0.lock(), self.1)
     }
 }
 
 impl Patient<io::Stderr> {
     /// Hold standard error for a run of writes, as [`io::Stderr::lock`].
     pub fn lock(&self) -> Patient<io::StderrLock<'static>> {
-        Patient(self.0.lock())
+        Patient(self.0.lock(), self.1)
     }
 }
 
 impl<W: Write + AsFd> Patient<W> {
     /// Run `step` until the descriptor does not refuse it with `EAGAIN`. A
     /// refused write took no bytes, from the caller or from `std`'s buffer,
-    /// so repeating it repeats nothing.
+    /// so repeating it repeats nothing. A closed stream ends the process as
+    /// the module comment says, without running exit handlers, as the signal
+    /// would have: they would only write to the closed stream again.
     fn retry<T>(&mut self, mut step: impl FnMut(&mut W) -> io::Result<T>) -> io::Result<T> {
         loop {
             match step(&mut self.0) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     writable(self.0.as_fd())?
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::BrokenPipe
+                        && !REFUSE_CLOSED.load(Ordering::Relaxed) =>
+                {
+                    // SAFETY: _exit ends the process without touching its state.
+                    unsafe { libc::_exit(self.1) }
                 }
                 done => return done,
             }

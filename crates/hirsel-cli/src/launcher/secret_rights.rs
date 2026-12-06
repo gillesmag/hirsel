@@ -3,7 +3,6 @@
 use super::above_launch_slots;
 use super::ready::{Readiness, Watch};
 use hirsel_core_net::secret_rights::{self, SecretRight};
-use hirsel_rt_kernel::host::sys;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::process::Command;
@@ -51,23 +50,15 @@ impl SecretDelivery {
             if bytes.is_empty() {
                 return Ok(true);
             }
-            let parts = [
-                libc::iovec {
-                    iov_base: bytes.as_ptr().cast_mut().cast(),
-                    iov_len: bytes.len(),
-                },
-                libc::iovec {
-                    iov_base: std::ptr::null_mut(),
-                    iov_len: 0,
-                },
-            ];
             // SAFETY: the pipe and bytes are live throughout the syscall.
-            match unsafe { sys::writev_pipe_nosigpipe(self.pipe.as_raw_fd(), &parts) } {
+            let written =
+                unsafe { libc::write(self.pipe.as_raw_fd(), bytes.as_ptr().cast(), bytes.len()) };
+            match usize::try_from(written).map_err(|_| io::Error::last_os_error()) {
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(count) => self.sent += count as usize,
-                Err(libc::EINTR) => continue,
-                Err(libc::EAGAIN) => return Ok(false),
-                Err(code) => return Err(io::Error::from_raw_os_error(code)),
+                Ok(count) => self.sent += count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+                Err(error) => return Err(error),
             }
         }
     }
