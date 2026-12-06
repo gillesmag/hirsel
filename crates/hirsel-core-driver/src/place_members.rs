@@ -162,19 +162,24 @@ impl ProjectionSources {
         files: &[wire::SourceRow],
         reads: &Reads,
     ) -> Result<Self, NativeStop> {
-        if let Some(mut previous) = previous
-            && previous.target == target
-            && let Some(digests) = previous.redigested(&bound, files)
-        {
-            for (file, digest) in digests {
-                hirsel_core_layout::source_positions::replace_source_digest(
-                    &mut previous.encoded,
-                    file,
-                    digest.0,
-                );
-                previous.digests[file] = digest;
-            }
-            return Ok(Self { bound, ..previous });
+        use crate::meter::trace::mark;
+        match previous {
+            None => mark("Place site table: no previous table"),
+            Some(previous) if previous.target != target => mark("Place site table: target changed"),
+            Some(mut previous) => match previous.redigested(&bound, files) {
+                Some(digests) => {
+                    for (file, digest) in digests {
+                        hirsel_core_layout::source_positions::replace_source_digest(
+                            &mut previous.encoded,
+                            file,
+                            digest.0,
+                        );
+                        previous.digests[file] = digest;
+                    }
+                    return Ok(Self { bound, ..previous });
+                }
+                None => mark("Place site table: members, sites or files differ"),
+            },
         }
         let map = binding::projected_sources(&bound, files)?;
         let encoded = crate::native_entry::encode_module_sources(&map)
