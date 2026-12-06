@@ -444,9 +444,10 @@ def mint_waits(args, root, work, row):
                '--source-core', '--source-std', '--store', str(work / name), '--json']
     checked = run_case(name, 'checker', command, capture_output=True, text=True)
     report = json.loads(checked.stdout)['result']
-    actual = [(d.get('rule'), d.get('message')) for d in report.get('diagnostics', [])]
-    expected = [('LANG-13', 'the callable does not fit the written callable type')]
-    passed = (checked.returncode == 1 and report.get('accepted') is False and actual == expected
+    expected_fn = 'fn(core@1/core/Clock, (), ()) -> core@1/core/Result[(), core@1/core/Capacity]'
+    actual = [(d.get('rule'), d.get('required'), d.get('declared')) for d in report.get('diagnostics', [])]
+    passed = (checked.returncode == 1 and report.get('accepted') is False
+              and actual == [('LANG-13', expected_fn, f'{expected_fn} waits')]
               and not report.get('incomplete') and not report.get('resources'))
     row(engine='checker', law=name, passed=passed, result=report)
 

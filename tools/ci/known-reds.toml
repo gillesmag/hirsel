@@ -222,18 +222,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
-[reds."//:core-runner-r1-admission-state"]
-# checker mint_waits (core/tools/runner_tests.py:448) still asserts the pre-4878ba79 LANG-13 message.
-ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#core-runner-r1-admission-state"
-owner = "S&R"
-first_red = "dc06ab82"
-
-[reds."//:core-runner-wire"]
-# llvm cli_mcp_drive (tools/tests/wire_admission.py:742): resources/unsubscribe gets no reply.
-ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#core-runner-wire"
-owner = "S&R"
-first_red = "dc06ab82"
-
 [reds."//:core-std-tests"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
