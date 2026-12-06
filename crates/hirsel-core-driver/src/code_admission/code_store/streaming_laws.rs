@@ -144,16 +144,26 @@ fn streaming_verify_bounds_live_decoded_bytes_and_formats_rich_limit_context() {
         if i == 0 {
             annex.1 = Some(Vec::new());
             annex.2 = Some(vec![0, 0, 0, 0, 1, 6]);
-            fixture.recipe.exports[0].identity =
-                hirsel_core_ir::normal::decode(&encoded.bytes, &Debit::unlimited())
-                    .unwrap()
-                    .identity(FuncId(0), &Debit::unlimited())
-                    .unwrap();
-            fixture.recipe.exports[0].signature =
-                hirsel_core_ir::normal::decode(&encoded.bytes, &Debit::unlimited())
-                    .unwrap()
-                    .signature(FuncId(0), &Debit::unlimited())
-                    .unwrap();
+            fixture.recipe.exports[0].identity = hirsel_core_ir::normal::decode(
+                &encoded.bytes,
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap()
+            .identity(
+                FuncId(0),
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap();
+            fixture.recipe.exports[0].signature = hirsel_core_ir::normal::decode(
+                &encoded.bytes,
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap()
+            .signature(
+                FuncId(0),
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap();
             fixture.recipe.launch.exit_status = false;
         }
         if one_body_bytes == 0 {
@@ -349,11 +359,23 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         if i == 0 {
             annex.1 = Some(Vec::new());
             annex.2 = Some(vec![0, 0, 0, 0, 1, 6]);
-            let mut decoded =
-                hirsel_core_ir::normal::decode(&encoded.bytes, &Debit::unlimited()).unwrap();
-            recipe.exports[0].identity = decoded.identity(FuncId(0), &Debit::unlimited()).unwrap();
-            recipe.exports[0].signature =
-                decoded.signature(FuncId(0), &Debit::unlimited()).unwrap();
+            let mut decoded = hirsel_core_ir::normal::decode(
+                &encoded.bytes,
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap();
+            recipe.exports[0].identity = decoded
+                .identity(
+                    FuncId(0),
+                    &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+                )
+                .unwrap();
+            recipe.exports[0].signature = decoded
+                .signature(
+                    FuncId(0),
+                    &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+                )
+                .unwrap();
             recipe.launch.exit_status = false;
             entry = Some(ObjectKind::Body.hash(&encoded.bytes));
         }
@@ -487,7 +509,12 @@ fn resident_admission_replays_unchanged_packs_and_keeps_durable_refusals() {
         })
         .unwrap();
     let mut edit = recipe.clone();
-    let mut annex = Annex::read_frame(&items[index].3, 2, &Debit::unlimited()).unwrap();
+    let mut annex = Annex::read_frame(
+        &items[index].3,
+        2,
+        &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+    )
+    .unwrap();
     annex.0[0].as_mut().unwrap().cold_calls[0] = true;
     items[index].3 = annex.encode();
     let annex_ref = ObjectRef {
@@ -601,11 +628,23 @@ fn packed_closure_and_inline_groups_collapse_objects_and_bytes_with_exact_refusa
         if i == 0 {
             annex.1 = Some(Vec::new());
             annex.2 = Some(vec![0, 0, 0, 0, 1, 6]);
-            let mut decoded =
-                hirsel_core_ir::normal::decode(&encoded.bytes, &Debit::unlimited()).unwrap();
-            recipe.exports[0].identity = decoded.identity(FuncId(0), &Debit::unlimited()).unwrap();
-            recipe.exports[0].signature =
-                decoded.signature(FuncId(0), &Debit::unlimited()).unwrap();
+            let mut decoded = hirsel_core_ir::normal::decode(
+                &encoded.bytes,
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap();
+            recipe.exports[0].identity = decoded
+                .identity(
+                    FuncId(0),
+                    &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+                )
+                .unwrap();
+            recipe.exports[0].signature = decoded
+                .signature(
+                    FuncId(0),
+                    &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+                )
+                .unwrap();
             recipe.launch.exit_status = false;
         }
         let annex_bytes = annex.encode();

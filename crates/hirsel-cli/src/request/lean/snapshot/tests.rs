@@ -100,10 +100,11 @@ fn checked_snapshot_preserves_recipes_control_flow_and_sites() {
     assert_eq!(annex.source.instructions[0].as_ref().unwrap().column, 5);
     let normal = normal::encode(&module, FuncId(0));
     assert_eq!(annex.body, normal.hash());
-    let canonical = normal::decode(&normal.bytes, &decode::Debit::unlimited()).unwrap();
+    let canonical =
+        normal::decode(&normal.bytes, &decode::DecodeBudget::fixture().debit()).unwrap();
     assert_eq!(
         canonical
-            .identity(FuncId(0), &decode::Debit::unlimited())
+            .identity(FuncId(0), &decode::DecodeBudget::fixture().debit())
             .unwrap(),
         annex.instance
     );

@@ -64,8 +64,9 @@ impl PackedClosureBuilder {
         body_bytes: &[u8],
         annex_bytes: &[u8],
     ) -> DecodeResult<()> {
-        let unlimited = Debit::unlimited();
-        let mut input = Read::new(body_bytes, BODY_MAGIC, &unlimited)?;
+        let listed = crate::decode::DecodeBudget::listed(body_bytes.len());
+        let budget = listed.debit();
+        let mut input = Read::new(body_bytes, BODY_MAGIC, &budget)?;
         let mut local_types: Vec<Shape> = Wire::read(&mut input)?;
         let local_sigs: Vec<Signature> = Wire::read(&mut input)?;
         let statics_start = body_bytes.len() - input.remaining().len();
@@ -483,8 +484,12 @@ impl PackedClosure {
     /// without re-serializing and re-parsing `HIRBODY` type/signature/instance tables.
     pub fn unpack_module(&self, index: usize) -> DecodeResult<Module> {
         let entry = &self.bodies[index];
-        let unlimited = Debit::unlimited();
-        let pool_to_local = self.build_pool_map(entry, &unlimited)?;
+        // The body's listed bytes: its statics and functions, which the reads below decode.
+        let listed = crate::decode::DecodeBudget::listed(
+            entry.statics_bytes.len() + entry.functions_bytes.len(),
+        );
+        let budget = listed.debit();
+        let pool_to_local = self.build_pool_map(entry, &budget)?;
         let mut types = Vec::with_capacity(entry.type_indices.len());
         let mut hook_cursor = 0usize;
         for (local, &pool_idx) in entry.type_indices.iter().enumerate() {
@@ -521,7 +526,7 @@ impl PackedClosure {
             }
             signatures.push(sig);
         }
-        let mut statics_in = Read::raw(&entry.statics_bytes, &unlimited);
+        let mut statics_in = Read::raw(&entry.statics_bytes, &budget);
         let static_count = statics_in.count()?;
         let statics = statics_in.read_vec(static_count, Read::static_data)?;
         let mut instances = Vec::with_capacity(entry.inst_indices.len());
@@ -538,7 +543,7 @@ impl PackedClosure {
             }
             instances.push(key);
         }
-        let mut funcs_in = Read::raw(&entry.functions_bytes, &unlimited);
+        let mut funcs_in = Read::raw(&entry.functions_bytes, &budget);
         let func_count = funcs_in.count()?;
         let functions = funcs_in.read_vec(func_count, row_pool::read_function)?;
         let module = Module {
@@ -796,7 +801,8 @@ mod tests {
             );
             assert_eq!(budget.used_bytes(), 0);
 
-            let generous = Debit::unlimited();
+            let generous_budget = DecodeBudget::fixture();
+            let generous = generous_budget.debit();
             assert!(
                 pack.unpack_body(0, CAP as u64, &generous)
                     .unwrap()
@@ -859,7 +865,8 @@ mod tests {
             loose_bytes
         );
 
-        let unpacked = PackedClosure::decode(&packed_bytes, &Debit::unlimited()).unwrap();
+        let unpacked =
+            PackedClosure::decode(&packed_bytes, &DecodeBudget::fixture().debit()).unwrap();
         assert_eq!(unpacked.len(), originals.len());
         assert_eq!(unpacked.types.len(), 48);
         assert_eq!(unpacked.signatures.len(), 2);
@@ -867,7 +874,11 @@ mod tests {
         for (hash, orig_body, orig_annex) in &originals {
             let idx = unpacked.find_body(*hash).expect("body hash indexed");
             let rebuilt = unpacked
-                .unpack_body(idx, orig_body.len() as u64, &Debit::unlimited())
+                .unpack_body(
+                    idx,
+                    orig_body.len() as u64,
+                    &DecodeBudget::fixture().debit(),
+                )
                 .unwrap()
                 .unwrap();
             assert_eq!(&rebuilt, orig_body, "HIRBODY must round-trip bit-for-bit");
@@ -901,7 +912,7 @@ mod tests {
         let mut trailing = packed_bytes.clone();
         trailing.push(0);
         assert!(matches!(
-            PackedClosure::decode(&trailing, &Debit::unlimited()),
+            PackedClosure::decode(&trailing, &DecodeBudget::fixture().debit()),
             Err(DecodeError::Malformed("trailing normal form bytes"))
         ));
     }

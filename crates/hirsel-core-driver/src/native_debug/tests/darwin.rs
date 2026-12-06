@@ -9,7 +9,7 @@ fn darwin_archive_admits_and_links_against_the_kit() {
     use crate::foreign_archive::LinkArchives;
     use crate::tool_inputs::{LinkRecipe, RecipeFile, RecipeStat, Trust};
     use hirsel_core_ids::{ContentHash, DefPath};
-    use hirsel_core_ir::decode::Debit;
+    use hirsel_core_ir::decode::DecodeBudget;
     use hirsel_core_ir::release_recipe::{ForeignLeaf, ObjectRef};
     use hirsel_core_layout::{ObjectFormat, Target};
     use std::{path::PathBuf, process::Command};
@@ -41,7 +41,7 @@ fn darwin_archive_admits_and_links_against_the_kit() {
             &leaf,
             target,
             Some("libffi_laws-aarch64-apple-darwin.a"),
-            &Debit::unlimited(),
+            &DecodeBudget::fixture().debit(),
             || Ok(bytes),
         )
         .unwrap();

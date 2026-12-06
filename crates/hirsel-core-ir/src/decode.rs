@@ -64,6 +64,9 @@ impl From<DecodeError> for std::io::Error {
 
 pub type DecodeResult<T> = Result<T, DecodeError>;
 
+/// The decoder nesting every code format admits, bounding recursive decoder stack use.
+pub const NESTING: usize = 512;
+
 /// The limits of one decode attempt. The byte limit bounds the memory the
 /// attempt holds at once (launch.md "Admission", step 3): bytes are taken by a
 /// [`Debit`] for the allocation it funds and given back when that debit drops.
@@ -97,10 +100,46 @@ impl DecodeBudget {
         }
     }
 
+    /// The budget for decoding one object of `len` listed bytes under the format's
+    /// nesting limit. Each member, slot and count takes at least one byte of the
+    /// object, so its length bounds them; live bytes stay under the process allowance.
+    pub fn listed(len: usize) -> Self {
+        Self::new(DecodeLimits {
+            bytes: usize::MAX,
+            members: len,
+            slots: len,
+            depth: NESTING,
+            deadline: None,
+        })
+    }
+
+    /// A finite budget for test fixtures, generous enough for any fixture they build.
+    pub fn fixture() -> Self {
+        Self::new(DecodeLimits {
+            bytes: 4 << 30,
+            members: 1 << 26,
+            slots: 1 << 26,
+            depth: NESTING,
+            deadline: None,
+        })
+    }
+
+    /// The budget of a metered walk over a module this process built, which reads no
+    /// input: no limit applies to it.
+    pub(crate) fn built() -> Self {
+        Self::new(DecodeLimits {
+            bytes: usize::MAX,
+            members: usize::MAX,
+            slots: usize::MAX,
+            depth: usize::MAX,
+            deadline: None,
+        })
+    }
+
     /// A payer holding no bytes yet.
     pub fn debit(&self) -> Debit<'_> {
         Debit {
-            budget: Some(self),
+            budget: self,
             bytes: Cell::new(0),
         }
     }
@@ -165,20 +204,11 @@ impl DecodeBudget {
 /// new buffers until the old one is freed.
 #[must_use = "dropping a debit gives its bytes back"]
 pub struct Debit<'b> {
-    /// `None` for a payer no limit applies to, such as a local producer's.
-    budget: Option<&'b DecodeBudget>,
+    budget: &'b DecodeBudget,
     bytes: Cell<usize>,
 }
 
 impl<'b> Debit<'b> {
-    /// A payer that refuses nothing.
-    pub fn unlimited() -> Self {
-        Self {
-            budget: None,
-            bytes: Cell::new(0),
-        }
-    }
-
     /// Another payer on the same budget, for allocations with their own lifetime.
     pub fn scratch(&self) -> Debit<'b> {
         Debit {
@@ -191,7 +221,7 @@ impl<'b> Debit<'b> {
     /// A finite attempt shares its original debit serially so the first refusal
     /// keeps its exact cumulative usage and deadline.
     pub fn local_worker_limits(&self, bytes: usize) -> Option<DecodeLimits> {
-        let b = self.budget?;
+        let b = self.budget;
         (b.limit_bytes == usize::MAX
             && b.limit_members == usize::MAX
             && b.limit_slots == usize::MAX
@@ -207,7 +237,7 @@ impl<'b> Debit<'b> {
 
     /// Keep `other`'s bytes for as long as this payer.
     pub fn absorb(&self, other: Debit<'b>) {
-        debug_assert!(self.budget.map(std::ptr::from_ref) == other.budget.map(std::ptr::from_ref));
+        debug_assert!(std::ptr::eq(self.budget, other.budget));
         self.bytes.set(self.bytes.get() + other.bytes.replace(0));
     }
 
@@ -218,17 +248,17 @@ impl<'b> Debit<'b> {
 
     /// Live bytes currently held across the shared budget.
     pub fn used_bytes(&self) -> usize {
-        self.budget.map_or(0, DecodeBudget::used_bytes)
+        self.budget.used_bytes()
     }
 
     /// Peak live bytes observed across the shared budget.
     pub fn peak_bytes(&self) -> usize {
-        self.budget.map_or(0, DecodeBudget::peak_bytes)
+        self.budget.peak_bytes()
     }
 
-    /// Byte cap of the shared budget, or `usize::MAX` if unlimited.
+    /// Byte cap of the shared budget.
     pub fn limit_bytes(&self) -> usize {
-        self.budget.map_or(usize::MAX, DecodeBudget::limit_bytes)
+        self.budget.limit_bytes()
     }
 
     /// Return up to `amount` live bytes funded by this debit to the shared budget
@@ -247,42 +277,37 @@ impl<'b> Debit<'b> {
     }
 
     pub fn check(&self) -> DecodeResult<()> {
-        self.budget.map_or(Ok(()), DecodeBudget::check)
+        self.budget.check()
     }
 
     pub(crate) fn poll(&self) -> DecodeResult<()> {
-        self.budget.map_or(Ok(()), DecodeBudget::poll)
+        self.budget.poll()
     }
 
     pub fn check_depth(&self, depth: usize) -> DecodeResult<()> {
         self.poll()?;
-        if let Some(budget) = self.budget
-            && depth > budget.depth
-        {
+        if depth > self.budget.depth {
             return Err(DecodeError::Limit(DecodeLimit::Depth {
                 used: depth as u64,
-                limit: budget.depth as u64,
+                limit: self.budget.depth as u64,
             }));
         }
         Ok(())
     }
 
     pub fn charge_bytes(&self, amount: usize) -> DecodeResult<()> {
-        if let Some(budget) = self.budget {
-            budget.poll()?;
-            charge(&budget.bytes, budget.limit_bytes, amount, |used, limit| {
-                DecodeLimit::Bytes { used, limit }
-            })?;
-            self.bytes.set(self.bytes.get() + amount);
-            budget.record_peak();
-        }
+        let budget = self.budget;
+        budget.poll()?;
+        charge(&budget.bytes, budget.limit_bytes, amount, |used, limit| {
+            DecodeLimit::Bytes { used, limit }
+        })?;
+        self.bytes.set(self.bytes.get() + amount);
+        budget.record_peak();
         Ok(())
     }
 
     pub fn charge_members(&self, amount: usize) -> DecodeResult<()> {
-        let Some(budget) = self.budget else {
-            return Ok(());
-        };
+        let budget = self.budget;
         budget.poll()?;
         charge(
             &budget.members,
@@ -293,9 +318,7 @@ impl<'b> Debit<'b> {
     }
 
     pub fn charge_slots(&self, amount: usize) -> DecodeResult<()> {
-        let Some(budget) = self.budget else {
-            return Ok(());
-        };
+        let budget = self.budget;
         budget.poll()?;
         charge(&budget.slots, budget.limit_slots, amount, |used, limit| {
             DecodeLimit::Slots { used, limit }
@@ -345,9 +368,7 @@ impl<'b> Debit<'b> {
     }
 
     fn release(&self, amount: usize) {
-        let Some(budget) = self.budget else {
-            return;
-        };
+        let budget = self.budget;
         let held = self.bytes.get();
         assert!(amount <= held, "a debit gives back only bytes it holds");
         self.bytes.set(held - amount);

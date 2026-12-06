@@ -81,8 +81,13 @@ fn provenance_with_result(
     signatures: &[Signature],
     formal: Option<ValueId>,
 ) -> Vec<Vec<u32>> {
-    budget::provenance(b, signatures, formal, &crate::decode::Debit::unlimited())
-        .expect("unlimited budget never fails")
+    budget::provenance(
+        b,
+        signatures,
+        formal,
+        &crate::decode::DecodeBudget::built().debit(),
+    )
+    .expect("a walk over a built module is never refused")
 }
 
 /// What a pass that moves slots needs to know of them: each slot's use points
@@ -175,8 +180,8 @@ fn predecessors(b: &Body) -> Vec<Vec<Point>> {
 /// The first use of a slot on a path where its last `StorageLive` or
 /// `StorageDead` is a `StorageDead`, as (use point, slot).
 pub(crate) fn use_after_end(b: &Body, signatures: &[Signature]) -> Option<(Point, usize)> {
-    use_after_end_with_budget(b, signatures, &crate::decode::Debit::unlimited())
-        .expect("unlimited budget never fails")
+    use_after_end_with_budget(b, signatures, &crate::decode::DecodeBudget::built().debit())
+        .expect("a walk over a built module is never refused")
 }
 
 /// Merges slots of one declared type whose needed ranges never meet. A slot is

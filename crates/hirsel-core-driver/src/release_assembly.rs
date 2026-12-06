@@ -919,10 +919,14 @@ impl Publication {
                 store,
                 ObjectKind::Group,
                 &self.recipe.groups[0],
-                &Debit::unlimited(),
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
             )
             .unwrap();
-            let mut group = Group::decode(&frame, &Debit::unlimited()).unwrap();
+            let mut group = Group::decode(
+                &frame,
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap();
             assert_eq!(group.members.len(), 1);
             let Binding::Builtin(number) = &mut group.members[0].slots[builtin] else {
                 panic!("B4 expects the inline widening builtin");

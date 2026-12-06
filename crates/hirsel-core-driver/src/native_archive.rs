@@ -458,7 +458,7 @@ pub(super) fn archive(
         }
     }
     if !archives.is_empty() {
-        let mut symbols = foreign.definitions(&hirsel_core_ir::decode::Debit::unlimited())?;
+        let mut symbols = foreign.definitions(&foreign.listed_budget().debit())?;
         symbols.check_tool_inputs(&options.runtime, recipe)?;
         for object in std::iter::once(entry).chain(objects.iter().map(AsRef::as_ref)) {
             symbols.check_link_input(object, "the generated code")?;

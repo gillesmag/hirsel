@@ -153,7 +153,7 @@ fn foreign_link(
     clang: &Path,
 ) {
     use crate::foreign_archive::LinkArchives;
-    use hirsel_core_ir::decode::Debit;
+    use hirsel_core_ir::decode::DecodeBudget;
     use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ObjectRef};
     use hirsel_core_layout::OutputKind;
 
@@ -202,7 +202,7 @@ fn foreign_link(
             &leaf,
             target.triple(),
             archive.file_name().and_then(|name| name.to_str()),
-            &Debit::unlimited(),
+            &DecodeBudget::fixture().debit(),
             || Ok(bytes),
         )
         .unwrap();

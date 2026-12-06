@@ -6,7 +6,7 @@ fn shared_foreign_thunk_links_sealed_code_and_runs_from_each_backend() {
 fn shared_foreign_thunk_fixture(profile: bool) {
     use crate::code_store::ObjectKind;
     use crate::foreign_archive::LinkArchives;
-    use hirsel_core_ir::decode::Debit;
+    use hirsel_core_ir::decode::DecodeBudget;
     use hirsel_core_ir::release_recipe::{ForeignFunction, ForeignLeaf, ObjectRef};
     use hirsel_core_layout::ObjectFormat;
 
@@ -127,9 +127,14 @@ static const char abi[sizeof(ABI) - 1] = ABI;
     };
     let mut archives = LinkArchives::default();
     archives
-        .admit(archive, &leaf, target, None, &Debit::unlimited(), || {
-            Ok(bytes)
-        })
+        .admit(
+            archive,
+            &leaf,
+            target,
+            None,
+            &DecodeBudget::fixture().debit(),
+            || Ok(bytes),
+        )
         .unwrap();
     let mut module = hirsel_core_ir::text::parse(
         r#"

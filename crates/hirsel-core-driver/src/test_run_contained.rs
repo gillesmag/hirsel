@@ -171,7 +171,7 @@ fn stage_wasm_laws(law: &PackageLaw) {
 fn contained_apple_recipe_admits_macos_and_refuses_ios() {
     use crate::code_store::{CodeStore, ObjectKind};
     use crate::foreign_archive::contained;
-    use hirsel_core_ir::{decode::Debit, release_recipe::Recipe};
+    use hirsel_core_ir::{decode::DecodeBudget, release_recipe::Recipe};
     use hirsel_core_layout::Target;
     use hirsel_core_resolve::ForeignArchiveCapture;
 
@@ -191,7 +191,7 @@ fn contained_apple_recipe_admits_macos_and_refuses_ios() {
     let root = crate::native::recipe_build::parse_root(root.trim()).unwrap();
     let store = CodeStore::new(law.path("code-store"));
     let bytes = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
-    let recipe = Recipe::decode(&bytes, &Debit::unlimited()).unwrap();
+    let recipe = Recipe::decode(&bytes, &DecodeBudget::fixture().debit()).unwrap();
     assert_eq!(recipe.launch.target, mac);
     let [leaf] = recipe.foreign_modules.as_slice() else {
         panic!("expected wasm_laws")

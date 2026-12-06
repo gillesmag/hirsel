@@ -257,10 +257,13 @@ impl RetainedSites {
 pub fn retain(module: &Module, root: FuncId) -> (EncodedBody, Module) {
     let mut orders = Vec::new();
     let mut code = encode_with_orders(module, root, |order| orders.push(order));
-    // unbounded-ok: decodes the bytes encoded just above
-    let mut retained = decode_payload(&code.bytes, &Debit::unlimited(), None)
-        .expect("our own normal body decodes")
-        .0;
+    let mut retained = decode_payload(
+        &code.bytes,
+        &crate::decode::DecodeBudget::listed(code.bytes.len()).debit(),
+        None,
+    )
+    .expect("our own normal body decodes")
+    .0;
     retained.items.clone_from(&module.items);
     let mut functions = Numbers::default();
     for (&row, (function, order)) in code
@@ -323,10 +326,13 @@ pub fn retain(module: &Module, root: FuncId) -> (EncodedBody, Module) {
 
 /// Decode our own normal body bytes for assembly.
 pub fn assembly_module(bytes: &[u8]) -> Module {
-    // unbounded-ok: decodes bodies this process encoded
-    decode_payload(bytes, &Debit::unlimited(), None)
-        .expect("the producer's normal form is readable")
-        .0
+    decode_payload(
+        bytes,
+        &crate::decode::DecodeBudget::listed(bytes.len()).debit(),
+        None,
+    )
+    .expect("the producer's normal form is readable")
+    .0
 }
 
 pub(super) fn resolve_site(

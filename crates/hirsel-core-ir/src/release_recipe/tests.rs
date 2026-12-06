@@ -160,7 +160,7 @@ fn release_recipe_canonical_frame() {
     bytes.extend_from_slice(&[8; 32]);
     bytes.push(12);
     bytes.extend_from_slice(b"\x01\x02\x21\x22");
-    let decode = |bytes: &[u8]| Recipe::decode(bytes, &Debit::unlimited());
+    let decode = |bytes: &[u8]| Recipe::decode(bytes, &DecodeBudget::fixture().debit());
     assert_eq!(recipe.encode(), bytes);
     assert_eq!(decode(&bytes), Ok(recipe.clone()));
     let mut obsolete_body = bytes.clone();

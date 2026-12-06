@@ -3,7 +3,7 @@
 //! that would be absent from a single snapshot after initialization.
 use super::*;
 use crate::foreign_archive::LinkArchives;
-use hirsel_core_ir::decode::Debit;
+use hirsel_core_ir::decode::DecodeBudget;
 use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ObjectRef};
 use hirsel_core_layout::OutputKind;
 use std::io::Write;
@@ -81,7 +81,7 @@ fn audited_closures_match_traced_launch() {
                 &leaf,
                 target.triple(),
                 archive.file_name().and_then(|name| name.to_str()),
-                &Debit::unlimited(),
+                &DecodeBudget::fixture().debit(),
                 || Ok(bytes),
             )
             .unwrap();

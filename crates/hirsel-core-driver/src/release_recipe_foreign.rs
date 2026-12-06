@@ -247,12 +247,12 @@ impl CheckProduct {
                 leaf,
                 target,
                 Some(&row.path),
-                &Debit::unlimited(),
+                &hirsel_core_ir::decode::DecodeBudget::listed(row.bytes.len()).debit(),
                 || Ok(row.bytes.to_vec()),
             )?;
             selected.insert(object.hash, row);
         }
-        let mut symbols = sealed.definitions(&Debit::unlimited())?;
+        let mut symbols = sealed.definitions(&sealed.listed_budget().debit())?;
         if let Some((runtime, identity, link, _)) = link {
             let system = sealed.system_libraries();
             let recipe = sealed
@@ -356,13 +356,13 @@ impl CheckProduct {
                         leaf,
                         &options.target,
                         Some(&row.path),
-                        &Debit::unlimited(),
+                        &hirsel_core_ir::decode::DecodeBudget::listed(row.bytes.len()).debit(),
                         || Ok(row.bytes.to_vec()),
                     )?;
                 }
             }
         }
-        sealed.definitions(&Debit::unlimited())?;
+        sealed.definitions(&sealed.listed_budget().debit())?;
         Ok(modules)
     }
 

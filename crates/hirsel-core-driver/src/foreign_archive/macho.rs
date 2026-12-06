@@ -342,7 +342,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
             &module,
             target,
             Some("load.a"),
-            &Debit::unlimited(),
+            &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
         )
         .unwrap();
         assert_eq!(
@@ -360,9 +360,16 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
         };
         let prefix = |object| prefix_for(target, object);
         let admit_for = |target: &str, (bytes, object): (Vec<u8>, ObjectRef)| {
-            SealedArchive::open(bytes, object, &module, target, None, &Debit::unlimited())
-                .and_then(|archive| archive.check_headers(object, &leaf, target, None))
-                .map_err(|error| error.to_string())
+            SealedArchive::open(
+                bytes,
+                object,
+                &module,
+                target,
+                None,
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .and_then(|archive| archive.check_headers(object, &leaf, target, None))
+            .map_err(|error| error.to_string())
         };
         let admit = |built| admit_for(target, built);
         use hirsel_core_layout::Target;
@@ -523,7 +530,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
                     &leaf,
                     target,
                     Some("laws.a"),
-                    &Debit::unlimited(),
+                    &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
                     || Ok(bytes),
                 )
                 .unwrap();

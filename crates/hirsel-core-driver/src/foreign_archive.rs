@@ -2,7 +2,7 @@
 use crate::code_admission::AdmissionError;
 use crate::code_store::ObjectKind;
 use hirsel_core_ids::{ContentHash, DefPath};
-use hirsel_core_ir::decode::Debit;
+use hirsel_core_ir::decode::{Debit, DecodeBudget};
 use hirsel_core_ir::release_recipe::{ForeignCode, ForeignLeaf, ForeignTarget, ObjectRef};
 use hirsel_core_resolve::{ForeignArchiveCapture, ForeignModuleCapture};
 use object::read::archive::{ArchiveFile, ArchiveKind};
@@ -118,6 +118,15 @@ struct ArchiveRow {
 }
 
 impl LinkArchives {
+    /// The budget for reading these archives' definitions, bounded by their listed lengths.
+    pub(crate) fn listed_budget(&self) -> DecodeBudget {
+        let len = self
+            .0
+            .values()
+            .fold(0u64, |sum, staged| sum.saturating_add(staged.object.len));
+        DecodeBudget::listed(usize::try_from(len).unwrap_or(usize::MAX))
+    }
+
     pub(crate) fn link_recipe<'a>(
         &self,
         compiler: hirsel_core_ids::CompilerIdentity,
@@ -255,7 +264,7 @@ impl LinkArchives {
         if self.0.is_empty() {
             return Ok(());
         }
-        let mut symbols = self.definitions(&Debit::unlimited())?;
+        let mut symbols = self.definitions(&self.listed_budget().debit())?;
         symbols.check_tool_inputs(runtime, recipe)?;
         for input in inputs.iter() {
             symbols.check_link_input(&std::fs::read(input)?, "the generated code")?;

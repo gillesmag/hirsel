@@ -56,7 +56,7 @@ fn direct_foreign_build_writes_the_executed_programs_debug_bundle() {
 #[test]
 fn foreign_recipe_build_uses_only_selected_sealed_archive() {
     use crate::code_store::{CodeStore, ObjectKind};
-    use hirsel_core_ir::{decode::Debit, release_recipe::Recipe};
+    use hirsel_core_ir::{decode::DecodeBudget, release_recipe::Recipe};
 
     for engine in ["cranelift", "llvm"] {
         let law = PackageLaw::new();
@@ -152,7 +152,7 @@ pub fn main() -> Result[(), Exit] {
         assert!(run.stderr.is_empty(), "{run:?}");
         let root = crate::native::recipe_build::parse_root(&second).unwrap();
         let bytes = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
-        let mut recipe = Recipe::decode(&bytes, &Debit::unlimited()).unwrap();
+        let mut recipe = Recipe::decode(&bytes, &DecodeBudget::fixture().debit()).unwrap();
         assert!(
             recipe
                 .foreign_modules
@@ -185,7 +185,7 @@ pub fn main() -> Result[(), Exit] {
         // A grant can hold an archive pin without admitting its code to the image.
         let grant_only = crate::native::recipe_build::parse_root(&grant_only).unwrap();
         let bytes = std::fs::read(store.path(ObjectKind::Recipe, grant_only)).unwrap();
-        let grant_only_recipe = Recipe::decode(&bytes, &Debit::unlimited()).unwrap();
+        let grant_only_recipe = Recipe::decode(&bytes, &DecodeBudget::fixture().debit()).unwrap();
         assert_eq!(
             launch_lines(&grant_only_recipe, grant_only),
             [format!("{prefix}, not linked, recipe {grant_only}")]

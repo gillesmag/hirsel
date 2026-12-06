@@ -325,7 +325,8 @@ fn m5_requires_coherent_identities_and_signatures() {
 }
 
 fn annex(fixture: &Fixture, row: BodyRef) -> Annex {
-    let budget = Debit::unlimited();
+    let test_budget = hirsel_core_ir::decode::DecodeBudget::fixture();
+    let budget = test_budget.debit();
     let raw = &fixture.objects[&ObjectKey {
         kind: ObjectKind::Body,
         hash: row.body.hash,
@@ -672,7 +673,7 @@ fn m8_bounds_and_releases_every_reservation() {
                 listing,
                 None,
                 1,
-                &Debit::unlimited(),
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
             )
             .unwrap();
         fs::write(reservation.staged_path(staged).unwrap(), &content[..1]).unwrap();
@@ -706,7 +707,7 @@ fn m8_bounds_and_releases_every_reservation() {
                 listing,
                 None,
                 1,
-                &Debit::unlimited()
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit()
             )
             .is_ok(),
         "staging bytes can be reserved again"

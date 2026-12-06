@@ -28,7 +28,7 @@ b5:
 }
 "#;
     let missing = load("unpaid iteration", source);
-    let result = wf::module_with_budget(&missing, &decode::Debit::unlimited());
+    let result = wf::module_with_budget(&missing, &crate::decode::DecodeBudget::fixture().debit());
     assert!(matches!(result, Err(wf::Error::Invalid(_))), "{result:?}");
     let paid = source.replace("b4:\n  jump", "b4:\n  step\n  jump");
     wf::module(&load("paid iterations", &paid)).unwrap();
@@ -54,7 +54,7 @@ b2:
 }
 "#;
     let missing = load("unpaid call", source);
-    let result = wf::module_with_budget(&missing, &decode::Debit::unlimited());
+    let result = wf::module_with_budget(&missing, &crate::decode::DecodeBudget::fixture().debit());
     assert!(matches!(result, Err(wf::Error::Invalid(_))), "{result:?}");
     let paid = source.replace("  call f0", "  step\n  call f0");
     wf::module(&load("paid call", &paid)).unwrap();
@@ -102,7 +102,7 @@ b3:
         let bad = load("repeat", &source.replace(old, new));
         assert!(
             matches!(
-                wf::module_with_budget(&bad, &decode::Debit::unlimited()),
+                wf::module_with_budget(&bad, &crate::decode::DecodeBudget::fixture().debit()),
                 Err(wf::Error::Invalid(_))
             ),
             "{old}"
@@ -114,13 +114,13 @@ b3:
     ] {
         let valid = load("paid scalar repeat", &paid);
         for verify in [wf::metering_with_budget, wf::metering_strict_with_budget] {
-            verify(&valid, &decode::Debit::unlimited()).unwrap();
+            verify(&valid, &crate::decode::DecodeBudget::fixture().debit()).unwrap();
             let short = load(
                 "underpaid scalar repeat",
                 &paid.replace("const 4104", "const 4096"),
             );
             assert!(
-                matches!(verify(&short, &decode::Debit::unlimited()), Err(wf::Error::Invalid(ref why)) if why.contains("precharge"))
+                matches!(verify(&short, &crate::decode::DecodeBudget::fixture().debit()), Err(wf::Error::Invalid(ref why)) if why.contains("precharge"))
             );
         }
     }
@@ -131,7 +131,7 @@ fn sum_to_requires_its_user_loop_charge() {
     let sample = include_str!("../../samples/control.core");
     wf::module(&load("sum_to", sample)).unwrap();
     let unpaid = load("sum_to", &sample.replace("  step\n", ""));
-    let result = wf::module_with_budget(&unpaid, &decode::Debit::unlimited());
+    let result = wf::module_with_budget(&unpaid, &crate::decode::DecodeBudget::fixture().debit());
     assert!(matches!(result, Err(wf::Error::Invalid(_))), "{result:?}");
 
     let mut counted = load("count", include_str!("../../samples/steps.core"));
@@ -139,7 +139,7 @@ fn sum_to_requires_its_user_loop_charge() {
     // The planner's two window operations bypass the source metering law,
     // so canonical CoreIR must not carry them.
     assert!(matches!(
-        wf::module_with_budget(&counted, &decode::Debit::unlimited()),
+        wf::module_with_budget(&counted, &crate::decode::DecodeBudget::fixture().debit()),
         Err(wf::Error::Invalid(ref why)) if why.contains("step window operation")
     ));
     let refused = |m: &Module| wf::specialized_module(m).unwrap_err().contains("step room");
@@ -307,7 +307,10 @@ b3:
 }
 "#;
     let verify = |s: &str| {
-        wf::metering_strict_with_budget(&load("byte fill", s), &decode::Debit::unlimited())
+        wf::metering_strict_with_budget(
+            &load("byte fill", s),
+            &crate::decode::DecodeBudget::fixture().debit(),
+        )
     };
     verify(source).unwrap();
     assert!(matches!(
@@ -325,7 +328,8 @@ b3:
         .replace("lt v6, v1", "lt v6, v11");
     let fixture = load("locally read count", &loaded);
     wf::specialized_module(&fixture).unwrap();
-    wf::metering_strict_with_budget(&fixture, &decode::Debit::unlimited()).unwrap();
+    wf::metering_strict_with_budget(&fixture, &crate::decode::DecodeBudget::fixture().debit())
+        .unwrap();
     for (forged, why) in [
         // The same word, read again after the charge, can hold anything.
         (
@@ -346,7 +350,7 @@ b3:
         // stores and so leaves the scalar cycle rule.
         for verify in [wf::metering_with_budget, wf::metering_strict_with_budget] {
             assert!(
-                matches!(verify(&fixture, &decode::Debit::unlimited()), Err(wf::Error::Invalid(ref e)) if e.contains("precharge")),
+                matches!(verify(&fixture, &crate::decode::DecodeBudget::fixture().debit()), Err(wf::Error::Invalid(ref e)) if e.contains("precharge")),
                 "{why}"
             );
         }
@@ -391,7 +395,7 @@ b3:
     let strict = |s: &str| {
         let module = load("aggregate repeat", s);
         wf::specialized_module(&module).unwrap();
-        wf::metering_strict_with_budget(&module, &decode::Debit::unlimited())
+        wf::metering_strict_with_budget(&module, &crate::decode::DecodeBudget::fixture().debit())
     };
     strict(source).unwrap();
     // 513 pairs of 16 logical bytes; one element short of the debit.
@@ -437,7 +441,7 @@ b3:
     let strict = |s: &str| {
         let module = load("dynamic fill", s);
         wf::specialized_module(&module).unwrap();
-        wf::metering_strict_with_budget(&module, &decode::Debit::unlimited())
+        wf::metering_strict_with_budget(&module, &crate::decode::DecodeBudget::fixture().debit())
     };
     strict(source).unwrap();
     for forged in [
@@ -480,7 +484,7 @@ b3:
     for verify in [wf::metering_with_budget, wf::metering_strict_with_budget] {
         let result = verify(
             &load("zero-sized repeat", source),
-            &decode::Debit::unlimited(),
+            &crate::decode::DecodeBudget::fixture().debit(),
         );
         assert!(
             matches!(result, Err(wf::Error::Invalid(ref why)) if why.contains("cycle")),
@@ -493,7 +497,7 @@ b3:
             .replace("  jump b1(v8)\n", "  unreachable\n");
         verify(
             &load("dropped repeat", &dropped),
-            &decode::Debit::unlimited(),
+            &crate::decode::DecodeBudget::fixture().debit(),
         )
         .unwrap();
     }
@@ -516,14 +520,21 @@ b0(v0: ptr, v1: u64):
 }
 "#;
     for verify in [wf::metering_with_budget, wf::metering_strict_with_budget] {
-        verify(&load("clear", source), &decode::Debit::unlimited()).unwrap();
+        verify(
+            &load("clear", source),
+            &crate::decode::DecodeBudget::fixture().debit(),
+        )
+        .unwrap();
         for bad in [
             source.replace("  call rt.work_steps g1 (v1, v3, v2)\n", ""),
             source.replace("  return", "  call rt.zero_bytes g2 (v0, v0, v1)\n  return"),
             source.replace("(v1, v3, v2)", "(v2, v3, v2)"),
         ] {
             assert!(matches!(
-                verify(&load("clear", &bad), &decode::Debit::unlimited()),
+                verify(
+                    &load("clear", &bad),
+                    &crate::decode::DecodeBudget::fixture().debit()
+                ),
                 Err(wf::Error::Invalid(_))
             ));
         }
@@ -553,7 +564,10 @@ b0(v0: bool):
 }
 "#;
     let verify = |s: &str| {
-        wf::metering_strict_with_budget(&load("mutual calls", s), &decode::Debit::unlimited())
+        wf::metering_strict_with_budget(
+            &load("mutual calls", s),
+            &crate::decode::DecodeBudget::fixture().debit(),
+        )
     };
     assert!(matches!(verify(source), Err(wf::Error::Invalid(_))));
     verify(&source.replace("  call f0", "  step\n  call f0")).unwrap();
@@ -579,7 +593,10 @@ b0(v0: ptr, v1: ptr):
 }
 "#;
     let verify = |s: &str| {
-        wf::metering_strict_with_budget(&load("SHA-1 block count", s), &decode::Debit::unlimited())
+        wf::metering_strict_with_budget(
+            &load("SHA-1 block count", s),
+            &crate::decode::DecodeBudget::fixture().debit(),
+        )
     };
     verify(source).unwrap();
     for invalid in [
@@ -625,7 +642,7 @@ b3:
     let verify = |s: &str| {
         let m = load("slot cursor", s);
         wf::specialized_module(&m).unwrap();
-        wf::metering_strict_with_budget(&m, &decode::Debit::unlimited())
+        wf::metering_strict_with_budget(&m, &crate::decode::DecodeBudget::fixture().debit())
     };
     verify(source).unwrap();
     verify(
@@ -750,7 +767,7 @@ b7:
         wf::specialized_module(&m).unwrap();
         wf::metering::metering_checks_with_budget(
             &m,
-            &decode::Debit::unlimited(),
+            &crate::decode::DecodeBudget::fixture().debit(),
             wf::metering::Checks {
                 cycles: wf::metering::Cycles::Local,
                 ..wf::metering::Checks::NONE
@@ -822,7 +839,7 @@ b6:
     let strict = |source: &str| {
         let module = load("prepaid phases", source);
         wf::specialized_module(&module).unwrap();
-        wf::metering_strict_with_budget(&module, &decode::Debit::unlimited())
+        wf::metering_strict_with_budget(&module, &crate::decode::DecodeBudget::fixture().debit())
     };
     strict(source).unwrap();
     for (why, bad) in [

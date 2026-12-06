@@ -346,9 +346,13 @@ impl Module {
 
     /// The closure of row `root` at the requested [`ClosureKind`].
     pub fn closure_with_kind(&self, root: TypeId, kind: ClosureKind) -> Closure {
-        let order =
-            // unbounded-ok: walks a module this process built
-            ClosureOrder::build(self, root, kind, &Debit::unlimited()).expect("unmetered closure");
+        let order = ClosureOrder::build(
+            self,
+            root,
+            kind,
+            &crate::decode::DecodeBudget::built().debit(),
+        )
+        .expect("a walk over a built module is never refused");
         let hook = |f: FuncRef| {
             let f = &self.functions[f.0 as usize];
             let key = &self.instances[f.instance.index()];

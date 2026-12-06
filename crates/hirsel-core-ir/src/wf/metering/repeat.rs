@@ -296,7 +296,8 @@ fn repeat_shape(
 
 /// One fixed scalar fill whose sole entry is the jump from `pre`.
 pub(crate) fn fixed_fill(m: &Module, b: &Body, pre: usize) -> Option<(usize, u64)> {
-    let budget = Debit::unlimited();
+    let built = crate::decode::DecodeBudget::built();
+    let budget = built.debit();
     let facts = bulk::Facts::new(b, &budget).ok()?;
     let mut layouts = Layouts::new(&budget);
     let Terminator::Jump(e) = b.terminators[pre] else {

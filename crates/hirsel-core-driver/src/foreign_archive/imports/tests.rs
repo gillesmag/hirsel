@@ -4,7 +4,7 @@ use crate::foreign_archive::LinkArchives;
 use crate::tool_inputs::{LinkEditor, LinkRecipe, SystemInputs};
 use hirsel_core_ids::{ContentHash, DefPath, ForeignThread};
 use hirsel_core_ir::Identity;
-use hirsel_core_ir::decode::Debit;
+use hirsel_core_ir::decode::DecodeBudget;
 use hirsel_core_ir::release_recipe::{
     ForeignCode, ForeignFunction, ForeignLeaf, ForeignTarget, ObjectRef,
 };
@@ -46,7 +46,7 @@ fn append_archive(
         &leaf,
         target,
         Some(file),
-        &Debit::unlimited(),
+        &DecodeBudget::fixture().debit(),
         || Ok(bytes),
     )?;
     staged.append_link_inputs(&mut Vec::new(), &[], runtime, recipe)

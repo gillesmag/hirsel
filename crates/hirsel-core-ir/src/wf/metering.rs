@@ -85,7 +85,7 @@ impl Checks {
 }
 
 pub fn module(m: &Module) -> R {
-    module_with_budget(m, &Debit::unlimited()).map_err(|e| e.to_string())
+    module_with_budget(m, &crate::decode::DecodeBudget::built().debit()).map_err(|e| e.to_string())
 }
 
 /// Verify canonical CoreIR with the metering laws active at admission.
@@ -130,7 +130,8 @@ pub fn specialized_module(m: &Module) -> R {
 
 /// Recheck a separately emitted unit against its resolved dependency contracts.
 pub fn specialized_unit(m: &Module, imported: &crate::extent::ViewImports) -> R {
-    structural(m, &Debit::unlimited(), true).map_err(|e| e.to_string())?;
+    structural(m, &crate::decode::DecodeBudget::built().debit(), true)
+        .map_err(|e| e.to_string())?;
     for b in m.functions.iter().filter_map(|f| f.body.as_ref()) {
         if residue::loops::has_window(b) {
             residue::loops::verify(m, b)?;
@@ -350,7 +351,7 @@ mod tests {
                 check(&module, &budget.debit(), checks),
                 Err(Error::Limit(DecodeLimit::Bytes { limit: 1, .. }))
             ));
-            check(&module, &Debit::unlimited(), checks).unwrap();
+            check(&module, &DecodeBudget::fixture().debit(), checks).unwrap();
         }
     }
 }

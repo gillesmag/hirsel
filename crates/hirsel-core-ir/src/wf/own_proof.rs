@@ -15,7 +15,7 @@
 //! A body the model cannot express, or one the checker refuses before or beside the
 //! analysis, is listed with the reason.
 
-use crate::decode::Debit;
+use crate::decode::DecodeBudget;
 use crate::wf::own::{self, Act, Own};
 use crate::wf::own_names::{Layouts, Pl, covers, ptr_args, step};
 use crate::{AddressBase, AddressId, Arg, Body, EdgeId, Inst, Module, Terminator, ValueId};
@@ -146,7 +146,8 @@ fn ident(case: &str) -> String {
 
 fn lower(module: &Module) -> Result<Lowered, String> {
     let checked = crate::wf::module(module);
-    let budget = Debit::unlimited();
+    let test_budget = DecodeBudget::fixture();
+    let budget = test_budget.debit();
     let mut layouts = Layouts::new(module, &budget);
     let mut found = None;
     for function in &module.functions {

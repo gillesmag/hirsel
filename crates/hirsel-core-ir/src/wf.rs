@@ -6,7 +6,7 @@
 //! slot's contents follows a write on every path (a drop flag counting as one). It
 //! does not check limit-scope balance.
 
-use crate::decode::{Debit, DecodeLimit};
+use crate::decode::{Debit, DecodeBudget, DecodeLimit};
 use crate::*;
 
 mod available;
@@ -413,7 +413,7 @@ impl Ctx<'_> {
 }
 
 pub fn body(m: &Module, sig: &Signature, b: &Body) -> R {
-    body_with_budget(m, sig, b, &Debit::unlimited()).map_err(|e| e.to_string())
+    body_with_budget(m, sig, b, &DecodeBudget::built().debit()).map_err(|e| e.to_string())
 }
 
 pub fn body_with_budget(

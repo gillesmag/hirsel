@@ -9,7 +9,7 @@ fn sealed_foreign_archives_check_pin_object_features_and_abi() {
     };
     use hirsel_core_ids::DefPath;
     use hirsel_core_ir::Identity;
-    use hirsel_core_ir::decode::Debit;
+    use hirsel_core_ir::decode::DecodeBudget;
     use hirsel_core_ir::release_recipe::{ForeignFunction, ForeignLeaf, ObjectRef};
 
     let target = "x86_64-unknown-linux-gnu";
@@ -24,7 +24,7 @@ fn sealed_foreign_archives_check_pin_object_features_and_abi() {
             &module,
             target,
             None,
-            &Debit::unlimited(),
+            &DecodeBudget::fixture().debit(),
         )
     };
     let prefix = |hash: ContentHash| {
@@ -123,7 +123,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
             &leaf,
             target,
             Some("laws.a"),
-            &Debit::unlimited(),
+            &DecodeBudget::fixture().debit(),
             || Ok(std::fs::read(&archive_path)?),
         )
         .unwrap();
@@ -146,7 +146,7 @@ static const char abi[sizeof("hfl_touch stack () -> i32\n") - 1] = "hfl_touch st
                 &[],
             ),
         ],
-        &Debit::unlimited(),
+        &DecodeBudget::fixture().debit(),
     )
     .unwrap();
     let (second, second_object) = build_source(
@@ -185,7 +185,7 @@ static const char abi[sizeof("hfl_other stack () -> i32\n") - 1] = "hfl_other st
                 &[],
             ),
         ],
-        &Debit::unlimited(),
+        &DecodeBudget::fixture().debit(),
     )
     .err()
     .unwrap();

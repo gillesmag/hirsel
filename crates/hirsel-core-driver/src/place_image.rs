@@ -2,6 +2,7 @@
 use super::*;
 use crate::code_admission::limits::local_admission_limits;
 use crate::native::module::{activation, baseline_fma};
+use hirsel_core_ir::decode::Debit;
 use hirsel_mod::EntryRole;
 use hirsel_native_link::module_link;
 

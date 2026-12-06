@@ -71,13 +71,16 @@ impl ReleaseFixture {
                 annex.1 = Some(vec![]);
                 annex.2 = Some(U8_ERROR_DESCRIPTION.to_vec());
             }
-            let decoded =
-                normal::decode(&body.bytes, &hirsel_core_ir::decode::Debit::unlimited()).unwrap();
+            let decoded = normal::decode(
+                &body.bytes,
+                &hirsel_core_ir::decode::DecodeBudget::fixture().debit(),
+            )
+            .unwrap();
             let mut ids = Vec::new();
             for i in 0..decoded.slots.len() {
                 ids.push(
                     decoded
-                        .slot_identity(i, &hirsel_core_ir::decode::Debit::unlimited())
+                        .slot_identity(i, &hirsel_core_ir::decode::DecodeBudget::fixture().debit())
                         .unwrap(),
                 );
             }

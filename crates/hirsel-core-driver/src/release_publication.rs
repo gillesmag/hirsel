@@ -10,7 +10,6 @@ use crate::foreign_archive::{LinkArchives, archive_ref, contained, recipe_code, 
 use hirsel_core_ir::{
     FuncId,
     address::{Binding, Group, Member, builtin_semantics_number},
-    decode::Debit,
     normal::{self, Annex, ExportDeclaration},
     release_recipe::{
         self as wire, BodyRef, Export, ForeignFunction, ForeignLeaf, GrantBinding, GrantKind,
@@ -556,7 +555,7 @@ impl CheckProduct {
                     options.compiler,
                     &launch.target,
                     digest,
-                    &Debit::unlimited(),
+                    &crate::code_admission::limits::local_budget().debit(),
                 )?;
                 let mut added = false;
                 for (&hash, body) in &bodies {

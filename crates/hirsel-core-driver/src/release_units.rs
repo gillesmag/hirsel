@@ -377,7 +377,10 @@ impl CheckProduct {
 
 /// A group frame's inline row, or none when it is a group object.
 fn classify(hash: ContentHash, bytes: &[u8]) -> io::Result<Option<wire::InlineGroup>> {
-    let decoded = Group::decode(bytes, &Debit::unlimited())
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let decoded = Group::decode(
+        bytes,
+        &hirsel_core_ir::decode::DecodeBudget::listed(bytes.len()).debit(),
+    )
+    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     Ok(wire::InlineGroup::from_group(hash, &decoded))
 }

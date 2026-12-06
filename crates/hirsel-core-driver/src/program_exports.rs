@@ -153,8 +153,7 @@ fn placement(product: &CheckProduct, entry: &DefPath) -> io::Result<Option<Place
         module,
         root,
         |p| product.index.supplied_by_toolchain(p),
-        // unbounded-ok: walks the check product's in-memory module
-        &hirsel_core_ir::decode::Debit::unlimited(),
+        &crate::code_admission::limits::local_budget().debit(),
     )
     .map_err(|reason| io::Error::other(format!("Serve placement: {reason:?}")))?;
     let Some([registration, schema, factory]) = descriptors else {

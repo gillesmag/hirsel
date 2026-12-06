@@ -337,7 +337,7 @@ fn foreign_publication_pins_grants_and_walks_only_reached_functions() {
     use crate::code_admission::{NativeSemantics, admit_local, limits::local_admission_limits};
     use crate::code_store::{CodeStore, ObjectKind};
     use hirsel_compiler_id::IDENTITY;
-    use hirsel_core_ir::decode::Debit;
+    use hirsel_core_ir::decode::DecodeBudget;
     use hirsel_core_ir::release_recipe::{GrantKind, Recipe};
     use sha2::{Digest, Sha256};
 
@@ -414,7 +414,7 @@ pub fn free(f: Foreign[main.I], take p: foreign.Ptr[main.Obj]) waits\n",
         ]));
         let root = crate::native::recipe_build::parse_root(root.trim()).unwrap();
         let recipe = std::fs::read(store.path(ObjectKind::Recipe, root)).unwrap();
-        let recipe = Recipe::decode(&recipe, &Debit::unlimited()).unwrap();
+        let recipe = Recipe::decode(&recipe, &DecodeBudget::fixture().debit()).unwrap();
         (root, recipe)
     };
 

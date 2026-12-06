@@ -2,7 +2,7 @@ use super::*;
 use crate::{source::SourceMap, text, wf};
 
 fn decode(bytes: &[u8]) -> DecodeResult<Module> {
-    super::decode(bytes, &Debit::unlimited()).map(|body| body.module)
+    super::decode(bytes, &crate::decode::DecodeBudget::fixture().debit()).map(|body| body.module)
 }
 
 fn checked(source: &str) -> Module {
@@ -166,7 +166,12 @@ fn hints_only_change_the_annex() {
         );
         let bytes = annex.encode();
         let decoded_body = round_trip(&b);
-        let decoded = Annex::decode(&bytes, &decoded_body, &Debit::unlimited()).unwrap();
+        let decoded = Annex::decode(
+            &bytes,
+            &decoded_body,
+            &crate::decode::DecodeBudget::fixture().debit(),
+        )
+        .unwrap();
         assert_eq!(decoded.encode(), bytes);
         let facts = decoded.0[0].as_ref().unwrap();
         assert_eq!(facts.cold_calls, vec![hint == 1]);
@@ -368,8 +373,13 @@ fn explicit_closure_tuples_preserve_published_identity() {
         closure.hash.0.as_slice(),
         hex("9debaf6b4ea25b29f5812ee89b1043a97472e3787299e459bf95c5ee563c5254")
     );
-    let projected =
-        metered_closure_hash(&module, TypeId(0), ClosureKind::Full, &Debit::unlimited()).unwrap();
+    let projected = metered_closure_hash(
+        &module,
+        TypeId(0),
+        ClosureKind::Full,
+        &crate::decode::DecodeBudget::fixture().debit(),
+    )
+    .unwrap();
     assert_eq!(projected, closure.hash);
 }
 
@@ -507,13 +517,23 @@ fn source_position_changes_only_the_matching_annex() {
     assert_eq!((line(&sites_a), line(&sites_b)), (1, 2));
     let decoded = round_trip(&b);
     assert_eq!(
-        Annex::decode(&sites_b.encode(), &decoded, &Debit::unlimited()).unwrap(),
+        Annex::decode(
+            &sites_b.encode(),
+            &decoded,
+            &crate::decode::DecodeBudget::fixture().debit()
+        )
+        .unwrap(),
         sites_b
     );
     let mut wrong = sites_b;
     wrong.0[0].as_mut().unwrap().cold_calls.clear();
     assert!(
-        Annex::decode(&wrong.encode(), &decoded, &Debit::unlimited()).is_err(),
+        Annex::decode(
+            &wrong.encode(),
+            &decoded,
+            &crate::decode::DecodeBudget::fixture().debit()
+        )
+        .is_err(),
         "annex must cover the body's calls"
     );
 }
@@ -577,8 +597,12 @@ fn every_written_annex_decodes_with_or_without_its_sources() {
             retained_annex(&retained, &sources),
             RetainedSites::take(retained).annex(&sources),
         ] {
-            let read = Annex::decode(&annex.encode(), &decoded, &Debit::unlimited())
-                .expect("the writer's annex decodes against its body");
+            let read = Annex::decode(
+                &annex.encode(),
+                &decoded,
+                &crate::decode::DecodeBudget::fixture().debit(),
+            )
+            .expect("the writer's annex decodes against its body");
             let function = read.0[0].as_ref().unwrap();
             assert_eq!(function.decisions[0], decided, "a decision needs a site");
         }
