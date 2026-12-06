@@ -316,7 +316,7 @@ pub fn rotate(
     match conn.receive(state.written) {
         Ok(Written) => Ok(false),
         Ok(WriteFailed(e)) => {
-            // try_send-drop-ok: puts back the terminal notice just taken; the worker has ended, so its slot is free
+            // try_send-drop-ok: puts back the terminal notice just taken; the worker sends no notice after it, so its slot is free
             let _ = conn.try_send(state.written_send, WriteFailed(e))
             Ok(true)
         },
