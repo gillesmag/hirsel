@@ -4057,7 +4057,10 @@ helper's names, the operator's `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT
 `AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
 `AWS_CREDENTIAL_EXPIRATION` and `HIRSEL_FLEET_RECOVERY_RECIPIENT`. The Bucket helpers it
 starts are helpers and never see those names: one that needs the sealed credential
-receives it through a scoped credential pipe. So an operator credential in the launcher's
+receives it through a scoped credential pipe. The Fleet controller is a helper too: the
+launcher reads the `fleet.bucket.*` settings from its own environment and hands every
+controller setting over as an argument, and its bucket and every credential as secret
+rights, never as a name ([fleet](fleet.md) FLT-4 "The controller process"). So an operator credential in the launcher's
 environment reaches no child unless a list names it or the child's `Env` grant covers it:
 an `Env` grant reads the launcher's own environment, every name in it but the reserved ones
 below, so `Env=*` hands an application whatever else the launcher inherited. An image that

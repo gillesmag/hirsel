@@ -138,18 +138,48 @@ pub(super) fn bucket_rights(
     state: &Path,
 ) -> io::Result<Vec<SecretRight>> {
     let credentials = credentials.ok_or_else(|| io::Error::other("NoCredentials"))?;
-    let mut records = vec![
-        text(FLEET_SEAT, SEAT_ENDPOINT, "text", &seat.endpoint),
-        text(FLEET_SEAT, SEAT_REGION, "text", &seat.region),
-        text(FLEET_SEAT, SEAT_BUCKET, "text", &seat.bucket),
-        text(FLEET_SEAT, SEAT_PREFIX, "text", &seat.prefix),
-    ];
-    records.extend(bucket_records(
-        FLEET_SEAT,
+    seat_records(
+        [&seat.endpoint, &seat.region, &seat.bucket, &seat.prefix],
         &credentials.name,
         crate::sealed_store::Vault::at(state).resolve(&credentials.name)?,
-        &seat.endpoint,
         resolver,
+    )
+}
+
+/// The Fleet controller's bucket (docs/operator-settings.md `fleet.bucket.*`) as the same
+/// bucket rights a seat holds: its coordinates, Net and credential. None without a bucket.
+pub(super) fn controller_rights(
+    state: &Path,
+    resolver: &mut Ceiling,
+) -> Result<Vec<SecretRight>, Box<dyn std::error::Error>> {
+    let Some(bucket) = crate::operator_cli::fleet_bucket::controller_bucket(state)? else {
+        return Ok(Vec::new());
+    };
+    let [endpoint, region, name, prefix] = &bucket.fields;
+    Ok(seat_records(
+        [endpoint, region, name, prefix],
+        bucket.source,
+        bucket.material,
+        resolver,
+    )?)
+}
+
+/// A bucket's rights in the seat's set: its endpoint, region, bucket and prefix as text,
+/// then its Net and credential.
+fn seat_records(
+    [endpoint, region, bucket, prefix]: [&str; 4],
+    name: &str,
+    material: hirsel_core_net::host_envelope::PrivateBytes,
+    resolver: &mut Ceiling,
+) -> io::Result<Vec<SecretRight>> {
+    let mut records = vec![
+        text(FLEET_SEAT, SEAT_ENDPOINT, "text", endpoint),
+        text(FLEET_SEAT, SEAT_REGION, "text", region),
+        text(FLEET_SEAT, SEAT_BUCKET, "text", bucket),
+        text(FLEET_SEAT, SEAT_PREFIX, "text", prefix),
+    ];
+    records.extend(bucket_records(
+        FLEET_SEAT, name, material, endpoint, resolver,
     )?);
     Ok(records)
 }

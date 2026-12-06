@@ -43,10 +43,13 @@ impl Bootstrap {
         }
     }
 
+    /// Appends the control Store bootstrap to `cmd`'s arguments: the control prefix's
+    /// endpoint, region, bucket and prefix, and the expected StoreId's high and low words.
+    /// The writer credential is the returned right, never an argument.
     pub(crate) fn configure(&self, cmd: &mut Command, state: &Path) -> Result<SecretRight, Error> {
-        self.coordinates.configure(cmd, "HIRSEL_CONTROL");
-        cmd.env("HIRSEL_CONTROL_STORE_HI", self.store[0].to_string())
-            .env("HIRSEL_CONTROL_STORE_LO", self.store[1].to_string());
+        cmd.args(self.coordinates.arguments())
+            .arg(self.store[0].to_string())
+            .arg(self.store[1].to_string());
         Ok(SecretRight {
             label: secret_rights::label(ENTRY_CRED, 0),
             policy: "kdf".into(),

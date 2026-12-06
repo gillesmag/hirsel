@@ -441,7 +441,7 @@ fn encode_dns_grant(
 }
 
 /// Bind the optional steering file before starting the controller. Only the public
-/// configuration is appended to its arguments.
+/// configuration is appended to its arguments, as one argument that is empty without a file.
 pub(crate) fn fleet_dns(
     state: &std::path::Path,
     command: &mut std::process::Command,
@@ -455,7 +455,10 @@ pub(crate) fn fleet_dns(
     let path = directory.join("dns.hcfg");
     let file = match File::open(&path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            command.arg("");
+            return Ok(None);
+        }
         Err(e) => return Err(format!("{}: {e}", path.display()).into()),
     };
     let bytes = hirsel_config_schema::read_bounded(file)?;

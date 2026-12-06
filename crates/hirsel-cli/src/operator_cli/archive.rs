@@ -228,6 +228,17 @@ impl Coordinates {
         Ok(())
     }
 
+    /// The coordinates as a child's arguments: endpoint, region, bucket and prefix. An
+    /// endpoint with no canonical spelling is empty, which the child refuses.
+    pub(super) fn arguments(&self) -> [String; 4] {
+        [
+            canonical_endpoint(&self.endpoint).unwrap_or_default(),
+            self.region.clone(),
+            self.bucket.clone(),
+            self.prefix.clone(),
+        ]
+    }
+
     pub(super) fn configure(&self, cmd: &mut std::process::Command, prefix: &str) {
         // Namespace comparisons use these coordinates too. Equivalent endpoint
         // spellings must identify the same bucket before any child reservation.

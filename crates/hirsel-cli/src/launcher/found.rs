@@ -18,6 +18,7 @@ use super::{
     secret_rights::SecretDelivery,
     spawn, wait_pid,
 };
+use hirsel_core_net::secret_rights::SecretRight;
 
 #[cfg(test)]
 mod laws;
@@ -132,10 +133,33 @@ pub(super) struct Controller {
     seal: super::control_session::Conn,
     vault: crate::sealed_store::Vault,
 }
-/// The controller `helper`'s command: a helper's environment. The controller's
-/// recovery recipient, services and descriptors are its start's.
-pub(super) fn command(helper: &Path) -> Command {
-    crate::child_env::command(helper, crate::child_env::Kind::Helper)
+/// The controller `helper`'s command and the secret rights it carries (docs/spec/fleet.md
+/// "Controller settings"): a helper's environment, which holds no setting. The arguments,
+/// each in its place and empty when unset, are LISTEN, the DNS steering, the Fleet worker
+/// recovery recipient and, for the restricted controller (`shared`), whether it serves the
+/// founder and its control Store bootstrap. The Fleet bucket and every credential are rights.
+pub(super) fn command(
+    helper: &Path,
+    state: &Path,
+    listen: &str,
+    shared: Option<(&crate::operator_cli::control_bucket::Bootstrap, bool)>,
+    resolver: &mut hirsel_launch::resolver::Ceiling,
+) -> Result<(Command, Vec<SecretRight>), Error> {
+    let mut cmd = crate::child_env::command(helper, crate::child_env::Kind::Helper);
+    cmd.arg(listen);
+    let mut rights = Vec::new();
+    rights.extend(crate::launch_settings::fleet_dns(state, &mut cmd)?);
+    cmd.arg(if state.join("sealed/host").try_exists()? {
+        hirsel_core_ids::hex::encode(&crate::sealed_store::Vault::at(state).recovery_recipient()?)
+    } else {
+        String::new()
+    });
+    if let Some((shared, serves_founder)) = shared {
+        cmd.arg(if serves_founder { "1" } else { "0" });
+        rights.push(shared.configure(&mut cmd, state)?);
+    }
+    rights.extend(super::seat::controller_rights(state, resolver)?);
+    Ok((cmd, rights))
 }
 
 impl Controller {
@@ -157,16 +181,15 @@ impl Controller {
         } else {
             "fleet_control"
         })?;
-        let mut cmd = command(&helper);
-        cmd.arg(listen);
+        let mut services = hirsel_launch::services(&helper)?;
+        let (mut cmd, rights) = command(
+            &helper,
+            state,
+            listen,
+            shared.as_ref().map(|shared| (shared, serves_founder)),
+            &mut services.resolver,
+        )?;
         let vault = crate::sealed_store::Vault::at(state);
-        if state.join("sealed/host").try_exists()? {
-            cmd.env(
-                "HIRSEL_FLEET_WORKER_RECOVERY",
-                hirsel_core_ids::hex::encode(&vault.recovery_recipient()?),
-            );
-        }
-        let services = hirsel_launch::services(&helper)?;
         services.designate(&mut cmd)?;
         // Only this controller inherits the worker sealer and clock observation channel.
         let (ours, theirs) = UnixStream::pair()?;
@@ -189,18 +212,6 @@ impl Controller {
                 above_launch_slots(channel.as_raw_fd())?,
                 ControllerSlot::Resolver,
             ));
-        }
-        let mut rights = Vec::new();
-        rights.extend(crate::launch_settings::fleet_dns(state, &mut cmd)?);
-        rights.extend(crate::operator_cli::fleet_bucket::controller_right(
-            state, &mut cmd,
-        )?);
-        if let Some(shared) = shared {
-            rights.push(shared.configure(&mut cmd, state)?);
-            cmd.env(
-                "HIRSEL_CONTROL_FOUNDER",
-                if serves_founder { "1" } else { "0" },
-            );
         }
         let dns_right = if rights.is_empty() {
             None

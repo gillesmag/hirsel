@@ -1194,37 +1194,37 @@ Fleet binds this `u32` when opening host links. Defaults to 64 live roster membe
 
 ## `fleet.bucket.endpoint`
 
-The Fleet controller binds this `String` at start. No default. The S3 endpoint URL of the bucket the Fleet's Places live in, from HIRSEL_FLEET_BUCKET_ENDPOINT. Unset, the Fleet has no bucket: the controller reads no Place's head, every move is refused NoHead, and the other fleet.bucket settings are not read.
+The Fleet controller binds this `String` at start, from the bucket rights the launcher gives it. No default. The S3 endpoint URL of the bucket the Fleet's Places live in. Unset, the Fleet has no bucket: the controller reads no Place's head, every move is refused NoHead, and the other fleet.bucket settings are not read. A Fleet with an attached Fleet Bucket (`hirsel fleet bucket`) reads none of them: the controller's bucket is that one, with its sealed worker credential. The launcher reads it from its `HIRSEL_FLEET_BUCKET_ENDPOINT`.
 
 <a id="fleet-bucket-aws-region"></a>
 
 ## `fleet.bucket.aws_region`
 
-The Fleet controller binds this `String` at start. No default. The bucket's signing region, from HIRSEL_FLEET_BUCKET_REGION. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.aws_region")`.
+The Fleet controller binds this `String` at start, from the bucket rights the launcher gives it. No default. The bucket's signing region. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.aws_region")`. The launcher reads it from its `HIRSEL_FLEET_BUCKET_REGION`.
 
 <a id="fleet-bucket-name"></a>
 
 ## `fleet.bucket.name`
 
-The Fleet controller binds this `String` at start. No default. The bucket's name, addressed path-style, from HIRSEL_FLEET_BUCKET_NAME. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.name")`.
+The Fleet controller binds this `String` at start, from the bucket rights the launcher gives it. No default. The bucket's name, addressed path-style. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.name")`. The launcher reads it from its `HIRSEL_FLEET_BUCKET_NAME`.
 
 <a id="fleet-bucket-prefix"></a>
 
 ## `fleet.bucket.prefix`
 
-The Fleet controller binds this `String` at start. Defaults to the empty prefix. The Fleet's key prefix in the bucket, from HIRSEL_FLEET_BUCKET_PREFIX. Place P's Store is the prefix `<prefix>place/<P>/`, which the controller reads the Place's head from.
+The Fleet controller binds this `String` at start, from the bucket rights the launcher gives it. Defaults to the empty prefix. The Fleet's key prefix in the bucket. Place P's Store is the prefix `<prefix>place/<P>/`, which the controller reads the Place's head from. The launcher reads it from its `HIRSEL_FLEET_BUCKET_PREFIX`.
 
 <a id="fleet-bucket-access"></a>
 
 ## `fleet.bucket.access`
 
-The Fleet controller binds this `String` at start. No default. The access key ID the controller signs head reads with, from HIRSEL_FLEET_BUCKET_ACCESS. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.access")`.
+The Fleet controller binds this `String` at start, from the bucket rights the launcher gives it. No default. The access key ID the controller signs head reads with. With an endpoint set, omission refuses the start with `Missing("fleet.bucket.access")`. The launcher reads it from its `HIRSEL_FLEET_BUCKET_ACCESS`.
 
 <a id="fleet-bucket-key"></a>
 
 ## `fleet.bucket.key`
 
-The Fleet controller binds this `Secret` at start. No default. The secret access key, read from the file `bucket.key` in the controller's `STATE/identity` and never from the environment or a Fleet link. With an endpoint set, a missing or empty file refuses the start with `Missing("fleet.bucket.key")`.
+The Fleet controller binds this `Secret` at start, from the bucket rights the launcher gives it. No default. The secret access key, read from the file `bucket.key` in the controller's `STATE/identity` and never from the environment or a Fleet link. With an endpoint set, a missing or empty file refuses the start with `Missing("fleet.bucket.key")`.
 
 <a id="host-compute-transport-control-slack-ms"></a>
 

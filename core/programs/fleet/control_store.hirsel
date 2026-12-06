@@ -11,30 +11,24 @@ type SharedControl {
 
 type ControlStore = LocalControl(Dir) | BucketControl(SharedControl)
 
-fn control_setting(vars: Env, name: String, fallback: u64) -> Option[u64] {
-    match setting(vars, name) {
-        None => Some(fallback),
-        Some(text) => match int.parse_uint(text, 10u32) {
-            Ok(value) => Some(value),
-            Error(_) => None,
-        },
-    }
-}
+// The restricted controller's election timing.
+const BEAT_MS: u64 = 1000u64
 
-fn shared_control(vars: Env, credential: Cred) -> Option[SharedControl] {
-    let endpoint = setting(vars, "HIRSEL_CONTROL_ENDPOINT")?
-    let signing_region = setting(vars, "HIRSEL_CONTROL_REGION")?
-    let bucket = setting(vars, "HIRSEL_CONTROL_BUCKET")?
-    let prefix = setting(vars, "HIRSEL_CONTROL_PREFIX")?
-    let hi_text = setting(vars, "HIRSEL_CONTROL_STORE_HI")?
-    let lo_text = setting(vars, "HIRSEL_CONTROL_STORE_LO")?
+const WINDOW_MS: u64 = 6000u64
+
+const JITTER_MS: u64 = 1000u64
+
+// The control Store bootstrap the launcher passes from argument `at` on: the control
+// prefix's endpoint, signing region, bucket and prefix, and the expected StoreId's high
+// and low words in decimal.
+fn shared_control(argv: Args, at: u64, credential: Cred) -> Option[SharedControl] {
+    let endpoint = argument(argv, at)?
+    let signing_region = argument(argv, at + 1u64)?
+    let bucket = argument(argv, at + 2u64)?
+    let prefix = argument(argv, at + 3u64)?
+    let hi_text = argument(argv, at + 4u64)?
+    let lo_text = argument(argv, at + 5u64)?
     let (Ok(hi), Ok(lo)) = (int.parse_uint(hi_text, 10u32), int.parse_uint(lo_text, 10u32)) else {
-        return None
-    }
-    let beat_ms = control_setting(vars, "HIRSEL_CONTROL_BEAT_MS", 1000)?
-    let window_ms = control_setting(vars, "HIRSEL_CONTROL_WINDOW_MS", 6000)?
-    let jitter_ms = control_setting(vars, "HIRSEL_CONTROL_JITTER_MS", 1000)?
-    if beat_ms == 0 || window_ms <= beat_ms || int.checked_add(window_ms, jitter_ms) == None {
         return None
     }
     Some(SharedControl(
@@ -47,9 +41,9 @@ fn shared_control(vars: Env, credential: Cred) -> Option[SharedControl] {
         ),
         credential,
         expected: store.StoreId(hi, lo),
-        beat_ms,
-        window_ms,
-        jitter_ms,
+        beat_ms: BEAT_MS,
+        window_ms: WINDOW_MS,
+        jitter_ms: JITTER_MS,
     ))
 }
 
@@ -346,26 +340,14 @@ pub fn shared_main(
     n: Net,
     argv: Args,
     err: Stderr,
-    vars: Env,
     input: Stdin,
     sealer_out: Stdout,
 ) -> Result[(), Exit] waits {
-    let Some(take config) = shared_control(vars, credential) else {
+    // LISTEN, the DNS steering, the recovery recipient and the founder flag come first.
+    let Some(take config) = shared_control(argv, 4u64, credential) else {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
-    run_controller(
-        BucketControl(take config),
-        keys,
-        c,
-        r,
-        tasks,
-        n,
-        argv,
-        err,
-        vars,
-        input,
-        sealer_out,
-    )
+    run_controller(BucketControl(take config), keys, c, r, tasks, n, argv, err, input, sealer_out)
 }
 
 // Hold the same Directory writer that stamped the backup until the launcher
@@ -378,12 +360,12 @@ pub fn publish_main(
     tasks: Tasks,
     c: Clock,
     r: Random,
-    vars: Env,
+    argv: Args,
     input: Stdin,
     out: Stdout,
     err: Stderr,
 ) -> Result[(), Exit] waits {
-    let Some(take cfg) = shared_control(vars, credential) else {
+    let Some(take cfg) = shared_control(argv, 0u64, credential) else {
         return Error(refuse(err, "bucket", "invalid control Store coordinates", 64))
     }
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)

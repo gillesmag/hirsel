@@ -632,9 +632,17 @@ can request local founder placement, which also verifies its Catalog attestation
   Ed25519) with its 32-byte public key `assign.pub`, all of which the operator supplies.
   Only the controller holds the assignment key, and it refuses to start unless the pair
   signs and verifies. The [`fleet.bucket.*`](../operator-settings.md#fleet-bucket-endpoint)
-  settings name the bucket the Fleet's Places live in: the coordinates come from the
-  process's environment and the secret key from `DIR/identity/bucket.key`, which the
-  operator supplies as it does the other keys. Place P's Store is the prefix
+  settings name the bucket the Fleet's Places live in. The launcher reads the coordinates and
+  access key ID from its own environment and the secret key from `DIR/identity/bucket.key`,
+  which the operator supplies as it does the other keys; an attached Fleet Bucket replaces
+  them with its coordinates and sealed worker credential. The controller receives its bucket
+  only as bucket rights, the same coordinates, Net and `Cred` a seat holds, and reads no
+  setting from its environment. Its other settings are arguments, each in its place and
+  empty when unset: `--listen`, the encoded `DIR/identity/dns.hcfg` steering, and the Fleet
+  worker recovery recipient; a restricted controller (`fleet_control_ha`) adds whether it
+  serves the founder and its control Store bootstrap (the control prefix's endpoint, region,
+  bucket and prefix, and the expected StoreId), and receives its control-prefix writer as
+  its `Cred` grant. Place P's Store is the prefix
   `<prefix>place/<P>/` of that bucket, and at start the controller opens one client per
   Place there, which is all it reads a head with (FLT-2). It refuses to start when a
   bucket is named and a coordinate or the key is missing. With no bucket named it reads

@@ -100,7 +100,7 @@ fn check_owner_binding(location: &Coordinates, owner: Option<&str>) -> Result<()
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Credential<'a> {
     #[serde(rename = "AccessKeyId")]
     access: &'a str,
@@ -195,28 +195,108 @@ pub(crate) fn inspection_scope(
     }))
 }
 
-pub(crate) fn controller_right(
-    state: &Path,
-    cmd: &mut Command,
-) -> Result<Option<SecretRight>, Error> {
+/// The `fleet.bucket.*` settings the launcher reads from its own environment when no Fleet
+/// Bucket is attached, and hands the Fleet controller as bucket rights: each setting, the
+/// launcher's name for it (none for the key, which is the file [`CONTROLLER_KEY`]), and what
+/// it holds. docs/operator-settings.md is generated from these lines.
+pub(crate) const CONTROLLER_SETTINGS: [(&str, &str, &str); 6] = [
+    (
+        "fleet.bucket.endpoint",
+        "HIRSEL_FLEET_BUCKET_ENDPOINT",
+        "No default. The S3 endpoint URL of the bucket the Fleet's Places live in. Unset, the Fleet has no bucket: the controller reads no Place's head, every move is refused NoHead, and the other fleet.bucket settings are not read. A Fleet with an attached Fleet Bucket (`hirsel fleet bucket`) reads none of them: the controller's bucket is that one, with its sealed worker credential.",
+    ),
+    (
+        "fleet.bucket.aws_region",
+        "HIRSEL_FLEET_BUCKET_REGION",
+        "No default. The bucket's signing region. With an endpoint set, omission refuses the start with `Missing(\"fleet.bucket.aws_region\")`.",
+    ),
+    (
+        "fleet.bucket.name",
+        "HIRSEL_FLEET_BUCKET_NAME",
+        "No default. The bucket's name, addressed path-style. With an endpoint set, omission refuses the start with `Missing(\"fleet.bucket.name\")`.",
+    ),
+    (
+        "fleet.bucket.prefix",
+        "HIRSEL_FLEET_BUCKET_PREFIX",
+        "Defaults to the empty prefix. The Fleet's key prefix in the bucket. Place P's Store is the prefix `<prefix>place/<P>/`, which the controller reads the Place's head from.",
+    ),
+    (
+        "fleet.bucket.access",
+        "HIRSEL_FLEET_BUCKET_ACCESS",
+        "No default. The access key ID the controller signs head reads with. With an endpoint set, omission refuses the start with `Missing(\"fleet.bucket.access\")`.",
+    ),
+    (
+        "fleet.bucket.key",
+        "",
+        "No default. The secret access key, read from the file `bucket.key` in the controller's `STATE/identity` and never from the environment or a Fleet link. With an endpoint set, a missing or empty file refuses the start with `Missing(\"fleet.bucket.key\")`.",
+    ),
+];
+
+/// The file of `STATE` that holds the `fleet.bucket.key` secret access key.
+pub(crate) const CONTROLLER_KEY: &str = "identity/bucket.key";
+
+/// The sealed source name the controller's credential carries when the launcher's own
+/// `fleet.bucket.*` settings name its bucket.
+const CONTROLLER_KEY_SOURCE: &str = "fleet_bucket_key";
+
+/// The bucket a Fleet controller reads Place heads from: its endpoint, region, bucket and
+/// prefix, and its credential's sealed source name and material.
+pub(crate) struct ControllerBucket {
+    pub(crate) fields: [String; 4],
+    pub(crate) source: &'static str,
+    pub(crate) material: PrivateBytes,
+}
+
+/// The Fleet controller's bucket: the attached Fleet Bucket with the sealed worker
+/// credential, or else the launcher's own [`CONTROLLER_SETTINGS`] with the key in
+/// [`CONTROLLER_KEY`]. None when neither names a bucket; a refusal names the first missing
+/// setting.
+pub(crate) fn controller_bucket(state: &Path) -> Result<Option<ControllerBucket>, Error> {
     let dir = profile(state);
-    if !dir.try_exists()? {
-        return Ok(None);
+    if dir.try_exists()? {
+        let c = plan(&dir)?.coordinates;
+        let material = Vault::at(state).resolve(FLEET_WORKER)?;
+        Credential::parse(&material)?;
+        return Ok(Some(ControllerBucket {
+            fields: [c.endpoint, c.region, c.bucket, c.prefix],
+            source: FLEET_WORKER,
+            material,
+        }));
     }
-    let p = plan(&dir)?;
-    let raw = Vault::at(state).resolve(FLEET_WORKER)?;
-    let cred = Credential::parse(&raw)?;
-    let c = p.coordinates;
-    cmd.env("HIRSEL_FLEET_BUCKET_NAME", c.bucket)
-        .env("HIRSEL_FLEET_BUCKET_ENDPOINT", c.endpoint)
-        .env("HIRSEL_FLEET_BUCKET_REGION", c.region)
-        .env("HIRSEL_FLEET_BUCKET_PREFIX", c.prefix)
-        .env("HIRSEL_FLEET_BUCKET_ACCESS", cred.access)
-        .env("HIRSEL_FLEET_BUCKET_TOKEN", cred.token);
-    Ok(Some(SecretRight {
-        label: secret_rights::label(secret_rights::FLEET_CONTROLLER, 0),
-        policy: "kdf".into(),
-        material: cred.key.as_bytes().to_vec().into(),
+    let setting = |at: usize| {
+        env::var(CONTROLLER_SETTINGS[at].1)
+            .ok()
+            .filter(|v| !v.is_empty())
+    };
+    let missing = |at: usize| format!("Missing(\"{}\")", CONTROLLER_SETTINGS[at].0);
+    let Some(endpoint) = setting(0) else {
+        return Ok(None);
+    };
+    let region = setting(1).ok_or_else(|| missing(1))?;
+    let bucket = setting(2).ok_or_else(|| missing(2))?;
+    let prefix = setting(3).unwrap_or_default();
+    let access = setting(4).ok_or_else(|| missing(4))?;
+    let raw = match fs::read(state.join(CONTROLLER_KEY)) {
+        Ok(bytes) => zeroize::Zeroizing::new(bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e.into()),
+    };
+    let key = std::str::from_utf8(&raw)
+        .map_err(|_| missing(5))?
+        .trim_end_matches(['\r', '\n']);
+    if key.is_empty() {
+        return Err(missing(5).into());
+    }
+    let material = serde_json::to_vec(&Credential {
+        access: &access,
+        key,
+        token: "",
+        expiration: "never",
+    })?;
+    Ok(Some(ControllerBucket {
+        fields: [endpoint, region, bucket, prefix],
+        source: CONTROLLER_KEY_SOURCE,
+        material: material.into(),
     }))
 }
 

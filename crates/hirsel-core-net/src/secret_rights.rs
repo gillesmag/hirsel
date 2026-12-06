@@ -76,8 +76,6 @@ pub fn private_bucket_set(set: u32) -> bool {
         || set == FLEET_ARCHIVE_OPEN
         || ArchiveRole::ALL.iter().any(|role| role.set() == set)
 }
-/// Signing key for Place access by the Fleet controller.
-pub const FLEET_CONTROLLER: u32 = 6;
 pub const SEAT_ENDPOINT: u32 = 0;
 pub const SEAT_REGION: u32 = 1;
 pub const SEAT_BUCKET: u32 = 2;

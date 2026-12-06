@@ -53,6 +53,17 @@ const COMPILER: [&str; 11] = [
     "TMPDIR",
 ];
 
+/// The launcher's `fleet.bucket.*` names and values; `fleet.bucket.key` is [`BUCKET_KEY`] in
+/// `STATE/identity/bucket.key`.
+const BUCKET: [(&str, &str); 5] = [
+    ("HIRSEL_FLEET_BUCKET_ENDPOINT", "http://127.0.0.1:1"),
+    ("HIRSEL_FLEET_BUCKET_REGION", "us-east-1"),
+    ("HIRSEL_FLEET_BUCKET_NAME", "drill"),
+    ("HIRSEL_FLEET_BUCKET_PREFIX", "fleet/"),
+    ("HIRSEL_FLEET_BUCKET_ACCESS", "LAWBUCKETACCESS"),
+];
+const BUCKET_KEY: &str = "LAWBUCKETSECRETKEY";
+
 /// Prefixes no `Env` grant reads, even `*` (launch.md "Child environments").
 const RESERVED: [&str; 4] = ["HIRSEL_", "LISTEN_", "LD_", "DYLD_"];
 
@@ -174,6 +185,11 @@ fn children_inherit_only_their_allowlist() {
             .env("TMPDIR", std::env::temp_dir())
             .env("AWS_ACCESS_KEY_ID", "secret")
             .env("AWS_REGION", "eu-west-1");
+        // The launcher's own `fleet.bucket.*` settings, which reach the Fleet controller
+        // only as bucket rights.
+        for (name, value) in BUCKET {
+            law.env(name, value);
+        }
         for secret in SECRETS {
             law.env(secret, "secret");
         }
@@ -341,7 +357,7 @@ fn children_inherit_only_their_allowlist() {
     check("store helper", names(&helper.stdout), inherited(&HELPER));
 
     // Every helper the launcher starts, each through its own start's command.
-    let helpers: [(&str, fn(&Path) -> std::process::Command); 9] = [
+    let helpers: [(&str, fn(&Path) -> std::process::Command); 8] = [
         ("pack host", |p| {
             super::super::supervision::packed::command(p)
         }),
@@ -349,7 +365,6 @@ fn children_inherit_only_their_allowlist() {
         ("ingress", |p| super::super::ingress::command(p, Some(true))),
         ("journal", |p| super::super::journal::command(p).unwrap()),
         ("link", |p| super::super::link::command(p).unwrap()),
-        ("found", |p| super::super::found::command(p)),
         ("seat erasure", |p| {
             super::super::seat_erasure::command(p, &Default::default()).unwrap()
         }),
@@ -365,6 +380,40 @@ fn children_inherit_only_their_allowlist() {
         assert!(ran.status.success(), "{kind}: {}", ran.status);
         check(kind, launchers(names(&ran.stdout)), inherited(&HELPER));
     }
+
+    // The Fleet controller of a launcher whose `fleet.bucket.*` settings name a bucket: a
+    // helper's names, so no `HIRSEL_*` name but the runtime's `HIRSEL_NETWORK_SETTINGS`.
+    // Its bucket and credential are bucket rights; no argument holds the access key or the
+    // secret key.
+    let state = work.join("controller-state");
+    fs::create_dir_all(state.join("identity")).unwrap();
+    fs::write(state.join("identity/bucket.key"), format!("{BUCKET_KEY}\n")).unwrap();
+    let (mut controller, rights) = super::super::found::command(
+        &script(work, "controller", NAMES),
+        &state,
+        "127.0.0.1:0",
+        None,
+        &mut Default::default(),
+    )
+    .unwrap();
+    for argument in controller.get_args() {
+        let argument = argument.to_str().unwrap();
+        assert!(
+            !argument.contains(BUCKET[4].1) && !argument.contains(BUCKET_KEY),
+            "fleet controller argument {argument:?} holds a bucket credential"
+        );
+    }
+    let ran = controller.output().unwrap();
+    assert!(ran.status.success());
+    check("fleet controller", names(&ran.stdout), inherited(&HELPER));
+    use hirsel_core_net::secret_rights::{FLEET_SEAT, SEAT_CRED_MATERIAL, label};
+    let material = &rights
+        .iter()
+        .find(|right| right.label == label(FLEET_SEAT, SEAT_CRED_MATERIAL))
+        .expect("the controller's bucket credential is a bucket right")
+        .material;
+    let material = std::str::from_utf8(material).unwrap();
+    assert!(material.contains(BUCKET[4].1) && material.contains(BUCKET_KEY));
 
     // The Fleet Bucket maintenance phase: the operator's S3 names, and its own phase and
     // sealing directory.

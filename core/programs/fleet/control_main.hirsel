@@ -5,9 +5,15 @@
 // directory: `store` holds the durable roster, the control table, the delivery table and
 // the controller incarnation, `identity` holds the link identity `key.der` and `cert.der`
 // and the Fleet's assignment key `assign.der` and `assign.pub`, and `fleet.sock` is the
-// operator socket. `identity/bucket.key` is the secret key of the Fleet's bucket when the
-// `fleet.bucket.*` settings name one. Each start commits the next controller incarnation before it opens a link, so a
-// receipt an earlier process issued never names the process that answers now.
+// operator socket. The launcher hands every setting over as an argument and the Fleet's
+// bucket as bucket rights; this process reads nothing from its environment. Each start
+// commits the next controller incarnation before it opens a link, so a receipt an earlier
+// process issued never names the process that answers now.
+//
+// The arguments, each in its place and empty when unset: LISTEN, the encoded
+// `STATE/identity/dns.hcfg` steering, the Fleet worker recovery recipient in hex, and for
+// the restricted controller `1` when it serves the founder, then its control Store
+// bootstrap (`shared_control`).
 //
 // `ask` is `hirsel fleet status`, `drain`, `remove` and `invite`. Every exchange is one
 // connection carrying one `live.OperatorAsk` frame and one `live.OperatorAnswer` frame.
@@ -143,38 +149,37 @@ fn read_signer(d: Dir, r: Random) -> Option[live.Signer] waits {
     live.signer(take key, take public, r)
 }
 
-fn setting(vars: Env, name: String) -> Option[String] {
-    match env.get(vars, name) {
-        Ok(Some(text)) if string.byte_len(text) != 0u64 => Some(string.from(text)),
+// The argument at `index`, or None when it is absent or empty.
+fn argument(argv: Args, index: u64) -> Option[String] {
+    match args.get(argv, index) {
+        Some(text) if string.byte_len(text) != 0u64 => Some(string.from(text)),
         _ => None,
     }
 }
 
-// The `fleet.bucket.*` settings as this process was given them: the coordinates from its
-// environment and the secret key from `bucket.key` in `keys` (`STATE/identity`).
-fn bucket_settings(vars: Env, keys: Dir) -> live.BucketSettings waits {
-    let mut raw: Bytes = list.new()
-    let _ = std.file.read(keys, mut raw, "bucket.key")
-    while list.len(raw) != 0u64
-        && (raw[list.len(raw) - 1u64] == 10u8 || raw[list.len(raw) - 1u64] == 13u8) {
-        let _ = list.pop(mut raw)
+// The Fleet bucket the launcher gave this controller as bucket rights
+// (docs/operator-settings.md `fleet.bucket.*`), or None for a Fleet with no bucket.
+fn controller_places(c: Clock) -> Result[Option[live.FleetBucket], String] waits {
+    let Some((net, take bucket, cred)) = runner.fleet_bucket_rights() else {
+        return Ok(None)
     }
-    let key = if list.len(raw) == 0u64 {
-        None
-    } else {
-        match secret.seal(take raw, "kdf") {
-            Ok(take sealed) => Some(take sealed),
-            Error(_) => None,
-        }
+    let until = std.clock.deadline_after_ms(host.mono_ns(c), 5000u64)
+    let Ok(take keys) = std.cred.credentials(cred, At(c, until)) else {
+        return Error("fleet.bucket.key")
     }
-    live.BucketSettings(
-        endpoint: setting(vars, "HIRSEL_FLEET_BUCKET_ENDPOINT"),
-        aws_region: setting(vars, "HIRSEL_FLEET_BUCKET_REGION"),
-        name: setting(vars, "HIRSEL_FLEET_BUCKET_NAME"),
-        prefix: setting(vars, "HIRSEL_FLEET_BUCKET_PREFIX"),
-        access: setting(vars, "HIRSEL_FLEET_BUCKET_ACCESS"),
+    let std.cred.Credentials(
+        access_key_id: take access,
+        secret: take key,
+        session_token: take session_token,
+        expires_ns: _,
+    ) = take keys
+    Ok(Some(live.FleetBucket(
+        net: net,
+        bucket: take bucket,
+        access: take access,
         key: take key,
-    )
+        session_token: take session_token,
+    )))
 }
 
 type DnsLane: send {
@@ -306,14 +311,13 @@ pub fn main(
     n: Net,
     argv: Args,
     err: Stderr,
-    vars: Env,
     input: Stdin,
     sealer_out: Stdout,
 ) -> Result[(), Exit] waits {
     if args.get(argv, 0) == Some("--hold-worker-roster") {
         return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
     }
-    run_controller(LocalControl(d), keys, c, r, tasks, n, argv, err, vars, input, sealer_out)
+    run_controller(LocalControl(d), keys, c, r, tasks, n, argv, err, input, sealer_out)
 }
 
 fn run_controller(
@@ -325,7 +329,6 @@ fn run_controller(
     n: Net,
     argv: Args,
     err: Stderr,
-    vars: Env,
     input: Stdin,
     sealer_out: Stdout,
 ) -> Result[(), Exit] waits {
@@ -337,7 +340,7 @@ fn run_controller(
         return Error(refuse(err, "control", "--listen expects IP:PORT", 64u8))
     }
     let mut dns: Option[DnsSteering] = None
-    if let Some(encoded) = args.get(argv, 1u64) {
+    if let Some(encoded) = argument(argv, 1u64) {
         let Some(take configured) = dns_steering(encoded, c) else {
             return Error(refuse(err, "control", "invalid STATE/identity/dns.hcfg steering", 64u8))
         }
@@ -359,7 +362,7 @@ fn run_controller(
             66u8,
         ))
     }
-    let places = match controller_places(n, vars, keys) {
+    let places = match controller_places(c) {
         Ok(take found) => take found,
         Error(name) => {
             let mut why = string.from("Missing(\"")
@@ -546,11 +549,11 @@ fn run_controller(
         return Error(refuse(err, "control", "cannot read the delivery table", 74u8))
     }
     let mut deliveries = take opened_deliveries
-    if beat_ms == None || setting(vars, "HIRSEL_CONTROL_FOUNDER") == Some("1") {
+    if beat_ms == None || args.get(argv, 3u64) == Some("1") {
         deliveries.local_catalog_net = Some(n)
     }
     deliveries.launcher_clock = Some((input, sealer_out))
-    if let Some(text) = setting(vars, "HIRSEL_FLEET_WORKER_RECOVERY") {
+    if let Some(text) = argument(argv, 2u64) {
         let mut recovery: Bytes = list.new()
         if !std.hex.decode(mut recovery, string.as_bytes(text)) || list.len(recovery) != 32 {
             return Error(refuse(err, "control", "invalid recovery recipient", 64))

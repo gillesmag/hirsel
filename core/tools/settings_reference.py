@@ -24,7 +24,7 @@ PROBE = """pub fn main(out: Stdout) -> Result[(), Exit] waits {
 
 DECLARATIONS = (
     "core/programs/fleet/compute_links.hirsel", "core/programs/fleet/links.hirsel",
-    "core/programs/fleet/live_move.hirsel", "core/programs/fleet_kernel/types.hirsel",
+    "core/programs/fleet_kernel/types.hirsel",
     "core/programs/platform/local-shards.hirsel", "core/programs/platform/local.hirsel",
     "core/programs/registry_policy/policy-schema.hirsel", "core/programs/runner/runner-place-http.hirsel",
     "core/programs/runner/runner-room-relay.hirsel", "core/programs/runner/runner-trigger-context.hirsel",
@@ -36,7 +36,7 @@ DECLARATIONS = (
     "crates/hirsel-config-schema/schemas/product_v1.hirsel", "crates/hirsel-core-ids/src/foreign_settings.rs",
     "crates/hirsel-core-ids/src/prof_settings.rs", "crates/hirsel-core-layout/src/stack.rs",
     "crates/hirsel-core-net/src/udp/send.rs", "crates/hirsel-sdk/src/swift/EmbeddedPlace.swift",
-    "crates/hirsel-sdk/client/client-api.ts",
+    "crates/hirsel-sdk/client/client-api.ts", "crates/hirsel-cli/src/operator_cli/fleet_bucket.rs",
 )
 
 
@@ -322,17 +322,31 @@ def network_reference():
         "when opening the pool")
 
 
+def fleet_bucket_reference():
+    """The `fleet.bucket.*` settings the launcher hands the Fleet controller as bucket rights."""
+    source = declaration("crates/hirsel-cli/src/operator_cli/fleet_bucket.rs")
+    rows = []
+    for key, name, prose in re.findall(
+            r'\(\s*"(fleet\.bucket\.\w+)",\s*"(\w*)",\s*"((?:[^"\\]|\\.)*)",\s*\)', source):
+        kind, origin = ("String", f" The launcher reads it from its `{name}`.") if name else ("Secret", "")
+        anchor = key.replace("_", "-").replace(".", "-")
+        rows.append(f'\n<a id="{anchor}"></a>\n\n## `{key}`\n\n'
+                    f'The Fleet controller binds this `{kind}` at start, from the bucket rights the '
+                    f'launcher gives it. {prose.replace(chr(92) + chr(34), chr(34))}{origin}\n')
+    if len(rows) != 6:
+        raise ValueError("expected the six fleet.bucket settings in fleet_bucket.rs")
+    return "".join(rows).encode()
+
+
 def transport_references():
-    return b"".join(record_reference(*declaration) for declaration in (
-        ("core/programs/fleet/links.hirsel", "TransportSettings", "host.fleet.transport", "Fleet",
-         "when opening host links"),
-        ("core/programs/fleet/live_move.hirsel", "BucketSettings", "fleet.bucket",
-         "The Fleet controller", "at start"),
-        ("core/programs/fleet/compute_links.hirsel", "ComputeTransportSettings",
-         "host.compute.transport", "Compute", "when opening host links"),
-        ("crates/hirsel-config-schema/schemas/host_v1.hirsel", "TelemetrySettings", "host.telemetry",
-         "The launcher", "at host start"),
-    ))
+    links = ("core/programs/fleet/links.hirsel", "TransportSettings", "host.fleet.transport", "Fleet",
+             "when opening host links")
+    rest = (("core/programs/fleet/compute_links.hirsel", "ComputeTransportSettings",
+             "host.compute.transport", "Compute", "when opening host links"),
+            ("crates/hirsel-config-schema/schemas/host_v1.hirsel", "TelemetrySettings", "host.telemetry",
+             "The launcher", "at host start"))
+    return (record_reference(*links) + fleet_bucket_reference()
+            + b"".join(record_reference(*declaration) for declaration in rest))
 
 
 def operator_reference(compiler, runtime):

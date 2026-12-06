@@ -20,7 +20,6 @@ pkg_v1.Package(
         ("placement.hirsel", "live"),
         ("founder.hirsel", "live"),
         ("bucket-client.hirsel", "fleet_control"),
-        ("bucket-credentials.hirsel", "fleet_control"),
         ("join.hirsel", "live"),
         ("live_head.hirsel", "live"),
         ("scale_sim.hirsel", "scale_sim"),
