@@ -2,7 +2,7 @@ fn report_law_service(
     take client: s3.Client,
     c: Clock,
     tasks: Tasks,
-) -> Result[(StreamService, Client[SlotReport]), types.Failure] {
+) -> Result[StreamService, types.Failure] {
     let holder = types.StoreKey(hi: 3134, lo: 3)
     let sid = types.HostStreamIdRep(hi: 3134, lo: 0)
     let lane = stream_lane(sid, 1, 8, holder)?
@@ -10,8 +10,6 @@ fn report_law_service(
     let (_, take control): (Sender[ServiceControl], Receiver[ServiceControl]) = channel.new(1)
     let rings: Result[(Client[u32], Inbox[u32]), Capacity] = conn.new(1, bytes 0)
     let (take bell, take ring_inbox) = types.capacity(take rings)?
-    let reports: Result[(Client[SlotReport], Inbox[SlotReport]), Capacity] = conn.new(2, bytes 0)
-    let (take report, take report_inbox) = types.capacity(take reports)?
     let plan = service_plan(sid, "", 0, 1048576, 4, 16, 8000, 1000, 16, 60, 4096)
     let service = StreamService(
         lane: take lane,
@@ -21,7 +19,6 @@ fn report_law_service(
         op_ms: 2000,
         slots: list.with_capacity(1),
         rings: take ring_inbox,
-        reports: take report_inbox,
         control: take control,
         waiting: list.new(),
         tickets: list.new(),
@@ -39,16 +36,34 @@ fn report_law_service(
         gc: take gc,
         janitor_asks: list.new(),
     )
-    Ok((take service, take report))
+    Ok(take service)
+}
+
+// An attached slot with its frame connection, answers and report lanes.
+type ReportLawSlot {
+    data: Client[SlotMsg],
+    answers: Inbox[journal.SlotAck],
+    steps: Client[SlotReport],
+    heads: Client[SlotReport]
 }
 
 fn report_law_attach(
     mut service: StreamService,
     store: types.StoreKey,
     unsent: Option[journal.SlotAck],
-) -> Result[(Client[SlotMsg], Inbox[journal.SlotAck]), types.Failure] {
+) -> Result[ReportLawSlot, types.Failure] {
     let data: Result[(Client[SlotMsg], Inbox[SlotMsg]), Capacity] = conn.new(1, bytes 0)
     let (take data_client, take data_inbox) = types.capacity(take data)?
+    let steps: Result[
+        (Client[SlotReport], Inbox[SlotReport]),
+        Capacity,
+    ] = conn.new(STREAM_SLOT_STEPS, bytes 0)
+    let (take step_client, take step_inbox) = types.capacity(take steps)?
+    let heads: Result[
+        (Client[SlotReport], Inbox[SlotReport]),
+        Capacity,
+    ] = conn.new(STREAM_SLOT_HEADS, bytes 0)
+    let (take head_client, take head_inbox) = types.capacity(take heads)?
     let answers: Result[
         (Client[journal.SlotAck], Inbox[journal.SlotAck]),
         Capacity,
@@ -63,9 +78,43 @@ fn report_law_attach(
     )
     list.push(
         mut service.slots,
-        ServiceSlot(inbox: Some(take data_inbox), place: Some(take place), held: None, unsent),
+        ServiceSlot(
+            inbox: Some(take data_inbox),
+            steps: Some(take step_inbox),
+            heads: Some(take head_inbox),
+            place: Some(take place),
+            held: None,
+            unsent,
+            asked: 0,
+        ),
     )
-    Ok((take data_client, take answer_inbox))
+    Ok(ReportLawSlot(
+        data: take data_client,
+        answers: take answer_inbox,
+        steps: take step_client,
+        heads: take head_client,
+    ))
+}
+
+// The Place's handle on a law slot, as journal_slot hands it out.
+fn report_law_handle(service: StreamService, slot: ReportLawSlot) -> ServiceSlotHandle {
+    ServiceSlotHandle(
+        data: conn.client(slot.data),
+        bell: conn.client(service.bell),
+        steps: conn.client(slot.steps),
+        heads: conn.client(slot.heads),
+        slot: 0,
+        sid: service.plan.sid,
+        endpoint: string.from("http://s3.test:8080"),
+        aws_region: string.from("us-east-1"),
+        bucket: string.from("bucket"),
+        root: string.from("stream/"),
+        slot_bytes: 4096,
+        max_batch_bytes: 1048576,
+        max_rows: 8,
+        genesis: None,
+        restriction: None,
+    )
 }
 
 pub fn stream_reap_pending_settle(
@@ -74,19 +123,22 @@ pub fn stream_reap_pending_settle(
     tasks: Tasks,
 ) -> Result[(), types.Failure] {
     let store = types.StoreKey(hi: 3134, lo: 3)
-    let (take state, _) = report_law_service(take client, c, tasks)?
-    let mut service = take state
-    let (
-        take data_client,
-        take answer_inbox,
+    let mut service = report_law_service(take client, c, tasks)?
+    let ReportLawSlot(
+        data: take data_client,
+        answers: take answer_inbox,
+        steps: take step_client,
+        heads: take head_client,
     ) = report_law_attach(mut service, store, Some(SlotSettle(1, 0, 1)))?
     list.push(
         mut service.active_settles,
         ActiveSettle(id: 1, slot: 0, store, epoch: 1, tokens: list.new()),
     )
-    let _ = take data_client
+    let _ = (take data_client, take step_client, take head_client)
     stream_reap_closed_slots(mut service)
-    if !stream_slot_unused(service.slots[0u64]) || stream_has_active_settle(service, store, 1) {
+    if option.is_some(service.slots[0u64].inbox)
+        || option.is_some(service.slots[0u64].unsent)
+        || stream_has_active_settle(service, store, 1) {
         fail("the reaped slot retained its active settle")
     }
     let _ = take answer_inbox
@@ -140,13 +192,9 @@ fn bucket_stream_ignore_overwritten_settle_report(
     r: Random,
 ) -> Result[(), types.Failure] waits {
     let (take client, take server) = report_law_client(c, tasks, r)?
-    let (take state, take report) = report_law_service(take client, c, tasks)?
-    let mut service = take state
+    let mut service = report_law_service(take client, c, tasks)?
     let store = types.StoreKey(hi: 3134, lo: 1)
-    let (
-        take data,
-        take answers,
-    ) = report_law_attach(mut service, store, Some(SlotSettle(1, 0, 1)))?
+    let slot = report_law_attach(mut service, store, Some(SlotSettle(1, 0, 1)))?
     let token = types.StoreKey(hi: 3134, lo: 2)
     let mut tokens: List[types.StoreKey] = list.with_capacity(1)
     list.push(mut tokens, token)
@@ -161,7 +209,7 @@ fn bucket_stream_ignore_overwritten_settle_report(
         mut service.active_settles,
         ActiveSettle(id: 2, slot: 0, store, epoch: 1, tokens: take next_tokens),
     )
-    result.unwrap(conn.try_send(report, ReportSettled(0, store, 1, 1, true, 1, 7, 0)))
+    result.unwrap(conn.try_send(slot.steps, ReportSettled(0, store, 1, 1, true, 1, 7, 0)))
     stream_service_reports(mut service)?
     let Some(place) = view service.slots[0u64].place else {
         fail("an overwritten settle report removed the attached Place")
@@ -172,7 +220,7 @@ fn bucket_stream_ignore_overwritten_settle_report(
         || service.active_settles[0u64].tokens[0u64] != token {
         fail("an overwritten settle report altered the cursor or the newer settle")
     }
-    let _ = (take data, take answers, take report, take server)
+    let _ = (take slot, take server)
     Ok(())
 }
 
@@ -183,17 +231,16 @@ fn bucket_stream_ignore_other_store_reports(
     r: Random,
 ) -> Result[(), types.Failure] waits {
     let (take client, take server) = report_law_client(c, tasks, r)?
-    let (take state, take report) = report_law_service(take client, c, tasks)?
-    let mut service = take state
+    let mut service = report_law_service(take client, c, tasks)?
     // Keep malformed reports away from the provider. A stale fence must still
     // leave both slots and the in-flight settle intact.
     service.lane.latched = Some(Batch)
     let previous = types.StoreKey(hi: 3134, lo: 1)
     let current = types.StoreKey(hi: 3134, lo: 2)
-    let (take first_data, take first_answers) = report_law_attach(mut service, current, None)?
-    let (take second_data, take second_answers) = report_law_attach(mut service, current, None)?
-    result.unwrap(conn.try_send(report, ReportFenced(0, previous, 1, 2, None)))
-    result.unwrap(conn.try_send(report, ReportDetached(1, previous, 1)))
+    let first_slot = report_law_attach(mut service, current, None)?
+    let second_slot = report_law_attach(mut service, current, None)?
+    result.unwrap(conn.try_send(first_slot.steps, ReportFenced(0, previous, 1, 2, None)))
+    result.unwrap(conn.try_send(second_slot.steps, ReportDetached(1, previous, 1)))
     stream_service_reports(mut service)?
     let Some(first) = view service.slots[0u64].place else {
         fail("a fence for the previous Store removed the new attachment")
@@ -204,35 +251,13 @@ fn bucket_stream_ignore_other_store_reports(
     if first.fenced || second.fenced || first.store != current || second.store != current {
         fail("a report from the previous Store changed the new attachment")
     }
-    let _ = (
-        take first_data,
-        take first_answers,
-        take second_data,
-        take second_answers,
-        take report,
-        take server,
-    )
+    let _ = (take first_slot, take second_slot, take server)
     Ok(())
 }
 
-type FullReportSend: send {
-    reports: Client[SlotReport],
-    bell: Client[u32],
-    report: SlotReport
-}
-
-fn full_report_send(take input: FullReportSend) waits {
-    let FullReportSend(reports: take reports, bell: take bell, report: take report) = take input
-    deliver_slot_report(DeferredSlotReport(
-        reports: take reports,
-        bell: take bell,
-        slot: 0,
-        report: take report,
-    ))
-}
-
-// A report is a transition: one sent while the service's report inbox is
-// full still arrives once the service drains, and its settle is released.
+// A settle answer is a step: made while the heads lane is full and a newer
+// head waits in the link, it still reaches the service, releases its settle
+// and frees the slot's ask.
 @test
 fn bucket_stream_full_report_inbox_keeps_settle(
     c: Clock,
@@ -240,37 +265,92 @@ fn bucket_stream_full_report_inbox_keeps_settle(
     r: Random,
 ) -> Result[(), types.Failure] waits {
     let (take client, take server) = report_law_client(c, tasks, r)?
-    let (take state, take report) = report_law_service(take client, c, tasks)?
-    let mut service = take state
+    let mut service = report_law_service(take client, c, tasks)?
     let store = types.StoreKey(hi: 3134, lo: 1)
-    let (take data, take answers) = report_law_attach(mut service, store, None)?
+    let slot = report_law_attach(mut service, store, None)?
     list.push(
         mut service.active_settles,
         ActiveSettle(id: 1, slot: 0, store, epoch: 1, tokens: list.new()),
     )
-    // Fill the inbox with reports for a Store no slot holds; the service skips them.
-    let other = types.StoreKey(hi: 3134, lo: 9)
-    result.unwrap(conn.try_send(report, ReportDetached(0, other, 1)))
-    result.unwrap(conn.try_send(report, ReportDetached(0, other, 1)))
-    let sending = task.spawn(
-        tasks,
-        bytes 65536,
-        FullReportSend(
-            reports: conn.client(report),
-            bell: conn.client(service.bell),
-            report: ReportSettled(0, store, 1, 1, false, 0, 0, 0),
-        ),
-        full_report_send,
-    )
-    // The sender rings around its send, so this wake follows its attempt.
-    let _ = conn.receive(service.rings)
+    service.slots[0u64].asked = 1
+    let mut link = slot_link(report_law_handle(service, slot))?
+    slot_report_head(mut link, store, None, 1)
+    slot_report_head(mut link, store, None, 2)
+    slot_report(mut link, ReportSettled(0, store, 1, 1, false, 0, 0, 0))
     stream_service_reports(mut service)?
-    let _ = task.join(take sending)
-    stream_service_reports(mut service)?
-    if stream_has_active_settle(service, store, 1) {
+    if stream_has_active_settle(service, store, 1) || service.slots[0u64].asked != 0 {
         fail("a settle report sent to a full report inbox was lost")
     }
-    let _ = (take data, take answers, take report, take server)
+    let _ = (take link, take slot, take server)
+    Ok(())
+}
+
+type StuckServicePlace: send {
+    link: SlotLink,
+    store: types.StoreKey,
+    cuts: u64,
+    done: Sender[()]
+}
+
+// One attachment's reports as its Place makes them: the open's head, a head
+// per cut, the answer to the service's settle, then the close's head and detach.
+fn stuck_service_place(take input: StuckServicePlace) waits {
+    let StuckServicePlace(link: take place_link, store, cuts, done: take done) = take input
+    let mut link = take place_link
+    for seq in 0u64 .. cuts + 1 {
+        slot_report_head(mut link, store, None, seq)
+    }
+    let n = slot_number(link)
+    slot_report(mut link, ReportSettled(n, store, 1, 1, false, 0, 0, 0))
+    slot_report_head(mut link, store, None, cuts + 1)
+    slot_report(mut link, ReportDetached(n, store, 1))
+    let _ = channel.send(done, ())
+}
+
+// VN-01 pair rule: a Place never waits on the stream service. While the
+// service is stuck (it drains no report, as in its undecided retry), every
+// report of one attachment returns, so the Place's close completes; once the
+// service recovers it sees the close's head and detach.
+@test
+fn bucket_stream_stuck_service_keeps_place_close(
+    c: Clock,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), types.Failure] waits {
+    let (take client, take server) = report_law_client(c, tasks, r)?
+    let mut service = report_law_service(take client, c, tasks)?
+    let store = types.StoreKey(hi: 3134, lo: 1)
+    let slot = report_law_attach(mut service, store, None)?
+    list.push(
+        mut service.active_settles,
+        ActiveSettle(id: 1, slot: 0, store, epoch: 1, tokens: list.new()),
+    )
+    let link = slot_link(report_law_handle(service, slot))?
+    // More heads than a report connection of the production size holds.
+    let cuts: u64 = 2 * int.widen(service.plan.limits.max_slots) + 4
+    let (done_send, done): (Sender[()], Receiver[()]) = channel.new(1)
+    let place = task.spawn(
+        tasks,
+        bytes 65536,
+        StuckServicePlace(link: take link, store, cuts, done: take done_send),
+        stuck_service_place,
+    )
+    if let Error(_) = channel.receive_until(done, At(c, host.mono_ns(c) + 10000000000)) {
+        fail("a Place's close waited on a stuck stream service")
+    }
+    let _ = task.join(take place)
+    stream_service_reports(mut service)?
+    if option.is_some(service.slots[0u64].place) {
+        fail("the recovered service missed the Place's detach")
+    }
+    let closing = match map.get(service.gc.heads, store) {
+        Some(head) => head.obs_seq,
+        None => 0u64,
+    }
+    if closing != cuts + 1 {
+        fail("the recovered service missed the Place's closing head")
+    }
+    let _ = (take slot, take server)
     Ok(())
 }
 
@@ -832,7 +912,7 @@ pub opaque type PausedLawReport {
 pub fn pause_law_report(mut link: SlotLink) -> Result[PausedLawReport, types.Failure] {
     let made: Result[(Client[SlotReport], Inbox[SlotReport]), Capacity] = conn.new(2, bytes 0)
     let (take sending, take inbox) = types.capacity(take made)?
-    let target = replace(mut link.reports, take sending)
+    let target = replace(mut link.reports.heads, take sending)
     Ok(PausedLawReport(
         inbox: take inbox,
         target: take target,

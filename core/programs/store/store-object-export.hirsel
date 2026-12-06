@@ -1,11 +1,7 @@
 fn prepare_object_export_lane(
     mut db: Db,
 ) -> Result[
-    (
-        object_writer.ObjectJournalSession,
-        Sender[object_writer.ObjectJournalStart],
-        Option[host_stream.DeferredSlotReport],
-    ),
+    (object_writer.ObjectJournalSession, Sender[object_writer.ObjectJournalStart]),
     DeployError,
 ] waits {
     let receipt = Ticket(store: db.store, open: open_number(db), mark: Journal(db.frame_seq, 0, 0))
@@ -23,7 +19,6 @@ fn prepare_object_export_lane(
     }
     let (take parked, take resume) = deploy_result(take_object_journal_with(mut db, true))?
     let mut lane = take parked
-    let mut report: Option[host_stream.DeferredSlotReport] = None
     let settle_err: Option[Error] = if is_attached && !has_sealed {
         let group_bytes: u64 = int.widen(disk_state(db).options.group_bytes)
         let group_commits: u64 = int.widen(disk_state(db).options.group_commits)
@@ -53,29 +48,11 @@ fn prepare_object_export_lane(
                     None => 0u64,
                 }
                 object_writer.object_journal_stream_trim_batches(mut lane, fseq)
-                if let Some(link) = object_writer.paused_stream(lane) {
-                    report = Some(host_stream.defer_slot_head(
-                        link,
-                        object_writer.paused_head(lane).store,
-                        object_writer.paused_attach(lane),
-                        last_seq,
-                    ))
-                }
+                object_writer.paused_report_head(mut lane, last_seq)
                 None
             },
             Ok(SettleFenced(moved_epoch, cutoff)) => {
-                if let Some(link) = object_writer.paused_stream(lane) {
-                    report = Some(host_stream.defer_slot_report(
-                        link,
-                        ReportFenced(
-                            host_stream.slot_number(link),
-                            object_writer.paused_head(lane).store,
-                            object_writer.paused_head(lane).pair.epoch,
-                            moved_epoch,
-                            cutoff,
-                        ),
-                    ))
-                }
+                object_writer.paused_report_fenced(mut lane, moved_epoch, cutoff)
                 Some(Fenced(object_writer.paused_head(lane).pair.epoch))
             },
             Ok(SettleNotApplied) => Some(Undecided),
@@ -89,12 +66,9 @@ fn prepare_object_export_lane(
             take lane,
             resume,
         )))?
-        if let Some(take completion) = take report {
-            host_stream.deliver_slot_report(take completion)
-        }
         return Error(Store(take problem))
     }
-    Ok((take lane, take resume, take report))
+    Ok((take lane, take resume))
 }
 
 fn begin_object_export_copy(
@@ -103,7 +77,7 @@ fn begin_object_export_copy(
     take attempt: Bytes,
     activation: Option[u64],
 ) -> Result[ExportCopy, DeployError] waits {
-    let (take paused, take resume, take report) = prepare_object_export_lane(mut db)?
+    let (take paused, take resume) = prepare_object_export_lane(mut db)?
     let mut lane = take paused
     let (lifetime, stop): (Sender[()], Receiver[()]) = channel.new(1)
     let captured: Result[
@@ -120,9 +94,6 @@ fn begin_object_export_copy(
         other => take other,
     }
     deploy_result(failure_result_from_rep(object_writer.return_object_journal(take lane, resume)))?
-    if let Some(take completion) = take report {
-        host_stream.deliver_slot_report(take completion)
-    }
     let job = captured?
     let held = arc.share(job.lease)
     write_disk(
@@ -298,7 +269,7 @@ fn advance_object_export(
     attempt: Bytes,
     lease: Arc[manifest.ExportLease],
 ) -> Result[ExportRound, DeployError] waits {
-    let (take paused, take resume, take report) = prepare_object_export_lane(mut db)?
+    let (take paused, take resume) = prepare_object_export_lane(mut db)?
     let mut lane = take paused
     let captured: Result[
         ObjectTailCapture,
@@ -314,9 +285,6 @@ fn advance_object_export(
         other => take other,
     }
     deploy_result(failure_result_from_rep(object_writer.return_object_journal(take lane, resume)))?
-    if let Some(take completion) = take report {
-        host_stream.deliver_slot_report(take completion)
-    }
     match captured? {
         ObjectTailRenew => {
             scratch_result(require_writable_directory(scratch, "Store export scratch"))?

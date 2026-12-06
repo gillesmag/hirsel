@@ -6,8 +6,8 @@ pub type SlotMsg: cross =
     | SlotMore(Bytes)
 
 // Out-of-band head reports from a Place to the service (§12.11.12), carried on
-// a dedicated shared connection so queued frames on a stalled slot never block
-// settle, cut or fence replies.
+// the slot's two report lanes (SlotReporter) so queued frames on a stalled slot
+// never block settle, cut or fence replies.
 pub type SlotReport: codec + cross =
     ReportSettled(u32, types.StoreKey, u64, u64, bool, u64, u64, u32)
     | ReportFenced(u32, types.StoreKey, u64, u64, Option[u64])
@@ -23,6 +23,14 @@ const STREAM_SLOT_CHUNKS: u64 = 2
 
 const STREAM_SLOT_ACKS: u64 = 8
 
+// The steps one attachment can have outstanding on its slot: one settle
+// answer (the service asks one settle per slot at a time), one fence, and the
+// closing head with its detach.
+const STREAM_SLOT_STEPS: u64 = 4
+
+// The heads lane holds one head; a newer one waits in its SlotReporter.
+const STREAM_SLOT_HEADS: u64 = 1
+
 const STREAM_CONNECTION_BASE: u64 = 64
 
 const STREAM_MIN_SLOT_BYTES: u64 = 4096
@@ -37,9 +45,17 @@ const STREAM_POLL_RING: u32 = 0xFFFFFFFE
 
 const STREAM_TIMER_BYTES: u64 = 4096
 
+// A new slot's frame connection and report lanes, made by the service.
+type SlotLanes: send {
+    data: Client[SlotMsg],
+    steps: Client[SlotReport],
+    heads: Client[SlotReport],
+    slot: u32
+}
+
 type ServiceControl: send =
-    NewSlot(Sender[Result[(Client[SlotMsg], u32), types.Failure]])
-    | NewReservedSlot(Sender[Result[(Client[SlotMsg], u32), types.Failure]])
+    NewSlot(Sender[Result[SlotLanes, types.Failure]])
+    | NewReservedSlot(Sender[Result[SlotLanes, types.Failure]])
     | JanitorPoll(Sender[List[JanitorAsk]])
     | JanitorStill(JanitorAsk, Sender[bool])
     | MissingPrefixes(Sender[Result[List[types.StoreKey], types.Failure]])
@@ -119,7 +135,7 @@ pub fn stream_overlaps(place: String, root: String) -> bool {
 pub opaque type SlotLink: send {
     data: Client[SlotMsg],
     bell: Client[u32],
-    reports: Client[SlotReport],
+    reports: SlotReporter,
     slot: u32,
     sid: types.HostStreamIdRep,
     chunk: u64,
@@ -140,38 +156,131 @@ pub fn slot_ring(link: SlotLink) {
     let _ = conn.try_send(link.bell, link.slot)
 }
 
-// A report is a transition (settle completion, fence, detach, head), so it
-// waits for room. The service never waits on a Place: stream_answer keeps a
-// full answer in `unsent` and control replies go to fresh channels. The ring
-// first makes sure the service is woken to drain a full inbox.
-fn send_slot_report(
-    reports: Client[SlotReport],
+// A Place's reports on its slot (§12.11.12). The Place never waits on the
+// service (VN-01 pair rule): a step (a settle answer, a fence, the closing head
+// and the detach) goes on `steps`, which holds every step one attachment can
+// have outstanding (STREAM_SLOT_STEPS), so it always finds room. Heads are
+// monotone: the newest waits in `head` until the one-place `heads` lane has
+// room, is offered again with each later report and journal turn, and a detach
+// carries it on `steps`. The service reads both lanes on every wake.
+pub opaque type SlotReporter: send {
+    steps: Client[SlotReport],
+    heads: Client[SlotReport],
     bell: Client[u32],
     slot: u32,
-    take report: SlotReport,
-) -> bool waits {
-    // wake-only: stream_service_wake drains every ring, then reads every report
-    let _ = conn.try_send(bell, slot)
-    if let Error(_) = conn.send(reports, take report) {
-        return false
-    }
-    // wake-only: stream_service_wake drains every ring, then reads every report
-    let _ = conn.try_send(bell, slot)
-    true
+    head: Option[SlotReport],
+    fenced: bool,
+    detached: bool
 }
 
-pub fn slot_report(link: SlotLink, take report: SlotReport) waits {
-    let _ = send_slot_report(link.reports, link.bell, link.slot, take report)
+pub fn slot_reporter(slot: ServiceSlotHandle) -> SlotReporter {
+    SlotReporter(
+        steps: conn.client(slot.steps),
+        heads: conn.client(slot.heads),
+        bell: conn.client(slot.bell),
+        slot: slot.slot,
+        head: None,
+        fenced: false,
+        detached: false,
+    )
+}
+
+fn reporter_ring(r: SlotReporter) {
+    // wake-only: stream_service_wake drains every ring, then reads every slot's report lanes
+    let _ = conn.try_send(r.bell, r.slot)
+}
+
+// Offers the waiting head. A full lane keeps it waiting; false once the
+// service is gone.
+fn reporter_offer_head(mut r: SlotReporter) -> bool {
+    let Some(take head) = replace(mut r.head, None) else {
+        return true
+    }
+    match conn.try_send(r.heads, take head) {
+        Ok(()) => true,
+        Error(Full(take kept)) => {
+            r.head = Some(take kept)
+            true
+        },
+        Error(Closed(_)) => false,
+    }
+}
+
+// A step finds room by construction: full means its sender broke the bound.
+fn reporter_step(mut r: SlotReporter, take report: SlotReport) -> bool {
+    match conn.try_send(r.steps, take report) {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+// Reports without waiting. False when the service is gone or a step found no
+// room. A second fence or detach of the attachment adds nothing and is skipped.
+pub fn report_offer(mut r: SlotReporter, take report: SlotReport) -> bool {
+    let sent = match report {
+        ReportHead(..) => {
+            r.head = Some(take report)
+            reporter_offer_head(mut r)
+        },
+        ReportDetached(..) => {
+            if r.detached {
+                return true
+            }
+            r.detached = true
+            let carried = match replace(mut r.head, None) {
+                Some(take head) => reporter_step(mut r, take head),
+                None => true,
+            }
+            if carried {
+                reporter_step(mut r, take report)
+            } else {
+                false
+            }
+        },
+        ReportFenced(..) => {
+            if r.fenced {
+                return true
+            }
+            r.fenced = true
+            if reporter_offer_head(mut r) {
+                reporter_step(mut r, take report)
+            } else {
+                false
+            }
+        },
+        ReportSettled(..) => if reporter_offer_head(mut r) {
+            reporter_step(mut r, take report)
+        } else {
+            false
+        },
+    }
+    reporter_ring(r)
+    sent
+}
+
+pub fn slot_report(mut link: SlotLink, take report: SlotReport) {
+    let _ = report_offer(mut link.reports, take report)
 }
 
 pub fn slot_report_head(
-    link: SlotLink,
+    mut link: SlotLink,
     store: types.StoreKey,
     attach: Option[format.Attach],
     obs_seq: u64,
-) waits {
+) {
     let ranges = stream_attach_head_ranges(attach, link.sid)
-    slot_report(link, ReportHead(link.slot, store.hi, store.lo, link.inc, obs_seq, ranges))
+    let head = ReportHead(link.slot, store.hi, store.lo, link.inc, obs_seq, ranges)
+    slot_report(mut link, take head)
+}
+
+// Offers a head that found the heads lane full, once per journal turn.
+pub fn slot_offer_head(mut link: SlotLink) {
+    if option.is_some(link.reports.head) {
+        let _ = reporter_offer_head(mut link.reports)
+        if option.is_none(link.reports.head) {
+            reporter_ring(link.reports)
+        }
+    }
 }
 
 // The grant (§12.11.5): the service registers (store, epoch, place_prefix) on
@@ -297,7 +406,8 @@ pub fn slot_claim_frame(mut raw: Bytes, epoch: u64, holder: types.StoreKey) {
 pub opaque type ServiceSlotHandle: cross {
     data: Client[SlotMsg],
     bell: Client[u32],
-    reports: Client[SlotReport],
+    steps: Client[SlotReport],
+    heads: Client[SlotReport],
     slot: u32,
     sid: types.HostStreamIdRep,
     endpoint: String,
@@ -315,7 +425,6 @@ pub opaque type ServiceHandle {
     task: Task[StreamServiceEnd],
     control: Sender[ServiceControl],
     bell: Client[u32],
-    reports: Client[SlotReport],
     workers: Option[s3.Workers],
     sid: types.HostStreamIdRep,
     endpoint: String,
@@ -400,8 +509,9 @@ fn stream_service_size(max_batch_bytes: u64, max_slots: u32, room: u64) -> Optio
     let batch = max_batch_bytes + format.BINDING_BYTES + 64
     let reg = format.REG_LIMIT + 88 + format.BINDING_BYTES + 64
     let slots: u64 = int.widen(max_slots)
-    let slot_headers = STREAM_CONNECTION_BASE
+    let slot_headers = 3 * STREAM_CONNECTION_BASE
         + STREAM_SLOT_CHUNKS * bytes[SlotMsg]
+        + (STREAM_SLOT_STEPS + STREAM_SLOT_HEADS) * bytes[SlotReport]
         + bytes[ServiceSlot]
     let per_slot = int.checked_add(room, slot_headers + stream_slot_chunk(room))?
     let fixed = STREAM_CONNECTION_BASE
@@ -435,14 +545,6 @@ pub fn stream_service_start(
         Ok(take pair) => take pair,
         Error(e) => return Error((take client, Full(Allocation(e)))),
     }
-    let made_reports: Result[
-        (Client[SlotReport], Inbox[SlotReport]),
-        Capacity,
-    ] = conn.new(2 * slots + 4, bytes 0)
-    let (take report_client, take report_inbox) = match take made_reports {
-        Ok(take pair) => take pair,
-        Error(e) => return Error((take client, Full(Allocation(e)))),
-    }
     let (
         control_send,
         control_receive,
@@ -462,7 +564,6 @@ pub fn stream_service_start(
         op_ms,
         control: take control_receive,
         rings: take rings,
-        reports: take report_inbox,
         ready: take ready_send,
         tasks,
         bell: conn.client(bell),
@@ -493,7 +594,6 @@ pub fn stream_service_start(
         task: take running,
         control: take control_send,
         bell: take bell,
-        reports: take report_client,
         workers: take workers,
         sid: plan.sid,
         endpoint: string.from(home.endpoint),
@@ -514,8 +614,8 @@ fn journal_slot_kind(
         reply_send,
         reply_receive,
     ): (
-        Sender[Result[(Client[SlotMsg], u32), types.Failure]],
-        Receiver[Result[(Client[SlotMsg], u32), types.Failure]],
+        Sender[Result[SlotLanes, types.Failure]],
+        Receiver[Result[SlotLanes, types.Failure]],
     ) = channel.new(1)
     let req = if reserved {
         NewReservedSlot(take reply_send)
@@ -528,7 +628,12 @@ fn journal_slot_kind(
     if let Error(_) = conn.send(s.bell, STREAM_CONTROL_RING) {
         return Error(Io(Closed))
     }
-    let (take data, slot) = match channel.receive(reply_receive) {
+    let SlotLanes(
+        data: take data,
+        steps: take steps,
+        heads: take heads,
+        slot,
+    ) = match channel.receive(reply_receive) {
         Ok(Ok(take granted)) => take granted,
         Ok(Error(take e)) => return Error(take e),
         Error(_) => return Error(Io(Closed)),
@@ -536,7 +641,8 @@ fn journal_slot_kind(
     Ok(ServiceSlotHandle(
         data: take data,
         bell: conn.client(s.bell),
-        reports: conn.client(s.reports),
+        steps: take steps,
+        heads: take heads,
         slot,
         sid: s.sid,
         endpoint: string.from(s.endpoint),
@@ -657,7 +763,7 @@ pub fn slot_link(slot: ServiceSlotHandle) -> Result[SlotLink, types.Failure] {
     Ok(SlotLink(
         data: conn.client(slot.data),
         bell: conn.client(slot.bell),
-        reports: conn.client(slot.reports),
+        reports: slot_reporter(slot),
         slot: slot.slot,
         sid: slot.sid,
         chunk: stream_slot_chunk(slot.slot_bytes),
@@ -757,49 +863,4 @@ pub fn slot_root_bucket(slot: ServiceSlotHandle) -> s3.Bucket {
         prefix: string.from(slot.root),
         style: Path,
     )
-}
-
-pub opaque type DeferredSlotReport {
-    reports: Client[SlotReport],
-    bell: Client[u32],
-    slot: u32,
-    report: SlotReport
-}
-
-pub fn defer_slot_report(link: SlotLink, take report: SlotReport) -> DeferredSlotReport {
-    DeferredSlotReport(
-        reports: conn.client(link.reports),
-        bell: conn.client(link.bell),
-        slot: link.slot,
-        report: take report,
-    )
-}
-
-pub fn defer_slot_head(
-    link: SlotLink,
-    store: types.StoreKey,
-    attach: Option[format.Attach],
-    obs_seq: u64,
-) -> DeferredSlotReport {
-    defer_slot_report(
-        link,
-        ReportHead(
-            link.slot,
-            store.hi,
-            store.lo,
-            link.inc,
-            obs_seq,
-            stream_attach_head_ranges(attach, link.sid),
-        ),
-    )
-}
-
-pub fn deliver_slot_report(take deferred: DeferredSlotReport) waits {
-    let DeferredSlotReport(
-        reports: take reports,
-        bell: take bell,
-        slot,
-        report: take report,
-    ) = take deferred
-    let _ = send_slot_report(reports, bell, slot, take report)
 }

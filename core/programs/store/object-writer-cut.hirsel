@@ -243,8 +243,6 @@ pub fn publish_cut(
     drop_on_cut: bool,
     mut workspace: history.HistoryBuffers,
     now: u64,
-    mut observed: Option[host_stream.DeferredSlotReport],
-    mut completion: Option[host_stream.DeferredSlotReport],
 ) -> Result[PublishedCut, types.Failure] waits {
     let old = history.register_head(lane.register)
     // A cut of an attached Place consumes every sealed tail and the live
@@ -284,18 +282,20 @@ pub fn publish_cut(
     )
     match take advanced {
         Ok(HistoryApplied(_)) => {
-            if let Some(link) = lane.stream {
-                observed = Some(host_stream.defer_slot_head(
-                    link,
+            if let Some(mut link) = lane.stream {
+                let seq = host_stream.slot_last_batch(link)
+                host_stream.slot_report_head(
+                    mut link,
                     old.store,
                     history.register_attach(lane.register),
-                    host_stream.slot_last_batch(link),
-                ))
+                    seq,
+                )
                 if drop_on_cut {
-                    completion = Some(host_stream.defer_slot_report(
-                        link,
-                        ReportDetached(host_stream.slot_number(link), old.store, old.pair.epoch),
-                    ))
+                    let slot = host_stream.slot_number(link)
+                    host_stream.slot_report(
+                        mut link,
+                        ReportDetached(slot, old.store, old.pair.epoch),
+                    )
                 }
             }
             let sid = match history.register_attach(lane.register) {

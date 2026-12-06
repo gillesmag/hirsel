@@ -5,170 +5,220 @@ fn stream_is_latched(lane: StreamLane) -> bool {
     option.is_some(lane.latched)
 }
 
-// Processes out-of-band head reports from Places: settle completions (rule a),
-// fenced head observations (rule c and cutoff ticket verdicts), and closes.
+// Reads every slot's report lanes (§12.11.12): settle completions (rule a),
+// fenced head observations (rule c and cutoff ticket verdicts), closes and
+// head summaries.
 fn stream_service_reports(mut s: StreamService) -> Result[(), types.Failure] waits {
-    // Unbounded: drains reports until the channel is empty.
-    loop forever {
-        let received = conn.try_receive(s.reports)
-        let report = match take received {
-            Ok(take r) => take r,
-            Error(_) => return Ok(()),
-        }
-        let deadline = s3.deadline_after_ms(s.client, s.op_ms)
-        match take report {
-            ReportSettled(slot_u32, store, epoch, settle_id, was_applied, _, new_from_seq, _) => {
-                let slot: u64 = int.widen(slot_u32)
-                if !stream_report_matches(s, slot, store, epoch) {
-                    continue
-                }
-                if let Some(place) = s.slots[slot].place {
-                    if place.fenced {
-                        continue
-                    }
-                }
-                let Some(index) = stream_active_settle_index(s, settle_id) else {
-                    continue
-                }
-                if s.active_settles[index].slot != slot
-                    || s.active_settles[index].store != store
-                    || s.active_settles[index].epoch != epoch {
-                    continue
-                }
-                let ActiveSettle(tokens: take tokens, ..) = list.remove(mut s.active_settles, index)
-                if !was_applied {
-                    continue
-                }
-                if let Some(mut place) = s.slots[slot].place {
-                    place.settled_from = order.max(place.settled_from, new_from_seq)
-                }
-                if !stream_is_latched(s.lane) {
-                    match stream_reg_write(
-                        mut s.lane,
-                        mut s.client,
-                        Unhold(take tokens),
-                        deadline,
-                    ) {
-                        Ok(Written) => {
-                            s.last_reg_ns = host.mono_ns(s.clock)
-                            stream_process_reg(mut s, deadline)?
-                        },
-                        Ok(Moved) => {
-                            s.lane.latched = Some(Superseded)
-                            stream_service_latched(mut s, Superseded)
-                            return Ok(())
-                        },
-                        Error(_) => {
-                            if let Some(cause) = s.lane.latched {
-                                stream_service_latched(mut s, cause)
-                                return Ok(())
-                            }
-                        },
-                    }
-                }
-            },
-            ReportFenced(slot_u32, store, old_epoch, moved_epoch, cutoff) => {
-                let slot: u64 = int.widen(slot_u32)
-                if !stream_report_matches(s, slot, store, old_epoch) {
-                    continue
-                }
-                let settled_from = match s.slots[slot].place {
-                    Some(current) => current.settled_from,
-                    None => continue,
-                }
-                if let Some(mut place) = s.slots[slot].place {
-                    place.fenced = true
-                }
-                stream_clear_place_tracking(mut s, store, old_epoch)
-                let mut ok_through = 0u64
-                let mut has_unsettled = false
-                let mut i = 0u64
-                while i < list.len(s.tickets) limit list.len(s.tickets) {
-                    if s.tickets[i].slot == slot
-                        && types.same(
-                            s.tickets[i].store.hi,
-                            s.tickets[i].store.lo,
-                            store.hi,
-                            store.lo,
-                        )
-                        && s.tickets[i].epoch == old_epoch {
-                        let t = list.remove(mut s.tickets, i)
-                        if t.batch_seq < settled_from {
-                            ok_through = order.max(ok_through, t.through)
-                        } else if let Some(k) = cutoff {
-                            if t.batch_seq <= k {
-                                ok_through = order.max(ok_through, t.through)
-                            }
-                        } else {
-                            has_unsettled = true
-                        }
-                    } else {
-                        i += 1
-                    }
-                }
-                let missing = match cutoff {
-                    Some(_) => false,
-                    None => has_unsettled,
-                }
-                stream_answer(mut s, slot, SlotFenced(old_epoch, ok_through, missing))
-                if !stream_is_latched(s.lane) {
-                    match stream_reg_write(
-                        mut s.lane,
-                        mut s.client,
-                        ClearEpoch(store, moved_epoch),
-                        deadline,
-                    ) {
-                        Ok(Written) => {
-                            s.last_reg_ns = host.mono_ns(s.clock)
-                            stream_sync_observed(mut s, host.mono_ns(s.clock))
-                        },
-                        Ok(Moved) => {
-                            s.lane.latched = Some(Superseded)
-                            stream_service_latched(mut s, Superseded)
-                            return Ok(())
-                        },
-                        Error(_) => (),
-                    }
-                }
-            },
-            ReportDetached(slot_u32, store, epoch) => {
-                let slot: u64 = int.widen(slot_u32)
-                if !stream_report_matches(s, slot, store, epoch) {
-                    continue
-                }
-                stream_retire_slot_settles(mut s, slot)
-                s.slots[slot].place = None
-                s.slots[slot].unsent = None
-                stream_clear_place_tracking(mut s, store, epoch)
-                let mut i = 0u64
-                while i < list.len(s.tickets) limit list.len(s.tickets) {
-                    if s.tickets[i].slot == slot {
-                        let _ = list.remove(mut s.tickets, i)
-                    } else {
-                        i += 1
-                    }
-                }
-            },
-            ReportHead(_, hi, lo, obs_inc, obs_seq, ranges) => {
-                let store = types.StoreKey(hi, lo)
-                if map.contains(s.removed, store) {
-                    continue
-                }
-                let now = host.mono_ns(s.clock)
-                stream_gc_record_head(
-                    mut s.gc,
-                    s.prefixes,
-                    s.lane.reg.low_inc,
-                    s.lane.reg.low_seq,
-                    store,
-                    obs_inc,
-                    obs_seq,
-                    ranges,
-                    now,
-                )?
-            },
+    for i in 0u64 .. list.len(s.slots) {
+        if !stream_slot_reports(mut s, i)? {
+            return Ok(())
         }
     }
+    Ok(())
+}
+
+// Reads one slot's lanes, its heads before each step, so a head its Place
+// made before a step is handled before it. A lane its Place has let go is
+// dropped once empty. False once the service latched.
+fn stream_slot_reports(mut s: StreamService, slot: u64) -> Result[bool, types.Failure] waits {
+    // Unbounded: drains the slot's lanes, which its Place may still add to.
+    loop forever {
+        // Unbounded: drains the heads lane, which its Place may still add to.
+        loop forever {
+            let received = match s.slots[slot].heads {
+                Some(heads) => conn.try_receive(heads),
+                None => break,
+            }
+            match take received {
+                Ok(take head) => if !stream_slot_report(mut s, slot, take head)? {
+                    return Ok(false)
+                },
+                Error(Closed) => {
+                    s.slots[slot].heads = None
+                    break
+                },
+                Error(_) => break,
+            }
+        }
+        let received = match s.slots[slot].steps {
+            Some(steps) => conn.try_receive(steps),
+            None => return Ok(true),
+        }
+        match take received {
+            Ok(take step) => if !stream_slot_report(mut s, slot, take step)? {
+                return Ok(false)
+            },
+            Error(Closed) => {
+                s.slots[slot].steps = None
+                return Ok(true)
+            },
+            Error(_) => return Ok(true),
+        }
+    }
+}
+
+// Handles one report from `slot`'s lanes. False once the service latched.
+fn stream_slot_report(
+    mut s: StreamService,
+    slot: u64,
+    take report: SlotReport,
+) -> Result[bool, types.Failure] waits {
+    let deadline = s3.deadline_after_ms(s.client, s.op_ms)
+    match take report {
+        ReportSettled(slot_u32, store, epoch, settle_id, was_applied, _, new_from_seq, _) => {
+            let named: u64 = int.widen(slot_u32)
+            if named != slot {
+                return Ok(true)
+            }
+            if s.slots[slot].asked == settle_id {
+                s.slots[slot].asked = 0
+            }
+            if !stream_report_matches(s, slot, store, epoch) {
+                return Ok(true)
+            }
+            if let Some(place) = s.slots[slot].place {
+                if place.fenced {
+                    return Ok(true)
+                }
+            }
+            let Some(index) = stream_active_settle_index(s, settle_id) else {
+                return Ok(true)
+            }
+            if s.active_settles[index].slot != slot
+                || s.active_settles[index].store != store
+                || s.active_settles[index].epoch != epoch {
+                return Ok(true)
+            }
+            let ActiveSettle(tokens: take tokens, ..) = list.remove(mut s.active_settles, index)
+            if !was_applied {
+                return Ok(true)
+            }
+            if let Some(mut place) = s.slots[slot].place {
+                place.settled_from = order.max(place.settled_from, new_from_seq)
+            }
+            if !stream_is_latched(s.lane) {
+                match stream_reg_write(mut s.lane, mut s.client, Unhold(take tokens), deadline) {
+                    Ok(Written) => {
+                        s.last_reg_ns = host.mono_ns(s.clock)
+                        stream_process_reg(mut s, deadline)?
+                    },
+                    Ok(Moved) => {
+                        s.lane.latched = Some(Superseded)
+                        stream_service_latched(mut s, Superseded)
+                        return Ok(false)
+                    },
+                    Error(_) => {
+                        if let Some(cause) = s.lane.latched {
+                            stream_service_latched(mut s, cause)
+                            return Ok(false)
+                        }
+                    },
+                }
+            }
+        },
+        ReportFenced(slot_u32, store, old_epoch, moved_epoch, cutoff) => {
+            let named: u64 = int.widen(slot_u32)
+            if named != slot {
+                return Ok(true)
+            }
+            if !stream_report_matches(s, slot, store, old_epoch) {
+                return Ok(true)
+            }
+            let settled_from = match s.slots[slot].place {
+                Some(current) => current.settled_from,
+                None => return Ok(true),
+            }
+            if let Some(mut place) = s.slots[slot].place {
+                place.fenced = true
+            }
+            stream_clear_place_tracking(mut s, store, old_epoch)
+            let mut ok_through = 0u64
+            let mut has_unsettled = false
+            let mut i = 0u64
+            while i < list.len(s.tickets) limit list.len(s.tickets) {
+                if s.tickets[i].slot == slot
+                    && types.same(s.tickets[i].store.hi, s.tickets[i].store.lo, store.hi, store.lo)
+                    && s.tickets[i].epoch == old_epoch {
+                    let t = list.remove(mut s.tickets, i)
+                    if t.batch_seq < settled_from {
+                        ok_through = order.max(ok_through, t.through)
+                    } else if let Some(k) = cutoff {
+                        if t.batch_seq <= k {
+                            ok_through = order.max(ok_through, t.through)
+                        }
+                    } else {
+                        has_unsettled = true
+                    }
+                } else {
+                    i += 1
+                }
+            }
+            let missing = match cutoff {
+                Some(_) => false,
+                None => has_unsettled,
+            }
+            stream_answer(mut s, slot, SlotFenced(old_epoch, ok_through, missing))
+            if !stream_is_latched(s.lane) {
+                match stream_reg_write(
+                    mut s.lane,
+                    mut s.client,
+                    ClearEpoch(store, moved_epoch),
+                    deadline,
+                ) {
+                    Ok(Written) => {
+                        s.last_reg_ns = host.mono_ns(s.clock)
+                        stream_sync_observed(mut s, host.mono_ns(s.clock))
+                    },
+                    Ok(Moved) => {
+                        s.lane.latched = Some(Superseded)
+                        stream_service_latched(mut s, Superseded)
+                        return Ok(false)
+                    },
+                    Error(_) => (),
+                }
+            }
+        },
+        ReportDetached(slot_u32, store, epoch) => {
+            let named: u64 = int.widen(slot_u32)
+            if named != slot {
+                return Ok(true)
+            }
+            if !stream_report_matches(s, slot, store, epoch) {
+                return Ok(true)
+            }
+            stream_retire_slot_settles(mut s, slot)
+            s.slots[slot].place = None
+            s.slots[slot].unsent = None
+            stream_clear_place_tracking(mut s, store, epoch)
+            let mut i = 0u64
+            while i < list.len(s.tickets) limit list.len(s.tickets) {
+                if s.tickets[i].slot == slot {
+                    let _ = list.remove(mut s.tickets, i)
+                } else {
+                    i += 1
+                }
+            }
+        },
+        ReportHead(_, hi, lo, obs_inc, obs_seq, ranges) => {
+            let store = types.StoreKey(hi, lo)
+            if map.contains(s.removed, store) {
+                return Ok(true)
+            }
+            let now = host.mono_ns(s.clock)
+            stream_gc_record_head(
+                mut s.gc,
+                s.prefixes,
+                s.lane.reg.low_inc,
+                s.lane.reg.low_seq,
+                store,
+                obs_inc,
+                obs_seq,
+                ranges,
+                now,
+            )?
+        },
+    }
+    Ok(true)
 }
 
 fn stream_report_matches(s: StreamService, slot: u64, store: types.StoreKey, epoch: u64) -> bool {
@@ -428,11 +478,14 @@ fn stream_process_reg(mut s: StreamService, deadline: u64) -> Result[(), types.F
                 }
             }
             if now >= int.saturating_add(oldest_ns, hold_ns)
-                && !stream_has_active_settle(s, store, epoch) {
+                && !stream_has_active_settle(s, store, epoch)
+                && s.slots[slot_i].asked == 0 {
                 // Rule (a): oldest Held row is hold_ms old -> request settle
                 // pinned to the fixed token set from this completed GET (M1).
                 let sid_num = s.next_settle_id
                 s.next_settle_id += 1
+                // The slot's steps lane holds one settle answer (STREAM_SLOT_STEPS).
+                s.slots[slot_i].asked = sid_num
                 types.capacity(list.try_reserve(mut s.active_settles, 1))?
                 list.push(
                     mut s.active_settles,

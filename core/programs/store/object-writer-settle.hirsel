@@ -96,15 +96,17 @@ pub fn settle_object_sealed(
             host_stream.stream_settle_sealed(mut state, group_bytes, group_commits)
         },
     )
+    let mut out = take settled
     if let Ok(SettleApplied) = result {
-        if let Some(link) = view settled.stream {
+        if let Some(mut link) = out.stream {
+            let seq = host_stream.slot_last_batch(link)
             host_stream.slot_report_head(
-                link,
-                history.register_head(settled.register).store,
-                history.register_attach(settled.register),
-                host_stream.slot_last_batch(link),
+                mut link,
+                history.register_head(out.register).store,
+                history.register_attach(out.register),
+                seq,
             )
         }
     }
-    (take settled, take result)
+    (take out, take result)
 }

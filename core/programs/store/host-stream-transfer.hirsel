@@ -144,7 +144,8 @@ pub fn slot_admit(
 pub type SlotRelay: send {
     data: Inbox[SlotMsg],
     bells: Inbox[u32],
-    reports: Inbox[SlotReport]
+    steps: Inbox[SlotReport],
+    heads: Inbox[SlotReport]
 }
 
 pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), types.Failure] {
@@ -168,16 +169,24 @@ pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), t
     ) = types.capacity(conn.new(STREAM_SLOT_CHUNKS, bytes grant.slot_bytes))?
     let (take bell, take bells): (Client[u32], Inbox[u32]) = types.capacity(conn.new(1, bytes 0))?
     let (
-        take reports,
-        take notices,
+        take steps,
+        take step_inbox,
     ): (
         Client[SlotReport],
         Inbox[SlotReport],
-    ) = types.capacity(conn.new(grant.max_rows + 4, bytes 0))?
+    ) = types.capacity(conn.new(STREAM_SLOT_STEPS, bytes 0))?
+    let (
+        take heads,
+        take head_inbox,
+    ): (
+        Client[SlotReport],
+        Inbox[SlotReport],
+    ) = types.capacity(conn.new(STREAM_SLOT_HEADS, bytes 0))?
     let slot = ServiceSlotHandle(
         data: take data,
         bell: take bell,
-        reports: take reports,
+        steps: take steps,
+        heads: take heads,
         slot: grant.slot,
         sid: types.HostStreamIdRep(hi: grant.sid_hi, lo: grant.sid_lo),
         endpoint: string.from(grant.endpoint),
@@ -190,14 +199,23 @@ pkg fn import_slot(grant: SlotGrant) -> Result[(ServiceSlotHandle, SlotRelay), t
         genesis: grant.genesis,
         restriction: Some(clone(grant.restriction)),
     )
-    Ok((take slot, SlotRelay(data: take frames, bells: take bells, reports: take notices)))
+    Ok((
+        take slot,
+        SlotRelay(
+            data: take frames,
+            bells: take bells,
+            steps: take step_inbox,
+            heads: take head_inbox,
+        ),
+    ))
 }
 
 pub fn share_slot(slot: ServiceSlotHandle) -> ServiceSlotHandle {
     ServiceSlotHandle(
         data: conn.client(slot.data),
         bell: conn.client(slot.bell),
-        reports: conn.client(slot.reports),
+        steps: conn.client(slot.steps),
+        heads: conn.client(slot.heads),
         slot: slot.slot,
         sid: slot.sid,
         endpoint: string.from(slot.endpoint),
@@ -271,13 +289,15 @@ pub fn transfer_frame(
     Ok(())
 }
 
+// A remote Place's report, offered on the local slot's lanes without waiting.
 pub fn transfer_report(
     slot: ServiceSlotHandle,
+    mut reporter: SlotReporter,
     store: types.StoreKey,
     epoch: u64,
     inc: u64,
     take report: SlotReport,
-) -> bool waits {
+) -> bool {
     let matches = match report {
         ReportSettled(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
         ReportFenced(n, id, e, ..) => n == slot.slot && id == store && e == epoch,
@@ -298,5 +318,5 @@ pub fn transfer_report(
     if !matches {
         return false
     }
-    send_slot_report(slot.reports, slot.bell, slot.slot, take report)
+    report_offer(mut reporter, take report)
 }

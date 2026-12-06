@@ -116,6 +116,7 @@ fn receive_reports(take work: ReceiveReports) waits {
     ) = take work
     let mut r = take input
     let co: std.codec.Codec[store.host_stream.SlotReport] = std.codec.of()
+    let mut reporter = store.host_stream.slot_reporter(local_slot)
     let mut active: Option[SlotBinding] = None
     while let Some(take report) = journal_read(mut r, co, SLOT_CONTROL_BYTES) {
         if let None = active {
@@ -127,7 +128,14 @@ fn receive_reports(take work: ReceiveReports) waits {
         let Some(a) = active else {
             break
         }
-        if !store.host_stream.transfer_report(local_slot, a.store, a.epoch, a.inc, take report) {
+        if !store.host_stream.transfer_report(
+            local_slot,
+            mut reporter,
+            a.store,
+            a.epoch,
+            a.inc,
+            take report,
+        ) {
             break
         }
     }
@@ -317,18 +325,52 @@ fn send_frames(take work: SendFrames) waits {
 
 type SendReports: send {
     output: WriteHalf,
-    reports: Inbox[store.host_stream.SlotReport]
+    bells: Inbox[u32],
+    steps: Inbox[store.host_stream.SlotReport],
+    heads: Inbox[store.host_stream.SlotReport]
 }
 
-fn send_reports(take work: SendReports) waits {
-    let SendReports(output: take output, reports: take reports) = take work
-    let mut w = take output
+// Writes what the Place's report lanes hold, each head before the next step so
+// a head the Place made before a step stays before it on the socket.
+fn write_reports(
+    mut w: WriteHalf,
+    steps: Inbox[store.host_stream.SlotReport],
+    heads: Inbox[store.host_stream.SlotReport],
+) -> bool waits {
     let co: std.codec.Codec[store.host_stream.SlotReport] = std.codec.of()
-    while let Ok(take report) = conn.receive(reports) {
+    // Unbounded: drains the lanes, which the Place may still add to.
+    loop forever {
+        // Unbounded: drains the heads lane, which the Place may still add to.
+        while let Ok(take head) = conn.try_receive(heads) forever {
+            if !journal_write(mut w, co, head) {
+                return false
+            }
+        }
+        let Ok(take report) = conn.try_receive(steps) else {
+            return true
+        }
         if !journal_write(mut w, co, report) {
+            return false
+        }
+    }
+}
+
+// The Place rings its slot's bell after each report and frame chunk: each
+// ring sends what the report lanes hold, and the last pass follows the close.
+fn send_reports(take work: SendReports) waits {
+    let SendReports(
+        output: take output,
+        bells: take bells,
+        steps: take steps,
+        heads: take heads,
+    ) = take work
+    let mut w = take output
+    while let Ok(_) = conn.receive(bells) {
+        if !write_reports(mut w, steps, heads) {
             return
         }
     }
+    let _ = write_reports(mut w, steps, heads)
 }
 
 type ReceiveAcks: send {
@@ -350,15 +392,10 @@ fn receive_acks(take work: ReceiveAcks) waits {
     }
 }
 
-fn drain_bells(take bells: Inbox[u32]) waits {
-    while let Ok(_) = conn.receive(bells) {}
-}
-
 pkg type JournalSlotRelay {
     frames: Task[()],
     reports: Task[()],
-    acks: Task[()],
-    bells: Task[()]
+    acks: Task[()]
 }
 
 pkg fn import_journal_slot(
@@ -382,7 +419,8 @@ pkg fn import_journal_slot(
     let store.host_stream.SlotRelay(
         data: take msg_inbox,
         bells: take bell_inbox,
-        reports: take report_inbox,
+        steps: take step_inbox,
+        heads: take head_inbox,
     ) = take relay
     let (
         ack_tx,
@@ -401,7 +439,12 @@ pkg fn import_journal_slot(
     let reports_task = task.try_spawn(
         tasks,
         bytes SLOT_PUMP_BYTES,
-        SendReports(output: take report_out, reports: take report_inbox),
+        SendReports(
+            output: take report_out,
+            bells: take bell_inbox,
+            steps: take step_inbox,
+            heads: take head_inbox,
+        ),
         send_reports,
     )
         ?=> |(cap, _)| Full(Allocation(cap))
@@ -412,15 +455,12 @@ pkg fn import_journal_slot(
         receive_acks,
     )
         ?=> |(cap, _)| Full(Allocation(cap))
-    let bells_task = task.try_spawn(tasks, bytes 4096u64, take bell_inbox, drain_bells)
-        ?=> |(cap, _)| Full(Allocation(cap))
     Ok((
         take journal_slot,
         JournalSlotRelay(
             frames: take frames_task,
             reports: take reports_task,
             acks: take acks_task,
-            bells: take bells_task,
         ),
     ))
 }

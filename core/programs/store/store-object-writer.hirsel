@@ -1197,37 +1197,12 @@ fn object_cut_state(
     )
     durable(mut db, latest_receipt)?
     let (take paused, take resume) = take_object_journal_with(mut db, true)?
-    let mut observed: Option[host_stream.DeferredSlotReport] = None
-    let mut completion: Option[host_stream.DeferredSlotReport] = None
     let (
         take lane,
         take outcome,
-    ) = cut_object_session(
-        mut db,
-        take paused,
-        take delta,
-        write_seal,
-        target,
-        pack_bytes,
-        limit,
-        mut observed,
-        mut completion,
-    )
+    ) = cut_object_session(mut db, take paused, take delta, write_seal, target, pack_bytes, limit)
     failure_result_from_rep(object_writer.return_object_journal(take lane, resume))?
-    deliver_cut_reports(take observed, take completion)
     take outcome
-}
-
-fn deliver_cut_reports(
-    take observed: Option[host_stream.DeferredSlotReport],
-    take completion: Option[host_stream.DeferredSlotReport],
-) waits {
-    if let Some(take head_report) = take observed {
-        host_stream.deliver_slot_report(take head_report)
-    }
-    if let Some(take completion_report) = take completion {
-        host_stream.deliver_slot_report(take completion_report)
-    }
 }
 
 // Keep the source request endpoint until the binding cut succeeds. On refusal the opener
@@ -1246,8 +1221,6 @@ fn bind_initial_archive(
     let pack = disk_state(db).options.pack_bytes
     let limit = cut_output_bytes(pack, db.limits)
     let delta = orphan_owner3_delta(db)
-    let mut observed: Option[host_stream.DeferredSlotReport] = None
-    let mut completion: Option[host_stream.DeferredSlotReport] = None
     let (
         take lane,
         take outcome,
@@ -1259,11 +1232,8 @@ fn bind_initial_archive(
         None,
         pack,
         limit,
-        mut observed,
-        mut completion,
     )
     let ready = object_writer.object_journal_pause(take lane)
-    deliver_cut_reports(take observed, take completion)
     match take outcome {
         Ok(_) => Ok(take ready),
         Error(take problem) => Error((take problem, take ready)),
@@ -1278,8 +1248,6 @@ fn cut_object_session(
     target: Option[manifest.TargetLimits],
     pack_bytes: u64,
     limit: u64,
-    mut observed: Option[host_stream.DeferredSlotReport],
-    mut completion: Option[host_stream.DeferredSlotReport],
 ) -> (object_writer.ObjectJournalSession, Result[Ticket, Error]) waits {
     let mut lane = take paused
     // §12.11.11 M6 (settle-then-archive): when bound and attached, settle sealed
@@ -1312,8 +1280,6 @@ fn cut_object_session(
         target,
         pack_bytes,
         limit,
-        mut observed,
-        mut completion,
     )
     let allocated = object_writer.cut_next_pack(lane)
     edit_disk(
@@ -1347,8 +1313,6 @@ fn object_cut_work(
     target: Option[manifest.TargetLimits],
     pack_bytes: u64,
     limit: u64,
-    mut observed: Option[host_stream.DeferredSlotReport],
-    mut completion: Option[host_stream.DeferredSlotReport],
 ) -> Result[Ticket, Error] waits {
     let mut delta = take change
     // Reserve the mandatory upload and witness buffers before reading the
@@ -1637,8 +1601,6 @@ fn object_cut_work(
                 object_writer.drops_attach(object_state(db)),
                 mut workspace,
                 now,
-                mut observed,
-                mut completion,
             ))?
             Ok((
                 take pages,

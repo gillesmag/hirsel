@@ -12,7 +12,6 @@ type StreamServiceInput: send {
     op_ms: u64,
     control: Receiver[ServiceControl],
     rings: Inbox[u32],
-    reports: Inbox[SlotReport],
     ready: Sender[Result[(), types.Failure]],
     tasks: Tasks,
     bell: Client[u32]
@@ -35,11 +34,18 @@ type SlotPlace {
     answers: Client[journal.SlotAck]
 }
 
+// A slot's frame inbox and report lanes (SlotReporter). Its lanes stay until
+// read empty after its Place lets go, so a reaped slot keeps its last reports.
+// `asked` is the settle id the slot has yet to answer, 0 when none: one at a
+// time keeps the steps lane within STREAM_SLOT_STEPS.
 type ServiceSlot {
     inbox: Option[Inbox[SlotMsg]],
+    steps: Option[Inbox[SlotReport]],
+    heads: Option[Inbox[SlotReport]],
     place: Option[SlotPlace],
     held: Option[SlotMsg],
-    unsent: Option[journal.SlotAck]
+    unsent: Option[journal.SlotAck],
+    asked: u64
 }
 
 // A stalled Place's outstanding tickets (§12.11.4): its slot, its (store,
@@ -109,7 +115,6 @@ type StreamService {
     op_ms: u64,
     slots: List[ServiceSlot],
     rings: Inbox[u32],
-    reports: Inbox[SlotReport],
     control: Receiver[ServiceControl],
     // The slots of the created batch whose ack is undecided, with each
     // slice's last ticket sequence, in `lane.pending` order.
@@ -141,7 +146,6 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         op_ms,
         control: take control,
         rings: take rings,
-        reports: take reports,
         ready: take ready,
         tasks,
         bell: take bell,
@@ -198,7 +202,6 @@ fn stream_service_task(take input: StreamServiceInput) -> StreamServiceEnd waits
         op_ms,
         slots: list.new(),
         rings: take rings,
-        reports: take reports,
         control: take control,
         waiting: list.new(),
         tickets: list.new(),
@@ -286,10 +289,13 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
     loop forever {
         match channel.try_receive(s.control) {
             Ok(NewSlot(take answers)) => {
+                // A slot whose Place let go is free once its lanes are read.
+                stream_service_reports(mut s)?
                 let granted = stream_new_slot(mut s, false)
                 let _ = channel.send(answers, take granted)
             },
             Ok(NewReservedSlot(take answers)) => {
+                stream_service_reports(mut s)?
                 let granted = stream_new_slot(mut s, true)
                 let _ = channel.send(answers, take granted)
             },
@@ -348,10 +354,7 @@ fn stream_service_control(mut s: StreamService) -> Result[bool, types.Failure] w
 // (one is the janitor's, §12.11.8). Ordinary slots refuse `Full(Pins)` once
 // active pins reach `max_pins` - 1; the reserved janitor slot uses the last
 // slot and is never refused by `max_pins` (A5).
-fn stream_new_slot(
-    mut s: StreamService,
-    reserved: bool,
-) -> Result[(Client[SlotMsg], u32), types.Failure] {
+fn stream_new_slot(mut s: StreamService, reserved: bool) -> Result[SlotLanes, types.Failure] {
     if !reserved {
         let pins_limit: u64 = int.widen(s.plan.limits.max_pins)
         let max_ordinary_pins = pins_limit - 1
@@ -376,8 +379,10 @@ fn stream_new_slot(
         for i in 0u64 .. list.len(s.slots) {
             if stream_slot_closed(mut s.slots[i]) {
                 stream_reap_slot(mut s, i)
-                free = Some(i)
-                break
+                if stream_slot_unused(s.slots[i]) {
+                    free = Some(i)
+                    break
+                }
             }
         }
         if free == None {
@@ -389,19 +394,54 @@ fn stream_new_slot(
         Capacity,
     ] = conn.new(STREAM_SLOT_CHUNKS, bytes s.plan.limits.slot_bytes)
     let (take data, take inbox) = types.capacity(take made)?
-    let slot = ServiceSlot(inbox: Some(take inbox), place: None, held: None, unsent: None)
+    let (
+        take steps,
+        take step_inbox,
+    ): (
+        Client[SlotReport],
+        Inbox[SlotReport],
+    ) = types.capacity(conn.new(STREAM_SLOT_STEPS, bytes 0))?
+    let (
+        take heads,
+        take head_inbox,
+    ): (
+        Client[SlotReport],
+        Inbox[SlotReport],
+    ) = types.capacity(conn.new(STREAM_SLOT_HEADS, bytes 0))?
+    let slot = ServiceSlot(
+        inbox: Some(take inbox),
+        steps: Some(take step_inbox),
+        heads: Some(take head_inbox),
+        place: None,
+        held: None,
+        unsent: None,
+        asked: 0,
+    )
     if let Some(i) = free {
         stream_retire_slot_settles(mut s, i)
         let _ = replace(mut s.slots[i], take slot)
-        return Ok((take data, int.narrow(i)))
+        return Ok(SlotLanes(
+            data: take data,
+            steps: take steps,
+            heads: take heads,
+            slot: int.narrow(i),
+        ))
     }
     types.capacity(list.try_reserve(mut s.slots, 1))?
     list.push(mut s.slots, take slot)
-    Ok((take data, int.narrow(list.len(s.slots) - 1)))
+    Ok(SlotLanes(
+        data: take data,
+        steps: take steps,
+        heads: take heads,
+        slot: int.narrow(list.len(s.slots) - 1),
+    ))
 }
 
 fn stream_slot_unused(slot: ServiceSlot) -> bool {
     if let Some(_) = slot.unsent {
+        return false
+    }
+    if option.is_some(slot.steps) || option.is_some(slot.heads) {
         return false
     }
     if let Some(_) = slot.inbox {
@@ -449,9 +489,13 @@ fn stream_reap_slot(mut s: StreamService, slot: u64) {
     s.slots[slot].unsent = None
 }
 
-fn stream_discard_answer(mut s: StreamService, answer: journal.SlotAck) {
+// A settle ask that never reached its Place frees the slot's ask.
+fn stream_discard_answer(mut s: StreamService, slot: u64, answer: journal.SlotAck) {
     if let SlotSettle(id, _, _) = answer {
         let _ = stream_take_active_settle(mut s, id)
+        if s.slots[slot].asked == id {
+            s.slots[slot].asked = 0
+        }
     }
 }
 
@@ -459,7 +503,7 @@ fn stream_discard_answer(mut s: StreamService, answer: journal.SlotAck) {
 // the newest answer for the next wake. Only a discarded settle loses its id.
 fn stream_answer(mut s: StreamService, slot: u64, take answer: journal.SlotAck) {
     if let Some(old) = replace(mut s.slots[slot].unsent, None) {
-        stream_discard_answer(mut s, old)
+        stream_discard_answer(mut s, slot, old)
     }
     let sent = if let Some(place) = s.slots[slot].place {
         conn.try_send(place.answers, take answer)
@@ -471,7 +515,7 @@ fn stream_answer(mut s: StreamService, slot: u64, take answer: journal.SlotAck) 
         Error(Full(take kept)) => {
             s.slots[slot].unsent = Some(take kept)
         },
-        Error(Closed(discarded)) => stream_discard_answer(mut s, discarded),
+        Error(Closed(discarded)) => stream_discard_answer(mut s, slot, discarded),
     }
 }
 
@@ -543,6 +587,10 @@ fn stream_gather(
             }
             match take message {
                 SlotAttach(hi, lo, epoch, take place_prefix, take answers) => {
+                    // An earlier attachment's last reports go first, so each
+                    // attachment starts with its own STREAM_SLOT_STEPS.
+                    let _ = stream_slot_reports(mut s, i)?
+                    s.slots[i].asked = 0
                     let store = types.StoreKey(hi, lo)
                     if map.contains(s.removed, store) {
                         // try_send-drop-ok: requester-owned reply; failure means it gave up

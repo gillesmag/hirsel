@@ -475,9 +475,9 @@ pub fn archive_settle_attached_lane(
                     None => 0u64,
                 }
                 object_journal_stream_trim_batches(mut active, fseq)
-                if let Some(link) = view active.stream {
+                if let Some(mut link) = active.stream {
                     host_stream.slot_report_head(
-                        link,
+                        mut link,
                         history.register_head(active.register).store,
                         history.register_attach(active.register),
                         through_seq,

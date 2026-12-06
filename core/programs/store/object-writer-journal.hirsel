@@ -300,12 +300,13 @@ fn object_journal_loop(
     let mut warm_hint: Option[Receiver[Option[Bytes]]] = None
     // The checksum of the last hint this worker stored, 0 before the first.
     let mut warm_stored = 0u64
-    if let Some(link) = lane.stream {
+    if let Some(mut link) = lane.stream {
+        let seq = host_stream.slot_last_batch(link)
         host_stream.slot_report_head(
-            link,
+            mut link,
             history.register_head(lane.register).store,
             history.register_attach(lane.register),
-            host_stream.slot_last_batch(link),
+            seq,
         )
     }
     if let Some(shared) = input.archive_observed {
@@ -318,6 +319,10 @@ fn object_journal_loop(
                 HistoryFault(problem) => Error(clone(problem)),
                 HistoryUnknown => Error(Undecided),
             }
+        }
+        // A head the service's full heads lane turned away waits for this turn.
+        if let Some(mut link) = lane.stream {
+            host_stream.slot_offer_head(mut link)
         }
         let selected = match replace(mut deferred, None) {
             Some(take pending) => take pending,
@@ -531,17 +536,15 @@ fn object_journal_loop(
                             lane = take polled
                             if let Ok(Some((moved_epoch, cutoff))) = outcome {
                                 stream_awaiting_fence = true
-                                if let Some(link) = lane.stream {
-                                    host_stream.slot_report(
-                                        link,
-                                        ReportFenced(
-                                            host_stream.slot_number(link),
-                                            history.register_head(lane.register).store,
-                                            history.register_head(lane.register).pair.epoch,
-                                            moved_epoch,
-                                            cutoff,
-                                        ),
+                                if let Some(mut link) = lane.stream {
+                                    let report: host_stream.SlotReport = ReportFenced(
+                                        host_stream.slot_number(link),
+                                        history.register_head(lane.register).store,
+                                        history.register_head(lane.register).pair.epoch,
+                                        moved_epoch,
+                                        cutoff,
                                     )
+                                    host_stream.slot_report(mut link, take report)
                                 }
                             }
                         }
@@ -579,17 +582,18 @@ fn object_journal_loop(
                                         None => (0u64, 0u32),
                                     }
                                     object_journal_stream_trim_batches(mut lane, fseq)
-                                    if let Some(link) = lane.stream {
+                                    if let Some(mut link) = lane.stream {
                                         host_stream.slot_report_head(
-                                            link,
+                                            mut link,
                                             history.register_head(lane.register).store,
                                             history.register_attach(lane.register),
                                             through_seq,
                                         )
+                                        let slot = host_stream.slot_number(link)
                                         host_stream.slot_report(
-                                            link,
+                                            mut link,
                                             ReportSettled(
-                                                host_stream.slot_number(link),
+                                                slot,
                                                 history.register_head(lane.register).store,
                                                 history.register_head(lane.register).pair.epoch,
                                                 settle_id,
@@ -603,34 +607,30 @@ fn object_journal_loop(
                                 },
                                 Ok(SettleFenced(moved_epoch, cutoff)) => {
                                     stream_awaiting_fence = true
-                                    if let Some(link) = lane.stream {
-                                        host_stream.slot_report(
-                                            link,
-                                            ReportFenced(
-                                                host_stream.slot_number(link),
-                                                history.register_head(lane.register).store,
-                                                history.register_head(lane.register).pair.epoch,
-                                                moved_epoch,
-                                                cutoff,
-                                            ),
+                                    if let Some(mut link) = lane.stream {
+                                        let report: host_stream.SlotReport = ReportFenced(
+                                            host_stream.slot_number(link),
+                                            history.register_head(lane.register).store,
+                                            history.register_head(lane.register).pair.epoch,
+                                            moved_epoch,
+                                            cutoff,
                                         )
+                                        host_stream.slot_report(mut link, take report)
                                     }
                                 },
                                 _ => {
-                                    if let Some(link) = lane.stream {
-                                        host_stream.slot_report(
-                                            link,
-                                            ReportSettled(
-                                                host_stream.slot_number(link),
-                                                history.register_head(lane.register).store,
-                                                history.register_head(lane.register).pair.epoch,
-                                                settle_id,
-                                                false,
-                                                0,
-                                                0,
-                                                0,
-                                            ),
+                                    if let Some(mut link) = lane.stream {
+                                        let report: host_stream.SlotReport = ReportSettled(
+                                            host_stream.slot_number(link),
+                                            history.register_head(lane.register).store,
+                                            history.register_head(lane.register).pair.epoch,
+                                            settle_id,
+                                            false,
+                                            0,
+                                            0,
+                                            0,
                                         )
+                                        host_stream.slot_report(mut link, take report)
                                     }
                                 },
                             }
@@ -687,18 +687,19 @@ fn object_journal_loop(
                     lane = take settled
                     match take outcome {
                         Ok(SettleApplied) => {
-                            if let Some(link) = lane.stream {
+                            if let Some(mut link) = lane.stream {
                                 let no_attach: Option[format.Attach] = None
                                 host_stream.slot_report_head(
-                                    link,
+                                    mut link,
                                     history.register_head(lane.register).store,
                                     no_attach,
                                     last_seq,
                                 )
+                                let slot = host_stream.slot_number(link)
                                 host_stream.slot_report(
-                                    link,
+                                    mut link,
                                     ReportDetached(
-                                        host_stream.slot_number(link),
+                                        slot,
                                         history.register_head(lane.register).store,
                                         history.register_head(lane.register).pair.epoch,
                                     ),
@@ -709,17 +710,15 @@ fn object_journal_loop(
                             return Ok(())
                         },
                         Ok(SettleFenced(moved_epoch, cutoff)) => {
-                            if let Some(link) = lane.stream {
-                                host_stream.slot_report(
-                                    link,
-                                    ReportFenced(
-                                        host_stream.slot_number(link),
-                                        history.register_head(lane.register).store,
-                                        history.register_head(lane.register).pair.epoch,
-                                        moved_epoch,
-                                        cutoff,
-                                    ),
+                            if let Some(mut link) = lane.stream {
+                                let report: host_stream.SlotReport = ReportFenced(
+                                    host_stream.slot_number(link),
+                                    history.register_head(lane.register).store,
+                                    history.register_head(lane.register).pair.epoch,
+                                    moved_epoch,
+                                    cutoff,
                                 )
+                                host_stream.slot_report(mut link, take report)
                             }
                             let problem: types.Failure = Fenced(
                                 history.register_head(lane.register).pair.epoch,
@@ -1015,6 +1014,32 @@ pub fn paused_attach(lane: ObjectJournalSession) -> View[Option[format.Attach]] 
 
 pub fn paused_stream(lane: ObjectJournalSession) -> View[Option[host_stream.SlotLink]] in lane {
     view lane.stream
+}
+
+// The head a paused lane's settle applied, reported on its slot.
+pub fn paused_report_head(mut lane: ObjectJournalSession, obs_seq: u64) {
+    if let Some(mut link) = lane.stream {
+        host_stream.slot_report_head(
+            mut link,
+            history.register_head(lane.register).store,
+            history.register_attach(lane.register),
+            obs_seq,
+        )
+    }
+}
+
+// The fence a paused lane's settle met, reported on its slot.
+pub fn paused_report_fenced(mut lane: ObjectJournalSession, moved_epoch: u64, cutoff: Option[u64]) {
+    if let Some(mut link) = lane.stream {
+        let report: host_stream.SlotReport = ReportFenced(
+            host_stream.slot_number(link),
+            history.register_head(lane.register).store,
+            history.register_head(lane.register).pair.epoch,
+            moved_epoch,
+            cutoff,
+        )
+        host_stream.slot_report(mut link, take report)
+    }
 }
 
 pub fn paused_terminal(lane: ObjectJournalSession) -> bool {
