@@ -566,3 +566,37 @@ core@1/telemetry/Name
 core@1/telemetry/SpanId
 core@1/telemetry/close
 core@1/telemetry/open
+# 2026-12-06 (5381, Store core reach: STORE-SPEC §1.11 hashbank ffc3e912,
+# fleet/archive Ed25519 verification f2175cce/2d98be65, s3.Error types,
+# desk_frame set_word_be f8964343, option/result predicates 82de2e55/5d0a8739,
+# store-telemetry emit 2e553ede).
+core@1/core/CredError
+core@1/core/MacError
+core@1/core/SecretError
+core@1/ed25519/verify
+core@1/hashbank/Bank
+core@1/hashbank/Draft
+core@1/hashbank/FlatRows
+core@1/hashbank/Group
+core@1/hashbank/Node
+core@1/hashbank/Rows
+core@1/hashbank/Table
+core@1/hashbank/add
+core@1/hashbank/allocated
+core@1/hashbank/bytes_for
+core@1/hashbank/capacity
+core@1/hashbank/draft
+core@1/hashbank/empty
+core@1/hashbank/hashes
+core@1/hashbank/holds
+core@1/hashbank/introduced
+core@1/hashbank/len
+core@1/hashbank/narrow_capacity
+core@1/hashbank/patch
+core@1/hashbank/release
+core@1/hashbank/seal
+core@1/list/set_word_be
+core@1/option/is_none
+core@1/option/is_some
+core@1/result/is_ok
+core@1/telemetry/emit
