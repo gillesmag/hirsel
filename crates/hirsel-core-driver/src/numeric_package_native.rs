@@ -58,7 +58,7 @@ fn bounded_numeric_package_artifacts() {
     });
     let diagnostics = invalid.machine_diagnostics().unwrap();
     assert!(
-        matches!(diagnostics.as_slice(), [r] if r.rule == "LANG-21" && r.primary.line == Some(1) && r.primary.column == Some(41)),
+        matches!(diagnostics.as_slice(), [r] if r.rule == "LANG-21" && r.primary.line == Some(2) && r.primary.column == Some(5)),
         "{:?}",
         invalid.diagnostics
     );
@@ -116,12 +116,10 @@ fn bounded_numeric_package_artifacts() {
     let archive = law.fixture("producer", "consumer/producer.hpkg");
     let root = archive.split_whitespace().last().unwrap();
     let manifest = std::fs::read_to_string(law.path("consumer/hirsel.hcfg")).unwrap();
-    let published = manifest
-        .replace("Path(package:", "Published(package:")
-        .replace(
-            "path: \"../producer\"",
-            &format!("root: \"{root}\", locator: Archive(\"producer.hpkg\")"),
-        );
+    let published = manifest.replace("Path(", "Published(").replace(
+        "path: \"../producer\"",
+        &format!("root: \"{root}\", locator: Archive(\"producer.hpkg\")"),
+    );
     law.write("consumer/hirsel.hcfg", &published);
     law.write("hirsel.hcfg", r#"pkg_v1.Workspace(members:["consumer"])"#);
     std::fs::rename(law.path("producer"), law.path("saved")).unwrap();
