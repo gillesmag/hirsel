@@ -1809,13 +1809,13 @@ fn h2_conn_next_wake(conn: H2FrontConn, now: u64) -> u64 noalloc {
     w
 }
 
-fn h2_close_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id: u64) {
+fn h2_close_conn_in(mut h2p: H2FrontPool, mut group: FrontGroup, id: u64) {
     let Some(take held) = map.remove(mut h2p.conns, id) else {
         return
     }
     let mut conn = box.unbox(take held)
     let key = h2_shared_key(id)
-    if let Some(mut s) = shared {
+    if let Some(mut s) = group.shared {
         let _ = host.shared_remove(mut s, key)
         let _ = host.shared_remove_writer(mut s, key)
     }
@@ -1825,7 +1825,7 @@ fn h2_close_conn_in(mut h2p: H2FrontPool, mut shared: Option[SharedReceive], id:
             let H2Stream(state, leg_id, port: take port, ..) = box.unbox(take s_box)
             if state == StreamActive {
                 if let Some(take p) = take port {
-                    let _ = channel.try_send(p, RelayGone(leg_id))
+                    front_deliver_event(mut group, take p, RelayGone(leg_id))
                 }
             }
         }
@@ -1918,7 +1918,7 @@ fn h2_flush_conn_in(
     }
     map.insert(mut h2p.conns, id, box.new(take conn))
     if !alive {
-        h2_close_conn_in(mut h2p, mut group.shared, id)
+        h2_close_conn_in(mut h2p, mut group, id)
     }
     alive
 }
@@ -1989,7 +1989,7 @@ fn h2_group_pump(mut group: FrontGroup, out: Option[Sender[FrontIn]]) {
             None => false,
         }
         if should_close {
-            h2_close_conn_in(mut h2p, mut group.shared, id)
+            h2_close_conn_in(mut h2p, mut group, id)
             continue
         }
         let more = match map.get(h2p.conns, id) {
@@ -2001,7 +2001,7 @@ fn h2_group_pump(mut group: FrontGroup, out: Option[Sender[FrontIn]]) {
         }
     }
     if deque.len(h2p.ready) > 0u64 {
-        // Wake-only notice: `h2p.ready` still has connections to pump; a full inbox already wakes the loop.
+        // wake-only: `h2p.ready` still has connections to pump; a full inbox already wakes the loop.
         let _ = channel.try_send(group.events, SharedReady)
     } else {
         h2p.ready = deque.new()
@@ -2054,7 +2054,7 @@ fn h2_shared_read(
     }
     let mut h2p = box.unbox(take h2_box)
     if eof {
-        h2_close_conn_in(mut h2p, mut group.shared, id)
+        h2_close_conn_in(mut h2p, mut group, id)
         group.h2 = Some(box.new(take h2p))
         return
     }
@@ -2090,7 +2090,7 @@ fn h2_shared_read(
     }
     if !ok {
         let _ = h2_flush_conn_in(mut h2p, mut group, out, id)
-        h2_close_conn_in(mut h2p, mut group.shared, id)
+        h2_close_conn_in(mut h2p, mut group, id)
         group.h2 = Some(box.new(take h2p))
         return
     }
@@ -2362,7 +2362,7 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd, out: Option[S
     if alive {
         h2_enqueue_ready(mut h2p, id)
     } else {
-        h2_close_conn_in(mut h2p, mut group.shared, id)
+        h2_close_conn_in(mut h2p, mut group, id)
     }
     group.h2 = Some(box.new(take h2p))
 }
@@ -2520,7 +2520,7 @@ fn h2_deadlines(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> u64 {
         map.insert(mut h2p.conns, id, box.new(take conn))
         if !keep {
             let _ = h2_flush_conn_in(mut h2p, mut group, out, id)
-            h2_close_conn_in(mut h2p, mut group.shared, id)
+            h2_close_conn_in(mut h2p, mut group, id)
         } else if has_out {
             let _ = h2_flush_conn_in(mut h2p, mut group, out, id)
             h2_enqueue_ready(mut h2p, id)
@@ -2541,6 +2541,6 @@ fn h2_close_all(mut group: FrontGroup) {
         list.push(mut ids, id)
     }
     for id in ids {
-        h2_close_conn_in(mut h2p, mut group.shared, id)
+        h2_close_conn_in(mut h2p, mut group, id)
     }
 }

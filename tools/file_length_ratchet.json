@@ -75,9 +75,9 @@
     "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
   },
   "core/programs/runner/runner-front-h3.hirsel": {
-    "lines": 2297,
-    "raise_revision": 1,
-    "reason": "canonical-formatter-sweep: the canonical layout wraps at 100 columns"
+    "lines": 2352,
+    "raise_revision": 2,
+    "reason": "30380: retry H3 RelayGone on full target inbox instead of dropping"
   },
   "core/programs/runner/runner-front-write.hirsel": {
     "lines": 2117,

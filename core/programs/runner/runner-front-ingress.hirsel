@@ -537,6 +537,106 @@ type FrontGroup {
     readiness_deferred: bool,
     // Asks the link writer for one `LinkRoom` event (capacity 1, so asking twice is free).
     room_wanted: Option[Sender[()]],
+    // Control/report messages for peer Front/H3 loops that hit a full inbox; retried on
+    // subsequent ticks without blocking so peer loops cannot mutually deadlock.
+    pending_front_sends: Deque[(Sender[FrontEvent], FrontEvent)],
+    pending_h3_sends: Deque[(Sender[H3FrontInbox], H3FrontInbox)],
+    pending_send_retry_at: u64,
+}
+
+fn front_deliver_event(
+    mut group: FrontGroup,
+    take target: Sender[FrontEvent],
+    take ev: FrontEvent,
+) {
+    if deque.len(group.pending_front_sends) == 0u64 {
+        match channel.try_send(target, take ev) {
+            Ok(()) => return,
+            Error(Closed(_)) => return,
+            Error(Full(take back)) => {
+                deque.push_back(mut group.pending_front_sends, (take target, take back))
+            },
+        }
+    } else {
+        deque.push_back(mut group.pending_front_sends, (take target, take ev))
+    }
+    let at = int.saturating_add(host.mono_ns(group.clock), H2_RETRY_BACKOFF_NS)
+    if group.pending_send_retry_at == H2_NEVER_NS || at < group.pending_send_retry_at {
+        group.pending_send_retry_at = at
+    }
+}
+
+fn front_deliver_h3(
+    mut group: FrontGroup,
+    take target: Sender[H3FrontInbox],
+    take ev: H3FrontInbox,
+) {
+    if deque.len(group.pending_h3_sends) == 0u64 {
+        match channel.try_send(target, take ev) {
+            Ok(()) => return,
+            Error(Closed(_)) => return,
+            Error(Full(take back)) => {
+                deque.push_back(mut group.pending_h3_sends, (take target, take back))
+            },
+        }
+    } else {
+        deque.push_back(mut group.pending_h3_sends, (take target, take ev))
+    }
+    let at = int.saturating_add(host.mono_ns(group.clock), H2_RETRY_BACKOFF_NS)
+    if group.pending_send_retry_at == H2_NEVER_NS || at < group.pending_send_retry_at {
+        group.pending_send_retry_at = at
+    }
+}
+
+fn front_drain_pending_sends(mut group: FrontGroup) -> u64 {
+    let front_n = deque.len(group.pending_front_sends)
+    for _ in 0u64 .. front_n {
+        let Some((take target, take ev)) = deque.pop_front(mut group.pending_front_sends) else {
+            break
+        }
+        match channel.try_send(target, take ev) {
+            Ok(()) => {},
+            Error(Closed(_)) => {},
+            Error(Full(take back)) => {
+                deque.push_back(mut group.pending_front_sends, (take target, take back))
+            },
+        }
+    }
+    let h3_n = deque.len(group.pending_h3_sends)
+    for _ in 0u64 .. h3_n {
+        let Some((take target, take ev)) = deque.pop_front(mut group.pending_h3_sends) else {
+            break
+        }
+        match channel.try_send(target, take ev) {
+            Ok(()) => {},
+            Error(Closed(_)) => {},
+            Error(Full(take back)) => {
+                deque.push_back(mut group.pending_h3_sends, (take target, take back))
+            },
+        }
+    }
+    if deque.len(group.pending_front_sends) == 0u64 && deque.len(group.pending_h3_sends) == 0u64 {
+        group.pending_send_retry_at = H2_NEVER_NS
+    } else {
+        group
+            .pending_send_retry_at = int.saturating_add(
+            host.mono_ns(group.clock),
+            H2_RETRY_BACKOFF_NS,
+        )
+    }
+    group.pending_send_retry_at
+}
+
+// Called only after this group's own inbox is closed, so waiting on peer inboxes cannot
+// deadlock two closing groups.
+fn front_flush_pending_sends_closing(mut group: FrontGroup) waits {
+    while let Some((take target, take ev)) = deque.pop_front(mut group.pending_front_sends) {
+        let _ = channel.send(target, take ev)
+    }
+    while let Some((take target, take ev)) = deque.pop_front(mut group.pending_h3_sends) {
+        let _ = channel.send(target, take ev)
+    }
+    group.pending_send_retry_at = H2_NEVER_NS
 }
 
 fn h2_conn_count(group: FrontGroup) -> u64 noalloc {
@@ -781,14 +881,14 @@ fn stop_front_client_notify(
     }
     if notify_h2 {
         match take writes {
-            H1Write(conn, serial, tx) => {
-                let _ = channel.try_send(tx, H1LegClosed(conn, serial))
+            H1Write(conn, serial, take tx) => {
+                front_deliver_event(mut group, take tx, H1LegClosed(conn, serial))
             },
-            H2Write(conn, stream, tx) => {
-                let _ = channel.try_send(tx, H2Cmd(conn, H2LegClosed(stream)))
+            H2Write(conn, stream, take tx) => {
+                front_deliver_event(mut group, take tx, H2Cmd(conn, H2LegClosed(stream)))
             },
-            H3Write(conn, stream, tx) => {
-                let _ = channel.try_send(tx, H3LegClosed(conn, stream))
+            H3Write(conn, stream, take tx) => {
+                front_deliver_h3(mut group, take tx, H3LegClosed(conn, stream))
             },
             DirectWrite => {},
         }
@@ -1036,7 +1136,11 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
             if let Some(
                 (conn_id, serial, take origin),
             ) = map.remove(mut group.relayed_probes, session) {
-                let _ = channel.try_send(origin, H1GuardVerdict(conn_id, serial, verdict))
+                front_deliver_event(
+                    mut group,
+                    take origin,
+                    H1GuardVerdict(conn_id, serial, verdict),
+                )
                 return true
             }
             if let Some(id) = front_connection_of(group, session) {
@@ -1129,7 +1233,7 @@ fn on_place_output(mut group: FrontGroup, take msg: FrontOut, out: Sender[FrontI
         ) => front_bound(mut group, session, calls, byte_count, out),
         Reusable(session) => {
             if let Some(take work) = map.remove(mut group.draining_work, session) {
-                mux_peer_send_work_done(take work)
+                mux_peer_send_work_done(mut group, take work)
             }
             let direct = match front_connection_of(group, session) {
                 Some(id) if map.contains(group.h1_readers, id) => Some(id),
@@ -1180,7 +1284,7 @@ fn front_finish_exchange(
         return false
     }
     if let Some(take work) = map.remove(mut group.draining_work, session) {
-        mux_peer_send_work_done(take work)
+        mux_peer_send_work_done(mut group, take work)
     }
     front_place_close(mut group, session, code, out)
 }
@@ -1529,6 +1633,7 @@ fn run_front_group(
             pending = true
         }
         h2_group_pump(mut group, Some(channel.sender(out)))
+        let _ = front_drain_pending_sends(mut group)
         if !front_writer_pump(mut group, Some(channel.sender(out))) {
             break
         }
@@ -1598,10 +1703,18 @@ fn run_front_group(
                     )
                     if !send_front_input(mut group, out, GuardProbe(session)) {
                         let _ = map.remove(mut group.relayed_probes, session)
-                        let _ = channel.try_send(origin, H1GuardVerdict(conn_id, serial, None))
+                        front_deliver_event(
+                            mut group,
+                            take origin,
+                            H1GuardVerdict(conn_id, serial, None),
+                        )
                     }
                 } else {
-                    let _ = channel.try_send(origin, H1GuardVerdict(conn_id, serial, None))
+                    front_deliver_event(
+                        mut group,
+                        take origin,
+                        H1GuardVerdict(conn_id, serial, None),
+                    )
                 }
                 true
             },
@@ -1843,12 +1956,13 @@ fn run_front_group(
     }
     for s in draining_ids {
         if let Some(take work) = map.remove(mut group.draining_work, s) {
-            mux_peer_send_work_done(take work)
+            mux_peer_send_work_done(mut group, take work)
         }
     }
     // Close this inbox before telling other loops that their clients are gone, so two
     // loops that end together cannot wait on each other.
     close_front_inbox(take inbox)
+    front_flush_pending_sends_closing(mut group)
     release_front_legs(take away)
     if released && list.len(ids) == 0u64 {
         Ok(())

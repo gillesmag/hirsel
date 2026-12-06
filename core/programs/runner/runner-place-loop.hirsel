@@ -78,7 +78,7 @@ fn serve_place_publish(
             },
             Error(take problem) => {
                 start_failure = Some(take problem)
-                let _ = channel.try_send(head_to, HeadClose)
+                let _ = channel.send(head_to, HeadClose)
             },
         }
         return Ok(())
@@ -89,7 +89,7 @@ fn serve_place_publish(
     ] = conn.new(1u64, bytes 0u64)
     let Ok((take address_to, take addressed)) = take made else {
         start_failure = Some(Missing("Front start answer"))
-        let _ = channel.try_send(head_to, HeadClose)
+        let _ = channel.send(head_to, HeadClose)
         return Ok(())
     }
     let (source, binds): (FrontSource, bool) = match replace(mut listening, None) {
@@ -120,7 +120,7 @@ fn serve_place_publish(
             false,
         ),
         _ => {
-            let _ = channel.try_send(head_to, HeadClose)
+            let _ = channel.send(head_to, HeadClose)
             return Ok(())
         },
     }
@@ -170,7 +170,7 @@ fn serve_place_publish(
                                 _ => Missing("Front Unit"),
                             },
                         )
-                        let _ = channel.try_send(head_to, HeadClose)
+                        let _ = channel.send(head_to, HeadClose)
                         return Ok(())
                     },
                 }
@@ -191,7 +191,7 @@ fn serve_place_publish(
                     take problem
                 },
             )
-            let _ = channel.try_send(head_to, HeadClose)
+            let _ = channel.send(head_to, HeadClose)
         },
     }
     Ok(())
@@ -273,6 +273,7 @@ fn serve_place_loop(
     let mut idle_state: IdleState = IdleWaiting
     let mut head_idle = false
     let mut serve_idle = false
+    let mut deferred_stop_ready = false
     loop {
         if place_online(phase)
             && !place_stopping(phase)
@@ -294,6 +295,7 @@ fn serve_place_loop(
                 if let Some(window) = drain_window(latest.read(drain)) {
                     if host.mono_ns(clock) >= window.deadline {
                         phase = ExpiredPlace(was_online)
+                        // wake-only: serve loop already checks drain/stop/close state on its next turn.
                         let _ = channel.try_send(serve_to, ServeWake)
                     }
                 }
@@ -354,7 +356,7 @@ fn serve_place_loop(
                 }
                 if can_finish {
                     let _ = channel.try_send(finish_to, ())
-                    let _ = channel.try_send(head_to, HeadFinish)
+                    let _ = channel.send(head_to, HeadFinish)
                     finishing = if place_retiring(finishing) {
                         FinishingRetired
                     } else {
@@ -363,9 +365,14 @@ fn serve_place_loop(
                 }
             }
         }
-        let next = match channel.try_receive(inbox) {
-            Ok(take received_event) => Some(take received_event),
-            _ => None
+        let next = if deferred_stop_ready {
+            deferred_stop_ready = false
+            Some(StopRequested(RequestedStop))
+        } else {
+            match channel.try_receive(inbox) {
+                Ok(take received_event) => Some(take received_event),
+                _ => None
+            }
         }
         let received_event = match take next {
             Some(take received_event) => take received_event,
@@ -466,23 +473,24 @@ fn serve_place_loop(
                 idle_state = IdleWaiting
                 if idle_stop || awaiting_store {
                     awaiting_store = false
-                    let _ = channel.try_send(head_to, HeadClose)
+                    let _ = channel.send(head_to, HeadClose)
                 } else {
-                    let _ = channel.try_send(head_to, PauseDeadline(0u64))
+                    let _ = channel.send(head_to, PauseDeadline(0u64))
                     if let Some(_) = replace(mut ready, None) {
-                        let _ = channel.try_send(head_to, HeadClose)
+                        let _ = channel.send(head_to, HeadClose)
                     }
                 }
                 let _ = take hold_head
                 if !was_online {
+                    // wake-only: serve loop already checks drain/stop/close state on its next turn.
                     let _ = channel.try_send(serve_to, ServeWake)
                 }
             },
             Recovered => if place_stopping(phase) {
-                let _ = channel.try_send(head_to, HeadClose)
+                let _ = channel.send(head_to, HeadClose)
             } else {
                 publish_phase(status, watch, observer, mut current, Starting(Activating))?
-                let _ = channel.try_send(head_to, HeadContinue)
+                let _ = channel.send(head_to, HeadContinue)
             },
             Activated(
                 take release,
@@ -500,7 +508,7 @@ fn serve_place_loop(
                 current.store_id = identity
                 if place_stopping(phase) {
                     publish_phase(status, None, observer, mut current, Draining)?
-                    let _ = channel.try_send(head_to, HeadClose)
+                    let _ = channel.send(head_to, HeadClose)
                 } else {
                     publish_phase(status, watch, observer, mut current, Starting(Publishing))?
                     if let Some(control) = hosting {
@@ -516,7 +524,7 @@ fn serve_place_loop(
                             return Error(Missing("host control"))
                         }
                     } else {
-                        let _ = channel.try_send(head_to, HeadContinue)
+                        let _ = channel.send(head_to, HeadContinue)
                     }
                 }
             },
@@ -525,7 +533,7 @@ fn serve_place_loop(
                 counts,
             ) => publish_store(status, observer, mut current, take seen, counts)?,
             Published(take pub_to) => if place_stopping(phase) {
-                let _ = channel.try_send(head_to, HeadClose)
+                let _ = channel.send(head_to, HeadClose)
             } else {
                 serve_place_publish(
                     take pub_to,
@@ -566,14 +574,15 @@ fn serve_place_loop(
                     DeferredStop(_) => DeferredStop(true),
                     _ => OnlinePlace
                 }
-                let _ = channel.try_send(serve_to, ServeStart)
+                let _ = channel.send(serve_to, ServeStart)
                 if let Some(take done) = replace(mut accept_answer, None) {
                     let _ = channel.try_send(done, ())
                 }
             },
             ServePrepared => {
+                // wake-only: serve loop already checks drain/stop/close state on its next turn.
                 let _ = channel.try_send(serve_to, ServeWake)
-                let _ = channel.try_send(head_to, HeadClose)
+                let _ = channel.send(head_to, HeadClose)
             },
             ReplacementFront(take socket) => if replace_front && !place_stopping(phase) {
                 if let Some(take old) = replace(mut _attached_sessions, None) {
@@ -598,10 +607,10 @@ fn serve_place_loop(
                 replace_front = reattach && routes_to_readers && option.is_none(shared_routes)
                 awaiting_store = false
                 accept_answer = Some(take done)
-                let _ = channel.try_send(head_to, HeadContinue)
+                let _ = channel.send(head_to, HeadContinue)
             },
             ArchivePolicyRequested(take request) => if awaiting_store && !place_stopping(phase) {
-                let _ = channel.try_send(head_to, ArchivePolicyCommand(take request))
+                let _ = channel.send(head_to, ArchivePolicyCommand(take request))
             } else {
                 let _ = channel.try_send(request.answer, Error("Store is not awaiting acceptance"))
             },
@@ -610,13 +619,15 @@ fn serve_place_loop(
             },
             AdmissionClose => {
                 if let Some(_) = serving {
-                    let _ = channel.try_send(head_to, HeadClose);
+                    let _ = channel.send(head_to, HeadClose);
+                    // wake-only: serve loop already checks drain/stop/close state on its next turn.
                     let _ = channel.try_send(serve_to, ServeWake)
                 }
             },
             DrainExpired => {
                 if !latest.read(cut).started {
                     phase = ExpiredPlace(place_online(phase))
+                    // wake-only: serve loop already checks drain/stop/close state on its next turn.
                     let _ = channel.try_send(serve_to, ServeWake)
                 }
             },
@@ -671,7 +682,7 @@ fn serve_place_loop(
                     } else {
                         OpeningPlace
                     }
-                    let _ = channel.try_send(to, StopRequested(RequestedStop))
+                    deferred_stop_ready = true
                 },
                 DrainingPlace(_) => (),
                 ExpiredPlace(_) => (),
@@ -733,7 +744,7 @@ fn serve_place_loop(
                         return Error(take problem)
                     } else {
                         start_failure = Some(take problem)
-                        let _ = channel.try_send(head_to, HeadClose)
+                        let _ = channel.send(head_to, HeadClose)
                     },
                 }
             },

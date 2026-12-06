@@ -431,6 +431,49 @@ type H3FrontMachine {
     stop_deadline: Option[u64],
     next_quic_deadline: Option[u64],
     resolve_tasks: Map[u64, Task[()]],
+    // `RelayGone` notices deferred when a target FrontGroup inbox was full; retried on
+    // subsequent ticks without blocking so H3 and FrontGroup cannot mutually deadlock.
+    pending_relay_gone: Deque[(Sender[FrontEvent], LegId)],
+    relay_retry_at: u64,
+}
+
+fn h3_send_relay_gone(mut m: H3FrontMachine, take port: Sender[FrontEvent], leg_id: LegId) {
+    if deque.len(m.pending_relay_gone) == 0u64 {
+        match channel.try_send(port, RelayGone(leg_id)) {
+            Ok(()) => return,
+            Error(Closed(_)) => return,
+            Error(Full(_)) => {
+                deque.push_back(mut m.pending_relay_gone, (take port, leg_id))
+            },
+        }
+    } else {
+        deque.push_back(mut m.pending_relay_gone, (take port, leg_id))
+    }
+    let at = int.saturating_add(host.mono_ns(m.clock), 1000000u64)
+    if m.relay_retry_at == H3_NEVER_NS || at < m.relay_retry_at {
+        m.relay_retry_at = at
+    }
+}
+
+fn h3_drain_relay_gone(mut m: H3FrontMachine) {
+    let n = deque.len(m.pending_relay_gone)
+    for _ in 0u64 .. n {
+        let Some((take port, leg_id)) = deque.pop_front(mut m.pending_relay_gone) else {
+            break
+        }
+        match channel.try_send(port, RelayGone(leg_id)) {
+            Ok(()) => {},
+            Error(Closed(_)) => {},
+            Error(Full(_)) => {
+                deque.push_back(mut m.pending_relay_gone, (take port, leg_id))
+            },
+        }
+    }
+    if deque.len(m.pending_relay_gone) == 0u64 {
+        m.relay_retry_at = H3_NEVER_NS
+    } else {
+        m.relay_retry_at = int.saturating_add(host.mono_ns(m.clock), 1000000u64)
+    }
 }
 
 fn h3_conn_key(h: quic.ConnectionHandle) -> u32 {
@@ -1463,7 +1506,7 @@ fn h3_finish_place_stream(
 
 // ---------------------------------------------------------------------------------------
 // QUIC endpoint event dispatch.
-fn h3_abort_conn_legs(take conn: H3Conn) {
+fn h3_abort_conn_legs(mut m: H3FrontMachine, take conn: H3Conn) {
     let H3Conn(streams: take streams, stream_ids: take ids, ..) = take conn
     let mut held = take streams
     for sid in ids {
@@ -1471,7 +1514,7 @@ fn h3_abort_conn_legs(take conn: H3Conn) {
             let H3Stream(state, leg_id, port: take port, ..) = take s
             if state == H3StreamActive {
                 if let Some(take p) = take port {
-                    let _ = channel.try_send(p, RelayGone(leg_id))
+                    h3_send_relay_gone(mut m, take p, leg_id)
                 }
             }
         }
@@ -1670,7 +1713,7 @@ fn h3_handle_quic_events(
         }
         if closed {
             h3_remove_conn_id_at(mut m, cid, conn.conn_idx)
-            h3_abort_conn_legs(take conn)
+            h3_abort_conn_legs(mut m, take conn)
         } else {
             map.insert(mut m.conns, cid, take conn)
         }
@@ -1941,6 +1984,7 @@ fn h3_on_command(mut m: H3FrontMachine, take cmd: H3FrontInbox) -> bool waits {
 }
 
 fn h3_on_time(mut m: H3FrontMachine) -> bool waits {
+    h3_drain_relay_gone(mut m)
     let now = host.mono_ns(m.clock)
     let mut raw: List[quic.Event] = list.new()
     quic.timeout(mut m.ep, mut raw, now)
@@ -2023,6 +2067,9 @@ fn h3_next_wake(m: H3FrontMachine, now: u64) -> u64 {
     }
     if let Some(d) = m.stop_deadline {
         w = order.min(w, d)
+    }
+    if m.relay_retry_at != H3_NEVER_NS {
+        w = order.min(w, m.relay_retry_at)
     }
     for cid in m.conn_ids {
         if let Some(conn) = map.get(m.conns, cid) {
@@ -2228,6 +2275,8 @@ pub fn serve_edge_h3(
         stop_deadline: None,
         next_quic_deadline: None,
         resolve_tasks: take resolve_tasks,
+        pending_relay_gone: deque.new(),
+        relay_retry_at: H3_NEVER_NS,
     )
     h3_sync_edge(mut m)
     set_edge_h3_alt_svc(m.edge, Some(format_h3_alt_svc(local_addr.port)))
@@ -2286,12 +2335,18 @@ pub fn serve_edge_h3(
     let final_cids: List[u32] = clone(m.conn_ids)
     for cid in final_cids {
         if let Some(take conn) = map.remove(mut m.conns, cid) {
-            h3_abort_conn_legs(take conn)
+            h3_abort_conn_legs(mut m, take conn)
         }
     }
     let _ = h3_send_udp_cmd(mut m, H3UdpStop)
     let _ = task.cancel_join(take io_task)
     if let Some(take st) = take stop_task {
         let _ = task.cancel_join(take st)
+    }
+    // Close our inbox before flushing any remaining RelayGone notices so closing loops
+    // cannot mutually wait on full inboxes.
+    drop(take inbox_rx)
+    while let Some((take port, leg_id)) = deque.pop_front(mut m.pending_relay_gone) {
+        let _ = channel.send(port, RelayGone(leg_id))
     }
 }

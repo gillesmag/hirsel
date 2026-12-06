@@ -1024,14 +1024,14 @@ fn h1_on_order(
                             true
                         },
                         Error(0u16) => {
-                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                             map.insert(mut group.h1_readers, id, take conn)
                             h1_finish(mut group, id, out)
                         },
                         Error(status) => {
                             h1_set_credit(mut group, id, 0u64)
                             front_writer_leg_refuse(mut group, id, ser, status)
-                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                             conn.phase = H1Ending
                             map.insert(mut group.h1_readers, id, take conn)
                             true
@@ -1040,12 +1040,12 @@ fn h1_on_order(
                 },
                 UpgradeClient => {
                     let Some(session) = session_opt else {
-                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                         map.insert(mut group.h1_readers, id, take conn)
                         return h1_finish(mut group, id, out)
                     }
                     if !ex.can_upgrade || ex.head_left != 0u64 {
-                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                         map.insert(mut group.h1_readers, id, take conn)
                         return h1_finish(mut group, id, out)
                     }
@@ -1074,7 +1074,7 @@ fn h1_on_order(
                             true
                         },
                         None => {
-                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                             map.insert(mut group.h1_readers, id, take conn)
                             h1_finish(mut group, id, out)
                         },
@@ -1082,12 +1082,12 @@ fn h1_on_order(
                 },
                 FrameClient => {
                     let Some(session) = session_opt else {
-                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                         map.insert(mut group.h1_readers, id, take conn)
                         return h1_finish(mut group, id, out)
                     }
                     if !ex.can_upgrade || ex.head_left != 0u64 {
-                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                         map.insert(mut group.h1_readers, id, take conn)
                         return h1_finish(mut group, id, out)
                     }
@@ -1104,11 +1104,11 @@ fn h1_on_order(
                 ReuseClient => {
                     h1_set_credit(mut group, id, 0u64)
                     if !h1_can_reuse(mut ex) {
-                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                         map.insert(mut group.h1_readers, id, take conn)
                         return h1_finish(mut group, id, out)
                     }
-                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                     if leg_done {
                         return h1_start_next_head(mut group, id, take conn, out)
                     }
@@ -1182,14 +1182,14 @@ fn h1_on_order(
                             true
                         },
                         None => {
-                            let _ = channel.try_send(port, RelayGone(leg_id))
+                            front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                             map.insert(mut group.h1_readers, id, take conn)
                             h1_finish(mut group, id, out)
                         },
                     }
                 },
                 _ => {
-                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                     map.insert(mut group.h1_readers, id, take conn)
                     h1_finish(mut group, id, out)
                 },
@@ -1380,7 +1380,7 @@ fn h1_on_shared_piece(
             ) = box.unbox(take rel_box)
             let mut ex = take ex0
             if is_eof {
-                let _ = channel.try_send(port, RelayGone(leg_id))
+                front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                 map.insert(mut group.h1_readers, id, take conn)
                 return h1_finish(mut group, id, out)
             }
@@ -1450,14 +1450,14 @@ fn h1_on_shared_piece(
                     true
                 },
                 Error(0u16) => {
-                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                     map.insert(mut group.h1_readers, id, take conn)
                     h1_finish(mut group, id, out)
                 },
                 Error(status) => {
                     h1_set_credit(mut group, id, 0u64)
                     front_writer_leg_refuse(mut group, id, ser, status)
-                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                     conn.phase = H1Ending
                     map.insert(mut group.h1_readers, id, take conn)
                     true
@@ -1468,7 +1468,7 @@ fn h1_on_shared_piece(
             if is_eof {
                 if let Some(take rem_box) = take remote {
                     let (_, leg_id, take port) = box.unbox(take rem_box)
-                    let _ = channel.try_send(port, RelayGone(leg_id))
+                    front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                 }
                 map.insert(mut group.h1_readers, id, take conn)
                 return h1_finish(mut group, id, out)
@@ -1501,7 +1501,7 @@ fn h1_on_shared_piece(
                     let is_remote = option.is_some(remote)
                     if let Some(take rem_box) = take remote {
                         let (_, leg_id, take port) = box.unbox(take rem_box)
-                        let _ = channel.try_send(port, RelayGone(leg_id))
+                        front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                     }
                     map.insert(mut group.h1_readers, id, take conn)
                     if !is_remote {
@@ -1565,7 +1565,7 @@ fn h1_deadlines(mut group: FrontGroup, out: Option[Sender[FrontIn]]) -> u64 wait
                 ) = box.unbox(take rel_box)
                 h1_set_credit(mut group, id, 0u64)
                 front_writer_leg_refuse(mut group, id, ser, 408u16)
-                let _ = channel.try_send(port, RelayGone(leg_id))
+                front_deliver_event(mut group, channel.sender(port), RelayGone(leg_id))
                 conn.phase = H1Ending
                 map.insert(mut group.h1_readers, id, take conn)
             },

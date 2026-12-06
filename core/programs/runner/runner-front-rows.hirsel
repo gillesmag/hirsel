@@ -907,6 +907,10 @@ fn front_deadlines(mut group: FrontGroup, out: Sender[FrontIn]) -> Option[u64] w
     if map.len(group.h1_readers) != 0u64 {
         earliest = order.min(earliest, h1_deadlines(mut group, Some(channel.sender(out))))
     }
+    let send_due = front_drain_pending_sends(mut group)
+    if send_due != H2_NEVER_NS {
+        earliest = order.min(earliest, send_due)
+    }
     Some(earliest)
 }
 
@@ -1040,6 +1044,9 @@ fn new_front_group(
         outbound: take outbound,
         readiness_deferred: false,
         room_wanted: None,
+        pending_front_sends: deque.new(),
+        pending_h3_sends: deque.new(),
+        pending_send_retry_at: H2_NEVER_NS,
     ))
 }
 

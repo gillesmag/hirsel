@@ -494,13 +494,17 @@ fn on_ingress_h2(mut edge: IngressH2, take ev: FrontEvent) waits {
 fn ingress_h2_deadline(mut edge: IngressH2) -> u64 waits {
     h2_group_pump(mut edge.group, None)
     let _ = front_writer_pump(mut edge.group, None)
+    let send_due = front_drain_pending_sends(mut edge.group)
     let w_dead = match front_writer_deadlines(mut edge.group, None) {
         Some(at) => at,
         None => H2_NEVER_NS,
     }
     order.min(
-        order.min(h2_deadlines(mut edge.group, None), h1_deadlines(mut edge.group, None)),
-        w_dead,
+        order.min(
+            order.min(h2_deadlines(mut edge.group, None), h1_deadlines(mut edge.group, None)),
+            w_dead,
+        ),
+        send_due,
     )
 }
 
@@ -530,9 +534,16 @@ fn drain_ingress_h2(take edge: IngressH2, from: Receiver[IngressEvent], deadline
         let _ = task.cancel_join(take refusal_task)
     }
     h2_close_all(mut h2.group)
-    let IngressH2(forwarding: take forwarding, readiness: take readiness, ..) = take h2
+    let IngressH2(
+        group: take closing_group0,
+        forwarding: take forwarding,
+        readiness: take readiness,
+        ..,
+    ) = take h2
+    let mut closing_group = take closing_group0
     let _ = task.cancel_join(take readiness)
     let _ = task.cancel_join(take forwarding)
+    front_flush_pending_sends_closing(mut closing_group)
 }
 
 /// Run the ingress Execution until the launcher's control session ends. A withdrawn

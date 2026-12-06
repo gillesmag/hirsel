@@ -368,8 +368,8 @@ fn front_writer_report_in(
     out: Option[Sender[FrontIn]],
 ) -> bool {
     match take leg_port {
-        Some(port) => {
-            let _ = channel.try_send(port, ToPlace(take msg))
+        Some(take port) => {
+            front_deliver_event(mut group, take port, ToPlace(take msg))
             true
         },
         None => match out {
@@ -379,9 +379,9 @@ fn front_writer_report_in(
     }
 }
 
-fn front_writer_notify_leg_gone(act: FrontWriteActive) {
+fn front_writer_notify_leg_gone(mut group: FrontGroup, act: FrontWriteActive) {
     if let Some(leg) = view act.leg {
-        let _ = channel.try_send(leg.port, RelayGone(leg.id))
+        front_deliver_event(mut group, channel.sender(leg.port), RelayGone(leg.id))
     }
 }
 
@@ -456,14 +456,14 @@ fn front_writer_binding_close(
                     Ok(_) => front_writer_clear_blocked(mut group, id, mut w),
                     Error(TimedOut) => {
                         if served {
-                            front_writer_notify_leg_gone(act)
+                            front_writer_notify_leg_gone(mut group, act)
                             act.current = None
                             act.pending = deque.new()
                             return Ok(false)
                         }
                     },
                     Error(_) => {
-                        front_writer_notify_leg_gone(act)
+                        front_writer_notify_leg_gone(mut group, act)
                         act.current = None
                         act.pending = deque.new()
                         return Ok(false)
@@ -480,7 +480,7 @@ fn front_writer_binding_close(
         act.current = Some(TaskClose(front_close_frame(code), 0u64, end, true))
         return Ok(true)
     }
-    front_writer_notify_leg_gone(act)
+    front_writer_notify_leg_gone(mut group, act)
     act.current = None
     Ok(false)
 }
@@ -665,14 +665,14 @@ fn front_writer_begin_order(
                 return Ok(true)
             }
             if let FrontHttp1Done = act.encoding {
-                front_writer_notify_leg_gone(act)
+                front_writer_notify_leg_gone(mut group, act)
                 return Ok(false)
             }
             let mut out_buf: Bytes = list.new()
             let Some(
                 empty_close,
             ) = front_http1_transform_buf(mut act.encoding, data, mut out_buf) else {
-                front_writer_notify_leg_gone(act)
+                front_writer_notify_leg_gone(mut group, act)
                 return Ok(false)
             }
             let close_after = empty_close && !is_leg
@@ -728,7 +728,7 @@ fn front_writer_begin_order(
                 w.seen.closed = true
             }
             if !front_frame_boundary(w.seen) {
-                front_writer_notify_leg_gone(act)
+                front_writer_notify_leg_gone(mut group, act)
                 return Ok(false)
             }
             act.current = Some(TaskClose(take data, 0u64, deadline, last))
@@ -803,7 +803,7 @@ fn front_writer_begin_order(
         },
         LegDone => {
             if !front_http1_reusable(act.encoding) {
-                front_writer_notify_leg_gone(act)
+                front_writer_notify_leg_gone(mut group, act)
                 return Ok(false)
             }
             act.encoding = FrontHttp1Pass
@@ -852,7 +852,7 @@ fn front_writer_begin_order(
         },
         Drain => {
             act.draining = true
-            front_writer_notify_leg_gone(act)
+            front_writer_notify_leg_gone(mut group, act)
             Ok(false)
         },
     }
@@ -1025,7 +1025,7 @@ fn front_writer_advance(
                 return Ok(true)
             }
             if last {
-                front_writer_notify_leg_gone(act)
+                front_writer_notify_leg_gone(mut group, act)
                 return Ok(false)
             }
             Ok(true)
@@ -1071,7 +1071,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
         match replace(mut act.current, None) {
             Some(TaskRaw(take data, at, deadline, take report, close_after, track_frames)) => {
                 if now >= deadline {
-                    front_writer_notify_leg_gone(act)
+                    front_writer_notify_leg_gone(mut group, act)
                     keep_open = false
                 } else if w.blocked {
                     act
@@ -1127,7 +1127,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                             ))
                         },
                         Error(()) => {
-                            front_writer_notify_leg_gone(act)
+                            front_writer_notify_leg_gone(mut group, act)
                             keep_open = false
                         },
                     }
@@ -1135,7 +1135,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
             },
             Some(TaskClose(take data, at, deadline, last)) => {
                 if now >= deadline {
-                    front_writer_notify_leg_gone(act)
+                    front_writer_notify_leg_gone(mut group, act)
                     keep_open = false
                 } else if w.blocked {
                     act.current = Some(TaskClose(take data, at, deadline, last))
@@ -1167,7 +1167,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                             act.current = Some(TaskClose(take data, at, deadline, last))
                         },
                         Error(()) => {
-                            front_writer_notify_leg_gone(act)
+                            front_writer_notify_leg_gone(mut group, act)
                             keep_open = false
                         },
                     }
@@ -1197,7 +1197,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                         },
                     }
                 } else if now >= stop {
-                    front_writer_notify_leg_gone(act)
+                    front_writer_notify_leg_gone(mut group, act)
                     keep_open = false
                 } else {
                     match gstate {
@@ -1276,7 +1276,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                         GuardApproved(reprobe_at) => {
                             if now >= reprobe_at {
                                 if reprobe_at >= stop {
-                                    front_writer_notify_leg_gone(act)
+                                    front_writer_notify_leg_gone(mut group, act)
                                     keep_open = false
                                 } else {
                                     let probe_until = order.min(
@@ -1379,7 +1379,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                                         ))
                                     },
                                     Error(()) => {
-                                        front_writer_notify_leg_gone(act)
+                                        front_writer_notify_leg_gone(mut group, act)
                                         keep_open = false
                                     },
                                 }
@@ -1449,7 +1449,7 @@ fn front_writer_turn(mut group: FrontGroup, id: u64, out: Option[Sender[FrontIn]
                                         ))
                                     },
                                     Error(()) => {
-                                        front_writer_notify_leg_gone(act)
+                                        front_writer_notify_leg_gone(mut group, act)
                                         keep_open = false
                                     },
                                 }
@@ -1698,7 +1698,7 @@ fn front_writer_remove(mut group: FrontGroup, id: u64, notify_leg: bool) waits {
     if notify_leg {
         if let Some(take act_box) = take active {
             let act = box.unbox(take act_box)
-            front_writer_notify_leg_gone(act)
+            front_writer_notify_leg_gone(mut group, act)
         }
     }
 }

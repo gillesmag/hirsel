@@ -295,6 +295,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
             HintPlace(take key, at) => {
                 if let Some(entry) = map.get(places, key) {
                     if let Some((_, port)) = entry.reader {
+                        // wake-only: reader polls head independently if a fresh-hint notice drops.
                         let _ = channel.try_send(port, ToPlace(Hint(at)))
                     }
                 }
@@ -304,6 +305,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     if let Some(
                         PlaceLive(take port, Some(take caller)),
                     ) = live_place(key, entry, Some(origin)) {
+                        // wake-only: reader hold requests are best-effort datagram notices resent on next capture.
                         let _ = channel.try_send(
                             port,
                             ToPlace(ReaderHoldFrom(take caller, take request)),
@@ -317,10 +319,20 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     None => None,
                 }
                 if let Some(port) = view target {
-                    let _ = channel.try_send(
+                    if let Error(
+                        take failed,
+                    ) = channel.try_send(
                         port,
                         HandedClient(LocalClient(take dial, take cfg, Ingress, None), at),
-                    )
+                    ) {
+                        let rejected = match take failed {
+                            Full(take ev) => take ev,
+                            Closed(take ev) => take ev,
+                        }
+                        if let HandedClient(LocalClient(take refused, ..), _) = take rejected {
+                            let _ = std.wsock.try_refuse(take refused, 503u16)
+                        }
+                    }
                 } else {
                     let _ = ask_place_host(seek, b"certs@1")
                     let _ = std.wsock.try_refuse(take dial, 503u16)
@@ -596,6 +608,7 @@ fn hint_front_reader(routing: Option[FrontRouting], at: store.Position) {
             return
         }
         if let Some(key) = held.key {
+            // wake-only: reader polls head independently if a fresh-hint notice drops.
             let _ = channel.try_send(held.orders, HintPlace(clone(key), at))
         }
     }
@@ -754,6 +767,7 @@ fn forward_reader_hold(routing: Option[FrontRouting], take request: store.Reader
         return
     }
     if let Some(key) = route.key {
+        // wake-only: reader hold requests are best-effort datagram notices resent on next capture.
         let _ = channel.try_send(route.orders, HoldPlace(clone(key), route.origin, take request))
     }
 }
@@ -924,11 +938,11 @@ fn admit_front_mux_leg(
         || group.last_connection >= FRONT_H1_READ_BIT - 1u64
         || group.last_session >= FRONT_H1_READ_BIT - 1u64
         || option.is_some(front_leg_connection(group, id)) {
-        mux_peer_send_closed(take mux_peer)
+        mux_peer_send_closed(mut group, take mux_peer)
         return true
     }
     let Some(route_key) = leg_route_key(group.index, opening.method, opening.uri) else {
-        mux_peer_send_closed(take mux_peer)
+        mux_peer_send_closed(mut group, take mux_peer)
         return true
     }
     let FrontHead(
@@ -986,7 +1000,7 @@ fn abort_front_mux_leg(
     out: Sender[FrontIn],
 ) -> bool waits {
     let Some(id) = front_leg_connection(group, leg) else {
-        mux_peer_send_work_done(take mux_peer)
+        mux_peer_send_work_done(mut group, take mux_peer)
         return true
     }
     match stop_front_client_notify(mut group, id, false) {
@@ -995,7 +1009,7 @@ fn abort_front_mux_leg(
             front_send(mut group, out, take report)
         },
         _ => {
-            mux_peer_send_work_done(take mux_peer)
+            mux_peer_send_work_done(mut group, take mux_peer)
             true
         },
     }

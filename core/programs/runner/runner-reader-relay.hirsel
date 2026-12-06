@@ -164,7 +164,11 @@ type ReaderWriteCommand: send =
     | WritePong(std.websocket.Control)
     | WriteClose
 
-type ReaderLegCredit: send = LegCredit(u64, CallCredit) | LegCreditGone
+type ReaderLegCreditState: shareable + send {
+    epoch: u64,
+    grant: CallCredit,
+    gone: bool,
+}
 
 type ReaderWriteLeg: send {
     to: Sender[ReaderWriteCommand],
@@ -179,7 +183,8 @@ type ReaderWriteLegOpenJob: send {
 type ReaderWriteLegReceive: send {
     input: std.wsock.Reader,
     to: WirePort,
-    credits: Sender[ReaderLegCredit],
+    credit_state: Latest[ReaderLegCreditState],
+    credit_wake: Sender[()],
     control: Sender[ReaderWriteCommand],
 }
 
@@ -188,7 +193,8 @@ type ReaderWriteLegSend: send {
     pack: std.wsock.Outbound,
     window: wire_client.ClientWindow,
     input: Receiver[ReaderWriteCommand],
-    credits: Receiver[ReaderLegCredit],
+    credit_state: Latest[ReaderLegCreditState],
+    credit_wake: Receiver[()],
     to: WirePort,
     clock: Clock,
 }
@@ -212,17 +218,18 @@ fn reader_write_leg_start(take job: ReaderWriteLegOpenJob) -> () waits {
                 to_leg,
                 commands,
             ): (Sender[ReaderWriteCommand], Receiver[ReaderWriteCommand]) = channel.new(32u64)
-            let (
-                credit_to,
-                credits,
-            ): (Sender[ReaderLegCredit], Receiver[ReaderLegCredit]) = channel.new(16u64)
+            let credit_state = latest
+                .new(arc
+                .new(ReaderLegCreditState(epoch: window.epoch, grant: window.grant, gone: false)))
+            let (credit_wake_tx, credit_wake_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
             let read = task.spawn(
                 tasks,
                 bytes (8192u64 + 2u64 * frame_bytes),
                 ReaderWriteLegReceive(
                     input: take input,
                     to: copy_port(to),
-                    credits: take credit_to,
+                    credit_state: latest.handle(credit_state),
+                    credit_wake: take credit_wake_tx,
                     control: channel.sender(to_leg),
                 ),
                 reader_write_leg_receive,
@@ -235,7 +242,8 @@ fn reader_write_leg_start(take job: ReaderWriteLegOpenJob) -> () waits {
                     pack: take pack,
                     window,
                     input: take commands,
-                    credits: take credits,
+                    credit_state: take credit_state,
+                    credit_wake: take credit_wake_rx,
                     to: copy_port(to),
                     clock,
                 ),
@@ -259,10 +267,14 @@ fn reader_write_leg_receive(take job: ReaderWriteLegReceive) waits {
     let ReaderWriteLegReceive(
         input: take input,
         to: take to,
-        credits: take credits,
+        credit_state: take credit_state,
+        credit_wake: take credit_wake,
         control: take control,
     ) = take job
     let mut socket = take input
+    let initial = latest.read(credit_state)
+    let mut cur_epoch = initial.epoch
+    let mut cur_grant = initial.grant
     let codec: std.codec.Codec[Frame] = std.codec.of()
     let code = loop {
         match std.wsock.read(mut socket, Never) {
@@ -272,14 +284,35 @@ fn reader_write_leg_receive(take job: ReaderWriteLegReceive) waits {
                 }
                 match take reply {
                     Credit(epoch, grant) => {
-                        let _ = channel.try_send(credits, LegCredit(epoch, grant))
+                        if epoch == cur_epoch
+                            && grant.calls >= cur_grant.calls
+                            && grant.byte_count >= cur_grant.byte_count {
+                            cur_epoch = epoch
+                            cur_grant = grant
+                            latest.publish(
+                                credit_state,
+                                arc.new(ReaderLegCreditState(epoch, grant, gone: false)),
+                            )
+                            // wake-only: latest monotonic grant is already published in credit_state.
+                            let _ = channel.try_send(credit_wake, ())
+                        }
                     },
                     WindowRefused(..) => break 1009u16,
                     take other => {
                         if let Error(
                             _,
                         ) = port_send(to, reader_wire_event(ReaderNamedLegFrame(take other))) {
-                            let _ = channel.try_send(credits, LegCreditGone)
+                            latest.publish(
+                                credit_state,
+                                arc
+                                    .new(ReaderLegCreditState(
+                                    epoch: cur_epoch,
+                                    grant: cur_grant,
+                                    gone: true,
+                                )),
+                            )
+                            // wake-only: gone state is already published in credit_state.
+                            let _ = channel.try_send(credit_wake, ())
                             return
                         }
                     },
@@ -300,8 +333,22 @@ fn reader_write_leg_receive(take job: ReaderWriteLegReceive) waits {
             _ => break 1012u16,
         }
     }
-    let _ = channel.try_send(credits, LegCreditGone)
+    latest.publish(
+        credit_state,
+        arc.new(ReaderLegCreditState(epoch: cur_epoch, grant: cur_grant, gone: true)),
+    )
+    // wake-only: gone state is already published in credit_state.
+    let _ = channel.try_send(credit_wake, ())
     let _ = port_send(to, reader_wire_event(ReaderNamedLegLost(code)))
+}
+
+fn reader_apply_leg_credit_state(
+    mut window: wire_client.ClientWindow,
+    credit_state: Latest[ReaderLegCreditState],
+) -> bool {
+    let st = latest.read(credit_state)
+    wire_client.grant(mut window, st.epoch, st.grant)
+    !st.gone
 }
 
 fn reader_write_leg_send(take job: ReaderWriteLegSend) waits {
@@ -310,7 +357,8 @@ fn reader_write_leg_send(take job: ReaderWriteLegSend) waits {
         pack: take encoder,
         window: window0,
         input: take input,
-        credits: take credits,
+        credit_state: take credit_state,
+        credit_wake: take credit_wake,
         to: take to,
         clock,
     ) = take job
@@ -341,16 +389,7 @@ fn reader_write_leg_send(take job: ReaderWriteLegSend) waits {
                 }
             },
             WriteCall(frame, calls_n, bytes_n) => {
-                let mut lost = false
-                while let Ok(credit_msg) = channel.try_receive(credits) {
-                    match credit_msg {
-                        LegCredit(epoch, grant) => wire_client.grant(mut window, epoch, grant),
-                        LegCreditGone => {
-                            lost = true
-                            break
-                        },
-                    }
-                }
+                let mut lost = !reader_apply_leg_credit_state(mut window, credit_state)
                 if lost {
                     break
                 }
@@ -375,15 +414,18 @@ fn reader_write_leg_send(take job: ReaderWriteLegSend) waits {
                     }
                     let mut got_credit = false
                     while !got_credit {
-                        match channel.receive(credits) {
-                            Ok(LegCredit(epoch, grant)) => {
-                                wire_client.grant(mut window, epoch, grant)
-                                if window.grant.calls - window.spent_calls >= calls_n
-                                    && window.grant.byte_count - window.spent_bytes >= bytes_n {
-                                    got_credit = true
-                                }
-                            },
-                            _ => {
+                        if !reader_apply_leg_credit_state(mut window, credit_state) {
+                            lost = true
+                            break
+                        }
+                        if window.grant.calls - window.spent_calls >= calls_n
+                            && window.grant.byte_count - window.spent_bytes >= bytes_n {
+                            got_credit = true
+                            break
+                        }
+                        match channel.receive(credit_wake) {
+                            Ok(()) => {},
+                            Error(_) => {
                                 lost = true
                                 break
                             },

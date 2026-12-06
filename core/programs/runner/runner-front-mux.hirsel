@@ -142,24 +142,24 @@ type MuxRouteLeg: send {
     peer: MuxPeer,
 }
 
-fn mux_peer_send_closed(take peer: MuxPeer) {
+fn mux_peer_send_closed(mut group: FrontGroup, take peer: MuxPeer) {
     match take peer {
         MuxH2Peer(conn, stream, take owner) => {
-            let _ = channel.try_send(owner, H2Cmd(conn, H2LegClosed(stream)))
+            front_deliver_event(mut group, take owner, H2Cmd(conn, H2LegClosed(stream)))
         },
         MuxH3Peer(conn, stream, take inbox) => {
-            let _ = channel.try_send(inbox, H3LegClosed(conn, stream))
+            front_deliver_h3(mut group, take inbox, H3LegClosed(conn, stream))
         },
     }
 }
 
-fn mux_peer_send_work_done(take peer: MuxPeer) {
+fn mux_peer_send_work_done(mut group: FrontGroup, take peer: MuxPeer) {
     match take peer {
         MuxH2Peer(conn, stream, take owner) => {
-            let _ = channel.try_send(owner, H2Cmd(conn, H2WorkDone(stream)))
+            front_deliver_event(mut group, take owner, H2Cmd(conn, H2WorkDone(stream)))
         },
         MuxH3Peer(conn, stream, take inbox) => {
-            let _ = channel.try_send(inbox, H3WorkDone(conn, stream))
+            front_deliver_h3(mut group, take inbox, H3WorkDone(conn, stream))
         },
     }
 }
