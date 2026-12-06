@@ -343,7 +343,12 @@ pub fn shared_main(
     input: Stdin,
     sealer_out: Stdout,
 ) -> Result[(), Exit] waits {
-    // LISTEN, the DNS steering, the recovery recipient and the founder flag come first.
+    // LISTEN, the DNS steering, the recovery recipient and the founder flag come first,
+    // then the six control Store bootstrap words.
+    let founder = args.get(argv, 3u64)
+    if args.len(argv) != 10u64 || !(founder == Some("0") || founder == Some("1")) {
+        return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
+    }
     let Some(take config) = shared_control(argv, 4u64, credential) else {
         return Error(refuse(err, "control", "invalid restricted controller bootstrap", 64u8))
     }
@@ -365,6 +370,9 @@ pub fn publish_main(
     out: Stdout,
     err: Stderr,
 ) -> Result[(), Exit] waits {
+    if args.len(argv) != 6u64 {
+        return Error(refuse(err, "bucket", "expected six control Store coordinates", 64))
+    }
     let Some(take cfg) = shared_control(argv, 0u64, credential) else {
         return Error(refuse(err, "bucket", "invalid control Store coordinates", 64))
     }

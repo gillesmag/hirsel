@@ -12,10 +12,7 @@ use crate::{
     sealed_store::{self, FLEET_WORKER, Vault},
 };
 use hirsel_core_ids::hex;
-use hirsel_core_net::{
-    host_envelope::PrivateBytes,
-    secret_rights::{self, SecretRight},
-};
+use hirsel_core_net::host_envelope::PrivateBytes;
 use serde::{Deserialize, Serialize};
 use std::{
     env,

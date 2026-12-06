@@ -165,7 +165,8 @@ pub(super) fn controller_rights(
 }
 
 /// A bucket's rights in the seat's set: its endpoint, region, bucket and prefix as text,
-/// then its Net and credential.
+/// then its Net and credential. An empty prefix (the default, or `s3://BUCKET` with no path)
+/// has no right, since a right holds at least one byte; the runtime reads its absence as empty.
 fn seat_records(
     [endpoint, region, bucket, prefix]: [&str; 4],
     name: &str,
@@ -176,8 +177,10 @@ fn seat_records(
         text(FLEET_SEAT, SEAT_ENDPOINT, "text", endpoint),
         text(FLEET_SEAT, SEAT_REGION, "text", region),
         text(FLEET_SEAT, SEAT_BUCKET, "text", bucket),
-        text(FLEET_SEAT, SEAT_PREFIX, "text", prefix),
     ];
+    if !prefix.is_empty() {
+        records.push(text(FLEET_SEAT, SEAT_PREFIX, "text", prefix));
+    }
     records.extend(bucket_records(
         FLEET_SEAT, name, material, endpoint, resolver,
     )?);
@@ -218,4 +221,39 @@ pub(super) fn bucket_records(
             material,
         },
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Fleet bucket with the default empty prefix (or attached as `s3://BUCKET`) still
+    /// encodes into the seat's rights descriptor, which refuses zero-length material; the
+    /// prefix right is absent, and any other prefix is carried byte for byte.
+    #[test]
+    fn empty_prefix_bucket_rights_encode() {
+        for prefix in ["", "fleet/"] {
+            let records = seat_records(
+                ["http://127.0.0.1:9000", "us-east-1", "drill", prefix],
+                "fleet_bucket_key",
+                br#"{"Version":1,"AccessKeyId":"A","SecretAccessKey":"K"}"#
+                    .to_vec()
+                    .into(),
+                &mut Ceiling::default(),
+            )
+            .unwrap();
+            let decoded = decode(&encode(&records).unwrap()).unwrap();
+            let carried: Vec<_> = decoded
+                .iter()
+                .filter(|right| right.label == label(FLEET_SEAT, SEAT_PREFIX))
+                .map(|right| right.material.to_vec())
+                .collect();
+            let wanted: Vec<Vec<u8>> = if prefix.is_empty() {
+                Vec::new()
+            } else {
+                vec![prefix.as_bytes().to_vec()]
+            };
+            assert_eq!(carried, wanted, "prefix {prefix:?}");
+        }
+    }
 }

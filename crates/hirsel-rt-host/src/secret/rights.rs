@@ -111,6 +111,10 @@ impl SeatRights {
         use secret_rights::*;
         let present = |set| records.iter().any(|r| r.label >> 32 == u64::from(set));
         let has_seat = present(FLEET_SEAT);
+        // The launcher sends no right for an empty prefix.
+        let has_prefix = records
+            .iter()
+            .any(|r| r.label == label(FLEET_SEAT, SEAT_PREFIX));
         let has_archive = ArchiveRole::ALL.map(|role| present(role.set()));
         let mut get = |set, number| {
             let at = records.iter().position(|r| r.label == label(set, number))?;
@@ -147,7 +151,11 @@ impl SeatRights {
                 text(SEAT_ENDPOINT).ok_or_else(refusal)?,
                 text(SEAT_REGION).ok_or_else(refusal)?,
                 text(SEAT_BUCKET).ok_or_else(refusal)?,
-                text(SEAT_PREFIX).ok_or_else(refusal)?,
+                if has_prefix {
+                    text(SEAT_PREFIX).ok_or_else(refusal)?
+                } else {
+                    String::new()
+                },
                 String::new(),
             ]
         } else {

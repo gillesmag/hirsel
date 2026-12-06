@@ -317,6 +317,15 @@ pub fn main(
     if args.get(argv, 0) == Some("--hold-worker-roster") {
         return hold_worker_roster(tasks, d, c, r, 1, input, sealer_out, err)
     }
+    // LISTEN, the DNS steering and the recovery recipient, each present and empty when unset.
+    if args.len(argv) != 3u64 {
+        return Error(refuse(
+            err,
+            "control",
+            "expected LISTEN, DNS steering and recovery recipient",
+            64u8,
+        ))
+    }
     run_controller(LocalControl(d), keys, c, r, tasks, n, argv, err, input, sealer_out)
 }
 
