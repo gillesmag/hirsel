@@ -61,7 +61,8 @@ impl Node {
             | RtOp::SpawnUnit { .. }
             | RtOp::Join { .. }
             | RtOp::TryJoin { .. }
-            | RtOp::Cancel => &[GrantKind::Tasks],
+            | RtOp::Cancel
+            | RtOp::Widen => &[GrantKind::Tasks],
             RtOp::CodeLoad | RtOp::CodeSlotNew => &[GrantKind::Loader],
             RtOp::SecretShare => &[GrantKind::Secret],
             RtOp::TelemetryEmit
@@ -76,6 +77,7 @@ impl Node {
                 return;
             }
             RtOp::CheckCancel
+            | RtOp::GiveBack
             | RtOp::ChannelNew { .. }
             | RtOp::ChannelSender
             | RtOp::Send { .. }

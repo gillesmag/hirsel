@@ -28,6 +28,7 @@ mod shared_runtime;
 mod startup;
 mod stdin_secret;
 mod target_unsupported;
+mod task_control;
 mod telemetry;
 mod tls_result;
 mod udp_runtime;
@@ -71,6 +72,8 @@ pub(crate) enum Kernel {
     TrySpawn,
     CheckCancel,
     Cancel,
+    Widen,
+    GiveBack,
     Join,
     TryJoin,
     ChannelNew,
@@ -313,14 +316,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
                     n,
                 )
             }
-            Kernel::CheckCancel => {
-                self.runtime_row(RtOp::CheckCancel, &[], n)?;
-                None
-            }
-            Kernel::Cancel => {
-                let handle = self.runtime_handle(vals[0]?, n);
-                self.runtime_row(RtOp::Cancel, &[Arg::Value(handle)], n)?;
-                None
+            Kernel::CheckCancel | Kernel::Cancel | Kernel::Widen | Kernel::GiveBack => {
+                self.runtime_task_control(kernel, vals, result, n)
             }
             Kernel::ChannelSender => {
                 let handle = self.runtime_handle(vals[0]?, n);

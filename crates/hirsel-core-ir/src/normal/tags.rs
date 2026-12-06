@@ -513,6 +513,8 @@ tags!(RtOp {
     140 => ClassInstallFields { view },
     141 => ClassInstallReply,
     142 => PrepareFields { view },
+    143 => Widen,
+    144 => GiveBack,
 });
 
 tags!(Wait {

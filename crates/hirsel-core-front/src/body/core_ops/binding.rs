@@ -561,6 +561,8 @@ operations! {
     ("task", "try_join", Lane::Runtime(Kernel::TryJoin), "B", "std-task-try-join-6248", false),
     ("task", "cancel", Lane::Runtime(Kernel::Cancel), "B", "core-ops-914", false),
     ("task", "check_cancel", Lane::Runtime(Kernel::CheckCancel), "B", "core-ops-914", false),
+    ("task", "widen", Lane::Runtime(Kernel::Widen), "B", "l1-widen-give-back", false),
+    ("task", "give_back", Lane::Runtime(Kernel::GiveBack), "B", "l1-widen-give-back", false),
     ("text", "len", Lane::Language, "A", "core-check-895", false),
     ("text", "as_string", Lane::Language, "A", "core-check-895", false),
     ("text", "copy_in", Lane::Language, "A", "core-check-895", false),

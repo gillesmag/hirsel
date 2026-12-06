@@ -75,6 +75,7 @@ mod telemetry;
 mod udp;
 pub mod validate;
 mod virtual_ports;
+mod widen;
 mod work_tally;
 mod world;
 mod world_ops;
@@ -261,7 +262,9 @@ struct Limit(Arc<LimitRecord>);
 
 #[derive(Debug)]
 struct LimitRecord {
-    cap: u64,
+    /// The cap it was made with: `runtime.root_limit()` for a task's own limit,
+    /// which `task.widen` and `task.give_back` leave as it was (MEM-19).
+    initial: u64,
     /// Scheduler index of the task whose admissions this limit serves.
     owner: usize,
     state: Mutex<LimitState>,
@@ -269,6 +272,7 @@ struct LimitRecord {
 
 #[derive(Debug)]
 struct LimitState {
+    cap: u64,
     used: u64,
     parent: Option<Limit>,
     ended: bool,
@@ -277,9 +281,10 @@ struct LimitState {
 impl Limit {
     fn new(cap: u64, parent: Option<Self>, owner: usize) -> Self {
         Self(Arc::new(LimitRecord {
-            cap,
+            initial: cap,
             owner,
             state: Mutex::new(LimitState {
+                cap,
                 used: 0,
                 parent,
                 ended: false,
@@ -406,6 +411,8 @@ struct Child {
     charge: u64,
     n: u64,
     limit: Option<Limit>,
+    /// The child's own limit, which `task.widen` grows.
+    own: Limit,
     joined: bool,
     unit_owner: Option<usize>,
     end_taken: bool,

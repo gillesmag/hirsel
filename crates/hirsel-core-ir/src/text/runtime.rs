@@ -137,6 +137,17 @@ pub(super) fn parse_pack(
     }))
 }
 
+/// The task operations that take no type arguments.
+pub(super) fn task(name: &str) -> Option<RtOp> {
+    Some(match name {
+        "cancel" => RtOp::Cancel,
+        "widen" => RtOp::Widen,
+        "give_back" => RtOp::GiveBack,
+        "check_cancel" => RtOp::CheckCancel,
+        _ => return None,
+    })
+}
+
 pub(super) fn step(name: &str) -> Option<RtOp> {
     Some(match name {
         "step_enter" => RtOp::StepEnter,
@@ -191,6 +202,8 @@ pub(super) fn rt(op: RtOp) -> String {
         RtOp::Join { r } => format!("rt.join[t{}]", r.0),
         RtOp::TryJoin { r } => format!("rt.try_join[t{}]", r.0),
         RtOp::Cancel => "rt.cancel".into(),
+        RtOp::Widen => "rt.widen".into(),
+        RtOp::GiveBack => "rt.give_back".into(),
         RtOp::CheckCancel => "rt.check_cancel".into(),
         RtOp::DataDecode {
             witness,

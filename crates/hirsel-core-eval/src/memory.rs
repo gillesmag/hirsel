@@ -381,7 +381,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     /// no room: `available` is 0 then.
     pub(super) fn admit(&mut self, l: &Limit, n: u64) -> Result<(), u64> {
         let mut state = l.0.state.lock().unwrap();
-        let room = l.0.cap - state.used;
+        let room = state.cap - state.used;
         self.admissions += 1;
         let refused = self
             .injection
@@ -402,7 +402,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
     pub(super) fn admit_charge(&mut self, l: &Limit, n: u64, overflowed: bool) -> Result<(), u64> {
         if overflowed {
             self.admissions += 1;
-            let room = l.0.cap - l.used();
+            let room = l.room();
             self.event(CAPACITY, u64::MAX, room);
             return Err(room);
         }
@@ -454,7 +454,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
         if parent.0.owner != current || creator.is_some_and(|creator| creator != current) {
             H::hand_over(self, &l, &parent);
         } else {
-            parent.subtract(l.0.cap - l.used());
+            parent.subtract(l.room());
         }
         let mut state = l.0.state.lock().unwrap();
         state.parent = Some(parent);

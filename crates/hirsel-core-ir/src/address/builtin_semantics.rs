@@ -526,10 +526,12 @@ const BUILTIN_SEMANTICS: &[(&str, Definitions)] = &[
         &[
             ("cancel", 1),
             ("check_cancel", 1),
+            ("give_back", 1),
             ("join", 1),
             ("spawn", 2),
             ("try_join", 1),
             ("try_spawn", 1),
+            ("widen", 1),
         ],
     ),
     (

@@ -1,0 +1,137 @@
+// MEM-19 (L1): task.widen moves room from the holder's limit to a child's own limit and
+// task.give_back moves it back; a refusal of either changes neither limit. Hand-derived:
+// the child is spawned with 4096 bytes and allocates nothing of its own, so its room is
+// 4096 (CONC-3); a List[u8] reserved for 6000 is charged exactly 6000 (MEM-24); widened by
+// 4096 its room is 8192, and with a 6000-byte bound scope open, 2192 of it is unused.
+// The result is the first step that disagrees, or 0.
+// expect: run widen_and_give_back(1) = 0
+type Resizer: send {
+    orders: Receiver[u64],
+    replies: Sender[u64]
+}
+
+// The current limit's room: what a refused admission of 2^64 - 1 bytes reports.
+fn room() -> u64 {
+    let probe = bound bytes 0xffffffffffffffffu64 {
+        ()
+    }
+    match probe {
+        Error(c) => c.available,
+        Ok(()) => 0u64,
+    }
+}
+
+// Order 0 answers the child's room. Order 1 reserves a 6000-byte list: 1 if admitted,
+// else the room the refusal reports. Order 2 gives back 4096 while a bound scope holds
+// 6000: the room the refusal reports. Order 3 gives back 4096: the room after it.
+// Order 4 ends the child.
+fn resizer(take io: Resizer) -> u64 waits {
+    let Resizer(orders: orders, replies: replies) = take io
+    loop {
+        let order = match channel.receive(orders) {
+            Ok(v) => v,
+            Error(_) => return 1u64,
+        }
+        if order == 4u64 {
+            return 0u64
+        }
+        let reply = if order == 0u64 {
+            room()
+        } else if order == 1u64 {
+            let mut xs: List[u8] = list.new()
+            match list.try_reserve(mut xs, 6000u64) {
+                Ok(()) => 1u64,
+                Error(c) => if c.requested == 6000u64 {
+                    c.available
+                } else {
+                    0u64
+                },
+            }
+        } else if order == 2u64 {
+            let held = bound bytes 6000u64 {
+                match task.give_back(bytes 4096u64) {
+                    Ok(()) => 0u64,
+                    Error(c) => if c.requested == 4096u64 {
+                        c.available
+                    } else {
+                        0u64
+                    },
+                }
+            }
+            match held {
+                Ok(v) => v,
+                Error(_) => 0u64,
+            }
+        } else {
+            match task.give_back(bytes 4096u64) {
+                Ok(()) => room(),
+                Error(_) => 0u64,
+            }
+        }
+        let _ = channel.send(replies, reply)
+    }
+}
+
+fn ask(to: Sender[u64], from: Receiver[u64], order: u64) -> u64 waits {
+    let _ = channel.send(to, order)
+    match channel.receive(from) {
+        Ok(v) => v,
+        Error(_) => 0u64,
+    }
+}
+
+fn widen_and_give_back(tasks: Tasks) -> u64 waits {
+    let (to, orders): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (replies, from): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let mut child = task.spawn(
+        tasks,
+        bytes 4096,
+        Resizer(orders: take orders, replies: take replies),
+        resizer,
+    )
+    let held = room()
+    // Before any widening the list needs more than the child's 4096.
+    if ask(to, from, 0u64) != 4096u64 {
+        return 1u64
+    }
+    if ask(to, from, 1u64) != 4096u64 {
+        return 2u64
+    }
+    // Widening past the holder's room is refused with that room and moves nothing.
+    match task.widen(mut child, bytes held + 1u64) {
+        Ok(()) => return 3u64,
+        Error(c) => if c.requested != held + 1u64 || c.available != held {
+            return 4u64
+        },
+    }
+    if room() != held || ask(to, from, 0u64) != 4096u64 {
+        return 5u64
+    }
+    // Widening by 4096 moves it from the holder to the child, and the list fits.
+    match task.widen(mut child, bytes 4096u64) {
+        Ok(()) => {},
+        Error(_) => return 6u64,
+    }
+    if room() != held - 4096u64 || ask(to, from, 0u64) != 8192u64 {
+        return 7u64
+    }
+    if ask(to, from, 1u64) != 1u64 {
+        return 8u64
+    }
+    // Giving back bytes the child's bound scope holds is refused and moves nothing.
+    if ask(to, from, 2u64) != 2192u64 || ask(to, from, 0u64) != 8192u64 {
+        return 9u64
+    }
+    if room() != held - 4096u64 {
+        return 10u64
+    }
+    // Giving the 4096 back leaves both limits as they were before the widening.
+    if ask(to, from, 3u64) != 4096u64 || room() != held {
+        return 11u64
+    }
+    let _ = channel.send(to, 4u64)
+    match task.join(take child) {
+        Ok(v) => v * 100u64,
+        Error(_) => 12u64,
+    }
+}

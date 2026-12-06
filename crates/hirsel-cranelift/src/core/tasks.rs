@@ -615,6 +615,28 @@ impl Function<'_, '_, '_> {
                 self.c_call(hirsel_core_cancel, &[P, P], &[], &[self.context, args[0]])?;
                 0
             }
+            RtOp::Widen => {
+                let values = self.c_call(
+                    hirsel_core_widen,
+                    &[P, P, U],
+                    &[U, U],
+                    &[self.context, args[0], args[1]],
+                )?;
+                outputs[0] = values[0];
+                outputs[1] = values[1];
+                2
+            }
+            RtOp::GiveBack => {
+                let values = self.c_call(
+                    hirsel_core_give_back,
+                    &[P, U],
+                    &[U, U],
+                    &[self.context, args[0]],
+                )?;
+                outputs[0] = values[0];
+                outputs[1] = values[1];
+                2
+            }
             RtOp::ResourceOrigin { .. }
             | RtOp::HeldNew { .. }
             | RtOp::HeldTake { .. }

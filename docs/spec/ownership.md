@@ -1238,7 +1238,7 @@ after a failure ([FAIL-7](failure.md#fail-7-one-owner-per-survivor)).
 | T5.3 | region close, any exit edge | views end; owners drop; all bytes `ref` | cannot fail | |
 | T5.4 | `bound bytes n { .. }` enter | `chg(n)` to the current limit; a new limit of n is current | `chg` refused: the body does not run | the value `Error(c)`; nothing moved |
 | T5.5 | bound exit, any edge | views end; owners drop; the unused part `ref`; surviving blocks handed to the parent ([MEM-20](budgets.md#mem-20-limit-records-and-hand-over)) | cannot fail | |
-| T5.6 | admission of n | used + n ≤ size: used += n | refused, with `Capacity(requested: n, available: size − used)`; an event ([MEM-20](budgets.md#mem-20-limit-records-and-hand-over)) | per the operation's row: the failure `Capacity`, or the value `Error` of T1.2, T5.4, T7.1a and the `try_` operations |
+| T5.6 | admission of n | used + n ≤ size: used += n | refused, with `Capacity(requested: n, available: size − used)`; an event ([MEM-20](budgets.md#mem-20-limit-records-and-hand-over)) | per the operation's row: the failure `Capacity`, or the value `Error` of T1.2, T5.4, T7.1a, T7.5b and the `try_` operations |
 | T5.7 | refund of n | used −= n at the block's limit | cannot fail | |
 | T5.8 | `bound steps n { .. }` enter | n reserved from the current step bound, if any; a new step bound of n is current ([MEM-30](budgets.md#mem-30-step-bounds)) | n exceeds what is left: the body does not run | `Error(OutOfTime)`; nothing moved |
 | T5.9 | a step | one step of the current step bound used | past the bound: failure `OutOfTime` at the step | per FAIL-7 |
@@ -1264,6 +1264,7 @@ after a failure ([FAIL-7](failure.md#fail-7-one-owner-per-survivor)).
 | T7.4 | `receive(rx)` | the receiver owns the item | `Closed` | |
 | T7.5 | `join(take h)` | `Ok(r)`: the joiner owns `r` | `Failed(causes)` or `Cancelled(causes)` | the joiner owns the cause chain |
 | T7.5a | `try_join(take h)` | child ended: as T7.5, inside `Ok` | child running | the value `Error(h)` owns `h` |
+| T7.5b | `task.widen(mut h, bytes n)`, `task.give_back(bytes n)` | `n` moves between two limits ([MEM-19](budgets.md#mem-19-limits)); no value moves | refused | the value `Error(c)`; both limits as they were |
 | T7.6 | handle dropped unjoined | child cancelled; shielded wait; its result or chain dropped | | recorded |
 | T7.7 | queue dropped with items | items dropped, last published first | an item's finalizer fails | `cause+=e`; continue |
 

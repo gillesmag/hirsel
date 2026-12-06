@@ -124,6 +124,8 @@ fn runtime(op: RtOp) -> Result<Runtime, String> {
         | RtOp::Join { .. }
         | RtOp::TryJoin { .. }
         | RtOp::Cancel
+        | RtOp::Widen
+        | RtOp::GiveBack
         | RtOp::CheckCancel
         | RtOp::ChannelNew { .. }
         | RtOp::ChannelSender

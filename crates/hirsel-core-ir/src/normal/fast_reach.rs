@@ -728,6 +728,8 @@ impl FastReachState<'_, '_> {
                 }
             },
             RtOp::Cancel
+            | RtOp::Widen
+            | RtOp::GiveBack
             | RtOp::CheckCancel
             | RtOp::ChannelSender
             | RtOp::LatestHandle

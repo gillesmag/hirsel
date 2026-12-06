@@ -945,6 +945,10 @@ pub use dropped::{abandon, hirsel_core_task_drop, hirsel_core_task_release};
 mod try_join;
 use try_join::joined;
 pub use try_join::{TryJoin, hirsel_core_try_join};
+mod widen;
+pub use widen::{
+    Resize, give_back_unit_root, hirsel_core_give_back, hirsel_core_widen, widen_unit_root,
+};
 pub mod event;
 pub use event::{Event, SchedulerProvider};
 pub mod layout;

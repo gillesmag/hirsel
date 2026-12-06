@@ -79,6 +79,15 @@ has not taken `x` ([T7.1](ownership.md#own-26-the-transition-table)).
 except that a refusal is the value `Error((c, x))`, for a caller that answers it in place,
 as a server refuses a connection it cannot run.
 
+A live child's limit changes in two ways, and in no other
+([MEM-19](budgets.md#mem-19-limits)). `task.widen(mut h, bytes n) -> Result[(), Capacity]`,
+under the same `Tasks` authority as `task.cancel`, admits `n` against the holder's current
+limit and grows the child's own limit by `n`. `task.give_back(bytes n) -> Result[(), Capacity]`
+returns `n` unused bytes of the running task's own limit to the limit that funded it.
+Neither waits, neither is a cancellation point, and a refusal is the value `Error(c)` with
+both limits as they were. A worker that learns it needs more than its spawn gave asks its
+holder, which widens it; one that learns it needs less gives the rest back before it ends.
+
 ```hirsel
 fn count(tasks: Tasks, take words: List[String]) -> Task[u64] {
   task.spawn(tasks, bytes 4096, take words, fn(take w: List[String]) -> u64 { list.len(w) })
@@ -242,7 +251,8 @@ that unit; a program that never calls `task.spawn_unit` is one unit, so its run 
 order. The events are: spawn, task end, cancellation requests and their
 observation, every `task.check_cancel()`, publication by `send`, every `try_send` decision, delivery by `receive`, every `try_receive` decision, the `Closed` outcome of a blocking `send` or `receive`, every
 change of a channel's sender count, `join`, every `try_join` decision, channel close, every `latest.publish` and
-`latest.read` and every change of a `Latest` root's handle count (CONC-13), every slice end ([MEM-30](budgets.md#mem-30-step-bounds)), every refund or hand-over that
+`latest.read` and every change of a `Latest` root's handle count (CONC-13), every slice end ([MEM-30](budgets.md#mem-30-step-bounds)), every `task.widen` and
+`task.give_back` ([MEM-19](budgets.md#mem-19-limits)), every refund or hand-over that
 crosses tasks ([MEM-20](budgets.md#mem-20-limit-records-and-hand-over)), every `Arc`
 creation, share, release, `try_unwrap` and `with_unique` test, and every refused admission
 ([MEM-21](budgets.md#mem-21-admission)). Each operation observes the state that the order gives.

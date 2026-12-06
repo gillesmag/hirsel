@@ -22,6 +22,7 @@ pub use inject::AdmissionSite;
 mod isolate;
 pub use isolate::ISOLATE_CELL;
 mod refunds;
+mod widen;
 use crate::mailbox::Mailbox;
 use refunds::{Handover, Inbox, Queue, Remote};
 use std::{

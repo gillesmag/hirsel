@@ -406,7 +406,7 @@ impl PureScope for Account<'_> {
     fn reserve(&self, workspace: PureWorkspace) -> Result<(), WorkspaceCapacity> {
         let n = self.price(workspace);
         let mut state = self.root.0.state.lock().unwrap();
-        if n > self.root.0.cap - state.used {
+        if n > state.cap - state.used {
             return Err(WorkspaceCapacity);
         }
         state.used += n;

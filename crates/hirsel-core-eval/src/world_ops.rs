@@ -57,7 +57,14 @@ impl Task {
         } else {
             &self.limits[0]
         };
-        [kind, grant.0.cap]
+        [
+            kind,
+            if current {
+                grant.cap()
+            } else {
+                grant.0.initial
+            },
+        ]
     }
 }
 
@@ -150,7 +157,7 @@ impl Machine<'_> {
                     stack_released: false,
                     step_bounds,
                     slice_steps: 0,
-                    limits: vec![lim],
+                    limits: vec![lim.clone()],
                     chain: Vec::new(),
                     cells: Vec::new(),
                     obligations: vec![Some(Cell {
@@ -184,6 +191,7 @@ impl Machine<'_> {
                     charge,
                     n,
                     limit: Some(cur.clone()),
+                    own: lim,
                     joined: false,
                     unit_owner: unit.then(|| self.host.sched.tasks[t.k].unit),
                     end_taken: false,
@@ -251,6 +259,11 @@ impl Machine<'_> {
                 self.cancel(i);
                 vec![]
             }
+            RtOp::Widen => {
+                let (i, n) = (self.child(a[0]), a[1]);
+                self.widen(cur, i, n)
+            }
+            RtOp::GiveBack => self.give_back(&t.limits[0], a[0]),
             RtOp::CheckCancel => {
                 self.check_cancel(t)?;
                 self.event(CHECK_CANCEL, 0, 0);
@@ -846,7 +859,7 @@ impl<'m> Host<'m> for WorldHost<'m> {
     }
     fn hand_over(m: &mut Machine<'m, Self>, l: &Limit, parent: &Limit) {
         m.drain_refunds();
-        let unused = l.0.cap - l.used();
+        let unused = l.room();
         let (owner, current) = (parent.0.owner, m.host.sched.current);
         if owner < m.host.sched.tasks.len() {
             m.event(REFUND, m.host.sched.tasks[owner].id, unused);

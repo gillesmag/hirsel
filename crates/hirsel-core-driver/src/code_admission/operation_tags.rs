@@ -16,6 +16,8 @@ fn runtime_probes() -> Module {
         RtOp::Join { r: ITEM },
         RtOp::TryJoin { r: ITEM },
         RtOp::Cancel,
+        RtOp::Widen,
+        RtOp::GiveBack,
         RtOp::CheckCancel,
         RtOp::ChannelNew { item: ITEM },
         RtOp::ChannelSender,

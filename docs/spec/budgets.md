@@ -15,6 +15,35 @@ or running finalizer's grant, or else the task's. Nothing can name a limit, and 
 other budget object in v1 but
 the step bound of MEM-30, which counts steps, not bytes.
 
+A limit keeps the size it was reserved with, except a task's own limit, the one reserved
+at its spawn, which two operations change while it lives. `task.widen(mut h, bytes n)`
+admits `n` against the holder's current limit (MEM-21) and adds `n` to the own limit of
+the task `h` names. The widened bytes go back with the rest of the unused reservation to
+the limit that task was reserved from, its **funder**, when it ends (MEM-20). So the
+holder's current limit must be the funder or reserved from it, and must not be the task's
+own limit or reserved from that. `task.give_back(bytes n)` takes `n` unused bytes off the
+running task's own limit and refunds them to its funder (MEM-23). Bytes in use are never
+given back. Each returns its refusal as the value `Error(c)` and changes nothing (MEM-21):
+
+- `task.widen` is refused when the holder's current limit has less than `n` room,
+  with `available` that room;
+- `task.widen` is refused with `available` 0 when the holder's limit lies outside the
+  funder or inside the task's own limit, or for a `spawn_unit` child, whose limit no
+  limit of the spawner's Unit reserved;
+- `task.give_back` is refused when fewer than `n` bytes of the own limit are unused,
+  with `available` that number.
+
+Widening a task that has ended does nothing and returns `Ok(())`. Both are events in the
+Unit's event order ([CONC-10](tasks.md#conc-10-event-order)). The widened task sees the
+new room at its next event, as a refund from another task (MEM-20), and room given back
+reaches the funder's task the same way. `runtime.root_limit()` stays the size the task
+was spawned with.
+
+The root limit of `main` or of a helper is no task's reservation. `task.give_back` lowers
+it and refunds nothing. Only the host that granted it can grow it: a Place's pack host,
+never past its class line's `memory_bytes`
+([Open classes](launch.md#open-classes), [PACK funding](packing.md)).
+
 Charges cover every block, node, region allocation, queue, task record, cause cell and
 grant a program makes. They do not cover the call stack, host memory behind provider
 operations ([CAP-5](capabilities.md#cap-5-provider-operations)), or the engine's own
@@ -87,8 +116,9 @@ recovers at the point of refusal: entering a bound scope (MEM-25), entering an `
 ([FAIL-16](failure.md#fail-16-isolation)), a resource literal
 ([FAIL-11](failure.md#fail-11-resources)), whose fields need an owner that is not a
 temporary, and the core operations named `try_` that admit
-([core](core.md)), such as `list.try_reserve` and `task.try_spawn`. Each says so in its
-result type, and nothing else does.
+([core](core.md)), such as `list.try_reserve` and `task.try_spawn`. `task.widen` and
+`task.give_back` (MEM-19) return theirs the same way. Each says so in its result type, and
+nothing else does.
 
 ```hirsel
 fn grow(mut xs: List[u64]) { list.push(mut xs, 1) }        // a refusal fails here; xs unchanged

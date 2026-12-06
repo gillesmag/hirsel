@@ -19,6 +19,11 @@ typedef struct { HirselCoreTask *task; uint64_t available; uint8_t status; } Hir
 HirselCoreSpawn hirsel_core_spawn(HirselCoreContext *, uint64_t tasks, uint64_t bytes, void *input,
     HirselCoreTaskBody, HirselCoreTaskLayout, uint64_t site);
 void hirsel_core_cancel(HirselCoreContext *, HirselCoreTask *);
+/* MEM-19 widen/give_back. admitted 1 on success, else 0 and available is
+   the Capacity's room. Neither waits nor is a cancellation point. */
+typedef struct { uint64_t admitted; uint64_t available; } HirselCoreResize;
+HirselCoreResize hirsel_core_widen(HirselCoreContext *, HirselCoreTask *, uint64_t bytes);
+HirselCoreResize hirsel_core_give_back(HirselCoreContext *, uint64_t bytes);
 typedef struct { uint8_t kind; HirselCoreCauseCell *causes; uint8_t status; } HirselCoreJoin;
 /* kind: 0 result, 1 Failed(chain), 2 Cancelled(chain).
    status 1 means the joiner failed, still owns the handle for cleanup. */

@@ -691,6 +691,14 @@ impl FunctionEmitter<'_> {
                 &[ptr(CONTEXT), p(&args[0]), p(&args[1])],
             ),
             RtOp::Cancel => self.native_call(hirsel_core_cancel, &[], &[ptr(CONTEXT), p(&args[0])]),
+            RtOp::Widen => self.native_call(
+                hirsel_core_widen,
+                &[U, U],
+                &[ptr(CONTEXT), p(&args[0]), u(&args[1])],
+            ),
+            RtOp::GiveBack => {
+                self.native_call(hirsel_core_give_back, &[U, U], &[ptr(CONTEXT), u(&args[0])])
+            }
             RtOp::CheckCancel => {
                 self.native_call(hirsel_core_check_cancel, &[K], &[ptr(CONTEXT), u(&at)])
             }

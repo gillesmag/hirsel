@@ -21,6 +21,10 @@ pub enum RtOp {
         r: TypeId,
     },
     Cancel,
+    /// `task.widen` (MEM-19): the holder pays and the child's limit grows.
+    Widen,
+    /// `task.give_back` (MEM-19): the running task's limit shrinks, its funder gains.
+    GiveBack,
     CheckCancel,
     ChannelNew {
         item: TypeId,
@@ -419,6 +423,8 @@ impl RtOp {
     /// | `spawn[X, R]` | `n: u64`, `&X`, `f: ptr`, `tasks: u64` | task `ptr` (null on `Capacity`), `available: u64` |
     /// | `join[R]` | task `ptr`, `&R` | status `u8`: 0 Ok (R written), 1 Failed, 2 Cancelled; `Causes` `ptr` (null when Ok) |
     /// | `cancel` | task `ptr` | |
+    /// | `widen` | task `ptr`, `n: u64` | `refused: u64` (0 widened), `available: u64` |
+    /// | `give_back` | `n: u64` | `refused: u64` (0 given back), `available: u64` |
     /// | `check_cancel` | | |
     /// | `channel_new[T]` | `cap: u64` | sender `ptr`, receiver `ptr` (null on `Capacity`), `available: u64` |
     /// | `channel_sender` | sender `ptr` | sender `ptr` |
@@ -514,6 +520,8 @@ impl RtOp {
             RtOp::Spawn { x, .. } => (vec![V(u64_), take(x), V(p), V(u64_)], vec![p, u64_]),
             RtOp::Join { r } | RtOp::TryJoin { r } => (vec![V(p), out(r)], vec![u8_, p]),
             RtOp::Cancel => (vec![V(p)], vec![]),
+            RtOp::Widen => (vec![V(p), V(u64_)], vec![u64_, u64_]),
+            RtOp::GiveBack => (vec![V(u64_)], vec![u64_, u64_]),
             RtOp::CheckCancel => (vec![], vec![]),
             RtOp::ChannelNew { .. } => (vec![V(u64_)], vec![p, p, u64_]),
             RtOp::ChannelSender => (vec![V(p)], vec![p]),
@@ -873,6 +881,8 @@ impl RtOp {
             | RtOp::PrepareFields { view }
             | RtOp::ClassInstallFields { view } => rewrite(view),
             RtOp::Cancel
+            | RtOp::Widen
+            | RtOp::GiveBack
             | RtOp::CheckCancel
             | RtOp::ChannelSender
             | RtOp::ConnClient

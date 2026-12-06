@@ -494,6 +494,7 @@ fn refused_operation(op: RtOp) -> Option<&'static str> {
         | RtOp::Join { .. }
         | RtOp::TryJoin { .. }
         | RtOp::Cancel
+        | RtOp::Widen
         | RtOp::CodeLoad
         | RtOp::CodeSlotNew
         | RtOp::SecretShare => "a granted authority",
@@ -525,7 +526,8 @@ fn refused_operation(op: RtOp) -> Option<&'static str> {
         | RtOp::StepEnter
         | RtOp::StepLeave
         | RtOp::StepCatch
-        | RtOp::ByteGrant { .. } => "a scope that catches a failure or rebinds a budget",
+        | RtOp::ByteGrant { .. }
+        | RtOp::GiveBack => "a scope that catches a failure or rebinds a budget",
         RtOp::LaunchWord
         | RtOp::LaunchTarget { .. }
         | RtOp::InstalledBindings { .. }

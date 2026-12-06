@@ -33,4 +33,14 @@ pub fn try_join[R: send](take h: Task[R]) -> Result[Result[R, JoinError], Task[R
 
 pub fn cancel[R: send](mut h: Task[R]) noalloc
 
+// MEM-19: the holder pays n from its current limit and the child's own limit grows by
+// n. Refused, with nothing changed, when the holder's limit lacks n, when the holder's
+// limit was not reserved from the child's funder, or for a spawn_unit child. A child
+// that has ended is left as it is. Never waits.
+pub fn widen[R: send](mut h: Task[R], bytes n: u64) -> Result[(), Capacity]
+
+// MEM-19: the running task returns n unused bytes of its own limit to the limit that
+// funded it. Refused, with nothing changed, while fewer than n bytes are unused.
+pub fn give_back(bytes n: u64) -> Result[(), Capacity]
+
 pub fn check_cancel() noalloc
