@@ -1,9 +1,75 @@
-//! The canonical recipe groups of the previous resident build.
+//! The previous resident build's release units and canonical recipe groups.
 
 use crate::instances::{Adapter, CodeSignatures, InstanceBody, InstanceSet};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_ir::{Identity, address::GroupPlan};
-use std::collections::BTreeMap;
+use hirsel_core_ir::release_recipe::{BodyRef, InlineGroup};
+use hirsel_core_ir::{Identity, address::GroupPlan, normal::Annex};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+/// What one entry's last local publication prepared, so the next one
+/// prepares only the units an edit touched. Each table holds one build's
+/// closure: a build replaces its rows and group classes with its own, and a
+/// changed package image starts the rows again.
+#[derive(Default)]
+pub(crate) struct ReleaseTable {
+    /// The package image the rows were prepared over.
+    pub(super) image: Option<ContentHash>,
+    pub(super) rows: HashMap<Identity, UnitRow>,
+    /// Each group frame's class: its inline row, or none for a group object.
+    pub(super) classes: HashMap<ContentHash, Option<InlineGroup>>,
+    pub(super) groups: Option<Groups>,
+}
+
+/// A release unit's inputs and what its preparation made. These are the
+/// inputs of its memo key (`memo_key`): the instance's definition record,
+/// body, function and value hashes, and the files its anchored items are in.
+/// Equal inputs make an equal annex, as sites resolve by file path and offset.
+pub(super) struct UnitRow {
+    pub(super) record: ContentHash,
+    pub(super) body: ContentHash,
+    pub(super) function: hirsel_core_ir::FuncId,
+    pub(super) values: crate::instances::Bindings,
+    pub(super) value_hashes: Vec<ContentHash>,
+    /// Each file its anchored items are in: path, digest, and whether the
+    /// request supplied it (else the package image did).
+    pub(super) files: Vec<(Arc<str>, ContentHash, bool)>,
+    pub(super) memo: ContentHash,
+    /// Its body and annex, unless its unit came from the unit index.
+    pub(super) made: Option<Made>,
+}
+
+pub(super) struct Made {
+    pub(super) code: BodyRef,
+    /// Its decoded annex, kept only while a build keeps the unit itself.
+    pub(super) annex: Option<Arc<Annex>>,
+    pub(super) bytes: Arc<[u8]>,
+}
+
+impl UnitRow {
+    /// Whether `instance` has this row's inputs, with `request` the digest of
+    /// each file the request supplies. An image file's digest is the image's,
+    /// which the table names.
+    pub(super) fn holds(
+        &self,
+        instance: &InstanceBody,
+        request: &BTreeMap<&str, ContentHash>,
+    ) -> bool {
+        self.record != ContentHash::default()
+            && record(instance) == Some(self.record)
+            && instance.body == self.body
+            && instance.function == self.function
+            && instance.values == self.values
+            && instance.signatures.values == self.value_hashes
+            && self
+                .files
+                .iter()
+                .all(|(path, digest, requested)| match request.get(&**path) {
+                    Some(now) => now == digest,
+                    None => !requested,
+                })
+    }
+}
 
 pub(crate) struct Groups {
     instances: Vec<Identity>,

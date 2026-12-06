@@ -55,6 +55,8 @@ pub use place_image::{
 pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]
 mod placement;
+#[path = "release_units.rs"]
+mod release_units;
 /// The launcher's record of one assembly (launch.md "Recording and replay"). It lists
 /// the admitted recipe's encoded length, so a later re-read of the recipe is bounded by
 /// what was admitted rather than by the process allowance.
@@ -401,6 +403,7 @@ impl CheckProduct {
             .into_iter()
             .map(|row| (row.path, row.digest))
             .collect();
+        let exports_phase = crate::meter::trace::span("recipe values and exports");
         let mut values = BTreeMap::new();
         store_values(
             store,
@@ -506,6 +509,7 @@ impl CheckProduct {
                 Ok(())
             },
         )?;
+        drop(exports_phase);
         exports.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let mut values = values.into_values().collect::<Vec<_>>();
         values.sort_unstable_by_key(|value| value.hash);
@@ -530,6 +534,7 @@ impl CheckProduct {
                 .transpose()?,
             grants: foreign.grants,
         };
+        let prepared_phase = crate::meter::trace::span("recipe prepared coverage");
         let installed =
             crate::installation::Installed::discover(&hirsel_host_tools::compiler_executable()?)?;
         let mut prepared = Vec::new();
@@ -566,6 +571,8 @@ impl CheckProduct {
             }
             prepared.sort_unstable();
         }
+        drop(prepared_phase);
+        let pack_phase = crate::meter::trace::span("recipe pack inputs");
         let mut to_pack = Vec::new();
         for (&hash, pair) in &bodies {
             let (body_bytes, annex_bytes) = if let Some(payload) = raw_bodies.remove(&hash) {
@@ -593,6 +600,7 @@ impl CheckProduct {
                 to_pack.push((pair.body, pair.annex, body_bytes, annex_bytes));
             }
         }
+        drop(pack_phase);
         let (packs, body_to_pack) = crate::code_admission::packed::pack_bodies(store, to_pack)?;
         for (hash, pair) in &mut bodies {
             if let Some(&pack_idx) = body_to_pack.get(hash) {
@@ -616,8 +624,10 @@ impl CheckProduct {
             prepared,
             launch,
         };
+        let commit_phase = crate::meter::trace::span("recipe encode and commit");
         let stored = store.put(ObjectKind::Recipe, &recipe.encode())?;
         store.commit()?;
+        drop(commit_phase);
         Ok(Publication {
             root: stored.hash,
             recipe_len: stored.len,
@@ -655,241 +665,6 @@ impl CheckProduct {
             preparation,
             coverage,
         )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn release_instance_units(
-        &self,
-        roots: &[Identity],
-        instances: &[Identity],
-        materialized: &crate::instances::InstanceSet,
-        store: &CodeStore,
-        root_annex: Option<RootAnnex<'_>>,
-        index: Option<&Memos>,
-        preparation: UnitPreparation,
-        coverage: Option<&hirsel_core_ir::coverage::Scope>,
-    ) -> Result<Released, NativeStop> {
-        let _phase = crate::meter::trace::span("release units");
-        let entry = &roots[0];
-        let phase = crate::meter::trace::span("release unit sources");
-        let anchored = instances
-            .iter()
-            .map(|i| materialized.get(i).anchored_items())
-            .collect::<io::Result<Vec<_>>>()?;
-        let items = anchored.iter().flatten().cloned().collect::<Vec<_>>();
-        let map = self.native_sources(&items)?;
-        drop(items);
-        let sources = map.positions();
-        let rows = source_rows(&map)?;
-        let files = index.map(|_| file_digests(&map)).transpose()?;
-        drop(phase);
-        let local = index.filter(|_| store.is_cache() && crate::working_sets::retaining());
-        let write_loose = store.is_cache();
-        let mut units = BTreeMap::new();
-        let mut codes = BTreeMap::new();
-        let mut memos = BTreeMap::new();
-        let mut raw_bodies = BTreeMap::new();
-        for (identity, anchored) in instances.iter().zip(&anchored) {
-            let instance = materialized.get(identity);
-            let keep_unit = preparation != UnitPreparation::Place || identity == entry;
-            let factory = self
-                .serving_selection
-                .as_ref()
-                .filter(|place| identity.definition == place.factory.definition)
-                .map(|place| &self.export_declarations[&place.factory.definition]);
-            let memo = match (index, &files) {
-                (Some(index), Some(files)) if identity != entry && factory.is_none() => {
-                    let key = memo_key(identity, instance, anchored, &map, files)?;
-                    if let Some(address) = index.read.units.get(&key)
-                        && let Some(bytes) = index.records.get_shared(*address)?
-                        && let Some(memo) = crate::decode::<Memo>(bytes.as_ref())
-                        && store.contains(ObjectKind::Body, memo.code().body)?
-                        && store.contains(ObjectKind::Annex, memo.code().annex)?
-                    {
-                        memos.insert(identity.clone(), (key, Arc::new(memo)));
-                        continue;
-                    }
-                    Some(key)
-                }
-                _ => None,
-            };
-            // A public dev Place builds its image from the admitted recipe. Its
-            // previous publication can still supply this unit's exact source
-            // annex, even though executable assembly never wrote a unit index.
-            let cached_key = memo.filter(|_| {
-                local.is_some() && preparation != UnitPreparation::Eager && coverage.is_none()
-            });
-            if let Some((code, annex)) =
-                cached_key.and_then(|key| crate::working_sets::PUBLISHED_ANNEXES.get(&key))
-                && store.contains(ObjectKind::Body, code.body)?
-                && store.contains(ObjectKind::Annex, code.annex)?
-            {
-                raw_bodies.insert(code.body.hash, (Arc::clone(&instance.code), annex.encode()));
-                codes.insert(identity.clone(), code);
-                if keep_unit {
-                    units.insert(
-                        identity.clone(),
-                        Unit {
-                            code,
-                            module: UnitModule::Encoded(
-                                Arc::clone(&instance.code),
-                                instance.values.clone(),
-                            ),
-                            values: instance.values.clone(),
-                            annex,
-                            builtins: instance_builtins(instance),
-                            memo,
-                            coverage: None,
-                        },
-                    );
-                }
-                continue;
-            }
-            // The materialised body is the unit's, before binding: it still
-            // has its anchors.
-            let coverage = match coverage {
-                Some(scope) => {
-                    let module = instance.transient_ir()?;
-                    Some(
-                        hirsel_core_ir::coverage::unit_decisions(&module, scope)
-                            .map_err(NativeStop::Coverage)?,
-                    )
-                }
-                None => None,
-            };
-            // The materialised module is `retain`'s canonical decoding of
-            // `instance.code`, so its annex is read off without encoding again.
-            let (mut annex, module) = if !keep_unit {
-                (instance.annex(&sources)?, None)
-            } else if preparation != UnitPreparation::Eager && identity != entry {
-                (
-                    instance.annex(&sources)?,
-                    Some(UnitModule::Encoded(
-                        Arc::clone(&instance.code),
-                        instance.values.clone(),
-                    )),
-                )
-            } else {
-                let (annex, module) = instance.prepare_assembly(&sources)?;
-                (annex, Some(UnitModule::Decoded(Box::new(module))))
-            };
-            if let Some(declaration) = factory {
-                annex.3 = Some(declaration.clone());
-            }
-            if identity == entry {
-                match &root_annex {
-                    Some(RootAnnex::Serve(parameters, error)) => {
-                        annex.1 = Some(parameters.to_vec());
-                        annex.2.clone_from(error);
-                    }
-                    Some(RootAnnex::Export(declaration)) => annex.3 = Some((*declaration).clone()),
-                    None => (),
-                }
-            }
-            let annex_bytes = annex.encode();
-            let code = if write_loose {
-                BodyRef::loose(
-                    store.put_shared(ObjectKind::Body, instance.body, &instance.code)?,
-                    store.put(ObjectKind::Annex, &annex_bytes)?,
-                )
-            } else {
-                BodyRef::loose(
-                    ObjectRef {
-                        hash: instance.body,
-                        len: instance.code.len() as u64,
-                    },
-                    ObjectRef {
-                        hash: ObjectKind::Annex.hash(&annex_bytes),
-                        len: annex_bytes.len() as u64,
-                    },
-                )
-            };
-            raw_bodies.insert(code.body.hash, (Arc::clone(&instance.code), annex_bytes));
-            codes.insert(identity.clone(), code);
-            // A Place keeps only its entry's unit, but every unit's annex
-            // stays memoized so the next edit's publication reuses it.
-            let annex = Arc::new(annex);
-            if let Some(key) = cached_key {
-                crate::working_sets::PUBLISHED_ANNEXES.insert(key, (code, annex.clone()));
-            }
-            if let Some(module) = module {
-                units.insert(
-                    identity.clone(),
-                    Unit {
-                        code,
-                        module,
-                        values: instance.values.clone(),
-                        annex,
-                        builtins: instance_builtins(instance),
-                        memo,
-                        coverage,
-                    },
-                );
-            }
-        }
-        let invalid = || NativeStop::Entry("incomplete or inconsistent recipe closure".into());
-        let _phase = crate::meter::trace::span("release unit groups");
-        let mut groups = Vec::new();
-        let mut inline_groups = Vec::new();
-        let mut classify_group = |hash: ContentHash, bytes: &[u8]| -> io::Result<()> {
-            let decoded = Group::decode(bytes, &Debit::unlimited())
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            if let Some(inline) = wire::InlineGroup::from_group(hash, &decoded) {
-                inline_groups.push(inline);
-            } else {
-                groups.push(store.put_addressed(ObjectKind::Group, hash, bytes)?);
-            }
-            Ok(())
-        };
-        let addresses = if let Some(index) = local {
-            let remembered = crate::working_sets::RECIPE_GROUPS
-                .get_or(Some(index.key), || Ok::<_, io::Error>(Arc::default()))?;
-            let mut remembered = remembered.lock().unwrap();
-            if !remembered
-                .as_mut()
-                .is_some_and(|groups| groups.update(instances, materialized))
-            {
-                *remembered = Some(
-                    super::recipe_groups::Groups::new(entry, instances, materialized)
-                        .ok_or_else(invalid)?,
-                );
-            }
-            let plan = &remembered.as_ref().unwrap().plan;
-            for (hash, bytes) in plan.frames() {
-                classify_group(hash, bytes)?;
-            }
-            plan.addresses()
-        } else {
-            let mut pending = Vec::new();
-            let addresses = materialized
-                .groups(
-                    instances,
-                    None,
-                    roots.iter().cloned(),
-                    &materialized.foreign_addresses,
-                    |hash, bytes| pending.push((hash, bytes)),
-                )
-                .ok_or_else(invalid)?;
-            for (hash, bytes) in &pending {
-                classify_group(*hash, bytes)?;
-            }
-            Arc::new(addresses)
-        };
-        groups.sort_unstable_by_key(|group| group.hash);
-        inline_groups.sort_unstable_by_key(|group| group.hash);
-        units.retain(|identity, _| addresses.contains_key(identity));
-        codes.retain(|identity, _| addresses.contains_key(identity));
-        memos.retain(|identity, _| addresses.contains_key(identity));
-        Ok(Released {
-            units,
-            codes,
-            memos,
-            groups,
-            inline_groups,
-            raw_bodies,
-            addresses,
-            files: rows,
-        })
     }
 }
 

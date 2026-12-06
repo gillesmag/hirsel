@@ -381,6 +381,7 @@ fn verify_release<const ASSEMBLY: bool>(
         VerifyCore::Dev { frames, reread, .. } => dev_frames::Frames::new(Some(frames), *reread),
         _ => dev_frames::Frames::new(None, false),
     };
+    let groups_phase = crate::meter::trace::span("admission groups");
     let loose_groups = decode_rows(&recipe.groups, budget, |object, budget| {
         frames
             .group(object, budget, || {
@@ -394,6 +395,7 @@ fn verify_release<const ASSEMBLY: bool>(
     .map_err(|e| e.with_limit_context(Some(root), Some(ObjectKind::Group), None))?;
     let (groups, group_hashes, group_is_loose) =
         packed::merge_groups(root, &recipe, loose_groups, budget)?;
+    drop(groups_phase);
     let decode = crate::meter::trace::span("admission stream-verify bodies and contracts");
     let trusted = match verify_core {
         VerifyCore::Admission | VerifyCore::Dev { .. } => prepared,

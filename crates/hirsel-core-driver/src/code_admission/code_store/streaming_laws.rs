@@ -269,13 +269,12 @@ fn an_edited_member_reencodes_only_its_pack_chunk() {
 
     let resident_dir = tempfile::tempdir().unwrap();
     let resident = CodeStore::new(resident_dir.path());
-    let (warm, warm_assignment, encoded) = crate::working_sets::retain_for_dev(|| {
-        pack_bodies(&resident, items(usize::MAX)).unwrap();
-        crate::meter::trace::begin();
-        let (packs, assignment) = pack_bodies(&resident, items(7)).unwrap();
-        let encoded = crate::meter::trace::work("recipe packs encoded");
-        (packs, assignment, encoded)
-    });
+    let request = crate::working_sets::DevRequest::begin();
+    pack_bodies(&resident, items(usize::MAX)).unwrap();
+    crate::meter::trace::begin();
+    let (warm, warm_assignment) = pack_bodies(&resident, items(7)).unwrap();
+    let encoded = crate::meter::trace::work("recipe packs encoded");
+    drop(request);
     assert_eq!((warm, warm_assignment, encoded), (after, assignment, 1));
 }
 

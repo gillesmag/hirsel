@@ -137,19 +137,25 @@ pub(super) fn admit_local_with_verifier<const ASSEMBLY: bool>(
 ) -> Result<VerifiedRelease, AdmissionError> {
     let budget = budget(limits, None);
     let held = budget.debit();
+    let phase = crate::meter::trace::span("admission recipe read");
     let bytes = read_recipe(store, root, limits.recipe_bytes, &held)?;
     let recipe = Recipe::decode(&bytes, &held).map_err(|e| {
         AdmissionError::from(e).with_limit_context(Some(root), Some(ObjectKind::Recipe), Some(root))
     })?;
+    drop(phase);
     if !ASSEMBLY && recipe.has_foreign() {
         return Err(AdmissionError::Unsupported(
             "foreign input in a serving pack",
         ));
     }
+    let phase = crate::meter::trace::span("admission prepared libraries");
     let prepared = host
         .resolve(&recipe, &held)
         .map_err(|e| e.with_limit_context(Some(root), None, None))?;
+    drop(phase);
+    let phase = crate::meter::trace::span("admission listing");
     let listing = listed_objects(root, &recipe, limits, &held)?;
+    drop(phase);
     let source = std::sync::Arc::new(
         if matches!(verify_core, VerifyCore::Dev { hold: true, .. }) {
             BodySource::store_request(

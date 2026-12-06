@@ -88,12 +88,25 @@ pub(crate) fn in_link_batch() -> bool {
     link_batch::active()
 }
 
-pub fn retain_for_dev<T>(run: impl FnOnce() -> T) -> T {
-    sets().begin(Input::Dev);
-    let result = with_mode(Mode::Dev, run);
-    sets().settle();
-    release_unused_pages();
-    result
+/// A dev worker's request, whose derivations stay for the next one. Its
+/// drop releases what the set no longer uses and returns free pages: the
+/// worker drops it after it answers, so its client never waits on either.
+#[must_use]
+pub struct DevRequest(u8);
+
+impl DevRequest {
+    pub fn begin() -> Self {
+        sets().begin(Input::Dev);
+        Self(MODE.swap(Mode::Dev as u8, Ordering::Relaxed))
+    }
+}
+
+impl Drop for DevRequest {
+    fn drop(&mut self) {
+        MODE.store(self.0, Ordering::Relaxed);
+        sets().settle();
+        release_unused_pages();
+    }
 }
 
 fn with_mode<T>(mode: Mode, run: impl FnOnce() -> T) -> T {
@@ -605,16 +618,6 @@ pub(crate) static RECIPE_REACH: WorkingMemo<
     Arc<Mutex<Option<crate::reachability::RecipeGraph>>>,
 > = WorkingMemo::for_dev();
 
-/// Canonical source annexes published by a resident compiler, keyed by
-/// the materialized identity, body, values and resolved source positions.
-pub(crate) static PUBLISHED_ANNEXES: Memo<
-    ContentHash,
-    (
-        hirsel_core_ir::release_recipe::BodyRef,
-        Arc<hirsel_core_ir::normal::Annex>,
-    ),
-> = Memo::for_dev();
-
 /// Package images composed over a toolchain image, keyed by the identities
 /// and store roots of both, so a resident compiler decodes each image body
 /// once rather than once per request.
@@ -626,10 +629,11 @@ pub(crate) static COMPOSED_IMAGES: Memo<ContentHash, Arc<crate::image::CoreImage
 pub(crate) static PUBLISHED_PACKS: Memo<ContentHash, hirsel_core_ir::release_recipe::ObjectRef> =
     Memo::for_dev();
 
-/// Address plans for entries of a local build.
-pub(crate) static RECIPE_GROUPS: WorkingMemo<
+/// The release units and address plan of an entry's last local build, by
+/// its unit index key. Each holds one closure: a build replaces its rows.
+pub(crate) static RELEASE_TABLES: WorkingMemo<
     ContentHash,
-    Arc<Mutex<Option<crate::native::recipe_groups::Groups>>>,
+    Arc<Mutex<crate::native::recipe_groups::ReleaseTable>>,
 > = WorkingMemo::for_dev();
 
 /// The site items each link input references, by the input's content key.
@@ -748,8 +752,7 @@ fn release(drop: &dyn Fn(SetId, u64) -> bool) {
     MATERIALISED.release(drop);
     TYPE_CLOSURES.release(drop);
     RECIPE_REACH.0.release(drop);
-    RECIPE_GROUPS.0.release(drop);
-    PUBLISHED_ANNEXES.release(drop);
+    RELEASE_TABLES.0.release(drop);
     PUBLISHED_PACKS.release(drop);
     COMPOSED_IMAGES.release(drop);
     REFERENCED.release(drop);

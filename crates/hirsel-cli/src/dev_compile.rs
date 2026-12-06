@@ -252,16 +252,15 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
             trace::begin();
         }
         let mut diagnostic = None;
-        let result = hirsel_core_driver::working_sets::retain_for_dev(|| {
-            build_for_dev(
-                compiler,
-                args,
-                BuildRequest {
-                    build: &mut build,
-                    diagnostic: &mut diagnostic,
-                },
-            )
-        });
+        let request = hirsel_core_driver::working_sets::DevRequest::begin();
+        let result = build_for_dev(
+            compiler,
+            args,
+            BuildRequest {
+                build: &mut build,
+                diagnostic: &mut diagnostic,
+            },
+        );
         let answer = match result {
             Ok(Outcome::Exit(0)) if build.unchanged() => ResultKind::Unchanged,
             Ok(Outcome::Exit(0)) if build.probing() => ResultKind::Changed,
@@ -281,6 +280,7 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         let mut reply = serde_json::to_vec(&answer)?;
         reply.push(b'\n');
         channel.get_ref().write_all(&reply)?;
+        drop(request);
     }
     Ok(())
 }

@@ -108,9 +108,11 @@ fn run(sources: bool) {
     for edit in 0..7 {
         let text = match edit {
             0 => original.clone(),
+            // The new function goes first, so every unchanged function after
+            // it moves: a retained unit must not keep its old sites.
             6 => {
-                original.replacen("Ok(x)", "Ok(specialize(x))", 1)
-                    + "\nfn specialize[T: send](take x: T) -> T { take x }\n"
+                "fn specialize[T: send](take x: T) -> T { take x }\n\n".to_owned()
+                    + &original.replacen("Ok(x)", "Ok(specialize(x))", 1)
             }
             n => original.replacen("Ok(x)", &format!("Ok(x + {n}u64)"), 1),
         };
