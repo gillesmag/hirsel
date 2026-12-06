@@ -1391,6 +1391,15 @@ a process and has no attributable RSS. While the host retains an observed servin
 cgroup from launch through leader exit.
 Zero is a measured count. A missing counter or shared process yields null.
 A parked group stays `Cold` and takes no lease.
+Each `ps` row and the `status` snapshot also list `owed`: the background work the group's serving Store owes
+([STORE-SPEC §1.16](../../core/programs/store/STORE-SPEC.md)), one entry per duty with its
+cause and `for_ms`, the time since the host first saw that duty owed on its monotonic clock,
+aged at answer time as the observation age is. Each entry is
+`{"duty", "cause", "for_ms"}`, with `projector` naming a `projector` duty's projector and
+`store_id` a `stream_settle` duty's Store. `--json` carries the list, empty when nothing is
+owed; plain `status` prints a row per entry and plain `ps` counts them per group. A group with owed work keeps its `health`, and `--ready` reads only
+`health`: such a group is serving and ready. Automation alerts on a non-empty list and its
+`for_ms`.
 
 `hirsel host show [--context NAME|/FILE] [--json]` reads the selected host's Fleet node
 ledger (RUNNER-SPEC §14.12): its enrolled node ID, pinned Fleet key and bucket
@@ -1398,7 +1407,10 @@ coordinates, its incarnation,
 `max_places`, the slots running places hold, the slots reserved for incoming moves and the
 free remainder, each reservation, and each group's last assignment. An assignment is
 `current` when this
-incarnation took it. The catalog pins the public seed and controller-allocated node
+incarnation took it. On a Fleet-streamed host it also lists `stream_owed`, the
+host stream's owed work as its journal helper last reported it (fleet.md "Owed work"),
+in the same entries.
+The catalog pins the public seed and controller-allocated node
 at enrollment. The host accepts assignments and reservations only under the pinned
 Fleet assignment key.
 

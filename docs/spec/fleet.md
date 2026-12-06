@@ -1440,6 +1440,17 @@ different live stream remains that stream's responsibility. The new helper polls
 the head again and obtains fresh catalog admission before opening. A new launch
 needs a fresh slot.
 
+**Owed work.** At each idle poll the helper reads `store.journal_owed` (STORE-SPEC
+§12.11.8 "Owed work") and, when the list differs from the last one it sent on this
+connection, sends it to the catalog host as the journal ask `Owed(entries, last)`: the
+list in parts that each fit one journal frame, `last` set on the final part. The first
+send on a connection is the first non-empty list, and a list that empties is sent empty.
+The host replaces its copy of the stream's list when a final part arrives, dates each
+duty on its monotonic clock when it first holds it (a changed cause keeps the age), and
+answers it as `Node.stream_owed` in `hirsel host show` (cli.md). A new helper connection
+clears the host's copy; the restarted helper reports again at its first poll. The list
+is advisory: it changes no admission, no health and no readiness.
+
 **Recovering before slot admission.** The helper includes the verified head's
 `ORIGIN` with its observed StoreId and pair. Under the same exclusion used for a
 close, the catalog first checks the signed assignment, exact prefix, group
