@@ -687,11 +687,11 @@ fn wire_row_turn[C: send](
                 wire_owner_refuse(mut row, 1012u16)
                 None
             },
-            // A session the replaced generation bound stops admitting and closes once
-            // its granted jobs and sends have ended; any other session tells the
-            // session task it holds nothing of that generation.
+            // A quiet session answered as at Hello is rebound; any other drains its jobs and
+            // closes 1012 (RUNNER-SPEC §6 "Resident switch").
             RenewWire(generation) => {
-                match wire_owner_step(mut row, WRenew(generation)) {
+                let renewed = wire_owner_renew(mut row, shared, generation)
+                match renewed {
                     Error(code) => {
                         row.transport.renewing = Some(code)
                         if row.transport.hooked && !row.transport.end_reported {

@@ -1,0 +1,107 @@
+// A resident switch's session half (RUNNER-SPEC §6 "Resident switch"): the activated
+// generation rebinds a session that holds no call and whose Wants it answers as at Hello;
+// any other session of the replaced generation closes 1012.
+
+// A row's answer to RenewWire: Ok once the session holds nothing of the replaced
+// generation, so the session task may count it out of that generation's holders.
+fn wire_owner_renew[C: send](
+    mut row: WireRow[C],
+    shared: WireShared[C],
+    generation: u64,
+) -> Result[(), u16] {
+    wire_owner_step(mut row, WRenew(generation))?
+    match wire_owner_allocate(mut row, shared, RebindSession) {
+        Some(Error(code)) => Error(code),
+        _ => Ok(()),
+    }
+}
+
+fn wire_bind_generation[G: send, H: shareable + inert + send](
+    mut s: WireSession[G],
+    r: Registry[G, H],
+    request: ServiceAllocation,
+    n_place: u64,
+    generation: u64,
+    launch: Option[Arc[WireLaunch]],
+) -> Result[(), u16] {
+    match request {
+        AcceptHello(_) => (),
+        RebindSession => {
+            if s.seat.place_generation == generation {
+                return Ok(())
+            }
+            let renewed = match s.seat.handshake {
+                AwaitHello(_) => return Ok(()),
+                Open(caller: _, entries) => wire_rebound_entries(r, entries, s.seat.reply_bounds)?,
+                _ => return Error(1012u16),
+            }
+            if let Open(caller: _, entries: mut entries) = s.seat.handshake {
+                entries = take renewed
+            }
+        },
+        _ => {
+            if s.seat.place_generation != generation {
+                return Error(1012u16)
+            }
+            return Ok(())
+        },
+    }
+    // The session lets go of the replaced generation's launch and entries here, before
+    // its owner reports it renewed, so that generation's release waits for it.
+    s.seat.n_place = n_place
+    s.seat.place_generation = generation
+    if let Some(image) = launch {
+        s.seat.launch = arc.share(image)
+    }
+    Ok(())
+}
+
+// A session holds no call of its generation: nothing parked, pending, granted, held or
+// timed, and no Subscribe waiting on its join (RUNNER-SPEC §6 "Resident switch").
+fn wire_quiet[G: send](s: WireSession[G], work: WireWork) -> bool {
+    list.len(s.calls.launches) == 0u64
+        && list.len(s.calls.pending) == 0u64
+        && map.len(s.calls.held) == 0u64
+        && map.len(s.calls.local_inflight) == 0u64
+        && s.calls.refusals == 0u64
+        && map.len(work.granted) == 0u64
+        && !work.state.requests.plan_call
+        && map.len(work.state.requests.timers) == 0u64
+        && list.len(work.state.requests.posts) == 0u64
+        && option.is_none(s.seat.joining)
+        && list.len(s.seat.deferred_subs) == 0u64
+}
+
+// The session's entries under `r` when `r` answers every Want as at Hello: a Ready slot
+// names a registered key whose reply bound is within its Hello bound, and a Gone slot is
+// still unregistered. Each Known is taken from `r`, so the gone-key set is `r`'s.
+fn wire_rebound_entries[G: send, H: shareable + inert + send](
+    r: Registry[G, H],
+    entries: List[(Arc[Bytes], Known)],
+    bounds: List[u64],
+) -> Result[List[(Arc[Bytes], Known)], u16] {
+    if list.len(entries) != list.len(bounds) {
+        return Error(1012u16)
+    }
+    let mut renewed: List[(Arc[Bytes], Known)] = list.with_capacity(list.len(entries))
+    for i in 0u64 .. list.len(entries) {
+        let key: Bytes = clone(entries[i].0)
+        let was_ready = match entries[i].1 {
+            Registered => true,
+            _ => false,
+        }
+        if was_ready && entry_reply_max(r, key) > bounds[i] {
+            return Error(1012u16)
+        }
+        let (take shared, known) = wire_known_entry(r, take key)
+        let is_ready = match known {
+            Registered => true,
+            _ => false,
+        }
+        if was_ready != is_ready {
+            return Error(1012u16)
+        }
+        list.push(mut renewed, (take shared, known))
+    }
+    Ok(take renewed)
+}

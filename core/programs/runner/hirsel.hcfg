@@ -22,6 +22,7 @@ pkg_v1.Package(
         ("runner-seat-table.hirsel", "runner"),
         ("runner-wire-credit.hirsel", "runner"),
         ("runner-wire-owner.hirsel", "runner"),
+        ("runner-wire-rebind.hirsel", "runner"),
         ("runner-wire-row.hirsel", "runner"),
         ("runner-wire-listener.hirsel", "runner"),
         ("runner-wire-deadlines.hirsel", "runner"),

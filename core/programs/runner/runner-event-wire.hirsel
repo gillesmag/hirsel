@@ -126,7 +126,7 @@ fn allocate_event_wire[G: send, H: shareable + inert + send](
     take launch: Option[Arc[WireLaunch]],
 ) -> own[send] fn(mut WireSession[G], take ServiceAllocation) -> Result[ServicePlan, u16] {
     fn(mut s: WireSession[G], take request: ServiceAllocation) -> Result[ServicePlan, u16] {
-        wire_bind_generation(mut s, request, place_room, generation, launch)?
+        wire_bind_generation(mut s, installed, request, place_room, generation, launch)?
         let budget = s.budget
         if let DeliverUpdate(_) = view request {
             s.budget = owner_output_budget(s)

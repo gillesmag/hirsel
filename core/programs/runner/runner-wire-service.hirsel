@@ -551,6 +551,8 @@ type WireServiceSeat: send {
     place_generation: u64,
     launch: Arc[WireLaunch],
     handshake: Handshake,
+    // Each slot's reply bound at Hello; a rebind keeps every slot within it.
+    reply_bounds: List[u64],
     session_reply_max: u64,
     last: u64,
     generation: u64,
@@ -778,6 +780,7 @@ fn wire_service_in_generation[G: send](
         place_generation: 0u64,
         launch: arc.share(origin.launch),
         handshake: AwaitHello(None),
+        reply_bounds: list.new(),
         session_reply_max: DEFAULT_REPLY_MAX,
         last: 0u64,
         generation: 0u64,
@@ -1076,6 +1079,7 @@ pub type CallRun: send = Computed(Outcome) | Launched | Durable | Uncallable
 
 pub type ServicePlan: send =
     ReplySlots(List[u64])
+    | Rebound
     | PlanRefusal(StreamId, u64, Refusal)
     | PlannedCall(Send, StreamId, Bytes, CallRun, u64)
     | PlannedCalls(Deque[ServicePlan], bool)
@@ -1170,6 +1174,7 @@ fn wire_apply_plan[G: send](
 ) -> Result[(), u16] {
     let (take sent, stream, take reply, take run, dispatch_ns) = match take plan {
         ReplySlots(_) => return Ok(()),
+        Rebound => return Ok(()),
         PlanRefusal(
             stream,
             p,
@@ -1577,6 +1582,7 @@ fn wire_service_allocate[G: send, H: shareable + inert + send](
         AcceptHello(take caller) => {
             Ok(ReplySlots(wire_accept_hello(mut s, r, take caller)?))
         },
+        RebindSession => Ok(Rebound),
         PlanCall => {
             let queued = replace(mut s.calls.pending, list.new())
             let mut plans: Deque[ServicePlan] = deque.new()
@@ -1653,6 +1659,7 @@ fn wire_accept_hello[G: send, H: shareable + inert + send](
         list.push(mut entries, wire_known_entry(r, take key))
     }
     s.seat.session_reply_max = reply_slots_max(reply_bounds)
+    s.seat.reply_bounds = clone(reply_bounds)
     if done_frame_reserve(s.seat.session_reply_max) + BATCH_HEADER_BYTES > s.origin.frame_max {
         return Error(1009u16)
     }
@@ -1942,16 +1949,22 @@ fn wire_step_input[G: send](
         WClose(deadline) => {
             work.state.retained.deadline = Some(deadline)
         },
-        // A generation switch: a session bound by another generation answers 1012,
-        // which its owner sends once the session's work has ended.
+        // A generation switch (RUNNER-SPEC §6 "Resident switch"): an open session of
+        // another generation that holds no call goes on to the activated allocator to be
+        // rebound; any other answers 1012, which its owner sends once its work has ended.
         WRenew(generation) => {
             if let AwaitHello(_) = s.seat.handshake {
                 return Ok(())
             }
-            if s.seat.place_generation != generation {
-                return Error(1012u16)
+            if s.seat.place_generation == generation {
+                return Ok(())
             }
-            return Ok(())
+            if let Open(..) = s.seat.handshake {
+                if wire_quiet(s, work) {
+                    return Ok(())
+                }
+            }
+            return Error(1012u16)
         },
         WForce => {
             work.state.retained.abandoned += map.len(work.state.requests.timers)
@@ -2242,28 +2255,9 @@ fn wire_allocator_at[G: send, H: shareable + inert + send](
         return allocate_event_wire(take r, n_place, generation, take launch)
     }
     fn(mut s: WireSession[G], take allocation: ServiceAllocation) -> Result[ServicePlan, u16] {
-        wire_bind_generation(mut s, allocation, n_place, generation, launch)?
+        wire_bind_generation(mut s, r, allocation, n_place, generation, launch)?
         wire_service_allocate(mut s, r, take allocation)
     }
-}
-
-fn wire_bind_generation[G: send](
-    mut s: WireSession[G],
-    request: ServiceAllocation,
-    n_place: u64,
-    generation: u64,
-    launch: Option[Arc[WireLaunch]],
-) -> Result[(), u16] noalloc {
-    if let AcceptHello(_) = request {
-        s.seat.n_place = n_place
-        s.seat.place_generation = generation
-        if let Some(image) = launch {
-            s.seat.launch = arc.share(image)
-        }
-    } else if s.seat.place_generation != generation {
-        return Error(1012u16)
-    }
-    Ok(())
 }
 
 resource type WireJoinLease: send {

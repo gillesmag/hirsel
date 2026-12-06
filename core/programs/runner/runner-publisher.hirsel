@@ -279,10 +279,12 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                 staged = stage_round(b, newest, staging)
                 continue
             },
-            // The head sent the activated generation's Registry before this wake. Every
-            // subscription ran on the replaced generation's code, so each session is reset
-            // and subscribes again. No read of the replaced generation remains here, so
-            // its retirement moves on to the sessions.
+            // The head sent the activated generation's Registry before this wake
+            // (RUNNER-SPEC §6 "Resident switch"). A session subscribed to an entry that
+            // generation does not register is reset; each changed Query is evaluated again
+            // on its code, and every other subscription keeps its view and its seat. No read
+            // of the replaced generation remains here, so its retirement moves on to the
+            // sessions.
             Regenerate => {
                 let _ = take previous
                 if let Some(next) = generations {
@@ -292,9 +294,28 @@ fn run_publisher[G: send, H: shareable + inert + send, T, E: send](
                             handle,
                             retire: take retired,
                         ) = box.unbox(take boxed)
+                        let again = regenerate_subscriptions(
+                            mut b.subs,
+                            mut owes,
+                            b.r,
+                            activated,
+                            at,
+                        )
                         b.r = take activated
                         serving = Some(handle)
-                        reset_subscriptions(mut b.subs, mut owes, at)
+                        for take resubscribe in take again {
+                            let Resubscribe(who, sub, generation, input: take input) = take resubscribe
+                            subscribe(
+                                mut mode,
+                                mut b,
+                                mut joined,
+                                mut owes,
+                                who,
+                                sub,
+                                generation,
+                                box.unbox(take input),
+                            )
+                        }
                         retire_generation(take retired)
                     }
                 }
