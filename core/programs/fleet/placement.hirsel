@@ -182,27 +182,35 @@ pub fn place_command(
         Error(e) => (None, Error(clone(e))),
     }
     let receipt = PlacementReceipt(command: clone(command), verdict: clone(verdict))
-    let tables = (store.copy_env(c.tables.places), store.copy_env(d.tables))
-    let ran = store.run(
-        mut db,
-        None,
-        (take tables, store.copy_env(edit), take receipt),
-        fn(mut tx, e) -> Result[(), store.Error] {
-            let place = e.2.command.place
-            if let Some(plan) = e.1 {
-                store.put(mut tx, e.0.0, place, clone(plan.row))?
-                if let Some(order) = plan.delivery {
-                    put_delivery(mut tx, e.0.1, order)?
-                }
-            }
-            store.put(mut tx, e.0.1.placements, e.2.command.request, clone(e.2))
-        },
-    )
-        ?=> |_| Storage
-    let Committed(take done) = take ran else {
-        return Error(Storage)
+    let write: PlaceWrite = match edit {
+        Some(plan) => Put(clone(plan.row)),
+        None => Untouched,
     }
-    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    let sent: Option[Delivery] = match edit {
+        Some(plan) => clone(plan.delivery),
+        None => None,
+    }
+    let env = (store.copy_env(d.tables), take sent, take receipt)
+    let (
+        ticket,
+        _,
+    ) = commit_place(
+        mut c,
+        mut db,
+        command.place,
+        take write,
+        take env,
+        fn(
+            mut tx: store.Tx,
+            e: (DeliveryTables, Option[Delivery], PlacementReceipt),
+        ) -> Result[(), store.Error] {
+            if let Some(order) = e.1 {
+                put_delivery(mut tx, e.0, order)?
+            }
+            store.put(mut tx, e.0.placements, e.2.command.request, clone(e.2))
+        },
+    )?
+    let _ = store.durable(mut db, ticket) ?=> |_| Storage
     if let Some(take plan) = take edit {
         let PlacementEdit(row: take row, delivery: take pending, ..) = take plan
         map.insert(mut c.rows, command.place, take row)

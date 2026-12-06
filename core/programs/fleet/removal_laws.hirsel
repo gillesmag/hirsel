@@ -160,9 +160,20 @@ fn fleet_removal_requires_complete_genesis_history(
             fail("fixture failed to record the two recipients")
         }
         let _ = store.durable(mut db, done.ticket)?
+        let mut c = result
+            .unwrap(live.control_open(
+            db,
+            0,
+            take control,
+            fleet_kernel.move_kernel.Settings(
+                max_outbox: None,
+                max_history: None,
+                barrier_window_ms: None,
+            ),
+        ))
         for _ in 0u64 .. 2 {
-            let occupied = result.unwrap(live.record_removal(mut db, control, delivery, 21))
-            let unused = result.unwrap(live.record_removal(mut db, control, delivery, 22))
+            let occupied = result.unwrap(live.record_removal(mut c, mut db, delivery, 21))
+            let unused = result.unwrap(live.record_removal(mut c, mut db, delivery, 22))
             if old {
                 let HistoryUnavailable = unused else {
                     fail("an older catalog settled an apparently unused Place")

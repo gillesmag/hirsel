@@ -569,25 +569,21 @@ fn place_restored(
     }
     sent.signature = take signature
     sent.restored = Some(take seat)
-    let ran = store.run(
+    let env = (store.copy_env(d.tables), store.copy_env(sent))
+    let (
+        ticket,
+        _,
+    ) = commit_place(
+        mut c,
         mut db,
-        None,
-        (
-            store.copy_env(c.tables.places),
-            store.copy_env(d.tables),
-            store.copy_env(row),
-            store.copy_env(sent),
-        ),
+        input.place,
+        Put(clone(row)),
+        take env,
         fn(mut tx, e) -> Result[(), store.Error] {
-            store.put(mut tx, e.0, e.3.order.place, clone(e.2))?
-            put_delivery(mut tx, e.1, e.3)
+            put_delivery(mut tx, e.0, e.1)
         },
-    )
-        ?=> |_| Storage
-    let Committed(done) = ran else {
-        return Error(Storage)
-    }
-    store.durable(mut db, done.ticket) ?=> |_| Storage
+    )?
+    store.durable(mut db, ticket) ?=> |_| Storage
     map.insert(mut c.rows, input.place, take row)
     map.insert(mut d.rows, input.place, take sent)
     map.insert(mut d.sent_at, input.place, 0u64)

@@ -472,7 +472,7 @@ fn begin_removal(
     mut db: store.Db,
     place: u64,
 ) -> Result[OperatorAnswer, MoveError] waits {
-    let answer = record_removal(mut db, c.tables, d.tables, place)?
+    let answer = record_removal(mut c, mut db, d.tables, place)?
     if let RemovalRecorded(generation, Fencing, _) = answer {
         map.insert(mut c.fencing, place, generation)
     }
@@ -484,11 +484,12 @@ fn begin_removal(
 }
 
 pub fn record_removal(
+    mut c: Control,
     mut db: store.Db,
-    control: ControlTables,
     orders: DeliveryTables,
     place: u64,
 ) -> Result[OperatorAnswer, MoveError] waits {
+    let control = store.copy_env(c.tables)
     if place == 0u64 {
         return Error(UnknownPlace)
     }
@@ -534,19 +535,21 @@ pub fn record_removal(
         Removed
     }
     let record = Removal(generation, phase, outstanding: count)
-    let ran = store.run(
+    let env = (store.copy_env(control.removals), place, take record)
+    let (
+        ticket,
+        _,
+    ) = commit_place(
+        mut c,
         mut db,
-        None,
-        (store.copy_env(control.removals), place, take record),
+        place,
+        Ended,
+        take env,
         fn(mut tx, e) -> Result[(), store.Error] {
             store.put(mut tx, e.0, e.1, clone(e.2))
         },
-    )
-        ?=> |_| Storage
-    let Committed(take done) = take ran else {
-        return Error(Storage)
-    }
-    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    )?
+    let _ = store.durable(mut db, ticket) ?=> |_| Storage
     Ok(RemovalRecorded(generation, phase, count))
 }
 

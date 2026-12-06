@@ -100,9 +100,128 @@ pub type Control {
     read_at: Map[u64, u64],
     source: Option[HeadSource],
     witness: Map[u64, Witness],
+    // Each node's share of the live Place rows, kept at every Place-row commit.
+    load: Map[u64, NodeLoad],
     // The bucket coordinates the controller runs with, which every join seed carries
     // (fleet.md FLT-10). None on a Fleet with no bucket.
     bucket: Option[platform.operator.BucketCoordinates]
+}
+
+/// One node's share of the live Place rows: a row is live while no `removals` row ends it.
+/// `held` counts the rows whose incumbent is the node, `incoming` the open permits that target
+/// it on Places it does not hold, and `reserved` the rows it holds or that a permit targets it
+/// on (FLT-4 "Destination choice").
+type NodeLoad {
+    held: u64,
+    incoming: u64,
+    reserved: u64
+}
+
+fn load_of(c: Control, node: u64) -> NodeLoad noalloc {
+    match option.copied(map.get(c.load, node)) {
+        Some(n) => n,
+        None => NodeLoad(held: 0, incoming: 0, reserved: 0),
+    }
+}
+
+fn shift(mut load: Map[u64, NodeLoad], node: u64, by: NodeLoad, up: bool) {
+    let mut n = match option.copied(map.get(load, node)) {
+        Some(n) => n,
+        None => NodeLoad(held: 0, incoming: 0, reserved: 0),
+    }
+    if up {
+        n.held += by.held
+        n.incoming += by.incoming
+        n.reserved += by.reserved
+    } else {
+        n.held -= by.held
+        n.incoming -= by.incoming
+        n.reserved -= by.reserved
+    }
+    if n.held == 0 && n.incoming == 0 && n.reserved == 0 {
+        let _ = map.remove(mut load, node)
+    } else {
+        map.insert(mut load, node, n)
+    }
+}
+
+// Add (`up`) or take away one live row's share of each node's counts.
+fn charge(mut load: Map[u64, NodeLoad], row: PlaceRow, up: bool) {
+    let holder = row.kernel.incumbent_node
+    shift(mut load, holder, NodeLoad(held: 1, incoming: 0, reserved: 1), up)
+    let mut counted: List[u64] = list.new()
+    for permit in row.kernel.open_permits {
+        let target = permit.target_node
+        if target == holder {
+            continue
+        }
+        let share = if std.list.contains(counted, target) {
+            0u64
+        } else {
+            1u64
+        }
+        list.push(mut counted, target)
+        shift(mut load, target, NodeLoad(held: 0, incoming: 1, reserved: share), up)
+    }
+}
+
+/// What one transaction does to a Place's row in `fleet.places`. `Ended` keeps the row and
+/// writes the `removals` row that ends the Place's life; `Untouched` writes no Place row.
+type PlaceWrite = Put(PlaceRow) | Deleted | Ended | Untouched
+
+/// The one function that commits a `fleet.places` row, or the `removals` row that ends a
+/// Place's life. It reads the row the Store holds for `place` in the same transaction, makes
+/// `write`, runs `also`'s writes there too, and once the transaction commits moves the old
+/// row's share of `Control.load` to the new row's. It does not wait for durability: the
+/// caller, or the turn that batches it, waits on the returned ticket before it publishes
+/// anything that names the row. A commit that fails changes no count.
+fn commit_place[E: inert, R](
+    mut c: Control,
+    mut db: store.Db,
+    place: u64,
+    write: PlaceWrite,
+    env: E,
+    also: fn(mut store.Tx, E) -> Result[R, store.Error],
+) -> Result[(store.Ticket, R), MoveError] waits {
+    let tables = (store.copy_env(c.tables.places), store.copy_env(c.tables.removals))
+    let ran = store.run(
+        mut db,
+        None,
+        ((also, store.copy_env(env)), take tables, place, store.copy_env(write)),
+        fn(mut tx, e) -> Result[(Option[PlaceRow], bool, R), store.Error] {
+            let ended = match e.3 {
+                Untouched => false,
+                _ => option.is_some(store.fetch(tx, e.1.1, e.2)?),
+            }
+            let old: Option[PlaceRow] = match e.3 {
+                Untouched => None,
+                _ if ended => None,
+                _ => store.fetch(tx, e.1.0, e.2)?,
+            }
+            match e.3 {
+                Put(row) => store.put(mut tx, e.1.0, e.2, clone(row))?,
+                Deleted => {
+                    let _ = store.delete(mut tx, e.1.0, e.2)?
+                },
+                _ => (),
+            }
+            let value = (e.0.0)(mut tx, e.0.1)?
+            Ok((take old, ended, take value))
+        },
+    )
+        ?=> |_| Storage
+    let Committed(store.Done(value: (take old, ended, take value), ticket, ..)) = take ran else {
+        return Error(Storage)
+    }
+    if let Some(was) = old {
+        charge(mut c.load, was, false)
+    }
+    if let Put(row) = write {
+        if !ended {
+            charge(mut c.load, row, true)
+        }
+    }
+    Ok((ticket, take value))
 }
 
 fn at_or_zero(m: Map[u64, u64], place: u64) -> u64 noalloc {
@@ -283,6 +402,10 @@ pub fn control_open(
         }
         map.insert(mut rows, place, take saved)
     }
+    let mut load: Map[u64, NodeLoad] = map.new()
+    for (_, row) in rows {
+        charge(mut load, row, true)
+    }
     let mut erases: Map[u64, u64] = map.new()
     let mut fencing: Map[u64, u64] = map.new()
     let mut pending = store.scan(reader, snap, tables.removals, Unbounded, Unbounded)
@@ -311,6 +434,7 @@ pub fn control_open(
         read_at: map.new(),
         source: None,
         witness: map.new(),
+        load: take load,
         bucket: None,
     ))
 }
@@ -401,28 +525,24 @@ fn save(
     take row: PlaceRow,
     winner: Option[u64],
 ) -> Result[(), MoveError] waits {
-    let ran = store.run(
+    let env = (store.copy_env(c.tables.incumbent_generations), place, winner)
+    let (
+        ticket,
+        _,
+    ) = commit_place(
+        mut c,
         mut db,
-        None,
-        (
-            store.copy_env(c.tables.places),
-            place,
-            store.copy_env(row),
-            store.copy_env(c.tables.incumbent_generations),
-            winner,
-        ),
-        fn(mut tx, input) -> Result[(), store.Error] {
-            if let Some(generation) = input.4 {
-                store.put(mut tx, input.3, input.1, generation)?
+        place,
+        Put(clone(row)),
+        take env,
+        fn(mut tx, e) -> Result[(), store.Error] {
+            if let Some(generation) = e.2 {
+                store.put(mut tx, e.0, e.1, generation)?
             }
-            store.put(mut tx, input.0, input.1, clone(input.2))
+            Ok(())
         },
-    )
-        ?=> |_| Storage
-    let Committed(take done) = take ran else {
-        return Error(Storage)
-    }
-    let _ = store.durable(mut db, done.ticket) ?=> |_| Storage
+    )?
+    let _ = store.durable(mut db, ticket) ?=> |_| Storage
     map.insert(mut c.rows, place, take row)
     Ok(())
 }
@@ -601,21 +721,9 @@ fn fresh_witness(c: Control, hub: host_links.HostLinks, node: u64) -> Option[Wit
 }
 
 // Slots of `node` the committed rows already account for: one per Place it holds
-// and per open permit that targets it.
+// and per Place an open permit targets it on.
 fn reserved(c: Control, node: u64) -> u64 noalloc {
-    let mut used: u64 = 0
-    for (_, r) in c.rows {
-        let mut takes = r.kernel.incumbent_node == node
-        for permit in r.kernel.open_permits {
-            if permit.target_node == node {
-                takes = true
-            }
-        }
-        if takes {
-            used += 1
-        }
-    }
-    used
+    load_of(c, node).reserved
 }
 
 fn reachable(hub: host_links.HostLinks, node: u64) -> bool {
@@ -711,11 +819,8 @@ fn transfer(c: Control, permit: fleet_kernel.move_kernel.PermitRow) -> Transfer 
 pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[DrainStatus] {
     let m = host_links.member(hub, node)?
     let mut places: List[PlaceDrain] = list.new()
-    let mut held: u64 = 0
-    let mut incoming: u64 = 0
     for (place, r) in c.rows {
         if r.kernel.incumbent_node == node {
-            held += 1
             let disposition: Disposition = if list.len(r.kernel.open_permits) == 0 {
                 OnNode
             } else {
@@ -727,7 +832,6 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         let mut arriving: Option[Transfer] = None
         for permit in r.kernel.open_permits {
             if permit.target_node == node {
-                incoming += 1
                 arriving = Some(transfer(c, permit))
             }
         }
@@ -735,6 +839,9 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
             list.push(mut places, PlaceDrain(place, disposition: MovingIn(t)))
         }
     }
+    let counts = load_of(c, node)
+    let held = counts.held
+    let incoming = counts.incoming
     let accepted = m.status == Draining
     let dns: steering.Status = match view c.dns {
         Some(configured) => steering.status(configured, node),
@@ -1052,7 +1159,9 @@ pub fn control_pump(
             if let Some(m) = host_links.member(hub, row.kernel.incumbent_node) {
                 if m.status == Draining {
                     if let Some(target) = destination(c, hub, m.node) {
-                        let _ = request_move(mut c, mut db, hub, place, target)
+                        if let Error(Storage) = request_move(mut c, mut db, hub, place, target) {
+                            return Error(Storage)
+                        }
                         continue
                     }
                 }

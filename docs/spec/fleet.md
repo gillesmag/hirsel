@@ -531,7 +531,11 @@ can request local founder placement, which also verifies its Catalog attestation
   volatile and bound to the link-pinned `(node, incarnation)`. A node is a destination only
   while it is `Serving`, healthy, connected, and its current incarnation's report is
   younger than one healthy-observer window. The controller charges one slot of a node for
-  each Place it holds and each open permit that targets it, and issues no permit to a node with no free slot (`TargetFull`). Slots bound
+  each Place it holds and each open permit that targets it, and issues no permit to a node with no free slot (`TargetFull`).
+  It keeps these charges per node in memory, with the node's held Places and its incoming
+  permits: built from its committed rows when it starts, and moved from a Place's old row to
+  its new one in the step that commits the row, so a later Placement in the same turn sees
+  the earlier one, and a commit that fails moves nothing. A removed Place charges nothing. Slots bound
   permits only: a host continuing a head that names it is charged nothing more (FLT-2
   "Takeover recovery"). A drain picks
   the eligible node with the most free slots, the lowest node id among equals. A Place
