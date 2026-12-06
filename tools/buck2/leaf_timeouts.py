@@ -9,14 +9,19 @@ the family's slowest run guards a shard whose own few runs were fast. A leaf wit
 each leaf under tools/buck2/test_supervisor.py with that budget, so a hang becomes a `timeout` red
 instead of holding its Buck command until the daemon's idle timeout.
 
-    python3 tools/buck2/leaf_timeouts.py [--history TSV] [--event-log LOG ...]
+    python3 tools/buck2/leaf_timeouts.py [--history TSV] [--event-log LOG ...] [--verdicts JSON ...] [--raise-only]
 
-Measurements come from the host test history (event_logs.test_history) and any Buck test event
-logs given, such as the main sentinel's (it records no history rows). The universe is
-`full-tests --list` in this checkout.
+Measurements come from the host test history (event_logs.test_history), any Buck test event
+logs given, such as the main sentinel's (it records no history rows), and any tier-N
+`full-tests --verdict-report` files given: a hosted runner is several times slower than the
+host on some leaves, and a budget tier N cannot meet is a timeout red no test caused. A report's
+pass and fail walls count; a timeout's wall is its old budget, not a measurement. The universe is
+`full-tests --list` in this checkout. --raise-only keeps each current budget as a floor, for
+adding measurements (such as a tier-N run's) when the inputs behind the current table are gone.
 """
 import argparse
 import csv
+import json
 import math
 from pathlib import Path
 import re
@@ -76,9 +81,28 @@ def event_log_times(paths, buck2):
     for path in paths:
         for name, result in event_logs.test_results(path, history=event_logs.NoTestHistory(), all_results=True,
                                                     buck2=buck2):
-            if result.get("wall_time") is not None:
+            # A supervisor kill reports as a failure at the old budget, so only passes measure.
+            if result.get("status") == event_logs.PASS and result.get("wall_time") is not None:
                 measured[name] = max(measured.get(name, 0), result["wall_time"])
     return measured
+
+
+def verdict_times(paths):
+    measured = {}
+    for path in paths:
+        report = json.loads(path.read_text())
+        for label, seconds in report["wall_time"].items():
+            if report["verdicts"].get(label) in ("pass", "fail") and seconds is not None:
+                name = label.removeprefix("//:")
+                measured[name] = max(measured.get(name, 0), seconds)
+    return measured
+
+
+def current_budgets():
+    """The table OUTPUT holds now, {leaf: seconds}, with unlisted leaves at DEFAULT."""
+    scope = {}
+    exec(OUTPUT.read_text(), {}, scope)
+    return scope["LEAF_TIMEOUTS_S"]
 
 
 def render(table):
@@ -94,14 +118,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--history", type=Path, default=getattr(event_logs.test_history(), "path", None))
     parser.add_argument("--event-log", type=Path, action="append", default=[])
+    parser.add_argument("--verdicts", type=Path, action="append", default=[],
+                        help="a tier-N full-tests --verdict-report; repeat for each shard and run")
+    parser.add_argument("--raise-only", action="store_true", help="never lower a leaf's current budget")
     args = parser.parse_args(argv)
     listed = subprocess.check_output([sys.executable, "-B", str(ROOT / "tools/toolchain-dist/full-tests"), "--list"],
                                      cwd=ROOT, text=True)
     universe = [line.strip().removeprefix("root//:") for line in listed.splitlines() if line.strip()]
     measured = history_times(args.history) if args.history and args.history.exists() else {}
-    for name, seconds in event_log_times(args.event_log, ROOT / ".buck2/bin/buck2").items():
-        measured[name] = max(measured.get(name, 0), seconds)
+    for times in (event_log_times(args.event_log, ROOT / ".buck2/bin/buck2"), verdict_times(args.verdicts)):
+        for name, seconds in times.items():
+            measured[name] = max(measured.get(name, 0), seconds)
     table = budgets(universe, measured)
+    if args.raise_only:
+        current = current_budgets()
+        table = {name: max(seconds, current.get(name, DEFAULT)) for name, seconds in table.items()}
     OUTPUT.write_text(render(table))
     named = sum(seconds != DEFAULT for seconds in table.values())
     print(f"leaf_timeouts: {len(table)} leaves, {named} from measurements, {len(table) - named} at {DEFAULT} s")

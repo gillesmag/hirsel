@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path("core/tools").resolve()))
+# Anchored to this file: the host re-runs it as `ctl` from its own state directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "core/tools"))
 from scratch_xdg import scratch_xdg
 
 

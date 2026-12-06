@@ -249,7 +249,8 @@ class FullTestsCliTest(unittest.TestCase):
         receipt = self.root / "selected-tests.json"
         done = self.run_cli("--verdict-report", str(receipt))
         self.assertNotEqual(done.returncode, 0)
-        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"] * chunks)
+        # The board still runs after a red leaf, after the toolchain build, so a prerelease judges every red.
+        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"] * (chunks + 1) + ["law_board"])
         report = json.loads(receipt.read_text())
         self.assertEqual(report["buck_exit_code"], 32)
         self.assertEqual(report["verdicts"], {target.removeprefix("root"): "fail" if target == "root//:suite-00"
@@ -290,7 +291,8 @@ class FullTestsCliTest(unittest.TestCase):
         done = self.run_cli()
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("no passing execution for //:suite-03", done.stderr)
-        self.assertEqual([call["tool"] for call in self.read_calls()], ["buck"] * entry.qualification.CHUNKS)
+        self.assertEqual([call["tool"] for call in self.read_calls()],
+                         ["buck"] * (entry.qualification.CHUNKS + 1) + ["law_board"])
 
     def test_untrusted_cache_hit_stays_incomplete_with_or_without_receipt(self):
         self.write_fake_buck(cached=("root//:suite-04",))
