@@ -720,8 +720,8 @@ pub(crate) fn withdraw_wins(group: Option<Group>, id: u32) -> bool {
     .unwrap_or(false)
 }
 
-/// The next refund `TAKE` due at this mailbox drain, if any: `(limit, amount, frame)`.
-pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
+/// The next refund `TAKE` due at this mailbox drain, if any, with its frame.
+pub(crate) fn refund_due(group: Group) -> Option<(format::Credit, Frame)> {
     if !group.due_before_turn() {
         return None;
     }
@@ -731,9 +731,9 @@ pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
             return None;
         }
         let events = live.schedule.events;
-        let (limit, amount) = match live.replayer.as_mut().unwrap().peek() {
+        let credit = match live.replayer.as_mut().unwrap().peek() {
             Ok(Frame::Take { body, .. }) => match body.arrival() {
-                Arrival::Refund(credit) => (credit.limit, credit.amount),
+                Arrival::Refund(credit) => credit,
                 _ => return None,
             },
             _ => unreachable!("take_at checked the frame"),
@@ -761,7 +761,7 @@ pub(crate) fn refund_due(group: Group) -> Option<(u64, u64, Frame)> {
             unreachable!("the peeked TAKE")
         };
         live.schedule.last = events;
-        Some((limit, amount, frame))
+        Some((credit, frame))
     })
     .flatten()
 }

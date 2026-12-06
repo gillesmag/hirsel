@@ -199,7 +199,9 @@ pub unsafe extern "C" fn hirsel_core_secret_key_share(
             ))
         });
         let tape = crate::media::Origin::new(origin.unwrap_or(0), origin.is_some(), &charge);
-        let origin = origin.map_or_else(|| (0, ticket.ordinal()), |ordinal| (1, ordinal));
+        // A virtual share is named within its unit, by its charge's admission
+        // number: no count in a recording is run-wide.
+        let origin = origin.map_or_else(|| (0, tape.admitted()), |ordinal| (1, ordinal));
         (*public).len = buffer.len;
         let value = crate::media::hold(Share {
             key: call.key,

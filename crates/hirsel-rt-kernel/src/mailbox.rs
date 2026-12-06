@@ -14,6 +14,9 @@ pub struct Refund {
     pub retirement: Option<crate::recording::Retirement>,
     #[cfg(feature = "record")]
     pub from: Option<usize>,
+    /// It releases a counted charge: its `refund` take says so.
+    #[cfg(feature = "record")]
+    pub counted: bool,
 }
 
 struct Post {

@@ -26,6 +26,23 @@ pub struct ChargeCell {
     /// number among the charges that unit tracked.
     #[cfg(feature = "record")]
     pub made: Option<hirsel_tape_format::SurvivorName>,
+    /// Its charge is released by a run-wide count, or it is a key object's
+    /// charge an owner adopted: its release is a counted `refund` take in
+    /// the paying unit's stream (recording.md, "Charges released by a
+    /// run-wide count").
+    #[cfg(feature = "record")]
+    counted: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(feature = "record")]
+impl Drop for ChargeCell {
+    fn drop(&mut self) {
+        if self.is_counted()
+            && let Some(charge) = self.charge.get_mut().unwrap().take()
+        {
+            charge.release_counted();
+        }
+    }
 }
 
 // SAFETY: an outstanding charge pins its payer slot, and a refund settles from
@@ -44,6 +61,8 @@ impl ChargeCell {
             retired: std::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "record")]
             made: None,
+            #[cfg(feature = "record")]
+            counted: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -103,9 +122,14 @@ impl ChargeCell {
         }
         let previous = charge.take()?;
         drop(charge);
-        let credit = previous.credit();
+        let credit = previous.credit(self.is_counted());
         drop(previous);
         Some(credit)
+    }
+
+    #[cfg(feature = "record")]
+    fn is_counted(&self) -> bool {
+        self.counted.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A counted charge's cell (recording.md, "Charges released by a
@@ -127,8 +151,12 @@ impl ChargeCell {
 
     fn count(cell: Arc<Self>) -> Arc<Self> {
         #[cfg(feature = "record")]
-        if let Some(group) = crate::tasks::running::current_group().filter(|g| g.replaying()) {
-            group.count(cell.clone());
+        {
+            cell.counted
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(group) = crate::tasks::running::current_group().filter(|g| g.replaying()) {
+                group.count(cell.clone());
+            }
         }
         cell
     }
@@ -138,7 +166,7 @@ impl ChargeCell {
     #[cfg(feature = "record")]
     pub fn take_credit(&self, credit: &hirsel_tape_format::Credit) -> Option<Charge> {
         let mut charge = self.charge.lock().unwrap();
-        if charge.as_ref().is_some_and(|c| c.credit() == *credit) {
+        if charge.as_ref().is_some_and(|c| c.credit(true) == *credit) {
             charge.take()
         } else {
             None
@@ -184,11 +212,38 @@ impl Charge {
 
     /// Its payer's limit ordinal and its bytes, as a `refund` take names them.
     #[cfg(feature = "record")]
-    fn credit(&self) -> hirsel_tape_format::Credit {
+    fn credit(&self, counted: bool) -> hirsel_tape_format::Credit {
         hirsel_tape_format::Credit {
             // SAFETY: the outstanding charge pins its payer slot.
             limit: unsafe { (*self.0.links()).ordinal },
             amount: self.1,
+            counted,
+        }
+    }
+
+    /// A counted charge's release where no site released it first: in the
+    /// recording paying unit's running task, its counted `refund` take at
+    /// the take point the release reached (a key object's drop); elsewhere a
+    /// settle whose post from another unit is counted. A replay releases a
+    /// counted charge at the take that names it, so its drop only refunds.
+    #[cfg(feature = "record")]
+    fn release_counted(self) {
+        let context = crate::tasks::current_context();
+        let charge = std::mem::ManuallyDrop::new(self);
+        match crate::tasks::running::current_group() {
+            Some(group) if group.replaying() => drop(std::mem::ManuallyDrop::into_inner(charge)),
+            // SAFETY: the running task pins its context and its limit.
+            Some(group)
+                if !context.is_null()
+                    && charge.0.same_domain(unsafe { (*context).current.payer() }) =>
+            {
+                let charge = std::mem::ManuallyDrop::into_inner(charge);
+                let credit = charge.credit(true);
+                drop(charge);
+                group.take_refund(credit);
+            }
+            _ if charge.1 != 0 => charge.0.settle_counted(charge.1),
+            _ => {}
         }
     }
 
@@ -265,6 +320,16 @@ pub fn take_over(handed: &HandedOver, mut payer: impl FnMut(u64) -> Payer) -> Ve
             if charge.is_none() {
                 taken.push(index);
                 let adopted = Charge(payer(handed.bytes), handed.bytes);
+                // A key object's adopted charge is counted from now on: its
+                // release is a counted `refund` take of the adopting unit.
+                #[cfg(feature = "record")]
+                if handed
+                    .name
+                    .is_some_and(|n| n.kind == hirsel_tape_format::SurvivorKind::KeyObject)
+                {
+                    cell.counted
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 #[cfg(feature = "record")]
                 if handed.retiring.is_some() {
                     let mut retirement = cell.retirement.lock().unwrap();

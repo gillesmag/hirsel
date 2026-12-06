@@ -78,10 +78,22 @@ impl Operations for Cell {
         if !group.replaying() || !group.due_before_turn() {
             return;
         }
-        while let Some((limit, amount, frame)) = units::replay::refund_due(group) {
-            let credit = format::Credit { limit, amount };
-            if let Some(charge) = units::replay::take_counted(group, &credit) {
-                drop(charge);
+        while let Some((credit, frame)) = units::replay::refund_due(group) {
+            // A counted refund releases only a counted charge the unit holds,
+            // and a plain one only applies: equal limits and amounts of the
+            // two kinds never stand in for each other.
+            if credit.counted {
+                match units::replay::take_counted(group, &credit) {
+                    Some(charge) => drop(charge),
+                    None => {
+                        units::replay::refund_mismatch(
+                            group,
+                            &frame,
+                            "a counted refund names no counted charge the unit holds",
+                        );
+                        return;
+                    }
+                }
             } else if let Err(why) = apply(credit) {
                 units::replay::refund_mismatch(group, &frame, why);
                 return;

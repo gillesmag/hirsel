@@ -187,6 +187,23 @@ impl Payer {
         }
     }
 
+    /// `settle`, for a counted charge's release (recording.md, "Charges
+    /// released by a run-wide count"): a post from another unit marks its
+    /// refund `TAKE` counted.
+    #[cfg(feature = "record")]
+    pub fn settle_counted(self, bytes: u64) {
+        let d = self.domain();
+        let local = BOUND
+            .get()
+            .is_some_and(|binding| binding.domain == self.slot().domain)
+            || d.owner == crate::unit::funding_owner();
+        if local && d.handles.get() != 0 {
+            self.settle(bytes);
+        } else {
+            self.remote_refund_counted(bytes);
+        }
+    }
+
     #[inline]
     pub fn settle(self, bytes: u64) {
         let d = self.domain();

@@ -564,7 +564,7 @@ fn root_end_frame() -> Frame {
 }
 
 fn refund_take() -> Frame {
-    let mut body = vec![9, 0];
+    let mut body = vec![9, 0, 0];
     body.extend_from_slice(&48u64.to_le_bytes());
     Frame::Take {
         gap: 0,

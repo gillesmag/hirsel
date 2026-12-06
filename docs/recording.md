@@ -236,7 +236,7 @@ designation's delivery position. It holds no byte of the line and no length
 | `MEDIA_KEY_SHARE` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | object 0. Canonical args bind the Random designation, group and public buffer spare. | The delivery position and public key bytes. Replay holds a share ticket with no private key. |
 | `MEDIA_SIGN_KEY` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | root-owned key generator at object 0. Mode 0 (`sign_key`): canonical args bind the `SignAlg`, Random designation, signing policy and public buffer spare. Mode 1 (`sign_key_from_seed`): byte `0x80`, the `SignAlg`, the seed's origin, the spare and the policy. | The delivery position and the public half: Ed25519's 32 bytes, P-256's 65-byte point or ML-DSA-65's 1952 bytes. Mode 1 may instead deliver `Invalid` for a seed that is not 32 bytes, with no public bytes. The Secret’s document stays with the provider. |
 | `MEDIA_CAPTURE` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | The unit's media outcome at object 0. Canonical args bind the operation, public arguments and writable spare. | A child origin, public output bytes, or a refusal. Ticket mint (26) returns a designation, seal (27) returns ciphertext, and open (28) returns a PSK designation and authenticated metadata. Replay validates the delivery shape before it writes any bytes. |
-| `MEDIA_AGREEMENT` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | registry verdict at object 0 in the constructor's or `secret.agree`'s unit. Canonical args bind the constructor's public operands and share origin, including for virtual shares; `agree`'s bind side 2, the group, its policy text and `peer`. | `Invalid` (0), accepted (1), or `Issued` (2). Replay supplies the verdict without an agreement provider call. |
+| `MEDIA_AGREEMENT` ([packet ciphers and key agreement](spec/tls.md#tls-8-packet-ciphers-and-key-agreement)) | registry verdict at object 0 in the constructor's or `secret.agree`'s unit. Canonical args bind the constructor's public operands and the share's origin, named within the unit: origin kind 1 and a host share's delivery position, origin kind 0 and a virtual share's number among the key object and registry entry charges its unit admitted, or origin kind 2 and an arrived share's ordinal where it arrived; no part is a run-wide count. `agree`'s bind side 2, the group, its policy text and `peer`. | `Invalid` (0), accepted (1), or `Issued` (2). Replay supplies the verdict without an agreement provider call. |
 | `SCRAM` | half ordinal; canonical args = secret designation, `client_first`, `server_first`, `before`, `after`, `until` | the outcome, and the committed count on failure. The new `Scram`'s ordinal on success. |
 | `SCRAM_VERIFY` | `Scram` ordinal; canonical args = `server_final` | the verdict |
 
@@ -846,13 +846,23 @@ ever left the unit:
   `refund`: when the home's or admitting unit's own drop or cleaning is the last, that take
   is in its stream at that drop, a take point of kind 0, and replay never releases either
   from its holder count.
+- a key object's charge (a `KeyShare`, `Schedule`, `Sealer`, `Opener` or `HeaderMask`)
+  has one holder, so it needs no count while the unit that admitted it pays it. Once that
+  unit has ended with it among its survivors, the owner that kept it pays it counted, by
+  the same rule: every drop of a key object is a take point of kind 0, in record and
+  replay alike, since a replaying unit cannot tell an adopted one from its own, and the
+  owner's release of an adopted one is a `refund` take at that drop, or a post taken at
+  a drain when another unit drops it;
 - replay applies each release at its take and never releases any of the five from a count
   the replaying units read, since they share the count objects and a count read there
   follows replay timing. The paying unit's replay keeps each registry entry, designation
-  and sealed-bytes charge it admitted or took over as counted, and a `refund` take releases
-  the counted charge with its limit and amount; a `refund` take at a counted drop that
-  names no charge the unit holds is `Diverged(Take)`, and a charge a tape fails to refund
-  stays held, which a helper's `END` charge shows. A registry entry's drop is the drop of the last share
+  and sealed-bytes charge it admitted or took over, and each key object charge it took
+  over, as counted. A `refund` take says whether it releases a counted charge: a counted
+  one releases the counted charge with its limit and amount, and a plain one is applied
+  to the limit, so a plain and a counted refund of one limit and amount never stand in
+  for each other. A counted `refund` take that names no counted charge the unit holds is
+  `Diverged(Take)`, and a charge a tape fails to refund stays held, which a helper's
+  `END` charge shows. A registry entry's drop is the drop of the last share
   ticket eligible for its verdict, so its take is at that share's drop or at a drain.
 
 So a unit that seals, shares to a helper and drops records one `refund` take for its
@@ -973,8 +983,8 @@ in the order the unit took them.
 A unit takes only at a **take point**: the scheduler's pump, between tasks or at an idle
 wake, and, inside an operation, each pump of `conn.send`, `conn.try_send`, `conn.receive`,
 `conn.try_receive`, `conn.receive_until`, an inbox's cleaning and its seal wait, a helper's `join` or cleaning
-wait, each drop of a holder counted by a charge released by a run-wide count (above), and
-each drain of the unit's refund mailbox inside an operation. A site that can fold a UDP
+wait, each drop of a holder counted by a charge released by a run-wide count (above), each
+drop of a key object, and each drain of the unit's refund mailbox inside an operation. A site that can fold a UDP
 retirement is also a take point, even on a visit that folds nothing. One visit that can
 fold both a refund and a retirement counts once.
 
@@ -1018,7 +1028,7 @@ changes no program observation ([Laws](#laws)). Its body is one of:
 | last release | the connection's making stream and its ordinal there, its retained header and its unused room |
 | shared release | the `Shared` node's home stream and its ordinal there |
 | cancel | nothing: a cancellation request for this unit's root |
-| refund | the limit ordinal and amount of a refund another unit posted to this unit's mailbox (a key object whose charge this unit paid and whose holder ended elsewhere, among others), or of a charge released by a run-wide count (above): a registry entry, a `Secret` designation or the sealed bytes behind one, at the paying unit's own drop or at a drain. A post that carries a UDP retirement is its `RETIRED` frame, not a refund take |
+| refund | whether it is counted, and the limit ordinal and amount: a plain refund another unit posted to this unit's mailbox (a key object whose charge this unit admitted and whose holder ended elsewhere, among others), or the counted release of a charge released by a run-wide count (above): a registry entry, a `Secret` designation, the sealed bytes behind one, or a key object a helper's end handed this unit, at the paying unit's own drop or at a drain. A post that carries a UDP retirement is its `RETIRED` frame, not a refund take |
 | shared wake | the shared receive's ordinal among the run's shared receives ([NET-20](spec/net.md#net-20-shared-receives)): the scheduler published its note here. A pump take |
 | shared take | the shared receive's ordinal, the name the socket was added under, and what the take got: the bytes in full, the peer's end, or the failure's errno. An in-operation take; a take that found nothing writes none |
 | shared send | the shared receive's ordinal, the name the write half was lent under, and what it answered: a send's or commit's committed byte count, its terminal error, or the wake `shared_writable` returned with its count. An in-operation take; a send that would block and a `shared_writable` with no wake due write none, and neither does a served socket's member, whose server answers again on replay. The wake of a watched inbox or of reserved room is recorded the same way under its key; a replay makes no reservation and takes those wakes from here |
@@ -1512,7 +1522,7 @@ task bit. The head is followed by these fields in order:
 | 6 | last release | making stream `u32`; connection ordinal `varint` in that stream; retained header `u64`; unused room `u64` |
 | 7 | shared release | home stream `u32`; node ordinal `varint` |
 | 8 | cancel | nothing |
-| 9 | refund | limit ordinal `varint`; amount `u64` |
+| 9 | refund | counted `u8`: 0 a plain refund, 1 the release of a counted charge, any other `Corrupt`; limit ordinal `varint`; amount `u64` |
 
 - **Causes** are a count `varint` of at least 1, then each cause of the chain, primary
   first: its kind `u8` in `CauseKind`'s declared order (`Overflow` 0 to `Stack` 8), its
@@ -1538,7 +1548,7 @@ task bit. The head is followed by these fields in order:
   `Random`, a `quic_initial` schedule and every object derived from a schedule of one have
   no delivery, and one delivery can admit several charges. A later `last release`, `shared
   release`, `RETIRED` or refund then names one survivor, however many helper levels it
-  passed through. Any other kind is `Corrupt`. The owner that keeps a kind 2, 4 or 7
+  passed through. Any other kind is `Corrupt`. The owner that keeps a kind 2, 3, 4 or 7
   survivor is its paying unit from then on, and takes its refund as above. Every designation
   narrowed from sealed bytes keeps their origin, so two narrowed designations of the same
   bytes are two kind 2 survivors with one name, each with its own amount. A kind 5 survivor
@@ -1716,7 +1726,7 @@ own state: its previous task, its outstanding issues and its open carrier.
 `tape inspect` prints the header, then each stream under its unit name, ordered by
 spawn-index path, compared numerically.
 
-**Wire example.** At its initial scheduler pump the root stream has a refund of
+**Wire example.** At its initial scheduler pump the root stream has a plain refund of
 48 bytes to limit ordinal 0, with gap and count zero. Its `TURN` witnesses the
 root task's first dispatch. The root returns exit status 0. The tape id is the bytes `00` to `0f`. The header has an
 empty identity, a zero revision, charge policy 0, limit 65536, bound 0, the FIFO chooser,
@@ -1731,7 +1741,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-1e 00                      format version
+1f 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1742,23 +1752,24 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-cd 0b ab d9 ec fc 10 20    check
+51 15 4f 60 ff 38 e5 52    check
 ```
 
-Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:
+Block 1 (stream 0, seq 1, flags `END`, 28-byte payload), 56 bytes:
 
 ```text
 02                         flags END
 48 54 42                   magic "HTB"
 00 00 00 00                stream 0
 01 00 00 00 00 00 00 00    seq 1
-1b 00 00 00                len 27
+1c 00 00 00                len 28
 4e                         TAKE (kind 14, pump bit set)
 00                         gap 0
 00                         count 0
-0a                         body carrier: total length 10
-0a                         first chunk: 10 bytes
+0b                         body carrier: total length 11
+0b                         first chunk: 11 bytes
 09                           arrival tag 9: refund
+00                           plain
 00                           limit ordinal 0
 30 00 00 00 00 00 00 00      amount 48
 1f 00 00                   TURN, gap 0, explicit task 0
@@ -1767,7 +1778,7 @@ Block 1 (stream 0, seq 1, flags `END`, 27-byte payload), 55 bytes:
 00                         status complete
 00                         kind Returned
 04 00 00 00 00             outcome: literal args, 4 bytes, exit status 0 as u32
-09 a4 a4 d0 2a b8 53 6d    check
+85 fe ec fb e4 f7 66 c0    check
 ```
 
 ### Prior art

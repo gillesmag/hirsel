@@ -160,9 +160,10 @@ pub(super) struct Remote {
     #[cfg(feature = "record")]
     retirements: HashMap<NonNull<Slot>, Vec<crate::recording::Retirement>>,
     /// Folded posts from other recorded units, in posting order: each one's
-    /// payer, bytes and poster, for their refund `TAKE`s.
+    /// payer, bytes, poster and whether it releases a counted charge, for
+    /// their refund `TAKE`s.
     #[cfg(feature = "record")]
-    taken: Vec<(Payer, u64, usize)>,
+    taken: Vec<(Payer, u64, usize, bool)>,
     #[cfg(feature = "record")]
     replay: crate::recording::Refunds,
 }
@@ -597,7 +598,7 @@ impl Domain {
                     .push(retirement);
             } else if let Some(from) = post.from {
                 // A UDP retirement is its `RETIRED` frame, not a refund take.
-                remote.taken.push((payer, post.bytes, from));
+                remote.taken.push((payer, post.bytes, from, post.counted));
             }
         });
     }
@@ -619,7 +620,17 @@ impl Payer {
             None,
             #[cfg(feature = "record")]
             None,
+            #[cfg(feature = "record")]
+            false,
         );
+    }
+
+    /// Post a counted charge's release from another unit: its refund `TAKE`
+    /// in the paying unit is a counted one.
+    #[cfg(feature = "record")]
+    #[cold]
+    pub(super) fn remote_refund_counted(self, bytes: u64) {
+        self.post_refund(bytes, None, None, true);
     }
 
     #[cold]
@@ -629,6 +640,8 @@ impl Payer {
             Some(Self::finish_reserved_local),
             #[cfg(feature = "record")]
             None,
+            #[cfg(feature = "record")]
+            false,
         );
     }
 
@@ -640,7 +653,7 @@ impl Payer {
 
     #[cfg(feature = "record")]
     pub fn post_retirement(self, bytes: u64, retirement: crate::recording::Retirement) {
-        self.post_refund(bytes, None, Some(retirement));
+        self.post_refund(bytes, None, Some(retirement), false);
     }
 
     fn post_refund(
@@ -648,6 +661,7 @@ impl Payer {
         bytes: u64,
         finish_reservation: Option<fn(Payer, u64)>,
         #[cfg(feature = "record")] retirement: Option<crate::recording::Retirement>,
+        #[cfg(feature = "record")] counted: bool,
     ) {
         let d = self.domain();
         let posted = d.mail.post(
@@ -660,6 +674,8 @@ impl Payer {
                 retirement,
                 #[cfg(feature = "record")]
                 from: crate::tasks::running::current_group().map(|group| group.poster_address()),
+                #[cfg(feature = "record")]
+                counted,
             },
         );
         if !posted {
@@ -697,7 +713,7 @@ impl Funding {
         &self,
         credit: hirsel_tape_format::Credit,
     ) -> Result<(), &'static str> {
-        let hirsel_tape_format::Credit { limit, amount } = credit;
+        let hirsel_tape_format::Credit { limit, amount, .. } = credit;
         let domain = self.payer.get().domain();
         let f = self.payer.get().forest();
         let payer = f
@@ -789,7 +805,7 @@ impl Funding {
         // A live drain takes each folded post from another unit, by its limit
         // ordinal; the last handle's drop folds after the unit's `END`.
         #[cfg(feature = "record")]
-        for (payer, bytes, from) in std::mem::take(&mut remote.taken) {
+        for (payer, bytes, from, counted) in std::mem::take(&mut remote.taken) {
             if !retired {
                 // SAFETY: the unapplied post pins its slot; the owner reads it.
                 let ordinal = unsafe { (*payer.links()).ordinal };
@@ -799,6 +815,7 @@ impl Funding {
                         hirsel_tape_format::Credit {
                             limit: ordinal,
                             amount: bytes,
+                            counted,
                         },
                     );
                 }

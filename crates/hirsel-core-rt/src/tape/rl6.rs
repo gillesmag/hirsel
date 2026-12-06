@@ -9,17 +9,17 @@ const ID: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 fn root_header() -> Vec<u8> {
     // The published example, including the published check.
     [
-        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x1e\0\x01".as_slice(),
+        b"\x00HTB\0\0\0\0\0\0\0\0\0\0\0\0\x4b\0\0\0\x1f\0\x01".as_slice(),
         &ID,
         &[0; 37],
         b"\0\0\x01\0\0\0\0\0",
         &[0; 11],
-        b"\xcd\x0b\xab\xd9\xec\xfc\x10\x20",
+        b"\x51\x15\x4f\x60\xff\x38\xe5\x52",
     ]
     .concat()
 }
 
-const EXAMPLE_END: &[u8] = b"\x02HTB\0\0\0\0\x01\0\0\0\0\0\0\0\x1b\0\0\0\x4e\0\0\x0a\x0a\x09\0\x30\0\0\0\0\0\0\0\x1f\0\0\x0a\0\0\0\x04\0\0\0\0\x09\xa4\xa4\xd0\x2a\xb8\x53\x6d";
+const EXAMPLE_END: &[u8] = b"\x02HTB\0\0\0\0\x01\0\0\0\0\0\0\0\x1c\0\0\0\x4e\0\0\x0b\x0b\x09\0\0\x30\0\0\0\0\0\0\0\x1f\0\0\x0a\0\0\0\x04\0\0\0\0\x85\xfe\xec\xfb\xe4\xf7\x66\xc0";
 const ROOT_END: &[u8] = b"\x0a\0\0\0\x04\0\0\0\0";
 
 fn read(tape: &[u8]) -> impl Fn(u64, &mut [u8]) -> Result<usize, Infallible> + '_ {
@@ -248,10 +248,19 @@ fn take_cases() {
         ),
         (&[11, 3, 7, 2, 0], Arrival::SharedSent(3, 7, Sent::Woke(0))),
         (
-            &[9, 2, 48, 0, 0, 0, 0, 0, 0, 0],
+            &[9, 0, 2, 48, 0, 0, 0, 0, 0, 0, 0],
             Arrival::Refund(Credit {
                 limit: 2,
                 amount: 48,
+                counted: false,
+            }),
+        ),
+        (
+            &[9, 1, 2, 48, 0, 0, 0, 0, 0, 0, 0],
+            Arrival::Refund(Credit {
+                limit: 2,
+                amount: 48,
+                counted: true,
             }),
         ),
     ] {
@@ -637,7 +646,7 @@ fn entry_and_end() {
 }
 
 #[test]
-fn format_30_bytes_rl6() {
+fn format_31_bytes_rl6() {
     let root = root_header();
     let source = [root.clone(), EXAMPLE_END.to_vec()].concat();
     let (mut index, header) = Index::open(read(&source)).unwrap();
@@ -666,7 +675,8 @@ fn format_30_bytes_rl6() {
         body.arrival(),
         Arrival::Refund(Credit {
             limit: 0,
-            amount: 48
+            amount: 48,
+            counted: false,
         })
     );
     let mut encoder = Encoder::default();
@@ -676,7 +686,7 @@ fn format_30_bytes_rl6() {
         .collect();
     assert_eq!(block(&ID, 2, 1, &reencoded), EXAMPLE_END);
 
-    for version in [20, 21, 24, 25, 26, 27, 28, 29] {
+    for version in [20, 21, 24, 25, 26, 27, 28, 29, 30] {
         let mut old = root[..root.len() - 8].to_vec();
         old[20] = version;
         assert!(matches!(

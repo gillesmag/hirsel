@@ -398,7 +398,7 @@ fn rl8_refund_from_another_unit() {
             tape.end(&Ending::returned(&0u32.to_le_bytes())).unwrap();
         }
     });
-    let mut body = vec![9, 2];
+    let mut body = vec![9, 0, 2];
     body.extend_from_slice(&16u64.to_le_bytes());
     let taken: Vec<_> = tape_frames(store.file())
         .into_iter()

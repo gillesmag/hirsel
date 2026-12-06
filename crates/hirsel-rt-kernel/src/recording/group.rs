@@ -17,9 +17,9 @@ pub trait Operations: Any + Sync {
     /// A take point its pace did not count.
     fn reach(&self, group: Group);
     fn receive_credit(&self, group: Group, credit: hirsel_tape_format::Credit);
-    /// Replay: apply each `refund` take due now. One that names a charge a
-    /// counted cell of the unit holds releases that charge; any other goes
-    /// to `apply`.
+    /// Replay: apply each `refund` take due now. A counted one releases the
+    /// charge a counted cell of the unit holds, and ends the replay
+    /// `Diverged(Take)` when none does; a plain one goes to `apply`.
     fn replay_credits(&self, group: Group, apply: &mut ApplyCredit<'_>);
     /// Replay: keep a counted charge's cell until a `refund` take names it.
     fn count(&self, group: Group, cell: std::sync::Arc<crate::funding::charge::ChargeCell>);
@@ -142,13 +142,11 @@ impl Group {
         self.owner.count(self, cell);
     }
 
-    /// Replay of a counted drop: each `refund` take at this take point
-    /// releases a charge a counted cell of the unit holds. One that names
-    /// none ends the replay `Diverged(Take)`.
+    /// Replay of a counted drop: each `refund` take at this take point is
+    /// counted and releases a charge a counted cell of the unit holds. A
+    /// plain one, which only a drain takes, ends the replay `Diverged(Take)`.
     pub fn replay_counted(self) {
-        self.replay_credits(&mut |_| {
-            Err("a refund at a counted drop names no charge the unit holds")
-        });
+        self.replay_credits(&mut |_| Err("a plain refund at a counted drop"));
     }
 
     pub fn recording(self) -> RecordingId {

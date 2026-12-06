@@ -154,6 +154,34 @@ pub fn main(tasks: Tasks, r: Random, out: Stdout) -> Result[(), Exit] waits {
 }
 "#;
 
+/// The root makes a virtual share before its helper makes one and agrees
+/// with it: the helper's `MEDIA_AGREEMENT` arguments name its share within
+/// its own unit (no count is run-wide), so the helper replays alone and in
+/// the whole run with the same arguments it recorded.
+const RL9_VIRTUAL_AGREE: &str = r#"
+fn agreer(take n: u64) -> u64 {
+    let r = provide.random(7)
+    let mut point: Bytes = list.with_capacity(32)
+    let share = result.unwrap(secret.key_share(r, X25519, mut point))
+    let profile: schedule.Profile13 = Quic(Aes128GcmSha256)
+    let hash = string.as_bytes("0123456789abcdef0123456789abcdef")
+    let keys = result.unwrap(schedule.tls13(profile, Client, take share, hash, hash))
+    drop(take keys)
+    n
+}
+
+pub fn main(tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
+    let r = provide.random(9)
+    let mut point: Bytes = list.with_capacity(32)
+    let first = result.unwrap(secret.key_share(r, X25519, mut point))
+    let h = result.unwrap(task.spawn_unit(tasks, bytes 65536, 7, agreer))
+    if result.unwrap(task.join(take h)) != 7 { return Error(Exit(status: 3)) }
+    drop(take first)
+    result.unwrap(stdout.write(out, "virtual"))
+    Ok(())
+}
+"#;
+
 /// A helper draws from a `provide.random`: its run grant stays charged on
 /// its owner through the owner's own end. The owner's end take carries the
 /// amount, so a replay of the owner alone holds it there too, or the
@@ -193,7 +221,11 @@ fn secret_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
         .enumerate()
         .find_map(|(i, f)| match f {
             Frame::Take { body, .. } => match body.arrival() {
-                Arrival::Refund(Credit { limit, amount: 40 }) => Some((i, limit)),
+                Arrival::Refund(Credit {
+                    limit,
+                    amount: 40,
+                    counted: true,
+                }) => Some((i, limit)),
                 _ => None,
             },
             _ => None,
@@ -206,13 +238,14 @@ fn secret_refund_tamper(path: &Path, program: &Path, at: &str, dir: &Path) {
     .unwrap()
     .1
     .tape_id;
-    // Arrival tag 9, the limit ordinal (one varint byte), then 40 as u64 LE.
-    let pattern = [9u8, limit as u8, 40, 0, 0, 0, 0, 0, 0, 0];
+    // Arrival tag 9, counted, the limit ordinal (one varint byte), then 40
+    // as u64 LE.
+    let pattern = [9u8, 1, limit as u8, 40, 0, 0, 0, 0, 0, 0, 0];
     let wrong = u4_patched(&tape, &tape_id, 1, |payload| {
-        let Some(i) = payload.windows(10).position(|w| w == pattern) else {
+        let Some(i) = payload.windows(11).position(|w| w == pattern) else {
             return false;
         };
-        payload[i + 2] = 41;
+        payload[i + 3] = 41;
         true
     });
     let corrupt = dir.join(format!("{}-refund.tape", at.replace(' ', "-")));
@@ -293,6 +326,12 @@ fn u5_survivors_and_refunds_replay() {
             "drawn",
             &["Tasks", "Stdout"][..],
         ),
+        (
+            RL9_VIRTUAL_AGREE,
+            "u5s-virtual-agree",
+            "virtual",
+            &["Tasks", "Stdout"][..],
+        ),
     ];
     for backend in [Backend::Cranelift, Backend::Llvm] {
         for (source, name, printed, grants) in cases {
@@ -354,10 +393,9 @@ fn u5_survivors_and_refunds_replay() {
     }
 }
 
-/// `RL9_KEY_KEPT_MID` replays, whole and as each unit alone. Known red: the
-/// owner's replay keeps no charge for a key object survivor, so the middle
-/// unit's `END` charge is 64 bytes over the recording's (ticket
-/// 9367/kept-key-object-replay.md in the briefs tree).
+/// `RL9_KEY_KEPT_MID` replays, whole and as each unit alone: the middle
+/// unit's replay keeps the adopted key object's charge counted and releases
+/// it at the counted `refund` take of its drop.
 #[test]
 #[ignore = "explicit native integration target"]
 fn u5_kept_key_object_mid_replay() {
@@ -375,7 +413,7 @@ fn u5_kept_key_object_mid_replay() {
             grants,
         );
         let program = dir.path().join(format!("{name}-{backend:?}"));
-        for only in [None, Some("root"), Some("root.0")] {
+        for only in [None, Some("root"), Some("root.0"), Some("root.0.0")] {
             let (code, out, err) = u4_replay(&program, &path, only);
             assert_eq!(
                 (code, out.as_str(), err.as_str()),

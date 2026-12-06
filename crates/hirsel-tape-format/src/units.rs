@@ -123,10 +123,12 @@ pub enum Settlement<'a> {
     Withdrawn,
 }
 
+/// A `refund` take; `counted` marks the release of a counted charge.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Credit {
     pub limit: u64,
     pub amount: u64,
+    pub counted: bool,
 }
 
 /// What a helper-end survivor is. A `Secret` designation and sealed bytes
@@ -601,9 +603,11 @@ fn snapshot(c: &mut Cursor<'_>, kind: u8) -> Result<bool, Corrupt> {
 }
 
 fn credit(c: &mut Cursor<'_>) -> Result<Credit, Corrupt> {
+    let counted = tag(c, 1)? == 1;
     Ok(Credit {
         limit: c.varint()?,
         amount: c.u64()?,
+        counted,
     })
 }
 
@@ -818,6 +822,7 @@ impl TakeBody {
             Arrival::Cancel => out.push(8),
             Arrival::Refund(credit) => {
                 out.push(9);
+                out.push(u8::from(credit.counted));
                 put_varint(&mut out, credit.limit);
                 out.extend_from_slice(&credit.amount.to_le_bytes());
             }

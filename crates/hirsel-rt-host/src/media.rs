@@ -251,6 +251,18 @@ impl Origin {
         !matches!(self.operand, Operand::Delivery(0))
     }
 
+    /// Its charge's number among the key object and registry entry charges
+    /// its unit admitted: a name within that unit, counted in record and
+    /// replay alike. 0 when no recording numbers it.
+    pub(crate) fn admitted(&self) -> u64 {
+        #[cfg(feature = "record")]
+        {
+            self.birth.map_or(0, |(_, _, admitted)| admitted)
+        }
+        #[cfg(not(feature = "record"))]
+        0
+    }
+
     #[cfg(feature = "record")]
     pub(crate) fn arrival(&self) -> Option<u64> {
         match self.operand {
@@ -331,6 +343,22 @@ pub unsafe extern "C" fn hirsel_core_media_drop(_: *mut Context, handle: u64) {
     let handle = handle as *mut u8;
     // SAFETY: the first field of the pinned repr(C) slot is its own destructor.
     let drop = unsafe { (*handle.cast::<Head>()).drop };
+    // A key object's drop is a take point, as a share's ticket drop is: a
+    // charge its owner adopted is released by a counted `refund` take there
+    // (recording.md, "Charges released by a run-wide count").
+    #[cfg(feature = "record")]
+    // SAFETY: as above; the head is read before the slot drops.
+    if unsafe { (*handle.cast::<Head>()).tag } != <crate::secret::key_share::Share as Resource>::TAG
+    {
+        use hirsel_rt_kernel::recording::group::Group;
+        let group = hirsel_rt_kernel::tasks::running::current_group();
+        Group::reach(group);
+        unsafe { drop(handle) };
+        if let Some(group) = group.filter(|group| group.replaying()) {
+            group.replay_counted();
+        }
+        return;
+    }
     unsafe { drop(handle) };
 }
 

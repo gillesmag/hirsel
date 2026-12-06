@@ -267,7 +267,6 @@ impl Constructor<'_> {
         let origin = tape.arrival().map_or(origin, |ordinal| (2, ordinal));
         #[cfg(not(feature = "record"))]
         let _ = tape;
-        drop(charge);
         let mut registry_charge = Some(registry_charge);
         let opaque = origin.0 != 0;
         let canonical = {
@@ -305,7 +304,7 @@ impl Constructor<'_> {
                 site,
             )
         };
-        retire(ticket, registry_charge);
+        retire(ticket, registry_charge, charge);
         if answer.status != 0 || answer.error != IoError::OK {
             return answer;
         }
@@ -398,7 +397,6 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
     let origin = tape.arrival().map_or(origin, |ordinal| (2, ordinal));
     #[cfg(not(feature = "record"))]
     let _ = tape;
-    drop(share_charge);
     let mut registry_charge = Some(registry_charge);
     let opaque = origin.0 != 0;
     let canonical = {
@@ -429,7 +427,7 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
             site,
         )
     };
-    retire(ticket, registry_charge);
+    retire(ticket, registry_charge, share_charge);
     if answer.status != 0 || answer.error != IoError::OK {
         return answer;
     }
@@ -454,10 +452,17 @@ pub unsafe extern "C" fn hirsel_core_secret_agree(
 }
 
 /// After the verdict, in both modes: refund a registry charge no entry
-/// admitted, then drop the share's ticket, whose retirement is a take point.
-fn retire(ticket: crate::secret::key_share::RegistryTicket, unused: Option<crate::media::Payment>) {
+/// admitted, then drop the share's ticket, whose retirement is a take point,
+/// then the share's charge, as a share's own drop does: a charge its owner
+/// adopted is released by a counted `refund` take at that take point.
+fn retire(
+    ticket: crate::secret::key_share::RegistryTicket,
+    unused: Option<crate::media::Payment>,
+    share: Option<crate::media::Payment>,
+) {
     if let Some(unused) = unused {
         unused.refund();
     }
     drop(ticket);
+    drop(share);
 }

@@ -82,11 +82,6 @@ impl<Charge> AgreementRegistry<Charge> {
 }
 
 impl<Charge> ShareTicket<Charge> {
-    /// The share's number in its run; an arrived share's is never read.
-    pub fn ordinal(&self) -> u64 {
-        self.ordinal.unwrap_or(u64::MAX)
-    }
-
     /// A `side` of None (`secret.agree`) collides with both sides.
     pub fn resolve(self, side: Option<Side>, shared: &[u8; 32], charge: Charge) -> RegistryVerdict {
         self.admit(side, shared, &mut Some(charge))
