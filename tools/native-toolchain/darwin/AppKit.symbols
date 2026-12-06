@@ -9,6 +9,7 @@
     "_NSApplicationDidChangeScreenParametersNotification": {"kind":"object"},
     "_NSApplicationDidResignActiveNotification": {"kind":"object"},
     "_NSEventTrackingRunLoopMode": {"kind":"object"},
+    "_NSPasteboardTypeString": {"kind":"object"},
     "_NSWindowDidChangeBackingPropertiesNotification": {"kind":"object"},
     "_NSWindowDidChangeOcclusionStateNotification": {"kind":"object"},
     "_NSWindowDidChangeScreenNotification": {"kind":"object"},
