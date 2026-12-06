@@ -10,6 +10,17 @@ use std::io::Read;
 use std::os::fd::AsFd;
 use std::path::Path;
 
+/// The envelope a pool Execution admits the release at `root` under: `root.len` bounds the
+/// recipe, and the install's re-read of it uses the same envelope.
+pub(super) fn packed_limits(
+    root: ObjectRef,
+) -> Result<hirsel_core_driver::code_admission::AdmissionLimits, Error> {
+    Ok(hirsel_core_driver::code_admission::AdmissionLimits {
+        recipe_bytes: usize::try_from(root.len).map_err(|_| "recipe length exceeds the host")?,
+        ..local_admission_limits()
+    })
+}
+
 #[doc(hidden)]
 pub fn run_packed_prepare(compiler: hirsel_core_ids::CompilerIdentity, args: &[OsString]) -> i32 {
     match prepare(compiler, args) {

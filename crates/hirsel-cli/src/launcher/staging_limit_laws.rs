@@ -47,6 +47,7 @@ fn open_launcher_from_hcfg(host_hcfg: Option<&str>) -> (tempfile::TempDir, Launc
         hirsel_compiler_id::IDENTITY,
         &state,
         Duration::from_secs(60),
+        hirsel_core_driver::code_admission::limits::control_limits(),
     )
     .unwrap();
     let admission = open_admission(

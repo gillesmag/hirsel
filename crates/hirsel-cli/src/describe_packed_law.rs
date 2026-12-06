@@ -182,8 +182,13 @@ fn verify_packed_launch_and_cached_describe(
             .unwrap()
             .len(),
     };
-    let (serving, _plan) =
-        read_packed_launch(&CodeStore::new(code), listed, hirsel_compiler_id::IDENTITY).unwrap();
+    let (serving, _plan) = read_packed_launch(
+        &CodeStore::new(code),
+        listed,
+        hirsel_compiler_id::IDENTITY,
+        &hirsel_core_driver::code_admission::limits::local_admission_limits(),
+    )
+    .unwrap();
     assert_eq!(serving.root, recipe);
 
     let installer = hirsel_code::ServingInstaller::new(hirsel_pack::config(

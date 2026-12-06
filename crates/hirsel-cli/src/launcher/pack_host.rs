@@ -473,10 +473,7 @@ pub(super) fn admit_packed(
     frames: Option<&mut hirsel_core_driver::code_admission::DevFrames>,
 ) -> Result<(VerifiedRelease, LaunchPlan), Error> {
     let store = CodeStore::new(code);
-    let limits = hirsel_core_driver::code_admission::AdmissionLimits {
-        recipe_bytes: usize::try_from(root.len).map_err(|_| "recipe length exceeds the host")?,
-        ..local_admission_limits()
-    };
+    let limits = prepare::packed_limits(root)?;
     let root = root.hash;
     let release = match frames {
         Some(frames) => frames.admit_serving(compiler, &store, root, &limits)?,
@@ -540,7 +537,9 @@ impl Host<'_> {
             .as_ref()
             .is_none_or(|admitted| admitted.code != code || admitted.recipe.root != root.hash)
         {
-            let (recipe, plan) = read_packed_launch(&CodeStore::new(code), root, self.compiler)?;
+            let limits = prepare::packed_limits(root)?;
+            let (recipe, plan) =
+                read_packed_launch(&CodeStore::new(code), root, self.compiler, &limits)?;
             self.admitted = Some(AdmittedPacked {
                 code: code.to_owned(),
                 plan,

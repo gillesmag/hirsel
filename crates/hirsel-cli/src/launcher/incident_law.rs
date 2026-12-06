@@ -30,6 +30,7 @@ fn incident_retain_refuses_wrong_build_and_defers_admission() {
         hirsel_compiler_id::IDENTITY,
         &state,
         std::time::Duration::from_secs(86400),
+        hirsel_core_driver::code_admission::limits::control_limits(),
     )
     .unwrap();
     let mut options = native_options(hirsel_compiler_id::IDENTITY, Backend::Cranelift, &source);

@@ -16,7 +16,13 @@ fn cached_assembly_survives_collection_until_it_can_be_reserved() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let compiler = hirsel_compiler_id::IDENTITY;
-    let stores = Stores::open(compiler, state, Duration::from_secs(86400)).unwrap();
+    let stores = Stores::open(
+        compiler,
+        state,
+        Duration::from_secs(86400),
+        hirsel_core_driver::code_admission::limits::control_limits(),
+    )
+    .unwrap();
     let records = stores.records();
     let admission = Admission::open(
         compiler,

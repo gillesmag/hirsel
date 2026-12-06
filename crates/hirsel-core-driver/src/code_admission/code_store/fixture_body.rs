@@ -369,7 +369,9 @@ fn stored_recipe_reads_within_the_admission_limits() {
 }
 
 // 9389b: an assembly record re-reads its recipe within the length admission listed, so a
-// stored recipe one byte over the record's length is refused, not decoded unbounded.
+// stored recipe one byte over the record's length is refused, not decoded unbounded. Its
+// decode is charged to the admitted envelope's decoded bytes, so a recipe that envelope
+// could not have decoded is refused too.
 #[test]
 fn recorded_recipe_reads_within_its_listed_length() {
     use hirsel_core_ir::release_recipe::ObjectRef;
@@ -387,13 +389,24 @@ fn recorded_recipe_reads_within_its_listed_length() {
             b"module",
         )
     };
-    let error = record(stored.len - 1).read_recipe(&store).unwrap_err();
+    let error = record(stored.len - 1)
+        .read_recipe(&store, &limits())
+        .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::OutOfMemory);
     assert!(
         error.to_string().starts_with("Limit(RecipeBytes"),
         "{error}"
     );
-    record(stored.len).read_recipe(&store).unwrap();
+    let starved = AdmissionLimits {
+        decoded_bytes: 1,
+        ..limits()
+    };
+    let error = record(stored.len)
+        .read_recipe(&store, &starved)
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::OutOfMemory);
+    assert!(error.to_string().contains("Bytes (used="), "{error}");
+    record(stored.len).read_recipe(&store, &limits()).unwrap();
 }
 
 #[test]

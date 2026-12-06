@@ -209,6 +209,7 @@ fn source_publishes_with_the_normal_checker() {
         hirsel_compiler_id::IDENTITY,
         &state,
         std::time::Duration::from_secs(86400),
+        hirsel_core_driver::code_admission::limits::control_limits(),
     )
     .unwrap();
     let records = stores.records();
@@ -638,6 +639,7 @@ fn law_gate_denies_authority_and_reads_the_verdict() {
         hirsel_compiler_id::IDENTITY,
         &state,
         std::time::Duration::from_secs(86400),
+        hirsel_core_driver::code_admission::limits::control_limits(),
     )
     .unwrap();
     let admission = super::Admission::open(

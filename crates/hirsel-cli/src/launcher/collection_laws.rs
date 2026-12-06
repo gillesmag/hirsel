@@ -99,6 +99,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
         hirsel_compiler_id::IDENTITY,
         state,
         std::time::Duration::from_secs(86400),
+        hirsel_core_driver::code_admission::limits::control_limits(),
     )
     .unwrap();
     let code = CodeStore::new(state.join("code"));
@@ -298,7 +299,13 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
 
     let dir = tempfile::tempdir().unwrap();
     let state = super::private_dir(dir.path().join("state")).unwrap();
-    let stores = Stores::open(hirsel_compiler_id::IDENTITY, &state, Duration::ZERO).unwrap();
+    let stores = Stores::open(
+        hirsel_compiler_id::IDENTITY,
+        &state,
+        Duration::ZERO,
+        hirsel_core_driver::code_admission::limits::control_limits(),
+    )
+    .unwrap();
     let records = stores.records();
     let put = |bytes: &[u8]| {
         let record = AssemblyRecord::new_packed(

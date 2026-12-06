@@ -578,7 +578,8 @@ fn pinned_image(
     if !assembly.recording {
         return Ok(None);
     }
-    let recipe = assembly.read_recipe(&CodeStore::new(state.join("code")))?;
+    let (admitted, _) = crate::launcher::admit::read_envelope(state)?;
+    let recipe = assembly.read_recipe(&CodeStore::new(state.join("code")), &admitted)?;
     if let Some(reason) = hirsel_core_driver::reachability::foreign_recording_refusal(&recipe) {
         eprintln!("replay: refused: {reason}");
         return Ok(None);
