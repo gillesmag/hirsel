@@ -89,7 +89,7 @@ fn refuse(abort: ReplayAbort, why: &str) {
 }
 
 /// A unit's tape state before its first frame: the run's chooser, no objects.
-fn fresh(tape_id: [u8; 16], chooser: u8, mode: Mode) -> Live {
+pub(super) fn fresh(tape_id: [u8; 16], chooser: u8, mode: Mode) -> Live {
     Live {
         tape_id,
         waiting: BTreeMap::new(),

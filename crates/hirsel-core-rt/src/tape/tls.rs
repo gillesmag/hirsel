@@ -212,4 +212,113 @@ mod tests {
             "a run of the key's document is on the tape"
         );
     }
+
+    /// The widest channel binding (64 bytes, a SHA-512 leaf's RFC 5929
+    /// value) a live connect delivered is the one replay delivers: Record
+    /// writes it to the frame's payload and Replay reads it back into a
+    /// fresh request's `binding_out`. The live half is
+    /// `scram_channel_binding`'s SHA-512 row.
+    #[test]
+    fn widest_binding_round_trips_record_and_replay() {
+        use hirsel_core_net::scram::Binding;
+        let widest: Vec<u8> = (1..=64).collect();
+        let delivered = Binding::from_bytes(&widest).unwrap();
+        let connect =
+            |binding: *mut Binding, protocol: *mut Buffer, peer: *mut [u8; 32]| TlsRequest {
+                network: hirsel_rt_host::net::NetworkRequest {
+                    send_tail: std::ptr::null(),
+                    address: hirsel_rt_host::net::Address {
+                        family: 0,
+                        hi: 0,
+                        lo: 0,
+                        port: 0,
+                    },
+                    sockets: std::ptr::null_mut(),
+                    until: None,
+                    backlog: 0,
+                    connecting: None,
+                    denial: None,
+                    public: false,
+                    direction: 0,
+                    os: &hirsel_rt_host::os_net::TLS_OPERATIONS,
+                    tls: std::ptr::null_mut(),
+                    tls_send_pending: false,
+                    max_receive: 0,
+                },
+                name: view(b"alpha.test"),
+                trust: 0,
+                roots: Buffer {
+                    data: std::ptr::null_mut(),
+                    len: 0,
+                    capacity: 0,
+                },
+                alpn: view(&[]),
+                chain: view(&[]),
+                key: 0,
+                protocol_out: protocol,
+                peer_out: peer,
+                binding_out: binding,
+                state: std::ptr::null_mut(),
+            };
+        let request = |tls: &mut TlsRequest| Request {
+            operation: TLS_CONNECT,
+            mode: 0,
+            handle: 0,
+            path: (&raw mut *tls).cast(),
+            path_len: size_of::<TlsRequest>(),
+            buffer: Buffer {
+                data: std::ptr::null_mut(),
+                len: 0,
+                capacity: 0,
+            },
+            site: 0,
+        };
+        let mut protocol_bytes = [0u8; 255];
+        let mut protocol = Buffer {
+            data: protocol_bytes.as_mut_ptr(),
+            len: 0,
+            capacity: protocol_bytes.len(),
+        };
+        let mut peer = [7; 32];
+        let mut live_binding = delivered;
+        let mut live = connect(&raw mut live_binding, &raw mut protocol, &raw mut peer);
+        let mut record = super::super::helper_replay::fresh([0; 16], 0, Mode::Record);
+        let inner = Inner {
+            provider: super::super::run::NO_HOST,
+            handle: 5,
+        };
+        // SAFETY: the request and its outputs live to the end of the call.
+        let (out, _, _) = unsafe {
+            super::super::record_delivery::record_out(
+                &mut record,
+                0,
+                &request(&mut live),
+                0,
+                inner,
+                Outcome {
+                    value: 5,
+                    ..Outcome::default()
+                },
+            )
+        };
+        let mut replayed = Binding::default();
+        let mut peer_out = [0; 32];
+        let mut replay = connect(&raw mut replayed, &raw mut protocol, &raw mut peer_out);
+        let mut fresh = super::super::helper_replay::fresh([0; 16], 0, Mode::Replay);
+        // SAFETY: as above.
+        unsafe {
+            super::super::replay_delivery::replay_out(
+                &mut fresh,
+                0,
+                TLS_CONNECT,
+                0,
+                &mut request(&mut replay),
+                out,
+                None,
+            )
+        }
+        .unwrap();
+        assert_eq!(replayed.bytes(), widest.as_slice());
+        assert_eq!(peer_out, [7; 32]);
+    }
 }

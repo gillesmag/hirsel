@@ -871,10 +871,7 @@ unsafe fn tls_step(request: *mut Request, token: u64, first: bool) -> Step {
                         Err(outcome) => return tls_finish(tls, key, outcome),
                     };
                 protocol.len = len;
-                let binding_out = &mut *tls.binding_out;
-                let binding = binding.bytes();
-                ptr::copy_nonoverlapping(binding.as_ptr(), binding_out.data, binding.len());
-                binding_out.len = binding.len();
+                *tls.binding_out = binding;
                 sessions.insert(key, stream);
                 sockets.split(key);
                 Step {

@@ -450,14 +450,16 @@ HirselCoreHostOutcome hirsel_core_host_send_pair(HirselCoreContext *, uint64_t, 
 /* TLS_CONNECT (22). Only the TLS fields in this extension are public.
    ALPN is a sequence of one-byte lengths followed by the protocol bytes.
    protocol_out points to a 255-byte buffer with length initially zero.
-   peer_out points to 32 writable bytes. binding_out points to a 64-byte
-   buffer with length initially zero. Success returns the stream key.
+   peer_out points to 32 writable bytes. binding_out receives the stream's
+   RFC 5929 tls-server-end-point value; len is 0 (absent), 32, 48 or 64.
+   Success returns the stream key.
    chain and key are tls.connect_presenting's: entries, each a u32
    little-endian length and that many DER bytes, and the client key's
    designation, whose bytes stay run-owned. Both are empty for tls.connect.
    NetError tag 9 carries the TLS case in the low byte and detail in the second
    (Unrequested 10). The input Socket is consumed on all returns. */
 #define HIRSEL_CORE_TLS_CONNECT 22
+typedef struct { uint8_t bytes[64]; size_t len; } HirselCoreTlsBinding;
 typedef struct {
     uint64_t network[21];
     HirselCoreView name;
@@ -468,7 +470,7 @@ typedef struct {
     uint64_t key;
     HirselCoreBuffer *protocol_out;
     uint8_t *peer_out;
-    HirselCoreBuffer *binding_out;
+    HirselCoreTlsBinding *binding_out;
     void *runtime_state;
 } HirselCoreTlsRequest;
 HirselCoreHostOutcome hirsel_core_host_tls_connect(HirselCoreContext *, uint64_t, uint64_t, const HirselCoreView *, uint8_t, const HirselCoreBuffer *, const HirselCoreView *, const HirselCoreView *chain, uint64_t key, HirselCoreBuffer *, uint8_t *, uint8_t, uint64_t, uint64_t, uint64_t);

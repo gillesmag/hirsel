@@ -196,6 +196,7 @@ pub(super) unsafe fn record_out(
             let tls = &*r.path.cast::<hirsel_rt_host::tls::TlsRequest>();
             let protocol = buffer_bytes(&*tls.protocol_out);
             let binding = tls.binding();
+            let binding = binding.bytes();
             out.payload.push(protocol.len() as u8);
             out.payload.extend_from_slice(protocol);
             out.payload.extend_from_slice(&*tls.peer_out);

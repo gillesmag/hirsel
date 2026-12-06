@@ -359,7 +359,7 @@
     "reason": "runner-place-provenance-2819"
   },
   "crates/hirsel-core-rt/src/host/tls/tests.rs": {
-    "lines": 1263,
+    "lines": 1207,
     "raise_revision": 3,
     "reason": "run-crate-split-r2-3769: kernel import line"
   },

@@ -249,7 +249,7 @@ unsafe extern "C" fn refuse_deliver(_: *mut u8, _: *mut Request, o: Outcome) -> 
     NO_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
     o
 }
-const NO_HOST: Provider = Provider {
+pub(super) const NO_HOST: Provider = Provider {
     state: ptr::null_mut(),
     wait: refuse_wait,
     issue: refuse_issue,

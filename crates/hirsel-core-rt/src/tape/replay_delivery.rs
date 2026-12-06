@@ -338,12 +338,8 @@ pub(super) unsafe fn replay_out(
                 }
                 buffer.len = protocol.len();
                 *tls.peer_out = *digest;
-                let out = &mut *tls.binding_out;
-                if binding.len() > out.capacity {
-                    return Err(Fault::Corrupt);
-                }
-                ptr::copy_nonoverlapping(binding.as_ptr(), out.data, binding.len());
-                out.len = binding.len();
+                *tls.binding_out =
+                    hirsel_core_net::scram::Binding::from_bytes(binding).ok_or(Fault::Corrupt)?;
             }
         }
     } else if op == TLS_HELLO {

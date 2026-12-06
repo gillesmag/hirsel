@@ -8,7 +8,10 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize as _, Zeroizing};
 
 /// The stream's RFC 5929 server-end-point value. An empty value denotes absence.
+/// `repr(C)` because a TLS connect's caller receives it by value through
+/// `TlsRequest.binding_out` (`HirselCoreTlsBinding`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub struct Binding {
     bytes: [u8; 64],
     len: usize,

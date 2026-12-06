@@ -34,6 +34,10 @@ description = "Public rustls test-ca leaf keys (ecdsa-p256, ecdsa-p384) for the 
 paths = ['^crates/hirsel-cli/tests/native_roots/(leaf|untrusted)\.key$']
 
 [[allowlists]]
+description = "Throwaway SHA-512-signed alpha.test leaf key for the loopback channel-binding law; its CA key was discarded, not a credential"
+paths = ['^crates/hirsel-core-rt/testdata/tls/alpha-sha512\.key\.pem$']
+
+[[allowlists]]
 description = "Public Ed25519 legal-takedown verification key in the built-in registry trust pins, not a credential"
 condition = "AND"
 paths = ['^crates/hirsel-pkg/src/public_registry\.json$']
