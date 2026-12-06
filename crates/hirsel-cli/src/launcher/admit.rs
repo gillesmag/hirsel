@@ -11,8 +11,7 @@ use super::session::{
 use super::{Conn, Readiness};
 use hirsel_core_driver::code_admission::{
     AdmissionError, AdmissionLimits, AdmissionStore, AdmittedRelease, ControlConnection,
-    NativeSemantics, ObjectKey, ObjectKind, RuntimeRelease, Verdicts,
-    limits::local_admission_limits, read_stored_recipe, send_release_until,
+    NativeSemantics, ObjectKey, ObjectKind, RuntimeRelease, Verdicts, send_release_until,
 };
 use hirsel_core_driver::code_store::{CodeStore, PUBLISH_RECIPE_STAGE};
 use hirsel_core_driver::native::recipe_build::foreign_grant_lines;
@@ -911,7 +910,8 @@ impl Admission {
         if ordinary.recording {
             return Err(Failure::Denied("the selection already records".into()));
         }
-        let recipe = read_stored_recipe(&self.code, ordinary.recipe, &local_admission_limits())
+        let recipe = ordinary
+            .read_recipe(&self.code)
             .map_err(|e| Failure::Invalid(e.to_string()))?;
         if !super::sealed::Entry::recipe(&recipe.launch.grants).is_empty() {
             return Err(Failure::Denied(
@@ -928,7 +928,7 @@ fn old_recipe(ad: &Admission, old: &[u8]) -> Result<Recipe, Failure> {
         .map_err(|_| Failure::Invalid("the old assembly name is not 32 bytes".into()))?;
     ad.records
         .assembly(ContentHash(key))
-        .and_then(|record| read_stored_recipe(&ad.code, record.recipe, &local_admission_limits()))
+        .and_then(|record| record.read_recipe(&ad.code))
         .map_err(|e| Failure::Invalid(format!("old assembly: {e}")))
 }
 

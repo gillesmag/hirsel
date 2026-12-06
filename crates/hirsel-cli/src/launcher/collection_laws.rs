@@ -140,7 +140,7 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
         &recipe(vec![kept_group], vec![BodyRef::loose(body, annex)]).encode(),
     );
     let dropped = put(ObjectKind::Recipe, &recipe(vec![], vec![]).encode());
-    let assemble = |recipe: ContentHash, image: &[u8]| {
+    let assemble = |recipe: hirsel_core_ir::release_recipe::ObjectRef, image: &[u8]| {
         let record = hirsel_core_driver::AssemblyRecord::new(
             recipe,
             ContentHash([0; 32]),
@@ -157,8 +157,8 @@ fn code_collection_keeps_reached_reserved_and_freshly_published_objects() {
             .unwrap();
         record
     };
-    let live = assemble(kept.hash, b"kept image");
-    let old = assemble(dropped.hash, b"dropped image");
+    let live = assemble(kept, b"kept image");
+    let old = assemble(dropped, b"dropped image");
     // Everything so far was published two days ago.
     let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
     for kind in std::fs::read_dir(state.join("code")).unwrap() {
@@ -301,7 +301,14 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
     let stores = Stores::open(hirsel_compiler_id::IDENTITY, &state, Duration::ZERO).unwrap();
     let records = stores.records();
     let put = |bytes: &[u8]| {
-        let record = AssemblyRecord::new_packed(ContentHash([1; 32]), ContentHash([8; 32]), bytes);
+        let record = AssemblyRecord::new_packed(
+            hirsel_core_ir::release_recipe::ObjectRef {
+                hash: ContentHash([1; 32]),
+                len: 0,
+            },
+            ContentHash([8; 32]),
+            bytes,
+        );
         records
             .put_assembly(&record, AssembledArtifact::Packed(bytes))
             .unwrap();

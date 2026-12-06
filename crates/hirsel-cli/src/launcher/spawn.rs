@@ -745,7 +745,7 @@ fn spawn_packed_inspection(
     command
         .arg(flag)
         .arg(&packed.code)
-        .arg(packed.root.to_string())
+        .arg(packed.root.hash.to_string())
         .arg(&packed.module)
         .arg(n_place.to_string());
     let out = tempfile::tempfile()?;

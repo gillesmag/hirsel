@@ -160,8 +160,9 @@ impl Publication {
         let export = verified.serving(false);
         let source = verified.source();
         let archives = std::mem::take(&mut verified.link_archives);
+        let recipe_len = verified.recipe_bytes().len() as u64;
         let (_, recipe, ..) = verified.into_parts();
-        Self::from_closure(root, recipe, archives, &export, |code| {
+        Self::from_closure((root, recipe_len), recipe, archives, &export, |code| {
             source.read_body(code)
         })
     }
@@ -208,9 +209,11 @@ impl Publication {
             .collect();
         let link_archives = std::mem::take(&mut release.link_archives);
         let root = release.root();
+        let recipe_len = release.recipe_bytes().len() as u64;
         let (_, recipe, ..) = release.into_parts();
         Self {
             root,
+            recipe_len,
             recipe,
             units,
             memos: BTreeMap::new(),
@@ -226,7 +229,7 @@ impl Publication {
     ) -> Result<Self, AdmissionError> {
         let source = lease.body_source(&release.recipe.packs);
         Self::from_closure(
-            release.root(),
+            (release.root(), release.recipe_bytes().len() as u64),
             release.recipe,
             release.link_archives,
             &release.closure.export,
@@ -235,7 +238,7 @@ impl Publication {
     }
 
     fn from_closure(
-        root: ContentHash,
+        (root, recipe_len): (ContentHash, u64),
         recipe: Recipe,
         link_archives: LinkArchives,
         export: &crate::code_admission::ExportClosure<()>,
@@ -274,6 +277,7 @@ impl Publication {
             .collect::<Result<_, AdmissionError>>()?;
         Ok(Self {
             root,
+            recipe_len,
             recipe,
             units,
             memos: BTreeMap::new(),
@@ -523,6 +527,7 @@ impl Publication {
         let mut assembly = link::Assembly {
             identity: link::AssemblyIdentity {
                 recipe: self.root,
+                recipe_len: self.recipe_len,
                 toolchain: fingerprint,
                 link_closure,
             },
@@ -932,9 +937,9 @@ impl Publication {
         let main = &mut self.recipe.exports[0];
         main.address = Group::member_address(group_hash, 0);
         Arc::make_mut(&mut self.addresses).insert(main.identity.clone(), main.address);
-        self.root = store
+        let recipe = store
             .put(ObjectKind::Recipe, &self.recipe.encode())
-            .unwrap()
-            .hash;
+            .unwrap();
+        (self.root, self.recipe_len) = (recipe.hash, recipe.len);
     }
 }

@@ -256,15 +256,12 @@ pub fn read_serve_services(
 /// assembly, and check its private descriptors against the returned recipe.
 pub fn read_packed_launch(
     code: &CodeStore,
-    root: ContentHash,
+    listed: ObjectRef,
     compiler: hirsel_core_ids::CompilerIdentity,
 ) -> Result<(hirsel_mod::ServingRecipe, hirsel_core_net::LaunchPlan), String> {
-    let recipe = crate::code_admission::read_stored_recipe(
-        code,
-        root,
-        &crate::code_admission::limits::local_admission_limits(),
-    )
-    .map_err(|error| error.to_string())?;
+    let root = listed.hash;
+    let recipe = crate::code_admission::read_listed_recipe(code, listed)
+        .map_err(|error| error.to_string())?;
     let main = recipe.serve().ok_or("recipe lacks a Serve export")?;
     let Role::Serve(wire::Serve::Place(placement)) = &main.role else {
         return Err("the release is no Place".into());

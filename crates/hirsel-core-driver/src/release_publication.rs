@@ -55,10 +55,14 @@ pub use place_image::{
 pub use place_members::PlaceLink;
 #[path = "release_placement.rs"]
 mod placement;
+/// The launcher's record of one assembly (launch.md "Recording and replay"). It lists
+/// the admitted recipe's encoded length, so a later re-read of the recipe is bounded by
+/// what was admitted rather than by the process allowance.
 #[derive(Debug, Serialize)]
 pub struct AssemblyRecord {
     pub identity: ContentHash,
     pub recipe: ContentHash,
+    pub recipe_len: u64,
     pub toolchain: ContentHash,
     pub link_closure: ContentHash,
     pub digest: ContentHash,
@@ -67,8 +71,10 @@ pub struct AssemblyRecord {
 }
 
 impl AssemblyRecord {
+    pub const LEN: usize = 137;
+
     pub fn new(
-        recipe: ContentHash,
+        recipe: ObjectRef,
         toolchain: ContentHash,
         link_closure: ContentHash,
         bytes: &[u8],
@@ -77,7 +83,8 @@ impl AssemblyRecord {
         let digest = hirsel_native_link::native_debug::ImageDigest::Assembly.hash(bytes);
         let mut record = Self {
             identity: ContentHash([0; 32]),
-            recipe,
+            recipe: recipe.hash,
+            recipe_len: recipe.len,
             toolchain,
             link_closure,
             digest,
@@ -88,11 +95,12 @@ impl AssemblyRecord {
         record
     }
 
-    pub fn new_packed(recipe: ContentHash, toolchain: ContentHash, module_bytes: &[u8]) -> Self {
+    pub fn new_packed(recipe: ObjectRef, toolchain: ContentHash, module_bytes: &[u8]) -> Self {
         let digest = hirsel_mod::digest(module_bytes);
         let mut record = Self {
             identity: ContentHash([0; 32]),
-            recipe,
+            recipe: recipe.hash,
+            recipe_len: recipe.len,
             toolchain,
             link_closure: ContentHash::default(),
             digest,
@@ -103,13 +111,14 @@ impl AssemblyRecord {
         record
     }
 
-    pub fn encode(&self) -> [u8; 129] {
-        let mut bytes = [0; 129];
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let mut bytes = [0; Self::LEN];
         bytes[..32].copy_from_slice(&self.recipe.0);
         bytes[32..64].copy_from_slice(&self.toolchain.0);
         bytes[64..96].copy_from_slice(&self.digest.0);
         bytes[96..128].copy_from_slice(&self.link_closure.0);
-        bytes[128] = match (self.packed, self.recording) {
+        bytes[128..136].copy_from_slice(&self.recipe_len.to_le_bytes());
+        bytes[136] = match (self.packed, self.recording) {
             (false, false) => 0,
             (false, true) => 1,
             (true, false) => 2,
@@ -118,8 +127,8 @@ impl AssemblyRecord {
         bytes
     }
 
-    pub fn decode(identity: ContentHash, bytes: &[u8; 129]) -> Option<Self> {
-        let (packed, recording) = match bytes[128] {
+    pub fn decode(identity: ContentHash, bytes: &[u8; Self::LEN]) -> Option<Self> {
+        let (packed, recording) = match bytes[136] {
             0 => (false, false),
             1 => (false, true),
             2 => (true, false),
@@ -128,6 +137,7 @@ impl AssemblyRecord {
         (Self::key(bytes) == identity).then(|| Self {
             identity,
             recipe: ContentHash(bytes[..32].try_into().unwrap()),
+            recipe_len: u64::from_le_bytes(bytes[128..136].try_into().unwrap()),
             toolchain: ContentHash(bytes[32..64].try_into().unwrap()),
             digest: ContentHash(bytes[64..96].try_into().unwrap()),
             link_closure: ContentHash(bytes[96..128].try_into().unwrap()),
@@ -136,8 +146,19 @@ impl AssemblyRecord {
         })
     }
 
-    fn key(bytes: &[u8; 129]) -> ContentHash {
-        ContentHash::of_parts("hirsel.assembly-record.v4", [bytes.as_slice()])
+    /// Read the recipe this record names, bounded by its admitted length.
+    pub fn read_recipe(&self, code: &CodeStore) -> std::io::Result<Recipe> {
+        crate::code_admission::read_listed_recipe(
+            code,
+            ObjectRef {
+                hash: self.recipe,
+                len: self.recipe_len,
+            },
+        )
+    }
+
+    fn key(bytes: &[u8; Self::LEN]) -> ContentHash {
+        ContentHash::of_parts("hirsel.assembly-record.v5", [bytes.as_slice()])
     }
 }
 
@@ -233,6 +254,8 @@ impl Unit {
 
 pub struct Publication {
     pub(crate) root: ContentHash,
+    /// The encoded length of the recipe `root` names.
+    recipe_len: u64,
     pub(crate) recipe: Recipe,
     pub(super) units: BTreeMap<Identity, Unit>,
     /// The units an earlier publication's memo gave, apart from `units`.
@@ -593,10 +616,11 @@ impl CheckProduct {
             prepared,
             launch,
         };
-        let root = store.put(ObjectKind::Recipe, &recipe.encode())?.hash;
+        let stored = store.put(ObjectKind::Recipe, &recipe.encode())?;
         store.commit()?;
         Ok(Publication {
-            root,
+            root: stored.hash,
+            recipe_len: stored.len,
             recipe,
             units,
             memos,

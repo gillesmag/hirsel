@@ -7,7 +7,7 @@ mod constants;
 mod dev_frames;
 pub use dev_frames::DevFrames;
 pub(crate) mod engine;
-pub use closure::read_stored_recipe;
+pub use closure::{read_listed_recipe, read_stored_recipe};
 #[cfg(test)]
 pub(crate) mod code_store;
 mod exchange;

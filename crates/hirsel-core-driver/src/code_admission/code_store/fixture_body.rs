@@ -368,6 +368,34 @@ fn stored_recipe_reads_within_the_admission_limits() {
     crate::code_admission::read_stored_recipe(&store, root, &limits()).unwrap();
 }
 
+// 9389b: an assembly record re-reads its recipe within the length admission listed, so a
+// stored recipe one byte over the record's length is refused, not decoded unbounded.
+#[test]
+fn recorded_recipe_reads_within_its_listed_length() {
+    use hirsel_core_ir::release_recipe::ObjectRef;
+    let harness = Harness::new(LARGE);
+    let bytes = Fixture::leaf().recipe.encode();
+    let store = CodeStore::new(harness.root());
+    let stored = store.put(ObjectKind::Recipe, &bytes).unwrap();
+    let record = |len| {
+        crate::AssemblyRecord::new_packed(
+            ObjectRef {
+                hash: stored.hash,
+                len,
+            },
+            ContentHash::default(),
+            b"module",
+        )
+    };
+    let error = record(stored.len - 1).read_recipe(&store).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::OutOfMemory);
+    assert!(
+        error.to_string().starts_with("Limit(RecipeBytes"),
+        "{error}"
+    );
+    record(stored.len).read_recipe(&store).unwrap();
+}
+
 #[test]
 fn recorded_closure_requires_the_current_annex() {
     let harness = Harness::new(LARGE);

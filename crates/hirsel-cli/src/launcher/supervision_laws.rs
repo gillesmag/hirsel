@@ -242,8 +242,16 @@ fn recording_image_requires_capture_to_serve() {
     let other_recipe = ContentHash([2; 32]);
     let retained = |recipe, recording| {
         let bytes = b"fixture image";
-        let record =
-            AssemblyRecord::new(recipe, ordinary_recipe, ordinary_recipe, bytes, recording);
+        let record = AssemblyRecord::new(
+            hirsel_core_ir::release_recipe::ObjectRef {
+                hash: recipe,
+                len: 0,
+            },
+            ordinary_recipe,
+            ordinary_recipe,
+            bytes,
+            recording,
+        );
         records
             .put_assembly(&record, AssembledArtifact::Executable(bytes))
             .unwrap();

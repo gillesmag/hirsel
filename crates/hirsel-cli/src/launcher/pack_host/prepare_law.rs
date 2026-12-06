@@ -11,13 +11,17 @@ use std::process::Command;
 
 pub(super) struct Candidate {
     code: PathBuf,
-    root: ContentHash,
+    root: hirsel_core_ir::release_recipe::ObjectRef,
     module: PathBuf,
     digest: ContentHash,
 }
 
 impl Candidate {
-    pub(super) fn read(code: PathBuf, root: ContentHash, module: PathBuf) -> Self {
+    pub(super) fn read(
+        code: PathBuf,
+        root: hirsel_core_ir::release_recipe::ObjectRef,
+        module: PathBuf,
+    ) -> Self {
         let digest = hirsel_mod::digest(&fs::read(&module).unwrap());
         Self {
             code,
@@ -37,7 +41,7 @@ impl Candidate {
         command
             .arg("--prepare")
             .arg(&self.code)
-            .arg(self.root.to_string())
+            .arg(self.root.hash.to_string())
             .arg(&self.module)
             .arg(hex::encode(&self.digest.0))
             .arg(allowance.to_string())

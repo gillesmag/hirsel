@@ -153,7 +153,14 @@ pub(super) fn assemble<'a>(
         match built {
             Ok(product) => {
                 let module_bytes = fs::read(&product.executable).map_err(|e| unassembled(&e))?;
-                let record = AssemblyRecord::new_packed(root, packed_toolchain, &module_bytes);
+                let record = AssemblyRecord::new_packed(
+                    hirsel_core_ir::release_recipe::ObjectRef {
+                        hash: root,
+                        len: recipe_bytes,
+                    },
+                    packed_toolchain,
+                    &module_bytes,
+                );
                 let hub_image = hub
                     .as_ref()
                     .map(|hub| describe_hub(hub, &product.executable))

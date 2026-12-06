@@ -81,7 +81,10 @@ impl Images for Modules {
         };
         let release = super::PackedRelease {
             code: PathBuf::new(),
-            root: hirsel_core_ids::ContentHash(assembly),
+            root: hirsel_core_ir::release_recipe::ObjectRef {
+                hash: hirsel_core_ids::ContentHash(assembly),
+                len: 0,
+            },
             module: path.clone(),
         };
         if matches!(assembly[0], 0 | 2) {
@@ -418,7 +421,10 @@ impl Images for SeedModules {
             };
             image.artifact = super::Artifact::Packed(super::PackedRelease {
                 code: PathBuf::new(),
-                root: hirsel_core_ids::ContentHash(assembly),
+                root: hirsel_core_ir::release_recipe::ObjectRef {
+                    hash: hirsel_core_ids::ContentHash(assembly),
+                    len: 0,
+                },
                 module: path.clone(),
             });
             image.services.places = Some(Vec::new());

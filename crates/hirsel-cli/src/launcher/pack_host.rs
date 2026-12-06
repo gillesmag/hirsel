@@ -98,7 +98,14 @@ impl super::Image {
             digest,
             n_place: release.recipe().launch.n_place,
             sealed: Vec::new(),
-            artifact: super::Artifact::Packed(super::PackedRelease { code, root, module }),
+            artifact: super::Artifact::Packed(super::PackedRelease {
+                code,
+                root: hirsel_core_ir::release_recipe::ObjectRef {
+                    hash: root,
+                    len: release.recipe_bytes().len() as u64,
+                },
+                module,
+            }),
             services,
             assembly: digest,
             recording: false,
@@ -129,7 +136,7 @@ pub(super) const ORDER_FD: RawFd = 3;
 pub(super) struct Start {
     pub(super) launch: Launch,
     pub(super) code: PathBuf,
-    pub(super) root: ContentHash,
+    pub(super) root: hirsel_core_ir::release_recipe::ObjectRef,
     pub(super) module: PathBuf,
     /// The module digest verified by the launcher.
     pub(super) digest: [u8; 32],
@@ -150,7 +157,7 @@ pub(super) struct Start {
 pub(super) struct Stage {
     pub(super) child: Child,
     pub(super) code: PathBuf,
-    pub(super) root: ContentHash,
+    pub(super) root: hirsel_core_ir::release_recipe::ObjectRef,
     pub(super) module: PathBuf,
     pub(super) digest: [u8; 32],
     pub(super) n_place: u64,
@@ -221,7 +228,8 @@ impl Wire for Order {
                 w.u32(1);
                 start.launch.put(w);
                 w.bytes(text(&start.code));
-                w.bytes(&start.root.0);
+                w.bytes(&start.root.hash.0);
+                w.u64(start.root.len);
                 w.bytes(text(&start.module));
                 w.bytes(&start.digest);
                 w.u64(start.n_place);
@@ -244,7 +252,8 @@ impl Wire for Order {
                 w.u32(4);
                 stage.child.put(w);
                 w.bytes(text(&stage.code));
-                w.bytes(&stage.root.0);
+                w.bytes(&stage.root.hash.0);
+                w.u64(stage.root.len);
                 w.bytes(text(&stage.module));
                 w.bytes(&stage.digest);
                 w.u64(stage.n_place);
@@ -264,7 +273,10 @@ impl Wire for Order {
             1 => Self::Start(Box::new(Start {
                 launch: Launch::get(r)?,
                 code: path(r)?,
-                root: ContentHash(hash(r)?),
+                root: hirsel_core_ir::release_recipe::ObjectRef {
+                    hash: ContentHash(hash(r)?),
+                    len: r.u64()?,
+                },
                 module: path(r)?,
                 digest: hash(r)?,
                 n_place: r.u64()?,
@@ -284,7 +296,10 @@ impl Wire for Order {
             4 => Self::Stage(Box::new(Stage {
                 child: Child::get(r)?,
                 code: path(r)?,
-                root: ContentHash(hash(r)?),
+                root: hirsel_core_ir::release_recipe::ObjectRef {
+                    hash: ContentHash(hash(r)?),
+                    len: r.u64()?,
+                },
                 module: path(r)?,
                 digest: hash(r)?,
                 n_place: r.u64()?,
@@ -510,14 +525,14 @@ impl Host<'_> {
     fn install(
         &mut self,
         code: &std::path::Path,
-        root: ContentHash,
+        root: hirsel_core_ir::release_recipe::ObjectRef,
         module: &std::path::Path,
         digest: ContentHash,
     ) -> Result<(LaunchPlan, hirsel_mod::ServingRecipe, PackedImage, bool), Error> {
         if self
             .admitted
             .as_ref()
-            .is_none_or(|admitted| admitted.code != code || admitted.recipe.root != root)
+            .is_none_or(|admitted| admitted.code != code || admitted.recipe.root != root.hash)
         {
             let (recipe, plan) = read_packed_launch(&CodeStore::new(code), root, self.compiler)?;
             self.admitted = Some(AdmittedPacked {

@@ -33,7 +33,10 @@ fn cached_assembly_survives_collection_until_it_can_be_reserved() {
     let ad = rig.launcher.admitting.as_ref().unwrap().admission();
 
     let bytes = b"module selected for a new attempt";
-    let recipe = ContentHash([7; 32]);
+    let recipe = hirsel_core_ir::release_recipe::ObjectRef {
+        hash: ContentHash([7; 32]),
+        len: 0,
+    };
     let toolchain = ContentHash([8; 32]);
     let record = AssemblyRecord::new_packed(recipe, toolchain, bytes);
     let module = records.module_path(record.identity);
@@ -44,7 +47,8 @@ fn cached_assembly_survives_collection_until_it_can_be_reserved() {
     let mut collected = false;
 
     let (selected, publishing) = cached_assembly(&ad.publish, || {
-        let hit = records.find_cached(recipe, toolchain, ContentHash::default(), false, true)?;
+        let hit =
+            records.find_cached(recipe.hash, toolchain, ContentHash::default(), false, true)?;
         // Let the already-fenced collector take its turn whenever it can enter.
         if let Ok(available) = ad.publish.try_lock() {
             drop(available);

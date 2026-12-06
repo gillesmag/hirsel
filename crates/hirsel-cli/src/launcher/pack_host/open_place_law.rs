@@ -200,7 +200,11 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
         )
         .unwrap()
         .expect("an admitted candidate can refuse its migration");
-        Some(Candidate::read(broken, root, product.executable))
+        Some(Candidate::read(
+            broken.clone(),
+            listed(&broken, root),
+            product.executable,
+        ))
     } else {
         None
     };
@@ -260,8 +264,11 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
     let records_dir = work.path().join("objects");
     fs::create_dir(&records_dir).unwrap();
     let records = super::super::objects::Records::open(&records_dir).unwrap();
-    let record =
-        hirsel_core_driver::AssemblyRecord::new_packed(root, ContentHash::default(), &first_bytes);
+    let record = hirsel_core_driver::AssemblyRecord::new_packed(
+        listed(&code, root),
+        ContentHash::default(),
+        &first_bytes,
+    );
     records
         .put_assembly(
             &record,
@@ -281,8 +288,8 @@ fn packed_open_place_serves(backend: &str, optimize: bool) {
             recording: None,
             assets: None,
         },
+        root: listed(&code, root),
         code,
-        root,
         module,
         digest,
         n_place,
@@ -496,4 +503,15 @@ pub(super) fn check_status(front: &mut UnixStream, route: u64, session: u64, rel
     let status: serde_json::Value = serde_json::from_str(body).unwrap();
     assert_eq!(status["phase"], "ready");
     assert_eq!(status["release"], hirsel_core_ids::hex::encode(release));
+}
+
+/// The stored recipe `root` with its listed length, as the launcher's record gives it.
+fn listed(code: &Path, root: ContentHash) -> hirsel_core_ir::release_recipe::ObjectRef {
+    hirsel_core_ir::release_recipe::ObjectRef {
+        hash: root,
+        len: CodeStore::new(code)
+            .open(hirsel_core_driver::code_store::ObjectKind::Recipe, root)
+            .unwrap()
+            .len(),
+    }
 }

@@ -81,12 +81,9 @@ impl Stores {
 
 impl Stores {
     fn image(&self, record: hirsel_core_driver::AssemblyRecord) -> Result<Image, String> {
-        let recipe = hirsel_core_driver::code_admission::read_stored_recipe(
-            &self.code,
-            record.recipe,
-            &hirsel_core_driver::code_admission::limits::local_admission_limits(),
-        )
-        .map_err(|e| format!("recipe: {e}"))?;
+        let recipe = record
+            .read_recipe(&self.code)
+            .map_err(|e| format!("recipe: {e}"))?;
         hirsel_core_driver::foreign_archive::late_load::require_stored_p3(
             self.compiler,
             &recipe,
@@ -109,7 +106,10 @@ impl Stores {
                 services,
                 artifact: Artifact::Packed(super::PackedRelease {
                     code: self.code_root.clone(),
-                    root: record.recipe,
+                    root: hirsel_core_ir::release_recipe::ObjectRef {
+                        hash: record.recipe,
+                        len: record.recipe_len,
+                    },
                     module,
                 }),
                 digest: record.digest.0,
@@ -204,11 +204,7 @@ impl Images for Stores {
             }
             // A kept record whose recipe cannot be read stops the collection: what it
             // lists is unknown, so no code object may go.
-            let recipe = hirsel_core_driver::code_admission::read_stored_recipe(
-                &self.code,
-                record.recipe,
-                &hirsel_core_driver::code_admission::limits::local_admission_limits(),
-            )?;
+            let recipe = record.read_recipe(&self.code)?;
             let key = key_of;
             code.insert(key(ObjectKind::Recipe, record.recipe));
             code.extend(recipe.groups.iter().map(|g| key(ObjectKind::Group, g.hash)));

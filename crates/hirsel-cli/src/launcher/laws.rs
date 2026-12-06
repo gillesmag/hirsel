@@ -359,8 +359,7 @@ int main(int argc, char **argv) {
     };
     let recipe = CodeStore::new(state.join("code"))
         .put(ObjectKind::Recipe, &recipe.encode())
-        .unwrap()
-        .hash;
+        .unwrap();
     let toolchain = ContentHash([0; 32]);
     let record = hirsel_core_driver::AssemblyRecord::new(
         recipe,

@@ -191,7 +191,8 @@ pub(crate) const CERTS_ASSEMBLY: [u8; 32] = {
 /// Where a pack host finds a packed assembly's admitted release and Place module.
 struct PackedRelease {
     code: PathBuf,
-    root: hirsel_core_ids::ContentHash,
+    /// The admitted recipe and its listed length.
+    root: hirsel_core_ir::release_recipe::ObjectRef,
     module: PathBuf,
 }
 

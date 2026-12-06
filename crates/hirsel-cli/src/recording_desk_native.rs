@@ -210,7 +210,10 @@ fn desk_replays_retained_http_release() {
     )
     .unwrap();
     let other = hirsel_core_driver::AssemblyRecord::new(
-        assembly.recipe,
+        hirsel_core_ir::release_recipe::ObjectRef {
+            hash: assembly.recipe,
+            len: assembly.recipe_len,
+        },
         hirsel_core_ids::ContentHash([0; 32]),
         assembly.link_closure,
         &bytes,

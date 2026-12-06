@@ -33,7 +33,10 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     fs::create_dir_all(&objects).unwrap();
     let records = Records::open(&objects).unwrap();
 
-    let recipe = ContentHash([0x11; 32]);
+    let recipe = hirsel_core_ir::release_recipe::ObjectRef {
+        hash: ContentHash([0x11; 32]),
+        len: 0,
+    };
     let other_recipe = ContentHash([0x12; 32]);
     let toolchain_a = ContentHash([0x21; 32]);
     let toolchain_b = ContentHash([0x22; 32]);
@@ -61,7 +64,13 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
 
     // Exact cache hit.
     let hit = records
-        .find_cached(recipe, toolchain_a, ContentHash::default(), false, true)
+        .find_cached(
+            recipe.hash,
+            toolchain_a,
+            ContentHash::default(),
+            false,
+            true,
+        )
         .unwrap()
         .expect("packed cache must hit on exact key");
     assert_eq!(hit.identity, packed.identity);
@@ -81,25 +90,37 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     );
     assert!(
         records
-            .find_cached(recipe, toolchain_b, ContentHash::default(), false, true)
+            .find_cached(
+                recipe.hash,
+                toolchain_b,
+                ContentHash::default(),
+                false,
+                true
+            )
             .unwrap()
             .is_none()
     );
     assert!(
         records
-            .find_cached(recipe, toolchain_a, link_a, false, true)
+            .find_cached(recipe.hash, toolchain_a, link_a, false, true)
             .unwrap()
             .is_none()
     );
     assert!(
         records
-            .find_cached(recipe, toolchain_a, ContentHash::default(), true, true)
+            .find_cached(recipe.hash, toolchain_a, ContentHash::default(), true, true)
             .unwrap()
             .is_none()
     );
     assert!(
         records
-            .find_cached(recipe, toolchain_a, ContentHash::default(), false, false)
+            .find_cached(
+                recipe.hash,
+                toolchain_a,
+                ContentHash::default(),
+                false,
+                false
+            )
             .unwrap()
             .is_none()
     );
@@ -116,7 +137,13 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     fs::write(&mod_path, b"corrupted-module-bytes").unwrap();
     assert!(
         records
-            .find_cached(recipe, toolchain_a, ContentHash::default(), false, true)
+            .find_cached(
+                recipe.hash,
+                toolchain_a,
+                ContentHash::default(),
+                false,
+                true
+            )
             .unwrap()
             .is_none(),
         "corrupted packed module must not hit cache"
@@ -146,7 +173,7 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
 
     assert_eq!(
         records
-            .find_cached(recipe, toolchain_a, link_a, false, false)
+            .find_cached(recipe.hash, toolchain_a, link_a, false, false)
             .unwrap()
             .unwrap()
             .identity,
@@ -154,7 +181,7 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     );
     assert_eq!(
         records
-            .find_cached(recipe, toolchain_a, link_a, true, false)
+            .find_cached(recipe.hash, toolchain_a, link_a, true, false)
             .unwrap()
             .unwrap()
             .identity,
@@ -162,7 +189,7 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
     );
     assert!(
         records
-            .find_cached(recipe, toolchain_a, link_b, false, false)
+            .find_cached(recipe.hash, toolchain_a, link_b, false, false)
             .unwrap()
             .is_none()
     );
@@ -176,7 +203,7 @@ fn s1_assembly_cache_key_and_artifact_separation_law() {
         fs::write(path, b"damaged").unwrap();
         assert!(
             records
-                .find_cached(recipe, toolchain_a, link_a, false, false)
+                .find_cached(recipe.hash, toolchain_a, link_a, false, false)
                 .unwrap()
                 .is_none()
         );

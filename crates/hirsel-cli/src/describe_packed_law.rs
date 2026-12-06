@@ -155,8 +155,15 @@ fn verify_packed_launch_and_cached_describe(
     use hirsel_core_driver::native::recipe_build::read_packed_launch;
     use std::collections::BTreeSet;
 
+    let listed = hirsel_core_ir::release_recipe::ObjectRef {
+        hash: recipe,
+        len: CodeStore::new(code)
+            .open(hirsel_core_driver::code_store::ObjectKind::Recipe, recipe)
+            .unwrap()
+            .len(),
+    };
     let (serving, _plan) =
-        read_packed_launch(&CodeStore::new(code), recipe, hirsel_compiler_id::IDENTITY).unwrap();
+        read_packed_launch(&CodeStore::new(code), listed, hirsel_compiler_id::IDENTITY).unwrap();
     assert_eq!(serving.root, recipe);
 
     let installer = hirsel_code::ServingInstaller::new(hirsel_pack::config(
@@ -182,7 +189,7 @@ fn verify_packed_launch_and_cached_describe(
     fs::create_dir(&objects_dir).unwrap();
     let records = Records::open(&objects_dir).unwrap();
     let record = hirsel_core_driver::AssemblyRecord::new_packed(
-        recipe,
+        listed,
         hirsel_core_ids::ContentHash::default(),
         module_bytes,
     );

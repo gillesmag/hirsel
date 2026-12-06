@@ -2,6 +2,7 @@
 use super::{BuildProduct, NativeOptions, NativeStop, key};
 use crate::native_debug::detached::NativeImage;
 use hirsel_core_ids::ContentHash;
+use hirsel_core_ir::release_recipe::ObjectRef;
 use hirsel_native_link::incremental_link::Collection;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy, serde::Serialize)]
 pub(super) struct AssemblyIdentity {
     pub recipe: ContentHash,
+    pub recipe_len: u64,
     pub toolchain: ContentHash,
     pub link_closure: ContentHash,
 }
@@ -56,7 +58,10 @@ pub(super) fn deliver(
         recipe: assembly.map(|identity| identity.recipe),
         assembly: assembly.map(|identity| {
             super::recipe_build::AssemblyRecord::new(
-                identity.recipe,
+                ObjectRef {
+                    hash: identity.recipe,
+                    len: identity.recipe_len,
+                },
                 identity.toolchain,
                 identity.link_closure,
                 &binary.bytes,
