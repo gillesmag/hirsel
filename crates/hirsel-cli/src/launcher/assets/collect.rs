@@ -20,11 +20,17 @@ impl AssetStager {
     /// Remove every generation neither `keep` nor a staging since the fence names, every
     /// blob neither a kept generation nor a pending staging names, and every stage and
     /// blob temporary no pending staging writes. Answers how many entries it removed.
+    /// `checkpoint` runs once per entry, so the control session can answer a Bind
+    /// between deletions.
     ///
     /// A name this launcher never writes is left where it is; any entry under a name it does
     /// write that nothing keeps goes, whatever kind it is. Every delete is relative to the
     /// open `generations/` or `blobs/` directory and follows no link.
-    pub(crate) fn collect(&mut self, keep: &BTreeSet<[u8; 32]>) -> io::Result<u64> {
+    pub(crate) fn collect(
+        &mut self,
+        keep: &BTreeSet<[u8; 32]>,
+        checkpoint: &mut dyn FnMut(),
+    ) -> io::Result<u64> {
         let mut removed = 0;
         let mut blobs: BTreeSet<[u8; 32]> = self
             .pending
@@ -33,6 +39,7 @@ impl AssetStager {
             .collect();
         if let Some(generations) = opened(&self.generations_dir)? {
             for name in entries(&generations)? {
+                checkpoint();
                 if name.starts_with(".stage-") {
                     // A stage lives within one staging call on this loop: any here was left
                     // by a launcher that stopped in one.
@@ -62,6 +69,7 @@ impl AssetStager {
             .collect();
         if let Some(blob_dir) = opened(&self.blobs_dir)? {
             for name in entries(&blob_dir)? {
+                checkpoint();
                 let kept = if name.starts_with(".part-") {
                     writing.contains(self.blobs_dir.join(&name).as_path())
                 } else if let Some(digest) = digest_named(&name) {

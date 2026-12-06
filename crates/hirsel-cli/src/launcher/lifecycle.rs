@@ -77,6 +77,7 @@ impl<I: Images> Launcher<I> {
             .as_ref()
             .map(|a| a.publish.lock().unwrap_or_else(|e| e.into_inner()));
         let notes = self.apply_admission_notes();
+        let assets = self.asset_keep(roots);
         let mut visited = 0usize;
         let mut checkpoint = || {
             if next && visited.is_multiple_of(64) {
@@ -88,7 +89,12 @@ impl<I: Images> Launcher<I> {
         let removed = self
             .objects
             .collect(roots, admission.as_deref(), &mut checkpoint)
-            .and_then(|objects| Ok(objects + self.collect_assets(roots)?));
+            .and_then(|objects| {
+                let Some(keep) = &assets else {
+                    return Ok(objects);
+                };
+                Ok(objects + self.assets.collect(keep, &mut checkpoint)?)
+            });
         self.collection(Collection::End);
         if !self.session.peer_closed() {
             self.session.extend(notes);
@@ -102,21 +108,18 @@ impl<I: Images> Launcher<I> {
         }
     }
 
-    /// Remove the asset generations and blobs neither `roots`, a child this launcher holds,
-    /// a start waiting on its journal decision, nor a staging since the fence keeps. A root set that is not whole removes nothing.
-    /// A generation digest names no assembly record, so the record sweep keeps nothing more
-    /// for it.
-    fn collect_assets(&mut self, roots: &[Vec<u8>]) -> io::Result<u64> {
+    /// The asset generations a collection keeps: those `roots` name, those a child this
+    /// launcher holds serves, and those a start waiting on its journal decision names. A
+    /// root set that is not whole keeps everything (`None`). A generation digest names no
+    /// assembly record, so the record sweep keeps nothing more for it.
+    fn asset_keep(&mut self, roots: &[Vec<u8>]) -> Option<BTreeSet<[u8; 32]>> {
         let mut keep = BTreeSet::new();
         for root in roots {
-            match <[u8; 32]>::try_from(root.as_slice()) {
-                Ok(root) => drop(keep.insert(root)),
-                Err(_) => return Ok(0),
-            }
+            keep.insert(<[u8; 32]>::try_from(root.as_slice()).ok()?);
         }
         keep.extend(self.supervisor.linked_generations());
         keep.extend(self.journal.offered_generations());
-        self.assets.collect(&keep)
+        Some(keep)
     }
 
     /// Apply the supervisor's decision to the native object handles it names.

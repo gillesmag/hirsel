@@ -244,11 +244,7 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
     use super::{bind_control, objects::AssembledArtifact, stores::Stores};
     use hirsel_core_driver::{AssemblyRecord, code_admission::ObjectKey};
     use hirsel_core_ids::ContentHash;
-    use std::{
-        cell::RefCell,
-        io::{Read, Write},
-        sync::mpsc,
-    };
+    use std::{cell::RefCell, sync::mpsc};
 
     struct PausedSweep {
         stores: Stores,
@@ -278,22 +274,6 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
             }
             self.stores.collect(keep, reserved, checkpoint)
         }
-    }
-
-    fn write_requests(peer: &mut UnixStream, requests: &[Request]) {
-        let mut bytes = Vec::new();
-        for request in requests {
-            write_frame(&mut bytes, request).unwrap();
-        }
-        peer.write_all(&bytes).unwrap();
-    }
-
-    fn read_event(peer: &mut UnixStream) -> Event {
-        let mut length = [0; 4];
-        peer.read_exact(&mut length).unwrap();
-        let mut body = vec![0; u32::from_le_bytes(length) as usize];
-        peer.read_exact(&mut body).unwrap();
-        Event::decode(&body).unwrap()
     }
 
     let dir = tempfile::tempdir().unwrap();
@@ -393,6 +373,116 @@ fn collection_allows_only_the_adjacent_bind_and_joins_before_session_replacement
     assert!(matches!(read_event(&mut successor), Event::Inventory(..)));
     assert_eq!(read_event(&mut successor), Event::Collected(0));
     assert_eq!(read_event(&mut successor), bound);
+}
+
+/// Write `requests` to the control socket in one write.
+fn write_requests(peer: &mut UnixStream, requests: &[Request]) {
+    use std::io::Write as _;
+    let mut bytes = Vec::new();
+    for request in requests {
+        write_frame(&mut bytes, request).unwrap();
+    }
+    peer.write_all(&bytes).unwrap();
+}
+
+/// The next event the launcher wrote to the control socket.
+fn read_event(peer: &mut UnixStream) -> Event {
+    use std::io::Read as _;
+    let mut length = [0; 4];
+    peer.read_exact(&mut length).unwrap();
+    let mut body = vec![0; u32::from_le_bytes(length) as usize];
+    peer.read_exact(&mut body).unwrap();
+    Event::decode(&body).unwrap()
+}
+
+/// A Bind that arrives once the sweep has begun is answered between the asset sweep's
+/// deletions, before the collection ends, though the record sweep never checkpoints
+/// (launch.md "Collect").
+#[test]
+fn a_bind_during_the_sweep_is_answered_before_the_asset_sweep_ends() {
+    use hirsel_core_driver::code_admission::ObjectKey;
+    use std::{cell::RefCell, sync::mpsc};
+
+    /// The default images, whose record sweep never checkpoints, held at its start until
+    /// the peer has written its Bind.
+    struct Gated {
+        scripts: Scripts,
+        gate: RefCell<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+    }
+
+    impl Images for Gated {
+        fn resolve(&self, assembly: [u8; 32]) -> Result<Image, String> {
+            self.scripts.resolve(assembly)
+        }
+
+        fn for_image(&self, digest: [u8; 32]) -> Result<Image, String> {
+            self.scripts.for_image(digest)
+        }
+
+        fn collect(
+            &self,
+            keep: &BTreeSet<[u8; 32]>,
+            reserved: &dyn Fn(ObjectKey) -> bool,
+            checkpoint: &mut dyn FnMut(),
+        ) -> std::io::Result<u64> {
+            if let Some((began, written)) = self.gate.borrow_mut().take() {
+                began.send(()).unwrap();
+                written.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            self.scripts.collect(keep, reserved, checkpoint)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = super::private_dir(dir.path().join("state")).unwrap();
+    let launcher = Launcher::new(&state, Leader, || {
+        Ok(Gated {
+            scripts: images(dir.path(), &[]),
+            gate: RefCell::default(),
+        })
+    })
+    .unwrap();
+    let mut rig = Rig { dir, launcher };
+    let generation = stage_assets(&mut rig, 1, &[("web/page.txt", b"page")]);
+    let staged = state
+        .join("assets/generations")
+        .join(hex::encode(&generation));
+    let socket = state.join("control");
+    rig.launcher
+        .listen(super::bind_control(&socket).unwrap())
+        .unwrap();
+    let mut peer = UnixStream::connect(&socket).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    rig.launcher.turn(Duration::ZERO).unwrap();
+    write_requests(&mut peer, &[Request::CollectBegin]);
+    rig.launcher.turn(Duration::ZERO).unwrap();
+    assert_eq!(read_event(&mut peer), Event::Fenced);
+
+    let (began, begun) = mpsc::channel();
+    let (wrote, written) = mpsc::channel();
+    *rig.launcher.objects.images.gate.borrow_mut() = Some((began, written));
+    write_requests(&mut peer, &[Request::Collect(vec![])]);
+    std::thread::scope(|scope| {
+        let peer = &mut peer;
+        let answers = scope.spawn(move || {
+            begun.recv_timeout(Duration::from_secs(2)).unwrap();
+            write_requests(peer, &[Request::Bind(group(), String::new())]);
+            wrote.send(()).unwrap();
+            read_event(peer)
+        });
+        rig.launcher.turn(Duration::ZERO).unwrap();
+        assert_eq!(
+            answers.join().unwrap(),
+            Event::Bound(group(), String::new()),
+            "the Bind waited for the whole asset sweep"
+        );
+    });
+    let collected = read_event(&mut peer);
+    assert!(
+        matches!(collected, Event::Collected(n) if n > 0),
+        "{collected:?}"
+    );
+    assert!(!staged.exists(), "the asset sweep removed nothing");
 }
 
 /// Stage `files` as attempt `n`, sending each blob the launcher asks for, and answer the
