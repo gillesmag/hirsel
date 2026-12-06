@@ -730,9 +730,10 @@ fn session_admission() {
     let mut rig = rig(&[SLEEP]);
     rig.bind();
     let state = rig.work().join("state");
-    let objects = rig.work().join("objects");
-    fs::create_dir_all(&objects).unwrap();
-    let records = Arc::new(super::objects::Records::open(&objects).unwrap());
+    // Not the rig's `objects`: the rig's image sweep owns that directory.
+    let records = rig.work().join("records");
+    fs::create_dir_all(&records).unwrap();
+    let records = Arc::new(super::objects::Records::open(&records).unwrap());
     let admission = super::Admission::open(
         hirsel_compiler_id::IDENTITY,
         &state,
