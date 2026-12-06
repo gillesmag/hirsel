@@ -7,11 +7,31 @@ pub type JoinToken: codec + send {
     secret_seed: Bytes
 }
 
+// A spent invitation names the one binding it admitted and the answer it gave, so a
+// host that lost the reply presents the same proof again and reads the same receipt.
 pub type InviteRow: codec + send {
     expiry_ms: u64,
     seed_digest: Bytes,
     bucket: bool,
-    spent: bool
+    state: InviteState
+}
+
+pub type InviteState: codec + send = Open | Spent(JoinBinding, JoinReceipt)
+
+// Every field the bearer and host signatures cover besides the invitation itself.
+pub type JoinBinding: codec + key + send {
+    pin: fleet_kernel.roster.Pin,
+    listen: fleet_kernel.roster.Listen,
+    catalog: Bytes,
+    recipient: Bytes
+}
+
+// The controller re-signs the attestation on a replay. Ed25519 draws no randomness,
+// so the replayed `Joined` is byte-identical to the first.
+pub type JoinReceipt: codec + send {
+    node: u64,
+    recovery: Bytes,
+    envelope: Bytes
 }
 
 pub type JoinProof: codec + send {
@@ -126,7 +146,7 @@ fn mint_invite(
                 mut tx,
                 e.0,
                 e.1,
-                InviteRow(expiry_ms: e.2, seed_digest: clone(e.3), bucket: e.4, spent: false),
+                InviteRow(expiry_ms: e.2, seed_digest: clone(e.3), bucket: e.4, state: Open),
             )?
             Ok(true)
         },
@@ -208,7 +228,10 @@ pub fn join_request(
 }
 
 // The token and the host key independently authorize this exact listen address and pin.
-// The controller allocates above the highest durable node, including tombstones.
+// The controller allocates above the highest durable node, including tombstones. A spent
+// invitation answers its own binding again as a read and refuses every other binding.
+// None means the outcome is unknown: the controller sends no verdict, and the host's
+// retry with the same binding reads whatever committed.
 pub fn redeem(
     mut db: store.Db,
     mut hub: host_links.HostLinks,
@@ -216,23 +239,29 @@ pub fn redeem(
     d: Deliveries,
     proof: JoinProof,
     clock: Clock,
-) -> JoinVerdict waits {
+) -> Option[JoinVerdict] waits {
     let P256(point) = std.x509_key.read(proof.certificate) else {
-        return JoinDenied(Invalid)
+        return Some(JoinDenied(Invalid))
     }
     let Ok(pin) = host_links.certificate_pin(proof.certificate) else {
-        return JoinDenied(Invalid)
+        return Some(JoinDenied(Invalid))
     }
     if list.len(proof.catalog) != 32 {
-        return JoinDenied(Invalid)
+        return Some(JoinDenied(Invalid))
     }
     let message = join_message(proof.invitation, pin, proof.listen, proof.catalog, proof.recipient)
     if !ed25519.verify(proof.invitation, message, proof.bearer_signature)
         || !p256.verify(point, message, proof.host_signature) {
-        return JoinDenied(Invalid)
+        return Some(JoinDenied(Invalid))
     }
+    let binding = JoinBinding(
+        pin,
+        listen: proof.listen,
+        catalog: clone(proof.catalog),
+        recipient: clone(proof.recipient),
+    )
     let Ok(reader) = store.reader(db) else {
-        return JoinDenied(StoreFailure)
+        return None
     }
     let invitation_row = match store.get(
         reader,
@@ -241,29 +270,32 @@ pub fn redeem(
         proof.invitation,
     ) {
         Ok(Some(saved)) => saved,
-        Ok(None) => return JoinDenied(Invalid),
-        Error(_) => return JoinDenied(StoreFailure),
+        Ok(None) => return Some(JoinDenied(Invalid)),
+        Error(_) => return None,
     }
-    if invitation_row.spent {
-        return JoinDenied(Spent)
+    if let Spent(bound, receipt) = invitation_row.state {
+        if bound != binding {
+            return Some(JoinDenied(Spent))
+        }
+        return joined(d, binding, receipt, invitation_row.seed_digest)
     }
     if host.wall_ms(clock) >= invitation_row.expiry_ms {
-        return JoinDenied(Expired)
+        return Some(JoinDenied(Expired))
     }
     let mut envelope: Bytes = list.new()
     let mut recovery: Bytes = list.new()
     if list.len(proof.recipient) != 0 && list.len(proof.recipient) != 32 {
-        return JoinDenied(Invalid)
+        return Some(JoinDenied(Invalid))
     }
     if invitation_row.bucket {
         if list.len(proof.recipient) != 32 {
-            return JoinDenied(Invalid)
+            return Some(JoinDenied(Invalid))
         }
         let Some(sealer) = view d.worker_seal else {
-            return JoinDenied(Invalid)
+            return Some(JoinDenied(Invalid))
         }
         let Some(take ciphertext) = worker_envelope(sealer, proof.recipient, clock) else {
-            return JoinDenied(Invalid)
+            return Some(JoinDenied(Invalid))
         }
         envelope = take ciphertext
         recovery = clone(sealer.recovery)
@@ -276,14 +308,13 @@ pub fn redeem(
     )
     let peer: (
         Bytes,
-        fleet_kernel.roster.Pin,
-        fleet_kernel.roster.Listen,
+        JoinBinding,
         Bytes,
         Bytes,
-    ) = (clone(proof.invitation), pin, proof.listen, clone(proof.catalog), clone(proof.recipient))
+    ) = (clone(proof.invitation), clone(binding), take recovery, take envelope)
     let limits = (host.wall_ms(clock), host_links.controller_member_bound(hub))
     if limits.1 == 0 {
-        return JoinDenied(Roster(NotPinned))
+        return Some(JoinDenied(Roster(NotPinned)))
     }
     let ran = store.run(
         mut db,
@@ -292,12 +323,18 @@ pub fn redeem(
         fn(
             mut tx,
             e,
-        ) -> Result[Result[(fleet_kernel.roster.Member, Bytes), JoinError], store.Error] {
+        ) -> Result[
+            Result[(Option[fleet_kernel.roster.Member], JoinReceipt, Bytes), JoinError],
+            store.Error,
+        ] {
             let Some(grant) = store.fetch(tx, e.0.1, e.1.0)? else {
                 return Ok(Error(Invalid))
             }
-            if grant.spent {
-                return Ok(Error(Spent))
+            if let Spent(bound, receipt) = grant.state {
+                if bound != e.1.1 {
+                    return Ok(Error(Spent))
+                }
+                return Ok(Ok((None, clone(receipt), clone(grant.seed_digest))))
             }
             if e.2.0 >= grant.expiry_ms {
                 return Ok(Error(Expired))
@@ -313,16 +350,26 @@ pub fn redeem(
             let Some(node) = int.checked_add(last, 1u64) else {
                 return Ok(Error(Roster(Full)))
             }
-            let row = fleet_kernel.roster.enroll(mut roster, e.2.1, node, e.1.1, e.1.2, None, None)
+            let bound = view e.1.1
+            let row = fleet_kernel.roster.enroll(
+                mut roster,
+                e.2.1,
+                node,
+                bound.pin,
+                bound.listen,
+                None,
+                None,
+            )
             let member = match row {
                 Ok(m) => m,
                 Error(reason) => return Ok(Error(Roster(reason))),
             }
-            store.put(mut tx, e.0.2, node, clone(e.1.3))?
-            if list.len(e.1.4) == 32 {
-                store.put(mut tx, e.0.3, node, clone(e.1.4))?
+            store.put(mut tx, e.0.2, node, clone(bound.catalog))?
+            if list.len(bound.recipient) == 32 {
+                store.put(mut tx, e.0.3, node, clone(bound.recipient))?
             }
             store.cell_set(mut tx, e.0.0, take roster)?
+            let receipt = JoinReceipt(node, recovery: clone(e.1.2), envelope: clone(e.1.3))
             store.put(
                 mut tx,
                 e.0.1,
@@ -331,37 +378,48 @@ pub fn redeem(
                     expiry_ms: grant.expiry_ms,
                     seed_digest: clone(grant.seed_digest),
                     bucket: grant.bucket,
-                    spent: true,
+                    state: Spent(clone(bound), clone(receipt)),
                 ),
             )?
-            Ok(Ok((member, clone(grant.seed_digest))))
+            Ok(Ok((Some(member), receipt, clone(grant.seed_digest))))
         },
     )
     let Ok(Committed(take done)) = take ran else {
-        return JoinDenied(StoreFailure)
+        return None
     }
     if let Error(_) = store.durable(mut db, done.ticket) {
-        return JoinDenied(StoreFailure)
+        return None
     }
     match done.value {
-        Ok((m, digest)) => {
-            if let Error(_) = host_links.install(mut hub, m) {
-                return JoinDenied(StoreFailure)
+        Ok((fresh, receipt, digest)) => {
+            if let Some(m) = fresh {
+                if let Error(_) = host_links.install(mut hub, m) {
+                    return None
+                }
             }
-            let pin_bytes = fleet_kernel.roster.pin_digest(m.pin)
-            let attestation = platform.operator.enrollment_message(
-                m.node,
-                bytebuf.view_inline(pin_bytes, 0, 32),
-                digest,
-                proof.catalog,
-            )
-            match sign_bytes(d.signer, attestation) {
-                Some(take sig) => Joined(m.node, take sig, take recovery, take envelope),
-                None => JoinDenied(StoreFailure),
-            }
+            joined(d, binding, receipt, digest)
         },
-        Error(e) => JoinDenied(e),
+        Error(e) => Some(JoinDenied(e)),
     }
+}
+
+// The attestation is a function of the stored receipt and binding, so the first answer
+// and every replay of it carry the same bytes.
+fn joined(
+    d: Deliveries,
+    binding: JoinBinding,
+    receipt: JoinReceipt,
+    digest: Bytes,
+) -> Option[JoinVerdict] {
+    let pin_bytes = fleet_kernel.roster.pin_digest(binding.pin)
+    let attestation = platform.operator.enrollment_message(
+        receipt.node,
+        bytebuf.view_inline(pin_bytes, 0, 32),
+        digest,
+        binding.catalog,
+    )
+    let signature = sign_bytes(d.signer, attestation)?
+    Some(Joined(receipt.node, take signature, clone(receipt.recovery), clone(receipt.envelope)))
 }
 
 // Only the trusted controller owns this pipe. The launcher accepts one public
@@ -423,11 +481,11 @@ pub fn serve_join(
     clock: Clock,
 ) -> Result[(), JoinError] waits {
     let requests: std.codec.Codec[JoinProof] = std.codec.of()
-    let verdict = match std.codec.decode(requests, raw) {
+    let answered = match std.codec.decode(requests, raw) {
         Ok(take proof) => redeem(mut db, mut hub, cell, d, proof, clock),
-        Error(_) => JoinDenied(Invalid),
+        Error(_) => Some(JoinDenied(Invalid)),
     }
-    if let JoinDenied(StoreFailure) = verdict {
+    let Some(take verdict) = take answered else {
         return Error(StoreFailure)
     }
     let replies: std.codec.Codec[JoinVerdict] = std.codec.of()

@@ -1,6 +1,9 @@
-/// bug: Minting an invitation changes membership, or the same bearer admits two keys.
+/// bug: Minting an invitation changes membership, the same bearer admits two bindings,
+/// or a host whose reply was lost is answered `Spent` for its own binding.
 /// oracle: The public controller command mints two independent tokens. Only redemption
 /// adds a row. A successful host proves the allocated pin on its normal Fleet link.
+/// A spent invitation names one binding: presenting it again, before or after the host
+/// serves, reads back the same `Joined` bytes, and any other binding is `Spent`.
 /// Reuse and expiry keep the durable roster byte-for-byte unchanged.
 @test
 fn fleet_join_token_admits_once(
@@ -74,12 +77,9 @@ fn fleet_join_token_admits_once(
     let mut recipient: Bytes = list.with_capacity(32)
     host.random(random, mut recipient)
     let request = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
-    let Joined(
-        node,
-        attestation,
-        _,
-        _,
-    ) = redeem_request(mut cl, mut peer, clock, random, request) else {
+    let admitted = redeem_request(mut cl, mut peer, clock, random, request)
+    let receipt = verdict_bytes(admitted)
+    let Joined(node, attestation, _, _) = take admitted else {
         fail("the controller refused a new host")
     }
     let pin_bytes = fleet_kernel.roster.pin_digest(pin)
@@ -112,6 +112,17 @@ fn fleet_join_token_admits_once(
         fail("controller did not retain the signed host sealing recipient")
     }
     let installed = roster_image(cl)
+    let retry = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
+    if verdict_bytes(redeem_request(mut cl, mut peer, clock, random, retry)) != receipt
+        || roster_image(cl) != installed {
+        fail("a retry with the spent binding did not read back its receipt")
+    }
+    let mut elsewhere: Bytes = list.with_capacity(32)
+    host.random(random, mut elsewhere)
+    let rebound = option.unwrap(live.join_request(first, key, listen, catalog, elsewhere, random))
+    let JoinDenied(Spent) = redeem_request(mut cl, mut peer, clock, random, rebound) else {
+        fail("a spent invitation admitted a second binding of the same key")
+    }
     let stranger = cluster_key(random)
     let replay = option
         .unwrap(live.join_request(first, stranger, listen, catalog, list.new(), random))
@@ -126,7 +137,7 @@ fn fleet_join_token_admits_once(
     }
     let stale_request = option
         .unwrap(live.join_request(stale, stranger, listen, catalog, list.new(), random))
-    let mut joiner = test_host(clock, random, node, 8, take key, take sock, clone(cl.initial))
+    let mut joiner = test_host(clock, random, node, 8, copy_key(key), take sock, clone(cl.initial))
     let started = host.mono_ns(clock)
     loop {
         move_step(mut cl, clock, random)
@@ -142,6 +153,11 @@ fn fleet_join_token_admits_once(
         check_time(clock, started, "the admitted host did not join")
     }
     let after = roster_image(cl)
+    let late = option.unwrap(live.join_request(first, key, listen, catalog, recipient, random))
+    if verdict_bytes(redeem_request(mut cl, mut peer, clock, random, late)) != receipt
+        || roster_image(cl) != after {
+        fail("a retry after the host served changed its receipt or the roster")
+    }
     let stale_token = option.unwrap(live.join_token(stale))
     while host.wall_ms(clock) < stale_token.expiry_ms {
         move_step(mut cl, clock, random)
@@ -166,6 +182,13 @@ fn roster_image(cl: MoveCluster) -> Bytes waits {
     let mut image: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut image, current))
     image
+}
+
+fn verdict_bytes(verdict: live.JoinVerdict) -> Bytes {
+    let co: std.codec.Codec[live.JoinVerdict] = std.codec.of()
+    let mut encoded: Bytes = list.new()
+    result.unwrap(std.codec.encode(co, mut encoded, verdict))
+    encoded
 }
 
 fn redeem_request(

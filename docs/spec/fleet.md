@@ -616,7 +616,8 @@ can request local founder placement, which also verifies its Catalog attestation
   occupied node, then the most remaining capacity, then the lowest node ID. A move
   excludes the current holder and follows the fenced head protocol.
 - **Minting a token.** `hirsel fleet invite --state DIR [--expires-at UNIX_MS]
-  [--json]` prints a single-use token. Minting leaves the roster unchanged.
+  [--json]` prints a single-use token: it admits one binding, and presenting that
+  binding again reads back the same enrollment. Minting leaves the roster unchanged.
 - **Founding one host.** On first startup, `hirsel up` runs the local controller as node 1.
   The service stores its P-256 link identity and Ed25519 assignment key under
   `/var/lib/hirsel/identity`. Its controller records the roster in a Directory Store under
@@ -1008,8 +1009,15 @@ the token and its own link key over the requested pin, listen address and catalo
 attestation public key. The trusted join helper reads that key from the local
 operator socket. The controller commits the consumed invitation, new roster row and
 attestation key for that node in one transaction
-before returning the node ID. IDs increase past revoked nodes. Invalid proofs, expired
-tokens and spent tokens leave membership unchanged. The controller stores the public
+before returning the node ID. The consumed invitation records its binding (the host's
+pin, listen address, catalog attestation key and sealing recipient) and the node,
+recovery key and envelope it returned. A proof of the same binding is answered again
+from that record as a read, with an identical signed enrollment, even after expiry, so
+a host whose reply was lost retries with the same token. A proof of any other binding
+is refused as spent. IDs increase past revoked nodes. Invalid proofs, expired tokens
+and spent tokens leave membership unchanged. When the controller cannot make its
+answer durable after the commit, it sends no verdict and the host exits 75 with the
+outcome unknown. The controller stores the public
 invitation verifier. Neither the bearer secret nor bucket credentials enter the roster.
 The host catalog pins the public seed and the allocated node (RUNNER-SPEC §14.12.1).
 
