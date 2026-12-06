@@ -60,7 +60,7 @@ selects seeds and reports each round separately.
 ## Scripted plans
 
 ```hirsel
-pub type Script: send { tail_seed: u64, streams: List[List[u64]] }
+pub type Script: send { tail: Option[u64], streams: List[List[u64]] }
 pub fn script_gen(providers: u64, max_draws: u64) -> prop.Gen[Script]
 pub fn plan_from(s: Script, provider: u64) -> Plan
 ```
@@ -68,10 +68,20 @@ pub fn plan_from(s: Script, provider: u64) -> Plan
 Build a `Script` by hand or generate it with `script_gen`. Construct one plan
 per provider at setup, using a stable zero-based provider ID. `plan_from`
 copies the prefix at that index into the plan. An empty or missing prefix
-starts directly at the tail. The tail starts at the SplitMix64 finalizer of
-`s.tail_seed ^ provider`, using the finalizer without its state increment.
-The first tail draw increments that state by `0x9e3779b97f4a7c15` before
-applying the finalizer. Consuming the prefix leaves the tail state untouched.
+starts directly at the tail. With `tail: Some(seed)` the tail starts at the
+SplitMix64 finalizer of `seed ^ provider`, using the finalizer without its
+state increment. The first tail draw increments that state by
+`0x9e3779b97f4a7c15` before applying the finalizer. Consuming the prefix
+leaves the tail state untouched. With `tail: None`, a quiet tail, every draw
+past the prefix is the word 0.
+
+`script_gen` scripts every prefix in full, up to `max_draws` words, and
+gives a fresh case a quiet tail. Every draw a law makes within `max_draws`
+is therefore a recorded word: shrinking lowers it toward 0 or removes it,
+and a removed draw becomes 0. A law whose fault sites read index 0 as "no
+fault" shrinks to the words of the draws its failure needs, and a failure
+that needs none shrinks to empty prefixes. Size `max_draws` to the most
+draws a provider makes.
 The order in which providers run has no effect on their individual streams.
 
 For a scripted plan and positive `n`, `pick` consumes one word `w` and returns
@@ -163,9 +173,12 @@ target index `i` at arity `n`, it finds the least word `w` satisfying
 therefore change a word's outcome.
 
 The first failure returns the concrete `Script`, original case index, and
-world seed. `script_tape(mut out, s, providers, max_draws)` appends a
-script's words and continuations for `script_gen` with the same provider
-count and prefix limit, reserving their whole length before the first write. Use that tape
+world seed. `script_tape(mut out, s, providers, max_draws)` appends the
+words and continuations `script_gen` with the same provider count and prefix
+limit reads to make the same first `max_draws` draws per provider as `s`,
+reserving their whole length before the first write. A seeded tail's words
+are materialized into each prefix up to `max_draws`, so shrinking from that
+tape lowers and removes the draws the failing run made. Use that tape
 with [fixed-input task shrinking](../prop.md#scripted-simulation) and retain
 the campaign's simulation seed and failure index. The campaign explores only
 draws the law observes. Fixed faults and scheduler choices remain part of

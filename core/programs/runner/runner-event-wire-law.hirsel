@@ -283,7 +283,7 @@ fn event_law_net(take args: (Served[NetOp], Clock, Tasks, Net)) waits {
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
     let mut plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 0u64, streams: take streams),
+        std.sim.world.Script(tail: Some(0u64), streams: take streams),
         0u64,
     )
     let _ = std.sim.net.serve(tasks, link, network, mut plan, time, take port)

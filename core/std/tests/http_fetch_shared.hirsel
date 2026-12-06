@@ -14,7 +14,7 @@ fn serve_net(take job: (Served[NetOp], Net, Clock, Tasks)) waits {
         .net
         .new(std.sim.net.Config(queue_bytes: 32768, fragment_bytes: 32768, latency_ns: 0))
     let mut plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 0, streams: list.new()),
+        std.sim.world.Script(tail: Some(0), streams: list.new()),
         0,
     )
     let _ = std.sim.net.serve(tasks, root, network, mut plan, c, take port)

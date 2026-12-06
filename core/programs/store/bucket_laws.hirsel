@@ -1100,7 +1100,7 @@ fn bucket_request_counts(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     words[0] = 0
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
-    let plan = std.sim.world.plan_from(std.sim.world.Script(tail_seed: 1, streams: take streams), 0)
+    let script = std.sim.world.Script(tail: Some(1), streams: take streams)
     let mut holds: List[s3.sim.Hold] = list.new()
     list.push(
         mut holds,
@@ -1116,7 +1116,7 @@ fn bucket_request_counts(c: Clock, tasks: Tasks) -> Result[(), Error] waits {
     let mut sim_spec = s3.bucket.spec(1)
     sim_spec.faults = take faults
     sim_spec.holds = take holds
-    sim_spec.plan = take plan
+    sim_spec.plan = std.sim.world.plan_from(script, 0)
     let sim = s3.bucket.start(tasks, c, take sim_spec)
     let mut client = bucket_law_client_lanes(sim, tasks, "s3.test", 1, true, 1)?
     let monitor = s3.request_monitor(client)

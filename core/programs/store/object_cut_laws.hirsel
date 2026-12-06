@@ -437,7 +437,7 @@ fn bucket_test_m2_multipart_restart(c: Clock, tasks: Tasks) -> Result[(), Error]
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take draws)
     let plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 54, streams: take streams),
+        std.sim.world.Script(tail: Some(54), streams: take streams),
         0,
     )
     let mut sim_spec = s3.bucket.spec(54)
@@ -1478,7 +1478,7 @@ fn object_conflict_sim(
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take words)
     let plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: seed, streams: take streams),
+        std.sim.world.Script(tail: Some(seed), streams: take streams),
         0,
     )
     let mut spec = s3.bucket.spec(seed)

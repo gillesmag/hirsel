@@ -227,7 +227,7 @@ fn q5_fixture(
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take words)
     let plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: seed, streams: take streams),
+        std.sim.world.Script(tail: Some(seed), streams: take streams),
         0,
     )
     let mut holds: List[s3.sim.Hold] = list.with_capacity(1)

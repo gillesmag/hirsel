@@ -276,7 +276,7 @@ fn st_cut(mode: u64, sectors: u64) -> std.sim.world.Plan {
     }
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
-    std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0, streams: take streams), 0)
+    std.sim.world.plan_from(std.sim.world.Script(tail: Some(0), streams: take streams), 0)
 }
 
 // Checks the Torn receipt of `hit` against the cut's mode. Returns whether
@@ -589,7 +589,7 @@ fn nc_cut(only: Option[u64], total: u64) -> std.sim.world.Plan {
     }
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
-    std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0, streams: take streams), 0)
+    std.sim.world.plan_from(std.sim.world.Script(tail: Some(0), streams: take streams), 0)
 }
 
 // One mount of `image` with EIO scripted at `site`: open, then a checkpoint.

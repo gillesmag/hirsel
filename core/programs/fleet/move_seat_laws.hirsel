@@ -12,7 +12,7 @@ type SeatStreamNet: send {
 fn serve_seat_streams(take setup: SeatStreamNet) waits {
     let SeatStreamNet(port: take port, network, clock, tasks) = take setup
     let mut plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 9272, streams: list.new()),
+        std.sim.world.Script(tail: Some(9272), streams: list.new()),
         4,
     )
     let mut links = std
@@ -865,7 +865,7 @@ fn run_move_seats(
         drop(take doomed)
         let mut image = unmount_seat_disk(take b_disk)
         let mut crash = std.sim.world.plan_from(
-            std.sim.world.Script(tail_seed: 9272, streams: list.new()),
+            std.sim.world.Script(tail: Some(9272), streams: list.new()),
             7,
         )
         std.sim.fs.crash(mut image, mut crash)

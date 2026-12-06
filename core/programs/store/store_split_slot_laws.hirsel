@@ -200,7 +200,7 @@ fn ss_cut(keep: bool) -> std.sim.world.Plan {
     list.push(mut words, 0u64)
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
-    std.sim.world.plan_from(std.sim.world.Script(tail_seed: 0, streams: take streams), 0)
+    std.sim.world.plan_from(std.sim.world.Script(tail: Some(0), streams: take streams), 0)
 }
 
 // A closed store holding SS_ROWS acknowledged rows after `rounds` cuts.

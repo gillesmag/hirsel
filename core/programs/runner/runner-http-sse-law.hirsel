@@ -1206,7 +1206,7 @@ fn sse_law_sim_net(take job: SseLawProvider) waits {
     list.fill(mut draws, 512u64, 18446744073709551615u64)
     let mut streams: List[List[u64]] = list.with_capacity(1u64)
     list.push(mut streams, take draws)
-    let script = std.sim.world.Script(tail_seed: 0u64, streams: take streams)
+    let script = std.sim.world.Script(tail: Some(0u64), streams: take streams)
     let mut plan = std.sim.world.plan_from(script, 0u64)
     let _ = std.sim.net.serve(tasks, network, std.sim.net.new(config), mut plan, clock, take port)
 }

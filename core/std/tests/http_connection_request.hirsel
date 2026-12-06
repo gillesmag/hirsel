@@ -21,7 +21,7 @@ fn serve_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net, u64)) waits 
     list.fill(mut draws, draw_count, 18446744073709551615u64)
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take draws)
-    let mut plan = sim.world.plan_from(sim.world.Script(tail_seed: 0, streams: take streams), 0)
+    let mut plan = sim.world.plan_from(sim.world.Script(tail: Some(0), streams: take streams), 0)
     let _ = sim.net.serve(tasks, network, sim.net.new(config), mut plan, clock, take port)
 }
 

@@ -64,7 +64,7 @@ fn elect_spec(take holds: List[s3.sim.Hold]) -> s3.bucket.Spec {
     let mut spec = s3.bucket.spec(9341)
     spec
         .plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 9341, streams: list.new()),
+        std.sim.world.Script(tail: Some(9341), streams: list.new()),
         3,
     )
     spec.cut = Some(s3.sim.Cut(after: 0xffffffffffffffffu64, apply: false, spare: spare_address()))

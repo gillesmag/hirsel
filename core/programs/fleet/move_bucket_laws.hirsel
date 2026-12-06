@@ -101,7 +101,7 @@ fn claim_bucket_spec(target: Option[u64]) -> s3.bucket.Spec {
     let mut spec = s3.bucket.spec(9272)
     spec
         .plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 9272, streams: list.new()),
+        std.sim.world.Script(tail: Some(9272), streams: list.new()),
         3,
     )
     if let Some(n) = target {

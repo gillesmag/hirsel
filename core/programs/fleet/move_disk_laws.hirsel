@@ -52,7 +52,7 @@ fn seat_disk(tasks: Tasks, time: Clock, take image: std.sim.fs.Fs, site: u64) ->
         receipts,
     ): (Sender[std.sim.world.Receipt], Receiver[std.sim.world.Receipt]) = channel.new(32)
     let plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 9272, streams: list.new()),
+        std.sim.world.Script(tail: Some(9272), streams: list.new()),
         site,
     )
     let server = task.spawn(

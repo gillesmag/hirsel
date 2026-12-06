@@ -29,9 +29,10 @@ REPLAY_VERDICT = re.compile(r"^replay: (\S+)", re.MULTILINE)
 HISTORY_ANOMALY = re.compile(r"sim\.history violation seed=\d+ class=([a-z-]+) expected=")
 BOUNDED_PROGRESS_SITE = re.compile(r'^Fail\("bounded progress: .*"\) at (\S+)$', re.MULTILINE)
 # A seeded law that draws a std.sim.world Script through std.prop reports the
-# shrunk Script and the token that replays it (std@1/prop.hirsel `report`).
+# shrunk Script (its tail a seed or `quiet`) and the token that replays it
+# (std@1/prop.hirsel `report`).
 FALSIFIED = re.compile(r'prop: falsified: (?:sim seed \d+; )?reproduce: prop\.replay\(cfg, \\?"([A-Za-z0-9+/=]+)\\?"\); '
-                       r'after \d+ cases, (\d+) shrinks: (Script\((\d+), \[([\d, \[\]]*)\]\))')
+                       r'after \d+ cases, (\d+) shrinks: (Script\((\d+|quiet), \[([\d, \[\]]*)\]\))')
 # A raw coverage file's header is finished once its end mark is written
 # (docs/coverage.md, "The raw file"); a run killed before then is unobserved.
 RAW_MAGIC, RAW_END_MARK = b"HIRSELCV", 0x45444F4E

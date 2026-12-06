@@ -386,7 +386,7 @@ fn torn_write(
     }
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
-    let mut cut = sim.world.plan_from(sim.world.Script(tail_seed: 0, streams: take streams), 0)
+    let mut cut = sim.world.plan_from(sim.world.Script(tail: Some(0), streams: take streams), 0)
     sim.fs.crash(mut image, mut cut)
     let mut torn: List[sim.world.Receipt] = list.new()
     sim.fs.torn_writes(image, mut torn)

@@ -492,7 +492,7 @@ fn sim_script_monotone_pick_seeded(seed: u64) -> bool {
     list.push(mut words, 0xffffffffffffffff)
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take words)
-    let s = sim.world.Script(tail_seed: 0, streams: take streams)
+    let s = sim.world.Script(tail: Some(0), streams: take streams)
     let mut plan = sim.world.plan_from(s, 0)
     let expected: Inline[u64, 4] = [0, 0, 1, 2]
     for index in expected {
@@ -506,7 +506,7 @@ fn sim_script_monotone_pick_seeded(seed: u64) -> bool {
     let mut draws: List[List[u64]] = list.new()
     list.push(mut draws, take stream)
     let mut generated = sim.world.plan_from(
-        sim.world.Script(tail_seed: seed, streams: take draws),
+        sim.world.Script(tail: Some(seed), streams: take draws),
         0,
     )
     sim.world.pick(mut generated, 8) == (word >> 61)
@@ -564,7 +564,7 @@ fn sim_script_provider_isolation(tasks: Tasks) -> bool waits {
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take first)
     list.push(mut streams, take second)
-    let s = sim.world.Script(tail_seed: 0, streams: take streams)
+    let s = sim.world.Script(tail: Some(0), streams: take streams)
     script_servers(tasks, s, 1, 2) == ((1, 1, 7), (2, 4, 5))
         && script_servers(tasks, s, 2, 1) == ((2, 1, 7), (1, 4, 5))
 }
@@ -579,7 +579,7 @@ fn sim_script_provider_isolation_seeded(tasks: Tasks, seed: u64) -> bool waits {
     let mut streams: List[List[u64]] = list.new()
     list.push(mut streams, take first)
     list.push(mut streams, take second)
-    let s = sim.world.Script(tail_seed: seed, streams: take streams)
+    let s = sim.world.Script(tail: Some(seed), streams: take streams)
     let ((t0, p0, tail0), (t1, p1, tail1)) = script_servers(tasks, s, 1, 2)
     let reversed = script_servers(tasks, s, 2, 1)
     t0 == 1

@@ -1530,7 +1530,7 @@ fn rebind_clock(take input: sim.world.World) waits {
 
 fn rebind_link(take input: RebindLink) waits {
     let RebindLink(port: take port, clock, network: take network, tasks, root) = take input
-    let mut plan = sim.world.plan_from(sim.world.Script(tail_seed: 0, streams: list.new()), 0)
+    let mut plan = sim.world.plan_from(sim.world.Script(tail: Some(0), streams: list.new()), 0)
     let _ = sim.net.serve(tasks, root, network, mut plan, clock, take port)
 }
 

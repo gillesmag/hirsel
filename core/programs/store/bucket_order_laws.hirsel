@@ -234,7 +234,7 @@ fn bucket_ack_fixture(tasks: Tasks, c: Clock, seed: u64) -> s3.bucket.Bucket wai
     }
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take words)
-    let tape = std.sim.world.Script(tail_seed: seed, streams: take streams)
+    let tape = std.sim.world.Script(tail: Some(seed), streams: take streams)
     let mut spec = s3.bucket.spec(seed)
     spec.faults = take faults
     spec.plan = std.sim.world.plan_from(tape, 0)

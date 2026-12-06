@@ -20,12 +20,16 @@ pub opaque type Plan: send {
 
 type Draws: send {
     words: List[u64],
-    next: u64
+    next: u64,
+    // Draws past the prefix are 0 rather than tail words.
+    quiet: bool
 }
 
-/// Prefixes indexed by provider, followed by independent SplitMix64 tails.
+/// Prefixes indexed by provider, each followed by its tail: an independent
+/// SplitMix64 stream from `Some(seed)`, or with `None` (a quiet tail) the
+/// word 0, which picks index 0, at every draw past the prefix.
 pub type Script: send {
-    tail_seed: u64,
+    tail: Option[u64],
     streams: List[List[u64]]
 }
 
@@ -147,12 +151,16 @@ pub fn plan_from(s: Script, provider: u64) -> Plan {
     } else {
         list.new()
     }
+    let (state, quiet) = match s.tail {
+        Some(seed) => (mix(seed ^ provider), false),
+        None => (0, true),
+    }
     Plan(
-        state: mix(s.tail_seed ^ provider),
+        state,
         faults: map.new(),
         writes: no_write_faults(),
         rest: RestFaults(rot: 0),
-        scripted: Some(Draws(words: take words, next: 0)),
+        scripted: Some(Draws(words: take words, next: 0, quiet)),
     )
 }
 
@@ -162,7 +170,10 @@ fn show_word(word: u64, mut out: String) {
 
 pub fn show_script(s: Script, mut out: String) {
     string.push(mut out, "Script(")
-    show_word(s.tail_seed, mut out)
+    match s.tail {
+        Some(seed) => show_word(seed, mut out),
+        None => string.push(mut out, "quiet"),
+    }
     string.push(mut out, ", [")
     for i in 0u64 .. list.len(s.streams) {
         if i != 0 {
@@ -181,14 +192,51 @@ pub fn show_script(s: Script, mut out: String) {
     string.push(mut out, "])")
 }
 
-/// Generates a tail seed and one shrinkable prefix per provider.
+// One provider's prefix: a continue flag and a word per draw. A fresh case
+// always continues, so it scripts all max_draws words; shrinking a flag to 0
+// ends the prefix there.
+fn prefix_words(mut s: prop.Source, max_draws: u64) -> List[u64] {
+    let mut words: List[u64] = list.with_capacity(max_draws)
+    for _ in 0u64 .. max_draws {
+        let next = prop.span(
+            mut s,
+            1,
+            fn(mut src: prop.Source) -> Option[u64] {
+                if !prop.weighted(mut src, 1, 1) {
+                    return None
+                }
+                Some(prop.word(mut src))
+            },
+        )
+        match next {
+            Some(word) => list.push(mut words, word),
+            None => break,
+        }
+    }
+    take words
+}
+
+/// Generates one shrinkable prefix of up to `max_draws` words per provider
+/// and a quiet tail. A fresh case scripts all `max_draws` words of every
+/// prefix, so each draw within `max_draws` is a recorded word that shrinking
+/// can lower to 0 or remove, and a removed draw becomes 0. A random tail is
+/// outside the generator's domain: a shrink could otherwise trade the draws
+/// a failure needs for a tail seed that happens to fail too.
 pub fn script_gen(providers: u64, max_draws: u64) -> prop.Gen[Script] {
     prop.make(
         fn(mut s: prop.Source) -> Script {
-            let tail_seed = prop.word(mut s)
-            let words = prop.list_of(prop.make(prop.word, show_word), 0, max_draws)
-            let streams = prop.list_of(take words, providers, providers)
-            Script(tail_seed, streams: prop.draw(mut s, streams))
+            let mut streams: List[List[u64]] = list.with_capacity(providers)
+            for _ in 0u64 .. providers {
+                let words = prop.span(
+                    mut s,
+                    2,
+                    fn(mut src: prop.Source) -> List[u64] {
+                        prefix_words(mut src, max_draws)
+                    },
+                )
+                list.push(mut streams, take words)
+            }
+            Script(tail: None, streams: take streams)
         },
         show_script,
     )
@@ -196,7 +244,11 @@ pub fn script_gen(providers: u64, max_draws: u64) -> prop.Gen[Script] {
 
 fn scripted_word(mut scripted: Draws, mut state: u64) -> u64 noalloc {
     if scripted.next >= list.len(scripted.words) {
-        return draw(mut state)
+        return if scripted.quiet {
+            0
+        } else {
+            draw(mut state)
+        }
     }
     let word = scripted.words[scripted.next]
     scripted.next += 1
@@ -995,23 +1047,34 @@ pub fn campaign(
     )
 }
 
-/// Appends the words and list continuations consumed by script_gen, reserved
-/// before the first write.
+/// Appends the tape `script_gen(providers, max_draws)` reads to generate a
+/// Script that makes the same first `max_draws` draws per provider as `s`,
+/// reserved before the first write. A seeded tail's words are materialized
+/// into each prefix up to `max_draws`, so shrinking that tape lowers and
+/// removes the draws `s` actually made.
 pub fn script_tape(mut out: List[u64], s: Script, providers: u64, max_draws: u64) {
     assert(list.len(s.streams) == providers)
-    let mut len = 1u64
-    for stream in s.streams {
-        assert(list.len(stream) <= max_draws)
-        len += 2 * list.len(stream)
-            + if list.len(stream) < max_draws {
+    let mut streams: List[List[u64]] = list.with_capacity(providers)
+    let mut len = 0u64
+    for provider in 0u64 .. providers {
+        let mut words: List[u64] = clone(s.streams[provider])
+        assert(list.len(words) <= max_draws)
+        if let Some(seed) = s.tail {
+            let mut state = mix(seed ^ provider)
+            while list.len(words) < max_draws {
+                list.push(mut words, draw(mut state))
+            }
+        }
+        len += 2 * list.len(words)
+            + if list.len(words) < max_draws {
                 1
             } else {
                 0
             }
+        list.push(mut streams, take words)
     }
     list.reserve(mut out, len)
-    list.push(mut out, s.tail_seed)
-    for stream in s.streams {
+    for stream in streams {
         for word in stream {
             list.push(mut out, 1)
             list.push(mut out, word)

@@ -67,7 +67,7 @@ fn open_seat_fleet(
             stats: latest.handle(stats),
         ))
     }
-    let script = std.sim.world.Script(tail_seed: 9272, streams: take streams)
+    let script = std.sim.world.Script(tail: Some(9272), streams: take streams)
     let (
         udp,
         take provider,

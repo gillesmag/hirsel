@@ -782,15 +782,15 @@ fn script_wakes_at_wrong_tick(take trial: Case[sim.world.Script, ()]) -> Result[
     let driver = task.spawn(trial.tasks, bytes 65536, take world, drive_script_clock)
     host.sleep_until(time, at)
     result.unwrap(task.join(take driver))
-    if host.mono_ns(time) == 0xb7219997 {
-        Error(string.from("woke at tick 0xb7219997"))
+    if host.mono_ns(time) == 0x16d0078c {
+        Error(string.from("woke at tick 0x16d0078c"))
     } else {
         Ok(())
     }
 }
 
-// PCG(1, 0) supplies three prefix words. The first is 0xb7219997bcc14af2,
-// so the first pick at bound 2^32 is 0xb7219997 and the other words can go.
+// PCG(1, 0) supplies the continue flags and three prefix words. The first
+// word is 0x16d0078c4a605356, so the first pick at bound 2^32 is 0x16d0078c and the other words can go.
 // expect: run prop_tasks_script_shrink_replay(tasks) = true
 fn prop_tasks_script_shrink_replay(tasks: Tasks) -> bool waits {
     prop_tasks_script_shrink_replay_case(tasks, None)
@@ -823,7 +823,7 @@ fn prop_tasks_script_shrink_replay_case(tasks: Tasks, seed: Option[u64]) -> bool
     let Some((take shrunk, _)) = generate(c, g, index, Some(take values)) else {
         return false
     }
-    if list.len(shrunk.streams[0]) != 1 || smallest.message != "woke at tick 0xb7219997" {
+    if list.len(shrunk.streams[0]) != 1 || smallest.message != "woke at tick 0x16d0078c" {
         return false
     }
     c.seed = 2
@@ -838,6 +838,35 @@ fn prop_tasks_script_shrink_replay_case(tasks: Tasks, seed: Option[u64]) -> bool
     false
 }
 
+fn third_pick_nonzero(take trial: Case[sim.world.Script, ()]) -> Result[(), String] {
+    let mut unrelated = sim.world.plan_from(trial.value, 0)
+    let mut plan = sim.world.plan_from(trial.value, 1)
+    let _ = sim.world.pick(mut unrelated, 4)
+    let _ = sim.world.pick(mut plan, 4)
+    let _ = sim.world.pick(mut plan, 4)
+    if sim.world.pick(mut plan, 4) != 0 {
+        Error(string.from("third pick nonzero"))
+    } else {
+        Ok(())
+    }
+}
+
+// bug: a failing script_gen Script shrinks to empty prefixes, because the
+// draws its failure needs come from a random tail the shrinker cannot see.
+// oracle: provider 1's third pick at arity 4 is the one draw the failure
+// needs. The least word picking a nonzero index at arity 4 is 2^62, and
+// the two earlier words must stay (as 0) to keep it third.
+// expect: run prop_tasks_script_names_draw(tasks) = true
+fn prop_tasks_script_names_draw(tasks: Tasks) -> bool waits {
+    let mut c = config()
+    c.edge_cases = 0
+    let g = sim.world.script_gen(2, 4)
+    let Falsified(smallest) = search_tasks(tasks, (), c, g, third_pick_nonzero) else {
+        return false
+    }
+    smallest.rendered == "Script(quiet, [[], [0, 0, 4611686018427387904]])"
+}
+
 fn pilot_seed_script(seed: u64) -> sim.world.Script {
     let mut random = rand.new(seed, 0)
     let mut streams: List[List[u64]] = list.new()
@@ -846,7 +875,7 @@ fn pilot_seed_script(seed: u64) -> sim.world.Script {
         list.push(mut words, rand.next(mut random))
         list.push(mut streams, take words)
     }
-    sim.world.Script(tail_seed: seed, streams: take streams)
+    sim.world.Script(tail: Some(seed), streams: take streams)
 }
 
 fn pilot_rare(take run: sim.world.ScriptRun) -> (bool, sim.world.Feedback) {
@@ -904,11 +933,16 @@ fn sim_script_campaign_fixed_replay(tasks: Tasks) -> bool waits {
     let Some((round_trip, recorded)) = generate(settings, g, 48, prefix) else {
         return false
     }
-    let mut original = string.new()
-    sim.world.show_script(hit.script, mut original)
-    let mut decoded = string.new()
-    sim.world.show_script(round_trip, mut decoded)
-    if !consumed(recorded, input) || original != decoded {
+    // The tape materializes the hit's seeded tail behind each one-word prefix.
+    let mut tail = sim.world.plan_from(hit.script, 0)
+    let _ = sim.world.pick(mut tail, 2)
+    let second = sim.world.pick(mut tail, 0xffffffffffffffff)
+    let (expected, _) = int.mul_wide(round_trip.streams[0][1], 0xffffffffffffffff)
+    if !consumed(recorded, input)
+        || round_trip.tail != None
+        || round_trip.streams[0][0] != hit.script.streams[0][0]
+        || round_trip.streams[1][0] != hit.script.streams[1][0]
+        || second != expected {
         return false
     }
     let minimized_case = shrink_tasks_from(tasks, (), settings, g, pilot_fixed_rare, 48, input)

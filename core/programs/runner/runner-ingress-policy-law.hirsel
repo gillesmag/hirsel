@@ -298,7 +298,7 @@ fn ingress_coalesced_net(take job: (Served[NetOp], Clock, Tasks, Net)) waits {
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take draws)
     let mut plan = std.sim.world.plan_from(
-        std.sim.world.Script(tail_seed: 0, streams: take streams),
+        std.sim.world.Script(tail: Some(0), streams: take streams),
         0,
     )
     let _ = std.sim.net.serve(tasks, network, std.sim.net.new(config), mut plan, clock, take port)

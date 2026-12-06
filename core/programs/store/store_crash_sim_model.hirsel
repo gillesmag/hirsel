@@ -638,5 +638,5 @@ fn csim_kill_crash_plan(world_seed: u64, epoch: u64, at_kill_point: bool) -> std
     list.push(mut words, 0xffffffffffffffffu64)
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take words)
-    std.sim.world.plan_from(std.sim.world.Script(tail_seed: seed, streams: take streams), 0)
+    std.sim.world.plan_from(std.sim.world.Script(tail: Some(seed), streams: take streams), 0)
 }

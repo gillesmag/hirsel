@@ -2215,7 +2215,7 @@ fn response_network(take input: (Served[NetOp], Clock, Tasks, Net)) waits {
     list.fill(mut draws, 128, 18446744073709551615u64)
     let mut streams: List[List[u64]] = list.with_capacity(1)
     list.push(mut streams, take draws)
-    let script = sim.world.Script(tail_seed: 0, streams: take streams)
+    let script = sim.world.Script(tail: Some(0), streams: take streams)
     let mut plan = sim.world.plan_from(script, 0)
     let _ = sim.net.serve(tasks, network, sim.net.new(config), mut plan, clock, take port)
 }
