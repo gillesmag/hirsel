@@ -1196,6 +1196,7 @@ fn prep_pending(
         retry_count: 0u64,
         ack_old: false,
         ack_new: false,
+        selection_deadline_ns: None,
     )
     let mut v = vol_read(h, name)
     v.cut = Some(cut)

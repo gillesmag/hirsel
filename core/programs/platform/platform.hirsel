@@ -299,6 +299,8 @@ type Cut {
     // Ends withheld while `held` was true; acknowledged only after `CutoverAck` commits.
     ack_old: bool,
     ack_new: bool,
+    // Monotonic deadline for Fleet to sign a withheld candidate archive selection.
+    selection_deadline_ns: Option[u64],
 }
 
 type Vol {
@@ -1476,6 +1478,7 @@ pub fn tick(mut h: Host, now: Now) -> List[launcher.Request] waits {
         }
     }
     link_due(mut h, now.mono_ns, mut out)
+    expire_archive_selections(mut h, now, mut out)
     expire_admissions(mut h, now.wall_ms, mut out)
     publish_expire(mut h, now.wall_ms, mut out)
     due_wakes(mut h, now, mut out)

@@ -76,6 +76,7 @@ fn defer_cut(
 ) {
     let mut cut = take pending_cut
     cut.pending = take decision
+    cut.selection_deadline_ns = None
     cut.retry_count = int.saturating_add(cut.retry_count, 1u64)
     cut
         .retry_at = Some(int.saturating_add(

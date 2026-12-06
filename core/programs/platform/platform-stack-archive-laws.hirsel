@@ -13,13 +13,16 @@ const STACK_ARCHIVE_INSPECTIONS: u64 = 10
 // Every lifecycle inspection finds no lifecycle rule under the root's archive prefix.
 fn stack_archive_provider(take env: (Listener, Clock)) waits {
     let (take incoming, clock) = take env
+    stack_archive_provider_n((take incoming, clock, STACK_ARCHIVE_INSPECTIONS))
+}
+
+fn stack_archive_provider_n(take env: (Listener, Clock, u64)) waits {
+    let (take incoming, clock, expected) = take env
     let mut listener = take incoming
-    for inspected in 0u64 .. STACK_ARCHIVE_INSPECTIONS {
+    for inspected in 0u64 .. expected {
         let until = At(clock, std.clock.deadline_after_ms(host.mono_ns(clock), 1000u64))
         let Ok((take socket, _)) = host.accept(mut listener, until) else {
-            fail(
-                "the provider answered \(inspected) of \(STACK_ARCHIVE_INSPECTIONS) lifecycle inspections",
-            )
+            fail("the provider answered \(inspected) of \(expected) lifecycle inspections")
         }
         let (take input, take tx) = net.split(take socket)
         let mut output = take tx
@@ -635,6 +638,515 @@ fn stack_pitr_roots_keep_their_archive_across_releases(
         first += 10u64
         conn += 1u64
     }
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+type SingleArchiveRig {
+    fx: Rig,
+    clock: Clock,
+    network: Net,
+    rights: operator.ArchiveCatalogRights,
+    cfg: Settings,
+    peer: Task[()],
+    sim: Task[()],
+    time: Task[()],
+    intent: ArchiveIntent,
+    installed: Bytes,
+}
+
+fn stack_archive_single_begin(r: Rig, req_num: u64, days: Option[u32]) -> operator.Ask waits {
+    let mut spec = registration("control", "archive-control")
+    spec.pitr_days = days
+    spec.desired = stack_archive_desired("control", days)
+    BeginAsk(
+        request_id(req_num),
+        must(subject_of(r.h, "control"), "existing root"),
+        AttestedBegin(image_three()),
+        list.new(),
+        list.new(),
+        take spec,
+        false,
+    )
+}
+
+fn stack_archive_single_root(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+    expected_inspections: u64,
+) -> SingleArchiveRig waits {
+    let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
+    let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
+    let (network, take port) = provide.net(bytes 65536u64)
+    let sim = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        InspectionNetwork(port: take port, network, clock, tasks),
+        serve_inspection_network,
+    )
+    let (take listener, _) = result.unwrap(host.listen(network, net.localhost(443), 4))
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take listener, clock, expected_inspections),
+        stack_archive_provider_n,
+    )
+    let mut cfg = settings(Some(4u64), Some(1000u64))
+    cfg.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("sealed:law-seat")))
+    let db = result
+        .unwrap(store.memory(
+        clock,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let mut fx = rig_on(
+        take db,
+        rnd,
+        launcher.fake(),
+        clone(cfg),
+        Now(wall_ms: 1369353600000u64, mono_ns: host.mono_ns(clock)),
+    )
+    let coordinates = operator.BucketCoordinates(
+        endpoint: "https://s3.us-east-1.amazonaws.com",
+        aws_region: "us-east-1",
+        name: "enrolled-bucket",
+        prefix: "fleet/",
+    )
+    let inspection_scope = operator.ArchiveInspectionScope(
+        attachment: b"0123456789abcdef",
+        coordinates: clone(coordinates),
+        expected_owner: INSPECTION_TEST_OWNER,
+    )
+    let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
+    let rights = operator.ArchiveCatalogRights(
+        scope: clone(inspection_scope),
+        roles: Some(operator.ArchiveRoles(
+            read: clone(grant),
+            write: clone(grant),
+            expire: clone(grant),
+        )),
+    )
+    attach_archive_inspector(mut fx.h, clock, network, credential, clone(rights))
+    let enrollment = operator.Seed(
+        controller: b"\x01",
+        fleet_key: fleet_key(),
+        bucket: Some(clone(coordinates)),
+    )
+    must(enroll(mut fx.h, 1u64, take enrollment), "enroll founder")
+    let table = store.copy_env(fx.h.t.bucket_attachment)
+    let committed = store.run(
+        mut fx.h.db,
+        None,
+        (take table, store.copy_env(inspection_scope.attachment)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0, 0u64, e.1))
+        },
+    )
+    must(decided(mut fx.h, take committed), "fixture Catalog attachment")
+    must(synced(mut fx.h), "sync fixture attachment")
+    let own = store.identity(fx.h.db)
+    let authority = operator.ArchiveAuthority(
+        control: operator.CatalogStore(hi: 55, lo: 66),
+        catalog: operator.CatalogStore(hi: own.hi, lo: own.lo),
+        epoch: 1u64,
+        scope: clone(inspection_scope),
+    )
+    send(
+        mut fx,
+        400,
+        ArchiveAuthorityAsk(
+            clone(authority),
+            fleet_signed_by_key(rnd, operator.archive_authority_message(authority)),
+        ),
+    )
+    let (take to, _inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
+    attach_placement(mut fx.h, take to)
+
+    let mut spec = registration("control", "archive-control")
+    spec.pitr_days = Some(30u32)
+    spec.desired = stack_archive_desired("control", Some(30u32))
+    let id = request_id(601u64)
+    let absence = must(subject_of(fx.h, "control"), "absence")
+    send(
+        mut fx,
+        420u64,
+        RegisterAsk(
+            clone(id),
+            take spec,
+            AttestedInput(image_two()),
+            list.new(),
+            list.new(),
+            take absence,
+            false,
+        ),
+    )
+    stack_archive_refusal(fx, 420u64, "root Register")
+    let row = option.unwrap(must(request_row(fx.h, id), "creation proposal"))
+    let Held(facts) = view row.status else {
+        fail("root creation is not held")
+    }
+    let hash = digest_of(plan_bytes(deploy_plan(fx.h, id, row, facts)))
+    send(mut fx, 430u64, DecideAsk(clone(id), take hash, Approve(runner.fate.none())))
+    stack_archive_refusal(fx, 430u64, "root approval")
+    stack_archive_assemble(mut fx, "control", 430u64, image_two())
+    stack_archive_assign(mut fx, rnd, "control")
+    let plan = stack_archive_select(mut fx, rnd, "control", 460u64)
+    let place = last(fx, "control")
+    old_says(
+        mut fx,
+        place,
+        stack_archive_opened(
+            image_two(),
+            stack_archive_store(0u64),
+            1u64,
+            plan.opening.binding,
+            list.new(),
+        ),
+    )
+    stack_archive_install(mut fx, rnd, plan.request, place, 470u64)
+    if registering(fx.h, "control") {
+        fail("control creation did not settle")
+    }
+    let g = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    let intent = option.unwrap(must(archive_intent(fx.h, g.incarnation), "intent"))
+    let installed = plan_bytes(stack_archive_decision(fx, intent.request))
+    SingleArchiveRig(
+        fx: take fx,
+        clock,
+        network,
+        rights: take rights,
+        cfg: take cfg,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: take intent,
+        installed: take installed,
+    )
+}
+
+fn any_kill(reqs: List[launcher.Request]) -> bool {
+    for q in reqs {
+        if let Kill(_) = q {
+            return true
+        }
+    }
+    false
+}
+
+// 9382 (2a): A Catalog restart after Fleet signs the candidate's archive selection must
+// adopt the running candidate and accept its open under the prior Catalog incarnation's
+// signed selection (because the incarnation's decision is already receipted), completing
+// the cutover with zero serving gap and without killing the candidate or starting gen 3.
+@test
+fn stack_pitr_cutover_survives_catalog_restart_after_signature(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock,
+        network,
+        rights: take rights,
+        cfg: take cfg,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: created_intent,
+        installed,
+    ) = stack_archive_single_root(rnd, tasks, credential, 4u64)
+    let mut fx = take init_fx
+    let ask = stack_archive_single_begin(fx, 700u64, Some(30u32))
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64)
+    let old = last(fx, "control")
+    pump(mut fx, take go)
+    let plan = stack_archive_select(mut fx, rnd, "control", 490u64)
+    let candidate = last(fx, "control")
+    assert(fx.h.node.incarnation == 1u64)
+    assert(serving_gen(candidate) == 2u64)
+
+    // Catalog restarts while OLD (gen 1) and the signed candidate (gen 2) stay live in the
+    // launcher inventory. Re-attach the archive inspector before Hello/Inventory, as
+    // platform_main does.
+    let Rig(
+        h: take old_h,
+        f: take saved_f,
+        now: saved_now,
+        starts: _,
+        sent: _,
+        asked: _,
+        d: _,
+        a: saved_a,
+        req: take saved_req,
+        conn: _,
+        conns: saved_conns,
+        got: _,
+    ) = take fx
+    let db2 = close(take old_h)
+    let (take reopened, take hello) = must(open(take db2, rnd, clone(cfg)), "reopen Catalog")
+    let mut h2 = take reopened
+    attach_archive_inspector(mut h2, clock, network, credential, clone(rights))
+    let (take to2, _inbox2): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
+    attach_placement(mut h2, take to2)
+    let mut fx2 = Rig(
+        h: take h2,
+        f: take saved_f,
+        now: saved_now,
+        starts: list.new(),
+        sent: list.new(),
+        asked: list.new(),
+        d: None,
+        a: saved_a,
+        req: take saved_req,
+        conn: 0u64,
+        conns: saved_conns,
+        got: list.new(),
+    )
+    pump(mut fx2, take hello)
+    if fx2.h.node.incarnation != 2u64 {
+        fail("Catalog restart did not advance node incarnation")
+    }
+    if run_gen(fx2.h, "control") != Some(1u64) || option.is_none(cut_of(fx2.h, "control")) {
+        fail("Catalog restart did not adopt OLD and the open cutover")
+    }
+    if list.len(fx2.starts) != 0u64 || any_kill(fx2.asked) {
+        fail("Catalog restart killed or replaced the signed candidate before its open")
+    }
+    // Candidate opens after the restart under the selection Fleet signed at incarnation 1.
+    old_says(
+        mut fx2,
+        candidate,
+        stack_archive_opened(
+            image_three(),
+            stack_archive_store(0u64),
+            2u64,
+            plan.opening.binding,
+            image_three(),
+        ),
+    )
+    if any_kill(fx2.asked) {
+        fail("Catalog restart killed the adopted candidate on PlaceOpened")
+    }
+    answer(mut fx2, old, CutInstalled(2u64, true))
+    if run_gen(fx2.h, "control") != Some(2u64) || option.is_some(cut_of(fx2.h, "control")) {
+        fail("cutover did not commit directly to gen 2 after Catalog restart")
+    }
+    if list.len(fx2.starts) != 0u64 {
+        fail("Catalog restart opened a serving gap by starting a replacement generation")
+    }
+    let g = option.unwrap(must(group_row(fx2.h, "control"), "group"))
+    let after_intent = option.unwrap(must(archive_intent(fx2.h, g.incarnation), "intent"))
+    if plan_bytes(after_intent) != plan_bytes(created_intent) {
+        fail("Catalog restart cutover changed the archive intent")
+    }
+    if plan_bytes(stack_archive_decision(fx2, created_intent.request)) != installed {
+        fail("Catalog restart cutover changed the installed archive decision")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+// 9382 (2b): OLD ending before Fleet signs the candidate's archive selection aborts the
+// cutover without starting the candidate or telling OLD to cut over; OLD's restart takes
+// its own selection (gen 3), replacing the candidate's plan, and a late signature for the
+// aborted candidate (gen 2) is refused as stale.
+@test
+fn stack_pitr_old_ends_before_selection_signature(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: created_intent,
+        installed,
+    ) = stack_archive_single_root(rnd, tasks, credential, 4u64)
+    let mut fx = take init_fx
+    let ask = stack_archive_single_begin(fx, 710u64, Some(30u32))
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64)
+    let old = last(fx, "control")
+    let cutovers = asked_of(fx, 2u64)
+    pump(mut fx, take go)
+    if asked_of(fx, 2u64) != cutovers || !launcher.same_child(last(fx, "control"), old) {
+        fail("cutover or candidate started before Fleet signed its selection")
+    }
+    let g0 = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    let gen2_plan = option.unwrap(must(archive_plan(fx.h, g0.incarnation), "gen 2 plan"))
+    assert(gen2_plan.serving.serving_generation == 2u64 && option.is_none(gen2_plan.signature))
+
+    // OLD crashes before Fleet signs candidate gen 2's selection.
+    finish(mut fx, old, Signal(9i32), None)
+    if option.is_some(cut_of(fx.h, "control")) {
+        fail("OLD ending before Fleet's signature left the cutover open")
+    }
+    if asked_of(fx, 2u64) != cutovers {
+        fail("OLD received HostCutover despite ending before Fleet's signature")
+    }
+    match deploy_outcome(fx.h, "control") {
+        Some(Failed(why)) if why == "OLD ended before the candidate's archive selection" => (),
+        _ => fail("deploy did not record the expected abort failure"),
+    }
+    if !is_failed(phase_on(fx, 480u64), InvalidClass) {
+        fail("operator did not receive a failure phase when OLD ended before signature")
+    }
+    // OLD's restart (gen 3) took its own unsigned selection, replacing gen 2's plan.
+    let gen3_plan = option.unwrap(must(archive_plan(fx.h, g0.incarnation), "gen 3 plan"))
+    if gen3_plan.serving.serving_generation != 3u64 || option.is_some(gen3_plan.signature) {
+        fail("OLD's restart did not replace the aborted candidate's archive plan with gen 3")
+    }
+    // A late Fleet signature for the aborted candidate (gen 2) is refused.
+    let late_sig = fleet_signed_by_key(
+        rnd,
+        operator.archive_selection_message(archive_selection(gen2_plan), b""),
+    )
+    send(mut fx, 495u64, ArchiveSelectionSignedAsk(clone(gen2_plan.request), take late_sig))
+    if !errored(fx, 495u64, DeniedClass) {
+        fail("late Fleet signature for the aborted candidate was not refused")
+    }
+    // Signing gen 3 starts OLD's image at activation 1 and resumes serving cleanly.
+    let signed3 = stack_archive_select(mut fx, rnd, "control", 496u64)
+    let restarted = last(fx, "control")
+    assert(serving_gen(restarted) == 3u64)
+    old_says(
+        mut fx,
+        restarted,
+        stack_archive_opened(
+            image_two(),
+            stack_archive_store(0u64),
+            1u64,
+            signed3.opening.binding,
+            list.new(),
+        ),
+    )
+    if run_gen(fx.h, "control") != Some(3u64) {
+        fail("OLD's restart (gen 3) did not resume serving after its signed selection")
+    }
+    let after_intent = option.unwrap(must(archive_intent(fx.h, g0.incarnation), "intent"))
+    if plan_bytes(after_intent) != plan_bytes(created_intent)
+        || plan_bytes(stack_archive_decision(fx, created_intent.request)) != installed {
+        fail("OLD's pre-signature abort changed the archive intent or installed decision")
+    }
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
+
+// 9382 (2c): A lost candidate archive selection with no retry and no operator deadline
+// does not hang forever: the Catalog arms a bounded monotonic timer (`admission_ms`),
+// aborts the cutover and settles as a refusal when it expires, keeps OLD serving, refuses
+// a late signature as stale, and admits a subsequent release cleanly.
+@test
+fn stack_pitr_lost_selection_settles_as_refusal(
+    rnd: Random,
+    tasks: Tasks,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let SingleArchiveRig(
+        fx: take init_fx,
+        clock: _,
+        network: _,
+        rights: _,
+        cfg: _,
+        peer: take peer,
+        sim: take sim,
+        time: take time,
+        intent: created_intent,
+        installed,
+    ) = stack_archive_single_root(rnd, tasks, credential, 4u64)
+    let mut fx = take init_fx
+    let ask = stack_archive_single_begin(fx, 720u64, Some(30u32))
+    let go = stack_archive_prepare(mut fx, "control", take ask, 480u64)
+    let old = last(fx, "control")
+    let cutovers = asked_of(fx, 2u64)
+    let aborts = asked_of(fx, 3u64)
+    pump(mut fx, take go)
+    if asked_of(fx, 2u64) != cutovers || !launcher.same_child(last(fx, "control"), old) {
+        fail("cutover or candidate started before Fleet signed its selection")
+    }
+    let g0 = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    let lost_plan = option.unwrap(must(archive_plan(fx.h, g0.incarnation), "gen 2 plan"))
+    assert(lost_plan.serving.serving_generation == 2u64 && option.is_none(lost_plan.signature))
+
+    let Some(deadline) = timers(fx.h).mono_ns else {
+        fail("waiting for a candidate archive selection armed no monotonic deadline")
+    }
+    if deadline <= fx.now.mono_ns {
+        fail("candidate archive selection deadline is not in the future")
+    }
+    // Just before the deadline, the cutover is still waiting (not prematurely aborted).
+    fx.now.mono_ns = deadline - 1u64
+    let early = apply(mut fx, RetryAt(deadline - 1u64))
+    pump(mut fx, take early)
+    if option.is_none(cut_of(fx.h, "control")) {
+        fail("candidate archive selection timed out before its deadline")
+    }
+    // At the deadline, with no retry and no Fleet signature, the cutover aborts and settles
+    // as a refusal while OLD drops the attempt and keeps serving.
+    fx.now.mono_ns = deadline
+    let expired = apply(mut fx, RetryAt(deadline))
+    pump(mut fx, take expired)
+    if option.is_some(cut_of(fx.h, "control")) {
+        fail("lost candidate archive selection stayed open past its deadline")
+    }
+    match deploy_outcome(fx.h, "control") {
+        Some(Failed(why)) if why == "timed out waiting for the candidate's archive selection" => (),
+        _ => fail("lost selection did not settle deploy outcome as timed out"),
+    }
+    if !is_failed(phase_on(fx, 480u64), InvalidClass) {
+        fail("lost selection did not settle as an operator refusal")
+    }
+    if asked_of(fx, 3u64) <= aborts || run_gen(fx.h, "control") != Some(1u64) {
+        fail("lost selection abort did not release OLD or keep OLD serving")
+    }
+    // A late Fleet signature for the timed-out candidate (gen 2) is refused as stale.
+    let late_sig = fleet_signed_by_key(
+        rnd,
+        operator.archive_selection_message(archive_selection(lost_plan), b""),
+    )
+    send(mut fx, 495u64, ArchiveSelectionSignedAsk(clone(lost_plan.request), take late_sig))
+    if !errored(fx, 495u64, DeniedClass) {
+        fail("late Fleet signature for the timed-out candidate was not refused as stale")
+    }
+    // A subsequent release is admitted (not stuck Busy) and completes cleanly on gen 3.
+    let retry_ask = stack_archive_single_begin(fx, 730u64, Some(30u32))
+    let go2 = stack_archive_prepare(mut fx, "control", take retry_ask, 485u64)
+    pump(mut fx, take go2)
+    let plan3 = stack_archive_select(mut fx, rnd, "control", 496u64)
+    let cand3 = last(fx, "control")
+    assert(serving_gen(cand3) == 3u64)
+    old_says(
+        mut fx,
+        cand3,
+        stack_archive_opened(
+            image_three(),
+            stack_archive_store(0u64),
+            2u64,
+            plan3.opening.binding,
+            image_three(),
+        ),
+    )
+    answer(mut fx, old, CutInstalled(2u64, true))
+    if run_gen(fx.h, "control") != Some(3u64) || option.is_some(cut_of(fx.h, "control")) {
+        fail("subsequent release after lost selection did not commit to gen 3")
+    }
+    let after_intent = option.unwrap(must(archive_intent(fx.h, g0.incarnation), "intent"))
+    if plan_bytes(after_intent) != plan_bytes(created_intent)
+        || plan_bytes(stack_archive_decision(fx, created_intent.request)) != installed {
+        fail("lost selection recovery changed the archive intent or installed decision")
+    }
+    result.unwrap(task.join(take peer))
     result.unwrap(task.join(take sim))
     result.unwrap(task.join(take time))
     Ok(())

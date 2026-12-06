@@ -66,12 +66,32 @@ fn archive_opened(
         ?=> |_| Missing("archive assignment")
     let serving = view plan.serving
     let candidate = run_gen(h, serving.group) != Some(gen)
+    let own = store.identity(h.db)
+    let same_catalog = serving.catalog == operator.CatalogStore(hi: own.hi, lo: own.lo)
+    let prior_receipted = match st(store.get(
+        reader,
+        store.snapshot(h.db),
+        h.t.archive_decisions,
+        plan.request,
+    ))? {
+        Some(prior) => option.is_some(prior.receipt),
+        None => false,
+    }
+    // Once the incarnation's decision is receipted, no new decision is minted or proved
+    // to Fleet: a signed selection for a live adopted child survives a Catalog restart
+    // without killing the child or opening a serving gap.
+    let catalog_incarnation_ok = if prior_receipted {
+        serving.catalog_incarnation > 0u64 && serving.catalog_incarnation <= h.node.incarnation
+    } else {
+        serving.catalog_incarnation == h.node.incarnation
+    }
     if option.is_none(plan.signature)
         || serving.serving_generation != gen
         || !archive_live(h, serving.group, gen)
         || serving.group != c.group.name
         || serving.node != 1u64
-        || serving.catalog_incarnation != h.node.incarnation
+        || !same_catalog
+        || !catalog_incarnation_ok
         || serving.assignment_generation != a.generation
         || serving.place != a.place
         || serving.attachment != active.attachment
@@ -176,6 +196,18 @@ fn archive_live(h: Host, name: String, gen: u64) -> bool {
     }
 }
 
+// A cutover candidate may take or complete an archive selection only while its cutover is
+// still open (not deferred to Commit/Abort/Drift/Undecided) and OLD has not ended.
+fn archive_selectable(h: Host, name: String, gen: u64) -> bool {
+    if run_gen(h, name) == Some(gen) {
+        return true
+    }
+    match cut_of(h, name) {
+        Some(cut) => !cut.control && cut.candidate == gen && cut_is_open(cut) && !cut.old_ended,
+        None => false,
+    }
+}
+
 // The cutover OLD receives once the candidate's archive selection is signed.
 fn candidate_cutover(
     h: Host,
@@ -240,7 +272,17 @@ fn start_candidate(
             list.push(mut out, take started)
             list.push(mut out, take cutover)
         },
-        Ok(None) => (),
+        Ok(None) => {
+            if let Some(take found_cut) = cut_of(h, name) {
+                let mut held = take found_cut
+                held
+                    .selection_deadline_ns = Some(std.clock.deadline_after_ms(
+                    h.observed_mono_ns,
+                    h.policy.admission_ms,
+                ))
+                set_cut(mut h, name, Some(take held))
+            }
+        },
         Error(_) => {
             match fail_deploy(mut h, name, "the candidate's archive selection failed") {
                 Ok(()) => {
@@ -584,7 +626,7 @@ fn retry_archive_open(mut h: Host, group: launcher.Group, request: Bytes) waits 
         // A release whose candidate still waits for its signed selection asks Fleet again.
         if let Ok(Some(plan)) = archive_plan(h, group.incarnation) {
             if option.is_none(plan.signature)
-                && archive_live(h, group.name, plan.serving.serving_generation) {
+                && archive_selectable(h, group.name, plan.serving.serving_generation) {
                 queue_archive_selection(mut h, intent.request)
             }
         }
@@ -700,7 +742,7 @@ fn current_archive_plan(
     let serving = view plan.serving
     if plan.request != request
         || serving.group != row.group.name
-        || !archive_live(h, serving.group, serving.serving_generation)
+        || !archive_selectable(h, serving.group, serving.serving_generation)
         || serving.catalog_incarnation != h.node.incarnation {
         return Error(Denied("archive selection is stale"))
     }
@@ -768,6 +810,9 @@ fn archive_selection_signed(
     let mut cutover: Option[launcher.Request] = None
     if let Some(cut) = cut_of(h, row.group.name) {
         if !cut.control && cut.candidate == selected.serving.serving_generation {
+            if !cut_is_open(cut) || cut.old_ended {
+                return Error(Denied("archive selection is stale"))
+            }
             cutover = candidate_cutover(h, row.group.name, observed, cut)
             if option.is_none(cutover) {
                 return Error(Denied("the candidate's cutover no longer matches its deploy"))
@@ -785,9 +830,75 @@ fn archive_selection_signed(
         },
     )
     decided(mut h, take made)?
+    if let Some(take found_cut) = cut_of(h, row.group.name) {
+        let mut held = take found_cut
+        if !held.control && held.candidate == plan.serving.serving_generation {
+            held.selection_deadline_ns = None
+            set_cut(mut h, row.group.name, Some(take held))
+        }
+    }
     list.push(mut out, Start(clone(plan.launch)))
     if let Some(take told) = take cutover {
         list.push(mut out, take told)
     }
     Ok(ArchiveSelectionDelivered)
+}
+
+// Bound how long an open cutover waits for Fleet to sign its candidate's archive selection:
+// if no signature arrives within `admission_ms`, abort the cutover and settle as a refusal.
+fn expire_archive_selections(mut h: Host, now: Now, mut out: List[launcher.Request]) waits {
+    let mut expired: List[String] = list.new()
+    for (name, v) in h.vol {
+        if let Some(cut) = view v.cut {
+            if let Some(at) = cut.selection_deadline_ns {
+                if !cut.control && cut_is_open(cut) && !cut.held && at <= now.mono_ns {
+                    list.push(mut expired, string.from(name))
+                }
+            }
+        }
+    }
+    for name in expired {
+        let Some(cut) = cut_of(h, name) else {
+            continue
+        }
+        let Some(at) = cut.selection_deadline_ns else {
+            continue
+        }
+        if cut.control || !cut_is_open(cut) || cut.held || at > now.mono_ns {
+            continue
+        }
+        let mut cleared = take cut
+        cleared.selection_deadline_ns = None
+        match group_row(h, name) {
+            Ok(Some(g)) => {
+                if !candidate_selection_pending(h, g, cleared.candidate) {
+                    set_cut(mut h, name, Some(take cleared))
+                    continue
+                }
+                abort_cut(
+                    mut h,
+                    name,
+                    g,
+                    take cleared,
+                    "timed out waiting for the candidate's archive selection",
+                    now,
+                    mut out,
+                )
+            },
+            Ok(None) => set_cut(mut h, name, None),
+            Error(err) => {
+                if retryable_store_error(err) {
+                    defer_cut(
+                        mut h,
+                        name,
+                        take cleared,
+                        CutAbort("timed out waiting for the candidate's archive selection"),
+                        now,
+                    )
+                } else {
+                    set_cut(mut h, name, Some(take cleared))
+                }
+            },
+        }
+    }
 }

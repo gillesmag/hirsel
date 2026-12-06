@@ -434,6 +434,24 @@ pkg_v1.Package(
                     sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
                 ),
             ),
+            (
+                "platform@1/platform/stack_pitr_cutover_survives_catalog_restart_after_signature",
+                TestRun(
+                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
+                ),
+            ),
+            (
+                "platform@1/platform/stack_pitr_old_ends_before_selection_signature",
+                TestRun(
+                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
+                ),
+            ),
+            (
+                "platform@1/platform/stack_pitr_lost_selection_settles_as_refusal",
+                TestRun(
+                    sealed_creds: Some([("credential", "fixtures/archive-inspection-cred.json")]),
+                ),
+            ),
         ],
     )),
 )

@@ -1340,6 +1340,7 @@ fn reconcile(
                     retry_count: 0u64,
                     ack_old: false,
                     ack_new: false,
+                    selection_deadline_ns: None,
                 )
                 set_cut(mut h, name, Some(take cut))
             }
@@ -1457,6 +1458,13 @@ fn reconcile(
                     kept = true
                 }
             }
+            let selection_deadline = if option.is_none(d.cold_due)
+                && !kept
+                && candidate_selection_pending(h, group, gen) {
+                Some(std.clock.deadline_after_ms(h.observed_mono_ns, h.policy.admission_ms))
+            } else {
+                None
+            }
             let cut = Cut(
                 control: option.is_some(d.cold_due),
                 attempt: d.attempt,
@@ -1475,6 +1483,7 @@ fn reconcile(
                 retry_count: 0u64,
                 ack_old: false,
                 ack_new: false,
+                selection_deadline_ns: selection_deadline,
             )
             set_cut(mut h, name, Some(cut))
         } else {
@@ -1671,6 +1680,7 @@ fn resume_cuts(
                 retry_count: 0u64,
                 ack_old: false,
                 ack_new: false,
+                selection_deadline_ns: None,
             )
             set_cut(mut h, name, Some(cut))
             let cutover = cutover_command(

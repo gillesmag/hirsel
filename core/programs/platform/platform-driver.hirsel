@@ -184,6 +184,11 @@ pub fn timers(h: Host) -> Timers waits {
                 mono = Some(at)
             }
         }
+        if let Some(cut) = view v.cut {
+            if !cut.control && cut_is_open(cut) && !cut.held {
+                mono = min_mono(mono, cut.selection_deadline_ns)
+            }
+        }
     }
     for admission in h.publishes {
         wall = Some(

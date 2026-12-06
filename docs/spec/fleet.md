@@ -1812,16 +1812,22 @@ the cutover (RUNNER-SPEC §14.3):
   unpaused. A drift retry is the exception: OLD keeps the write pause of the
   first cutover (RUNNER-SPEC §14.3 "Abort"), so the retry's candidate waits for
   its signature inside that pause.
-- If the selection is refused or lost, OLD keeps serving and the request stays
-  pending. A retry of the same Begin, in any non-terminal phase, asks Fleet
-  again. If OLD ends before the signature, the cutover aborts and OLD's end
-  restarts it through the ordinary path, which takes its own selection. If the
-  selection cannot be written, the deploy fails and OLD drops the attempt.
+- If the selection is refused or lost, OLD keeps serving while the Catalog waits
+  up to `host.operator.admission_ms`. A retry of the same Begin, in any
+  non-terminal phase within that wait, asks Fleet again. If no signature arrives
+  within `host.operator.admission_ms`, the cutover aborts and settles as a
+  refusal; OLD drops the attempt and keeps serving. If OLD ends before the
+  signature, the cutover aborts and OLD's end restarts it through the ordinary
+  path, which takes its own selection. If the selection cannot be written, the
+  deploy fails and OLD drops the attempt.
 - The cutover commits only after the candidate's signed selection, and the
-  incarnation's decision is receipted before the release is admitted. The
-  candidate's activation receipt is checked at its first open, before or after
-  commit. A failed check kills the candidate, and the restart takes the
-  selection again.
+  incarnation's decision is receipted before the release is admitted. Once the
+  incarnation's decision is receipted, a Catalog restart after Fleet's signature
+  adopts the live candidate and accepts its open under the signed selection from
+  the prior Catalog incarnation of the same Catalog store, completing the cutover
+  with no serving gap. The candidate's activation receipt is checked at its first
+  open, before or after commit. A failed check kills the candidate, and the
+  restart takes the selection again.
 - OLD cannot restart while the cutover is open. Its end is held by the cutover
   and applied after commit or abort. A restart after an abort starts a later
   generation and replaces the candidate's plan.
