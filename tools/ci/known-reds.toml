@@ -192,6 +192,13 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "1b42855da54f"
 
+[reds."//:core-deploy-front"]
+# deploy/front/tests/native_reload.py:154 hits OSError: AF_UNIX path too long under the sentinel's
+# long TMPDIR (312b04b5 fixed leg 1; leg 2 fails on the sentinel).
+ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#core-deploy-front"
+owner = "Runtime"
+first_red = "dc06ab82"
+
 [reds."//:core-driver-native-openat2-10"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
@@ -222,10 +229,28 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "96bfa904e944"
 
+[reds."//:core-runner-r1-admission-state"]
+# checker mint_waits (core/tools/runner_tests.py:448) still asserts the pre-4878ba79 LANG-13 message.
+ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#core-runner-r1-admission-state"
+owner = "S&R"
+first_red = "dc06ab82"
+
+[reds."//:core-runner-wire"]
+# llvm cli_mcp_drive (tools/tests/wire_admission.py:742): resources/unsubscribe gets no reply.
+ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#core-runner-wire"
+owner = "S&R"
+first_red = "dc06ab82"
+
 [reds."//:core-std-tests"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
+
+[reds."//:fleet-deploy-delivery"]
+# tools/tests/fleet_deploy_delivery.py:521 sees two link helpers for incarnation '1' instead of one.
+ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#fleet-deploy-delivery"
+owner = "Runtime"
+first_red = "dc06ab82"
 
 [reds."//:fleet-host-seat"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
@@ -270,6 +295,14 @@ first_red = "d40cb257"
 ticket = "ci-b1-5336/TIER-N-TRIAGE-5379.md#secret-prompt-fixture"
 owner = "Compiler"
 first_red = "8e2490ac"
+
+[reds."//:hirsel-core-driver-unittest-shard-1"]
+# 18 remaining failures after 9cf64c31: core_inventory HOOK-ALLOWLIST (store), 6x runner_launch_fixture
+# LANG-13, stale pkg_v1.Package.witness, front_hup_law, bounded_numeric_package_artifacts, package_l1/l2/l10,
+# 3x prop_witness/property_* LANG-12, store_recovery::rotation_refusal, body_demand_reports_lang_7.
+ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#hirsel-core-driver-unittest-shard-1"
+owner = "Compiler"
+first_red = "dc06ab82"
 
 [reds."//:hirsel-driver-tests-test-command"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
