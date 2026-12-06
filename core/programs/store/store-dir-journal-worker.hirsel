@@ -480,6 +480,7 @@ fn log_unit_run(
                 let finished = replace(mut active, replace(mut spare, list.new()))
                 spare = take finished
                 group_start = list.len(active)
+                // try_send-drop-ok: cap 1 is the one group buffer; the head sends no group until acquire_ready takes it back
                 let _ = conn.try_send(returned, ())
                 group_bytes = size
                 last_frame = number
@@ -505,6 +506,7 @@ fn log_unit_run(
                 finish_oversized(mut segment_file, mut oversized_at, chunk, mut active, mut spare)?
                 in_oversized = false
                 group_start = list.len(active)
+                // try_send-drop-ok: cap 1 is the one group buffer; the head sends no group until acquire_ready takes it back
                 let _ = conn.try_send(returned, ())
                 group_bytes = total_size
                 last_frame = number
@@ -526,6 +528,7 @@ fn log_unit_run(
                 continue
             },
             Some(Barrier) => {
+                // try_send-drop-ok: cap 2 is one Written per Barrier or Rotate the head reads before its next command, plus the terminal WriteFailed
                 let _ = conn.try_send(notices, Written)
             },
             None => {
@@ -588,6 +591,7 @@ fn log_unit_run(
             list.clear(mut active)
             list.append(mut active, new_header)
             group_start = list.len(active)
+            // try_send-drop-ok: cap 2 is one Written per Barrier or Rotate the head reads before its next command, plus the terminal WriteFailed
             let _ = conn.try_send(notices, Written)
         }
         if closing {

@@ -203,6 +203,7 @@ fn level_sample_open(
             seqs[slot_index] = progress.seq
             latest.publish(active.frontiers, arc.new(object_writer.WeakFrontiers(seqs)))
             for weaker in 0u64 .. slot_index + 1 {
+                // wake-only: durable_weak rereads the published frontiers (weak_covered) each turn
                 let _ = channel.try_send(
                     active.notices[weaker],
                     WeakSynced(slot_index, progress.seq),

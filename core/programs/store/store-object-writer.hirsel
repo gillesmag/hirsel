@@ -1221,7 +1221,7 @@ fn object_cut_state(
 fn deliver_cut_reports(
     take observed: Option[host_stream.DeferredSlotReport],
     take completion: Option[host_stream.DeferredSlotReport],
-) {
+) waits {
     if let Some(take head_report) = take observed {
         host_stream.deliver_slot_report(take head_report)
     }

@@ -215,6 +215,65 @@ fn bucket_stream_ignore_other_store_reports(
     Ok(())
 }
 
+type FullReportSend: send {
+    reports: Client[SlotReport],
+    bell: Client[u32],
+    report: SlotReport
+}
+
+fn full_report_send(take input: FullReportSend) waits {
+    let FullReportSend(reports: take reports, bell: take bell, report: take report) = take input
+    deliver_slot_report(DeferredSlotReport(
+        reports: take reports,
+        bell: take bell,
+        slot: 0,
+        report: take report,
+    ))
+}
+
+// A report is a transition: one sent while the service's report inbox is
+// full still arrives once the service drains, and its settle is released.
+@test
+fn bucket_stream_full_report_inbox_keeps_settle(
+    c: Clock,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), types.Failure] waits {
+    let (take client, take server) = report_law_client(c, tasks, r)?
+    let (take state, take report) = report_law_service(take client, c, tasks)?
+    let mut service = take state
+    let store = types.StoreKey(hi: 3134, lo: 1)
+    let (take data, take answers) = report_law_attach(mut service, store, None)?
+    list.push(
+        mut service.active_settles,
+        ActiveSettle(id: 1, slot: 0, store, epoch: 1, tokens: list.new()),
+    )
+    // Fill the inbox with reports for a Store no slot holds; the service skips them.
+    let other = types.StoreKey(hi: 3134, lo: 9)
+    result.unwrap(conn.try_send(report, ReportDetached(0, other, 1)))
+    result.unwrap(conn.try_send(report, ReportDetached(0, other, 1)))
+    let sending = task.spawn(
+        tasks,
+        bytes 65536,
+        FullReportSend(
+            reports: conn.client(report),
+            bell: conn.client(service.bell),
+            report: ReportSettled(0, store, 1, 1, false, 0, 0, 0),
+        ),
+        full_report_send,
+    )
+    // The sender rings around its send, so this wake follows its attempt.
+    let _ = conn.receive(service.rings)
+    stream_service_reports(mut service)?
+    let _ = task.join(take sending)
+    stream_service_reports(mut service)?
+    if stream_has_active_settle(service, store, 1) {
+        fail("a settle report sent to a full report inbox was lost")
+    }
+    let _ = (take data, take answers, take report, take server)
+    Ok(())
+}
+
 pub fn rewire_law_slot(
     mut link: SlotLink,
     take client: Client[journal.SlotAck],

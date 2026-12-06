@@ -234,6 +234,7 @@ pub fn transfer_attach(
     ) {
         return Error(Io(Closed))
     }
+    // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
     let _ = conn.try_send(slot.bell, slot.slot)
     Ok(take inbox)
 }
@@ -258,10 +259,12 @@ pub fn transfer_frame(
         } else {
             SlotMore(take piece)
         }
+        // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
         let _ = conn.try_send(slot.bell, slot.slot)
         if let Error(_) = conn.send(slot.data, take message) {
             return Error(Io(Closed))
         }
+        // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
         let _ = conn.try_send(slot.bell, slot.slot)
         at = end
     }
@@ -295,10 +298,5 @@ pub fn transfer_report(
     if !matches {
         return false
     }
-    let _ = conn.try_send(slot.bell, slot.slot)
-    if let Error(_) = conn.send(slot.reports, take report) {
-        return false
-    }
-    let _ = conn.try_send(slot.bell, slot.slot)
-    true
+    send_slot_report(slot.reports, slot.bell, slot.slot, take report)
 }

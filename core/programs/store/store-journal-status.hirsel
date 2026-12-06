@@ -116,12 +116,15 @@ fn journal_try_receive_written(state: DiskState) -> Result[journal.WriteNotice, 
     }
 }
 
+// Puts back a notice the caller just took, into the slot that take freed.
 fn journal_requeue_written(state: DiskState, notice: journal.WriteNotice) {
     match state.backend {
         DirBackend(directory) => {
+            // try_send-drop-ok: refills the slot the caller's take just freed
             let _ = conn.try_send(journal.dir_written_send(directory), notice)
         },
         ObjectBackend(queue) => {
+            // try_send-drop-ok: refills the slot the caller's take just freed
             let _ = channel.try_send(object_writer.write_notice_sender(queue), notice)
         },
     }

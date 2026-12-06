@@ -661,13 +661,20 @@ fn stop_archiver(mut db: Db) waits {
             task.cancel(mut t)
             let _ = task.join(take t)
         }
-        let _ = channel.try_send(control, ArchiveStop)
-        let _ = take control
-        let _ = task.join(take worker)
+        stop_archive_worker(take control, take worker)
         let _ = take source_tx
         join_archive_tick(take source_bridge)
         let _ = take sink_workers
     }
+}
+
+// ArchiveStop waits for room: a full inbox must not drop it while another
+// sender (the journal's sink_control) keeps the worker serving. The worker
+// never waits on whoever stops it beyond the join that follows anyway.
+fn stop_archive_worker(take control: Sender[history.ArchiveLaneMsg], take worker: Task[()]) waits {
+    let _ = channel.send(control, ArchiveStop)
+    let _ = take control
+    let _ = task.join(take worker)
 }
 
 /// Binds an open disk or Bucket store to an archive sink via an explicit cut

@@ -56,6 +56,7 @@ type HealthNotice[M: send]: send {
 fn wait_unhealthy[M: send](take notice: HealthNotice[M]) waits {
     let HealthNotice(ready: take ready, output: take output, message: take message) = take notice
     if let Ok(()) = channel.receive(ready) {
+        // wake-only: the head reads store.health each turn (check_store_health in head_until_wait)
         let _ = channel.try_send(output, take message)
     }
 }

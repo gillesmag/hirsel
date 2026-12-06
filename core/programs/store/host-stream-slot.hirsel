@@ -136,12 +136,32 @@ pub opaque type SlotLink: send {
 }
 
 pub fn slot_ring(link: SlotLink) {
+    // wake-only: stream_service_wake drains every ring, then rescans each slot (stream_gather)
     let _ = conn.try_send(link.bell, link.slot)
 }
 
-pub fn slot_report(link: SlotLink, take report: SlotReport) {
-    let _ = conn.try_send(link.reports, take report)
-    slot_ring(link)
+// A report is a transition (settle completion, fence, detach, head), so it
+// waits for room. The service never waits on a Place: stream_answer keeps a
+// full answer in `unsent` and control replies go to fresh channels. The ring
+// first makes sure the service is woken to drain a full inbox.
+fn send_slot_report(
+    reports: Client[SlotReport],
+    bell: Client[u32],
+    slot: u32,
+    take report: SlotReport,
+) -> bool waits {
+    // wake-only: stream_service_wake drains every ring, then reads every report
+    let _ = conn.try_send(bell, slot)
+    if let Error(_) = conn.send(reports, take report) {
+        return false
+    }
+    // wake-only: stream_service_wake drains every ring, then reads every report
+    let _ = conn.try_send(bell, slot)
+    true
+}
+
+pub fn slot_report(link: SlotLink, take report: SlotReport) waits {
+    let _ = send_slot_report(link.reports, link.bell, link.slot, take report)
 }
 
 pub fn slot_report_head(
@@ -149,7 +169,7 @@ pub fn slot_report_head(
     store: types.StoreKey,
     attach: Option[format.Attach],
     obs_seq: u64,
-) {
+) waits {
     let ranges = stream_attach_head_ranges(attach, link.sid)
     slot_report(link, ReportHead(link.slot, store.hi, store.lo, link.inc, obs_seq, ranges))
 }
@@ -774,13 +794,12 @@ pub fn defer_slot_head(
     )
 }
 
-pub fn deliver_slot_report(take deferred: DeferredSlotReport) {
+pub fn deliver_slot_report(take deferred: DeferredSlotReport) waits {
     let DeferredSlotReport(
         reports: take reports,
         bell: take bell,
         slot,
         report: take report,
     ) = take deferred
-    let _ = conn.try_send(reports, take report)
-    let _ = conn.try_send(bell, slot)
+    let _ = send_slot_report(reports, bell, slot, take report)
 }

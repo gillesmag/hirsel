@@ -275,6 +275,7 @@ fn tiered_warm_end(mut warm: TieredWarmRun) {
     warm.active = false
     warm.rows = list.new()
     for take waiter in replace(mut warm.waiters, list.new()) {
+        // try_send-drop-ok: each waiter is await_warmup's fresh cap-1 reply; failure means it gave up
         let _ = channel.try_send(waiter, warm.report)
     }
 }

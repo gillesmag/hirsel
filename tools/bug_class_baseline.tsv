@@ -1,28 +1,5 @@
 # Unjustified sites known on main. Delete a row when its site is fixed or justified.
 # rule	path	call	owner: what a dropped send or an unbounded read loses
-try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(link.bell, link.slot)	S&R: bell slot/report: the stream slot or report is lost
-try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(link.reports, take report)	S&R: bell slot/report: the stream slot or report is lost
-try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(reports, take report)	S&R: bell slot/report: the stream slot or report is lost
-try-send-drop	core/programs/store/host-stream-slot.hirsel	conn.try_send(bell, slot)	S&R: bell slot/report: the stream slot or report is lost
-try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
-try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
-try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
-try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
-try-send-drop	core/programs/store/host-stream-transfer.hirsel	conn.try_send(slot.bell, slot.slot)	S&R: bell slot: the stream slot is never returned
-try-send-drop	core/programs/store/object-writer-health.hirsel	channel.try_send(output, take message)	S&R: health message: the health watcher misses a message
-try-send-drop	core/programs/store/object-writer-journal.hirsel	channel.try_send(input.notices, Written)	S&R: Written: the head waits on a Written that never comes
-try-send-drop	core/programs/store/object-writer-tiered-pager.hirsel	channel.try_send(waiter, warm.report)	S&R: warm report: a waiter never gets its warm report
-try-send-drop	core/programs/store/store-api-scrub.hirsel	channel.try_send(tour.damage, DamagedPack(seq))	S&R: DamagedPack/DamagedSegment: scrub damage goes unreported
-try-send-drop	core/programs/store/store-api-scrub.hirsel	channel.try_send(tour.damage, DamagedSegment(seq))	S&R: DamagedPack/DamagedSegment: scrub damage goes unreported
-try-send-drop	core/programs/store/store-archive.hirsel	channel.try_send(control, ArchiveStop)	S&R: ArchiveStop: the archive never stops
-try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(returned, ())	S&R: returned/Written: buffer return or write notice is lost
-try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(returned, ())	S&R: returned/Written: buffer return or write notice is lost
-try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(notices, Written)	S&R: returned/Written: buffer return or write notice is lost
-try-send-drop	core/programs/store/store-dir-journal-worker.hirsel	conn.try_send(notices, Written)	S&R: returned/Written: buffer return or write notice is lost
-try-send-drop	core/programs/store/store-journal-state.hirsel	conn.try_send(state.written_send, WriteFailed(e))	S&R: WriteFailed: the writer never learns the write failed
-try-send-drop	core/programs/store/store-journal-status.hirsel	conn.try_send(journal.dir_written_send(directory), notice)	S&R: write notice requeue: a write notice is lost
-try-send-drop	core/programs/store/store-journal-status.hirsel	channel.try_send(object_writer.write_notice_sender(queue), notice)	S&R: write notice requeue: a write notice is lost
-try-send-drop	core/programs/store/store-sim-levels.hirsel	channel.try_send( active.notices[weaker], WeakSynced(slot_index, progress.seq), )	S&R: WeakSynced: a weaker level misses a sync
 try-send-drop	core/std/http-body.hirsel	channel.try_send(credit.returned, ())	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-body.hirsel	channel.try_send(source.returned, take wire)	Runtime (V-B4 in flight): in-flight fix; not reclassified here
 try-send-drop	core/std/http-ingress.hirsel	channel.try_send(reply, Some(take transfer))	Runtime (V-B4 in flight): in-flight fix; not reclassified here

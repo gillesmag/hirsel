@@ -427,11 +427,13 @@ fn scrub_mark_damaged(tour: Scrub) {
             return
         }
     }
+    // try_send-drop-ok: one slot per tour unit, each reported once before the tour passes it
     let _ = channel.try_send(tour.damage, DamagedPack(seq))
 }
 
 fn scrub_mark_segment_damaged(tour: Scrub) {
     let seq = tour.segments[tour.seg_position].0
+    // try_send-drop-ok: one slot per tour unit, each reported once before the tour passes it
     let _ = channel.try_send(tour.damage, DamagedSegment(seq))
 }
 

@@ -742,6 +742,7 @@ fn object_journal_loop(
                 return Ok(())
             },
             Barrier => {
+                // try_send-drop-ok: cap 2 is one Written per Barrier the head reads before its next one; acks travel on `acks`
                 let _ = channel.try_send(input.notices, Written)
             },
             IdleCheck => {

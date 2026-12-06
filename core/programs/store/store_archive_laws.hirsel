@@ -1435,3 +1435,124 @@ fn la1_inside_cut_run(
     }
     close(take child)
 }
+
+type ArchiveStopLaw: send {
+    clock: Clock,
+    stuck: Receiver[Result[Bytes, types.Failure]],
+    held: Sender[history.ArchiveLaneMsg],
+    done: Receiver[()]
+}
+
+// Frees the worker's stuck reply once the stop has met the full inbox, then
+// waits for the stop to finish. Dropping `held` on a timeout lets a worker that
+// lost the stop end, so the law fails instead of hanging.
+fn archive_stop_law_unstick(take input: ArchiveStopLaw) -> bool waits {
+    let ArchiveStopLaw(clock: c, stuck: take stuck, held: take held, done: take done) = take input
+    std.clock.sleep_ns(c, 100000000)
+    let _ = channel.receive(stuck)
+    let _ = channel.receive(stuck)
+    let stopped = channel.receive_until(done, At(c, host.mono_ns(c) + 10000000000))
+    let _ = take held
+    match stopped {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+fn archive_stop_law_get(reply: Sender[Result[Bytes, types.Failure]]) -> history.ArchiveLaneMsg {
+    ArchiveSinkGet(history.ArchiveSinkGetReq(
+        key: string.from("absent"),
+        max_bytes: 64,
+        ms: 2000,
+        reply: channel.sender(reply),
+    ))
+}
+
+// ArchiveStop sent while the control inbox is full still stops the worker,
+// although another control sender (as the journal's sink_control) is held.
+@test
+fn archive_stop_reaches_full_control(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let sim = df_complete_expired_sim(tasks, c, 33301)
+    let sink = arch_law_sink_client(sim, tasks, 103, string.from("arch-stop/"))?
+    let (take sink_requests, take sink_workers) = s3.split(take sink)
+    let ArchiveTask(
+        start: take start,
+        worker: take worker,
+    ) = prepare_archive_task(tasks, 1048576, await_archive_start)?
+    let (
+        take control,
+        take inbox,
+    ): (
+        Sender[history.ArchiveLaneMsg],
+        Receiver[history.ArchiveLaneMsg],
+    ) = channel.new(ARCHIVE_CONTROL_SLOTS)
+    // The first get's reply has no room, so the worker waits on it.
+    let (
+        take stuck,
+        take stuck_rx,
+    ): (
+        Sender[Result[Bytes, types.Failure]],
+        Receiver[Result[Bytes, types.Failure]],
+    ) = channel.new(1)
+    result.unwrap(channel.try_send(stuck, Error(Lost)))
+    let (
+        take served,
+        take served_rx,
+    ): (
+        Sender[Result[Bytes, types.Failure]],
+        Receiver[Result[Bytes, types.Failure]],
+    ) = channel.new(ARCHIVE_CONTROL_SLOTS + 1)
+    result.unwrap(channel.try_send(control, archive_stop_law_get(stuck)))
+    for _ in 1u64 .. ARCHIVE_CONTROL_SLOTS {
+        result.unwrap(channel.try_send(control, archive_stop_law_get(served)))
+    }
+    let held = channel.sender(control)
+    let status = latest
+        .new(arc
+        .new(ArchiveStatusSnapshot(
+        seq: 1,
+        binding_id: 1,
+        state: ArchiveUnknown,
+        archived_through: None,
+        acked_gen: 0,
+        acked_digest: 0,
+        acked_seg: 0,
+        acked_entry: 0,
+        last_error: None,
+    )))
+    let input = ArchiveWorkerInput(
+        random: r,
+        store: types.StoreKey(hi: 33301, lo: 1),
+        binding_id: 1,
+        op_ms: 2000,
+        access: ArchiveRebind,
+        source: ArchiveDirSource(d),
+        sink_requests: take sink_requests,
+        control: take inbox,
+        status: latest.handle(status),
+    )
+    result.unwrap(channel.send(start, take input))
+    // Returns once the worker holds the first get: the inbox is full again.
+    result.unwrap(channel.send(control, archive_stop_law_get(served)))
+    let (take done, take done_rx): (Sender[()], Receiver[()]) = channel.new(1)
+    let unstick = task.spawn(
+        tasks,
+        bytes 65536,
+        ArchiveStopLaw(clock: c, stuck: take stuck_rx, held: take held, done: take done_rx),
+        archive_stop_law_unstick,
+    )
+    stop_archive_worker(take control, take worker)
+    let _ = channel.send(done, ())
+    let stopped = task.join(take unstick) ?=> |_| Io(Closed)
+    let _ = (take served, take served_rx, take sink_workers)
+    let _ = s3.bucket.finish(take sim)
+    if !stopped {
+        fail("ArchiveStop sent to a full control inbox did not stop the worker")
+    }
+    Ok(())
+}
