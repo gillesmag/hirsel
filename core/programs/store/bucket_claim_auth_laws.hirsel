@@ -344,7 +344,98 @@ fn race_b_local_restart_run(
         Error(Refusal(error: Missing(what), ..)) if what == "claim_auth" => (),
         _ => fail("race (b): Permit without expect was not refused Missing(claim_auth)"),
     }
+    // 4. Malformed ClaimAuths are refused Missing("claim_auth") before the head is
+    // compared, each where the next check down would answer otherwise.
+    // A 15-byte attempt naming deposed pair_a (else Superseded).
+    let mut short_attempt = claim_law_attempt(0x43)
+    let _ = list.pop(mut short_attempt)
+    claim_law_refused_malformed(
+        s,
+        tasks,
+        r,
+        6,
+        ClaimAuth(
+            expect: Some(clone(pair_a)),
+            expect_progress: None,
+            attempt: take short_attempt,
+            class: Continue,
+        ),
+        string.from("a 15-byte attempt"),
+    )?
+    // A 17-byte holder whose first 16 bytes and epoch are B's (else admitted).
+    let mut long_holder = clone(pair_b.holder)
+    list.push(mut long_holder, 0u8)
+    claim_law_refused_malformed(
+        s,
+        tasks,
+        r,
+        7,
+        ClaimAuth(
+            expect: Some(Claim(epoch: pair_b.epoch, holder: take long_holder)),
+            expect_progress: None,
+            attempt: claim_law_attempt(0x44),
+            class: Continue,
+        ),
+        string.from("a 17-byte expected holder"),
+    )?
+    // Expected epoch 0 with B's holder (else Superseded).
+    claim_law_refused_malformed(
+        s,
+        tasks,
+        r,
+        8,
+        ClaimAuth(
+            expect: Some(Claim(epoch: 0, holder: clone(pair_b.holder))),
+            expect_progress: None,
+            attempt: claim_law_attempt(0x45),
+            class: Continue,
+        ),
+        string.from("an expected epoch 0"),
+    )?
+    // An Adopt with expected progress but no expected pair (else it adopts B's head).
+    claim_law_refused_malformed(
+        s,
+        tasks,
+        r,
+        9,
+        ClaimAuth(
+            expect: None,
+            expect_progress: Some(0),
+            attempt: claim_law_attempt(0x46),
+            class: Adopt,
+        ),
+        string.from("an Adopt with progress and no expected pair"),
+    )?
     close(take b)
+}
+
+fn claim_law_refused_malformed(
+    s: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+    node: u64,
+    take auth: ClaimAuth,
+    case: String,
+) -> Result[(), Error] waits {
+    let mut opts = bucket_order_options(false)
+    opts.claim_auth = Some(auth)
+    match open_authority_funded(
+        tasks,
+        bucket_law_authority(s, tasks, "s3.test", node)?,
+        s.time,
+        r,
+        opts,
+    ) {
+        Error(Refusal(error: Missing(what), ..)) if what == "claim_auth" => Ok(()),
+        outcome => {
+            if let Ok(take bad) = outcome {
+                let _ = close(take bad)
+            }
+            let mut message = string.from("race (b): not refused Missing(claim_auth): ")
+            string.push(mut message, case)
+            fail(take message)
+        },
+    }
 }
 
 // Race (c): attached-stream janitor after Place moved to Host B.
