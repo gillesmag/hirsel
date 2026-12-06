@@ -148,10 +148,15 @@ in the pinned manylinux image on clean GitHub runners. Release validation
 verifies the published archive checksum before the stable reproducibility
 build with the published profiles.
 
-The signing host builds a tagged prerelease with
-`tools/toolchain-dist/cut pre TAG --key KEY` (without `--key` it prepares and
-qualifies only). It runs the release gates, every selected Linux test leaf and
-the workspace law board. A red leaf or law passes only when it has a ticketed
+The signing host cuts a prerelease with
+`tools/toolchain-dist/cut pre TAG --commit SHA --key KEY`. SHA must be the head
+of origin's `release/X.Y.Z` branch, and origin must not have TAG yet. Before any
+tag exists the cut runs the release gates, every selected Linux test leaf and
+the workspace law board at SHA, then builds and smokes both hosts. Only that
+green verdict pushes the annotated tag, through `tools/ci-dispatch release.yml
+TAG --push-tag` from the builder checkout at SHA, so the tag records a passed
+gate and a red never burns a version. Without `--key` the cut stops after
+pushing the tag. A red leaf or law passes only when it has a ticketed
 entry in `tools/ci/known-reds.toml`, matched as `ci/sentinel` matches it; the
 pre-release notes list each allowed red with its ticket and owner. Any other red
 fails the cut. Stable releases stay strict: every red fails.
@@ -166,7 +171,7 @@ pointer. Signing keys remain on that host.
 
 The ready-candidate controller runs on the signing host. Start with a
 prepared controller checkout and state owned by the signing user. The
-`cut prepare COMMIT TAG` (canary) and `cut pre TAG` commands
+`cut prepare COMMIT TAG` (canary) and `cut pre TAG --commit SHA` commands
 persist the exact request before building. Run the same command after an
 interruption. It keeps two builder worktrees, retains completed host stages,
 and marks the candidate ready only after both exact installer smokes pass.
@@ -189,8 +194,10 @@ and publication refuses a canary that sorts at or below signed pre.
 Use `cut canary --key KEY` to promote the newest unexpired ready
 ancestor of main. It requests the current head if none is ready.
 `--commit SHA` requires that exact source and retains its real wait time.
-`cut pre TAG --key KEY` requires the existing annotated origin tag
-and can continue an exact preparation. `cut promote TAG --key KEY`
+`cut pre TAG --commit SHA` continues an exact preparation. Until TAG is on
+origin a run at another commit discards the old request and its evidence. Once
+TAG is on origin only its own ready candidate at the same commit resumes it, and
+any other tag is refused. `cut promote TAG --key KEY`
 resumes one exact ready candidate, including a partially uploaded GitHub
 draft whose inventory matches. Use `cut stage-assets TAG` to pre-upload
 ready canary assets or prepare the exact prerelease draft. After
@@ -204,7 +211,7 @@ Linux. Import the successful artifact-only workflow with
 `cut stage-darwin TAG RUN`, then use `cut stage-assets TAG --all-hosts` to
 create an unpublished draft. The draft's identity covers the two Linux
 archives and the Darwin archive, including their split checksum inventories.
-Use `cut pre TAG --all-hosts --key KEY` or
+Use `cut pre TAG --commit SHA --all-hosts --key KEY` or
 `cut promote TAG --all-hosts --key KEY` when the all-host release is approved.
 
 For `v0.4.5-pre` and later prereleases, staging or publishing requires

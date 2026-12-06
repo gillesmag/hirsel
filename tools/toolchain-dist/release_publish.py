@@ -29,11 +29,19 @@ def output(*args):
     return invoke(*args, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
-def tag_on_origin(queue, tag):
+def origin_tag(queue, tag):
+    """The commit origin's annotated tag peels to, or None when origin has no such tag."""
     ref = f"refs/tags/{tag}^{{}}"
     rows = queue.git("ls-remote", "--tags", "origin", ref).splitlines()
-    check(len(rows) == 1 and rows[0].endswith("\t" + ref), f"origin lacks annotated tag {tag}")
+    if not rows:
+        return None
+    check(len(rows) == 1 and rows[0].endswith("\t" + ref), f"origin lists tag {tag} ambiguously")
     return rows[0].split("\t", 1)[0]
+
+
+def tag_on_origin(queue, tag):
+    check((commit := origin_tag(queue, tag)) is not None, f"origin lacks annotated tag {tag}")
+    return commit
 
 
 def catalog_env():

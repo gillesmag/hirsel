@@ -303,17 +303,22 @@ string `Hirsel v2 public fixture ` followed by the label `root`, `record`, `next
 
 1. For each new `MAJOR.MINOR.PATCH`, create `release/<MAJOR.MINOR.PATCH>` at the selected commit on
    main and push the branch to origin. Land release fixes on that branch, then forward-port
-   them to main. From a clean checkout of the pushed branch head, run
-   `tools/ci-dispatch release.yml "$tag" --push-tag`. Use the same branch for prerelease
-   and stable cuts with that version. Each cut uses a new tag. If a cut needs fixes, land them
-   on the release branch and choose the next unused version. The dispatcher and Release
-   plan refuse tags below the version in `docs/spec/package-minimum-base`.
+   them to main. For a stable cut, run `tools/ci-dispatch release.yml "$tag" --push-tag`
+   from a clean checkout of the pushed branch head. A prerelease cut runs
+   `tools/toolchain-dist/cut pre "$tag" --commit "$head"` on the signing host instead, which
+   pushes the tag through the same dispatcher only after the candidate qualifies. Use the
+   same branch for prerelease and stable cuts with that version. Each pushed tag is final. If
+   a cut needs fixes, land them on the release branch and choose the next unused version; a
+   prerelease whose qualification fails pushed no tag, so its version stays unused. The
+   dispatcher and Release plan refuse tags below the version in
+   `docs/spec/package-minimum-base`.
 2. A stable tag starts the hosted Release workflow, which runs the full Linux
    qualification and uses `_dist-pipeline.yml` to build and smoke both Linux
-   bundles. A prerelease tag uses `tools/toolchain-dist/cut pre TAG --key KEY`
-   on the signing host. It runs the release gates and the full Linux tests and laws,
-   builds both compilers on Kiln with the pinned glibc 2.28 sysroots and smokes both
-   bundles before uploading, signing and promoting the qualified inventory. A prerelease
+   bundles. A prerelease uses `tools/toolchain-dist/cut pre TAG --commit SHA --key KEY`
+   on the signing host. Before any tag exists it runs the release gates and the full Linux
+   tests and laws at SHA, builds both compilers on Kiln with the pinned glibc 2.28 sysroots
+   and smokes both bundles. Only then does it push the annotated tag, before uploading,
+   signing and promoting the qualified inventory. A prerelease
    red passes only with a ticketed `tools/ci/known-reds.toml` entry, and the release notes
    list each one; a stable release fails on any red. For a stable tag, wait for `validate / repro` to pass. `sign-release` requires the stable rebuild to match the
    published archive. Stable promotion rechecks the completed green Release workflow

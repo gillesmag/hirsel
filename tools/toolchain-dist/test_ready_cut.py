@@ -19,6 +19,7 @@ import pre_evidence
 import release_failure
 import release_prepare
 import release_publish
+import release_queue
 from release_queue import CANARY_EVIDENCE, Queue, channel_floor, read_json, write_json
 from release_record import sha
 
@@ -200,6 +201,50 @@ class ReadyCutTest(unittest.TestCase):
         progress = read_json(directory / "promotion.json")
         self.assertEqual(progress["received_at"], start)
         self.assertEqual(progress["request_to_install_seconds"], 10)
+
+    def test_only_a_green_prerelease_verdict_pushes_its_tag(self):
+        tag = "v0.4.5-pre"
+        self.git("branch", "release/0.4.5", self.first)
+        checkout = self.root / "checkout"
+        (checkout / "tools/ci").mkdir(parents=True)
+        (checkout / "tools/ci/known-reds.toml").write_text(PrereleaseRedsTest.BASELINE)
+        leaves = {}
+
+        def run(where, lock, *args, **kwargs):
+            if args[0] == release_prepare.DIST / "full-tests":
+                reds = [label for label, verdict in leaves.items() if verdict != "pass"]
+                report = dict(version=1, sha=self.first, local_changes=False, partial=False, shard=None,
+                              universe=sorted(leaves), total_targets=len(leaves), selected_targets=len(leaves),
+                              configured=dict.fromkeys(leaves, "test-floor#42"), verdicts=leaves,
+                              executions={label: "fresh" for label, verdict in leaves.items() if verdict == "pass"},
+                              buck_exit_code=32, errors=["Action failed"] if reds else [])
+                Path(args[args.index("--verdict-report") + 1]).write_text(json.dumps(report))
+                Path(args[args.index("--law-labels") + 1]).write_text("[]")
+            elif args[0] == "tools/ci-dispatch":
+                self.assertEqual(args[1:], ("release.yml", tag, "--push-tag"))
+                self.assertEqual(self.git("-C", where, "rev-parse", "HEAD"), self.first)
+                self.git("tag", "-a", tag, "-m", tag, self.first)
+
+        def build(queue, directory, request, lock):
+            gates = release_prepare.gates(directory, request, checkout, lock)
+            release, candidate = directory / "release", directory / "candidate"
+            release.mkdir(exist_ok=True)
+            candidate.mkdir(exist_ok=True)
+            (release / "SHA256SUMS").write_bytes(b"fixture")
+            record = dict(tag=tag, commit=self.first, sums_sha256=sha(release / "SHA256SUMS"))
+            record["class"] = "pre"
+            write_json(candidate / "candidate.json", record)
+            return {"candidate": record, "gates": gates}
+
+        with patch.object(release_queue, "QUALIFICATION", self.first), \
+             patch.object(release_prepare, "run_in", run), patch.object(release_prepare, "build_candidate", build):
+            leaves.update({"//:core-listed": "fail", "//:core-unlisted": "fail", "//:core-ok": "pass"})
+            with self.assertRaisesRegex(ValueError, r"not in tools/ci/known-reds.toml: //:core-unlisted$"):
+                self.main("pre", tag, "--commit", self.first)
+            self.assertEqual(self.git("ls-remote", "--tags", "origin", f"refs/tags/{tag}*"), "")
+            leaves["//:core-unlisted"] = "pass"
+            self.main("pre", tag, "--commit", self.first)
+        self.assertEqual(self.git("ls-remote", "--tags", "origin", f"refs/tags/{tag}^{{}}").split()[0], self.first)
 
     def test_changed_inventory_blocks_promotion_before_signing(self):
         directory, request = self.ready()

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Prepare exact Linux candidates and promote them manually from the signing host.
 
-`cut pre TAG` is the one prerelease path: it prepares and qualifies the origin tag's exact
-candidate, and with `--key` it also publishes it.
+`cut pre TAG --commit SHA` is the one prerelease path. It prepares and qualifies SHA before any
+tag exists (release gates, every selected test leaf, the law board and the known-reds judgement,
+then both host builds and installer smokes), and only a green verdict pushes the annotated TAG
+through tools/ci-dispatch. The tag is the record of a passed gate. With `--key` it also publishes.
 """
 import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -17,7 +20,7 @@ sys.dont_write_bytecode = True
 import release_failure
 import release_prepare
 import release_publish
-from release_queue import Queue, RETENTION, channel_floor, read_json, write_json
+from release_queue import Queue, RETENTION, channel_floor, read_json, sync_directory, version_core, write_json
 from release_record import check, rolling_instant
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,14 +79,52 @@ def warm(queue, verifier):
             write_json(background, dict(active, result="ready"))
 
 
+def select_pre(queue, tag, commit):
+    """The exact prerelease request for TAG at COMMIT, refusing a tag that no passing cut pushed.
+
+    Until its tag is on origin a prerelease name is unbound: a request at another commit is
+    discarded with its evidence, so a red verdict never burns the name.
+    """
+    series = ".".join(map(str, version_core(tag)))
+    with queue.lock("build"), queue.lock("queue"):
+        heads = queue.fetch("pre", tag)
+        directory = queue.candidates / tag
+        old = read_json(directory / "request.json")
+        if (tagged := release_publish.origin_tag(queue, tag)) is not None:
+            check(tagged == commit and old is not None and old["commit"] == commit
+                  and (directory / "ready.json").is_file(),
+                  f"origin tag {tag} exists without this cut's ready evidence at {commit}; "
+                  "a prerelease tag is pushed only by its own passing cut")
+        else:
+            check(heads[1:] == (commit,), f"origin release/{series} must point to {commit} before the cut")
+            if old is not None and old["commit"] != commit:
+                shutil.rmtree(directory)
+                sync_directory(queue.candidates)
+        return queue.request("pre", commit, tag, heads)
+
+
+def push_tag(queue, request):
+    """Push the qualified candidate's annotated tag from its builder checkout, once."""
+    tag, commit = request["tag"], request["commit"]
+    with queue.lock("build") as lock:
+        if (tagged := release_publish.origin_tag(queue, tag)) is None:
+            checkout = release_prepare.checkout_at(queue, "checkout-x86-64", commit)
+            release_prepare.run_in(checkout, lock, "tools/ci-dispatch", "release.yml", tag, "--push-tag")
+            tagged = release_publish.origin_tag(queue, tag)
+    check(tagged == commit, f"origin tag {tag} does not point to the qualified candidate {commit}")
+
+
+def cut_pre(queue, directory, request):
+    """Qualify the candidate, then push its tag: a red verdict raises before any tag exists."""
+    prepare(queue, directory, request)
+    ready = release_prepare.evidence(directory, request)
+    push_tag(queue, request)
+    return ready
+
+
 def select(queue, kind, commit, tag, verifier):
     with queue.lock("queue"):
         heads = queue.fetch(kind, tag)
-        if kind == "pre":
-            tagged = release_publish.tag_on_origin(queue, tag)
-            check(commit is None or commit == tagged, f"origin tag {tag} points to a different commit")
-            return queue.request(kind, tagged, tag, heads)
-        check(tag is None, "pass an exact version to prepare or promote")
         main, = heads
         now = int(time.time())
         floor = channel_floor(release_publish.rolling_channels(queue, verifier))
@@ -159,12 +200,14 @@ def parse_args():
         if kind == "pre":
             cut.add_argument("tag")
             cut.add_argument("--all-hosts", action="store_true", help="require the qualified Darwin attachment")
+            cut.add_argument("--commit", required=True,
+                             help="full source commit to qualify, at the head of origin's release branch")
         else:
             cut.set_defaults(tag=None, all_hosts=False)
-        cut.add_argument("--commit", help="require this exact source commit")
+            cut.add_argument("--commit", help="require this exact source commit")
         cut.add_argument("--key", type=Path, required=kind == "canary",
                          help="publish with this host-held signing key" +
-                         ("; without it, prepare and qualify only" if kind == "pre" else ""))
+                         ("; without it, qualify and push the tag only" if kind == "pre" else ""))
     probe = commands.add_parser("probe", help="time fresh installs from a local ready candidate")
     probe.add_argument("tag")
     staging = commands.add_parser("stage-assets", help="pre-upload ready assets without publishing a release")
@@ -196,7 +239,15 @@ def main():
         ready = prepare(queue, directory, request)
         display(dict(candidate=request, evidence=ready))
         return
-    if args.command in ("canary", "pre"):
+    if args.command == "pre":
+        directory, request = select_pre(queue, args.tag, args.commit)
+        ready = cut_pre(queue, directory, request)
+        if args.key is None:
+            display(dict(candidate=request, evidence=ready))
+            return
+        promote(queue, directory, request, args.key.resolve(strict=True), received_at, all_hosts=args.all_hosts)
+        return
+    if args.command == "canary":
         directory, request = select(queue, args.command, args.commit, args.tag, args.verifier)
         if args.key is None:
             display(dict(candidate=request, evidence=prepare(queue, directory, request)))
