@@ -3,11 +3,12 @@ use super::{
     SlotContract, charge_map, charge_rows, require_object,
 };
 use crate::foreign_header::Abi;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ids::{ContentHash, DefPath};
 use hirsel_core_ir::address::{Binding, Group, contained_address, foreign_address};
 use hirsel_core_ir::decode::Debit;
 use hirsel_core_ir::normal::{Annex, DecodedBody};
-use hirsel_core_ir::release_recipe::{Export, ForeignFunction, GrantKind, ObjectRef, Recipe, Role};
+use hirsel_core_ir::release_recipe::{Export, ForeignFunction, ObjectRef, Recipe, Role};
 use hirsel_core_ir::{Callee, Identity, Param, PlaceTy};
 use hirsel_core_layout::{Scalar, Ty};
 use hirsel_pkg::publication_closure::ExactClosure;

@@ -55,7 +55,7 @@ impl std::fmt::Display for FrameEvidence<'_> {
                 )
             }
             Frame::Choose { gap, index } => write!(f, "index={index} gap={gap}"),
-            Frame::Grant { gap, kind, .. } => write!(f, "kind={kind} gap={gap}"),
+            Frame::Grant { gap, body } => write!(f, "kind={:?} gap={gap}", body.kind()),
             Frame::Repeat { count } => write!(f, "count={count}"),
             Frame::End { gap, ending } => write!(
                 f,

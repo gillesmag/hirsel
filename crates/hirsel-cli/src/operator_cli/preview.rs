@@ -14,7 +14,7 @@ pub(super) fn disposal_name(disposal: Disposal) -> &'static str {
 }
 
 pub(super) fn class_json(class: &ClassLine, string_counts: bool) -> serde_json::Value {
-    use hirsel_core_ir::release_recipe::GrantKind;
+    use hirsel_core_ids::launch::GrantKind;
     use serde_json::json;
 
     let (template, open, grants) = match &class.template {

@@ -390,10 +390,11 @@ unsafe extern "C" fn invoke(
             } else {
                 NO_HOST
             };
-            run.describe_tape = match tape.on_tape(entry::STDOUT, (source, 0)) {
-                Ok(p) => p,
-                Err(f) => return stopped(run, f),
-            };
+            run.describe_tape =
+                match tape.on_tape_stream(format::StreamGrant::Stdout, (source, 0), false) {
+                    Ok((p, h, _)) => (p, h),
+                    Err(f) => return stopped(run, f),
+                };
         }
         if tape.revision_differs() {
             let label = b"replay: revision differs\n";
@@ -460,23 +461,26 @@ unsafe extern "C" fn invoke(
                 } else {
                     (*(*config).provider, 0)
                 };
-                let taped = if req.kind == entry::DIR {
+                let kind = format::GrantKind::from_tag(req.kind);
+                let taped = if kind == Some(format::GrantKind::Dir) {
+                    let read_only = source & dir_right != 0;
                     tape.grant(
-                        req.kind,
-                        (source & dir_right != 0).then(|| vec![1]),
+                        format::GrantBody::Dir { read_only },
                         Some((provider, handle)),
                     )
                     .map(|(p, h, stored)| (p, h, stored == [1]))
-                } else if format::is_stream_grant(req.kind) {
+                } else if let Some(stream) = kind.and_then(format::StreamGrant::of) {
                     let terminal = run.mode == 0
                         && (*(*config).capabilities.add((source - 1) as usize)).terminal;
-                    tape.on_tape_stream(req.kind, (provider, handle), terminal)
-                } else if req.kind == entry::EXEC {
+                    tape.on_tape_stream(stream, (provider, handle), terminal)
+                } else if kind == Some(format::GrantKind::Exec) {
                     tape.on_tape_exec((provider, handle))
                         .map(|(p, h)| (p, h, false))
-                } else {
-                    tape.on_tape(req.kind, (provider, handle))
+                } else if let Some(bare) = kind.and_then(format::BareGrant::of) {
+                    tape.on_tape(bare, (provider, handle))
                         .map(|(p, h)| (p, h, false))
+                } else {
+                    return stopped(run, format_args!("grant kind {} has no tape", req.kind));
                 };
                 match taped {
                     Ok((p, h, flag)) => {

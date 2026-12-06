@@ -5,7 +5,7 @@ use crate::launcher::admit::check_open_place_grants;
 use crate::launcher::session::Failure;
 use hirsel_core_driver::native::recipe_build::{packed_module, parse_root, read_serve_bindings};
 use hirsel_core_driver::native::recipe_grants::{EntryBinding, grant_units};
-use hirsel_core_ir::release_recipe::GrantKind;
+use hirsel_core_ids::launch::GrantKind;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::fd::AsRawFd;

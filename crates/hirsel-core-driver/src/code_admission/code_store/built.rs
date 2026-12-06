@@ -1,6 +1,6 @@
 //! Admission of releases the `hirsel build` command publishes, oracled by their source.
 use super::*;
-use hirsel_core_ir::release_recipe::GrantKind;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_native_fixtures::process::{harness, request_command_at, tape_request_output};
 
 /// Publishes the package in `dir` to `dir/code` with `extra` build flags.

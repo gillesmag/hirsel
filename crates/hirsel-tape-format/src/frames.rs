@@ -8,7 +8,7 @@ impl Frame {
         match self {
             Self::Done { out, .. } | Self::Op { out, .. } => &mut out.payload,
             Self::Grant {
-                args: Some(payload),
+                body: GrantBody::Exec(payload),
                 ..
             } => payload,
             _ => unreachable!(),
@@ -165,33 +165,10 @@ impl Encoder {
                 observation.encode(out);
             }
             Frame::Choose { gap, index } => put_choose(out, *gap, *index),
-            Frame::Grant { gap, kind, args } => {
+            Frame::Grant { gap, body } => {
                 out.push(F_GRANT);
                 put_varint(out, *gap);
-                let wire_kind = if *kind == DIR_KIND && args.as_deref() == Some(&[1]) {
-                    READ_ONLY_DIR_KIND
-                } else {
-                    *kind
-                };
-                out.push(wire_kind);
-                if *kind == ARGS_KIND {
-                    put_bytes(
-                        out,
-                        args.as_deref().expect("an Args grant carries its vector"),
-                    );
-                } else if *kind == EXEC_KIND {
-                    let snapshot = args.as_deref().expect("an Exec grant carries its profiles");
-                    put_varint(out, snapshot.len() as u64);
-                    put_payload(out, snapshot, rest);
-                } else if is_stream_grant(*kind) {
-                    let [terminal] = args
-                        .as_deref()
-                        .expect("a stream grant carries its terminal bit")
-                    else {
-                        unreachable!("a stream grant carries one byte")
-                    };
-                    out.push(*terminal);
-                }
+                body.encode(out, rest);
             }
             Frame::Repeat { count } => put_repeat(out, *count),
             Frame::Take {
@@ -585,44 +562,16 @@ impl Decoder {
                 }
                 F_GRANT => {
                     let gap = c.varint()?;
-                    let wire_kind = c.u8()?;
-                    let read_only = wire_kind == READ_ONLY_DIR_KIND;
-                    let kind = if read_only { DIR_KIND } else { wire_kind };
-                    if kind > SECRET_KIND && !matches!(kind, EXEC_KIND | CRED_KIND) {
-                        return Err(Corrupt);
-                    }
-                    if kind == EXEC_KIND {
-                        let needs = usize::try_from(c.varint()?).map_err(|_| Corrupt)?;
-                        let chunk = c.bytes()?;
-                        if chunk.is_empty() || chunk.len() > PAYLOAD_CHUNK {
-                            return Err(Corrupt);
-                        }
-                        let f = Frame::Grant {
-                            gap,
-                            kind,
-                            args: Some(chunk.to_vec()),
-                        };
-                        let Some(frame) = self.complete(f, needs)? else {
+                    let (body, needs) = GrantBody::decode(&mut c)?;
+                    let frame = Frame::Grant { gap, body };
+                    if needs == 0 {
+                        frame
+                    } else {
+                        let Some(frame) = self.complete(frame, needs)? else {
                             continue;
                         };
-                        self.position = self.position.checked_add(1).ok_or(Corrupt)?;
-                        frames.push(frame);
-                        continue;
+                        frame
                     }
-                    let args = if read_only {
-                        Some(vec![1])
-                    } else if kind == ARGS_KIND {
-                        Some(c.bytes()?.to_vec())
-                    } else if is_stream_grant(kind) {
-                        let terminal = c.u8()?;
-                        if terminal > 1 {
-                            return Err(Corrupt);
-                        }
-                        Some(vec![terminal])
-                    } else {
-                        None
-                    };
-                    Frame::Grant { gap, kind, args }
                 }
                 F_DATA => {
                     let chunk = c.bytes()?;

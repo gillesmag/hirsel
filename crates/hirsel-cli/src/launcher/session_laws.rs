@@ -520,7 +520,7 @@ fn session_vectors() {
                         removed: vec!["Dir=a".into()],
                     },
                     bindings: vec![hirsel_core_driver::native::recipe_grants::EntryBinding {
-                        kind: hirsel_core_ir::release_recipe::GrantKind::Clock,
+                        kind: hirsel_core_ids::launch::GrantKind::Clock,
                         slot: 3,
                         param: "clock".into(),
                         values: vec!["Clock".into()],
@@ -547,7 +547,7 @@ fn session_vectors() {
                         removed: vec!["Dir=a".into()],
                     },
                     bindings: vec![hirsel_core_driver::native::recipe_grants::EntryBinding {
-                        kind: hirsel_core_ir::release_recipe::GrantKind::Clock,
+                        kind: hirsel_core_ids::launch::GrantKind::Clock,
                         slot: 3,
                         param: "clock".into(),
                         values: vec!["Clock".into()],

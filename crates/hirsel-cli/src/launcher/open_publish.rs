@@ -7,7 +7,7 @@ use crate::operator::OpenKind;
 use hirsel_core_driver::native::recipe_build::ServingExecutor;
 use hirsel_core_driver::native::recipe_grants::EntryBinding;
 use hirsel_core_driver::{Link, NativeOptions};
-use hirsel_core_ir::release_recipe::GrantKind;
+use hirsel_core_ids::launch::GrantKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;

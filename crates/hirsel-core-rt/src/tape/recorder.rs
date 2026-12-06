@@ -38,8 +38,7 @@ impl Recorder {
                 Frame::Done { out, .. } | Frame::Op { out, .. } => out.payload.len(),
                 Frame::HelperEnd { ending, .. } => ending.body().len(),
                 Frame::Grant {
-                    kind: hirsel_rt_host::entry::EXEC,
-                    args: Some(snapshot),
+                    body: GrantBody::Exec(snapshot),
                     ..
                 } => snapshot.len(),
                 _ => 0,

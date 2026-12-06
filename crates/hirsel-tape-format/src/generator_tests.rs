@@ -452,20 +452,71 @@ fn generated_opcodes_and_payload_boundaries_round_trip() {
     }
 }
 
-fn grant_frame(kind: u8, size: usize, entropy: &[u8]) -> Frame {
-    let args = if kind == ARGS_KIND {
-        Some(entropy[..size.min(entropy.len())].to_vec())
-    } else if kind == EXEC_KIND {
-        Some(entropy[..size.max(1)].to_vec())
-    } else if is_stream_grant(kind) {
-        Some(vec![(size % 2) as u8])
-    } else {
-        None
+/// Every taped grant body: each kind, a Dir and a stream both ways, and
+/// Args and Exec at `size`.
+fn grant_bodies(size: usize, entropy: &[u8]) -> Vec<GrantBody> {
+    let mut bodies = vec![
+        GrantBody::Args(entropy[..size.min(entropy.len())].to_vec()),
+        GrantBody::Exec(entropy[..size.min(entropy.len())].to_vec()),
+        GrantBody::Dir { read_only: false },
+        GrantBody::Dir { read_only: true },
+    ];
+    for kind in [StreamGrant::Stdout, StreamGrant::Stderr, StreamGrant::Stdin] {
+        for terminal in [false, true] {
+            bodies.push(GrantBody::Stream { kind, terminal });
+        }
+    }
+    bodies.extend(
+        [
+            BareGrant::Net,
+            BareGrant::Clock,
+            BareGrant::Random,
+            BareGrant::Env,
+            BareGrant::Process,
+            BareGrant::Tasks,
+            BareGrant::Secret,
+            BareGrant::Cred,
+        ]
+        .map(GrantBody::Bare),
+    );
+    bodies
+}
+
+/// Format 33 spells a read-only Dir as Dir's kind byte and a read-only bit.
+/// Before it, kind byte 17 meant read-only Dir, the byte `Places` is in the
+/// runtime ABI: a GRANT of 17 now names Places, which no tape grants.
+#[test]
+fn read_only_dir_grant_keeps_its_kind_and_places_is_no_tape_grant() {
+    let dir = |read_only| Frame::Grant {
+        gap: 0,
+        body: GrantBody::Dir { read_only },
     };
-    Frame::Grant {
-        gap: size as u64,
-        kind,
-        args,
+    assert_eq!(encode(&[dir(false)]), [F_GRANT, 0, 0, 0]);
+    assert_eq!(encode(&[dir(true)]), [F_GRANT, 0, 0, 1]);
+    roundtrip_exact(&[dir(true), dir(false)]);
+    for refused in [
+        vec![F_GRANT, 0, GrantKind::Places as u8],
+        vec![F_GRANT, 0, GrantKind::Places as u8, 1],
+        vec![F_GRANT, 0, 0],
+        vec![F_GRANT, 0, 0, 2],
+    ] {
+        assert_eq!(
+            Decoder::default().block(&refused, false),
+            Err(Corrupt),
+            "{refused:?}"
+        );
+    }
+    // Every kind the runtime ABI names but no tape grants is refused.
+    for kind in [
+        GrantKind::Foreign,
+        GrantKind::Compiler,
+        GrantKind::Loader,
+        GrantKind::Seed,
+        GrantKind::Telemetry,
+        GrantKind::TelemetrySource,
+    ] {
+        let bytes = [F_GRANT, 0, kind as u8];
+        assert_eq!(Decoder::default().block(&bytes, false), Err(Corrupt));
     }
 }
 
@@ -499,14 +550,12 @@ fn generated_frame_variants_round_trip() {
         Frame::Repeat { count: 5 },
     ];
     assert_eq!(roundtrip(&repeat, false, true).unwrap(), repeat);
-    for kind in 0..=SECRET_KIND {
-        for size in [0, 1, PAYLOAD_CHUNK, PAYLOAD_CHUNK + 1] {
-            roundtrip_exact(&[grant_frame(kind, size, &entropy)]);
-        }
-    }
-    for kind in [EXEC_KIND, CRED_KIND] {
-        for size in [1, PAYLOAD_CHUNK, PAYLOAD_CHUNK + 1] {
-            roundtrip_exact(&[grant_frame(kind, size, &entropy)]);
+    for size in [0, 1, PAYLOAD_CHUNK, PAYLOAD_CHUNK + 1] {
+        for body in grant_bodies(size, &entropy) {
+            roundtrip_exact(&[Frame::Grant {
+                gap: size as u64,
+                body,
+            }]);
         }
     }
     for len in [0, 1, 15, 16, 17, 64] {

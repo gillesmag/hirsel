@@ -116,7 +116,7 @@ pub fn packed_module(
 /// does not: under the launcher the Front session replaces the Runner's own
 /// listener.
 fn serving_executor(place: bool, plan: &hirsel_core_net::LaunchPlan) -> ServingExecutor {
-    use hirsel_core_ir::release_recipe::GrantKind::{
+    use hirsel_core_ids::launch::GrantKind::{
         Compiler, Cred, Env, Exec, Foreign, Loader, Secret, Stdin,
     };
     use hirsel_core_net::{AddressDirection, GrantRule, UnixDirection};

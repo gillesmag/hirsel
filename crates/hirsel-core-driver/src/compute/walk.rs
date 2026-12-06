@@ -83,7 +83,7 @@ impl<'a, 'p> Proof<'a, 'p> {
         }
         let target = self.target;
         let allowed = if self.packet_fixture {
-            1 << (hirsel_core_ir::release_recipe::GrantKind::Secret as u8)
+            1 << (hirsel_core_ids::launch::GrantKind::Secret as u8)
         } else {
             0
         };

@@ -148,7 +148,7 @@ fn served_deadline(exec: bool, timing: Timing) {
                         deliver: hirsel_rt_host::provider::deliver,
                     };
                     let (provider, handle) = tape
-                        .on_tape(hirsel_rt_host::entry::CLOCK, (provider, 0))
+                        .on_tape(format::BareGrant::Clock, (provider, 0))
                         .unwrap();
                     let files = &*host_file::files(context);
                     (files.registry.grant(provider, handle), 0)

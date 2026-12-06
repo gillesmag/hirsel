@@ -70,7 +70,7 @@ fn sframe_send_import_replays_without_its_key() {
                 (*host_file::files(context)).secret_mac_tape = Some(tape.secret_mac());
                 let [first, again] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
-                        .on_tape(hirsel_rt_host::entry::SECRET, (MAC_PROVIDER, 0))
+                        .on_tape(format::BareGrant::Secret, (MAC_PROVIDER, 0))
                         .unwrap();
                     let ordinal = ordinal_of(handle) as u64;
                     let secret = if mode == Mode::Record {

@@ -84,7 +84,7 @@ fn kdf_grants_charge_before_issue_and_replay_without_keys() {
                 hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let [ikm, password] = grants.each_ref().map(|grant| {
                     let (_, handle) = tape
-                        .on_tape(hirsel_rt_host::entry::SECRET, (MAC_PROVIDER, 0))
+                        .on_tape(format::BareGrant::Secret, (MAC_PROVIDER, 0))
                         .unwrap();
                     let ordinal = ordinal_of(handle) as u64;
                     let secret = if mode == Mode::Record {
@@ -327,7 +327,7 @@ fn no_key_in_recording() {
                 let (tape, startup) = Tape::open_with_startup(REVISION, input, &expect()).unwrap();
                 hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let (_, handle) = tape
-                    .on_tape(hirsel_rt_host::entry::SECRET, (MAC_PROVIDER, 0))
+                    .on_tape(format::BareGrant::Secret, (MAC_PROVIDER, 0))
                     .unwrap();
                 let origin = Origin::root(Made::Granted(ordinal_of(handle) as u64));
                 let master = if mode == Mode::Record {

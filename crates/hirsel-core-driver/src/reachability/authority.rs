@@ -1,6 +1,7 @@
 //! Package authority follows checked declarations and the bound uses their calls supply.
 use super::*;
-use hirsel_core_ir::{HostOp, RtOp, release_recipe::GrantKind};
+use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_ir::{HostOp, RtOp};
 
 pub mod card;
 mod declared;

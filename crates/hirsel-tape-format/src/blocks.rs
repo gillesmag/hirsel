@@ -1,7 +1,7 @@
 //! Checked blocks and the tape header in block zero.
 use super::{
-    BLOCK_CHECK, BLOCK_HEAD, CHOOSER_COMMIT, CHOOSER_FIFO, CRED_KIND, Corrupt, Cursor, END, FORMAT,
-    KIND_CALL, KIND_RUN, MAGIC, MAX_LEN, SECRET_KIND, TRUNCATED, put_bytes, put_varint, xxh3,
+    BLOCK_CHECK, BLOCK_HEAD, CHOOSER_COMMIT, CHOOSER_FIFO, Corrupt, Cursor, END, FORMAT, GrantKind,
+    KIND_CALL, KIND_RUN, MAGIC, MAX_LEN, TRUNCATED, put_bytes, put_varint, xxh3,
 };
 use hirsel_core_net::{
     EnvPatterns, EnvSnapshot, GrantRule, ResolveRule, Rule, RuleRow, TlsRule, TlsTrust,
@@ -37,8 +37,10 @@ pub struct Header {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeaderTooLarge;
 
-const NET_KIND: u8 = 1;
-const ENV_KIND: u8 = 7;
+const NET_KIND: u8 = GrantKind::Net as u8;
+const ENV_KIND: u8 = GrantKind::Env as u8;
+const SECRET_KIND: u8 = GrantKind::Secret as u8;
+const CRED_KIND: u8 = GrantKind::Cred as u8;
 const NET_RULE_LEN: usize = 23;
 /// NET-18: an address rule with the `Public` reach is its 23-byte row after
 /// this tag. An untagged row is an `Any` rule.
@@ -710,23 +712,24 @@ pub(super) fn sequence(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes[8..16].try_into().unwrap())
 }
 
-pub(super) fn capability_snapshot(kind: u8, bytes: &[u8]) -> Result<(), Corrupt> {
+pub(super) fn capability_snapshot(kind: GrantKind, bytes: &[u8]) -> Result<(), Corrupt> {
     let mut c = Cursor::new(bytes);
     match kind {
-        NET_KIND => return read_net_snapshot(bytes).map(|_| ()),
-        ENV_KIND => {
+        GrantKind::Net => return read_net_snapshot(bytes).map(|_| ()),
+        GrantKind::Env => {
             read_env(&mut c)?;
         }
-        CRED_KIND => {
+        GrantKind::Cred => {
             let mut field = || std::str::from_utf8(c.bytes()?).map_err(|_| Corrupt);
             hirsel_core_net::CredGrant::new(field()?, field()?, field()?).map_err(|_| Corrupt)?;
         }
-        4..=6 => {
+        // A Dir's read-only bit, a stream's terminal bit.
+        GrantKind::Dir | GrantKind::Stdout | GrantKind::Stderr | GrantKind::Stdin => {
             if c.u8()? > 1 {
                 return Err(Corrupt);
             }
         }
-        super::EXEC_KIND => return super::exec_snapshot_rules(bytes).map(|_| ()),
+        GrantKind::Exec => return super::exec_snapshot_rules(bytes).map(|_| ()),
         _ => {}
     }
     c.done().then_some(()).ok_or(Corrupt)

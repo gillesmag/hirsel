@@ -663,19 +663,23 @@ impl Tape {
     /// `std.<kind>.on_tape`: the substitute for the capability `source`, as
     /// (provider, provider-local handle). Record writes `GRANT{kind}`;
     /// Replay checks it is the next frame.
-    pub fn on_tape(&self, kind: u8, source: (Provider, u64)) -> Result<(Provider, u64), Fault> {
-        let args = format::is_stream_grant(kind).then(|| vec![0]);
-        self.grant(kind, args, Some(source)).map(|(p, h, _)| (p, h))
+    pub fn on_tape(
+        &self,
+        body: impl Into<GrantBody>,
+        source: (Provider, u64),
+    ) -> Result<(Provider, u64), Fault> {
+        self.grant(body.into(), Some(source))
+            .map(|(p, h, _)| (p, h))
     }
 
-    fn on_tape_stream(
+    pub fn on_tape_stream(
         &self,
-        kind: u8,
+        kind: StreamGrant,
         source: (Provider, u64),
         terminal: bool,
     ) -> Result<(Provider, u64, bool), Fault> {
-        let (p, h, stored) = self.grant(kind, Some(vec![u8::from(terminal)]), Some(source))?;
-        Ok((p, h, stored[0] == 1))
+        let (p, h, stored) = self.grant(GrantBody::Stream { kind, terminal }, Some(source))?;
+        Ok((p, h, stored == [1]))
     }
     /// The label of an across open: the tape's revision is not the
     /// opener's. False for every other open.
@@ -690,7 +694,7 @@ impl Tape {
             put_varint(&mut vector, a.len() as u64);
             vector.extend_from_slice(a);
         }
-        let (_, _, stored) = self.grant(hirsel_rt_host::entry::ARGS, Some(vector), None)?;
+        let (_, _, stored) = self.grant(GrantBody::Args(vector), None)?;
         let mut c = Cursor::new(&stored);
         let mut out = Vec::new();
         while !c.done() {
@@ -698,16 +702,18 @@ impl Tape {
         }
         Ok(out)
     }
+    /// Record writes `body`; Replay checks the next frame grants its kind
+    /// and returns the recorded body's stored bytes.
     #[expect(
         clippy::unwrap_used,
         reason = "a replaying run holds its replayer and the peeked frame"
     )]
     fn grant(
         &self,
-        kind: u8,
-        args: Option<Vec<u8>>,
+        body: GrantBody,
         source: Option<(Provider, u64)>,
     ) -> Result<(Provider, u64, Vec<u8>), Fault> {
+        let kind = body.kind();
         tasks::before_tape_frame(self.group(), false);
         let mut s = self.cell.lock();
         if s.generation != self.generation {
@@ -720,29 +726,28 @@ impl Tape {
         }
         let stored = match live.mode {
             Mode::Record => {
-                live.write_input(Frame::Grant {
-                    gap: 0,
-                    kind,
-                    args: args.clone(),
-                });
+                let stored = body.stored();
+                live.write_input(Frame::Grant { gap: 0, body });
                 if let Some(fault) = live.fault {
                     return Err(fault);
                 }
-                args.unwrap_or_default()
+                stored
             }
             Mode::Replay => {
                 let rep = live.replayer.as_mut().unwrap();
                 let stored = match rep.next() {
-                    Ok(Frame::Grant { gap, kind: k, args })
-                        if k == kind && live.schedule.at(gap) =>
+                    Ok(Frame::Grant { gap, body })
+                        if body.kind() == kind && live.schedule.at(gap) =>
                     {
                         live.schedule.last = live.schedule.events;
-                        Ok(args.unwrap_or_default())
+                        Ok(body.stored())
                     }
                     Ok(frame) => {
                         let mismatch = match frame {
                             Frame::End { .. } => Mismatch::Missing,
-                            Frame::Grant { kind: k, .. } if k == kind => Mismatch::Schedule,
+                            Frame::Grant { ref body, .. } if body.kind() == kind => {
+                                Mismatch::Schedule
+                            }
                             Frame::Wake { .. }
                             | Frame::Turn { .. }
                             | Frame::Cancel { .. }
@@ -752,7 +757,7 @@ impl Tape {
                             | Frame::Wait { .. } => Mismatch::Schedule,
                             _ => Mismatch::Op,
                         };
-                        Err(rep.compared(mismatch, &frame, format_args!("GRANT kind={kind}")))
+                        Err(rep.compared(mismatch, &frame, format_args!("GRANT kind={kind:?}")))
                     }
                     Err(f) => Err(f),
                 };
@@ -762,7 +767,7 @@ impl Tape {
                 })?
             }
         };
-        if kind == hirsel_rt_host::entry::EXEC {
+        if kind == GrantKind::Exec {
             let rules = exec_snapshot_rules(&stored).map_err(|_| {
                 live.fault = Some(refuse(Fault::Corrupt));
                 live.abort_replay(Fault::Corrupt, 0);
@@ -781,7 +786,7 @@ impl Tape {
         });
         // A value that carries the grant to another unit snapshots it, on
         // replay as when recorded.
-        let grant = units::item_grants::CrossGrant::granted(kind, stored.clone());
+        let grant = units::item_grants::CrossGrant::granted(kind as u8, stored.clone());
         live.grants.insert(live.objects.len(), grant);
         let h = handle(generation, live.objects.len());
         Ok((self.cell.provider, h, stored))

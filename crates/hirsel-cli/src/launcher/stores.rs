@@ -246,7 +246,7 @@ fn key_of(kind: ObjectKind, hash: ContentHash) -> ObjectKey {
 fn env_grant(
     recipe: &hirsel_core_ir::release_recipe::Recipe,
 ) -> Option<hirsel_core_net::EnvPatterns> {
-    use hirsel_core_ir::release_recipe::GrantKind;
+    use hirsel_core_ids::launch::GrantKind;
     match recipe
         .launch
         .grants

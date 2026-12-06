@@ -72,7 +72,7 @@ fn provider_callback_uses_the_next_seal_designation() {
                 let first = seal(context);
                 let sink = IMMEDIATE;
                 let (sink, output) = tape
-                    .on_tape(hirsel_rt_host::entry::STDOUT, (sink, 0))
+                    .on_tape(format::StreamGrant::Stdout, (sink, 0))
                     .unwrap();
                 let mut callback = Callback {
                     context,

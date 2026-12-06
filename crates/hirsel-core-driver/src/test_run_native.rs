@@ -337,8 +337,8 @@ fn foreign_publication_pins_grants_and_walks_only_reached_functions() {
     use crate::code_admission::{NativeSemantics, admit_local, limits::local_admission_limits};
     use crate::code_store::{CodeStore, ObjectKind};
     use hirsel_compiler_id::IDENTITY;
-    use hirsel_core_ir::decode::DecodeBudget;
-    use hirsel_core_ir::release_recipe::{GrantKind, Recipe};
+    use hirsel_core_ids::launch::GrantKind;
+    use hirsel_core_ir::{decode::DecodeBudget, release_recipe::Recipe};
     use sha2::{Digest, Sha256};
 
     let law = PackageLaw::new();

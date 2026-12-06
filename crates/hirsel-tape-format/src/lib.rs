@@ -15,6 +15,9 @@ mod exec;
 mod observations;
 pub use observations::{Deadline, Observation, Phase, WakeReason};
 mod frames;
+mod grant;
+pub use grant::{BareGrant, GrantBody, StreamGrant};
+pub use hirsel_core_ids::launch::GrantKind;
 #[cfg(test)]
 mod generator_tests;
 mod index;
@@ -48,7 +51,7 @@ pub use units::{
 use std::hash::Hasher;
 use twox_hash::XxHash3_64;
 
-pub const FORMAT: u16 = 32;
+pub const FORMAT: u16 = 33;
 pub const MAGIC: [u8; 3] = *b"HTB";
 /// The tape's last block.
 pub const END: u8 = 2;
@@ -287,19 +290,8 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Stream grants carry a single canonical terminal bit in a GRANT frame.
-pub const fn is_stream_grant(kind: u8) -> bool {
-    matches!(kind, 4..=6)
-}
-
-const SECRET_KIND: u8 = 11;
-pub const DIR_KIND: u8 = 0;
-/// The wire spelling of a Dir grant whose entry operand carries read-only authority.
-pub const READ_ONLY_DIR_KIND: u8 = 17;
 /// The nine call words that lead a delivered call's `PORT_NEXT` payload.
 const PORT_CALL_WORDS: usize = 9 * 8;
-const EXEC_KIND: u8 = 13;
-const CRED_KIND: u8 = 14;
 
 /// Append the DATA frame continuing a payload with `chunk`.
 pub fn put_data(out: &mut Vec<u8>, chunk: &[u8]) {
@@ -595,11 +587,9 @@ pub enum Frame {
         gap: u64,
         index: u64,
     },
-    /// Args carries the argument vector. Exec carries the logical profiles.
     Grant {
         gap: u64,
-        kind: u8,
-        args: Option<Vec<u8>>,
+        body: GrantBody,
     },
     /// Physical output only. Replay sees the CHOOSE frames it represents.
     Repeat {
@@ -626,8 +616,5 @@ fn put_payload<'a>(out: &mut Vec<u8>, payload: &'a [u8], rest: &mut Vec<&'a [u8]
     put_bytes(out, &payload[..first]);
     rest.extend(payload[first..].chunks(PAYLOAD_CHUNK));
 }
-
-/// The Args grant kind in the entry ABI.
-pub const ARGS_KIND: u8 = 10;
 
 pub use hirsel_core_ids::host_op as op;

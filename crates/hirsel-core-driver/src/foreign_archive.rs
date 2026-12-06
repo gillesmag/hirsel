@@ -40,7 +40,7 @@ pub fn native_bindings(
         recipe.foreign_modules.iter().any(|leaf| leaf.code == code)
     };
     recipe.launch.grants.iter().filter(move |grant| {
-        grant.kind == hirsel_core_ir::release_recipe::GrantKind::Foreign
+        grant.kind == hirsel_core_ids::launch::GrantKind::Foreign
             && !grant.archive.is_some_and(contained)
     })
 }

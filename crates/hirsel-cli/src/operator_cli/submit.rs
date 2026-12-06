@@ -164,7 +164,7 @@ impl Inputs {
             registration.packages.dedup();
         }
         if let Some(u) = &upload {
-            use hirsel_core_ir::release_recipe::GrantKind;
+            use hirsel_core_ids::launch::GrantKind;
             if u.recipe.launch.target != bounds.target {
                 return Err(Failure::input(
                     "target",

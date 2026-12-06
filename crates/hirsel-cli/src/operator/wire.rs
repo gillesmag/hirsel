@@ -410,8 +410,8 @@ impl super::OpenKind {
         }
     }
 
-    pub(crate) fn for_grant(kind: hirsel_core_ir::release_recipe::GrantKind) -> Option<Self> {
-        use hirsel_core_ir::release_recipe::GrantKind;
+    pub(crate) fn for_grant(kind: hirsel_core_ids::launch::GrantKind) -> Option<Self> {
+        use hirsel_core_ids::launch::GrantKind;
         match kind {
             GrantKind::Clock => Some(Self::Clock),
             GrantKind::Random => Some(Self::Random),

@@ -7,13 +7,14 @@ use crate::code_admission::{
 };
 use crate::code_store::{CodeStore, ObjectKind};
 use crate::foreign_archive::{LinkArchives, archive_ref, contained, recipe_code, select};
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ir::{
     FuncId,
     address::{Binding, Group, Member, builtin_semantics_number},
     normal::{self, Annex, ExportDeclaration},
     release_recipe::{
-        self as wire, BodyRef, Export, ForeignFunction, ForeignLeaf, GrantBinding, GrantKind,
-        Launch, ObjectRef, Recipe, Role,
+        self as wire, BodyRef, Export, ForeignFunction, ForeignLeaf, GrantBinding, Launch,
+        ObjectRef, Recipe, Role,
     },
     source::anchored_items,
 };

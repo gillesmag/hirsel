@@ -1,5 +1,5 @@
 //! Tape data for Exec contains only logical launch authority and ordinals.
-use super::{Args, Cursor, Fault, Out, Provider, Request, Tape, ordinal_of};
+use super::{Args, Cursor, Fault, GrantBody, Out, Provider, Request, Tape, ordinal_of};
 use hirsel_core_ids::host_op::{EXEC_RESIZE, EXEC_SIGNAL, EXEC_SPAWN, EXEC_WAIT};
 use hirsel_core_net::exec::{ArgToken, PinnedProfile};
 use hirsel_rt_host::exec_runtime::{Call, LogicalLaunch, ProcCall, SpawnCall};
@@ -175,17 +175,18 @@ pub(super) fn delivery(r: &Request, out: &Out, objects: u64) -> Result<[u64; 3],
 impl Tape {
     pub(super) fn on_tape_exec(&self, source: (Provider, u64)) -> Result<(Provider, u64), Fault> {
         let (provider, handle) = source;
+        // Replay compares only the kind: its handle is 0.
         let bytes = if handle == 0 {
-            None
+            Vec::new()
         } else {
             // SAFETY: the launch owner pins the Exec grant through cleanup.
             let grant = unsafe { hirsel_rt_host::exec::Grant::from_handle(handle) };
             let hirsel_rt_host::exec::Grant::Native { profiles, .. } = grant else {
                 return Err(Fault::Corrupt);
             };
-            Some(snapshot(profiles))
+            snapshot(profiles)
         };
-        self.grant(hirsel_rt_host::entry::EXEC, bytes, Some((provider, handle)))
+        self.grant(GrantBody::Exec(bytes), Some((provider, handle)))
             .map(|(provider, handle, _)| (provider, handle))
     }
 }

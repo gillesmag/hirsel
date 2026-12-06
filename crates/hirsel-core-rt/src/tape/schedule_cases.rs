@@ -166,7 +166,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         let dir = run.store.dir();
         let (tape, _) = Tape::open(REVISION, dir, b"t", run.mode, &h, &expect()).unwrap();
         let sub = tape
-            .on_tape(hirsel_rt_host::entry::CLOCK, (run.script.provider(), 0))
+            .on_tape(format::BareGrant::Clock, (run.script.provider(), 0))
             .unwrap();
         let channel = hirsel_core_channel_new(context, 2, value::<u64>(8), 0);
         assert!(!channel.sender.is_null());
@@ -410,7 +410,7 @@ fn grant_gap_vector() {
     let group = tape.group();
     group.event(|| 0, false);
     let (p, h) = tape
-        .on_tape(hirsel_rt_host::entry::CLOCK, (script.provider(), 0))
+        .on_tape(format::BareGrant::Clock, (script.provider(), 0))
         .unwrap();
     group.event(|| 0, false);
     let mut deadline = 9000u64.to_le_bytes();
@@ -450,7 +450,7 @@ fn grant_gap_vector() {
     let group = tape.group();
     group.event(|| 0, false);
     let (p, h) = tape
-        .on_tape(hirsel_rt_host::entry::CLOCK, (script.provider(), 0))
+        .on_tape(format::BareGrant::Clock, (script.provider(), 0))
         .unwrap();
     group.event(|| 0, false);
     r.handle = h;
@@ -660,9 +660,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                     latest = latest::hirsel_core_latest_new(context, node, clean_arc).latest;
                 }
                 let source = (*timeline).script.provider();
-                let provider = tape
-                    .on_tape(hirsel_rt_host::entry::CLOCK, (source, 0))
-                    .unwrap();
+                let provider = tape.on_tape(format::BareGrant::Clock, (source, 0)).unwrap();
                 Actor {
                     timeline,
                     channel: ptr::null_mut(),
@@ -693,7 +691,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                     number: u64::from(b'A'),
                     provider: tape
                         .on_tape(
-                            hirsel_rt_host::entry::STDOUT,
+                            format::StreamGrant::Stdout,
                             (pipe_provider(&raw mut (*timeline).writers[0]), 0),
                         )
                         .unwrap(),
@@ -711,7 +709,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                 actor.number = u64::from(b'B');
                 actor.provider = tape
                     .on_tape(
-                        hirsel_rt_host::entry::STDERR,
+                        format::StreamGrant::Stderr,
                         (pipe_provider(&raw mut (*timeline).writers[1]), 0),
                     )
                     .unwrap();
@@ -738,7 +736,7 @@ unsafe extern "C" fn timeline_root(context: *mut Context, _: *mut u8, input: *mu
                 }
                 if grant {
                     let source = (*timeline).script.provider();
-                    let _ = tape.on_tape(hirsel_rt_host::entry::CLOCK, (source, 0));
+                    let _ = tape.on_tape(format::BareGrant::Clock, (source, 0));
                 }
                 hirsel_core_cancel(context, task);
             }

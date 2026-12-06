@@ -156,7 +156,7 @@ impl VerifiedRelease {
         ordinal: usize,
         issued_handle: impl FnOnce(&str) -> Option<u64>,
     ) -> io::Result<u64> {
-        use hirsel_core_ir::release_recipe::GrantKind;
+        use hirsel_core_ids::launch::GrantKind;
         let binding = self
             .recipe
             .launch

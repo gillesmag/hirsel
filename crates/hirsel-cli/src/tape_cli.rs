@@ -232,9 +232,7 @@ fn write_text(writer: &mut impl Write, record: Record) -> io::Result<()> {
                 }
                 Frame::Cancel { gap, task } => writeln!(writer, "CANCEL gap={gap} task={task}")?,
                 Frame::Choose { gap, index } => writeln!(writer, "CHOOSE gap={gap} index={index}")?,
-                Frame::Grant { gap, kind, args } => {
-                    writeln!(writer, "GRANT gap={gap} kind={kind} args={args:?}")?
-                }
+                Frame::Grant { gap, body } => writeln!(writer, "GRANT gap={gap} body={body:?}")?,
                 Frame::Issue {
                     task,
                     op,

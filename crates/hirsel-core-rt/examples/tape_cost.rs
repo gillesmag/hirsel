@@ -142,10 +142,7 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
         };
         let sub = tape
             .as_ref()
-            .map(|t| {
-                t.on_tape(hirsel_rt_host::entry::CLOCK, (run.provider, 0))
-                    .unwrap()
-            })
+            .map(|t| t.on_tape(BareGrant::Clock, (run.provider, 0)).unwrap())
             .unwrap_or((run.provider, 0));
         for _ in 0..run.n {
             let mut job = Job {

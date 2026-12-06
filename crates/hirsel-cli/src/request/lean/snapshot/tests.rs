@@ -1,5 +1,6 @@
 use super::Snapshot;
-use hirsel_core_ir::release_recipe::{Backend, GrantBinding, GrantKind, Launch};
+use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_ir::release_recipe::{Backend, GrantBinding, Launch};
 use hirsel_core_ir::{FuncId, StepFree, decode, normal, source, text};
 use hirsel_core_layout::{Layout, Target};
 use serde_json::Value;

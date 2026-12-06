@@ -53,9 +53,9 @@ pub fn main(d: Dir, tasks: Tasks, out: Stdout) -> Result[(), Exit] waits {
 /// authority, writable and read-only (recording.md, "Snapshots", tag 5),
 /// hand-derived before the first run:
 /// - An entry holding a Dir is 8 plain bytes (the zeroed capability word),
-///   one part, a handle (1): tag 5, the helper's ordinal 1, the kind and no
-///   stored bytes. The made directory keeps the root's writable grant, kind 0;
-///   its `host.read_only` narrowing is the read-only Dir, kind 17.
+///   one part, a handle (1): tag 5, the helper's ordinal 1, the Dir kind 0
+///   and one stored byte, its read-only bit. The made directory keeps the
+///   root's writable grant, bit 0; its `host.read_only` narrowing is bit 1.
 /// - Each helper's operations name its arriving Dir, ordinal 1, and the file
 ///   it opens, ordinal 2. A refused operation reaches no provider, so the
 ///   reader's refused write open and `mkdtemp` write no frame: replaying
@@ -68,7 +68,7 @@ fn made_dir_crosses_with_its_authority() {
     hirsel_test_platform::openat2_required::require();
     use hirsel_tape_format::{Frame, op};
 
-    let entry = |kind: u8| [vec![8], vec![0; 8], vec![1, 1, 5, 1, kind, 0]].concat();
+    let entry = |read_only: u8| [vec![8], vec![0; 8], vec![1, 1, 5, 1, 0, 1, read_only]].concat();
     let dir = tempfile::tempdir().unwrap();
     for backend in [Backend::Cranelift, Backend::Llvm] {
         let granted = tempfile::tempdir().unwrap();
@@ -112,13 +112,17 @@ fn made_dir_crosses_with_its_authority() {
                 })
                 .collect()
         };
-        for (n, kind, ops) in [
+        for (n, read_only, ops) in [
             (1, 0, [(op::OPEN, 1), (op::WRITE, 2), (op::CLOSE, 2)]),
-            (2, 17, [(op::OPEN, 1), (op::READ, 2), (op::CLOSE, 2)]),
+            (2, 1, [(op::OPEN, 1), (op::READ, 2), (op::CLOSE, 2)]),
         ] {
             let (head, frames) = &streams[n];
             let head = head.as_ref().expect("a helper entry");
-            assert_eq!(head.body().value.bytes(), entry(kind), "{at}: entry {n}");
+            assert_eq!(
+                head.body().value.bytes(),
+                entry(read_only),
+                "{at}: entry {n}"
+            );
             assert_eq!(host_ops(frames), ops, "{at}: helper {n} operations");
         }
         let program = path.with_extension("");

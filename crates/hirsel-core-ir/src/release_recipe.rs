@@ -7,6 +7,7 @@ use crate::normal::{
     encode_identity, uleb,
     wire::{Read, Wire, invalid},
 };
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ids::{ContentHash, DefPath, ForeignThread, PackageId};
 
 const MAGIC: &[u8] = b"HIRRECIP\0\x0c\x00";
@@ -123,64 +124,6 @@ pub enum ForeignCode {
 pub enum Backend {
     Cranelift = 0,
     Llvm = 1,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[repr(u8)]
-pub enum GrantKind {
-    Dir = 0,
-    Net = 1,
-    Clock = 2,
-    Random = 3,
-    Stdout = 4,
-    Stderr = 5,
-    Stdin = 6,
-    Env = 7,
-    Process = 8,
-    Tasks = 9,
-    Args = 10,
-    Secret = 11,
-    Foreign = 12,
-    Exec = 13,
-    Cred = 14,
-    Compiler = 15,
-    Loader = 16,
-    Places = 17,
-    Seed = 18,
-    Telemetry = 19,
-    /// The read side of every sink. No configuration names it: the host supplies it to
-    /// the Telemetry Unit, the only entry that may declare it (CAP-11).
-    TelemetrySource = 20,
-}
-
-impl GrantKind {
-    const KINDS: [Self; 21] = [
-        Self::Dir,
-        Self::Net,
-        Self::Clock,
-        Self::Random,
-        Self::Stdout,
-        Self::Stderr,
-        Self::Stdin,
-        Self::Env,
-        Self::Process,
-        Self::Tasks,
-        Self::Args,
-        Self::Secret,
-        Self::Foreign,
-        Self::Exec,
-        Self::Cred,
-        Self::Compiler,
-        Self::Loader,
-        Self::Places,
-        Self::Seed,
-        Self::Telemetry,
-        Self::TelemetrySource,
-    ];
-
-    pub fn from_tag(tag: u8) -> Option<Self> {
-        Self::KINDS.get(usize::from(tag)).copied()
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -4,7 +4,7 @@
 use super::{Grants, Reader, Wire, Writer, malformed};
 use hirsel_core_driver::native::recipe_grants::EntryBinding;
 use hirsel_core_ids::ContentHash;
-use hirsel_core_ir::release_recipe::GrantKind;
+use hirsel_core_ids::launch::GrantKind;
 use std::io;
 
 /// What an admission verifies: a root R with its encoded recipe and objects requested via Need; a

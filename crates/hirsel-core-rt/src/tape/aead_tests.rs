@@ -65,7 +65,7 @@ fn aead_grant_uses_and_refusals_record_and_replay() {
                 hirsel_rt_kernel::tasks::attach_tape(tape.group());
                 let (_, handle) = tape
                     .on_tape(
-                        hirsel_rt_host::entry::SECRET,
+                        format::BareGrant::Secret,
                         (hirsel_rt_host::secret::MAC_PROVIDER, 0),
                     )
                     .unwrap();

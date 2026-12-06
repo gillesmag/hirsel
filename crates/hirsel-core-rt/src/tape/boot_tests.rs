@@ -50,7 +50,7 @@ fn boot_clock_readings_replay_exactly() {
     }
     .unwrap();
     let clock = tape
-        .on_tape(hirsel_rt_host::entry::CLOCK, (boots.provider(), 0))
+        .on_tape(format::BareGrant::Clock, (boots.provider(), 0))
         .unwrap();
     let recorded = [plain(clock, BOOT_NS, 0, &[]), plain(clock, BOOT_NS, 0, &[])];
     tape.end(&Ending::returned(&[])).unwrap();
@@ -75,7 +75,7 @@ fn boot_clock_readings_replay_exactly() {
     }
     .unwrap();
     let clock = tape
-        .on_tape(hirsel_rt_host::entry::CLOCK, (host.provider(), 0))
+        .on_tape(format::BareGrant::Clock, (host.provider(), 0))
         .unwrap();
     let replayed = [plain(clock, BOOT_NS, 0, &[]), plain(clock, BOOT_NS, 0, &[])];
     assert_eq!(replayed, recorded);

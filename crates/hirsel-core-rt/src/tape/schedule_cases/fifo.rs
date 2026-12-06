@@ -113,10 +113,13 @@ unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> 
     unsafe {
         let case = input.cast::<*mut Case>().read();
         let clock = (&*(*case).tape)
-            .on_tape(hirsel_rt_host::entry::CLOCK, ((*case).source, 0))
+            .on_tape(format::BareGrant::Clock, ((*case).source, 0))
             .unwrap();
         let independent = (&*(*case).tape)
-            .on_tape(hirsel_rt_host::entry::DIR, ((*case).source, 0))
+            .on_tape(
+                format::GrantBody::Dir { read_only: false },
+                ((*case).source, 0),
+            )
             .unwrap();
         let capacity = if (*case).competing { 1 } else { 2 };
         let queue = hirsel_core_channel_new(context, capacity, value::<u8>(1), 0);

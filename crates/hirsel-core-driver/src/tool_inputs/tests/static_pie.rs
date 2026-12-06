@@ -2,7 +2,7 @@ use super::*;
 mod closure_review;
 use crate::native::Backend;
 use hirsel_core_ids::DefPath;
-use hirsel_core_ir::release_recipe::GrantKind;
+use hirsel_core_ids::launch::GrantKind;
 use object::read::elf::{Dyn, ElfFile64, FileHeader, ProgramHeader};
 use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, SymbolKind, elf};
 use std::io::{BufRead, BufReader};

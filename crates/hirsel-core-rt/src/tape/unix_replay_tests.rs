@@ -18,8 +18,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
     let mut data = encoder
         .frame(&Frame::Grant {
             gap: 0,
-            kind: hirsel_rt_host::entry::NET,
-            args: None,
+            body: BareGrant::Net.into(),
         })
         .0;
     for &(op, object, args, value, error) in rows {
@@ -74,7 +73,7 @@ fn unix_tape_replays_hand_encoded_stream_and_connected_datagram_rows() {
         let (tape, _) =
             Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
         let (provider, net) = tape
-            .on_tape(hirsel_rt_host::entry::NET, (no_host.provider(), 0))
+            .on_tape(format::BareGrant::Net, (no_host.provider(), 0))
             .unwrap();
         for &(op, object, _, value, error) in rows {
             let mut bytes = *b"abc";

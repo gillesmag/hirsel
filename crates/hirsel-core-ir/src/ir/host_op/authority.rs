@@ -1,5 +1,5 @@
 use super::HostOp;
-use crate::release_recipe::GrantKind;
+use hirsel_core_ids::launch::GrantKind;
 
 impl HostOp {
     /// Grant kinds of the authority operands (packages.md section 11).

@@ -1,7 +1,8 @@
 //! Map the admitted entry's per-kind indices to sealed sources. Only this launcher
 //! opens the vault. Each start gets a new pipe and the current generation.
 use crate::sealed_store::Vault;
-use hirsel_core_ir::release_recipe::{GrantBinding, GrantKind};
+use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_ir::release_recipe::GrantBinding;
 use hirsel_core_net::{
     SecretSource,
     secret_rights::{self, ENTRY_CRED, ENTRY_SECRET, SecretRight},

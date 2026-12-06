@@ -187,9 +187,7 @@ unsafe extern "C" fn run(context: *mut Context, _: *mut u8, input: *mut u8) -> u
             abort: hirsel_rt_host::provider::immediate::abort,
             deliver: hirsel_rt_host::provider::deliver,
         };
-        let (p, handle) = tape
-            .on_tape(hirsel_rt_host::entry::CLOCK, (clock, 0))
-            .unwrap();
+        let (p, handle) = tape.on_tape(format::BareGrant::Clock, (clock, 0)).unwrap();
         let clock = (*host_file::files(context)).registry.grant(p, handle);
         let mut q = hirsel_core_channel_new(context, 1, value::<u64>(8), 0);
         let mut result = u64::MAX;

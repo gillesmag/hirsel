@@ -194,7 +194,7 @@ compares the program against the tape it is given. A `Sealed` verdict does not s
 execution produced that tape.
 
 **Directory authority.** A `GRANT` records whether a directory is writable or
-read-only. Replay gives the entry parameter the recorded authority without
+read-only, in one byte after its kind: 1 for read-only, 0 for writable. Replay gives the entry parameter the recorded authority without
 opening a directory. Snapshots of directory values passed to another unit also
 carry their effective authority, including any narrowing by `host.read_only`.
 
@@ -1372,7 +1372,7 @@ or a byte string with bytes left after its last field is `Corrupt`.
 The head is 20 bytes. The check covers the stream number, so a
 block moved between streams fails its check. Each stream's block 0 is its **header block**,
 with flags 0; its later blocks hold frames. The
-root's header block payload starts with the format word 32 (`u16`, `0x0020`) and holds the
+root's header block payload starts with the format word 33 (`u16`, `0x0021`) and holds the
 tape id every check uses. Replay checks the word at open and refuses any other value with
 `UnsupportedFormat`.
 
@@ -1447,7 +1447,7 @@ receiving stream as a `varint`, then:
 | 2 `Socket` | direction `u8` (0 made by `CONNECT`, 1 by `ACCEPT`); peer address, 19 bytes as a `LISTEN` delivery writes one; local port `u16` little-endian, the bound port of the listener that accepted it ([TLS-9](spec/tls.md#tls-9-server-handshake)'s `TlsClient` rules read it), 0 for a `CONNECT`'s socket and nonzero there `Corrupt`; TLS `u8` 0, or 1 followed by the `TLS_CONNECT` success payload as `bytes`; state `u8`, bit 0 end of stream received and bit 1 reset received, as the sending unit's stream showed them (sockets that cross, above), other bits `Corrupt`; peer address for `CONNECT` the address it named |
 | 3 `Listener` | direction `u8`, always 0, any other value is `Corrupt`; bound address, 19 bytes |
 | 4 `UdpSocket` | direction `u8`, always 0, any other value is `Corrupt`; bound address, 19 bytes; peer `u8` 0, or 1 followed by the connected address, 19 bytes |
-| 5 capability | grant kind `u8` as the `GRANT` frame writes it (`Dir` 0, `Net` 1, `Clock` 2, `Random` 3, `Stdout` 4, `Stderr` 5, `Stdin` 6, `Env` 7, `Process` 8, `Tasks` 9, `Exec` 13, `Cred` 14, read-only `Dir` 17; a `random_tape` cell is `Random`); then `bytes`: for `Net` its rule count `varint` and rules as the header's grant snapshot writes them after the `Net` kind byte, where the count may be 0 (a narrowing can keep no rule); for `Env` its record as the header writes it after the `Env` kind byte; for `Cred` its record after its kind byte; for `Exec` the profile snapshot; for `Stdin`, `Stdout` and `Stderr` the terminal byte; for every other kind nothing |
+| 5 capability | grant kind `u8` as the `GRANT` frame writes it (`Dir` 0, `Net` 1, `Clock` 2, `Random` 3, `Stdout` 4, `Stderr` 5, `Stdin` 6, `Env` 7, `Process` 8, `Tasks` 9, `Exec` 13, `Cred` 14; a `random_tape` cell is `Random`; any other kind is `Corrupt`); then `bytes`: for `Net` its rule count `varint` and rules as the header's grant snapshot writes them after the `Net` kind byte, where the count may be 0 (a narrowing can keep no rule); for `Env` its record as the header writes it after the `Env` kind byte; for `Cred` its record after its kind byte; for `Exec` the profile snapshot; for `Dir` its read-only byte; for `Stdin`, `Stdout` and `Stderr` the terminal byte; for every other kind nothing |
 | 6 virtual capability | grant kind `u8`, as for tag 5; home stream `u32` |
 | 7 `Secret` | designation: origin kind `u8`, stream `u32`, ordinal `varint`; canonical policy text `bytes` |
 | 8 `KeyShare` | media origin (below); group `u8` (`X25519` 0, `P256` 1) |
@@ -1752,7 +1752,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00 00 00 00                stream 0
 00 00 00 00 00 00 00 00    seq 0
 4b 00 00 00                len 75
-20 00                      format version
+21 00                      format version
 01                         kind Run
 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f   tape id
 00                         identity: empty bytes
@@ -1763,7 +1763,7 @@ Block 0 (stream 0, seq 0, flags 0, 75-byte payload), 103 bytes:
 00                         chooser FIFO
 00                         arg: empty bytes
 00                         grants: empty bytes
-1c 34 99 06 ee a4 61 19    check
+f1 60 ff fe 0e 0d c8 f8    check
 ```
 
 Block 1 (stream 0, seq 1, flags `END`, 29-byte payload), 57 bytes:
@@ -1866,8 +1866,11 @@ prefix through the launch arguments to find and verify the pin.
   position for diagnostics and frame references. The host-issued `UdpSocket` close
   carries the literal argument byte `03` and the issuing task.
 - The `GRANT` frame of a `Stdin`, `Stdout` or `Stderr` grant holds its terminal byte.
-- The `GRANT` frame of a writable `Dir` uses kind 0, and a read-only `Dir` uses
-  kind 17. Neither carries a payload.
+- The `GRANT` frame of a `Dir` grant holds its read-only byte: 0 for writable, 1 for
+  read-only.
+- The `GRANT` frame of an `Args` grant holds the argument vector as `bytes`. Every other
+  kind's frame holds nothing after its kind, and a kind no tape grants (`Foreign`,
+  `Compiler`, `Loader`, `Places`, `Seed`, `Telemetry`, `TelemetrySource`) is `Corrupt`.
 - The `GRANT` frame of an `Exec` grant holds the total profile snapshot length, then its
   first payload chunk. `DATA` frames carry the remaining bytes.
 - An `Env` grant record holds the pattern list and the sorted name and value pairs. Values

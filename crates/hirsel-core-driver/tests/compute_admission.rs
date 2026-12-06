@@ -5,11 +5,9 @@ use hirsel_core_driver::{
     compute::{ComputeDescriptor, ComputeKit, ComputeProfile, Role},
     package,
 };
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ids::{ContentHash, DefPath};
-use hirsel_core_ir::{
-    Identity,
-    release_recipe::{GrantBinding, GrantKind},
-};
+use hirsel_core_ir::{Identity, release_recipe::GrantBinding};
 use hirsel_core_layout::{BuildTarget, Target};
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -1,4 +1,4 @@
-use super::{Fault, Tape};
+use super::{Fault, Tape, format};
 use hirsel_rt_host::{
     entry::{self, ServingExecution as _, ServingStartup},
     host_file,
@@ -45,7 +45,7 @@ pub(super) unsafe fn install(
             }
             None => (provider, 0),
         };
-        let (p, h) = tape.on_tape(entry::DIR, scratch)?;
+        let (p, h) = tape.on_tape(format::GrantBody::Dir { read_only: false }, scratch)?;
         let scratch = register_dir(p, h);
         let control = match host {
             Some(host) => {
@@ -65,7 +65,7 @@ pub(super) unsafe fn install(
             }
             None => 0,
         };
-        let (_, handle) = tape.on_tape(entry::NET, (provider, control))?;
+        let (_, handle) = tape.on_tape(format::BareGrant::Net, (provider, control))?;
         (*files).managed_startup = true;
         (*files).managed_control = (u64::from(handle as u32) << 2, scratch);
         let stream = host
@@ -100,7 +100,7 @@ pub(crate) unsafe fn take_front(context: *mut Context) -> u64 {
                 .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostHandles"))
         });
         let (provider, handle) = tape
-            .on_tape(entry::NET, (*(*(*context).run).provider, key))
+            .on_tape(format::BareGrant::Net, (*(*(*context).run).provider, key))
             .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"Tape"));
         (*files).net_tape = Some(hirsel_rt_host::net::SocketTape::new(provider, handle));
         u64::from(handle as u32) << 2

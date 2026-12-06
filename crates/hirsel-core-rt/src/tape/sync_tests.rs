@@ -127,10 +127,12 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
     let (store, real) = (os.provider(), os.provider());
 
     let ops = |context: *mut hirsel_rt_kernel::Context, tape: &Tape, h: Provider, wd: u64| {
-        let dir = tape.on_tape(hirsel_rt_host::entry::DIR, (h, wd)).unwrap();
-        let clock = tape.on_tape(hirsel_rt_host::entry::CLOCK, (h, 0)).unwrap();
-        let out = tape.on_tape(hirsel_rt_host::entry::STDOUT, (h, 0)).unwrap();
-        let err = tape.on_tape(hirsel_rt_host::entry::STDERR, (h, 0)).unwrap();
+        let dir = tape
+            .on_tape(format::GrantBody::Dir { read_only: false }, (h, wd))
+            .unwrap();
+        let clock = tape.on_tape(format::BareGrant::Clock, (h, 0)).unwrap();
+        let out = tape.on_tape(format::StreamGrant::Stdout, (h, 0)).unwrap();
+        let err = tape.on_tape(format::StreamGrant::Stderr, (h, 0)).unwrap();
         let sub = |o: &Ob| (dir.0, handle_like(dir.1, o.value));
         let mut obs = vec![plain(dir, MKDIR, 0, b"a")];
         let f = plain(dir, OPEN, 3, b"a/f");
@@ -303,7 +305,7 @@ fn every_s1_kind_recorded_on_the_os_replays_with_no_host() {
         let (tape, _) =
             unsafe { Tape::open(REVISION, (store, sd), b"t", mode, &h, &expect()) }.unwrap();
         let dir = tape
-            .on_tape(hirsel_rt_host::entry::DIR, (host, wd))
+            .on_tape(format::GrantBody::Dir { read_only: false }, (host, wd))
             .unwrap();
         let f = plain(dir, OPEN, 3, b"bare");
         let file = (dir.0, handle_like(dir.1, f.value));
@@ -380,7 +382,7 @@ fn rename_dir_records_and_replays() {
             unsafe { Tape::open(REVISION, (real, sd), b"rename_dir", mode, &h, &expect()) }
                 .unwrap();
         let dir = tape
-            .on_tape(hirsel_rt_host::entry::DIR, (host, wd))
+            .on_tape(format::GrantBody::Dir { read_only: false }, (host, wd))
             .unwrap();
         let dst = if tamper {
             b"staged\0wrong_dst".as_slice()

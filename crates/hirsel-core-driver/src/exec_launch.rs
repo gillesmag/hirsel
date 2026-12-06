@@ -16,7 +16,8 @@ impl NativeOptions {
     }
 }
 
-use hirsel_core_ir::release_recipe::{GrantKind, Recipe};
+use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_ir::release_recipe::Recipe;
 use std::collections::BTreeSet;
 
 fn configured(recipe: &Recipe) -> impl Iterator<Item = (String, [u8; 32])> + '_ {

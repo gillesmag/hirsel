@@ -261,7 +261,8 @@ fn send_rights(state: &Path) {
     child.env("HIRSEL_TEST_SEALED_RECEIVE", "1");
     // A non-sealed Secret precedes the sealed one. The index comes from the
     // admitted recipe, with independent ordinal spaces for Secret and Cred.
-    use hirsel_core_ir::release_recipe::{GrantBinding, GrantKind};
+    use hirsel_core_ids::launch::GrantKind;
+    use hirsel_core_ir::release_recipe::GrantBinding;
     use std::os::{fd::AsRawFd, unix::process::CommandExt};
     let entries = ["env:UNUSED", "sealed:api"]
         .into_iter()

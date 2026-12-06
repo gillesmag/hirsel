@@ -3,7 +3,8 @@
 use super::selection;
 use super::{EntryParameter, NativeOptions, NativeStop};
 use hirsel_core_ids::ContentHash;
-use hirsel_core_ir::release_recipe::{GrantBinding, GrantKind, Recipe};
+use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_ir::release_recipe::{GrantBinding, Recipe};
 use hirsel_pkg::grant::{GRANT_NAMES, kind};
 use std::collections::BTreeSet;
 

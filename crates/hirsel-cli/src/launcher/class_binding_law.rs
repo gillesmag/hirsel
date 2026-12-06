@@ -7,7 +7,7 @@ fn fixed_class_projects_the_verified_secret_slots() {
     use hirsel_core_driver::test_fixtures::{native_options, source_request};
     use hirsel_core_driver::{Backend, Driver, Meter};
     use hirsel_core_ids::DefPath;
-    use hirsel_core_ir::release_recipe::GrantKind;
+    use hirsel_core_ids::launch::GrantKind;
     use std::sync::Arc;
 
     let mut rig = rig(&[SLEEP]);

@@ -1,7 +1,7 @@
 //! The serving executor selection rule (docs/spec/launch.md "Serving executor")
 //! over hand-written launch plans.
 use super::{ServingExecutor, serving_executor};
-use hirsel_core_ir::release_recipe::GrantKind;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_net::{LaunchParameter, LaunchPlan};
 
 fn plan(kinds: &[GrantKind], granted: &[GrantKind]) -> LaunchPlan {

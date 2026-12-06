@@ -246,7 +246,7 @@ fn exec_unix_recording_replays_without_host_resources() {
         1
     );
     assert!(frames.iter().any(|frame| {
-        matches!(frame, hirsel_tape_format::Frame::Grant { args: Some(bytes), .. }
+        matches!(frame, hirsel_tape_format::Frame::Grant { body: hirsel_tape_format::GrantBody::Exec(bytes), .. }
             if bytes.len() > hirsel_tape_format::MAX_LEN
                 && hirsel_tape_format::exec_snapshot_rules(bytes).is_ok())
     }));

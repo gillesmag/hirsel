@@ -124,7 +124,7 @@ impl Grants {
         } else {
             let kind = crate::grant::kind(value)
                 .filter(|kind| {
-                    use hirsel_core_ir::release_recipe::GrantKind;
+                    use hirsel_core_ids::launch::GrantKind;
                     (1..=9).contains(kind)
                         || [GrantKind::Compiler as u8, GrantKind::Telemetry as u8].contains(kind)
                 })

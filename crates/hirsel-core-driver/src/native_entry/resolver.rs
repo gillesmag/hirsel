@@ -1,5 +1,6 @@
 //! The resolver ceiling a build or a recipe grants its image.
-use hirsel_core_ir::release_recipe::{GrantKind, Recipe};
+use hirsel_core_ids::launch::GrantKind;
+use hirsel_core_ir::release_recipe::Recipe;
 use hirsel_core_net::GrantRule;
 use hirsel_launch::resolver::Ceiling;
 

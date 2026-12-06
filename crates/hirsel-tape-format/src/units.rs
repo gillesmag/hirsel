@@ -491,11 +491,9 @@ fn profile(c: &mut Cursor<'_>) -> Result<u8, Corrupt> {
     Ok(family)
 }
 
-fn grant(c: &mut Cursor<'_>) -> Result<u8, Corrupt> {
-    let kind = c.u8()?;
-    matches!(kind, 0..=9 | 13 | 14 | super::READ_ONLY_DIR_KIND)
-        .then_some(kind)
-        .ok_or(Corrupt)
+fn grant(c: &mut Cursor<'_>) -> Result<super::GrantKind, Corrupt> {
+    let kind = super::GrantKind::from_tag(c.u8()?).ok_or(Corrupt)?;
+    super::grant::crosses(kind).then_some(kind).ok_or(Corrupt)
 }
 
 /// Returns true when a Shared snapshot continues with a value.

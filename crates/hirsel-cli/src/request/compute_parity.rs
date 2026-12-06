@@ -209,7 +209,7 @@ pub(in super::super) fn parity(
         scratch.path().join("compute"),
         request.store.clone(),
     );
-    use hirsel_core_ir::release_recipe::GrantKind;
+    use hirsel_core_ids::launch::GrantKind;
     options.grant_mask = (1 << GrantKind::Stdin as u8) | (1 << GrantKind::Stdout as u8);
     let mut driver = Driver::new(compiler);
     let mut meter = Meter::new(false);

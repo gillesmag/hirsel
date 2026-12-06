@@ -509,7 +509,7 @@ fn op_get_await_decision_flattens_plan_drops_uncomputed_and_keeps_u32_numeric() 
                 template: ClassTemplate::Fixed(crate::operator::FixedLine {
                     recipe: [0xab; 32],
                     bindings: vec![hirsel_core_driver::native::recipe_grants::EntryBinding {
-                        kind: hirsel_core_ir::release_recipe::GrantKind::Clock,
+                        kind: hirsel_core_ids::launch::GrantKind::Clock,
                         slot: 0,
                         param: "clock".into(),
                         values: vec!["Clock".into()],

@@ -372,9 +372,9 @@ fn scripted_run(
     let mut obs = Vec::new();
     let mut subs = Vec::new();
     for kind in [
-        hirsel_rt_host::entry::CLOCK,
-        hirsel_rt_host::entry::STDOUT,
-        hirsel_rt_host::entry::DIR,
+        GrantBody::Bare(BareGrant::Clock),
+        StreamGrant::Stdout.into(),
+        GrantBody::Dir { read_only: false },
     ] {
         match tape.on_tape(kind, (world, 0)) {
             Ok(s) => subs.push(s),
@@ -603,8 +603,7 @@ fn the_encoder_writes_the_format_12_model_tape_byte_for_byte() {
         &[
             Frame::Grant {
                 gap: 0,
-                kind: hirsel_rt_host::entry::CLOCK,
-                args: None,
+                body: BareGrant::Clock.into(),
             },
             mono(1_000_000_123),
         ],
@@ -756,7 +755,7 @@ fn socket_deadline_final_receive_records_its_success() {
         // SAFETY: the store, provider and request operands stay pinned through end.
         unsafe {
             let (tape, _) = Tape::open(REVISION, store.dir(), b"t", mode, &h, &expect()).unwrap();
-            let (sub, object) = tape.on_tape(hirsel_rt_host::entry::NET, (host, 0)).unwrap();
+            let (sub, object) = tape.on_tape(format::BareGrant::Net, (host, 0)).unwrap();
             let mut network = hirsel_rt_host::net::NetworkRequest {
                 send_tail: ptr::null(),
                 address: hirsel_rt_host::net::Address::default(),
@@ -830,8 +829,7 @@ fn replay_reads_and_allocates_by_block() {
     let mut start = encoder
         .frame(&Frame::Grant {
             gap: 0,
-            kind: hirsel_rt_host::entry::DIR,
-            args: None,
+            body: GrantBody::Dir { read_only: false },
         })
         .0;
     start.extend(
@@ -902,7 +900,10 @@ fn replay_reads_and_allocates_by_block() {
         {
             let _measure = meter.enter();
             let dir = tape
-                .on_tape(hirsel_rt_host::entry::DIR, (host.provider(), 0))
+                .on_tape(
+                    format::GrantBody::Dir { read_only: false },
+                    (host.provider(), 0),
+                )
                 .unwrap();
             let opened = plain(dir, OPEN, 0, b"data");
             assert_eq!(opened.value, 2);
@@ -1572,7 +1573,7 @@ fn filesystem_observations_survive_removing_the_recorded_directory() {
             let (tape, _) =
                 unsafe { Tape::open(REVISION, (store, sd), b"t", mode, &h, &expect()) }.unwrap();
             let root = tape
-                .on_tape(hirsel_rt_host::entry::DIR, (host, wd))
+                .on_tape(format::GrantBody::Dir { read_only: false }, (host, wd))
                 .unwrap();
             let before = child_fds();
             let [first, last] = listed(root, b"child");
@@ -1771,8 +1772,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
         let frames = [
             Frame::Grant {
                 gap: 0,
-                kind: hirsel_rt_host::entry::NET,
-                args: None,
+                body: BareGrant::Net.into(),
             },
             Frame::Op {
                 task: 0,
@@ -1817,7 +1817,7 @@ fn unix_tape_rejects_impossible_packet_before_appending() {
             let (tape, _) =
                 Tape::open(REVISION, store.dir(), b"t", Mode::Replay, &h, &expect()).unwrap();
             let (provider, net) = tape
-                .on_tape(hirsel_rt_host::entry::NET, (no_host.provider(), 0))
+                .on_tape(format::BareGrant::Net, (no_host.provider(), 0))
                 .unwrap();
             let mut context = context::new(1000);
             let mut local = hirsel_core_net::Sockets::default();

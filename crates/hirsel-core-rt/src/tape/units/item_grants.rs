@@ -8,6 +8,8 @@
 //! reach the receiver's stream.
 use super::super::*;
 use hirsel_core_ids::host_op::DIR_READ_ONLY;
+/// A Dir grant's kind byte in a capability snapshot.
+const DIR: u8 = format::GrantKind::Dir as u8;
 use hirsel_core_layout::cross;
 use hirsel_core_net::{CredGrant, exec::ExecRules};
 use hirsel_rt_host::host_file::{DYNAMIC_GRANT, Registry};
@@ -315,12 +317,7 @@ pub(in crate::tape) fn derived_dir(live: &mut Live, op: u8, parent: usize, creat
         return;
     }
     let grant = match live.grants.get(&parent) {
-        Some(
-            grant @ CrossGrant::Granted {
-                kind: format::DIR_KIND,
-                ..
-            },
-        ) => grant.clone(),
+        Some(grant @ CrossGrant::Granted { kind: DIR, .. }) => grant.clone(),
         Some(CrossGrant::ServedDir(dir)) => {
             let dir = dir_grants::Dir {
                 mount: dir.mount,
@@ -436,11 +433,6 @@ fn snapshot(ordinal: u64, held: &Held) -> Vec<u8> {
 /// Tag 5: `ordinal`, then the kind and its stored bytes as the grant
 /// snapshot encodes them.
 fn granted(out: &mut Vec<u8>, ordinal: u64, kind: u8, stored: &[u8]) {
-    let (kind, stored) = if kind == format::DIR_KIND && stored == [1] {
-        (format::READ_ONLY_DIR_KIND, &[][..])
-    } else {
-        (kind, stored)
-    };
     out.push(5);
     put_varint(out, ordinal);
     out.push(kind);

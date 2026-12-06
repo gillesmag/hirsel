@@ -1,7 +1,8 @@
 //! Admission of foreign archives: their inventory, pins and decoded contents.
 use super::*;
+use hirsel_core_ids::launch::GrantKind;
 use hirsel_core_ir::normal::EntryParameter;
-use hirsel_core_ir::release_recipe::{GrantBinding, GrantKind};
+use hirsel_core_ir::release_recipe::GrantBinding;
 
 // launch.md, Admission step 7: the grant must match the checked parameter
 // kind and, for Foreign, its interface.

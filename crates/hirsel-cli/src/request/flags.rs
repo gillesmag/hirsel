@@ -673,7 +673,7 @@ pub(super) fn run_grants(
         );
     }
     if !compiler_args.is_empty() {
-        if grants.mask & (1 << hirsel_core_ir::release_recipe::GrantKind::Compiler as u8) == 0 {
+        if grants.mask & (1 << hirsel_core_ids::launch::GrantKind::Compiler as u8) == 0 {
             return Err("compiler settings require an existing Compiler grant".into());
         }
         run_args.splice(..0, compiler_args);

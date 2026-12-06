@@ -839,7 +839,7 @@ pub fn capability_mask(names: &str) -> Result<u32, String> {
 
 fn ceiling(kinds: &[cfg::Capability], field: &str) -> Result<u32, String> {
     use cfg::Capability as C;
-    use hirsel_core_ir::release_recipe::GrantKind as G;
+    use hirsel_core_ids::launch::GrantKind as G;
     let mut mask = 0;
     for kind in kinds {
         let tag = match kind {

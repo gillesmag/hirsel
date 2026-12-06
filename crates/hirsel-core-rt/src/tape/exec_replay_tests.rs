@@ -44,8 +44,7 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
     let normal = vec![
         Frame::Grant {
             gap: 0,
-            kind: hirsel_rt_host::entry::EXEC,
-            args: Some(snapshot),
+            body: GrantBody::Exec(snapshot),
         },
         row(EXEC_SPAWN, 1, launch, 2, &[3, 4, 0]),
         row(SEND_PAIR, 3, &[0, 1, b'x', 0], 1, &[]),
@@ -92,7 +91,8 @@ fn exec_close_rows_match_by_part_and_impossible_spawn_issues_no_handles() {
             }
             6 | 7 => {
                 let Frame::Grant {
-                    args: Some(bytes), ..
+                    body: GrantBody::Exec(bytes),
+                    ..
                 } = &mut frames[0]
                 else {
                     unreachable!()
