@@ -10,23 +10,56 @@ fn confined_bind_without_unshare() {
     if hirsel_test_platform::process::run_isolated(thread.name().unwrap()) {
         return;
     }
-    let insn = |code: u32, jf, k| libc::sock_filter {
+    let insn = |code: u32, jt: u8, jf: u8, k: u32| libc::sock_filter {
         code: code as u16,
-        jt: 0,
+        jt,
         jf,
         k,
     };
     let ret = libc::BPF_RET | libc::BPF_K;
-    let filter = [
-        insn(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0),
-        insn(
-            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
-            1,
-            libc::SYS_unshare as u32,
-        ),
-        insn(ret, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
-        insn(ret, 0, libc::SECCOMP_RET_ALLOW),
+    // Refuse both `unshare` and process-creating syscalls (`fork`/`vfork`/`clone3`
+    // and non-`CLONE_THREAD` `clone`) so `probe` and `bind_in` are proven to bind
+    // without `unshare(CLONE_FS)` and without spawning any child process.
+    let denied: &[i64] = &[
+        libc::SYS_unshare,
+        libc::SYS_clone3,
+        #[cfg(target_arch = "x86_64")]
+        libc::SYS_fork,
+        #[cfg(target_arch = "x86_64")]
+        libc::SYS_vfork,
     ];
+    let mut filter = Vec::with_capacity(denied.len() + 6);
+    filter.push(insn(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0, 0));
+    let deny_index = 1 + denied.len() + 3;
+    for (idx, &nr) in denied.iter().enumerate() {
+        let jt = (deny_index - (idx + 2)) as u8;
+        filter.push(insn(
+            libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+            jt,
+            0,
+            nr as u32,
+        ));
+    }
+    filter.push(insn(
+        libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+        0,
+        3,
+        libc::SYS_clone as u32,
+    ));
+    filter.push(insn(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0, 16));
+    filter.push(insn(
+        libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K,
+        1,
+        0,
+        libc::CLONE_THREAD as u32,
+    ));
+    filter.push(insn(
+        ret,
+        0,
+        0,
+        libc::SECCOMP_RET_ERRNO | libc::EPERM as u32,
+    ));
+    filter.push(insn(ret, 0, 0, libc::SECCOMP_RET_ALLOW));
     let program = libc::sock_fprog {
         len: filter.len() as u16,
         filter: filter.as_ptr().cast_mut(),
@@ -41,8 +74,10 @@ fn confined_bind_without_unshare() {
         ))
         .unwrap();
     }
-    // SAFETY: the filter refuses this call.
+    // SAFETY: the filter refuses both `unshare` and `fork`.
     assert_eq!(unsafe { libc::unshare(libc::CLONE_FS) }, -1);
+    assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+    assert_eq!(unsafe { libc::fork() }, -1);
     assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
     let cwd = std::env::current_dir().unwrap();
     probe().unwrap();

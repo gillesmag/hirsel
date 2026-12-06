@@ -227,12 +227,6 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#compiler-46"
 owner = "Compiler"
 first_red = "225e14729784"
 
-[reds."//:fleet-deploy-delivery"]
-# tools/tests/fleet_deploy_delivery.py:521 sees two link helpers for incarnation '1' instead of one.
-ticket = "ci-b1-5336/SENTINEL-TRIAGE-5381.md#fleet-deploy-delivery"
-owner = "Runtime"
-first_red = "dc06ab82"
-
 [reds."//:fleet-host-seat"]
 ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"

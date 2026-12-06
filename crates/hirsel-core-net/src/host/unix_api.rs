@@ -58,10 +58,9 @@ pub fn bind_in(_: BorrowedFd<'_>, _: BorrowedFd<'_>, _: &CStr) -> io::Result<()>
     Err(io::Error::from_raw_os_error(libc::ENOTSUP))
 }
 
-/// `bind` of `socket` at `name`, a path relative to this thread's working
-/// directory.
+/// Encode a relative Unix socket leaf name into a `sockaddr_un`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn bind_named(socket: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
+pub(crate) fn unix_address(name: &CStr) -> io::Result<(libc::sockaddr_un, libc::socklen_t)> {
     let bytes = name.to_bytes();
     if bytes.len() > MAX_PATH_BYTES {
         return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
@@ -73,15 +72,17 @@ pub(crate) fn bind_named(socket: BorrowedFd<'_>, name: &CStr) -> io::Result<()> 
         *to = *byte as libc::c_char;
     }
     let len = std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len() + 1;
+    Ok((address, len as libc::socklen_t))
+}
+
+/// `bind` of `socket` at `name`, a path relative to this thread's working
+/// directory.
+#[cfg(target_os = "macos")]
+pub(crate) fn bind_named(socket: BorrowedFd<'_>, name: &CStr) -> io::Result<()> {
+    let (address, len) = unix_address(name)?;
     loop {
         // SAFETY: a live socket and an address of `len` initialized bytes.
-        let bound = unsafe {
-            libc::bind(
-                socket.as_raw_fd(),
-                (&raw const address).cast(),
-                len as libc::socklen_t,
-            )
-        };
+        let bound = unsafe { libc::bind(socket.as_raw_fd(), (&raw const address).cast(), len) };
         if bound == 0 {
             return Ok(());
         }
