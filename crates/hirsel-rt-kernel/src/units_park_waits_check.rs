@@ -23,6 +23,12 @@
 //! root's available bytes at the end, equal the stackful form's; the root's
 //! bytes are all back. A lost wake leaves the client parked (the liveness law
 //! fails); one delivered twice runs a task twice.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use super::{FLAG, served};
 use crate::tasks::layout::{TaskLayout, ValueLayout};

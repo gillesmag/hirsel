@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     Context,
     causes::{self, Causes, Cell},
@@ -76,6 +82,7 @@ pub unsafe extern "C" fn hirsel_core_isolate_leave(context: *mut Context) {
     // SAFETY: the producer closes the top reservation only on a normal body return.
     unsafe {
         let context = &mut *context;
+        #[expect(clippy::expect_used, reason = "the producer pairs it with enter")]
         let reservation = context
             .scratch_mut()
             .isolates
@@ -94,6 +101,7 @@ pub unsafe extern "C" fn hirsel_core_isolate_catch(context: *mut Context) -> Iso
     // SAFETY: the handler is entered only after the body's cleanup completed.
     unsafe {
         let context = &mut *context;
+        #[expect(clippy::expect_used, reason = "the producer pairs it with enter")]
         let reservation = context
             .scratch_mut()
             .isolates

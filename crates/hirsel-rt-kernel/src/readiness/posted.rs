@@ -141,6 +141,7 @@ impl Extension {
 }
 
 impl SchedulerWake {
+    #[expect(clippy::expect_used, reason = "only a thread waiter is notified")]
     pub(super) fn notify_thread(&self) {
         let mut queue = self.lock();
         let thread = queue
@@ -153,6 +154,7 @@ impl SchedulerWake {
         }
     }
 
+    #[expect(clippy::expect_used, reason = "only a thread waiter takes a poller")]
     pub(super) fn set_poller(&self, poller: Option<Arc<hirsel_core_net::Poller>>) {
         let mut queue = self.lock();
         queue
@@ -207,6 +209,7 @@ impl SchedulerWake {
 
     #[cold]
     #[inline(never)]
+    #[expect(clippy::expect_used, reason = "the KEPT tag was stored just above")]
     pub(crate) fn keep(&self) -> &Extension {
         let mut queue = self.lock();
         queue.open();
@@ -226,6 +229,7 @@ impl SchedulerWake {
         unsafe { slot.map_addr(|slot| slot & !TAGS).as_ref() }
     }
 
+    #[expect(clippy::expect_used, reason = "open installs the extension")]
     pub fn begin_outside(&self) {
         self.lock().open();
         let count = self
@@ -237,6 +241,7 @@ impl SchedulerWake {
         self.lock().open().values.reserve(count as usize);
     }
 
+    #[expect(clippy::expect_used, reason = "begin_outside opened it")]
     pub fn finish_outside(&self) {
         let opened = self.opened().expect("outside job");
         if opened.outside.fetch_sub(1, Ordering::SeqCst) == 1 {

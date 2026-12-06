@@ -3,8 +3,8 @@ use super::{EVENT, LOSS, Loss, MAX_BODY, Record, SPAN, START_LOST};
 /// Decode one complete record from a drained ring and return its encoded size.
 pub fn decode(raw: &[u8]) -> Option<(Record<'_>, usize)> {
     let word = |at| {
-        raw.get(at..at + 8)
-            .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
+        let w: &[u8; 8] = raw.get(at..at + 8)?.try_into().ok()?;
+        Some(u64::from_le_bytes(*w))
     };
     let header = word(0)?;
     let stamp = word(8)?;

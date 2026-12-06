@@ -9,6 +9,12 @@
 //! A sink has one writer, the executing unit, and one reader, the Telemetry Unit,
 //! which maps the same region in its own process. Every word is an atomic, so the
 //! reader sees whole values; only the ring's head and tail order the two sides.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 use crate::unit;
 use std::cell::Cell;
@@ -269,8 +275,10 @@ impl<'a> Region<'a> {
         let (span_ids, rest) = rest.split_at(self.spans);
         let (span_starts, rest) = rest.split_at(self.spans);
         let (counters, histograms) = rest.split_at(self.config.counters as usize);
+        #[expect(clippy::expect_used, reason = "split_at(CONTROL) gave CONTROL")]
+        let control = control.try_into().expect("CONTROL words");
         Some(Sink {
-            control: control.try_into().expect("CONTROL words"),
+            control,
             ring,
             span_ids,
             span_starts,
@@ -441,7 +449,9 @@ impl Sink<'_> {
             for (i, chunk) in raw.chunks_exact_mut(8).enumerate() {
                 chunk.copy_from_slice(&self.word(at + i as u64).to_le_bytes());
             }
-            each(decode(raw).expect("the sink writes whole records").0);
+            #[expect(clippy::expect_used, reason = "the sink writes whole records")]
+            let (record, _) = decode(raw).expect("the sink writes whole records");
+            each(record);
             at += words;
             self.control[TAIL].store(at, Ordering::Release);
         }

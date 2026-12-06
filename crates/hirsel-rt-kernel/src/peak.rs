@@ -1,5 +1,11 @@
 //! Optional MEM-19 balances and native backing observations. Shipping builds
 //! omit the module and all hooks. An active observer follows its running unit across workers.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::context;
 use crate::{Context, funding::Funding, object_abi, region};
 use hirsel_core_layout::abi_layout;

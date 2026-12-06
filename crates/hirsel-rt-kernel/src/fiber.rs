@@ -10,6 +10,12 @@
 //! retained stock. Recycling returns a stack that grew to its first `COMMIT`.
 //! The top 16 bytes hold two words: the low-water address (`top - 8`) and the
 //! async-signal-safe retired flag (`top - 16`).
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::retention::{Budget, RETENTION, Retained};
 use crate::{
     run_stop::Stop,
@@ -299,6 +305,7 @@ impl Stack {
                 // This stack is current from its first frame on, marked Native
                 // so a foreign overflow or growth refusal is never recovered.
                 guard_full(((*frame).bounds, StackKind::Native));
+                #[expect(clippy::unwrap_used, reason = "the frame runs its call once")]
                 let call = (*frame).call.take().unwrap();
                 (*frame).result.write(call());
                 // Restore the caller's guard while still on this committed top

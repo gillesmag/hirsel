@@ -1,5 +1,11 @@
 //! PACK-16 erased storage. The owner keeps the producer's resumable cleanup
 //! until it has finished every staged child.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::tasks::layout::ValueLayout;
 use crate::{
     Context,
@@ -42,8 +48,16 @@ pub unsafe extern "C" fn hirsel_core_held_new(
     charge: u64,
     layout: &ValueLayout,
 ) -> Admission {
-    let payload = Layout::from_size_align(layout.bytes, layout.align).unwrap();
-    let (storage, offset) = Layout::new::<Held>().extend(payload).unwrap();
+    // A layout no allocation can hold is refused like an unfunded one.
+    let Some((storage, offset)) = Layout::from_size_align(layout.bytes, layout.align)
+        .ok()
+        .and_then(|payload| Layout::new::<Held>().extend(payload).ok())
+    else {
+        return Admission {
+            handle: ptr::null_mut(),
+            available: 0,
+        };
+    };
     let block = match Block::new(ctx, Some(charge), storage.size(), storage.align()) {
         Ok(block) => block,
         Err(c) => {

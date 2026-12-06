@@ -1,5 +1,11 @@
 //! Native test allocator diagnostics. The registry owns no Hirsel allocations
 //! and keeps the last allocation site for each retired address.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::task_heap::{Page, release::release_quarantined};
 use std::backtrace::Backtrace;
 use std::collections::{HashMap, VecDeque};

@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 /// IoError tags. Other carries the host error number. `EPIPE` and `EBADF`
 /// both give `Closed`.
 #[repr(C)]

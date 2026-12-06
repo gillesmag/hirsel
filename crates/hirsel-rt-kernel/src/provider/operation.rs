@@ -93,6 +93,7 @@ impl Operation {
                         self.provider.issue_parked(self.request, self.token)
                     }
                     OperationState::ReadyToDeliver(outcome) => return Next::Done(outcome),
+                    #[expect(clippy::unreachable, reason = "a resume follows issue or delivery")]
                     _ => unreachable!("resumed provider operation has no next action"),
                 },
             };

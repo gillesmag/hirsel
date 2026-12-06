@@ -50,6 +50,12 @@
 //! Contexts are task-owned. Allocation pointers, sizes, alignment and remaining
 //! logical charges are trusted emitter operands. None may be stale. Provider
 //! operations serialize Arc operations and cross-task refunds in event order.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 
 //! Inline admission compares the charge with the current limit before debiting.
 //! The physical allocator records the payer once per native page. Fast callers

@@ -17,6 +17,12 @@
 //! it credits (MEM-20). A home helper that ends first leaves each live node's
 //! bytes to its owner, as it leaves a connection with clients elsewhere, and
 //! its port forwards the arrival there.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::{
     Context,
     block::{self, Block},
@@ -63,7 +69,9 @@ fn intern(rows: &[[u64; 4]]) -> *const [u64; 4] {
     if rows.is_empty() {
         return ptr::null();
     }
-    let mut tables = TABLES.lock().unwrap();
+    let mut tables = TABLES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(t) = tables.iter().find(|t| **t == rows) {
         return t.as_ptr();
     }
@@ -285,6 +293,7 @@ pub(crate) unsafe fn clean(unit: &mut LangUnit, context: *mut Context, node: *mu
                 CAPABILITY | FUNCTION | PADDING => {}
                 kind if kind & (ELEMENT | CASE) != 0 => {}
                 // Clients and sockets are resources, never shareable (OWN-4).
+                #[expect(clippy::unreachable, reason = "resources are never shareable (OWN-4)")]
                 _ => unreachable!("a resource in a Shared payload"),
             }
         }
