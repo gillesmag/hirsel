@@ -160,6 +160,7 @@ pub(crate) fn replay_boundary(boundary: ReplayBoundary<'_>) {
 
 #[cfg(feature = "record")]
 #[inline(always)]
+#[expect(clippy::unwrap_used, reason = "a replayed task has a group")]
 pub(crate) fn replay_boundary_for(task: *mut Task, boundary: ReplayBoundary<'_>) {
     // SAFETY: called with the active task. No scheduler reference survives a switch.
     unsafe {

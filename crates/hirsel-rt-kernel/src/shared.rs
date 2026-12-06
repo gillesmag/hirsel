@@ -328,6 +328,7 @@ fn header(node: *mut u8) -> *mut Header {
 /// `flat` holds a value of `bytes` flat bytes laid out by `owners`, with each
 /// live `SEQ`'s elements appended in row order.
 #[cfg(feature = "record")]
+#[expect(clippy::expect_used, reason = "a stand-in layout fits isize")]
 pub unsafe fn replay_stand_in(flat: &[u8], bytes: usize, owners: &[[u64; 4]]) -> *mut u8 {
     use std::alloc::{Layout, alloc, handle_alloc_error};
     let layout = Layout::from_size_align(size_of::<Header>() + bytes, align_of::<Header>())
@@ -396,6 +397,7 @@ pub(crate) unsafe fn drop_stand_in(node: *mut u8) {
 /// Decrement and free an uncharged replay stand-in `Shared` node without
 /// touching unit limits or take points.
 #[cfg(feature = "record")]
+#[expect(clippy::expect_used, reason = "a stand-in layout fits isize")]
 unsafe fn clean_stand_in(node: *mut u8) {
     use std::alloc::{Layout, dealloc};
     // SAFETY: `node` is a stand-in (`home.is_null()`), exclusively owned once `last`.

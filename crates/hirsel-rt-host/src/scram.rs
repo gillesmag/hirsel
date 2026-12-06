@@ -374,6 +374,7 @@ pub unsafe extern "C" fn hirsel_core_scram_verify(
         let state = Box::from_raw(handle as *mut State);
         #[cfg(feature = "record")]
         if let Some(handle) = state.taped {
+            #[expect(clippy::unwrap_used, reason = "a taped run has a MAC tape")]
             let tape = (*files).secret_mac_tape.unwrap();
             let mut request = Request {
                 operation: SCRAM_VERIFY,

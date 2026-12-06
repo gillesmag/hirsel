@@ -48,6 +48,7 @@ pub unsafe fn pump() {
 /// runtime operation.
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
+#[expect(clippy::panic, reason = "a bad hold step is a test bug")]
 pub unsafe extern "C" fn hirsel_core_test_hold(step: u8) -> bool {
     // SAFETY: by the contract.
     unsafe {

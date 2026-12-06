@@ -202,6 +202,7 @@ mod tests {
             let restored = match root.moved {
                 Moved::Spawned => None,
                 Moved::Consumed { code } => Some(code),
+                #[expect(clippy::panic, reason = "a test fails by panicking")]
                 Moved::Block { .. } => panic!("remounted an unexpected transfer block"),
             };
             assert_eq!(restored, code);

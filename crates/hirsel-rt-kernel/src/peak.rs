@@ -27,6 +27,7 @@ impl Figures {
         self.retained = self.retained.max(value.retained);
         self.slack = self.slack.max(value.slack);
     }
+    #[expect(clippy::unwrap_used, reason = "writing a String never fails")]
     fn json(self, out: &mut String, prefix: &str) {
         write!(
             out,
@@ -130,6 +131,7 @@ fn label_text(bytes: &[u8]) -> String {
     }
     text
 }
+#[expect(clippy::unwrap_used, reason = "writing a String never fails")]
 fn json_string(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
@@ -208,7 +210,9 @@ impl Run {
         LAST.set(0);
         LAST_REPORT.with(|report| report.borrow_mut().clear());
         if crate::units::running().is_some() {
-            let mut last = UNIT_LAST.lock().unwrap();
+            let mut last = UNIT_LAST
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             last.0 = 0;
             last.1.clear();
         }
@@ -217,6 +221,7 @@ impl Run {
     }
 }
 impl Drop for Run {
+    #[expect(clippy::unwrap_used, reason = "a run pops its own frame")]
     fn drop(&mut self) {
         with_active(|active| {
             let mut observation = active.borrow_mut().pop().unwrap();
@@ -224,7 +229,9 @@ impl Drop for Run {
             let json = observation.json();
             LAST.set(observation.peak.charged);
             if crate::units::running().is_some() {
-                let mut last = UNIT_LAST.lock().unwrap();
+                let mut last = UNIT_LAST
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 last.0 = observation.peak.charged;
                 last.1.clone_from(&json);
             }
@@ -347,7 +354,10 @@ pub extern "C" fn hirsel_core_peak_charge() -> u64 {
     if last != 0 {
         last
     } else {
-        UNIT_LAST.lock().unwrap().0
+        UNIT_LAST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0
     }
 }
 /// Borrow the last completed report's UTF-8 bytes until an observed run next
@@ -360,7 +370,9 @@ pub unsafe extern "C" fn hirsel_core_memory_report(len: *mut usize) -> *const u8
     LAST_REPORT.with(|report| {
         let mut report = report.borrow_mut();
         if report.is_empty() {
-            let unit = UNIT_LAST.lock().unwrap();
+            let unit = UNIT_LAST
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !unit.1.is_empty() {
                 report.clone_from(&unit.1);
             }

@@ -329,6 +329,7 @@ pub unsafe extern "C" fn hirsel_core_test_step_observe(
 /// The fixture owns the live context and a writable refusal-site output.
 #[cfg(feature = "testing")]
 #[unsafe(no_mangle)]
+#[expect(clippy::unwrap_used, reason = "a report follows an observe")]
 pub unsafe extern "C" fn hirsel_core_test_step_report(
     context: *const Context,
     refusal: *mut u64,

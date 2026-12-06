@@ -6,6 +6,7 @@
 )]
 use crate::funding::AdmissionSite;
 #[cfg(feature = "testing")]
+#[expect(clippy::expect_used, reason = "a fixture runs in a task")]
 fn running_context() -> &'static crate::Context {
     let context = crate::tasks::current_context();
     // SAFETY: the fixture calls each entry synchronously on the active task.

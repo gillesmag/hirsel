@@ -419,6 +419,7 @@ impl Registry {
         id
     }
     #[cfg(feature = "record")]
+    #[expect(clippy::unwrap_used, reason = "a taped run designates views")]
     fn views(&self, key: u64) -> &[Buffer] {
         let views = &raw const self.run.designations.existing().unwrap().vectors[&key].views[..];
         // SAFETY: the slice points into a pinned Vec allocation never mutated
@@ -967,6 +968,7 @@ pub unsafe fn args<'a>(context: *const Context, args: u64) -> &'a [Buffer] {
 }
 
 #[cfg(feature = "testing")]
+#[expect(clippy::expect_used, reason = "a fixture runs in a task")]
 #[unsafe(no_mangle)]
 extern "C" fn hirsel_core_test_sweep_handles() -> u64 {
     // SAFETY: the fixture owns the active Unit's turn and registry slot.

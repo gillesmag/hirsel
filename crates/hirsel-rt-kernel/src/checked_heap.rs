@@ -70,7 +70,7 @@ pub unsafe fn allocated(pointer: NonNull<u8>, bytes: usize) {
         };
         state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .records
             .insert(pointer.addr().get(), record);
     }
@@ -78,7 +78,9 @@ pub unsafe fn allocated(pointer: NonNull<u8>, bytes: usize) {
 
 pub fn require_live(pointer: NonNull<u8>) {
     if let Some(state) = &*STATE {
-        let mut state = state.lock().unwrap();
+        let mut state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.live(pointer, "access");
     }
 }
@@ -87,7 +89,9 @@ pub fn require_live(pointer: NonNull<u8>) {
 /// The caller owns the live allocation and it now covers `bytes` writable bytes.
 pub(crate) unsafe fn resized(pointer: NonNull<u8>, bytes: usize) {
     if let Some(state) = &*STATE {
-        let mut state = state.lock().unwrap();
+        let mut state = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.live(pointer, "resize").live_bytes = Some(bytes);
     }
 }
@@ -95,8 +99,17 @@ pub(crate) unsafe fn resized(pointer: NonNull<u8>, bytes: usize) {
 /// # Safety
 /// For a live address, the caller transfers exclusive custody of the payload
 /// with its original provenance and the matching physical storage.
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "a checked free is of a live block"
+)]
 pub unsafe fn retire(pointer: NonNull<u8>, storage: Storage) {
-    let mut state = STATE.as_ref().expect("checked mode").lock().unwrap();
+    let mut state = STATE
+        .as_ref()
+        .expect("checked mode")
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let bytes = state.live(pointer, "free").live_bytes.take().unwrap();
     // SAFETY: the live record gives the exact writable payload, and the
     // caller just transferred its exclusive storage to this quarantine.

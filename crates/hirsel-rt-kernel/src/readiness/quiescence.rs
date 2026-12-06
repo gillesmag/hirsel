@@ -248,6 +248,7 @@ mod tests {
     /// observe active == 0 (which would falsely quiesce served ports or
     /// declare Deadlock), and active/conn counts stay exact afterwards.
     #[test]
+    #[expect(clippy::panic, reason = "a test fails by panicking")]
     fn concurrent_publisher_never_lets_decide_see_zero_active() {
         use std::sync::atomic::{AtomicBool, Ordering};
         for conn in [false, true] {

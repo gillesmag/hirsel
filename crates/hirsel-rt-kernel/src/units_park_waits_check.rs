@@ -120,7 +120,9 @@ static PARKS: Mutex<[u32; WAITS]> = Mutex::new([0; WAITS]);
 
 fn log(s: String) {
     super::say(format!("client {s}"));
-    LOG.lock().unwrap().push(s);
+    LOG.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(s);
 }
 fn reach(phase: u64) {
     if REACHED.load(Ordering::SeqCst) < phase {
@@ -212,7 +214,9 @@ unsafe fn waited(context: *mut Context, a: *mut Area, job: &Job, what: String) -
         let phase = (*a).phase;
         if job.returnable && (*a).child != 0 {
             super::say(format!("client parked returning at {phase}"));
-            PARKS.lock().unwrap()[phase as usize] += 1;
+            PARKS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)[phase as usize] += 1;
             PARKED.store(phase, Ordering::SeqCst);
             reach(phase);
             return false;
@@ -238,6 +242,7 @@ fn entering(job: &Job, a: *mut Area) {
     }
 }
 
+#[expect(clippy::unreachable, reason = "a check fixture fails loudly")]
 unsafe extern "C" fn client(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
     // SAFETY: the unit's run pins the job through the client's end; the
     // area is the record's (returnable) or this frame's (stackful).
@@ -412,7 +417,9 @@ unsafe fn join_plain(context: *mut Context, task: *mut TaskHandle) {
 /// and after.
 fn run_form(returnable: bool) -> (Vec<String>, u64, u64) {
     super::say(format!("form returnable={returnable}"));
-    LOG.lock().unwrap().clear();
+    LOG.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
     REACHED.store(0, Ordering::SeqCst);
     PARKED.store(0, Ordering::SeqCst);
     unsafe extern "C" fn root(context: *mut Context, _: *mut u8, input: *mut u8) -> u8 {
@@ -438,6 +445,7 @@ fn run_form(returnable: bool) -> (Vec<String>, u64, u64) {
         0
     }
     let mut context = context::new(1 << 20);
+    #[expect(clippy::unwrap_used, reason = "a check fixture fails loudly")]
     crate::causes::task_start(&mut context).unwrap();
     let before = context.available();
     let mut form = returnable;
@@ -455,7 +463,15 @@ fn run_form(returnable: bool) -> (Vec<String>, u64, u64) {
     };
     assert_eq!(failed, 0);
     let after = context.available();
-    (std::mem::take(&mut *LOG.lock().unwrap()), before, after)
+    (
+        std::mem::take(
+            &mut *LOG
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ),
+        before,
+        after,
+    )
 }
 
 fn compare(stackful: &(Vec<String>, u64, u64), returnable: &(Vec<String>, u64, u64)) {
@@ -468,16 +484,25 @@ fn compare(stackful: &(Vec<String>, u64, u64), returnable: &(Vec<String>, u64, u
 }
 
 fn reset() {
-    *PARKS.lock().unwrap() = [0; WAITS];
+    *PARKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = [0; WAITS];
 }
 
 pub(super) fn body(_: u32) -> u8 {
     reset();
     let stackful = run_form(false);
-    assert_eq!(*PARKS.lock().unwrap(), [0; WAITS]);
+    assert_eq!(
+        *PARKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [0; WAITS]
+    );
     let returnable = run_form(true);
     FLAG[0].store(true, Ordering::SeqCst);
-    let parks = *PARKS.lock().unwrap();
+    let parks = *PARKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for at in [RECV_HELLO, SEND_TWO, RECV_TWO, JOIN_CHILD, JOIN_HELPER] {
         assert!(
             parks[at as usize] > 0,

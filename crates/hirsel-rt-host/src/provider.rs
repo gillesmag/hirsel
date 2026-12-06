@@ -493,9 +493,11 @@ pub mod immediate {
     pub unsafe extern "C" fn wait(_: *mut u8, _: *mut Request, _: u64) -> Wait {
         Wait::default()
     }
+    #[expect(clippy::unreachable, reason = "immediate ops never pend")]
     pub unsafe extern "C" fn resume(_: *mut u8, _: *mut Request, _: u64) -> Step {
         unreachable!("an immediate provider never answers Pending")
     }
+    #[expect(clippy::unreachable, reason = "immediate ops never pend")]
     pub unsafe extern "C" fn abort(_: *mut u8, _: *mut Request, _: u64, _: u8) -> Outcome {
         unreachable!("an immediate provider never answers Pending")
     }

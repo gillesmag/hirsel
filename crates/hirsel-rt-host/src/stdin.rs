@@ -111,13 +111,13 @@ impl Stream {
 
     #[cfg(feature = "unit-check")]
     pub fn has_fragment(&self) -> bool {
-        self.helper()
-            .unwrap()
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .fragment
-            .is_some()
+        self.helper().is_ok_and(|helper| {
+            let state = helper.state.lock();
+            state
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .fragment
+                .is_some()
+        })
     }
 }
 
