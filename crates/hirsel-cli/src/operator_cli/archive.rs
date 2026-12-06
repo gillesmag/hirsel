@@ -195,8 +195,8 @@ impl Coordinates {
         }
         let endpoint = endpoint.map_or_else(
             || {
-                let suffix = if region.starts_with("cn-") { ".cn" } else { "" };
-                format!("https://s3.{region}.amazonaws.com{suffix}")
+                let suffix = super::aws_endpoint::partition_of(region).dns_suffix;
+                format!("https://s3.{region}.{suffix}")
             },
             str::to_owned,
         );

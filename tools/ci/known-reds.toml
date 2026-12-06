@@ -268,6 +268,13 @@ ticket = "v045-pre-5329/SENTINEL-REDS.md#runtime-11"
 owner = "Runtime"
 first_red = "7a57467ded51"
 
+# The index-repair drill copies core/programs/store alone, so its fixture cannot resolve
+# store's path dependency on ../claim_rule (added in 3473f9ba).
+[reds."//:store-archive-recovery"]
+ticket = "m1b2/4514/BRIEF.md"
+owner = "S&R"
+first_red = "3473f9ba83cd"
+
 [reds."//:hirsel-cli-unittest-openat2.native.tests.dev_laws.place_starter.generated_place_serves_authenticated_rows"]
 # Was //:hirsel-cli-unittest-openat2-11, which ran this case at 41e2cba6.
 ticket = "orchestrators/compiler/briefs/cli-openat2-11-23.md"

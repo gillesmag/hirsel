@@ -1158,9 +1158,9 @@ endpoint it stores:
   no meaning there, so an owner is refused, not dropped. Inspection needs
   HTTPS, so a loopback HTTP drill enrolls with no owner and its lifecycle is
   unknown.
-- A host under `amazonaws.com` or `amazonaws.com.cn` in no form of the table is
-  refused, as are the virtual-only acceleration hosts, since inspection uses
-  path style.
+- A host under any AWS partition's DNS suffix or dual-stack DNS suffix in no
+  form of the table for the region's partition is refused, as are the
+  virtual-only acceleration hosts, since inspection uses path style.
 
 The founder stores the owner selection with the resolved endpoint, signing
 region, bucket and prefix. Resuming the same operation requires the same owner
@@ -1178,8 +1178,8 @@ and `AWS_SECRET_ACCESS_KEY` in the command environment. A session token requires
 `AWS_SESSION_TOKEN` and `AWS_CREDENTIAL_EXPIRATION`. An uninitialized host also
 requires its public `HIRSEL_FLEET_RECOVERY_RECIPIENT`. `AWS_REGION` and
 `AWS_ENDPOINT_URL_S3` select the region and endpoint; with no endpoint the
-region's own, `s3.<region>.amazonaws.com`, or `s3.<region>.amazonaws.com.cn` for a
-`cn-*` region.
+region's own, `s3.<region>.<dnsSuffix>` under its partition's suffix in that
+table (`amazonaws.com.cn` for a `cn-*` region, `amazonaws.eu` for `eusc-de-*`).
 
 The founder checks every group's admitted backing capability before stopping
 service. During maintenance it holds the Directory writers, captures their

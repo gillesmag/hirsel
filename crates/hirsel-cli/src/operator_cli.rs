@@ -22,6 +22,7 @@ mod archive_decision;
 #[cfg(test)]
 mod asset_staging_law;
 mod assets;
+pub(crate) mod aws_endpoint;
 pub(crate) mod bounds;
 pub(crate) mod bucket;
 pub(crate) mod config;
