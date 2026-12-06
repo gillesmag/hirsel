@@ -640,12 +640,34 @@ fn rules_of(i: Issuer, now_secs: u64) -> std.jwt.Rules {
     )
 }
 
+// What verify_public and verify_mac answer for a token they accept (RUNNER-SPEC §15.3): the
+// issuer's Caller, the session expiry, and every verified claim, registered and custom, as
+// std.jwt read them. A binding keeps the caller and expiry; an admit hook can read the claims.
+pub type Verified: send {
+    caller: store.Caller,
+    expires_at_ms: u64,
+    claims: std.jwt.Claims
+}
+
+// §15.4: the verified sub, verbatim, as a Caller's subject.
+fn subject_of(c: std.jwt.Claims) -> Result[Bytes, runner.BindRefusal] {
+    let Some(sub) = view c.sub else {
+        return Error(Rejected)
+    }
+    let size = string.byte_len(sub)
+    if size == 0u64 {
+        return Error(Rejected)
+    }
+    runner.check_subject_length(size)?
+    Ok(clone(string.as_bytes(sub)))
+}
+
 // §15.3 from the typ check on, and §15.4: a verified token as the issuer's Caller.
 fn caller_of(
     i: Issuer,
-    jwt: std.jwt.Jwt,
+    take jwt: std.jwt.Jwt,
     now_secs: u64,
-) -> Result[runner.BoundCaller, runner.BindRefusal] {
+) -> Result[Verified, runner.BindRefusal] {
     if !typ_matches(i.typ, jwt.header.typ) {
         return Error(Rejected)
     }
@@ -656,25 +678,25 @@ fn caller_of(
     if exp > int.saturating_add(int.saturating_add(now_secs, i.leeway_s), i.max_life_s) {
         return Error(Rejected)
     }
-    let Some(sub) = view jwt.claims.sub else {
-        return Error(Rejected)
-    }
-    let size = string.byte_len(sub)
-    if size == 0u64 {
-        return Error(Rejected)
-    }
-    runner.check_subject_length(size)?
+    let subject = subject_of(jwt.claims)?
     let Some(end_s) = int.checked_add(exp, i.leeway_s) else {
         return Error(Rejected)
     }
     let Some(expires_at_ms) = int.checked_mul(end_s, 1000u64) else {
         return Error(Rejected)
     }
-    let subject: Bytes = clone(string.as_bytes(sub))
-    Ok(runner.BoundCaller(
+    let std.jwt.Jwt(header: _, claims: take claims) = take jwt
+    Ok(Verified(
         caller: store.Caller(issuer: i.issuer, subject: take subject),
-        expires_at_ms: Some(expires_at_ms),
+        expires_at_ms: expires_at_ms,
+        claims: take claims,
     ))
+}
+
+// A binding's answer: the verified Caller and its expiry, without the claims.
+fn bound(take v: Verified) -> runner.BindAnswer[runner.BoundCaller] {
+    let Verified(caller: take caller, expires_at_ms: expires_at_ms, claims: _) = take v
+    Named(runner.BoundCaller(caller: take caller, expires_at_ms: Some(expires_at_ms)))
 }
 
 // A public-key place's binding: a verified token names its Caller (RUNNER-SPEC §3 "Binding").
@@ -682,7 +704,7 @@ pub fn bind_public(
     g: PublicGrant,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    Ok(Named(verify_public(g, credential)?))
+    Ok(bound(verify_public(g, credential)?))
 }
 
 // A Mac place's binding: a verified token names its Caller (RUNNER-SPEC §3 "Binding").
@@ -690,15 +712,12 @@ pub fn bind_mac(
     g: MacGrant,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    Ok(Named(verify_mac(g, credential)?))
+    Ok(bound(verify_mac(g, credential)?))
 }
 
 // §15.3 for a public-key issuer. The first refusal is the answer; only a missing or stale set
 // and a kid miss on an unconfirmed set are Unavailable.
-pub fn verify_public(
-    g: PublicGrant,
-    credential: Bytes,
-) -> Result[runner.BoundCaller, runner.BindRefusal] {
+pub fn verify_public(g: PublicGrant, credential: Bytes) -> Result[Verified, runner.BindRefusal] {
     let s = latest.read(g.seed)
     let wall_ms = host.wall_ms(s.clock)
     let mono_ns = host.mono_ns(s.clock)
@@ -719,15 +738,12 @@ pub fn verify_public(
         },
         Error(_) => return Error(Rejected),
     }
-    caller_of(s.issuer, jwt, now_secs)
+    caller_of(s.issuer, take jwt, now_secs)
 }
 
 // §15.3 for a Mac issuer. Its keys never change, so nothing is Unavailable: a kid miss is
 // Rejected.
-pub fn verify_mac(
-    g: MacGrant,
-    credential: Bytes,
-) -> Result[runner.BoundCaller, runner.BindRefusal] {
+pub fn verify_mac(g: MacGrant, credential: Bytes) -> Result[Verified, runner.BindRefusal] {
     let s = latest.read(g.seed)
     let wall_ms = host.wall_ms(s.clock)
     let token = token_of(s.issuer, credential)?
@@ -736,5 +752,5 @@ pub fn verify_mac(
         Ok(take j) => take j,
         Error(_) => return Error(Rejected),
     }
-    caller_of(s.issuer, jwt, now_secs)
+    caller_of(s.issuer, take jwt, now_secs)
 }

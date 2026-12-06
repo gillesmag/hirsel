@@ -111,11 +111,15 @@ fn bind(
     grant: jwtbind.PublicGrant,
     credential: Bytes,
 ) -> Result[runner.BindAnswer[runner.BoundCaller], runner.BindRefusal] {
-    let checked = jwtbind.verify_public(grant, credential)?
-    if !auth.can_edit(checked.caller) {
+    let jwtbind.Verified(
+        caller: take caller,
+        expires_at_ms: expires_at_ms,
+        claims: _,
+    ) = jwtbind.verify_public(grant, credential)?
+    if !auth.can_edit(caller) {
         return Error(Rejected)
     }
-    Ok(Named(take checked))
+    Ok(Named(runner.BoundCaller(caller: take caller, expires_at_ms: Some(expires_at_ms))))
 }
 
 fn grants(
