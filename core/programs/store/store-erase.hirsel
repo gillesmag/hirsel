@@ -103,7 +103,7 @@ fn erase_head(
         return Error(Missing("removal permit"))
     }
     let deadline = s3.deadline_after_ms(client, op_ms)
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let tag = match history.history_fetch_head(mut client, mut raw, deadline) {
         Ok(take tag) => take tag,
         Error(NotFound) => return Ok(false),
@@ -135,7 +135,7 @@ fn erase_head(
     let holder = failure_result_from_rep(types.capacity(types.disk_identity(r)))?
     let candidate = history_claim_head(capture.head, store_key_from_rep(holder), auth)?
     let authority_end = failure_result_from_rep(history.history_authority_end(raw))?
-    let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let prepared = failure_result_from_rep(history.prepare_register_head(
         mut body,
         candidate,
@@ -199,7 +199,7 @@ pub fn removal_head_view(
         return Error(Missing("removal permit"))
     }
     let deadline = s3.deadline_after_ms(client, op_ms)
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     match history.history_fetch_head(mut client, mut raw, deadline) {
         Ok(_) => (),
         Error(NotFound) => return Error(NotFound),
@@ -375,12 +375,12 @@ fn terminal_install(
     source.authority_kind = authority_kind
     failure_result_from_rep(history.history_check_endpoint(mut source.client, deadline))?
     let mut observed = failure_result_from_rep(manifest.disk_read_buffer(
-        history.HISTORY_HEAD_LIMIT,
+        history.HISTORY_HEAD_ROOM,
     ))?
     let mut final_head = failure_result_from_rep(manifest.disk_read_buffer(
-        history.HISTORY_HEAD_LIMIT,
+        history.HISTORY_HEAD_ROOM,
     ))?
-    let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
     let mut exists = match history.history_fetch_head(mut source.client, mut observed, deadline) {
         Ok(_) => true,
         Error(NotFound) => false,
@@ -581,7 +581,7 @@ pub fn read_place_tombstone(
     op_ms: u64,
 ) -> Result[Claim, Error] waits {
     let epoch = terminal_removal_epoch(client, removal)?
-    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
     let deadline = s3.deadline_after_ms(client, op_ms)
     failure_result_from_rep(history.history_check_endpoint(mut client, deadline))?
     match history.history_fetch_head(mut client, mut raw, deadline) {

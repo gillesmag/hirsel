@@ -1,4 +1,24 @@
-pub const HISTORY_HEAD_LIMIT: u64 = 65776
+// AUTHORITY's largest payload under history_config's field limits: style,
+// endpoint, region, bucket, prefix, the level count and 16 levels.
+const AUTHORITY_PAYLOAD_MAX: u64 = 1
+    + (2 + 2048)
+    + (2 + 64)
+    + (2 + 63)
+    + (2 + 1024)
+    + 1
+    + 16 * (2 + 64 + 1)
+
+// The largest valid head (§12.11.2): HEADER, HEAD, AUTHORITY, a full ATTACH
+// and ORIGIN. A longer head object is Corrupt(Malformed).
+pub const HISTORY_HEAD_LIMIT: u64 = 72
+    + (16 + 136)
+    + (16 + AUTHORITY_PAYLOAD_MAX)
+    + (16 + format.ATTACH_PAYLOAD_MAX)
+    + ORIGIN_FRAME_BYTES
+
+// A head buffer (§12.9): the largest head and the binding that the seal of
+// its last frame appends.
+pub const HISTORY_HEAD_ROOM: u64 = (HISTORY_HEAD_LIMIT + format.BINDING_BYTES + 7) / 8 * 8
 
 const HISTORY_ENTRY_READ_LIMIT: u64 = 72 + 40 + 4294967296 + 16 + 16777280
 

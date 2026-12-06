@@ -1313,7 +1313,7 @@ fn restored_witness_faults(
     path: String,
     offset: u64,
 ) -> Result[(), Error] waits {
-    let mut head_wire: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut head_wire: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let due = s3.deadline_after_ms(client, DF_OP_MS)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut head_wire, due))?
     let capture = failure_result_from_rep(history.history_decode_head(head_wire))?
@@ -1337,7 +1337,7 @@ fn restored_witness_faults(
     let authority = failure_result_from_rep(history.history_config_bytes(capture.config))?
     let mut changed = head
     changed.store.hi ^= 1u64
-    let mut amended: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut amended: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut amended, changed, authority))?
     witness_law_put(mut client, "head", take amended)?
     match get(reading, at, rows, 7) {
@@ -1354,7 +1354,7 @@ fn restored_witness_faults(
     if head.checkpoint.seq == head.entry.seq {
         missed.entry = missed.checkpoint
     }
-    let mut unseen: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut unseen: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut unseen, missed, authority))?
     witness_law_put(mut client, "head", take unseen)?
     let mut full_key = string.from("cold-reader/")

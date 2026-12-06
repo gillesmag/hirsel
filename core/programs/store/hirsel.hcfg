@@ -859,6 +859,7 @@ pkg_v1.Package(
             ),
             ("store@1/store/bucket_test_l4_cuts", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_fence", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/bucket_test_head_bound", TestRun(root_limit: Some(134217728))),
             ("store@1/store/bucket_test_scrub_repair", TestRun(root_limit: Some(536870912))),
             ("store@1/store/bucket_test_read_only_capture", TestRun(root_limit: Some(134217728))),
             (

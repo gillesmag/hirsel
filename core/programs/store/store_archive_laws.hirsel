@@ -824,7 +824,7 @@ fn la3_run(
     bucket_law_commit(mut obj_db, 4)?
     let mut source = arch_law_sink_client(sim, tasks, 308, string.from("la3-obj-place/"))?
     let due = s3.deadline_after_ms(source, DF_OP_MS)
-    let mut head_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut head_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = failure_result_from_rep(history.history_fetch(mut source, "head", mut head_raw, due))?
     let captured = failure_result_from_rep(history.history_decode_head(head_raw))?.head
     let entry = captured.entry

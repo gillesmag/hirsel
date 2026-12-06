@@ -1749,7 +1749,7 @@ fn bucket_law_head_authority(
 ) -> Result[(u64, u64, Bytes), Error] waits {
     let mut client = bucket_law_client(s, tasks, "spare.test", 17)?
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut raw, due))?
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
     let end = 240 + format.read_le(raw, 228, 4)

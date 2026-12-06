@@ -531,7 +531,7 @@ fn witness_publish(
     precondition: s3.Precondition,
     due: u64,
 ) -> Result[s3.ETag, Error] waits {
-    let mut data: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut data: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut data, selected, declaration))?
     let (result, _) = s3.store_if(mut client, "head", precondition, take data, due)
     let Applied(meta) = result ?=> Remote else {
@@ -1144,7 +1144,7 @@ fn parked_removal_write(
             _ => Absent,
         }
     }
-    let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     if key == "head" {
         let candidate = if absent {
             base
@@ -1198,12 +1198,12 @@ fn parked_removal_write(
     }
     removal.pinned = Some(take installed)
     let _ = sweep_place_tombstone(mut eraser, removal, DF_OP_MS)?
-    let mut scratch: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut scratch: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let before = history.history_fetch_head(mut eraser, mut scratch, due)
     let mut marker: Bytes = list.new()
     let _ = history.history_fetch(mut eraser, "release-parked", mut marker, due)
     let (delivered, _) = s3.store_if_finish(mut writer, take pending)
-    let mut final_bytes: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut final_bytes: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let after = history.history_fetch_head(mut eraser, mut final_bytes, due)
     let _ = take writer
     let _ = take eraser
@@ -1448,7 +1448,7 @@ fn removal_genesis_winner(
     )?
     let cfg = history.object_history_config(s3.bucket_config(writer), "bucket")
     let metadata = failure_result_from_rep(history.history_config_bytes(cfg))?
-    let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut body, base.head, metadata))?
     let pending = s3.store_if_issue(mut writer, "head", Absent, take body, due)
         ?=> |(_, take p)| Remote(take p)
@@ -1497,7 +1497,7 @@ fn removal_genesis_winner(
         fail("L54: a bound Permit failed to install its successor")
     }
     let mut redelivery = stream_service_client(sim, tasks, 62, "pA/", "us-east-1")?
-    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
     let _ = history.history_fetch_head(mut redelivery, mut raw, due) ?=> Remote
     let Some(
         removed,
@@ -1816,7 +1816,7 @@ fn removal_stream_returns(
         fail("L54: a Place seat without predecessor authority did not refuse attached removal")
     }
     prepare_erase(mut client, r, Some(id), order, JANITOR_OP_MS)?
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = history.history_fetch_head(
         mut client,
         mut raw,

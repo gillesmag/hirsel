@@ -116,7 +116,7 @@ pub fn object_follow_floor(
 ) -> Result[Option[Arc[FollowCapture]], types.Failure] waits {
     let mut scratch = manifest.disk_allocation(
         fn() -> Result[Bytes, types.Failure] {
-            Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
+            Ok(list.with_capacity(history.HISTORY_HEAD_ROOM))
         },
     )?
     let fetched = object_follow_head(mut source, None, mut scratch)?

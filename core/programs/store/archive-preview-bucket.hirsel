@@ -247,7 +247,7 @@ fn bucket_preview_source(
     op_ms: u64,
 ) -> Result[pager.PreviewRead, Error] waits {
     let due = s3.deadline_after_ms(dst, op_ms)
-    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
     let _ = history.history_fetch_head(mut dst, mut raw, due) ?=> Remote
     failure_result_from_rep(history.history_require_serving_head(raw, dst))?
     let (take capture, _) = failure_result_from_rep(history.history_decode_head_attach(raw))?

@@ -189,10 +189,8 @@ fn checked_open_head(
     op_ms: u64,
 ) -> Result[Option[(history.HistoryHead, Option[(u64, u64)])], Error] waits {
     let deadline = s3.deadline_after_ms(client, op_ms)
-    let mut scratch = failure_result_from_rep(manifest.disk_read_buffer(
-        history.HISTORY_HEAD_LIMIT,
-    ))?
-    match history.history_fetch(mut client, "head", mut scratch, deadline) {
+    let mut scratch = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
+    match history.history_fetch_head_bytes(mut client, "head", mut scratch, deadline) {
         Ok(_) => (),
         Error(Remote(NotFound)) => return Ok(None),
         Error(take problem) => return Error(failure_from_rep(take problem)),
@@ -356,7 +354,7 @@ fn object_follow_capture_attempt(
     }
     let mut scratch = disk_allocation(
         fn() -> Result[Bytes, Error] {
-            Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
+            Ok(list.with_capacity(history.HISTORY_HEAD_ROOM))
         },
     )?
     let fetched = failure_result_from_rep(object_writer.object_follow_head(

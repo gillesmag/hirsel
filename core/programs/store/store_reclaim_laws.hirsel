@@ -529,7 +529,7 @@ type ReaderHoldLawMark {
 
 fn reader_hold_law_mark(mut observer: s3.Client) -> Result[ReaderHoldLawMark, Error] waits {
     let deadline = s3.deadline_after_ms(observer, BUCKET_LAW_OP_MS)
-    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
     let _ = failure_result_from_rep(history.history_fetch(mut observer, "head", mut raw, deadline))?
     let captured = failure_result_from_rep(history.history_decode_head(raw))?
     let head = captured.head

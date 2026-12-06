@@ -128,8 +128,8 @@ pub fn history_buffers(packet_bytes: u64) -> Result[HistoryBuffers, types.Failur
     manifest.disk_allocation(
         scoped fn() -> Result[HistoryBuffers, types.Failure] {
             Ok(HistoryBuffers(
-                body: list.with_capacity(HISTORY_HEAD_LIMIT),
-                witness: list.with_capacity(HISTORY_HEAD_LIMIT),
+                body: list.with_capacity(HISTORY_HEAD_ROOM),
+                witness: list.with_capacity(HISTORY_HEAD_ROOM),
                 packet: list.with_capacity(room),
                 compare: list.with_capacity(room),
                 key: string.with_capacity(HISTORY_BUFFER_KEY_BYTES),
@@ -181,12 +181,27 @@ pub fn history_fetch(
     }
 }
 
+// A head GET into a head buffer (§12.11.2): an object the buffer cannot hold
+// is longer than any valid head.
+pub fn history_fetch_head_bytes(
+    mut client: s3.Client,
+    key: String,
+    mut raw: Bytes,
+    deadline: u64,
+) -> Result[s3.Meta, types.Failure] waits {
+    match history_fetch(mut client, key, mut raw, deadline) {
+        Ok(meta) => Ok(meta),
+        Error(Remote(TooLarge)) => Error(format.disk_fault("head", 0, Malformed)),
+        Error(take problem) => Error(take problem),
+    }
+}
+
 pub fn history_fetch_serving_head(
     mut client: s3.Client,
     mut raw: Bytes,
     deadline: u64,
 ) -> Result[s3.Meta, types.Failure] waits {
-    let meta = history_fetch(mut client, "head", mut raw, deadline)?
+    let meta = history_fetch_head_bytes(mut client, "head", mut raw, deadline)?
     history_require_serving_head(raw, client)?
     Ok(meta)
 }

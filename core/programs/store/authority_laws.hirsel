@@ -456,7 +456,7 @@ fn sim_law_bad_header(
 ) -> Result[(), Error] waits {
     let mut client = bucket_law_client_with(sim, tasks, "s3.test", 606, true)?
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let mut wire: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut wire: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let old = failure_result_from_rep(history.history_fetch(mut client, "head", mut wire, due))?
     // AUTHORITY begins with style and four length-prefixed strings.
     let mut cursor = 241u64

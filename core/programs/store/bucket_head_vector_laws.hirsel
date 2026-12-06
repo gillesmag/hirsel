@@ -27,7 +27,7 @@ fn bucket_test_m2_head_vectors() -> Result[(), Error] {
         binding: [0; 32],
         origin: None,
     )
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut raw, first, payload))?
     let mut attempt2: Bytes = list.with_capacity(16)
     for i in 0u64 .. 16 {
@@ -195,7 +195,7 @@ fn bucket_tombstone_wire(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Erro
         binding: [0; 32],
         origin: None,
     )
-    let mut serving: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut serving: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut serving, prior, payload))?
     let old_authority = list.slice(serving, 240, list.len(serving))
     let holder = types.StoreKey(hi: 0x0123456789ABCDEF, lo: 0xFEDCBA9876543210)
@@ -205,7 +205,7 @@ fn bucket_tombstone_wire(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Erro
         pair: history.HistoryPair(epoch: 2, holder),
         attempt: [0x73; 16],
     )
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_place_tombstone(
         mut raw,
         terminal,
@@ -268,4 +268,130 @@ fn bucket_tombstone_wire(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Erro
         return Ok(())
     }
     fail("trailing bytes supplied terminal evidence")
+}
+
+// §12.11.2: the largest valid head is 72 + 152 + (16 + 4,281) + (16 + 462)
+// + (16 + 49) = 5,064 bytes, derived from the field limits by hand. It is
+// encoded in, and read through, a holder's own head buffers (§12.9). Open
+// refuses a head one byte longer, and one longer than the 5,104-byte buffer,
+// with Corrupt(Malformed) at offset 0.
+@test
+fn bucket_test_head_bound(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error] waits {
+    let s = s3.bucket.start(tasks, c, s3.bucket.spec(30426))
+    let checked = bucket_head_bound(r, tasks, s)
+    // The planted heads are not a claimed register history, so the VP1
+    // head-history audit of bucket_law_finish does not apply.
+    let _ = s3.bucket.finish(take s)
+    checked
+}
+
+fn bound_text(lead: String, size: u64) -> String {
+    let mut text = string.with_capacity(size)
+    string.push(mut text, lead)
+    for _ in 1u64 .. size {
+        string.push(mut text, "x")
+    }
+    take text
+}
+
+fn bound_ref(seq: u64) -> format.StreamRef {
+    format.StreamRef(
+        sid: types.HostStreamIdRep(hi: 0x3042, lo: 0x6001),
+        inc: 1,
+        from_seq: seq,
+        from_frame: 0,
+    )
+}
+
+fn bucket_head_bound(r: Random, tasks: Tasks, s: s3.bucket.Bucket) -> Result[(), Error] waits {
+    let mut names: List[String] = list.with_capacity(16)
+    for lead in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"] {
+        list.push(mut names, bound_text(lead, 64))
+    }
+    let config = history.HistoryConfig(
+        place: s3.Bucket(
+            endpoint: bound_text("h", 2048),
+            aws_region: bound_text("r", 64),
+            bucket: bound_text("b", 63),
+            prefix: bound_text("p", 1024),
+            style: Path,
+        ),
+        levels: take names,
+    )
+    let payload = failure_result_from_rep(history.history_config_bytes(config))?
+    if list.len(payload) != 4281 {
+        fail("the widest AUTHORITY payload is not 4,281 bytes")
+    }
+    let store = types.StoreKey(hi: 30426, lo: 1)
+    let head = history.HistoryHead(
+        authority_kind: 2,
+        store,
+        pair: history.HistoryPair(epoch: 2, holder: types.StoreKey(hi: 7, lo: 8)),
+        activation: 0,
+        entry: pages.HistoryRef(seq: 9, epoch: 2, len: 130, digest: 0x3042),
+        checkpoint: pages.HistoryRef(seq: 5, epoch: 1, len: 189, digest: 0x3041),
+        floor: 5,
+        binding: [0; 32],
+        origin: Some(history.HistoryOrigin(
+            epoch: 2,
+            attempt: [0x30; 16],
+            class: 0,
+            permit_epoch: 2,
+            permit_attempt: [0x30; 16],
+        )),
+    )
+    let mut sealed: List[format.SealedTail] = list.with_capacity(8)
+    for i in 1u64 .. 9 {
+        list.push(mut sealed, format.SealedTail(tail: bound_ref(i), cutoff: i, at: i))
+    }
+    let attach = format.Attach(settles: 3, live: Some(bound_ref(9)), sealed: take sealed)
+    let mut written = failure_result_from_rep(history.history_buffers(0))?
+    failure_result_from_rep(history.history_encode_register_head(
+        mut written.body,
+        head,
+        payload,
+        Some(attach),
+    ))?
+    if list.len(written.body) != 5064 {
+        fail("the largest valid head is not 5,064 bytes")
+    }
+    let mut client = bucket_law_client_with(s, tasks, "s3.test", 2, true)?
+    let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
+    let (stored, _) = s3.store(mut client, "head", clone(written.body), due)
+    let _ = stored ?=> |problem| Remote(problem)
+    let mut read = failure_result_from_rep(history.history_buffers(0))?
+    let _ = failure_result_from_rep(history.history_fetch_serving_head(
+        mut client,
+        mut read.witness,
+        due,
+    ))?
+    let (
+        capture,
+        decoded,
+    ) = failure_result_from_rep(history.history_decode_head_attach(read.witness))?
+    let Some(back) = decoded else {
+        fail("the largest head lost ATTACH")
+    }
+    if list.len(back.sealed) != 8 || option.is_none(capture.head.origin) {
+        fail("the largest head did not read back whole")
+    }
+    for over in [5065u64, 5105u64] {
+        let mut longer: Bytes = list.with_capacity(over)
+        list.append(mut longer, written.body)
+        list.fill(mut longer, over - 5064, 0u8)
+        let (planted, _) = s3.store(mut client, "head", take longer, due)
+        let _ = planted ?=> |problem| Remote(problem)
+        let authority = bucket_law_authority(s, tasks, "s3.test", 3 + over)?
+        match open_authority_funded(tasks, take authority, s.time, r, bucket_law_options(false)) {
+            Error(
+                Refusal(error: Corrupt(Fault(file: f, offset: 0, why: Malformed)), ..),
+            ) if f == "head" => (),
+            Ok(take db) => {
+                let _ = close(take db)
+                fail("open read a head longer than the largest valid head")
+            },
+            Error(Refusal(error: take e, ..)) => return Error(take e),
+        }
+    }
+    Ok(())
 }

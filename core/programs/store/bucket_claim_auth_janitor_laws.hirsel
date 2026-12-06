@@ -163,7 +163,7 @@ fn janitor_wrong_store_run(
     stream_gc_make_place(s, tasks, r, 92, string.from("pZ/"))?
     let mut client = stream_service_client(s, tasks, 93, "", "us-east-1")?
     let due = s3.deadline_after_ms(client, JANITOR_OP_MS)
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "pZ/head", mut raw, due))?
     let (stored, _) = s3.store(mut client, "pX/head", take raw, due)
     let _ = stored ?=> |problem| Remote(problem)
@@ -223,7 +223,7 @@ fn fleet_missing_pin_run(
     let ask = janitor_bind_orphan(sim, tasks, r, mut service, StoreId(hi: 99, lo: 1))?
     let mut eraser = stream_service_client(sim, tasks, 242, "pX/", "us-east-1")?
     let due = s3.deadline_after_ms(eraser, JANITOR_OP_MS)
-    let mut attached_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut attached_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = failure_result_from_rep(history.history_fetch(
         mut eraser,
         "head",
@@ -231,7 +231,7 @@ fn fleet_missing_pin_run(
         due,
     ))?
     let request = fleet_stream_request(mut eraser, r, "pX/")?
-    let mut detached_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut detached_raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = failure_result_from_rep(history.history_fetch(
         mut eraser,
         "head",

@@ -207,9 +207,9 @@ fn stream_tail_apply(
                     Ok(take ready) => take ready,
                     Error(HistoryMissing(take path, _)) => {
                         let mut observed = failure_result_from_rep(manifest.disk_read_buffer(
-                            history.HISTORY_HEAD_LIMIT,
+                            history.HISTORY_HEAD_ROOM,
                         ))?
-                        let _ = failure_result_from_rep(history.history_fetch(
+                        let _ = failure_result_from_rep(history.history_fetch_head_bytes(
                             mut client,
                             host_stream.stream_key(prefix, "head"),
                             mut observed,
@@ -435,7 +435,7 @@ fn stream_no_hold_scan(
             StopHeadMoved => return Ok(false),
             StopAbsent => {
                 let mut observed = failure_result_from_rep(manifest.disk_read_buffer(
-                    history.HISTORY_HEAD_LIMIT,
+                    history.HISTORY_HEAD_ROOM,
                 ))?
                 failure_result_from_rep(host_stream.tail_head_read(
                     mut client,

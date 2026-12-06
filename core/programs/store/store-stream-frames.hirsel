@@ -5,6 +5,9 @@ pub const ATTACH_LIMIT: u64 = 512
 
 pub const ATTACH_SEALED_MAX: u64 = 8
 
+// ATTACH's largest payload: `settles`, a live ref and 8 sealed tails (§12.11.5 step 6).
+pub const ATTACH_PAYLOAD_MAX: u64 = 8 + 37 + 1 + 52 * ATTACH_SEALED_MAX
+
 pub const STREAM_TERM_BYTES: u64 = 32
 
 pub const REG_LIMIT: u64 = 1048576

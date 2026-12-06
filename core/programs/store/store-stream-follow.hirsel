@@ -189,7 +189,7 @@ fn stream_follow_capture(
     let mut buffers = failure_result_from_rep(host_stream.stream_tail_buffers())?
     let mut scratch = disk_allocation(
         fn() -> Result[Bytes, Error] {
-            Ok(list.with_capacity(history.HISTORY_HEAD_LIMIT))
+            Ok(list.with_capacity(history.HISTORY_HEAD_ROOM))
         },
     )?
     let mut cur_head: history.HistoryHead = history.HistoryHead(

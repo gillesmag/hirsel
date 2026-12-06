@@ -59,7 +59,7 @@ fn stream_law_tail(inc: u64, from_seq: u64, cutoff: u64, at: u64) -> format.Seal
 
 fn stream_law_attached(head: history.HistoryHead, a: format.Attach) -> Result[Bytes, Error] {
     let authority = stream_law_authority()?
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut raw, head, authority))?
     failure_result_from_rep(format.stream_attach_append(
         mut raw,

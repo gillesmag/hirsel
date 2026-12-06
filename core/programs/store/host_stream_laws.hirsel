@@ -436,7 +436,7 @@ fn hold_law_start(take input: HoldLawChild) -> Result[(), types.Failure] waits {
             return Error(take why)
         },
     }
-    let mut comparison: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut comparison: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let Held(
         _,
     ) = hold_issue(
@@ -463,8 +463,8 @@ fn hold_law_start(take input: HoldLawChild) -> Result[(), types.Failure] waits {
             binding: [0u8; 32],
             origin: None,
         )
-        let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
-        let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+        let mut body: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
+        let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
         let candidate = history.prepare_register_head(mut body, head, list.new(), None)?
         let mut blockers: List[s3.PendingStore] = list.new()
         if point == WaitingToIssue {
@@ -499,7 +499,7 @@ fn hold_law_start(take input: HoldLawChild) -> Result[(), types.Failure] waits {
         let _ = take blockers
     } else {
         result.unwrap(channel.send(ready, Ok(())))
-        let mut head: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+        let mut head: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
         let _ = history.history_fetch_head(mut guard.client, mut head, deadline)
     }
     fail("the cancellation fixture reached its normal continuation")
@@ -771,7 +771,7 @@ fn bucket_stream_ambiguous_hold_is_abandoned(
     let _ = s3.set_prefix(mut initial, string.from("p1/"))
     let created: Result[ClaimMachine[()], (Capacity, ClaimPhase[()])] = ClaimMachine(phase: Init)
     let mut machine = result.unwrap(take created)
-    let mut work = history.history_buffers(history.HISTORY_HEAD_LIMIT)?
+    let mut work = history.history_buffers(history.HISTORY_HEAD_ROOM)?
     let (
         take installed,
         take witness,

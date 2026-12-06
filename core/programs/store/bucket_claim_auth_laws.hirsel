@@ -1028,7 +1028,7 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     let payload = failure_result_from_rep(history.history_config_bytes(config))?
     let id = StoreId(hi: 9, lo: 10)
     let base = pages.HistoryRef(seq: 1, epoch: 1, len: 189, digest: 0x2701)
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let att: Inline[u8, 16] = [1; 16]
     let zeros: Inline[u8, 16] = [0; 16]
     // 1. Epoch 2 missing ORIGIN -> Malformed.
@@ -1162,7 +1162,7 @@ fn origin_o4_malformed_checks() -> Result[(), Error] {
     let _ = failure_result_from_rep(history.history_decode_head(raw))?
     // 7. The same head under the pre-ORIGIN format word 10, its HEADER
     // resealed so only the format differs, requires a new Store.
-    let mut old: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut old: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     list.append(mut old, list.slice(raw, 0, 72))
     list.set_word_le(mut old, 24, 10u32)
     failure_result_from_rep(types

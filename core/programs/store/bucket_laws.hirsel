@@ -712,7 +712,7 @@ fn bucket_m2_law_recover(tasks: Tasks, sim: s3.bucket.Bucket) -> Result[(), Erro
     let _ = bucket_m2_law_register(tasks, sim)?
     let mut client = bucket_law_client(sim, tasks, "s3.test", 3)?
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let mut head_buf: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut head_buf: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut head_buf, due))?
     let captured = failure_result_from_rep(history.history_decode_head(head_buf))?
     let history_head = captured.head

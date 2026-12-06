@@ -187,7 +187,7 @@ fn df_head_attach_live(
     place_prefix: String,
 ) -> Result[(history.HistoryHead, Option[format.Attach]), Error] waits {
     let mut client = df_client_host(s.endpoint, s.time, tasks, host_name, seed, place_prefix, 1)?
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let due = s3.deadline_after_ms(client, DF_OP_MS)
     let _ = failure_result_from_rep(history.history_fetch(mut client, "head", mut raw, due))?
     let (take cap, take attach) = failure_result_from_rep(history.history_decode_head_attach(raw))?

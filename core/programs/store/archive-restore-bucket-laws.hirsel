@@ -485,7 +485,7 @@ fn restore_tiered_bucket_law(
     let mut opts = exit_open_opts(false, 1)
     opts.expect = Some(restored.child)
     opts.retain = 1
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let due = s3.deadline_after_ms(dst, DF_OP_MS)
     let first = result.unwrap(history.history_fetch_head(mut dst, mut raw, due))
     let mut unfunded: OpenPlan = clone(opts)

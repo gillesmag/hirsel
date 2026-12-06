@@ -716,7 +716,7 @@ fn stream_crash_after_h_before_claim(c: Clock, r: Random, tasks: Tasks) -> Resul
     stream_unhold_raw_hold(s, tasks, 250, store_id, epoch_a, StoreId(hi: 93, lo: 1))?
     let mut raw_client = stream_service_client(s, tasks, 251, "p1/", "us-east-1")?
     let due = s3.deadline_after_ms(raw_client, UNHOLD_OP_MS)
-    let mut head_bytes: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut head_bytes: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let tag = match history.history_fetch_head(mut raw_client, mut head_bytes, due) {
         Ok(t) => t,
         Error(e) => return Error(Remote(e)),
@@ -746,14 +746,14 @@ fn stream_crash_after_h_before_claim(c: Clock, r: Random, tasks: Tasks) -> Resul
     let claimed = history_claim_head(capture.head, StoreId(hi: 93, lo: 2), bucket_law_adopt_auth())?
     let auth_end = failure_result_from_rep(history.history_authority_end(head_bytes))?
     let authority = failure_result_from_rep(types.copied(list.slice(head_bytes, 240, auth_end)))?
-    let mut out_head: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut out_head: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_register_head(
         mut out_head,
         claimed,
         authority,
         Some(take new_attach),
     ))?
-    let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let issued_head = history.history_write_head_issue(
         mut raw_client,
         Match(tag),

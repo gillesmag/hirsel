@@ -857,7 +857,7 @@ fn history_workspace_bytes(packet: u64, compare: u64) -> Option[u64] {
         charge.seq(bytes[u8], packet)?,
         charge.seq(bytes[u8], compare)?,
     )?
-    let head_buffers = 2 * option.unwrap(charge.seq(bytes[u8], history.HISTORY_HEAD_LIMIT))
+    let head_buffers = 2 * option.unwrap(charge.seq(bytes[u8], history.HISTORY_HEAD_ROOM))
     let key = option.unwrap(charge.seq(bytes[u8], history.HISTORY_BUFFER_KEY_BYTES))
     int.checked_add(entry_buffers, head_buffers + key)
 }

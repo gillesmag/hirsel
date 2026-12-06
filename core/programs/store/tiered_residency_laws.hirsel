@@ -1320,7 +1320,7 @@ fn l70_plain_bucket_commit(
     let journal_bytes = file_end(db) - offset
     let mut inspect = df_client_host(sim.endpoint, sim.time, tasks, "spare.test", 76, prefix, 1)?
     let due = s3.deadline_after_ms(inspect, DF_OP_MS)
-    let mut head: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut head: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let _ = history.history_fetch_head(mut inspect, mut head, due) ?=> Remote
     let capture = failure_result_from_rep(history.history_decode_head(head))?
     let key = history.history_key("e-", capture.head.entry)

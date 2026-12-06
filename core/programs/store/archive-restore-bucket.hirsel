@@ -145,7 +145,7 @@ fn read_restore_bucket_head(
     mut dst: s3.Client,
     op_ms: u64,
 ) -> Result[Option[history.HistoryHead], Error] waits {
-    let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_LIMIT))?
+    let mut body = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
     let fetching = s3.deadline_after_ms(dst, op_ms)
     match history.history_fetch_head(mut dst, mut body, fetching) {
         Ok(_) => (),

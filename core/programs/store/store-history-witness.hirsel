@@ -195,7 +195,7 @@ pub fn read_retained_checkpoints(
 ) -> Result[Arc[pages.RetainedCheckpoints], types.Failure] waits {
     // Unbounded: retries until its deadline passes.
     while s3.opener_deadline_ms(opener, 0) < due forever {
-        let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_LIMIT, due)?
+        let bytes_in = witness_bytes(opener, "head", HISTORY_HEAD_ROOM, due)?
         let (take capture, _) = history_decode_head_attach(bytes_in)?
         manifest.check_expected_store(Some(owner), capture.head.store)?
         if capture.config.place.bucket != observed.namespace.0

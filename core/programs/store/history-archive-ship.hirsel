@@ -1448,7 +1448,7 @@ fn objects_check_holder_still_valid(
     let (
         take head_raw,
         _,
-    ) = archive_channel_fetch(source, string.from("head"), HISTORY_HEAD_LIMIT, deadline)?
+    ) = archive_channel_fetch(source, string.from("head"), HISTORY_HEAD_ROOM, deadline)?
     let (take capture, _) = history_decode_head_attach(head_raw)?
     manifest.check_expected_store(Some(store), capture.head.store)?
     if capture.head.pair.epoch != holder_epoch {

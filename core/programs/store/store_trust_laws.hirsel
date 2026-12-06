@@ -47,7 +47,7 @@ fn trust_bucket_sim(
 ) -> Result[(), Error] waits {
     let mut client = bucket_law_client_with(sim, tasks, host_name, 991, true)?
     let deadline = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     match failure_result_from_rep(history.history_fetch(mut client, "head", mut raw, deadline)) {
         Ok(_) => (),
         Error(Remote(NotFound)) => return Ok(()),
@@ -650,7 +650,7 @@ fn bucket_m2_retry_budget_run(c: Clock, tasks: Tasks, seed_grant: Env) -> Result
     let sim = s3.bucket.start(tasks, c, take sim_spec)
     let mut client = bucket_law_client(sim, tasks, "s3.test", 3)?
     let mut body = string.into_bytes(string.from("proposed head"))
-    let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let start = host.mono_ns(sim.time)
     let due = s3.deadline_after_ms(client, BUCKET_LAW_OP_MS)
     let issued_head = history.history_write_head_issue(mut client, Absent, mut body, due)

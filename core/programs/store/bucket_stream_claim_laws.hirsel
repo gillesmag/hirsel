@@ -524,7 +524,7 @@ fn stream_claim_advance_same_pair(
 ) -> Result[(), Error] waits {
     let mut client = stream_service_client(sim, tasks, 242, "p1/", "us-east-1")?
     let due = s3.deadline_after_ms(client, UNHOLD_OP_MS)
-    let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut witness: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let tag = history.history_fetch_head(mut client, mut witness, due) ?=> |problem| Remote(problem)
     let (
         take observed,
@@ -548,7 +548,7 @@ fn stream_claim_advance_same_pair(
         ))
     }
     let authority_end = failure_result_from_rep(history.history_authority_end(witness))?
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     let candidate = failure_result_from_rep(history.prepare_register_head(
         mut raw,
         observed.head,
@@ -609,7 +609,7 @@ fn observe_fleet_heads(sim: s3.bucket.Bucket, tasks: Tasks) -> Result[(), Error]
     let payload = failure_result_from_rep(history.history_config_bytes(
         history.object_history_config(s3.bucket_config(probe), "bucket"),
     ))?
-    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_LIMIT)
+    let mut raw: Bytes = list.with_capacity(history.HISTORY_HEAD_ROOM)
     failure_result_from_rep(history.history_encode_head(mut raw, head, payload))?
     let ctx = format.DiskContext(store: head.store, role: 7, seq: head.entry.seq)
     let sid = stream_law_sid()

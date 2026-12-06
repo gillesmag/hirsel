@@ -75,7 +75,11 @@ pub fn stream_resolve_404(
 ) -> Result[Option[TailBatch], types.Failure] waits {
     stream_reg_read(mut lane, mut client, deadline)?
     let mut head_scratch: Bytes = list.new()
-    types.capacity(list.try_reserve(mut head_scratch, order.max(65776u64, list.len(head_witness))))?
+    types
+        .capacity(list.try_reserve(
+        mut head_scratch,
+        order.max(history.HISTORY_HEAD_ROOM, list.len(head_witness)),
+    ))?
     tail_head_read(mut client, mut buffers.place, place_prefix, mut head_scratch, deadline)?
     if head_scratch != head_witness {
         buffers.moved_head = Some(take head_scratch)
@@ -146,14 +150,14 @@ pkg fn tail_head_read(
     deadline: u64,
 ) -> Result[(), types.Failure] waits {
     if let Some(mut scoped_place) = place {
-        let _ = history.history_fetch(mut scoped_place, "head", mut raw, deadline)?
+        let _ = history.history_fetch_head_bytes(mut scoped_place, "head", mut raw, deadline)?
     } else {
         let key = types.capacity(
             bound bytes format.round8(string.byte_len(prefix) + 4) {
                 stream_key(prefix, "head")
             },
         )?
-        let _ = history.history_fetch(mut client, key, mut raw, deadline)?
+        let _ = history.history_fetch_head_bytes(mut client, key, mut raw, deadline)?
     }
     Ok(())
 }
