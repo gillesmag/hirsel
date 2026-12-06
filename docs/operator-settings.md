@@ -540,7 +540,7 @@ Store binds this `u64` when opening a Bucket or sim journal service. Required id
 
 ## `host.stream.index_every`
 
-Store binds this `u64` when opening a Bucket or sim journal service. Required positive count of batches between cross-index writes. Existing batches retain their encoded indices.
+Store binds this `u64` when opening a Bucket or sim journal service. Required count of batches between cross-index writes, from 1 through 1,048,505 (the most whose XINDEX entry for one Place fits). Existing batches retain their encoded indices.
 
 <a id="host-stream-pin-ttl-s"></a>
 

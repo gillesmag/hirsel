@@ -16,7 +16,7 @@ pub type StreamSettings: cross {
     hold_ms: Option[u64],
     /// Required idle register poll interval in milliseconds, from one through the hold duration. A poll observes register state.
     idle_poll_ms: Option[u64],
-    /// Required positive count of batches between cross-index writes. Existing batches retain their encoded indices.
+    /// Required count of batches between cross-index writes, from 1 through 1,048,505 (the most whose XINDEX entry for one Place fits). Existing batches retain their encoded indices.
     index_every: Option[u64],
     /// Required pin age in seconds. Zero makes a pin immediately eligible for a janitor check. The duration must fit u64 nanoseconds. Release requires the head check.
     pin_ttl_s: Option[u64],
