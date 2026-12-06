@@ -176,6 +176,36 @@ impl Code<'_> {
         let base = Value::global(compute_rt::INVOCATION);
         self.offset(&base, offset as i128)
     }
+    /// `x`, of type `t`, as a frame cell's contents (W4.1): a packet as itself,
+    /// anything else as a word.
+    pub fn cell_in(&mut self, x: &Value, t: &Type) -> (Value, Type) {
+        match t {
+            Type::Vector(..) => (x.clone(), t.clone()),
+            _ => (self.coerce(x, t, &Type::I64), Type::I64),
+        }
+    }
+    pub fn cell_store(&mut self, (x, t): &(Value, Type), p: &Value) {
+        let align = if matches!(t, Type::Vector(..)) { 16 } else { 8 };
+        self.store(t, x, p, align);
+    }
+    /// The cell at `p` as a value of type `t`.
+    pub fn cell_load(&mut self, t: &Type, p: &Value) -> Value {
+        if matches!(t, Type::Vector(..)) {
+            return self.load(t, p, 16);
+        }
+        let word = self.load(&Type::I64, p, 8);
+        self.coerce(&word, &Type::I64, t)
+    }
+    /// A 256-bit result from its returned low half and the high half a call
+    /// wrote to [`HIGH_HALF`] (W3.2).
+    pub fn join_halves(&mut self, half: &Type, low: &Value) -> Value {
+        let Type::Vector(lanes, _) = *half else {
+            unreachable!()
+        };
+        let upper = self.load(half, &HIGH_HALF.into(), 16);
+        let both: Vec<i32> = (0..2 * lanes as i32).collect();
+        self.emit(Operation::Shuffle(half, low, &upper, &both))
+    }
     /// The invocation's `result[i]`, which runtime entries fill past their first result.
     pub fn result_word(&mut self, i: u64) -> Value {
         let p = self.invocation(compute_rt::INVOCATION_RESULT + 8 * i);

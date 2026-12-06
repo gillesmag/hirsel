@@ -1,0 +1,53 @@
+// LANG-8 code pointers over SEM-11 packets. Every function of type
+// `fn(Simd[u64, 4]) -> Simd[u64, 4]` here is plain, while `climb` recurses, so the
+// closure `lift`, of its type, is entered the way `climb` is.
+// expect: run pointers(0) = 15176
+// expect: run pointers(3) = 15512
+fn pair(v: Simd[u64, 2]) -> Simd[u64, 4] {
+    let mut lanes: List[u64] = list.new()
+    list.put_lanes(mut lanes, v, 2)
+    simd.from([lanes[0], lanes[1], lanes[1], lanes[0]])
+}
+
+fn fold(v: Simd[u64, 4]) -> u64 {
+    let mut lanes: List[u64] = list.new()
+    list.put_lanes(mut lanes, v, 4)
+    lanes[0] + 3 * lanes[1] + 5 * lanes[2] + 7 * lanes[3]
+}
+
+fn double(v: Simd[u64, 4]) -> Simd[u64, 4] {
+    simd.wrapping_add(v, v)
+}
+
+fn apply(cb: fn(Simd[u64, 4]) -> Simd[u64, 4], v: Simd[u64, 4]) -> Simd[u64, 4] {
+    cb(v)
+}
+
+fn climb(n: u64, step: Simd[u64, 2], v: Simd[u64, 4]) -> Simd[u64, 4] {
+    if n == 0 {
+        return v
+    }
+    climb(n - 1, step, simd.wrapping_add(v, pair(step)))
+}
+
+fn run(
+    cb: fn(u64, Simd[u64, 2], Simd[u64, 4]) -> Simd[u64, 4],
+    n: u64,
+    step: Simd[u64, 2],
+    v: Simd[u64, 4],
+) -> Simd[u64, 4] {
+    cb(n, step, v)
+}
+
+fn pointers(n: u64) -> u64 {
+    let start: Simd[u64, 4] = simd.from([1, 10, 100, 1000])
+    let step: Simd[u64, 2] = simd.from([n, 2 * n])
+    let shift = fn(v: Simd[u64, 4]) -> Simd[u64, 4] {
+        simd.wrapping_add(v, simd.from([5, 6, 7, 8]))
+    }
+    let lift = fn(k: u64, s: Simd[u64, 2], v: Simd[u64, 4]) -> Simd[u64, 4] {
+        simd.wrapping_add(simd.wrapping_add(v, simd.from([k, k, k, k])), pair(s))
+    }
+    let shifted = apply(shift, apply(double, start))
+    fold(run(lift, n, step, run(climb, n, step, shifted)))
+}

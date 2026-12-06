@@ -43,7 +43,6 @@ pub struct Input<'a> {
 pub enum Owner {
     L3a,
     L3c,
-    L3f,
 }
 
 #[derive(Debug)]
@@ -166,60 +165,6 @@ fn live(input: &Input<'_>, classes: &classify::Classification) -> BTreeSet<FuncI
     live
 }
 
-/// The refusals found before any code is emitted: the highest owner wins.
-/// Frames carry words (W4.1), so a vector may not live in an F function or
-/// cross a code pointer's call.
-fn prescan(
-    input: &Input<'_>,
-    classes: &classify::Classification,
-    live: &BTreeSet<FuncId>,
-) -> Lower<()> {
-    let module = input.module;
-    let vector = |t: &Ty| matches!(t, Ty::Vector(_));
-    let signature_vector = |f: FuncId| {
-        let sig = &module.signatures[module.functions[f.index()].signature.index()];
-        sig.results.iter().any(vector)
-            || sig
-                .params
-                .iter()
-                .any(|p| matches!(p, Param::Value(t) if vector(t)))
-    };
-    let mut found: Option<(Owner, String)> = None;
-    let mut note = |owner: Owner, reason: String| {
-        if found.as_ref().is_none_or(|(o, _)| owner > *o) {
-            found = Some((owner, reason));
-        }
-    };
-    for &id in live {
-        let f = &module.functions[id.index()];
-        let Some(body) = &f.body else { continue };
-        let name = || module.render_instance(f.instance);
-        let holds = body.values.iter().any(vector)
-            || body
-                .slots
-                .iter()
-                .chain(body.addresses.iter().map(|a| &a.ty))
-                .any(|t| matches!(t, PlaceTy::Value(t) if vector(t)));
-        if holds && classes.form(id) == Some(classify::Form::F) {
-            note(Owner::L3f, format!("{} is F and holds a vector", name()));
-        }
-        for inst in &body.insts {
-            if let Inst::FunctionRef { function, .. } | Inst::DescriptorRef { function, .. } = *inst
-                && signature_vector(function)
-            {
-                note(
-                    Owner::L3f,
-                    format!("{} takes a code pointer over a vector", name()),
-                );
-            }
-        }
-    }
-    match found {
-        Some((owner, reason)) => refuse(owner, reason),
-        None => Ok(()),
-    }
-}
-
 /// Every non-core source site, numbered from 1 (W1.5: sites are words).
 fn sites(module: &Module) -> BTreeMap<(u32, u32), u64> {
     module
@@ -247,7 +192,6 @@ fn sites(module: &Module) -> BTreeMap<(u32, u32), u64> {
 pub(in crate::core) fn lower(input: &Input<'_>, sink: &mut dyn Sink) -> Lower<()> {
     let plan = dform::Plan::new(input.module);
     let live = live(input, &plan.classes);
-    prescan(input, &plan.classes, &live)?;
     let sites = sites(input.module);
     let mut unit = close::Unit::default();
     close::statics(input, sink)?;

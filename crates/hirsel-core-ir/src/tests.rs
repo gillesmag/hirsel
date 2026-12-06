@@ -64,6 +64,10 @@ const SAMPLES: &[(&str, &str)] = &[
     ("log", include_str!("../samples/log.core")),
     ("steps", include_str!("../samples/steps.core")),
     ("int-widths", include_str!("../samples/int-widths.core")),
+    (
+        "packet-pointers",
+        include_str!("../samples/packet-pointers.core"),
+    ),
 ];
 
 std::thread_local! {

@@ -1,0 +1,28 @@
+// SEM-11 packets in a recursive function: `walk` holds a 128-bit and a 256-bit packet
+// across its own call, and takes and returns a 256-bit packet.
+// expect: run frames(0) = 7531
+// expect: run frames(4) = 109251
+fn walk(n: u64, acc: Simd[u64, 4]) -> Simd[u64, 4] {
+    if n == 0 {
+        return acc
+    }
+    let narrow: Simd[u64, 2] = simd.from([n, 1000 * n])
+    let wide: Simd[u64, 4] = simd.from([n, 2 * n, 4 * n, 8 * n])
+    let inner = walk(n - 1, simd.wrapping_add(acc, wide))
+    let mut lanes: List[u64] = list.new()
+    list.put_lanes(mut lanes, narrow, 2)
+    simd.wrapping_add(
+        simd.wrapping_add(inner, wide),
+        simd.from([lanes[0], lanes[1], lanes[0], lanes[1]]),
+    )
+}
+
+fn fold(v: Simd[u64, 4]) -> u64 {
+    let mut lanes: List[u64] = list.new()
+    list.put_lanes(mut lanes, v, 4)
+    lanes[0] + 3 * lanes[1] + 5 * lanes[2] + 7 * lanes[3]
+}
+
+fn frames(n: u64) -> u64 {
+    fold(walk(n, simd.from([1, 10, 100, 1000])))
+}

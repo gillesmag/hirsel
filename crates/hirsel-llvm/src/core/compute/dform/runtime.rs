@@ -207,12 +207,11 @@ impl Dfn<'_, '_> {
         }
         for (k, &v) in results.iter().enumerate() {
             if k == 0 {
-                let mut x = r.clone().unwrap();
-                if let Some(half @ Type::Vector(lanes, _)) = &high {
-                    let upper = self.load(half, &HIGH_HALF.into(), 16);
-                    let both: Vec<i32> = (0..2 * *lanes as i32).collect();
-                    x = self.emit(Operation::Shuffle(half, &x, &upper, &both));
-                }
+                let low = r.clone().unwrap();
+                let x = match &high {
+                    Some(half) => self.code.join_halves(half, &low),
+                    None => low,
+                };
                 self.put(v, &x);
             } else {
                 let t = ty(self.vty(v));

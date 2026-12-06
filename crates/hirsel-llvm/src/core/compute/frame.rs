@@ -8,9 +8,11 @@
 //! function; those live across a transfer are spilled to its frame there and
 //! reloaded on resume. Its slots and frame charges live in the frame.
 //!
-//! A frame is the header, one cell per entry parameter or result, the spills,
-//! the slots, then the charges, rounded to `FRAME_ALIGN`; a callee's frame
-//! starts where its caller's ends.
+//! A frame is the header, the transfer area, the spills, the slots, then the
+//! charges, rounded to `FRAME_ALIGN`; a callee's frame starts where its
+//! caller's ends. The transfer area holds one cell per entry parameter, then
+//! one per result over them: a word in 8 bytes, a packet in one 16-byte cell
+//! per `v128` half, aligned to 16 (W4.1).
 
 use super::*;
 use hirsel_core_ir::liveness;
@@ -25,18 +27,47 @@ pub(in crate::core::compute) const ENTRY_STRIDE: u64 = (compute_rt::FRAME_HEADER
     .next_multiple_of(compute_rt::FRAME_ALIGN);
 /// The drop step's transfer: its header and the first item's three cells.
 const DROP_TRANSFER: u64 = compute_rt::FRAME_HEADER + 3 * compute_rt::FRAME_CELL;
+const DROP_CELLS: [u64; 3] = [
+    compute_rt::FRAME_HEADER,
+    compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL,
+    compute_rt::FRAME_HEADER + 2 * compute_rt::FRAME_CELL,
+];
 
-fn cell(k: u64) -> u64 {
-    compute_rt::FRAME_HEADER + compute_rt::FRAME_CELL * k
+/// The bytes a value of type `t` takes in a frame (W4.1): a word, or a
+/// 16-byte cell per `v128` half of a packet.
+fn width(t: Ty) -> u64 {
+    match t {
+        Ty::Vector(v) => v.size(),
+        _ => compute_rt::FRAME_CELL,
+    }
 }
 
-/// The cells of `f`'s frame: one per entry parameter, and per result.
-fn cells(module: &Module, f: FuncId) -> u64 {
+/// Places `bytes` at `at` or past it, a packet aligned to 16; returns its offset.
+fn place_cell(at: &mut u64, bytes: u64) -> u64 {
+    *at = at.next_multiple_of(bytes.min(compute_rt::FRAME_ALIGN));
+    let offset = *at;
+    *at += bytes;
+    offset
+}
+
+/// The offsets of the cells of values of `widths`, from the header, and the
+/// end of the last.
+fn cells(widths: impl IntoIterator<Item = u64>) -> (Vec<u64>, u64) {
+    let mut at = compute_rt::FRAME_HEADER;
+    let offsets = widths.into_iter().map(|w| place_cell(&mut at, w)).collect();
+    (offsets, at)
+}
+
+/// The cells of `f`'s transfer area: its entry parameters', its results' over
+/// them, and where the area ends.
+fn transfer_cells(module: &Module, f: FuncId) -> (Vec<u64>, Vec<u64>, u64) {
     let function = &module.functions[f.index()];
     let body = function.body.as_ref().unwrap();
     let sig = &module.signatures[function.signature.index()];
-    let params = body.blocks[0].params.get(&body.pools.values).unwrap().len();
-    params.max(sig.results.len()) as u64
+    let entry = body.blocks[0].params.get(&body.pools.values).unwrap();
+    let (params, p) = cells(entry.iter().map(|v| width(body.values[v.index()])));
+    let (results, r) = cells(sig.results.iter().map(|&t| width(t)));
+    (params, results, p.max(r))
 }
 
 /// What lowering a module reads from its classification (W2).
@@ -53,7 +84,7 @@ impl Plan {
         let max_transfer = (0..module.functions.len())
             .map(|i| FuncId(i as u32))
             .filter(|&f| module.functions[f.index()].body.is_some())
-            .map(|f| cell(cells(module, f)))
+            .map(|f| transfer_cells(module, f).2)
             .fold(DROP_TRANSFER, u64::max);
         Self {
             classes,
@@ -105,6 +136,9 @@ impl Plan {
 /// An F function's frame.
 pub(super) struct FrameLayout {
     pub stride: u64,
+    /// The cells of the entry parameters and of the results.
+    params: Vec<u64>,
+    results: Vec<u64>,
     slots: Vec<u64>,
     charges: Vec<(usize, u64)>,
     spills: BTreeMap<usize, u64>,
@@ -154,7 +188,7 @@ impl Dfn<'_, '_> {
             .collect();
         let live = liveness::live_after(body, &wanted);
         let names = body.values.len() + body.addresses.len();
-        let mut at = cell(cells(self.module(), self.f));
+        let (params, results, mut at) = transfer_cells(self.module(), self.f);
         let mut spills = BTreeMap::new();
         let mut transfers = BTreeMap::new();
         for (k, (&i, set)) in live.iter().enumerate() {
@@ -172,11 +206,13 @@ impl Dfn<'_, '_> {
                 .filter(|&n| liveness::has(set, n) && !defined.contains(&n))
                 .collect();
             for &n in &across {
-                spills.entry(n).or_insert_with(|| {
-                    let off = at;
-                    at += 8;
-                    off
-                });
+                let bytes = body
+                    .values
+                    .get(n)
+                    .map_or(compute_rt::FRAME_CELL, |&t| width(t));
+                spills
+                    .entry(n)
+                    .or_insert_with(|| place_cell(&mut at, bytes));
             }
             transfers.insert(i, (k + 1, across));
         }
@@ -200,6 +236,8 @@ impl Dfn<'_, '_> {
         }
         Ok(FrameLayout {
             stride: at.next_multiple_of(compute_rt::FRAME_ALIGN),
+            params,
+            results,
             slots,
             charges,
             spills,
@@ -297,10 +335,10 @@ impl Dfn<'_, '_> {
             self.store(&Type::I32, &int(0), &active, 4);
         }
         let entry = body.blocks[0].params.get(&body.pools.values).unwrap();
-        for (k, &v) in entry.iter().enumerate() {
-            let p = self.own(cell(k as u64));
-            let word = self.load(&Type::I64, &p, 8);
-            self.put_as(v, &word, &Type::I64);
+        let params = self.layout_ref().params.clone();
+        for (&v, off) in entry.iter().zip(params) {
+            let p = self.own(off);
+            self.take_cell(v, &p);
         }
         self.br(Label::block(0));
     }
@@ -326,11 +364,12 @@ impl Dfn<'_, '_> {
 
     /// W4.4: the results to this frame's cells, then the parent runs.
     pub(super) fn step_return(&mut self, values: &[ValueId]) {
-        for (k, &v) in values.iter().enumerate() {
+        let results = self.layout_ref().results.clone();
+        for (&v, off) in values.iter().zip(results) {
             let (x, t) = self.typed(v);
-            let word = self.code.coerce(&x, &t, &Type::I64);
-            let p = self.own(cell(k as u64));
-            self.store(&Type::I64, &word, &p, 8);
+            let x = self.code.cell_in(&x, &t);
+            let p = self.own(off);
+            self.code.cell_store(&x, &p);
         }
         let failed = self.code.invocation(compute_rt::INVOCATION_FAILED);
         self.store(&Type::I32, &int(0), &failed, 4);
@@ -338,29 +377,37 @@ impl Dfn<'_, '_> {
         self.effect(Operation::Return(None));
     }
 
-    /// Name `n` (a value, then an address) as a word.
-    fn spill_word(&mut self, n: usize) -> Value {
+    /// Value `v` from the cell at `p`.
+    fn take_cell(&mut self, v: ValueId, p: &Value) {
+        let t = ty(self.vty(v));
+        let x = self.code.cell_load(&t, p);
+        self.put(v, &x);
+    }
+    /// Name `n` (a value, then an address) as a cell's contents.
+    fn spill(&mut self, n: usize) -> (Value, Type) {
         let values = self.body.values.len();
         if n < values {
             let (x, t) = self.typed(ValueId(n as u32));
-            self.code.coerce(&x, &t, &Type::I64)
+            self.code.cell_in(&x, &t)
         } else {
-            self.addr(AddressId((n - values) as u32))
+            (self.addr(AddressId((n - values) as u32)), Type::I64)
         }
     }
-    fn reload_word(&mut self, n: usize, word: &Value) {
+    fn reload(&mut self, n: usize, p: &Value) {
         let values = self.body.values.len();
         if n < values {
-            self.put_as(ValueId(n as u32), word, &Type::I64);
+            self.take_cell(ValueId(n as u32), p);
         } else {
+            let word = self.load(&Type::I64, p, 8);
             let home: Value = Local::Address(n - values).into();
-            self.store(&Type::I64, word, &home, 0);
+            self.store(&Type::I64, &word, &home, 0);
         }
     }
 
-    /// W4.3: writes the callee's header and cells past this frame, spills what
-    /// lives across, and returns to the loop; the callee's return resumes here.
-    fn transfer(&mut self, resume: &Value, cells: &[Value]) {
+    /// W4.3: writes the callee's header and `cells` (their contents, then their
+    /// offsets) past this frame, spills what lives across, and returns to the
+    /// loop; the callee's return resumes here.
+    fn transfer(&mut self, resume: &Value, cells: &[(Value, Type)], offsets: &[u64]) {
         let (pc, across) = self.layout_ref().transfers[&self.at].clone();
         let stride = self.stride();
         let at = self.callee(compute_rt::FRAME_RESUME);
@@ -374,15 +421,15 @@ impl Dfn<'_, '_> {
         let site = self.site.clone();
         let at = self.callee(compute_rt::FRAME_CALLER_SITE);
         self.store(&Type::I64, &site, &at, 8);
-        for (k, word) in cells.iter().enumerate() {
-            let at = self.callee(cell(k as u64));
-            self.store(&Type::I64, word, &at, 8);
+        for (x, &off) in cells.iter().zip(offsets) {
+            let at = self.callee(off);
+            self.code.cell_store(x, &at);
         }
         for &n in &across {
-            let word = self.spill_word(n);
+            let x = self.spill(n);
             let off = self.layout_ref().spills[&n];
             let at = self.own(off);
-            self.store(&Type::I64, &word, &at, 8);
+            self.code.cell_store(&x, &at);
         }
         let at = self.own(compute_rt::FRAME_PC);
         self.store(&Type::I32, &int(pc as u64), &at, 4);
@@ -395,8 +442,7 @@ impl Dfn<'_, '_> {
         for &n in &across {
             let off = self.layout_ref().spills[&n];
             let at = self.own(off);
-            let word = self.load(&Type::I64, &at, 8);
-            self.reload_word(n, &word);
+            self.reload(n, &at);
         }
         self.stop_test();
     }
@@ -408,19 +454,25 @@ impl Dfn<'_, '_> {
         self.branch_failure(&flag, fail, None);
     }
 
-    fn cell_args(&mut self, args: &[Arg]) -> Vec<Value> {
-        args.iter()
-            .map(|&a| {
-                let (x, t) = self.arg(a);
-                self.code.coerce(&x, &t, &Type::I64)
-            })
-            .collect()
+    /// The cells of a transfer's arguments, then their offsets.
+    fn cell_args(&mut self, args: &[Arg]) -> (Vec<(Value, Type)>, Vec<u64>) {
+        let mut widths = Vec::with_capacity(args.len());
+        let mut values = Vec::with_capacity(args.len());
+        for &a in args {
+            widths.push(match a {
+                Arg::Value(v) => width(self.vty(v)),
+                Arg::Address(_) => compute_rt::FRAME_CELL,
+            });
+            let (x, t) = self.arg(a);
+            values.push(self.code.cell_in(&x, &t));
+        }
+        (values, cells(widths).0)
     }
     fn cell_results(&mut self, results: &[ValueId]) {
-        for (k, &v) in results.iter().enumerate() {
-            let at = self.callee(cell(k as u64));
-            let word = self.load(&Type::I64, &at, 8);
-            self.put_as(v, &word, &Type::I64);
+        let (offsets, _) = cells(results.iter().map(|&v| width(self.vty(v))));
+        for (&v, off) in results.iter().zip(offsets) {
+            let at = self.callee(off);
+            self.take_cell(v, &at);
         }
     }
 
@@ -434,8 +486,8 @@ impl Dfn<'_, '_> {
         results: &[ValueId],
         fail: Option<BlockId>,
     ) {
-        let cells = self.cell_args(args);
-        self.transfer(resume, &cells);
+        let (cells, offsets) = self.cell_args(args);
+        self.transfer(resume, &cells, &offsets);
         if !self.input.failures.call_is_infallible(callee) {
             self.failed_test(fail);
         }
@@ -470,6 +522,10 @@ impl Dfn<'_, '_> {
         for name in OUTS.iter().take(results.len().saturating_sub(1)) {
             values.push(Local::Named(name).into());
         }
+        let high = results.first().and_then(|&v| wide(self.vty(v)));
+        if high.is_some() {
+            values.push(HIGH_HALF.into());
+        }
         if self.plan.classes.options.site_word == classify::SiteWord::Indirect {
             values.push(self.site.clone());
         }
@@ -486,7 +542,11 @@ impl Dfn<'_, '_> {
         self.failed_test(call.fail);
         for (k, &v) in results.iter().enumerate() {
             let x = if k == 0 {
-                r.clone().unwrap()
+                let low = r.clone().unwrap();
+                match &high {
+                    Some(half) => self.code.join_halves(half, &low),
+                    None => low,
+                }
             } else {
                 let t = ty(self.vty(v));
                 self.load(&t, &Local::Named(OUTS[k - 1]).into(), 8)
@@ -515,14 +575,24 @@ impl Dfn<'_, '_> {
         match *inst {
             Inst::Drop { address, ty, fail } => {
                 let at = self.addr(address);
-                self.transfer(&resume, &[int(kind("TYPED")), int(ty.0), at]);
+                let words = [
+                    (int(kind("TYPED")), Type::I64),
+                    (int(ty.0), Type::I64),
+                    (at, Type::I64),
+                ];
+                self.transfer(&resume, &words, &DROP_CELLS);
                 if !self.input.failures.drop_is_mechanical(ty) {
                     self.failed_test(fail);
                 }
             }
             Inst::Release { node, ty, .. } => {
                 let at = self.pointer(node);
-                self.transfer(&resume, &[int(kind("RELEASE_NODE")), int(ty.0), at]);
+                let words = [
+                    (int(kind("RELEASE_NODE")), Type::I64),
+                    (int(ty.0), Type::I64),
+                    (at, Type::I64),
+                ];
+                self.transfer(&resume, &words, &DROP_CELLS);
             }
             _ => unreachable!(),
         }
@@ -594,8 +664,8 @@ impl Dfn<'_, '_> {
     }
 }
 
-/// The LLVM signature of an indirect site of `sig`, without its site word:
-/// as [`signature`] gives a D function of that signature.
+/// The LLVM signature of an indirect site of `sig`, with its site word: as
+/// [`signature`] gives a D function of that signature that takes one.
 fn site_signature(module: &Module, sig: SigId) -> FnSig {
     let sig = &module.signatures[sig.index()];
     let mut params: Vec<Type> = Vec::new();
@@ -608,12 +678,13 @@ fn site_signature(module: &Module, sig: SigId) -> FnSig {
             Param::Address { .. } => Type::Ptr,
         });
     }
-    params.extend(std::iter::repeat_n(
-        Type::Ptr,
-        sig.results.len().saturating_sub(1),
-    ));
+    params.extend(std::iter::repeat_n(Type::Ptr, out_slots(&sig.results)));
     params.push(Type::I64);
-    FnSig::plain(sig.results.first().map_or(Type::Void, |&t| ty(t)), params)
+    let result = sig
+        .results
+        .first()
+        .map_or(Type::Void, |&t| wide(t).unwrap_or(ty(t)));
+    FnSig::plain(result, params)
 }
 
 /// `t{n}(i64 frame)`: enters D function `f` by transfer, its arguments and
@@ -630,6 +701,8 @@ pub(super) fn thunk(
     let callee = signature(module, f, site);
     let sig = &module.signatures[module.functions[f.index()].signature.index()];
     let nres = sig.results.len();
+    let high = sig.results.first().and_then(|&t| wide(t));
+    let (params, results, _) = transfer_cells(module, f);
     let attrs = FnAttrs {
         linkage: Linkage::Internal,
         nounwind: true,
@@ -642,7 +715,10 @@ pub(super) fn thunk(
         &attrs,
     );
     for name in &OUTS[..nres.saturating_sub(1)] {
-        sink.alloca(Local::Named(name), &Type::I64, 8);
+        sink.alloca(Local::Named(name), &Type::bytes(32), 16);
+    }
+    if high.is_some() {
+        sink.alloca(HIGH_HALF, &Type::bytes(16), 16);
     }
     let mut c = Code {
         sink,
@@ -651,16 +727,17 @@ pub(super) fn thunk(
     };
     let param: Value = Local::Param(0).into();
     let frame = c.cast(Cast::IntToPtr, &Type::I64, &param, &Type::Ptr);
-    let entry = callee.params.len() - nres.saturating_sub(1) - usize::from(site);
     let mut args = Vec::with_capacity(callee.params.len());
-    for k in 0..entry {
-        let at = c.offset(&frame, cell(k as u64) as i128);
-        let word = c.load(&Type::I64, &at, 8);
+    for (k, &off) in params.iter().enumerate() {
+        let at = c.offset(&frame, off as i128);
         let want = callee.params[k].ty.clone();
-        args.push(c.coerce(&word, &Type::I64, &want));
+        args.push(c.cell_load(&want, &at));
     }
     for name in OUTS.iter().take(nres.saturating_sub(1)) {
         args.push(Local::Named(name).into());
+    }
+    if high.is_some() {
+        args.push(HIGH_HALF.into());
     }
     if site {
         let at = c.offset(&frame, compute_rt::FRAME_CALLER_SITE as i128);
@@ -678,15 +755,15 @@ pub(super) fn thunk(
     let (stop, go) = (Label::plain("stopped"), Label::plain("returned"));
     c.cond(&stopped, stop, go);
     c.block(go);
-    for (k, &t) in sig.results.iter().enumerate() {
-        let x = if k == 0 {
-            first.clone().unwrap()
-        } else {
-            c.load(&ty(t), &Local::Named(OUTS[k - 1]).into(), 8)
+    for (k, (&t, &off)) in sig.results.iter().zip(&results).enumerate() {
+        let x = match (k, &high) {
+            (0, Some(half)) => c.join_halves(half, first.as_ref().unwrap()),
+            (0, None) => first.clone().unwrap(),
+            _ => c.load(&ty(t), &Local::Named(OUTS[k - 1]).into(), 8),
         };
-        let word = c.coerce(&x, &ty(t), &Type::I64);
-        let at = c.offset(&frame, cell(k as u64) as i128);
-        c.store(&Type::I64, &word, &at, 8);
+        let x = c.cell_in(&x, &ty(t));
+        let at = c.offset(&frame, off as i128);
+        c.cell_store(&x, &at);
     }
     let at = c.offset(&frame, compute_rt::FRAME_PARENT as i128);
     let parent = c.load(&Type::I32, &at, 4);

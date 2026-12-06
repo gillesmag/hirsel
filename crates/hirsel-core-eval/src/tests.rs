@@ -127,6 +127,10 @@ const SAMPLES: &[(&str, &str)] = &[
         "int-widths",
         include_str!("../../hirsel-core-ir/samples/int-widths.core"),
     ),
+    (
+        "packet-pointers",
+        include_str!("../../hirsel-core-ir/samples/packet-pointers.core"),
+    ),
 ];
 
 fn load(name: &str, text: &str) -> Module {
