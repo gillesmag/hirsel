@@ -441,7 +441,9 @@ impl Drop for Run {
     fn drop(&mut self) {
         if let Some((stop, sampler)) = self.sampler.take() {
             stop.store(true, Ordering::Release);
-            let _ = sampler.join();
+            if sampler.join().is_err() {
+                eprintln!("hirsel: CPU sampler stopped");
+            }
         }
         // Every runtime worker has returned, so all registered chunks are sealed.
         if crate::mem_prof::enabled() {
