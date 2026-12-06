@@ -1,7 +1,7 @@
 //! Variant cases. Every read and write of a tag word goes through
 //! hirsel-core-layout's `read_case` and `case_word`, so a niche variant (NICHES-14)
 //! and a direct one are told apart in one place.
-use super::{Binary, Cast, FunctionEmitter, Predicate, Type, Value, int};
+use super::{Binary, Build, Cast, FunctionEmitter, Predicate, Type, Value, int};
 use hirsel_core_layout::{CaseOps, Encoding, Tag, case_word, read_case};
 
 /// `read_case` emitted as IR. Values are indices into `values`, since the trait's

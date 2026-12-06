@@ -2,8 +2,178 @@
 //! and explicit failure successors.
 use super::*;
 
-impl FunctionEmitter<'_> {
-    pub(super) fn overflow(&mut self, t: Ty, op: ArithOp, a: &Value, b: &Value) -> (Value, Value) {
+/// Scalar lowering over [`Build`]. A target overrides the hooks whose LLVM
+/// lowering it cannot take (wide products, rounding, fused multiply-add).
+pub(super) trait Scalars: Build {
+    fn vty(&self, v: ValueId) -> Ty;
+    fn numeric(&mut self, v: ValueId) -> Value;
+    fn put(&mut self, v: ValueId, x: &Value);
+    fn fail_if(&mut self, flag: &Value, fail: Option<BlockId>, cause: u8) -> Result<()>;
+    /// The value's constant, where known.
+    fn constant(&self, v: ValueId) -> Option<u64>;
+
+    /// Puts whether `x` is in range for the narrower integer `to` in `flag`,
+    /// and returns its narrowed value.
+    fn try_narrow(&mut self, from: Ty, to: Ty, x: &Value, flag: ValueId) -> Value {
+        // Extend to i128 before range comparisons, preserving signedness.
+        let i128 = Type::Int(128);
+        let signed = from.int().is_some_and(|x| x.0);
+        let op = if signed { Cast::SExt } else { Cast::ZExt };
+        let wide = self.cast(op, &ty(from), x, &i128);
+        let (sign, w) = to.int().unwrap();
+        let lo = if sign { -(1i128 << (w - 1)) } else { 0 };
+        let hi = if sign {
+            (1i128 << (w - 1)) - 1
+        } else {
+            (1i128 << w) - 1
+        };
+        let a = self.cmp(Predicate::Sge, &i128, &wide, &int(lo));
+        let b = self.cmp(Predicate::Sle, &i128, &wide, &int(hi));
+        let ok = self.bin(Binary::And, &Type::I1, &a, &b);
+        let status = self.zext(&Type::I1, &ok, &Type::I8);
+        self.put(flag, &status);
+        // The extended value, so a signed source widened by a narrow keeps its sign.
+        self.cast(Cast::Trunc, &i128, &wide, &ty(to))
+    }
+    /// Checked multiplication: the wrapped product and its overflow flag.
+    fn checked_mul(&mut self, t: Ty, a: &Value, b: &Value) -> (Value, Value) {
+        let tt = ty(t);
+        let sign = if t.int().unwrap().0 { "s" } else { "u" };
+        let rt = Type::structure([tt.clone(), Type::I1]);
+        let x = self.intrinsic(
+            &format!("llvm.{sign}mul.with.overflow.{tt}"),
+            rt.clone(),
+            &[arg(tt.clone(), a.clone()), arg(tt, b.clone())],
+        );
+        let v = self.extract(&rt, &x, 0);
+        let flag = self.extract(&rt, &x, 1);
+        (v, flag)
+    }
+    /// Rounds half away from zero.
+    fn round(&mut self, t: Ty, x: &Value) -> Value {
+        let tt = ty(t);
+        let suffix = format!("f{}", size(t) * 8);
+        self.intrinsic(
+            &format!("llvm.round.{suffix}"),
+            tt.clone(),
+            &[arg(tt, x.clone())],
+        )
+    }
+    /// Lowers a scalar instruction; false if `inst` is not one.
+    fn scalar_inst(&mut self, inst: &Inst) -> Result<bool> {
+        match *inst {
+            Inst::Unary {
+                result,
+                op,
+                operand,
+                fail,
+            } => {
+                let t = self.vty(operand);
+                let lt = ty(t);
+                let x = self.numeric(operand);
+                let r = match op {
+                    UnaryOp::Not => self.bin(Binary::Xor, &lt, &x, &int(1)),
+                    UnaryOp::BitNot => self.bin(Binary::Xor, &lt, &x, &int(-1)),
+                    UnaryOp::Neg if t.is_float() => self.emit(Operation::FNeg(&lt, &x)),
+                    UnaryOp::Neg => {
+                        let (v, flag) = self.overflow(t, ArithOp::Sub, &int(0), &x);
+                        self.fail_if(&flag, fail, 0)?;
+                        v
+                    }
+                };
+                self.put(result, &r);
+            }
+            Inst::Binary {
+                result,
+                op,
+                left,
+                right,
+                fail,
+            } => {
+                let t = self.vty(left);
+                let a = self.numeric(left);
+                let x = self.binary(t, op, &a, right, fail)?;
+                self.put(result, &x);
+            }
+            Inst::Compare {
+                result,
+                op,
+                left,
+                right,
+            } => {
+                let t = self.vty(left);
+                let a = self.numeric(left);
+                let b = self.numeric(right);
+                let signed = t.int().is_some_and(|x| x.0);
+                let pred = match (t.is_float(), op) {
+                    (true, CompareOp::Eq) => Predicate::OEq,
+                    (true, CompareOp::Ne) => Predicate::UNe,
+                    (true, CompareOp::Lt) => Predicate::OLt,
+                    (true, CompareOp::Le) => Predicate::OLe,
+                    (true, CompareOp::Gt) => Predicate::OGt,
+                    (true, CompareOp::Ge) => Predicate::OGe,
+                    (false, CompareOp::Eq) => Predicate::Eq,
+                    (false, CompareOp::Ne) => Predicate::Ne,
+                    (false, CompareOp::Lt) if signed => Predicate::Slt,
+                    (false, CompareOp::Le) if signed => Predicate::Sle,
+                    (false, CompareOp::Gt) if signed => Predicate::Sgt,
+                    (false, CompareOp::Ge) if signed => Predicate::Sge,
+                    (false, CompareOp::Lt) => Predicate::Ult,
+                    (false, CompareOp::Le) => Predicate::Ule,
+                    (false, CompareOp::Gt) => Predicate::Ugt,
+                    (false, CompareOp::Ge) => Predicate::Uge,
+                };
+                let x = self.cmp(pred, &ty(t), &a, &b);
+                let x = self.zext(&Type::I1, &x, &Type::I8);
+                self.put(result, &x);
+            }
+            Inst::IntArith {
+                result,
+                flag,
+                op,
+                mode,
+                left,
+                right,
+            } => {
+                let t = self.vty(left);
+                let a = self.numeric(left);
+                let b = self.numeric(right);
+                let (r, over) = self.arith(t, op, mode, &a, &b);
+                self.put(result, &r);
+                if let Some(flag) = flag {
+                    let over = self.zext(&Type::I1, &over, &Type::I8);
+                    self.put(flag, &over);
+                }
+            }
+            Inst::Convert {
+                result,
+                flag,
+                operand,
+                mode,
+            } => self.convert(result, flag, operand, mode),
+            Inst::ScalarUnary {
+                result,
+                op,
+                operand,
+            } => {
+                let t = self.vty(operand);
+                let x = self.numeric(operand);
+                let x = self.scalar_unary(t, op, &x);
+                self.put(result, &x);
+            }
+            Inst::MulAdd {
+                result,
+                left,
+                right,
+                addend,
+            } => {
+                self.scalar_fma(result, left, right, addend);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    fn overflow(&mut self, t: Ty, op: ArithOp, a: &Value, b: &Value) -> (Value, Value) {
         let tt = ty(t);
         if op == ArithOp::Add && !t.int().unwrap().0 {
             // Keep the value and its overflow condition scalar. A PHI of the
@@ -20,11 +190,13 @@ impl FunctionEmitter<'_> {
             let flag = self.cmp(Predicate::Ult, &tt, a, b);
             return (value, flag);
         }
+        if op == ArithOp::Mul {
+            return self.checked_mul(t, a, b);
+        }
         let op = match op {
             ArithOp::Add => "add",
             ArithOp::Sub => "sub",
-            ArithOp::Mul => "mul",
-            ArithOp::Div => unreachable!(),
+            ArithOp::Mul | ArithOp::Div => unreachable!(),
         };
         let sign = if t.int().unwrap().0 { "s" } else { "u" };
         let rt = Type::structure([tt.clone(), Type::I1]);
@@ -49,7 +221,7 @@ impl FunctionEmitter<'_> {
         let over = self.bin(Binary::And, &Type::I1, &x, &y);
         self.bin(Binary::Or, &Type::I1, &zero, &over)
     }
-    pub(super) fn arith(
+    fn arith(
         &mut self,
         t: Ty,
         op: ArithOp,
@@ -102,7 +274,8 @@ impl FunctionEmitter<'_> {
             }
         }
     }
-    pub(super) fn unsigned_product_halves(&mut self, a: &Value, b: &Value) -> [Value; 2] {
+    /// The low and high words of the full unsigned 64 by 64 product.
+    fn unsigned_product_halves(&mut self, a: &Value, b: &Value) -> [Value; 2] {
         let wide = Type::Int(128);
         let a = self.zext(&Type::I64, a, &wide);
         let b = self.zext(&Type::I64, b, &wide);
@@ -113,7 +286,7 @@ impl FunctionEmitter<'_> {
         [low, high]
     }
 
-    pub(super) fn binary(
+    fn binary(
         &mut self,
         t: Ty,
         op: BinaryOp,
@@ -155,7 +328,7 @@ impl FunctionEmitter<'_> {
             return Ok(ordered);
         }
         let (signed, w) = t.int().unwrap_or((false, (size(t) * 8) as u32));
-        let safe = failure::constant_safe(op, t, self.constants[right.index()]);
+        let safe = failure::constant_safe(op, t, self.constant(right));
         Ok(match op {
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul => {
                 let op = match op {
@@ -241,7 +414,7 @@ impl FunctionEmitter<'_> {
             _ => unreachable!(),
         })
     }
-    pub(super) fn canonical(&mut self, t: Ty, x: &Value) -> Value {
+    fn canonical(&mut self, t: Ty, x: &Value) -> Value {
         if !t.is_float() {
             return x.clone();
         }
@@ -260,13 +433,7 @@ impl FunctionEmitter<'_> {
         self.select(&lt, &nan, &quiet, x)
     }
 
-    pub(super) fn scalar_fma(
-        &mut self,
-        result: ValueId,
-        left: ValueId,
-        right: ValueId,
-        addend: ValueId,
-    ) {
+    fn scalar_fma(&mut self, result: ValueId, left: ValueId, right: ValueId, addend: ValueId) {
         let t = self.vty(left);
         let lt = ty(t);
         let a = self.numeric(left);
@@ -277,14 +444,18 @@ impl FunctionEmitter<'_> {
         } else {
             "llvm.fma.f64"
         };
-        let value = self.intrinsic(
+        let value = self.fma(name, lt, [a, b, c]);
+        self.put(result, &value);
+    }
+    /// A fused multiply-add through the intrinsic `name`.
+    fn fma(&mut self, name: &str, lt: Type, [a, b, c]: [Value; 3]) -> Value {
+        self.intrinsic(
             name,
             lt.clone(),
             &[arg(lt.clone(), a), arg(lt.clone(), b), arg(lt, c)],
-        );
-        self.put(result, &value);
+        )
     }
-    pub(super) fn scalar_unary(&mut self, t: Ty, op: ScalarUnaryOp, x: &Value) -> Value {
+    fn scalar_unary(&mut self, t: Ty, op: ScalarUnaryOp, x: &Value) -> Value {
         let name = match op {
             ScalarUnaryOp::Sqrt => "sqrt",
             ScalarUnaryOp::Floor => "floor",
@@ -302,6 +473,9 @@ impl FunctionEmitter<'_> {
         if op == ScalarUnaryOp::SwapBytes && size(t) == 1 {
             return x.clone();
         }
+        if op == ScalarUnaryOp::Round {
+            return self.round(t, x);
+        }
         let tt = ty(t);
         let suffix = if t.is_float() {
             format!("f{}", size(t) * 8)
@@ -317,7 +491,7 @@ impl FunctionEmitter<'_> {
         }
         self.intrinsic(&format!("llvm.{name}.{suffix}"), tt, &args)
     }
-    pub(super) fn convert(
+    fn convert(
         &mut self,
         result: ValueId,
         flag: Option<ValueId>,
@@ -390,26 +564,7 @@ impl FunctionEmitter<'_> {
                 self.put(flag.unwrap(), &status);
                 self.select(&i32, &ok, &x, &int(0))
             }
-            ConvertMode::TryNarrow => {
-                // Extend to i128 before range comparisons, preserving signedness.
-                let i128 = Type::Int(128);
-                let op = if signed { Cast::SExt } else { Cast::ZExt };
-                let wide = self.cast(op, &ft, &x, &i128);
-                let (sign, w) = to.int().unwrap();
-                let lo = if sign { -(1i128 << (w - 1)) } else { 0 };
-                let hi = if sign {
-                    (1i128 << (w - 1)) - 1
-                } else {
-                    (1i128 << w) - 1
-                };
-                let a = self.cmp(Predicate::Sge, &i128, &wide, &int(lo));
-                let b = self.cmp(Predicate::Sle, &i128, &wide, &int(hi));
-                let ok = self.bin(Binary::And, &Type::I1, &a, &b);
-                let status = self.zext(&Type::I1, &ok, &Type::I8);
-                self.put(flag.unwrap(), &status);
-                // The extended value, so a signed source widened by a narrow keeps its sign.
-                self.cast(Cast::Trunc, &i128, &wide, &tt)
-            }
+            ConvertMode::TryNarrow => self.try_narrow(from, to, &x, flag.unwrap()),
             ConvertMode::FloatToInt => {
                 let (sign, w) = to.int().unwrap();
                 let low = if sign {
@@ -457,5 +612,38 @@ impl FunctionEmitter<'_> {
             }
         };
         self.put(result, &r);
+    }
+}
+
+impl Scalars for FunctionEmitter<'_> {
+    fn vty(&self, v: ValueId) -> Ty {
+        self.body.values[v.index()]
+    }
+    // Moves and numerical operations preserve arbitrary NaN representations.
+    // Reinterpret from a float is the sole bit observer (FORM #97).
+    fn numeric(&mut self, v: ValueId) -> Value {
+        if let Some(Some(x)) = self.literals.get(v.index()) {
+            return x.clone();
+        }
+        if self.value_slots.get(v.index()).copied().unwrap_or(true) {
+            self.load(&ty(self.vty(v)), &Local::Value(v.index()).into(), 0)
+        } else {
+            Local::Value(v.index()).into()
+        }
+    }
+    fn put(&mut self, v: ValueId, x: &Value) {
+        let t = ty(self.vty(v));
+        if self.value_slots.get(v.index()).copied().unwrap_or(true) {
+            self.store(&t, x, &Local::Value(v.index()).into(), 0);
+        } else {
+            self.copy(Local::Value(v.index()), &t, x);
+        }
+    }
+    fn fail_if(&mut self, flag: &Value, fail: Option<BlockId>, cause: u8) -> Result<()> {
+        self.branch_failure(flag, fail, Some(cause));
+        Ok(())
+    }
+    fn constant(&self, v: ValueId) -> Option<u64> {
+        self.constants[v.index()]
     }
 }

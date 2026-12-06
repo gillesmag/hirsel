@@ -4,6 +4,7 @@ use hirsel_core_ids::native_import::{self, *};
 use hirsel_core_layout::abi_layout as memory_layout;
 mod abi;
 mod alias;
+mod build;
 mod bytes;
 mod case;
 mod cleanup;
@@ -85,6 +86,8 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
+use build::Build;
+use scalar::Scalars;
 use sink::{
     Binary, CONTEXT, CallAttrs, Cast, Extension, FnAttrs, FnSig, Global, Inline, Label, Linkage,
     Local, MdItem, Memory, Metadata, Operation, Ordering, Parameter, Predicate, Scoped, Sink, Type,
@@ -1299,11 +1302,6 @@ impl FunctionEmitter<'_> {
     fn fresh(&mut self) -> Local {
         Local::Temp(self.counter())
     }
-    fn emit(&mut self, op: Operation<'_>) -> Value {
-        let result = self.fresh();
-        self.sink.instruction(Some(result), op, self.debug_location);
-        result.into()
-    }
     fn emit_to(&mut self, result: Local, op: Operation<'_>) {
         self.sink.instruction(Some(result), op, self.debug_location);
     }
@@ -1318,9 +1316,6 @@ impl FunctionEmitter<'_> {
             self.emit_to(name, Operation::Select(t, &true.into(), x, &Value::Poison));
         }
     }
-    fn effect(&mut self, op: Operation<'_>) {
-        self.sink.instruction(None, op, self.debug_location);
-    }
     fn block(&mut self, label: Label) {
         self.current = Some(label);
         self.sink.block(label);
@@ -1329,67 +1324,6 @@ impl FunctionEmitter<'_> {
         let p = self.fresh();
         self.sink.alloca(p, &t, 8);
         p.into()
-    }
-    fn bin(&mut self, op: Binary, t: &Type, a: &Value, b: &Value) -> Value {
-        self.emit(Operation::Binary(op, t, a, b))
-    }
-    fn cmp(&mut self, p: Predicate, t: &Type, a: &Value, b: &Value) -> Value {
-        self.emit(Operation::Compare(p, t, a, b))
-    }
-    fn cast(&mut self, op: Cast, from: &Type, v: &Value, to: &Type) -> Value {
-        self.emit(Operation::Cast(op, from, v, to))
-    }
-    fn zext(&mut self, from: &Type, v: &Value, to: &Type) -> Value {
-        self.cast(Cast::ZExt, from, v, to)
-    }
-    fn select(&mut self, t: &Type, c: &Value, yes: &Value, no: &Value) -> Value {
-        self.emit(Operation::Select(t, c, yes, no))
-    }
-    fn load(&mut self, t: &Type, p: &Value, align: u32) -> Value {
-        self.load_with(t, p, &Memory::aligned(align))
-    }
-    fn load_with(&mut self, t: &Type, p: &Value, m: &Memory) -> Value {
-        let m = alias::program_memory(m, self.facts);
-        self.emit(Operation::Load(t, p, &m))
-    }
-    fn store(&mut self, t: &Type, v: &Value, p: &Value, align: u32) {
-        self.store_with(t, v, p, &Memory::aligned(align));
-    }
-    fn store_with(&mut self, t: &Type, v: &Value, p: &Value, m: &Memory) {
-        let m = alias::program_memory(m, self.facts);
-        self.effect(Operation::Store(t, v, p, &m));
-    }
-    fn gep(&mut self, t: &Type, p: &Value, index: &Value, inbounds: bool) -> Value {
-        self.emit(Operation::Gep {
-            ty: t,
-            base: p,
-            index,
-            inbounds,
-        })
-    }
-    /// Address a byte within a place. At offset zero the base is the address.
-    fn offset(&mut self, p: &Value, n: impl Into<i128>) -> Value {
-        self.offset_with_bounds(p, n, false)
-    }
-
-    fn offset_with_bounds(&mut self, p: &Value, n: impl Into<i128>, in_place: bool) -> Value {
-        let n = n.into();
-        if n == 0 {
-            return p.clone();
-        }
-        self.gep(&Type::I8, p, &int(n), in_place)
-    }
-    fn offset_by(&mut self, p: &Value, n: &Value) -> Value {
-        self.gep(&Type::I8, p, n, false)
-    }
-    fn extract(&mut self, t: &Type, v: &Value, index: u32) -> Value {
-        self.emit(Operation::Extract(t, v, index))
-    }
-    fn br(&mut self, to: Label) {
-        self.effect(Operation::Branch(to));
-    }
-    fn cond(&mut self, c: &Value, yes: Label, no: Label) {
-        self.effect(Operation::Conditional(c, yes, no, false));
     }
     fn ret(&mut self, t: &Type, v: &Value) {
         self.return_from(Some((t, v)));
@@ -1509,21 +1443,6 @@ impl FunctionEmitter<'_> {
             );
         }
     }
-    fn vty(&self, v: ValueId) -> Ty {
-        self.body.values[v.index()]
-    }
-    // Moves and numerical operations preserve arbitrary NaN representations.
-    // Reinterpret from a float is the sole bit observer (FORM #97).
-    fn numeric(&mut self, v: ValueId) -> Value {
-        if let Some(Some(x)) = self.literals.get(v.index()) {
-            return x.clone();
-        }
-        if self.value_slots.get(v.index()).copied().unwrap_or(true) {
-            self.load(&ty(self.vty(v)), &Local::Value(v.index()).into(), 0)
-        } else {
-            Local::Value(v.index()).into()
-        }
-    }
     fn literal(&self, v: ValueId, bits: u64) -> Value {
         let t = self.vty(v);
         if t.is_float() {
@@ -1538,14 +1457,6 @@ impl FunctionEmitter<'_> {
             int(bits)
         }
     }
-    fn put(&mut self, v: ValueId, x: &Value) {
-        let t = ty(self.vty(v));
-        if self.value_slots.get(v.index()).copied().unwrap_or(true) {
-            self.store(&t, x, &Local::Value(v.index()).into(), 0);
-        } else {
-            self.copy(Local::Value(v.index()), &t, x);
-        }
-    }
     fn access_facts(&self, addresses: &[AddressId]) -> Option<Scoped> {
         self.aliases.as_ref().and_then(|a| a.access(addresses))
     }
@@ -1555,20 +1466,6 @@ impl FunctionEmitter<'_> {
         } else {
             Local::Address(a.index()).into()
         }
-    }
-    /// An LLVM intrinsic or runtime function with plain parameters.
-    fn intrinsic(&mut self, name: &str, result: Type, args: &[CArg]) -> Value {
-        self.call_declared(
-            name,
-            result,
-            args,
-            FnAttrs::default(),
-            &CallAttrs::default(),
-        )
-    }
-    fn fail_if(&mut self, flag: &Value, fail: Option<BlockId>, cause: u8) -> Result<()> {
-        self.branch_failure(flag, fail, Some(cause));
-        Ok(())
     }
     fn branch_failure(&mut self, flag: &Value, fail: Option<BlockId>, cause: Option<u8>) {
         let n = self.counter();
@@ -1650,6 +1547,9 @@ impl FunctionEmitter<'_> {
         if let (Inst::StorageLive { slot }, Some(live)) = (inst, self.live.as_mut()) {
             live[slot.index() / 64] |= 1u64 << (slot.index() % 64);
         }
+        if self.scalar_inst(inst)? {
+            return Ok(());
+        }
         match *inst {
             // Its literal stands at each use.
             Inst::Const { .. } => {}
@@ -1673,113 +1573,6 @@ impl FunctionEmitter<'_> {
             Inst::CompactWidth { result, word, .. } => {
                 let x = self.numeric(word);
                 self.put(result, &x)
-            }
-            Inst::Unary {
-                result,
-                op,
-                operand,
-                fail,
-            } => {
-                let t = self.vty(operand);
-                let lt = ty(t);
-                let x = self.numeric(operand);
-                let r = match op {
-                    UnaryOp::Not => self.bin(Binary::Xor, &lt, &x, &int(1)),
-                    UnaryOp::BitNot => self.bin(Binary::Xor, &lt, &x, &int(-1)),
-                    UnaryOp::Neg if t.is_float() => self.emit(Operation::FNeg(&lt, &x)),
-                    UnaryOp::Neg => {
-                        let (v, flag) = self.overflow(t, ArithOp::Sub, &int(0), &x);
-                        self.fail_if(&flag, fail, 0)?;
-                        v
-                    }
-                };
-                self.put(result, &r);
-            }
-            Inst::Binary {
-                result,
-                op,
-                left,
-                right,
-                fail,
-            } => {
-                let t = self.vty(left);
-                let a = self.numeric(left);
-                let x = self.binary(t, op, &a, right, fail)?;
-                self.put(result, &x);
-            }
-            Inst::Compare {
-                result,
-                op,
-                left,
-                right,
-            } => {
-                let t = self.vty(left);
-                let a = self.numeric(left);
-                let b = self.numeric(right);
-                let signed = t.int().is_some_and(|x| x.0);
-                let pred = match (t.is_float(), op) {
-                    (true, CompareOp::Eq) => Predicate::OEq,
-                    (true, CompareOp::Ne) => Predicate::UNe,
-                    (true, CompareOp::Lt) => Predicate::OLt,
-                    (true, CompareOp::Le) => Predicate::OLe,
-                    (true, CompareOp::Gt) => Predicate::OGt,
-                    (true, CompareOp::Ge) => Predicate::OGe,
-                    (false, CompareOp::Eq) => Predicate::Eq,
-                    (false, CompareOp::Ne) => Predicate::Ne,
-                    (false, CompareOp::Lt) if signed => Predicate::Slt,
-                    (false, CompareOp::Le) if signed => Predicate::Sle,
-                    (false, CompareOp::Gt) if signed => Predicate::Sgt,
-                    (false, CompareOp::Ge) if signed => Predicate::Sge,
-                    (false, CompareOp::Lt) => Predicate::Ult,
-                    (false, CompareOp::Le) => Predicate::Ule,
-                    (false, CompareOp::Gt) => Predicate::Ugt,
-                    (false, CompareOp::Ge) => Predicate::Uge,
-                };
-                let x = self.cmp(pred, &ty(t), &a, &b);
-                let x = self.zext(&Type::I1, &x, &Type::I8);
-                self.put(result, &x);
-            }
-            Inst::IntArith {
-                result,
-                flag,
-                op,
-                mode,
-                left,
-                right,
-            } => {
-                let t = self.vty(left);
-                let a = self.numeric(left);
-                let b = self.numeric(right);
-                let (r, over) = self.arith(t, op, mode, &a, &b);
-                self.put(result, &r);
-                if let Some(flag) = flag {
-                    let over = self.zext(&Type::I1, &over, &Type::I8);
-                    self.put(flag, &over);
-                }
-            }
-            Inst::Convert {
-                result,
-                flag,
-                operand,
-                mode,
-            } => self.convert(result, flag, operand, mode),
-            Inst::ScalarUnary {
-                result,
-                op,
-                operand,
-            } => {
-                let t = self.vty(operand);
-                let x = self.numeric(operand);
-                let x = self.scalar_unary(t, op, &x);
-                self.put(result, &x);
-            }
-            Inst::MulAdd {
-                result,
-                left,
-                right,
-                addend,
-            } => {
-                self.scalar_fma(result, left, right, addend);
             }
             Inst::SimdTernary {
                 result,
