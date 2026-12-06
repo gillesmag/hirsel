@@ -946,6 +946,135 @@ fn la3_run(
     Ok(())
 }
 
+// The first archive-head PUT, whose reply the bucket loses, and the reconcile
+// GET after it, which the bucket answers 403.
+const ARCH_CAS_PUT_FROM: u64 = 1
+
+const ARCH_CAS_GET_FROM: u64 = 2
+
+// L-OW2 Archive (§1.16 "Cause"): an archive-head CAS whose reply is lost
+// reconciles by exact GET. A 403 on that GET is a refusal that will not
+// change: the step returns it and owes Archive as Permanent, and the next
+// step, which finds its own head, pays it.
+@test
+fn archive_cas_reconcile_fatal(
+    d: Dir,
+    c: Clock,
+    r: Random,
+    tasks: Tasks,
+) -> Result[(), Error] waits {
+    let dir = disk_test_directory(d)
+    let mut first = open_directory_bound_funded(
+        tasks,
+        dir,
+        c,
+        r,
+        archive_hold_options(true),
+        42u64,
+        Some(1048576u64),
+    )?
+    let t = archive_hold_table(mut first)?
+    let _ = archive_hold_put(mut first, t, 1, 0x11, 200)?
+    let c1 = checkpoint(mut first)?
+    durable(mut first, c1)?
+    let mut head_key = string.from("la3-cas/")
+    string.push(mut head_key, format.archive_head_key(store_key_to_rep(first.store)))
+    close(take first)?
+    let mut holds: List[s3.sim.Hold] = list.with_capacity(2)
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "PUT",
+            key: clone(head_key),
+            from: ARCH_CAS_PUT_FROM,
+            count: 1,
+            until: At(0),
+            then: ApplyLoseReply,
+        ),
+    )
+    list.push(
+        mut holds,
+        s3.sim.Hold(
+            method: "GET",
+            key: clone(head_key),
+            from: ARCH_CAS_GET_FROM,
+            count: 1,
+            until: At(0),
+            then: DenyAccess,
+        ),
+    )
+    let mut spec = s3.bucket.spec(33281)
+    spec.cut = Some(bucket_law_wire_cut(0xffffffffffffffffu64, false))
+    spec.holds = take holds
+    let sim = s3.bucket.start(tasks, c, take spec)
+    let outcome = archive_cas_reconcile_run(dir, sim, tasks, r)
+    let report = s3.bucket.finish(take sim)
+    outcome?
+    // The one 403 is a head read after the applied head write: the refusal
+    // the step returned is the reconcile's, not an earlier read's.
+    let mut written = false
+    let mut denied = 0u64
+    for q in report.requests {
+        if q.key == head_key {
+            if q.method == "PUT" && q.applied {
+                written = true
+            }
+            if q.method == "GET" && q.status == 403 {
+                if !written {
+                    fail("L-OW2: the bucket refused an archive-head read before the write")
+                }
+                denied += 1
+            }
+        }
+    }
+    if denied != 1 {
+        fail("L-OW2: the bucket did not refuse exactly the reconcile read")
+    }
+    Ok(())
+}
+
+fn archive_cas_reconcile_run(
+    dir: Dir,
+    sim: s3.bucket.Bucket,
+    tasks: Tasks,
+    r: Random,
+) -> Result[(), Error] waits {
+    let sink = arch_law_sink_client(sim, tasks, 1, string.from("la3-cas/"))?
+    let settings = ArchiveSettings(
+        probe_deadline_ns: None,
+        binding: Some(42u64),
+        op_ms: Some(DF_OP_MS),
+        tick_ms: Some(60000u64),
+        hold_bytes: Some(1048576u64),
+        task_bytes: None,
+    )
+    let mut db = match open_authority_funded(
+        tasks,
+        archived(log_authority(dir), take sink, 42)?,
+        sim.time,
+        r,
+        archive_law_plan(archive_hold_options(false), settings),
+    ) {
+        Ok(take opened) => take opened,
+        Error(Refusal(error: take e, ..)) => return Error(take e),
+    }
+    let outcome = archive_cas_reconcile_steps(mut db)
+    close(take db)?
+    outcome
+}
+
+fn archive_cas_reconcile_steps(mut db: Db) -> Result[(), Error] waits {
+    let (_, before) = attention_mark(db)
+    match archive_step(mut db) {
+        Error(Remote(Fatal(_))) => (),
+        _ => fail("L-OW2: a 403 on the archive-head reconcile read did not stay Fatal"),
+    }
+    let refused = owed_law_archive(db, Permanent, before)?
+    let _ = archive_step(mut db)?
+    let _ = owed_law_check(db, None, refused, true)?
+    Ok(())
+}
+
 // L-A6: Pause stale archiver after upload, change holder/binding, resume stale CAS:
 // stale archiver is fenced, never overwrites new archive-head, never splices, and
 // never unlinks the new binding's source receipt.

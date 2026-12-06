@@ -1218,6 +1218,8 @@ A Place's `owed` holds these four. A host stream's service owes `StreamRetire`, 
 | `Corrupt(_)`, `Decode(_)`, `Remote(NotFound)`, `Lost`, `Diverged(_)` | `Corrupt`: an object the store relies on is missing or damaged |
 | any other error | `Refused` |
 
+An archiver step whose `archive-head` write lost its reply decides it by an exact read of the head (§15.7). When that read is refused (`Remote(Fatal(_))`), the step returns the refusal, so `Archive` is owed as `Permanent`. Only a read that may still answer leaves the write `Undecided`. Law: `archive_cas_reconcile_fatal` in `store_archive_laws.hirsel` denies the reconcile read of a lost head create and requires the step's `Remote(Fatal(_))`, `Archive` as `Permanent`, and the next step clearing it.
+
 `Attention` crosses units only in the Runner's same-build status image (RUNNER-SPEC §14.11 "What crosses"), so a new `Duty` variant changes no wire format.
 
 ---

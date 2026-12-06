@@ -1564,6 +1564,7 @@ pkg_v1.Package(
                 "store@1/store/test_la1_named_after_stored_and_no_relisting",
                 TestRun(root_limit: Some(536870912)),
             ),
+            ("store@1/store/archive_cas_reconcile_fatal", TestRun(root_limit: Some(402653184))),
             (
                 "store@1/store/test_la3_typed_gap_mandatory_and_attention",
                 TestRun(root_limit: Some(536870912)),

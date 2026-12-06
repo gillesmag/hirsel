@@ -645,6 +645,23 @@ fn owed_law_check(db: Db, owes: Option[Duty], before: u64, moved: bool) -> Resul
     Ok(mark)
 }
 
+// L-OW2 for an Archive fault other than L-A3's: `db` owes Archive alone, for
+// `cause`, and the owed mark moved from `before` (O1, O5). Returns the mark.
+fn owed_law_archive(db: Db, cause: OwedCause, before: u64) -> Result[u64, Error] {
+    let seen = attention(db)?.owed
+    if list.len(seen) != 1 || types.owed_moves(Some(seen[0u64].cause), Some(cause)) {
+        fail("L-OW2: attention did not list Archive alone for the cause the fault left")
+    }
+    let Archive = seen[0u64].duty else {
+        fail("L-OW2: attention listed a duty other than Archive")
+    }
+    let (_, mark) = attention_mark(db)
+    if mark == before {
+        fail("L-OW2: the owed mark did not move on the record")
+    }
+    Ok(mark)
+}
+
 // L-OW2 for a host stream's duties (§12.11.8 "Owed work"): the service owes
 // exactly `owes`. It has no mark, so the list is the whole answer.
 fn owed_law_stream(mut service: JournalService, owes: Option[Duty]) -> Result[(), Error] waits {

@@ -183,10 +183,14 @@ fn archive_head_reconcile(
     deadline: u64,
 ) -> Result[ArchiveCasOutcome, types.Failure] waits {
     let mut witness = manifest.disk_read_buffer(format.ARCHIVE_HEAD_LIMIT)?
+    // Only a read that might answer later leaves the write undecided. A
+    // bucket refusal that will not change is that refusal (§1.16 "Cause").
     let meta = match history_fetch(mut sink, key, mut witness, deadline) {
         Ok(m) => m,
-        Error(Remote(NotFound)) => return Ok(ArchiveCasUncertain),
-        Error(_) => return Ok(ArchiveCasUncertain),
+        Error(take problem) => match problem {
+            Remote(Fatal(_)) => return Error(take problem),
+            _ => return Ok(ArchiveCasUncertain),
+        },
     }
     if witness == expected_raw {
         return Ok(ArchiveCasApplied(meta.etag))
