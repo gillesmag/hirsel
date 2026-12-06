@@ -153,9 +153,12 @@ impl ChildSupervisor {
         Some(match program {
             ChildProgram::Application(image) => {
                 // The child is handed its own generation's tree, which its read-only Dir
-                // grants open in first. A describing or previewing child binds no grant.
+                // grants open in first. A describing or previewing child binds no grant, and
+                // a preparing child serves nothing, so none of them takes a tree.
                 let assets = match (&launch.mode, &launch.assets) {
-                    (Mode::Describe(_) | Mode::Preview(..), _) | (_, None) => None,
+                    (Mode::Describe(_) | Mode::Preview(..) | Mode::Prepare(..), _) | (_, None) => {
+                        None
+                    }
                     (_, Some(digest)) => {
                         let state = self.scratch.parent().expect("host state contains scratch");
                         match crate::launcher::assets::open_tree(state, digest) {

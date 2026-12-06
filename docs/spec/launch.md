@@ -4092,6 +4092,8 @@ executable these services:
 supply each service the executable's grants need. Install and prepare children resolve
 no names, so they are given no resolver: their `Net` grant has no rules, and an STS
 endpoint named by DNS is `Denied` there.
+Only an installing or serving start is handed its asset tree; describe, preview and
+prepare children take none, and none of them keeps a generation from a collection.
 
 When a run needs a service it was not given, it does not start, exactly like a missing
 grant ([CAP-4](capabilities.md#cap-4-entry-grants)): it runs no program code, exits with

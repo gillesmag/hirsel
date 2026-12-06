@@ -571,6 +571,25 @@ fn a_dedicated_child_reads_its_tree_and_keeps_its_generation_while_held() {
     );
 }
 
+/// A preparing child binds the program's grants but serves nothing: a Prepare naming a staged
+/// generation is handed no tree (launch.md "Child modes", the services table).
+#[test]
+fn a_preparing_child_takes_no_tree() {
+    let mut rig = rig(&["echo \"${HIRSEL_ASSETS-none}\" > asset-slot"]);
+    let work = rig.work();
+    rig.bind();
+    let digest = stage_assets(&mut rig, 1, &[("web/page.txt", b"page")]);
+    let prepare = Mode::Prepare(attempt(2), "export-2".into(), Vec::new());
+    let Request::Start(mut start) = launch(0, prepare) else {
+        unreachable!("launch builds a Start")
+    };
+    start.assets = Some(digest);
+    rig.ask(Request::Start(start));
+    let preparing = role(Role::Prepare(attempt(2)));
+    rig.until(|e| ended(e, &preparing));
+    assert_eq!(fs::read(work.join("asset-slot")).unwrap(), b"none\n");
+}
+
 /// A seated serving start waiting on its journal decision keeps the generation it will start
 /// with: no supervisor map holds it until its slot is granted (launch.md "Collect").
 #[test]
