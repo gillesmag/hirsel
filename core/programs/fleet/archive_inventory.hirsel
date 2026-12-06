@@ -5,6 +5,14 @@ pub type ArchiveInventoryKey: codec + key + send {
     epoch: u64
 }
 
+// Each archive policy decision Fleet signed for one lineage, by policy revision.
+// Fleet signs revision r+1 only over a stored r with no later C.
+pub type ArchiveDecisionKey: codec + key + send {
+    binding: u64,
+    epoch: u64,
+    revision: u64
+}
+
 pub type ArchiveInventoryRow: codec + send {
     place: u64,
     expire: store.ArchiveGrantHandle,

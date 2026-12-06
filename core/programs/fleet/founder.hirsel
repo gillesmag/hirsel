@@ -262,6 +262,9 @@ fn selected_archive_launch(
     if let (None, Existing(_)) = (known, binding.target) {
         return Error(PlacementConflict)
     }
+    if !archive_revision_selectable(d, reader, snap, selection.opening)? {
+        return Error(PlacementConflict)
+    }
     let Some(
         take signed,
     ) = sign_bytes(d.signer, platform.operator.archive_selection_message(selection, b"")) else {
@@ -271,6 +274,38 @@ fn selected_archive_launch(
         ArchiveSelectionDelivered => Ok(()),
         _ => Error(PlacementConflict),
     }
+}
+
+// Signed revisions of one lineage are contiguous from 1, so the latest is the
+// stored revision with no successor. A launch selects at the latest under the
+// same policy, or at exactly the latest + 1; with nothing signed, at revision 1.
+fn archive_revision_selectable(
+    d: Deliveries,
+    reader: store.Reader,
+    snap: store.Snapshot,
+    opening: store.ArchiveOpen,
+) -> Result[bool, MoveError] waits {
+    let at = ArchiveDecisionKey(
+        binding: opening.binding.id,
+        epoch: opening.binding.attachment_epoch,
+        revision: opening.policy.revision,
+    )
+    let mut next = clone(at)
+    next.revision = at.revision + 1u64
+    if let Some(stored) = store.get(reader, snap, d.tables.archive_decisions, at) ?=> |_| Storage {
+        return Ok(
+            stored.policy == opening.policy
+                && option.is_none(
+                    store.get(reader, snap, d.tables.archive_decisions, next) ?=> |_| Storage,
+                ),
+        )
+    }
+    if at.revision == 1u64 {
+        return Ok(true)
+    }
+    let mut prior = clone(at)
+    prior.revision = at.revision - 1u64
+    Ok(option.is_some(store.get(reader, snap, d.tables.archive_decisions, prior) ?=> |_| Storage))
 }
 
 pub fn sign_archive_decision(
@@ -360,11 +395,27 @@ fn signed_archive_cut(
         None,
         (store.copy_env(d.tables.archive_decisions), store.copy_env(decision)),
         fn(mut tx, e) -> Result[bool, store.Error] {
-            let request_id = view e.1.request
-            if let Some(prior) = store.fetch(tx, e.0, request_id)? {
-                return Ok(prior == e.1)
+            let at = ArchiveDecisionKey(
+                binding: e.1.binding.id,
+                epoch: e.1.binding.attachment_epoch,
+                revision: e.1.policy.revision,
+            )
+            if let Some(stored) = store.fetch(tx, e.0, at)? {
+                return Ok(stored == e.1)
             }
-            store.put(mut tx, e.0, request_id, clone(e.1))?
+            if at.revision > 1u64 {
+                let mut was = clone(at)
+                was.revision = at.revision - 1u64
+                let Some(prior) = store.fetch(tx, e.0, was)? else {
+                    return Ok(false)
+                }
+                if prior.committed_at_ms > e.1.committed_at_ms
+                    || prior.store_id != e.1.store_id
+                    || !store.same_archive_lineage(prior.binding, e.1.binding, e.1.store_id) {
+                    return Ok(false)
+                }
+            }
+            store.put(mut tx, e.0, at, clone(e.1))?
             Ok(true)
         },
     )

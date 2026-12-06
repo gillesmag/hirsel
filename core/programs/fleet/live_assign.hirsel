@@ -44,7 +44,7 @@ pub type DeliveryTables {
     archive_lineages: store.Table[ArchiveInventoryKey, ArchiveInventoryRow],
     orders: store.Table[u64, Delivery],
     archive_attachment: store.Cell[platform.operator.ArchiveAuthority],
-    archive_decisions: store.Table[Bytes, store.ArchivePolicyDecision],
+    archive_decisions: store.Table[ArchiveDecisionKey, store.ArchivePolicyDecision],
     genesis: store.Table[GenesisRecipient, u64],
     invitations: store.Table[Bytes, InviteRow],
     placements: store.Table[Bytes, PlacementReceipt],
@@ -155,12 +155,8 @@ pub fn delivery_declare(
     let catalog_keys = store.finish(mut d, take keys)?
     let recipients = recipient_declare(mut d)?
     let cut_codec: std.codec.Codec[store.ArchivePolicyDecision] = std.codec.of()
-    let cuts = store.declare_table(
-        mut d,
-        "fleet.archive_decisions",
-        std.codec.key_bytes(),
-        take cut_codec,
-    )?
+    let cut_key: std.codec.Key[ArchiveDecisionKey] = std.codec.key_of()
+    let cuts = store.declare_table(mut d, "fleet.archive_decisions", take cut_key, take cut_codec)?
     Ok(DeliveryTables(
         archive_lineages: archive_inventory_declare(mut d)?,
         orders: orders_table,

@@ -397,3 +397,412 @@ fn non_founder_controller_never_asks_the_catalog(
     }
     move_done(take cl)
 }
+
+// What the law's local Catalog answers next: a launch selection or a serving cut.
+type LawArchiveScript: send =
+    LawSelect(platform.operator.ArchiveLaunchSelection)
+    | LawCut(platform.operator.ArchiveCatalogCut)
+
+// The founder's local Catalog as the archive laws play it. It answers each
+// controller ask with the selection or cut last put on `script`, signed under
+// `key` over the controller's own challenge, and forwards each proof it is sent.
+type LawArchiveCatalog: send {
+    listener: UnixListener,
+    key: Secret,
+    random: Random,
+    script: Receiver[LawArchiveScript],
+    proofs: Sender[store.ArchivePolicyDecisionProof]
+}
+
+fn law_catalog_signed(c: LawArchiveCatalog, message: Bytes) -> Bytes {
+    let mut sig: Bytes = list.with_capacity(64)
+    let _ = result.unwrap(secret.sign(c.key, Ed25519, c.random, message, mut sig))
+    take sig
+}
+
+fn serve_law_archive_catalog(take catalog: LawArchiveCatalog) waits {
+    let mut c = take catalog
+    let mut selection: Option[platform.operator.ArchiveLaunchSelection] = None
+    let mut cut: Option[platform.operator.ArchiveCatalogCut] = None
+    loop {
+        let Ok(take socket) = host.accept_unix(mut c.listener, Never) else {
+            return
+        }
+        while let Ok(take next) = channel.try_receive(c.script) {
+            match take next {
+                LawSelect(take s) => {
+                    selection = Some(take s)
+                },
+                LawCut(take k) => {
+                    cut = Some(take k)
+                },
+            }
+        }
+        let (take rd, take wr) = net.split(take socket)
+        let mut r = take rd
+        let mut w = take wr
+        let Some(take body) = platform.operator.read_frame(mut r, Never) else {
+            continue
+        }
+        let answer: platform.operator.Answer = match platform.operator.decode_ask(body) {
+            Some(ArchiveSelectionReadAsk(_, challenge)) => {
+                let s = option.unwrap(clone(selection))
+                let sig = law_catalog_signed(
+                    c,
+                    platform.operator.archive_selection_message(s, challenge),
+                )
+                ArchiveSelectionAnswer(take s, take sig)
+            },
+            Some(ArchiveSelectionSignedAsk(_, _)) => ArchiveSelectionDelivered,
+            Some(ArchiveDecisionAsk(_, challenge)) => {
+                let k = option.unwrap(clone(cut))
+                let sig = law_catalog_signed(
+                    c,
+                    platform.operator.archive_catalog_cut_message(k, challenge),
+                )
+                ArchiveDecisionAnswer(take k, take sig)
+            },
+            Some(ArchivePolicyProofAsk(_, take proof)) => {
+                let _ = channel.send(c.proofs, take proof)
+                ArchivePolicyForwarded
+            },
+            _ => continue,
+        }
+        let reply = option
+            .unwrap(platform.operator.encode_answer(answer, platform.operator.MAX_FRAME))
+        let _ = platform.operator.send_frame(mut w, reply, Never)
+    }
+}
+
+// The law's archive lineage: Place 1 under group incarnation 3 at attachment epoch 1.
+type LawArchive {
+    serving: platform.operator.ArchiveServingCut,
+    binding: store.ArchiveBinding,
+    store_id: store.StoreId
+}
+
+fn law_request(id: u8) -> Bytes {
+    let mut request: Bytes = list.new()
+    list.fill(mut request, 16, id)
+    request
+}
+
+fn law_decision(
+    a: LawArchive,
+    request: u8,
+    revision: u64,
+    days: Option[u32],
+    at_ms: u64,
+) -> platform.operator.ArchiveCatalogCut {
+    platform.operator.ArchiveCatalogCut(
+        serving: clone(a.serving),
+        activation: store.ArchiveActivationReceipt(
+            binding: clone(a.binding),
+            store_id: a.store_id,
+            base_ordinal: 1,
+            base_digest: 1,
+        ),
+        decision: store.ArchivePolicyDecision(
+            request: law_request(request),
+            binding: clone(a.binding),
+            store_id: a.store_id,
+            policy: store.ArchiveRetentionPolicy(revision: revision, pitr_days: days),
+            committed_at_ms: at_ms,
+        ),
+    )
+}
+
+fn law_selection(
+    a: LawArchive,
+    request: u8,
+    revision: u64,
+    days: Option[u32],
+) -> platform.operator.ArchiveLaunchSelection {
+    let mut recipient: Bytes = list.new()
+    list.fill(mut recipient, 32, 5u8)
+    platform.operator.ArchiveLaunchSelection(
+        request: law_request(request),
+        serving: clone(a.serving),
+        opening: store.ArchiveOpen(
+            binding: clone(a.binding),
+            policy: store.ArchiveRetentionPolicy(revision: revision, pitr_days: days),
+            read: store.ArchiveGrantHandle(recipient: clone(recipient), generation: 1),
+            write: store.ArchiveGrantHandle(recipient: take recipient, generation: 1),
+            op_ms: 15000,
+        ),
+    )
+}
+
+// Ask the controller to sign the decision the law's Catalog then serves.
+fn law_sign(
+    mut cl: MoveCluster,
+    script: Sender[LawArchiveScript],
+    take cut: platform.operator.ArchiveCatalogCut,
+) -> live.OperatorAnswer waits {
+    let request = clone(cut.decision.request)
+    let _ = channel.send(script, LawCut(take cut))
+    live.sign_archive_decision(cl.control, cl.deliveries, mut cl.db, request)
+}
+
+fn law_select(
+    mut cl: MoveCluster,
+    script: Sender[LawArchiveScript],
+    take selection: platform.operator.ArchiveLaunchSelection,
+) -> live.OperatorAnswer waits {
+    let request = clone(selection.request)
+    let _ = channel.send(script, LawSelect(take selection))
+    live.select_archive_launch(cl.control, cl.deliveries, mut cl.db, request)
+}
+
+fn law_signed_at(
+    cl: MoveCluster,
+    a: LawArchive,
+    revision: u64,
+) -> Option[store.ArchivePolicyDecision] waits {
+    let reader = result.unwrap(store.reader(cl.db))
+    result
+        .unwrap(store.get(
+        reader,
+        store.snapshot(cl.db),
+        cl.deliveries.tables.archive_decisions,
+        live.ArchiveDecisionKey(
+            binding: a.binding.id,
+            epoch: a.binding.attachment_epoch,
+            revision: revision,
+        ),
+    ))
+}
+
+fn law_refused(answer: live.OperatorAnswer) -> bool {
+    match answer {
+        DeployRefused(PlacementConflict) => true,
+        _ => false,
+    }
+}
+
+fn law_selected(answer: live.OperatorAnswer) -> bool {
+    match answer {
+        ArchiveLaunchSelected => true,
+        _ => false,
+    }
+}
+
+// Whether the law's Catalog was forwarded exactly `proof` and nothing else.
+fn law_forwarded(
+    proofs: Receiver[store.ArchivePolicyDecisionProof],
+    proof: store.ArchivePolicyDecisionProof,
+) -> bool {
+    match channel.try_receive(proofs) {
+        Ok(got) => {
+            if got != proof {
+                return false
+            }
+            match channel.try_receive(proofs) {
+                Ok(_) => false,
+                Error(_) => true,
+            }
+        },
+        Error(_) => false,
+    }
+}
+
+/// bug: The controller signs an archive policy decision that skips a revision, re-decides a revision it already signed, or moves C backwards, or signs a launch selection whose policy is not the signed one or exactly one revision newer; the archive head accepts any strictly newer signed revision, so a Catalog that skips or re-decides a revision gets the policy installed.
+/// oracle: fleet.md "A release changes the retention policy" and "Fleet time used for managed archive expiry": Fleet signs revision 1 as the creation and revision r+1 only over its stored r with no later C, stores what it signs, and signs a byte-equal replay again. A selection with nothing signed is at revision 1; otherwise it carries the signed policy or is at exactly the signed revision + 1. Every other case is `PlacementConflict` and stores nothing.
+@test
+fn fleet_signs_archive_policy_only_one_revision_over_the_stored_one(
+    network: Net,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+) -> Result[(), ()] waits {
+    let mut cl = move_cluster(network, clock, random, tasks)
+    let _ = seed_place(mut cl, clock, random, 1, 1)
+    let mut endpoint = string.from("http://127.0.0.1:")
+    string.push_u64(mut endpoint, int.widen(cl.port))
+    cl
+        .control = result
+        .unwrap(live.control_start(
+        cl.db,
+        1,
+        clone(cl.control.tables),
+        fleet_kernel.move_kernel.Settings(
+            max_outbox: None,
+            max_history: None,
+            barrier_window_ms: None,
+        ),
+        Some(live.FleetBucket(
+            net: network,
+            bucket: fleet_root(take endpoint),
+            access: "AKIAFLEETMOVE",
+            key: secret.share(cl.key),
+            session_token: "",
+        )),
+        tasks,
+        clock,
+        random,
+    ))
+    cl.deliveries.local_catalog_net = Some(network)
+    let reader = result.unwrap(store.reader(cl.db))
+    let place = option
+        .unwrap(result
+        .unwrap(store.get(reader, store.snapshot(cl.db), cl.control.tables.places, 1u64)))
+    let k = view place.kernel
+    let coordinates = option.unwrap(clone(cl.control.bucket))
+    let (target, store_id): (store.ArchiveTarget, store.StoreId) = match place.head_store {
+        Some(id) => (Existing(id), id),
+        None => (Genesis, store.StoreId(hi: 11, lo: 13)),
+    }
+    let catalog = platform.operator.CatalogStore(hi: 7, lo: 9)
+    let a = LawArchive(
+        serving: platform.operator.ArchiveServingCut(
+            group: "a",
+            place: 1,
+            catalog,
+            node: 1,
+            catalog_incarnation: k.incumbent_incarnation,
+            assignment_generation: k.desired_generation,
+            serving_generation: 1,
+            attachment: b"law attachment",
+        ),
+        binding: store.ArchiveBinding(
+            id: 1,
+            fleet: clone(cl.deliveries.signer.public),
+            group_incarnation: 3,
+            attachment_epoch: 1,
+            sink: platform.operator.archive_sink(coordinates, 1),
+            target,
+        ),
+        store_id,
+    )
+    let id = store.identity(cl.db)
+    let authority = platform.operator.ArchiveAuthority(
+        control: platform.operator.CatalogStore(hi: id.hi, lo: id.lo),
+        catalog,
+        epoch: 1,
+        scope: platform.operator.ArchiveInspectionScope(
+            attachment: b"law attachment",
+            coordinates: clone(coordinates),
+            expected_owner: None,
+        ),
+    )
+    let order = live.Delivery(
+        order: live.Order(
+            group: "a",
+            place: 1,
+            node: 1,
+            incarnation: k.incumbent_incarnation,
+            generation: k.desired_generation,
+        ),
+        signature: list.new(),
+        restored: None,
+        outcome: Some(Taken),
+    )
+    if k.incumbent_node != 1 || k.desired_node != 1 {
+        fail("fixture: Place 1 is not held by node 1")
+    }
+    let mut public: Bytes = list.with_capacity(32)
+    let key = law_attestation(random, mut public)
+    let tables = (
+        store.copy_env(cl.deliveries.tables.orders),
+        store.copy_env(cl.deliveries.tables.catalog_keys),
+        store.copy_env(cl.deliveries.tables.archive_attachment),
+    )
+    let fixture = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        (take tables, take order, take public, take authority),
+        fn(mut tx, e) -> Result[(), store.Error] {
+            store.put(mut tx, e.0.0, 1u64, clone(e.1))?
+            store.put(mut tx, e.0.1, 1u64, clone(e.2))?
+            store.cell_set(mut tx, e.0.2, clone(e.3))
+        },
+    ))
+    let Committed(done) = fixture else {
+        fail("fixture: the archive attachment did not commit")
+    }
+    result.unwrap(store.durable(mut cl.db, done.ticket))
+    let listener = result.unwrap(host.listen_unix(network, "fleet", "operator.sock", 4u16))
+    let (
+        script,
+        scripted,
+    ): (Sender[LawArchiveScript], Receiver[LawArchiveScript]) = channel.new(4u64)
+    let (
+        proofs,
+        forwarded,
+    ): (
+        Sender[store.ArchivePolicyDecisionProof],
+        Receiver[store.ArchivePolicyDecisionProof],
+    ) = channel.new(8u64)
+    let server = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        LawArchiveCatalog(
+            listener: take listener,
+            key,
+            random,
+            script: take scripted,
+            proofs: take proofs,
+        ),
+        serve_law_archive_catalog,
+    )
+    if !law_refused(law_select(mut cl, script, law_selection(a, 1, 2, Some(30u32)))) {
+        fail("a launch at revision 2 was selected with no decision signed")
+    }
+    if !law_selected(law_select(mut cl, script, law_selection(a, 1, 1, Some(30u32)))) {
+        fail("the creation's launch at revision 1 was refused")
+    }
+    let creation = law_decision(a, 1, 1, Some(30u32), 1000)
+    let ArchiveDecisionSigned(first) = law_sign(mut cl, script, clone(creation)) else {
+        fail("the creation's decision at revision 1 was refused")
+    }
+    if first.decision != creation.decision
+        || !ed25519.verify(
+            cl.deliveries.signer.public,
+            store.archive_policy_decision_message(creation.decision),
+            first.signature,
+        )
+        || !law_forwarded(forwarded, first) {
+        fail("the creation's proof is not the Fleet key's signature over its decision")
+    }
+    let skipped = law_decision(a, 2, 3, Some(7u32), 3000)
+    let earlier = law_decision(a, 2, 2, Some(7u32), 999)
+    for wrong in [skipped, earlier] {
+        if !law_refused(law_sign(mut cl, script, clone(wrong))) {
+            fail("Fleet signed a skipped revision or a decision with an earlier C")
+        }
+    }
+    if law_signed_at(cl, a, 2) != None || law_signed_at(cl, a, 3) != None {
+        fail("a refused decision was stored")
+    }
+    if !law_refused(law_select(mut cl, script, law_selection(a, 2, 3, Some(7u32)))) {
+        fail("a launch two revisions past the signed one was selected")
+    }
+    if !law_refused(law_select(mut cl, script, law_selection(a, 2, 1, Some(7u32)))) {
+        fail("a launch under a changed policy at the signed revision was selected")
+    }
+    if !law_selected(law_select(mut cl, script, law_selection(a, 2, 2, Some(7u32)))) {
+        fail("a launch one revision past the signed one was refused")
+    }
+    let next = law_decision(a, 2, 2, Some(7u32), 1000)
+    let ArchiveDecisionSigned(second) = law_sign(mut cl, script, clone(next)) else {
+        fail("revision 2 over the stored revision 1 at the same C was refused")
+    }
+    let redecided = law_decision(a, 2, 2, None, 1000)
+    if !law_refused(law_sign(mut cl, script, take redecided)) {
+        fail("Fleet signed a second decision at a revision it already signed")
+    }
+    let ArchiveDecisionSigned(again) = law_sign(mut cl, script, clone(next)) else {
+        fail("a byte-equal replay of the signed revision was refused")
+    }
+    if again.decision != next.decision
+        || second.decision != next.decision
+        || law_signed_at(cl, a, 2) != Some(clone(next.decision)) {
+        fail("the stored revision 2 is not the decision Fleet signed")
+    }
+    if !law_refused(law_select(mut cl, script, law_selection(a, 1, 1, Some(30u32)))) {
+        fail("a launch at a superseded revision was selected")
+    }
+    let _ = task.cancel_join(take server)
+    move_done(take cl)
+}
