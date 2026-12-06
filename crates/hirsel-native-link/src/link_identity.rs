@@ -19,9 +19,11 @@ pub fn read(reader: &mut (impl io::Read + io::Seek)) -> io::Result<ContentHash> 
     if let Some(identity) = linked {
         return Ok(identity);
     }
-    // Linkers/formats without a build ID retain the complete executable identity.
+    // Linkers/formats without a build ID retain the complete executable
+    // identity, `ContentHash::of_bytes` of the file, hashed as it streams.
+    let length = reader.seek(io::SeekFrom::End(0))?;
     reader.rewind()?;
-    let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes)?;
-    Ok(ContentHash::of_bytes(&bytes))
+    ContentHash::of_stream("hirsel.text.v1", length, |hash| {
+        io::copy(reader, hash).map(drop)
+    })
 }
