@@ -587,9 +587,10 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
 }
 
 /// A stand-in pack host that starts one child handed its asset tree after its lifecycle
-/// and front streams, then ends it when ordered to stop.
+/// and front streams, then ends it when ordered to stop. It writes `ordered` once it has
+/// read the start order and reports Started only once `go` exists.
 const TREE_PACK_HOST: &str = r#"#!/usr/bin/env python3
-import os, socket, struct
+import os, socket, struct, time
 orders = socket.socket(fileno=3)
 child = open("child", "rb").read()
 def order():
@@ -604,6 +605,9 @@ def tell(body):
 tag, body, fds = order()
 assert tag == 1 and len(fds) == 4 and child[:-12] in body, (tag, len(fds))
 assert open(os.path.join("/dev/fd", str(fds[3]), "web/index.html"), "rb").read() == b"<h1>held</h1>"
+open("ordered", "wb").close()
+while not os.path.exists("go"):
+    time.sleep(0.01)
 tell(struct.pack("<I", 1) + child)
 tag, body, _ = order()
 assert tag == 2 and body[4:] == child
@@ -612,7 +616,8 @@ order()
 "#;
 
 /// A packed Place keeps the asset generation it was started with through a collection
-/// no root names, and the first collection after it ends removes that generation.
+/// no root names while the pack host has not yet reported it Started, and the first
+/// collection after it ends removes that generation.
 #[test]
 fn a_packed_place_keeps_its_asset_generation_while_held() {
     let dir = tempfile::tempdir().unwrap();
@@ -639,6 +644,23 @@ fn a_packed_place_keeps_its_asset_generation_while_held() {
     };
     start.assets = Some(generation);
     rig.ask(Request::Start(start));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !work.join("ordered").exists() {
+        assert!(
+            Instant::now() < end,
+            "the pack host never read its start order"
+        );
+        rig.launcher.turn(Duration::from_millis(20)).unwrap();
+    }
+
+    // The staging is no longer fresh after this fence; only the starting Place keeps it.
+    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
+    rig.ask(Request::Collect(vec![]));
+    assert!(
+        held.is_dir(),
+        "a collection removed the generation of a Place the pack host is starting"
+    );
+    fs::write(work.join("go"), b"").unwrap();
     rig.until(|events| {
         events
             .iter()
@@ -647,14 +669,6 @@ fn a_packed_place_keeps_its_asset_generation_while_held() {
     assert!(
         !work.join("ran-0").exists(),
         "a packed Place ran as a process"
-    );
-
-    // The staging is no longer fresh after this fence; only the serving Place keeps it.
-    assert_eq!(rig.ask(Request::CollectBegin), [Event::Fenced]);
-    rig.ask(Request::Collect(vec![]));
-    assert!(
-        held.is_dir(),
-        "a collection removed the generation a packed Place serves"
     );
 
     rig.ask(Request::Stop(packed.clone()));
