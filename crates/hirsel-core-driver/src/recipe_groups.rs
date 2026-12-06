@@ -3,7 +3,7 @@
 use crate::instances::{Adapter, CodeSignatures, InstanceBody, InstanceSet};
 use hirsel_core_ids::ContentHash;
 use hirsel_core_ir::release_recipe::{BodyRef, InlineGroup};
-use hirsel_core_ir::{Identity, address::GroupPlan, normal::Annex};
+use hirsel_core_ir::{Identity, address::GroupPlan};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -35,14 +35,14 @@ pub(super) struct UnitRow {
     /// request supplied it (else the package image did).
     pub(super) files: Vec<(Arc<str>, ContentHash, bool)>,
     pub(super) memo: ContentHash,
-    /// Its body and annex, unless its unit came from the unit index.
+    /// Its body and encoded annex, unless its unit came from the unit index.
     pub(super) made: Option<Made>,
 }
 
+/// A prepared unit's code and encoded annex. No decoded annex is kept: a
+/// build that keeps units takes a kept unit from the unit index instead.
 pub(super) struct Made {
     pub(super) code: BodyRef,
-    /// Its decoded annex, kept only while a build keeps the unit itself.
-    pub(super) annex: Option<Arc<Annex>>,
     pub(super) bytes: Arc<[u8]>,
 }
 

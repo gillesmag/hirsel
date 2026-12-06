@@ -281,6 +281,14 @@ fn work(compiler: hirsel_core_ids::CompilerIdentity) -> Result<(), Error> {
         reply.push(b'\n');
         channel.get_ref().write_all(&reply)?;
         drop(request);
+        if tracing {
+            // What the worker keeps between requests: its resident bytes once
+            // the request's sets are settled and its free pages returned.
+            eprintln!(
+                "hirsel-dev-settled {}",
+                serde_json::json!({"resident_bytes": hirsel_host_tools::resident_bytes()})
+            );
+        }
     }
     Ok(())
 }

@@ -74,12 +74,10 @@ impl CheckProduct {
                     previous
                         .remove(identity)
                         .filter(|row| row.holds(materialized.get(identity), &request))
-                        .filter(|row| {
-                            !keep_unit || row.made.as_ref().is_none_or(|made| made.annex.is_some())
-                        })
                         .map(|row| Ok::<_, io::Error>((memo_hit(index, &row.memo)?, row)))
                         .transpose()?
-                        .filter(|(memo, row)| memo.is_some() || row.made.is_some())
+                        // A build that keeps the unit itself needs its memo.
+                        .filter(|(memo, row)| memo.is_some() || (!keep_unit && row.made.is_some()))
                 }
                 _ => None,
             };
@@ -166,7 +164,6 @@ impl CheckProduct {
         let mut next = std::collections::HashMap::new();
         for ((identity, anchored), kept) in instances.iter().zip(&anchored).zip(kept) {
             let instance = materialized.get(identity);
-            let keep_unit = preparation != UnitPreparation::Place || identity == entry;
             match kept {
                 Some((Some(memo), row)) => {
                     memos.insert(identity.clone(), (row.memo, memo));
@@ -183,28 +180,12 @@ impl CheckProduct {
                         (Arc::clone(&instance.code), made.bytes.to_vec()),
                     );
                     codes.insert(identity.clone(), made.code);
-                    if keep_unit {
-                        units.insert(
-                            identity.clone(),
-                            Unit {
-                                code: made.code,
-                                module: UnitModule::Encoded(
-                                    Arc::clone(&instance.code),
-                                    instance.values.clone(),
-                                ),
-                                values: instance.values.clone(),
-                                annex: Arc::clone(made.annex.as_ref().unwrap()),
-                                builtins: instance_builtins(instance),
-                                memo: Some(row.memo),
-                                coverage: None,
-                            },
-                        );
-                    }
                     next.insert(identity.clone(), row);
                     continue;
                 }
                 None => (),
             }
+            let keep_unit = preparation != UnitPreparation::Place || identity == entry;
             let factory = factory_of(identity);
             let memo = match (index, &files) {
                 (Some(index), Some(files)) if identity != entry && factory.is_none() => {
@@ -280,12 +261,11 @@ impl CheckProduct {
                 )
             };
             let annex = Arc::new(annex);
-            // A Place keeps only its entry's unit, but every unit's annex
-            // stays in the table so the next edit's publication reuses it.
+            // A Place keeps only its entry's unit, but every unit's encoded
+            // annex stays in the table so the next edit's publication reuses it.
             if let Some(key) = memo.filter(|_| reusable) {
                 let made = Made {
                     code,
-                    annex: keep_unit.then(|| Arc::clone(&annex)),
                     bytes: Arc::from(&annex_bytes[..]),
                 };
                 next.insert(

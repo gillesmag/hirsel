@@ -29,7 +29,7 @@ fn packed_body_edits_keep_the_worker_bounded() {
     assert_eq!(original.matches("owner: \"local\"").count(), 1);
     let (parent, socket) = UnixStream::pair().unwrap();
     let log = dir.path().join("worker.log");
-    let child = Command::new(&hirsel)
+    let mut child = Command::new(&hirsel)
         .current_dir(&app)
         .arg("--dev-build-worker")
         .env("XDG_CACHE_HOME", dir.path().join("cache"))
@@ -44,7 +44,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
     let mut active = Value::Null;
     let mut previous_root = None;
     let mut resident_image = None;
-    let mut settled = Vec::new();
     for (generation, owner) in ["local", "edited", "second"].into_iter().enumerate() {
         fs::write(
             &source,
@@ -71,14 +70,14 @@ fn packed_body_edits_keep_the_worker_bounded() {
         let mut reply = String::new();
         channel.read_line(&mut reply).unwrap();
         let log_tail = || {
-            fs::read_to_string(&log)
-                .unwrap()
-                .lines()
-                .last()
-                .unwrap_or("")
-                .to_owned()
+            let log = fs::read_to_string(&log).unwrap();
+            let lines = log.lines().collect::<Vec<_>>();
+            lines[lines.len().saturating_sub(30)..].join("\n")
         };
-        assert!(!reply.is_empty(), "generation {generation}: {}", log_tail());
+        if reply.is_empty() {
+            let status = child.wait().unwrap();
+            panic!("generation {generation}: worker {status}:\n{}", log_tail());
+        }
         let reply: Value = serde_json::from_str(&reply).unwrap();
         let key = reply
             .get("Built")
@@ -89,10 +88,22 @@ fn packed_body_edits_keep_the_worker_bounded() {
         assert_ne!(previous_root, Some(module.header.coreir));
         previous_root = Some(module.header.coreir);
         resident_image = Some(hirsel_mod::digest(&bytes));
-        settled.push(crate::host::process_resident_bytes(child.id()).expect("worker RSS"));
     }
     channel.get_ref().shutdown(Shutdown::Write).unwrap();
     let peak = peak_rss(child);
+    let log = fs::read_to_string(log).unwrap();
+    // The worker's own resident bytes once each request settled, which it
+    // does after it replies.
+    let settled = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("hirsel-dev-settled "))
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["resident_bytes"]
+                .as_u64()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(settled.len(), 3, "{settled:?}");
     assert!(
         peak < 2560 << 20,
         "worker peak {peak} bytes, idle {settled:?}"
@@ -124,7 +135,6 @@ fn packed_body_edits_keep_the_worker_bounded() {
         resident_image,
         Some(hirsel_mod::digest(&fs::read(clean).unwrap()))
     );
-    let log = fs::read_to_string(log).unwrap();
     let mut checks = Vec::new();
     let mut compiled = Vec::new();
     for line in log
