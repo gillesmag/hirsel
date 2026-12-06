@@ -417,6 +417,7 @@ fn crash_request(directory: &Path) -> CheckRequest {
     let staged = directory.join("programs");
     std::fs::create_dir(&staged).unwrap();
     let packages = [
+        "claim_rule",
         "store",
         "runner",
         "runner/fixtures",

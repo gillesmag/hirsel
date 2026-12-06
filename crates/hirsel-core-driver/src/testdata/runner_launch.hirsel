@@ -201,8 +201,8 @@ pub fn plain_http(net: Net, clock: Clock, tasks: Tasks, errors: Stderr) -> Resul
         tasks,
         client.worker_cost(CredentialSource),
         b"seed",
-        fn(seed: Bytes) -> Option[Bytes] {
-            Some(clone(seed))
+        fn(seed: Bytes) -> Option[credential.Issued] {
+            Some(credential.Issued(token: Clear(clone(seed)), serial: 0u64))
         },
     ))
     let _ = credential

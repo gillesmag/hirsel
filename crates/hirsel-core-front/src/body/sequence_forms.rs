@@ -145,8 +145,8 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
     pub(super) fn refuse_callable_fit(&mut self, n: NodeId, found: TyId, expected: TyId) {
         let (a, b) = (self.shown(expected), self.shown(found));
         let mut message = format!("expected `{a}`, found `{b}`");
-        if let Some(part) = self.callable_difference(found, expected) {
-            message.push_str(&format!("; {part} differs"));
+        if let Some(difference) = self.callable_difference(found, expected) {
+            message.push_str(&format!("; {difference}"));
         }
         self.refuse_compared("LANG-13", n, b, a, message);
     }
@@ -161,15 +161,15 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return None;
         };
         Some(if a.len() != b.len() {
-            "the parameter count".to_owned()
+            "the parameter count differs".to_owned()
         } else if let Some(i) = a.iter().zip(b).position(|(x, y)| x != y) {
-            format!("parameter {}", i + 1)
+            format!("parameter {} differs", i + 1)
         } else if ar != br {
-            "the result".to_owned()
+            "the result differs".to_owned()
         } else if !aw.fits(*bw) {
-            "the marks".to_owned()
+            "the marks differ".to_owned()
         } else {
-            "the kind".to_owned()
+            "the kind differs".to_owned()
         })
     }
 

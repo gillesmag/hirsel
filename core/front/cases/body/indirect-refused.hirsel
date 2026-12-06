@@ -27,3 +27,7 @@ fn scoped_as_plain(take f: scoped fn(u64) -> u64) { let g: fn(u64) -> u64 = f }
 // expect: compared LANG-13 at 21:77 | scoped fn(u64) -> u64 | fn(u64) -> u64
 // expect: message LANG-13 at 11:34 | expected `fn(u64) -> ()`, found `fn(mut u64) -> ()`; parameter 1 differs
 // expect: message LANG-13 at 12:44 | expected `fn(u64) -> bool`, found `fn(u64) -> u64`; the result differs
+fn waits_as_plain(f: fn() waits) { let g: fn() = f }
+// expect: refuse LANG-13 at 30:50
+// expect: message LANG-13 at 30:50 | expected `fn() -> ()`, found `fn() -> () waits`; the marks differ
+// expect: compared LANG-13 at 30:50 | fn() -> () waits | fn() -> ()
