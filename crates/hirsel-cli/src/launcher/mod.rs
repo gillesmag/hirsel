@@ -55,6 +55,7 @@ mod source_laws;
 pub(crate) mod spawn;
 #[cfg(test)]
 mod staging_limit_laws;
+mod stderr_tail;
 pub(crate) mod store_open;
 mod stores;
 mod supervision;

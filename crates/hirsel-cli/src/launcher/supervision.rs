@@ -32,6 +32,7 @@ mod packed;
 mod pending;
 mod places;
 mod start;
+mod stderr;
 pub(super) use places::PlacesStream;
 pub(super) use start::StartCheck;
 
@@ -54,6 +55,7 @@ enum WatchTarget {
     ChildExit(Child),
     ExecPipe(Child),
     PendingExit(Child),
+    Stderr(Child),
 }
 
 struct Process {
@@ -74,6 +76,7 @@ struct Process {
     places: Option<places::PlacesStream>,
     /// A dedicated serving child's sink region, let go when the process is.
     _telemetry: Option<super::telemetry::Lease>,
+    stderr: Option<super::stderr_tail::StderrTail>,
 }
 
 struct Kept {
@@ -706,6 +709,7 @@ impl ChildSupervisor {
         let mut pending_exited = Vec::new();
         let mut endpoints = Vec::new();
         let mut places = Vec::new();
+        let mut stderrs = Vec::new();
         let mut deliveries = Vec::new();
         let mut exits = std::mem::take(&mut self.already_exited);
         let mut arrivals = Vec::new();
@@ -718,6 +722,7 @@ impl ChildSupervisor {
                 Some(WatchTarget::PendingExit(child)) => pending_exited.push(child.clone()),
                 Some(WatchTarget::Endpoint(child)) => endpoints.push(child.clone()),
                 Some(WatchTarget::Places(child)) => places.push(child.clone()),
+                Some(WatchTarget::Stderr(child)) => stderrs.push(child.clone()),
                 Some(WatchTarget::SecretDelivery(child)) => deliveries.push(child.clone()),
                 Some(WatchTarget::ChildExit(child)) => exits.push(child.clone()),
                 Some(WatchTarget::Listener(group)) => arrivals.push(group.clone()),
@@ -746,6 +751,9 @@ impl ChildSupervisor {
         }
         for child in places {
             self.service_places(&child, notices)?;
+        }
+        for child in stderrs {
+            self.drain_stderr(&child);
         }
 
         for child in exits {
@@ -923,6 +931,7 @@ impl ChildSupervisor {
             self.tokens.remove(&conn.watch.token());
             drop(conn);
         }
+        self.end_stderr(child, process.stderr.take(), status);
         let report = process.report.ended(status);
         let (saved_install, output_events) = read_child_outputs(
             child,

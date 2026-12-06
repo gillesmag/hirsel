@@ -261,6 +261,7 @@ impl PackHost {
             cgroup: None,
             places,
             telemetry: None,
+            stderr: None,
         };
         let child = launch.child();
         let kept = launch.clone();

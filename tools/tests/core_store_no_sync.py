@@ -526,8 +526,12 @@ class StoreNoSync(unittest.TestCase):
                         time.sleep(0.025)
                     self.assertTrue(operator.is_socket(), "host did not open its operator socket")
                     pin_host(state, pin)
-                    output_row = submit_fixture(command)
+                    # The release commits, and its start fails with main's status.
+                    output_row = submit_fixture(command, exit=1)
+                    self.assertEqual(output_row["outcome"]["kind"], "Failed")
                     self.assertEqual(output_row["result"]["phase"], "installed")
+                    self.assertEqual(output_row["result"]["report"]["pause"],
+                                     {"state": "start failed", "detail": "exit status 7"})
                 except Exception as error:
                     output.seek(0)
                     error.add_note(output.read())

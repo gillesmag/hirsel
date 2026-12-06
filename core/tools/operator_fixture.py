@@ -73,8 +73,9 @@ def deploy_fixture(directory, name, address, store, workdir, recording=None, fro
     return [str(directory), *bindings]
 
 
-def submit_fixture(command, *, run=subprocess.run, **kwargs):
-    """Approve only this fixture's creation and first-release admission."""
+def submit_fixture(command, *, run=subprocess.run, exit=0, **kwargs):
+    """Approve only this fixture's creation and first-release admission. `exit`
+    is the status the last command must return."""
     pin = Path(command[command.index("--context") + 1])
     kwargs.setdefault("env", dict(os.environ, **scratch_xdg(pin.parent / "operator-cache", pin.parent / "operator-state")))
     result = run(command, capture_output=True, text=True, **kwargs)
@@ -95,7 +96,7 @@ def submit_fixture(command, *, run=subprocess.run, **kwargs):
                       command[command.index("--context") + 1], "--decision", "-", "--json", "--wait"],
                      input=doc, capture_output=True, text=True, **kwargs)
         output = json.loads(result.stdout)
-    if result.returncode:
+    if result.returncode != exit:
         raise AssertionError(f"operator returned {result.returncode}: {output}\n{result.stderr}")
     return output
 

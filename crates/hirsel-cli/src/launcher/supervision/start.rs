@@ -198,6 +198,12 @@ impl ChildSupervisor {
             {
                 self.watch_places(&child, stream)?;
             }
+            if let Some(tail) = &mut prepared.stderr
+                && let Some(token) = tail.arm()?
+            {
+                self.tokens
+                    .insert(token, WatchTarget::Stderr(child.clone()));
+            }
             Ok(())
         })();
         if let Err(error) = ready {
@@ -249,6 +255,7 @@ impl ChildSupervisor {
             triggers: prepared.triggers.take(),
             places,
             _telemetry: prepared.telemetry.take(),
+            stderr: prepared.stderr.take(),
         };
         self.children.insert(
             child.clone(),

@@ -373,14 +373,17 @@ impl OsProcess {
                 _ => startup::DirectorySlots::default(),
             };
             drop(workdir);
-            let host_scratch = if host_control.is_some() {
-                let ops = directory_ops.ok_or_else(denied)?;
-                let path = scratch
-                    .as_deref()
-                    .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
-                Some(((ops.host_scratch)(&mut os, path)?, ops))
-            } else {
-                None
+            // Only a Place host opens a Store in the launcher's scratch, and
+            // only its image links the directory operations. An image without
+            // them runs its program and leaves the serving streams unread.
+            let host_scratch = match (host_control.is_some(), directory_ops) {
+                (true, Some(ops)) => {
+                    let path = scratch
+                        .as_deref()
+                        .ok_or_else(|| io::Error::from_raw_os_error(libc::EINVAL))?;
+                    Some(((ops.host_scratch)(&mut os, path)?, ops))
+                }
+                _ => None,
             };
             let views = program_args
                 .iter()

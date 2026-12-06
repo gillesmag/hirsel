@@ -98,6 +98,7 @@ pub(super) fn spawn(
                 cgroup: group,
                 places,
                 telemetry: None,
+                stderr: None,
             },
         )),
         Err(error) => {

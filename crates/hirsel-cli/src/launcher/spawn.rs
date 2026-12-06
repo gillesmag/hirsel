@@ -239,6 +239,8 @@ pub(super) struct PreparedChild {
     pub(super) places: Option<super::supervision::PlacesStream>,
     /// A dedicated serving child's sink region.
     pub(super) telemetry: Option<super::telemetry::Lease>,
+    /// The tail of a dedicated child's standard error, logged if it fails.
+    pub(super) stderr: Option<super::stderr_tail::StderrTail>,
 }
 
 /// Start only the installed Runner helper, with the selected Store and group scratch
@@ -306,6 +308,7 @@ pub(super) fn spawn_store_control(
                 cgroup: group,
                 places: None,
                 telemetry: None,
+                stderr: None,
             },
         )),
         Err(error) => {
@@ -616,13 +619,25 @@ pub(super) fn spawn_child(
     let null = File::options().read(true).write(true).open("/dev/null")?;
     let stdin = input.as_ref().unwrap_or(&null);
     let stdout = answer.as_ref().map_or(&null, |(out, _)| out);
+    // An edge image writes to the launcher's own log. Any other child's
+    // standard error is a pipe whose bounded tail the launcher logs when the
+    // child fails, so its startup refusal reaches the operator.
     #[cfg(test)]
-    let stderr_fd = stderr.unwrap_or(&null).as_raw_fd();
+    let edge = stderr.is_some();
     #[cfg(not(test))]
-    let stderr_fd = if image.edge.is_some() {
-        libc::STDERR_FILENO
+    let edge = image.edge.is_some();
+    let (stderr_tail, stderr_write) = if edge {
+        (None, None)
     } else {
-        null.as_raw_fd()
+        let (tail, write) = super::stderr_tail::StderrTail::pipe(poll)?;
+        (Some(tail), Some(write))
+    };
+    let stderr_fd = match &stderr_write {
+        Some(write) => write.as_raw_fd(),
+        #[cfg(test)]
+        None => stderr.unwrap_or(&null).as_raw_fd(),
+        #[cfg(not(test))]
+        None => libc::STDERR_FILENO,
     };
     for (source_fd, target) in [
         (stdin.as_raw_fd(), Application::Stdin),
@@ -664,6 +679,7 @@ pub(super) fn spawn_child(
         }
     };
     let prepared = prepare(&command, FdTable::application(slots, verified_image)?)?;
+    drop(stderr_write);
     let group = cgroup_root
         .map(|root| cgroup::Group::create(root, &launch.child()))
         .transpose()?;
@@ -694,6 +710,7 @@ pub(super) fn spawn_child(
                 cgroup: group,
                 places,
                 telemetry,
+                stderr: stderr_tail,
             },
         )),
         Err(error) => {
@@ -787,6 +804,7 @@ fn spawn_packed_inspection(
                 cgroup: group,
                 places: None,
                 telemetry: None,
+                stderr: None,
             },
         )),
         Err(error) => {
