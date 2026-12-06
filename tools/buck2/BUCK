@@ -116,6 +116,20 @@ http_archive(
     visibility = ["PUBLIC"],
 )
 
+# hirsel-lang/registry's loopback registry (writer, Front, boot, and the toolchain the writer
+# compiles uploads with) at registry 1591db8 on Hirsel bf0f24b0, the release workflow
+# local-boot.yml cut; //:pkg-e2e-local boots it. Linux x86_64 only. Buck checks the sha256
+# before it unpacks.
+REGISTRY_LOCAL_BOOT = "registry-local-boot-linux-x86_64-1591db8399b97afd7b1c383cc968752feadce5b7"
+
+http_archive(
+    name = "registry-local-boot",
+    urls = ["https://github.com/hirsel-lang/registry/releases/download/local-boot-1591db8399b97afd7b1c383cc968752feadce5b7/" + REGISTRY_LOCAL_BOOT + ".tar.gz"],
+    sha256 = "293b1f44d876505631ecc33efd2aa0c32911710ecf48da8f15d0e61bca45629e",
+    strip_prefix = REGISTRY_LOCAL_BOOT,
+    visibility = ["PUBLIC"],
+)
+
 declare_platforms(
     name = "platforms",
     constraints = ["prelude//os:linux", "prelude//cpu:" + HOST_CPU],

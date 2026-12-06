@@ -424,6 +424,12 @@ def distribution_gates(out, call, Raw, reads, slots):
     out.append("\n" + call("hirsel_script_test", name="store-restore-directory", script="tools/tests/store_restore.py", host=True,
                             data=Raw('glob(["core/programs/store/corpus/format-21/directory/*"]) + ["core/tools/operator_fixture.py"]'),
                             files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain"}))
+    # Plan Tier A: the shipped CLI publishes, adds, fetches and checks against the registry's
+    # local-boot release on loopback (tools/tests/pkg_e2e_local.py).
+    out.append("\n" + call("hirsel_script_test", name="pkg-e2e-local", script="tools/tests/pkg_e2e_local.py", host=True,
+                            data=[], needs_llvm=False,
+                            files_env={"HIRSEL_TOOLCHAIN_BUNDLE": "//:hirsel-toolchain",
+                                       "HIRSEL_REGISTRY_BOOT": "//tools/buck2:registry-local-boot"}))
     out.append("\n" + call("hirsel_script_test", name="store-archive-recovery", script="tools/tests/store_archive.py", host=True,
                             data=Raw('glob(["core/programs/store/**/*.hirsel", "core/programs/claim_rule/*.hirsel"]) + ' + repr([
                                 "core/programs/store/hirsel.hcfg", "core/programs/claim_rule/hirsel.hcfg",
