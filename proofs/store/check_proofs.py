@@ -7,7 +7,8 @@ Checks, in order:
      under 3157's rejected count+restart rule), every invariant, no error
      (`--deep` adds the fork and export-lease baselines, 5-25 minutes each).
   2. Known holes: STORE-SPEC v2.157 as written must produce each listed
-     counterexample (the Tiered-idle partial-probe hole, export catch-up F1).
+     counterexample (the Tiered-idle partial-probe hole, export catch-up F1), and
+     so must the two park wake checks that read too little (StoreStreamPark).
   3. Mutants: every line of mutants.txt must be caught by its named invariant.
      The retention mutants include review 3177 F1's broken idle reading. The
      StoreInPlace mutants are the in-place edit's controls (README "In-place edit")
@@ -50,7 +51,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from formal_tools import Checks, tlc_classpath  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-WORKERS = str(min(8, os.cpu_count() or 1))
+# TLC_WORKERS caps the workers on a shared host.
+WORKERS = os.environ.get("TLC_WORKERS") or str(min(8, os.cpu_count() or 1))
 
 BOUNDS = {
     "retention": {
@@ -108,6 +110,16 @@ BOUNDS["bucket_cycle"] = BOUNDS["retention_tail"]
 BOUNDS["inplace"] = {"NSlots": "2", "MaxOps": "3", "MaxSnaps": "2", "MaxCrash": "1"}
 # The tended cut (STORE-SPEC TEND-5, Rules "tend"): one key, two packs, one crash.
 BOUNDS["tend"] = {**BOUNDS["retention"], "NKeys": "1", "MaxPack": "2"}
+# The host stream's ack, claim and unhold rules for one Place (STORE-SPEC §12.11.4-§12.11.6), no park.
+BOUNDS["stream"] = {"MaxFrame": "2", "MaxBatch": "2", "MaxHold": "2", "MaxInc": "1", "MaxSettle": "2",
+                    "MaxPark": "0"}
+# Idle park (§12.11.16, proposed): three frames, two claimants, one election, one park and one wake.
+# `park_twice` adds a second park and a second unhold settle; `park_one` is the smallest bound that
+# shows the two broken wake checks.
+BOUNDS["park"] = {**BOUNDS["stream"], "MaxFrame": "3", "MaxBatch": "3", "MaxInc": "2", "MaxSettle": "1",
+                  "MaxPark": "1"}
+BOUNDS["park_twice"] = {**BOUNDS["park"], "MaxSettle": "2", "MaxPark": "2"}
+BOUNDS["park_one"] = {**BOUNDS["stream"], "MaxSettle": "1", "MaxPark": "1"}
 ARCHIVE_INVARIANTS = ["ArchiveComplete", "ArchiveIntervals", "ArchiveBounded", "ArchiveSourceReadable", "ArchiveStagedSafe"]
 
 INVARIANTS = {
@@ -125,6 +137,7 @@ INVARIANTS = {
     "StoreCatchUp": ["NoFalseCorrupt", "InstallExact", "BackfillNoneEmpty", "HolderNoCorrupt",
                      "RecoveredPrefix", "SupersedePremise"],
     "StoreJanitor": ["HeadBatchesKept"],
+    "StoreStreamPark": ["AckedDurable", "ClaimVisible", "HoldStands", "ParkedIdle", "NoStray"],
     "StoreInPlace": ["SnapshotStable", "StampFunctional", "CutComplete", "CutSnapshotStable",
                      "PlanPinned", "PlanCrashRecovers", "TendRelieves"],
     "StorePreviewHold": ["ArchiveComplete", "HeldReadable", "NoResurrection"],
@@ -161,6 +174,10 @@ BASELINES = [
     ("retention-tend", "StoreRetention", "tend", "tend", False),
     ("catchup-v2161", "StoreCatchUp", "v2161", "catchup", False),
     ("janitor", "StoreJanitor", None, "janitor", False),
+    ("stream", "StoreStreamPark", "lease_head", "stream", False),
+    ("stream-park", "StoreStreamPark", "lease_head", "park", False),
+    ("stream-park-void", "StoreStreamPark", "reg_drop", "park_one", False),
+    ("stream-park-twice", "StoreStreamPark", "lease_head", "park_twice", True),
     ("inplace", "StoreInPlace", None, "inplace", False),
     ("preview-hold", "StorePreviewHold", "v2164", "preview", False),
     ("retention-v2164-export", "StoreRetention", "v2164", "retention_export", True),
@@ -172,21 +189,28 @@ BASELINES = [
 OWN_CELL = {"retention-count3157": "count3157", "retention-v2164": "v2164",
             "retention-v2164-build": "build", "retention-v2164-tail": "tail"}
 
-# (trace name, module, rules, bounds, invariant): v2.157 as written must violate it.
+# (trace name, module, rules, bounds, invariant): the rules as named must violate it. The first five
+# are v2.157 as written. The park pair are wake checks that read too little: the register body alone
+# (the serving holder's own rule (c) removal hides a completed rival claim), and a head GET issued
+# before the slot lease.
 HOLES = [
     ("tiered-idle-v2157", "StoreRetention", "v2157", "retention", "RetainReachable"),
     ("tiered-idle-v2157-restart", "StoreRetention", "v2157_restart", "retention", "Progress"),
     ("catchup-f1-premise", "StoreCatchUp", "v2157", "catchup", "SupersedePremise"),
     ("catchup-f1-corrupt", "StoreCatchUp", "v2157", "catchup", "NoFalseCorrupt"),
     ("catchup-f1-stale-index", "StoreCatchUp", "v2157", "catchup", "BackfillNoneEmpty"),
+    ("park-wake-register-only", "StoreStreamPark", "reg", "park_one", "AckedDurable"),
+    ("park-wake-head-before-lease", "StoreStreamPark", "head_lease", "park_one", "AckedDurable"),
 ]
 
 # (witness invariant, bounds): each must be violated under the current rules, with
 # Track on, so every behaviour the v2.164 fold adds is reachable (not vacuous).
 COVER_MODULE = {"direct_replay": "StoreDirectReplay", "direct": "StoreDirectPack", "foreign": "StorePreviewPack",
                 "follower_capture": "StoreFollowerCapture", "bucket_follower": "StoreBucketFollower",
-                "bucket_cycle": "StoreBucketResidency"}
+                "bucket_cycle": "StoreBucketResidency", "park": "StoreStreamPark"}
 UNRULED = ("direct_replay", "follower_capture", "bucket_follower")
+# The rules a witness runs under; v2164 for the rest.
+COVER_RULES = {"tend": "tend", "park": "lease_head"}
 COVERS = [
     ("NoRetainedRead", "bucket_follower"), ("NoPresentReclaim", "bucket_follower"),
     ("NoLostReplyRace", "bucket_follower"), ("NoLateCAS", "bucket_follower"),
@@ -212,6 +236,17 @@ COVERS = [
     ("NoOrphanDropped", "retention_build"),
     ("NoTailRetire", "retention_tail"), ("NoTailReclaim", "retention_tail"),
     ("NoTendWrite", "tend"), ("NoTendRetire", "tend"), ("NoTendRebase", "tend"),
+    # Park (§12.11.16, proposed): a woken Place acks a frame, a rival claims a parked Place, a wake is
+    # refused, a wake starts stalled and settles the row under (a), rule (b) drops a dead claim's row on
+    # a parked Place, a park record meets a later incarnation, a refused wake's service was fenced, a
+    # frame of a woken Place gets a sealed-cutoff verdict, rule (c) latches a woken Place, the janitor's
+    # open-and-close clears a parked Place's Held row, rule (f) runs, and a woken holder dies with
+    # frames in its live tail.
+    ("NoWakeAck", "park"), ("NoRivalOnPark", "park"), ("NoRefusedWake", "park"),
+    ("NoWakeStalled", "park"), ("NoWakeUnheld", "park"), ("NoParkAbandon", "park"),
+    ("NoParkNewInc", "park"), ("NoZombieWake", "park"), ("NoVerdict", "park"),
+    ("NoWakeLatched", "park"), ("NoParkJanitor", "park"), ("NoRuleF", "park"),
+    ("NoWakeDropped", "park"),
 ]
 
 PYTHON_MODELS = [
@@ -225,7 +260,8 @@ def write_cfg(path, module, rules, mutant, bounds, invariants, track, properties
             "bucket_cycle": "CycleSpec", "foreign": "ForeignSpec"}.get(bounds, "Spec")
     lines = [f"SPECIFICATION {spec}", "CONSTANTS"]
     lines += [f"    {k} = {v}" for k, v in {**BOUNDS[bounds], **(extra or {})}.items()]
-    if module in ("StoreBucketResidency", "StoreRetention", "StorePreviewHold", "StoreDirectPack", "StorePreviewPack"):
+    if module in ("StoreBucketResidency", "StoreRetention", "StorePreviewHold", "StoreDirectPack", "StorePreviewPack",
+                  "StoreStreamPark"):
         lines.append(f"    Track = {'TRUE' if track else 'FALSE'}")
     if rules is not None:
         lines.append(f'    Rules = "{rules}"')
@@ -526,7 +562,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--save-traces", action="store_true", help="write known-hole counterexamples to traces/")
     ap.add_argument("--deep", action="store_true",
-                    help="also run the fork and export-lease baselines (alone: --module StoreRetention-deep)")
+                    help="also run the deep baselines (alone: --module StoreRetention-deep, StoreStreamPark-deep)")
     ap.add_argument("--skip-python", action="store_true", help="skip the §3.9 Python models")
     ap.add_argument("--trace", default=str(TRACE_GREEN), help="retention or archive NDJSON trace that must conform")
     ap.add_argument("--trace-from-tests", metavar="JSON",
@@ -551,7 +587,7 @@ def main():
 
         print("== baselines (every invariant holds)", flush=True)
         for name, module, rules, bounds, deep in BASELINES:
-            # The deep baselines are their own cell, StoreRetention-deep (tier N only); a whole run
+            # The deep baselines are their own cells, <module>-deep (tier N only); a whole run
             # takes them with --deep.
             cell = f"{module}-deep" if deep else f"{module}-{OWN_CELL[name]}" if name in OWN_CELL else module
             if deep and checks.module is None and not checks.listing and not args.deep:
@@ -567,7 +603,7 @@ def main():
                 failures.append(name)
                 print(trace_text(out), file=sys.stderr)
 
-        print("== known holes (v2.157 as written must fail)", flush=True)
+        print("== known holes (each rule as named must fail)", flush=True)
         for name, module, rules, bounds, inv in HOLES:
             if not checks.want(module, f"hole/{name}"):
                 continue
@@ -603,8 +639,8 @@ def main():
             module = COVER_MODULE.get(bounds, "StoreRetention")
             if not checks.want(module, f"cover/{inv}"):
                 continue
-            ok, violated, stats, out = tlc(module, None if bounds in UNRULED else "tend" if bounds == "tend" else "v2164",
-                                           "none", bounds, [inv], tmp, track=True)
+            rules = None if bounds in UNRULED else COVER_RULES.get(bounds, "v2164")
+            ok, violated, stats, out = tlc(module, rules, "none", bounds, [inv], tmp, track=True)
             hit = inv in violated
             print(f"  {'REACHED' if hit else 'UNREACHED'}  {inv}; {stats}", flush=True)
             if not hit:

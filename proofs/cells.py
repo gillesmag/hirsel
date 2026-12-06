@@ -44,7 +44,8 @@ TOOLS = {"Quint": "quint", "Veil": "veil", "python": "none"}
 # baselines (the fork row and the export lease, S&R review on lane 5369) are 5-25 minutes each on
 # 8 workers locally, but the fork row alone took 103 min on a hosted runner (run 47554650272) and
 # the pair overran 240 min; 360 is the hosted-runner ceiling. The timeout grows, never the bounds shrink.
-NIGHTLY = {"store-StoreRetention-deep": 360}
+# The park model's deep bound (two parks, two unhold settles) is 8 minutes on 2 workers locally.
+NIGHTLY = {"store-StoreRetention-deep": 360, "store-StoreStreamPark-deep": 240}
 TIMEOUT = 120
 COUNTS = re.compile(r"^\s*(\d+)/(\d+) (?:head )?mutants (?:caught|refused)$", re.MULTILINE)
 

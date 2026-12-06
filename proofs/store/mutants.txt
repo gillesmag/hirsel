@@ -25,6 +25,14 @@ StoreCatchUp   v2161 lease_drops_segments  catchup          InstallExact       t
 StoreCatchUp   v2161 ack_before_sync       catchup          RecoveredPrefix    a durable ticket resolves before its frame is synced (§1.9)
 StoreJanitor   -     release_ignores_sealed janitor         HeadBatchesKept    the release rule reads `live` and not the `sealed` entries (§12.11.8)
 StoreJanitor   -     stale_summary         janitor          HeadBatchesKept    the release rule uses a head observed before the INDEX row was written (§12.11.8)
+StoreStreamPark lease_head ack_ignores_row stream AckedDurable        the ack reads the register body but not its row for the Place and epoch (§12.11.4 ack rule)
+StoreStreamPark lease_head ack_without_reget stream AckedDurable      a batch acks on the register body read before it landed (§12.11.4: `seen_rev` below the acting body's rev)
+StoreStreamPark lease_head unhold_newer_token stream HoldStands       the unhold settle's fixed set takes a row whose claim began after the set was read (§12.11.6 (a))
+StoreStreamPark lease_head unhold_without_settle stream HoldStands    rule (a) removes a Held row with no head write between (§12.11.6 (a))
+StoreStreamPark lease_head settle_same_bytes stream AckedDurable      the unhold settle leaves the head's bytes as they were, so a held claim's H still applies (§12.11.6: `settles` raised)
+StoreStreamPark lease_head park_before_drain park ParkedIdle          a park completes while a frame it issued has no outcome (§12.11.16 drain rule)
+StoreStreamPark lease_head wake_ignores_inc park AckedDurable         a park record admits a wake under a later incarnation of the same host (§12.11.16 the park register)
+StoreStreamPark lease_head wake_keeps_entry park NoStray              a wake leaves its park entry in the register, so a holder that dies after it is woken again over a live tail (§12.11.16 the park register)
 StoreRetention v2164 tail_lease_ignored    retention_tail   SnapReadable       a Snapshot takes its lease only when its primary root reaches Cold slots, so a Memory primary carrying a Tiered image as a tail base is unprotected once the projector releases the image (STORE-SPEC v2.177 §13.5 "Tail bases are protected too")
 StoreRetention v2164 archive_publish_early   archive ArchiveComplete       head CAS before exact base or unit closure is stored
 StoreRetention v2164 archive_unbounded       archive ArchiveBounded        source keeps every pending generation regardless of extra bytes
