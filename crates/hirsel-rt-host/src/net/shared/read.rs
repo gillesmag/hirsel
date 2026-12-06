@@ -1,4 +1,10 @@
 //! Register, limit and take a shared receive's read halves.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 
 /// # Safety
@@ -321,6 +327,10 @@ unsafe fn take_live(set: &mut Set, out: &mut [u8]) -> SharedTaken {
                     taken => return taken,
                 };
             let fd = (*files).sockets.fd(socket);
+            #[expect(
+                clippy::unwrap_used,
+                reason = "a readable member here is layered, so it has a session"
+            )]
             let stream = (*files).tls_sessions.get_mut(&(socket & !3)).unwrap();
             let room = out
                 .len()

@@ -19,6 +19,13 @@ pub mod host;
 pub mod host_file;
 pub mod host_ops;
 pub mod media;
+// The deny sits here so net.rs keeps its length cap.
+#[deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 pub mod net;
 pub mod os;
 pub mod os_net;

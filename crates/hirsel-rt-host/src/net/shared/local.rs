@@ -5,6 +5,12 @@
 //! The kernel tells from whichever unit freed the room or at the owner's
 //! take, through the set's completions, so the scheduler looks again. A
 //! replay runs no other unit: its wakes are the recorded ones.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use hirsel_rt_kernel::units_lang::local::{self, Reservation, RoomWake};
 use hirsel_rt_kernel::units_lang::{ClientH, InboxH};
@@ -51,7 +57,9 @@ impl Local {
         let Some(&key) = self.tokens.get(&token) else {
             return;
         };
-        let entry = self.entries.get_mut(&key).expect("a token's entry");
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return;
+        };
         if !std::mem::replace(&mut entry.woke, true) {
             self.woken.push_back(key);
         }
@@ -65,9 +73,12 @@ impl Local {
     }
 
     fn delivered(&mut self, key: u64) {
-        if matches!(self.entries[&key].kind, Kind::Watch(_)) {
-            let entry = self.entries.remove(&key).unwrap();
-            self.tokens.remove(&entry.token);
+        if let Some(entry) = self.entries.get(&key)
+            && matches!(entry.kind, Kind::Watch(_))
+        {
+            let token = entry.token;
+            self.entries.remove(&key);
+            self.tokens.remove(&token);
         }
     }
 
@@ -186,7 +197,9 @@ pub unsafe extern "C" fn hirsel_core_host_shared_reserve(
         set.local.insert(key, token, Kind::Reserve(None));
         if !replaying() {
             let reservation = local::room_reserve(client, room, set.local_wake(token));
-            set.local.entries.get_mut(&key).unwrap().kind = Kind::Reserve(Some(reservation));
+            if let Some(entry) = set.local.entries.get_mut(&key) {
+                entry.kind = Kind::Reserve(Some(reservation));
+            }
         }
         Outcome::default()
     }

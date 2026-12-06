@@ -12,6 +12,12 @@
 //! A send that would block owes the half a wake: its name is the next
 //! `shared_writable` once the half can take bytes, and the same note says so.
 //! Each answer that took bytes or failed, and each wake, is a `TAKE` too.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use hirsel_core_net::{SharedSent, SharedTaken};
 use hirsel_rt_kernel::channel::Channel;
@@ -446,8 +452,12 @@ unsafe fn send_live(set: &mut Set, name: u64, whole: bool, prefix: &[u8], tail: 
     // SAFETY: the run pins its files; a live set's writer is in the registry.
     unsafe {
         let files = set.files;
-        let writer = set.writers.get_mut(&name).unwrap();
-        let source = source(files, writer.carrier).unwrap();
+        let Some(writer) = set.writers.get_mut(&name) else {
+            return Answer::Failed(crate::os_net::error(libc::ENOENT));
+        };
+        let Some(source) = source(files, writer.carrier) else {
+            return Answer::Failed(RESET);
+        };
         let Some(stream) = (*files).tls_sessions.get_mut(&(source & !3)) else {
             if whole {
                 return Answer::Failed(crate::os_net::error(libc::EINVAL));
@@ -521,7 +531,9 @@ unsafe fn send(
                     ..Outcome::default()
                 },
                 Answer::Blocked => {
-                    set.writers.get_mut(&name).unwrap().blocked = true;
+                    if let Some(writer) = set.writers.get_mut(&name) {
+                        writer.blocked = true;
+                    }
                     crate::os_net::signal(6)
                 }
                 Answer::Failed(outcome) => outcome,
@@ -579,7 +591,9 @@ unsafe fn send(
                 ..Outcome::default()
             },
             Answer::Blocked => {
-                set.writers.get_mut(&name).unwrap().blocked = true;
+                if let Some(writer) = set.writers.get_mut(&name) {
+                    writer.blocked = true;
+                }
                 crate::os_net::signal(6)
             }
             Answer::Failed(outcome) => outcome,
@@ -625,8 +639,12 @@ unsafe fn writable_live(set: &mut Set) -> Option<u64> {
         let files = set.files;
         loop {
             let name = (*files).sockets.shared_writable(set.reactor)?;
-            let writer = set.writers.get_mut(&name).unwrap();
-            let source = source(files, writer.carrier).unwrap();
+            let Some(writer) = set.writers.get_mut(&name) else {
+                continue;
+            };
+            let Some(source) = source(files, writer.carrier) else {
+                continue;
+            };
             if let Some(stream) = (*files).tls_sessions.get_mut(&(source & !3)) {
                 let fd = (*files).sockets.fd(source);
                 if stream.send(fd, None, &[], &[]).is_none() {

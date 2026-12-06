@@ -109,11 +109,13 @@ impl Served {
     /// # Safety
     /// A task is running.
     pub(super) unsafe fn new() -> Self {
+        #[expect(clippy::expect_used, reason = "the caller promises a running task")]
+        let readies =
+            hirsel_rt_kernel::tasks::run_readies().expect("a shared receive is opened by a task");
         Self {
             done: Arc::new(Completions {
                 done: Mutex::new(Vec::new()),
-                readies: hirsel_rt_kernel::tasks::run_readies()
-                    .expect("a shared receive is opened by a task"),
+                readies,
             }),
             calls: BTreeMap::new(),
             readable: VecDeque::new(),
@@ -199,6 +201,10 @@ impl Served {
         let revoke =
             matches!(&reader.state, Read::Receiving(call) if call.bytes.len() as u64 > credit);
         if revoke {
+            #[expect(
+                clippy::unreachable,
+                reason = "revoke matched Read::Receiving just above"
+            )]
             let Read::Receiving(call) = std::mem::replace(&mut reader.state, Read::Done) else {
                 unreachable!()
             };
@@ -331,12 +337,17 @@ impl Set {
                 continue;
             };
             if writer {
-                let sender = self
+                let Some(sender) = self
                     .writers
                     .get_mut(&name)
                     .and_then(|writer| writer.served.as_mut())
-                    .expect("a pending send's writer");
-                let outcome = sender.pending.take().expect("a pending send").collect();
+                else {
+                    continue;
+                };
+                let Some(call) = sender.pending.take() else {
+                    continue;
+                };
+                let outcome = call.collect();
                 let committed = if ok(outcome) {
                     outcome.value
                 } else {
@@ -346,8 +357,12 @@ impl Set {
                 self.served.woken.push_back((name, committed));
                 continue;
             }
-            let member = self.members.get_mut(&name).expect("a pending member");
-            let reader = member.served.as_mut().expect("a pending receive's member");
+            let Some(member) = self.members.get_mut(&name) else {
+                continue;
+            };
+            let Some(reader) = member.served.as_mut() else {
+                continue;
+            };
             reader.state = match std::mem::replace(&mut reader.state, Read::Done) {
                 Read::Waiting(call) => match call.collect() {
                     outcome if ok(outcome) => Read::Readable,
@@ -366,11 +381,15 @@ impl Set {
     pub(super) unsafe fn take_served(&mut self, out: &mut [u8]) -> Option<SharedTaken> {
         self.settle_served();
         while let Some(name) = self.served.readable.pop_front() {
-            let member = self.members.get_mut(&name).expect("a queued member");
+            let Some(member) = self.members.get_mut(&name) else {
+                continue;
+            };
             let room = out.len().min(member.credit.unwrap_or(u64::MAX) as usize);
             debug_assert!(room > 0);
             let carrier = member.carrier;
-            let reader = member.served.as_mut().expect("a served member");
+            let Some(reader) = member.served.as_mut() else {
+                continue;
+            };
             let provider = reader.provider;
             match std::mem::replace(&mut reader.state, Read::Done) {
                 Read::Readable => {
@@ -454,9 +473,13 @@ impl Set {
         tail: &[u8],
     ) -> Answer {
         self.settle_served();
-        let writer = self.writers.get_mut(&name).expect("a lent half");
+        let Some(writer) = self.writers.get_mut(&name) else {
+            return Answer::Failed(crate::os_net::error(libc::ENOENT));
+        };
         let carrier = writer.carrier;
-        let sender = writer.served.as_mut().expect("a served half");
+        let Some(sender) = writer.served.as_mut() else {
+            return Answer::Failed(crate::os_net::error(libc::ENOENT));
+        };
         if whole {
             return Answer::Failed(crate::os_net::error(libc::EINVAL));
         }
@@ -518,7 +541,9 @@ impl Set {
     pub(super) fn woke_served(&mut self) -> Option<(u64, u64)> {
         self.settle_served();
         let (name, committed) = self.served.woken.pop_front()?;
-        self.writers.get_mut(&name).expect("a queued half").blocked = false;
+        if let Some(writer) = self.writers.get_mut(&name) {
+            writer.blocked = false;
+        }
         Some((name, committed))
     }
 }

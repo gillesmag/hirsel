@@ -2,6 +2,10 @@
 use crate::host_file;
 use hirsel_rt_kernel::cause;
 mod addr;
+use crate::{
+    entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
+    provider::*,
+};
 use addr::address_op;
 pub use addr::{Counts, Denials, Refusal, authorize, denials, listen_ports, permits_address};
 #[cfg(feature = "record")]
@@ -9,11 +13,6 @@ pub use addr::{address_bytes, denial};
 pub use addr::{
     hirsel_core_net_denials, hirsel_core_net_local_addr, hirsel_core_net_narrow,
     hirsel_core_net_peer_addr, hirsel_core_net_permits_connect,
-};
-
-use crate::{
-    entry::{hirsel_core_capability_handle, hirsel_core_capability_provider},
-    provider::*,
 };
 use hirsel_core_net::{GrantRule, ResolveRule, RuleView, TlsRule, TlsTrust};
 use hirsel_rt_kernel::{Context, installed::Installed, provider::*};
@@ -902,7 +901,8 @@ pub(crate) unsafe fn send_sink(context: *mut Context, mut request: Request) -> O
 }
 
 pub(crate) unsafe fn spend_write(files: *mut host_file::Files, key: u64) {
-    unsafe { (*files).tls_writes.get_mut(&(key & !3)).unwrap().spent = true };
+    let write = unsafe { (*files).tls_writes.get_mut(&(key & !3)) };
+    write.into_iter().for_each(|write| write.spent = true);
 }
 
 mod crossing;

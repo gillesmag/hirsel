@@ -107,6 +107,10 @@ impl CrossedSocket {
                     .unwrap_or_else(|_| hirsel_rt_kernel::run_stop::stop_static(b"HostPoll"));
                 self.carrier_in(files, reactor)
             }
+            #[expect(
+                clippy::expect_used,
+                reason = "detach tapes every carrierless TCP socket"
+            )]
             None => self
                 .taped
                 .as_ref()
@@ -114,6 +118,10 @@ impl CrossedSocket {
                 .key(),
         };
         #[cfg(not(feature = "record"))]
+        #[expect(
+            clippy::unwrap_used,
+            reason = "detach gives every TCP socket a carrier"
+        )]
         let key = files
             .sockets
             .attach(self.carrier.take().unwrap())
@@ -185,6 +193,7 @@ impl SocketCrossing {
 
     pub(crate) fn keys(&mut self, files: &mut host_file::Files) -> Vec<u64> {
         self.take(files);
+        #[expect(clippy::unreachable, reason = "take always leaves Self::Taken")]
         let Self::Taken(keys) = self else {
             unreachable!()
         };
@@ -227,7 +236,7 @@ impl hirsel_rt_kernel::unit::sockets::SocketTransfer for Transfer {
         // SAFETY: the destination unit supplied its pinned host registry.
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take(unsafe { &mut *host_file::Files::from_handle(registry) });
     }
 
@@ -235,12 +244,15 @@ impl hirsel_rt_kernel::unit::sockets::SocketTransfer for Transfer {
         // SAFETY: the caller owns the destination and takes the settled keys.
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .keys(unsafe { &mut *host_file::Files::from_handle(registry) })
     }
 
     fn discard(&self) -> Vec<u64> {
-        self.0.lock().unwrap().discard()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .discard()
     }
 
     #[cfg(feature = "record")]
@@ -249,7 +261,12 @@ impl hirsel_rt_kernel::unit::sockets::SocketTransfer for Transfer {
         key: u64,
         visit: &mut hirsel_rt_kernel::unit::sockets::VisitSnapshot<'_>,
     ) {
-        if let Some(record) = self.0.lock().unwrap().departed(key) {
+        if let Some(record) = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .departed(key)
+        {
             record.visit_snapshot(visit);
         }
     }

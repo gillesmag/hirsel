@@ -1,3 +1,9 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use crate::host_file;
 use hirsel_core_net::{AddressDirection, Rule, RuleRow};
@@ -54,14 +60,22 @@ pub fn denials(
     if let Some(refusal) = refusal {
         let table =
             table.get_or_init(|| hirsel_rt_kernel::installed::Installed::new(Mutex::default()));
-        let mut table = table.lock().unwrap();
+        let mut table = table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let counts = table.entry(key).or_default();
         counts.record(refusal);
         return Ok(*counts);
     }
     Ok(table
         .get()
-        .and_then(|table| table.lock().unwrap().get(&key).copied())
+        .and_then(|table| {
+            table
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&key)
+                .copied()
+        })
         .unwrap_or_default())
 }
 
@@ -455,13 +469,15 @@ pub(crate) unsafe fn narrow(
                 kind: 0,
             };
         }
+        #[expect(clippy::unwrap_used, reason = "admit_run_owned refuses a None charge")]
+        let charge = charge.unwrap();
         let rules = RulesStorage::new(intersections);
         let handle = rules.handle();
         let files = host_file::files(context);
         (*files).registry.run_grants().net_grants.push(Grant {
             _rules: rules,
             payer,
-            charge: charge.unwrap(),
+            charge,
         });
         if !crate::port::grant_child(&provider, parent, handle) {
             return crate::provider::withdrawn(context, site);
