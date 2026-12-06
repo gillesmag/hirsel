@@ -1,7 +1,20 @@
 /// PROG-4: a relative grant still takes its slot number, so an absolute grant
-/// after it is inherited at its own sparse descriptor.
+/// after it is inherited at its own sparse descriptor. The runner runs with an asset-tree
+/// carrier (`HIRSEL_ASSETS`) in its own environment, as under a launcher that staged one:
+/// the test must never receive it, or its startup reads a descriptor the run does not own.
 #[test]
 fn two_dir_grants_pass_relative_and_inherited_directories() {
+    const LAW: &str = "test_run::tests::two_dir_grants_pass_relative_and_inherited_directories";
+    let carrier = hirsel_core_ids::launch::ASSETS_ENV;
+    if std::env::var_os(carrier).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", LAW, "--nocapture"])
+            .env(carrier, "not-a-descriptor")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the runner process failed: {status}");
+        return;
+    }
     hirsel_test_platform::openat2_required::require();
     let dir = tempfile::tempdir().unwrap();
     let outside = dir.path().join("outside");

@@ -24,7 +24,21 @@ const XDG: [&str; 4] = [
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",
 ];
-const HELPER: [&str; 1] = ["HIRSEL_NETWORK_SETTINGS"];
+const HELPER: [&str; 2] = ["HIRSEL_NETWORK_SETTINGS", "TMPDIR"];
+/// Describe and preview, which bind no live grant, run nothing on the host.
+const INSPECTION: [&str; 1] = ["HIRSEL_NETWORK_SETTINGS"];
+/// The Fleet Bucket maintenance phase also reads the operator's S3 names.
+const FLEET_PHASE: [&str; 9] = [
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_ENDPOINT_URL_S3",
+    "AWS_ENDPOINT_URL",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_CREDENTIAL_EXPIRATION",
+    "HIRSEL_FLEET_RECOVERY_RECIPIENT",
+];
 const COMPILER: [&str; 11] = [
     "HOME",
     "XDG_CACHE_HOME",
@@ -124,7 +138,10 @@ fn children_inherit_only_their_allowlist() {
             .env(ROLE, &tag)
             .env(format!("UNLISTED_{tag}"), "secret")
             .env(format!("GRANTED_{tag}"), "granted")
-            .env("HIRSEL_NETWORK_SETTINGS", "/nonexistent");
+            .env("HIRSEL_NETWORK_SETTINGS", "/nonexistent")
+            .env("TMPDIR", std::env::temp_dir())
+            .env("AWS_ACCESS_KEY_ID", "secret")
+            .env("AWS_REGION", "eu-west-1");
         for secret in SECRETS {
             law.env(secret, "secret");
         }
@@ -191,7 +208,7 @@ fn children_inherit_only_their_allowlist() {
             Mode::Install(3, InstallKind::Genesis, Vec::new()),
             everything,
         ),
-        (4, 2, Mode::Describe(attempt(4)), inherited(&HELPER)),
+        (4, 2, Mode::Describe(attempt(4)), inherited(&INSPECTION)),
     ] {
         let (child, binds) = match mode {
             Mode::Install(g, ..) => (role(Role::Install(g)), true),
@@ -257,7 +274,7 @@ fn children_inherit_only_their_allowlist() {
         b"",
     )
     .unwrap();
-    check("describe", names(&described), inherited(&HELPER));
+    check("describe", names(&described), inherited(&INSPECTION));
 
     // A Store helper.
     let directory = fs::File::open(work).unwrap();
@@ -271,6 +288,22 @@ fn children_inherit_only_their_allowlist() {
     .unwrap();
     assert!(helper.status.success());
     check("store helper", names(&helper.stdout), inherited(&HELPER));
+
+    // The Fleet Bucket maintenance phase: the operator's S3 names, and its own phase and
+    // sealing directory.
+    let phase = crate::operator_cli::fleet_bucket::phase_command(
+        &script(work, "phase", NAMES),
+        "s3://bucket/",
+        None,
+        "preflight",
+    )
+    .output()
+    .unwrap();
+    assert!(phase.status.success());
+    let mut phase_names = inherited(&HELPER);
+    phase_names.extend(inherited(&FLEET_PHASE));
+    phase_names.extend(["XDG_CONFIG_HOME", "HIRSEL_FLEET_BUCKET_PHASE"].map(str::to_owned));
+    check("fleet phase", names(&phase.stdout), phase_names);
 
     // The compiler building submitted source.
     let built = (crate::launcher::admit::compiler_at(script(work, "compiler", NAMES)))(&[])

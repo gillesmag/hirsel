@@ -375,8 +375,8 @@ fn c_entry_constructor_fills_main_order_with_u64_handles_and_copies_argv() {
         secret_grants: core::ptr::null(),
         secret_grants_len: 0,
         env_patterns: hirsel_rt_kernel::process::View {
-            data: b"HIRSEL_FIXTURE_*".as_ptr(),
-            len: b"HIRSEL_FIXTURE_*".len(),
+            data: b"APPENV_FIXTURE_*".as_ptr(),
+            len: b"APPENV_FIXTURE_*".len(),
         },
         secret_ops: std::ptr::null(),
         env_ops: std::ptr::null(),

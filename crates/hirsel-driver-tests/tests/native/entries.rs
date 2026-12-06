@@ -48,7 +48,7 @@ fn capability_entry(backend: Backend, kind: &str, expected_kind: u8) {
         _ => {
             options.grant_mask = 1 << expected_kind;
             if expected_kind == 7 {
-                options.env_patterns = hirsel_core_net::EnvPatterns::parse("HIRSEL_FIXTURE_*");
+                options.env_patterns = hirsel_core_net::EnvPatterns::parse("APPENV_FIXTURE_*");
             }
             if expected_kind == 1 {
                 options.net_rules =
@@ -309,7 +309,7 @@ fn exercise(backend: Backend) {
         .check(source_request(source, dir.path()), &mut Meter::new(false))
         .unwrap();
     options.grant_mask = (1 << 10) - 2;
-    options.env_patterns = hirsel_core_net::EnvPatterns::parse("HIRSEL_FIXTURE_*");
+    options.env_patterns = hirsel_core_net::EnvPatterns::parse("APPENV_FIXTURE_*");
     options.net_rules =
         vec![hirsel_core_net::GrantRule::parse("Connect 0.0.0.0/0 0-65535").unwrap()];
     let escaped = dir.path().join("directory \"é");

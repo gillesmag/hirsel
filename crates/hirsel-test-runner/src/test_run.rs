@@ -158,8 +158,9 @@ impl Runner {
     pub fn test_command(&self, executable: &Path) -> io::Result<Command> {
         let mut command = self.command(executable)?;
         // Tests are standalone runs. A place launcher owns its descriptor
-        // numbers, parent PID, scratch path, socket activation and tape.
+        // numbers, parent PID, scratch path, asset tree, socket activation and tape.
         for name in [
+            hirsel_core_ids::launch::ASSETS_ENV,
             "HIRSEL_HOST_PID",
             "HIRSEL_CONTROL_FD",
             "HIRSEL_HOST_CONTROL_FD",

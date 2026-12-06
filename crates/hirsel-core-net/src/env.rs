@@ -30,7 +30,7 @@ impl EnvPatterns {
     }
 
     /// Whether a run holding these patterns reads `name`. No pattern covers a reserved
-    /// name (`RESERVED_PREFIXES`), so `*` is every name but those.
+    /// name (`reserved`), so `*` is every name but those.
     pub fn covers(&self, name: &str) -> bool {
         valid_env_name(name)
             && !reserved(name)
@@ -73,22 +73,28 @@ impl EnvPatterns {
     }
 }
 
-/// Prefixes of the names no `Env` grant reads (launch.md "Child environments"): `HIRSEL_`
-/// names are the toolchain's own (child protocol, operator credentials), `LISTEN_` names
-/// are the activation's, and `LD_` and `DYLD_` names steer the dynamic loader before any
-/// program code runs.
-const RESERVED_PREFIXES: [&str; 4] = ["HIRSEL_", "LISTEN_", "LD_", "DYLD_"];
+/// Prefixes of the toolchain's own names: `HIRSEL_` names carry its child protocol and
+/// operator credentials, and `LISTEN_` names are the activation's.
+const TOOLCHAIN_PREFIXES: [&str; 2] = ["HIRSEL_", "LISTEN_"];
+/// Prefixes of the names that steer the dynamic loader before any program code runs.
+const LOADER_PREFIXES: [&str; 2] = ["LD_", "DYLD_"];
 
 /// The seed `hirsel test --sim` hands a program through `Env`.
 pub const TEST_SIM_SEED: &str = "HIRSEL_TEST_SIM_SEED";
 /// The replay record `hirsel test --property-corpus` hands a property through `Env`.
 pub const TEST_PROPERTY_CORPUS: &str = "HIRSEL_TEST_PROPERTY_CORPUS";
 
-/// Whether no `Env` grant reads `name`: the toolchain's own names but the two `hirsel
-/// test` hands the program.
+/// Whether `name` is one of the toolchain's own (a `HIRSEL_` or `LISTEN_` name), which a
+/// launcher sets for the one child it starts and never passes on from its own environment.
+pub fn toolchain_name(name: &str) -> bool {
+    TOOLCHAIN_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+/// Whether no `Env` grant reads `name` (launch.md "Child environments"): the toolchain's
+/// own names but the two `hirsel test` hands the program, and the loader's.
 fn reserved(name: &str) -> bool {
     !matches!(name, TEST_SIM_SEED | TEST_PROPERTY_CORPUS)
-        && RESERVED_PREFIXES.iter().any(|p| name.starts_with(p))
+        && (toolchain_name(name) || LOADER_PREFIXES.iter().any(|p| name.starts_with(p)))
 }
 
 fn valid_env_name(name: &str) -> bool {

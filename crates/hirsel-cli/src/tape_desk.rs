@@ -246,11 +246,10 @@ fn image(
     }
     drop(file);
     drop(bytes);
-    let mut command = Command::new(candidate);
+    let mut command = crate::child_env::command(candidate, crate::child_env::Kind::Inspection);
     command
         .args(["--hirsel-replay-recording", "diagnose"])
         .arg(tape)
-        .env_remove("HIRSEL_TAPE_KEY_FILE")
         .stdout(Stdio::null());
     tape_cli::verdict::execute(&mut command, None, telemetry, false, env).map_err(Failure::io)
 }
@@ -381,11 +380,13 @@ fn recorded(
     } else {
         image
     };
-    let mut command = Command::new(hirsel_host_tools::fd_path(&image).map_err(Failure::io)?);
+    let mut command = crate::child_env::command(
+        hirsel_host_tools::fd_path(&image).map_err(Failure::io)?,
+        crate::child_env::Kind::Inspection,
+    );
     command
         .args(["--hirsel-replay-recording", "same"])
         .arg(tape)
-        .env_remove("HIRSEL_TAPE_KEY_FILE")
         .stdout(Stdio::null());
     env.result = json!({"assembly":assembly.to_string()});
     tape_cli::verdict::execute(&mut command, None, telemetry, true, env).map_err(Failure::io)

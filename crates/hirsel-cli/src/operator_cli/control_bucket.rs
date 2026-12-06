@@ -104,7 +104,7 @@ pub(super) fn publish(state: &Path, root: &Coordinates) -> Result<(), Error> {
         store: [0; 2],
     };
     let program = installed("fleet_control_publish")?;
-    let mut cmd = Command::new(&program);
+    let mut cmd = crate::child_env::command(&program, crate::child_env::Kind::Helper);
     cmd.current_dir(state)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());

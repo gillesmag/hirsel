@@ -222,7 +222,7 @@ pub(crate) fn controller_right(
 
 fn client(state: &Path, verb: &str) -> Result<Command, Error> {
     let helper = installed("fleet_ask")?;
-    let mut c = Command::new(&helper);
+    let mut c = crate::child_env::command(&helper, crate::child_env::Kind::Helper);
     c.current_dir(state).args([verb, "json"]);
     hirsel_launch::services(&helper)?.direct(&mut c)?;
     Ok(c)
@@ -348,7 +348,7 @@ impl Drop for Writers {
 
 fn held_roster(state: &Path, writers: &mut Writers) -> Result<Vec<Recipient>, Error> {
     let helper = installed("fleet_control")?;
-    let mut cmd = Command::new(&helper);
+    let mut cmd = crate::child_env::command(&helper, crate::child_env::Kind::Helper);
     cmd.current_dir(state)
         .arg("--hold-worker-roster")
         .stdin(Stdio::piped())
@@ -510,6 +510,20 @@ fn systemctl(action: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// The command running `hirsel` (`exe`) as the maintenance phase `name`: the operator's
+/// S3 names and nothing else of its environment, and the host's sealing key directory.
+pub(crate) fn phase_command(exe: &Path, uri: &str, owner: Option<&str>, name: &str) -> Command {
+    let mut command = crate::child_env::command(exe, crate::child_env::Kind::FleetPhase);
+    command.args(["fleet", "bucket", uri]);
+    if let Some(owner) = owner {
+        command.args(["--expected-bucket-owner", owner]);
+    }
+    command
+        .env("XDG_CONFIG_HOME", launcher::up::KEY_CONFIG)
+        .env(PHASE, name);
+    command
+}
+
 pub(crate) fn run(state: &Path, uri: &str, owner: Option<&str>) -> Result<(), Error> {
     if owner.is_some_and(|s| s.len() != 12 || !s.bytes().all(|b| b.is_ascii_digit())) {
         return Err("--expected-bucket-owner requires a 12-digit AWS account ID".into());
@@ -542,16 +556,9 @@ pub(crate) fn run(state: &Path, uri: &str, owner: Option<&str>) -> Result<(), Er
     check_enrollment(state, owner)?;
     let exe = hirsel_host_tools::compiler_executable()?;
     let phase = |name| -> Result<(), Error> {
-        let mut command = Command::new(&exe);
-        command.args(["fleet", "bucket", uri]);
-        if let Some(owner) = owner {
-            command.args(["--expected-bucket-owner", owner]);
-        }
-        let status = command
+        let status = phase_command(&exe, uri, owner, name)
             .uid(meta.uid())
             .gid(meta.gid())
-            .env("XDG_CONFIG_HOME", launcher::up::KEY_CONFIG)
-            .env(PHASE, name)
             .status()?;
         if !status.success() {
             return Err(format!("Fleet Bucket {name} failed").into());

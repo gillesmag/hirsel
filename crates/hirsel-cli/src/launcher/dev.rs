@@ -1,6 +1,5 @@
 use super::*;
 use crate::launcher::spawn::layout::Dev;
-use hirsel_core_ids::launch::LAUNCH_IMAGE_ENV;
 use hirsel_launch::places::Harness;
 use ingress::{Ingress, Notice};
 use session::{HostCommand, PlaceReady, write_frame};
@@ -301,20 +300,16 @@ fn spawn_child(
     tape: Option<&Path>,
     places: Option<&Harness>,
 ) -> io::Result<DevChild> {
-    for name in [
-        LAUNCH_IMAGE_ENV,
-        hirsel_core_ids::launch::TELEMETRY_SINK_ENV,
-        hirsel_core_net::resolver::INSTANCE_ENV,
-        hirsel_core_ids::launch::PLACES_ENV,
-        "HIRSEL_CONTROL_FD",
-        "HIRSEL_SCRATCH",
-        "HIRSEL_HOST_PID",
-        "HIRSEL_RECORD",
-        "HIRSEL_RECORD_ID",
-        "LISTEN_FDS",
-        "LISTEN_PID",
-        "LISTEN_FDNAMES",
-    ] {
+    // The session's own toolchain names (a launcher's descriptors, scratch, tape, asset
+    // tree and activation) belong to whatever started this session, never to this child:
+    // drop them all, then set this child's.
+    let inherited: Vec<_> = command
+        .get_envs()
+        .filter_map(|(name, value)| value.and(name.to_str()))
+        .filter(|name| hirsel_core_net::toolchain_name(name) && !crate::child_env::runtime(name))
+        .map(str::to_owned)
+        .collect();
+    for name in inherited {
         command.env_remove(name);
     }
     if let Some(tape) = tape {
@@ -426,7 +421,8 @@ pub(crate) fn plain(executable: &Path, arguments: &[String]) -> Command {
 }
 
 /// `hirsel dev` runs the program in the developer's own session, as `hirsel run` does, so
-/// it is given that session's environment: `spawn::start` passes only the names set here.
+/// it is given that session's environment (less the toolchain's own names, which
+/// `spawn_child` drops): `spawn::start` passes only the names set here.
 fn session(executable: &Path) -> Command {
     let mut command = Command::new(executable);
     command.envs(std::env::vars_os());

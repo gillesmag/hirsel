@@ -406,7 +406,7 @@ fn resolve_pin(state: &Path, id: [u8; 16]) -> Result<Pin, Error> {
         return Ok(Pin::Unavailable("a writer holds the catalog".into()));
     };
     let reader = installed("pin_reader")?;
-    let mut command = Command::new(&reader);
+    let mut command = crate::child_env::command(&reader, crate::child_env::Kind::Helper);
     hirsel_launch::services(&reader)?.direct(&mut command)?;
     let output = command.arg(hex::encode(&id)).current_dir(state).output()?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -520,7 +520,10 @@ pub(crate) fn replay(invocation: Request<CompilerOption>) -> Result<i32, Error> 
         } else {
             image
         };
-        let mut command = Command::new(hirsel_host_tools::fd_path(&image).map_err(Failure::io)?);
+        let mut command = crate::child_env::command(
+            hirsel_host_tools::fd_path(&image).map_err(Failure::io)?,
+            crate::child_env::Kind::Inspection,
+        );
         command
             .arg("--hirsel-replay-recording")
             .arg(if diagnose { "diagnose" } else { "same" })

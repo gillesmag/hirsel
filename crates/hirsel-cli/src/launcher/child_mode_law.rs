@@ -207,6 +207,10 @@ fn dev_host_options_precede_the_store_boundary() {
 
 /// Recording stays explicit (tape debugger S4): a dev start without `--record` drops the
 /// recording variables it inherited, and a recorded start hands the child only its tape.
+/// Every other toolchain name the session holds is dropped too: a leaked asset-tree
+/// descriptor (`HIRSEL_ASSETS`) would refuse the child's startup or hand it a descriptor
+/// it does not own, and activation names would hand it sockets. The runtime's network
+/// settings still pass.
 #[test]
 fn dev_start_records_only_when_asked() {
     let dir = tempfile::tempdir().unwrap();
@@ -214,7 +218,9 @@ fn dev_start_records_only_when_asked() {
     let program = work.join("place");
     fs::write(
         &program,
-        "#!/bin/sh\necho \"${HIRSEL_RECORD-unset} ${HIRSEL_RECORD_ID-unset}\" > \"$PWD/env\"\n",
+        "#!/bin/sh\necho \"${HIRSEL_RECORD-unset} ${HIRSEL_RECORD_ID-unset} \
+         ${HIRSEL_ASSETS-unset} ${HIRSEL_LAW_UNLISTED-unset} ${LISTEN_FDNAMES-unset} \
+         ${HIRSEL_NETWORK_SETTINGS-unset}\" > \"$PWD/env\"\n",
     )
     .unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -222,14 +228,21 @@ fn dev_start_records_only_when_asked() {
     let timing = crate::launch_settings::DevTiming::resolve(&mut Default::default(), None).unwrap();
     let tape = work.join("tapes/1.tape");
     for (recorded, expected) in [
-        (None, "unset unset".to_owned()),
-        (Some(tape.as_path()), format!("{} unset", tape.display())),
+        (None, "unset unset unset unset unset /n".to_owned()),
+        (
+            Some(tape.as_path()),
+            format!("{} unset unset unset unset /n", tape.display()),
+        ),
     ] {
         let _ = fs::remove_file(work.join("env"));
         let mut command = super::dev::plain(&program, &[]);
         command
             .env("HIRSEL_RECORD", work.join("inherited.tape"))
-            .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff");
+            .env("HIRSEL_RECORD_ID", "00112233445566778899aabbccddeeff")
+            .env(hirsel_core_ids::launch::ASSETS_ENV, "12")
+            .env("HIRSEL_LAW_UNLISTED", "secret")
+            .env("LISTEN_FDNAMES", "front")
+            .env("HIRSEL_NETWORK_SETTINGS", "/n");
         let mut child =
             super::dev::start_plain(command, work, &listener, timing, recorded, None).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
@@ -251,7 +264,7 @@ fn dev_start_records_only_when_asked() {
 #[test]
 fn dev_slab_keeps_the_callers_environment() {
     const LAW: &str = "launcher::laws::dev_slab_keeps_the_callers_environment";
-    const REPORT: &str = "HIRSEL_SLAB_ENVIRONMENT_LAW_REPORT";
+    const REPORT: &str = "SLAB_ENVIRONMENT_LAW_REPORT";
     if let Some(report) = std::env::var_os(REPORT) {
         let seen = |name| std::env::var(name).unwrap_or_else(|_| "unset".into());
         fs::write(report, format!("{} {}", seen("PWD"), seen("A.B"))).unwrap();

@@ -23,8 +23,12 @@ pub(crate) enum Kind<'a> {
         env: Option<&'a EnvPatterns>,
         workdir: &'a Path,
     },
-    /// An application image that binds no grant (describe, preview).
+    /// An application image that binds no live grant: describe and preview bind none, and
+    /// a recording's replay binds the grants its tape holds.
     Inspection,
+    /// The operator CLI's `fleet bucket` re-run as one maintenance phase, which reads the
+    /// operator's S3 coordinates and, at preflight, the credential it seals.
+    FleetPhase,
 }
 
 /// Names every Hirsel runtime child reads from the launcher's environment.
@@ -32,6 +36,41 @@ const RUNTIME: &[(&str, &str)] = &[(
     "HIRSEL_NETWORK_SETTINGS",
     "the reactor's open-time settings (net.md)",
 )];
+
+/// Names every child that runs work on the host (helpers, applications binding their
+/// grants) reads from the launcher's environment. Inspection reads none of them.
+const WORKER: &[(&str, &str)] = &[(
+    "TMPDIR",
+    "the launcher's temporary directory: a staged join points it at its private scratch",
+)];
+
+/// Names the Fleet Bucket maintenance phase reads from the operator's environment.
+const FLEET_PHASE: &[(&str, &str)] = &[
+    ("AWS_REGION", "the Bucket's region"),
+    (
+        "AWS_DEFAULT_REGION",
+        "the Bucket's region, when AWS_REGION is unset",
+    ),
+    ("AWS_ENDPOINT_URL_S3", "the Bucket's S3 endpoint"),
+    (
+        "AWS_ENDPOINT_URL",
+        "the Bucket's endpoint, when AWS_ENDPOINT_URL_S3 is unset",
+    ),
+    (
+        "AWS_ACCESS_KEY_ID",
+        "the access key preflight seals as the Fleet worker credential",
+    ),
+    ("AWS_SECRET_ACCESS_KEY", "its secret"),
+    ("AWS_SESSION_TOKEN", "its session token"),
+    (
+        "AWS_CREDENTIAL_EXPIRATION",
+        "when a session credential expires",
+    ),
+    (
+        "HIRSEL_FLEET_RECOVERY_RECIPIENT",
+        "the recovery recipient of a host whose vault preflight initializes",
+    ),
+];
 
 /// Names the compiler reads from the launcher's environment.
 const COMPILER: &[(&str, &str)] = &[
@@ -70,6 +109,11 @@ pub(crate) const XDG_BASES: [(&str, &str); 4] = [
     ("XDG_STATE_HOME", "state"),
 ];
 
+/// Whether `name` is one every Hirsel runtime child reads from its starter's environment.
+pub(crate) fn runtime(name: &str) -> bool {
+    RUNTIME.iter().any(|(listed, _)| *listed == name)
+}
+
 impl Kind<'_> {
     fn inherits(self, name: &OsStr) -> bool {
         let Some(name) = name.to_str() else {
@@ -77,10 +121,12 @@ impl Kind<'_> {
         };
         let listed = |list: &[(&str, &str)]| list.iter().any(|(listed, _)| *listed == name);
         match self {
-            Kind::Helper | Kind::Inspection => listed(RUNTIME),
+            Kind::Inspection => listed(RUNTIME),
+            Kind::Helper => listed(RUNTIME) || listed(WORKER),
+            Kind::FleetPhase => listed(RUNTIME) || listed(WORKER) || listed(FLEET_PHASE),
             Kind::Compiler => listed(COMPILER),
             Kind::Application { env, .. } => {
-                listed(RUNTIME) || env.is_some_and(|env| env.covers(name))
+                listed(RUNTIME) || listed(WORKER) || env.is_some_and(|env| env.covers(name))
             }
         }
     }

@@ -3990,7 +3990,11 @@ every child it runs (application images, Store control, Store helpers, pack and 
 hosts, telemetry images, the compiler building submitted source) with an empty
 environment plus the names its kind reads, then the names that child's start sets itself
 (its descriptors, scratch, image, rights). Every Hirsel runtime child inherits
-`HIRSEL_NETWORK_SETTINGS` ([net](net.md)); the compiler inherits `HOME`, `PATH`,
+`HIRSEL_NETWORK_SETTINGS` ([net](net.md)). Every child that runs work on the host (helpers
+and the applications that bind their grants) also inherits `TMPDIR`, so the whole tree
+keeps its temporary files where the launcher keeps its own: a staged join's launcher
+points it at its private scratch, and without it they fall back to `/tmp`. The compiler
+inherits `HOME`, `PATH`,
 `TMPDIR`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` and the
 `HIRSEL_CACHE_DIR`, `HIRSEL_HOME`, `HIRSEL_OFFLINE` and `HIRSEL_JOBS` settings
 ([cli](cli.md)). A child that binds the program's grants (install, prepare, serving) also
@@ -3998,12 +4002,19 @@ inherits each name its `Env` grant covers, and is given its own XDG bases: the l
 sets `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` to
 `config`, `cache`, `data` and `state` under `.xdg` in the child's working directory, and
 never passes its own bases or `HOME` (an installed host's `XDG_CONFIG_HOME` is its
-credentials directory). Describe and preview bind no grant and inherit only the runtime
-names. So an operator credential in the launcher's environment reaches no child unless a
-list names it or the child's `Env` grant covers it: an `Env` grant reads the launcher's own
-environment, every name in it but the reserved ones below, so `Env=*` hands an application
-whatever else the launcher inherited. An image that sees only the names its operator set
-for it needs a carrier for those values, which launches do not have yet.
+credentials directory). Describe and preview bind no grant, and a recording's replay binds
+only the grants its tape holds: they inherit only `HIRSEL_NETWORK_SETTINGS`. The `fleet
+bucket` maintenance phase the operator CLI runs as the host's owner inherits, besides a
+helper's names, the operator's `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL_S3`,
+`AWS_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
+`AWS_CREDENTIAL_EXPIRATION` and `HIRSEL_FLEET_RECOVERY_RECIPIENT`. The Bucket helpers it
+starts are helpers and never see those names: one that needs the sealed credential
+receives it through a scoped credential pipe. So an operator credential in the launcher's
+environment reaches no child unless a list names it or the child's `Env` grant covers it:
+an `Env` grant reads the launcher's own environment, every name in it but the reserved ones
+below, so `Env=*` hands an application whatever else the launcher inherited. An image that
+sees only the names its operator set for it needs a carrier for those values, which
+launches do not have yet.
 
 No `Env` grant covers a name starting `HIRSEL_`, `LISTEN_`, `LD_` or `DYLD_`, whatever its
 patterns, under the launcher, `hirsel run` and `hirsel test` alike: `HIRSEL_` names are
@@ -4011,7 +4022,11 @@ the toolchain's own (its child protocol and operator credentials), `LISTEN_` nam
 activation's, and `LD_` and `DYLD_` names steer the dynamic loader before program code
 runs. So `Env=*` is every other name. The exceptions are the two names `hirsel test`
 hands the program, `HIRSEL_TEST_SIM_SEED` and `HIRSEL_TEST_PROPERTY_CORPUS` ([cli](cli.md)). `hirsel dev` runs the program in the developer's session and passes that session's
-environment, as `hirsel run` does.
+environment, as `hirsel run` does, less every `HIRSEL_` and `LISTEN_` name but
+`HIRSEL_NETWORK_SETTINGS`: those belong to whatever started the session (its launcher's
+descriptors, scratch, asset tree, tape and activation), and `hirsel dev` sets its child's
+own. `hirsel test` likewise drops a launcher's descriptor, scratch, asset-tree, tape and
+activation names from each test run.
 
 ### Launcher services
 
