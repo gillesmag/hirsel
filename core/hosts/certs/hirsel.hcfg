@@ -28,7 +28,7 @@ pkg_v1.Package(
                 root: "sha256:6f947cd7c4f4e49a0b9f95b6d1e28661504b811aeba488e0856b6ef7dd24a241",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "cfd5ecd1852c1a85b55e22728b94727aae220443",
+                    rev: "5f30b3455fd9dc77faf06c2154b908ccc39bf3d0",
                     reference: None,
                     dir: Some("dns_route53"),
                 ),
@@ -43,10 +43,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/certs",
                 major: 1,
-                root: "sha256:779cf5bffd24cc20a65e04865ce453f534e5531a468602fe65fdf6edfd73215b",
+                root: "sha256:b93e7f24397fc2c654f77476655f056216b503393b459113ad80ef33af3d3491",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/certs",
-                    rev: "cfd5ecd1852c1a85b55e22728b94727aae220443",
+                    rev: "5f30b3455fd9dc77faf06c2154b908ccc39bf3d0",
                     reference: None,
                     dir: Some("certs"),
                 ),
