@@ -219,6 +219,7 @@ fn activation_fate_hot_deploy(d: Dir, c: Clock, r: Random, tasks: Tasks) -> Resu
         .unwrap(cutover_store(
         mut db,
         store.Cutover(attempt: take attempt, digest: digest, deadline: 0xffffffffffffffffu64),
+        None,
         reg_old,
         n_place,
         standalone_fields(launch_env()),

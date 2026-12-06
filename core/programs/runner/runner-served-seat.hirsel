@@ -6,12 +6,95 @@ pub type ServedSeat: send {
     credentials: std.cred.Credentials
 }
 
+type ServedArchiveTransport: send {
+    net: Net,
+    read_bucket: s3.Bucket,
+    read_credentials: std.cred.Credentials,
+    write_bucket: s3.Bucket,
+    write_credentials: std.cred.Credentials
+}
+
+pub type ServedArchive: send {
+    open: store.ArchiveOpen,
+    net: Net,
+    read_bucket: s3.Bucket,
+    read_credentials: std.cred.Credentials,
+    write_bucket: s3.Bucket,
+    write_credentials: std.cred.Credentials
+}
+
+pub type ArchivedBucketStartup: send {
+    fields: ServingFields,
+    front: Socket,
+    lifecycle: Socket,
+    scratch: Dir,
+    archive: ServedArchive
+}
+
 pub type SeatStartup: send {
     fields: ServingFields,
     front: Socket,
     lifecycle: Socket,
     scratch: Dir,
     seat: ServedSeat
+}
+
+fn connect_simulated_archive(
+    take grant: store.ServingArchiveGrant,
+    scratch: Dir,
+    take transport: ServedArchiveTransport,
+    mut options: store.Opening,
+    tasks: Tasks,
+    c: Clock,
+    r: Random,
+) -> Result[(ArchiveWriterGrant, ArchiveVerifier), StartError] waits {
+    let requested = store.serving_archive_open(grant)
+    bind_archive_target(requested, mut options)?
+    let ServedArchiveTransport(
+        net: network,
+        read_bucket: take r_bucket,
+        read_credentials: take r_cred,
+        write_bucket: take w_bucket,
+        write_credentials: take w_cred,
+    ) = take transport
+    let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64)
+    let due = std.clock.deadline_after_ms(host.mono_ns(c), requested.op_ms)
+    let reader = s3.start(
+        network,
+        tasks,
+        take r_bucket,
+        take r_cred,
+        None,
+        System,
+        c,
+        r,
+        clone(lanes),
+        due,
+    )
+        ?=> |problem| Open(Store(Remote(take problem)))
+    let writer = s3.start(
+        network,
+        tasks,
+        take w_bucket,
+        take w_cred,
+        None,
+        System,
+        c,
+        r,
+        take lanes,
+        due,
+    )
+        ?=> |problem| Open(Store(Remote(take problem)))
+    Ok((
+        ArchiveWriterGrant(grant: take grant, sink: take writer, open_dir: open_archived_directory),
+        ArchiveVerifier(
+            requested: take requested,
+            reader: take reader,
+            scratch,
+            verify: store.verify_serving_archive,
+            install_policy: store.install_serving_archive_policy,
+        ),
+    ))
 }
 
 fn open_served_seat(
@@ -68,6 +151,62 @@ pub fn serve_simulated_seat[G: send, H: shareable + inert + send, S: send, A: se
     } else {
         return Error(NoSeat)
     }
+    serve_simulated_run(take startup, take p, take stop)
+}
+
+/// Run the installed serving startup with a bucket backing and simulated managed archive.
+pub fn serve_simulated_archived_bucket[G: send, H: shareable + inert + send, S: send, A: send](
+    take launch: ArchivedBucketStartup,
+    take cfg: PlaceConfig[G, H, S, A],
+    take stop: Receiver[()],
+) -> Result[Ended, StartError] waits {
+    let ArchivedBucketStartup(
+        fields: take fields,
+        front: take front,
+        lifecycle: take lifecycle,
+        scratch,
+        archive: ServedArchive(
+            open: take archive_open,
+            net: archive_net,
+            read_bucket: take r_bucket,
+            read_credentials: take r_cred,
+            write_bucket: take w_bucket,
+            write_credentials: take w_cred,
+        ),
+    ) = take launch
+    let startup = ServingStartup(
+        front: take front,
+        lifecycle: LifecycleStartup(
+            stream: take lifecycle,
+            scratch,
+            read_control: code.describe(read_control),
+        ),
+        fields: take fields,
+    )
+    let mut p = local_place_run(take cfg)
+    apply_archive_settings(p.backing, mut p.sizes, archive_open)?
+    p
+        .backing
+        .archive = Some(SimulatedArchive(
+        seal_archive_open(take archive_open),
+        scratch,
+        box
+            .new(ServedArchiveTransport(
+            net: archive_net,
+            read_bucket: take r_bucket,
+            read_credentials: take r_cred,
+            write_bucket: take w_bucket,
+            write_credentials: take w_cred,
+        )),
+    ))
+    serve_simulated_run(take startup, take p, take stop)
+}
+
+fn serve_simulated_run[G: send, H: shareable + inert + send, S: send, A: send](
+    take startup: ServingStartup,
+    take p: PlaceRun[G, H, S, A],
+    take stop: Receiver[()],
+) -> Result[Ended, StartError] waits {
     let n_place = if startup.fields.n_place_explicit {
         startup.fields.n_place
     } else {

@@ -24,13 +24,17 @@ fn host_import(
     release: Bytes,
     digest: Bytes,
     fates: Bytes,
-) -> Result[(Bytes, ImportedMigration, (Bytes, Settlement)), store.DeployError] waits {
+) -> Result[
+    (Bytes, ImportedMigration, (Bytes, Settlement), Inline[u8, 32]),
+    store.DeployError,
+] waits {
     let (
         take checked,
         take image,
         take approved,
         take migration,
     ) = checked_host_import(exported, description, release, digest, fates)?
+    let target_binding = target_binding_of(description)?
     let mut awaiting = Some(take checked)
     let reserved = host_head(
         head,
@@ -68,7 +72,20 @@ fn host_import(
         Some(take answer) => answer?,
         None => return Error(AttemptBusy),
     }
-    Ok((import_hash(hash), take migration, (take image, take approved)))
+    Ok((import_hash(hash), take migration, (take image, take approved), target_binding))
+}
+
+fn target_binding_of(description: Bytes) -> Result[Inline[u8, 32], store.DeployError] {
+    let shown = decode_description(description) ?=> Store
+    let digest = identity_digest(shown) ?=> |_| ImportMalformed
+    if list.len(digest) != 32u64 {
+        return Error(ImportMalformed)
+    }
+    let mut out: Inline[u8, 32] = [0u8; 32]
+    for i in 0u64 .. 32u64 {
+        out[i] = digest[i]
+    }
+    Ok(out)
 }
 
 fn checked_host_import(

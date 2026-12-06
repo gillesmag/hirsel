@@ -507,6 +507,7 @@ fn host_reader(take reader: HostReader) -> () waits {
     let mut input = take socket
     let mut exported: Option[store.Exported] = None
     let mut approval: Option[(Bytes, Settlement)] = None
+    let mut imported_binding: Option[(Bytes, Inline[u8, 32])] = None
     // Held from a stage's durable answer until the host reports its publication.
     let mut publishing: Option[Sender[Sender[()]]] = None
     let mut accepted = false
@@ -572,14 +573,16 @@ fn host_reader(take reader: HostReader) -> () waits {
                     let version = found.stamp.head
                     let name: String = clone(found.name)
                     exported = Some(take found)
+                    imported_binding = None
                     PlaceExported(version, take name)
                 },
                 Error(why) => PlaceRefused(host_refusal(why)),
             },
             HostImport(description, release, digest, fates) => match exported {
                 Some(info) => match host_import(head, info, description, release, digest, fates) {
-                    Ok((take hash, take migration, take validated)) => {
+                    Ok((take hash, take migration, take validated, target_binding)) => {
                         approval = Some(take validated)
+                        imported_binding = Some((clone(hash), target_binding))
                         PlaceImported(take hash, take migration)
                     },
                     Error(why) => PlaceRefused(host_refusal(why)),
@@ -592,8 +595,12 @@ fn host_reader(take reader: HostReader) -> () waits {
                 } else {
                     std.clock.deadline_after_ms(host.mono_ns(clock), max_pause_ms)
                 }
+                let target_binding = match view imported_binding {
+                    Some((kept_hash, binding)) if kept_hash == digest => Some(binding),
+                    _ => None,
+                }
                 let _ = replace(mut exported, None)
-                host_cutover(head, attempt, digest, deadline)
+                host_cutover(head, attempt, digest, deadline, target_binding)
             },
             HostRows(body) => row_outcome(host_rows(head, scratch, mut exported, approval, body)),
             HostStoreAccepted => continue,
@@ -658,6 +665,7 @@ fn host_reader(take reader: HostReader) -> () waits {
                 }
                 if releasing {
                     let _ = replace(mut exported, None)
+                    imported_binding = None
                 }
                 let aborted = host_head(
                     head,
@@ -841,6 +849,7 @@ fn host_cutover(
     attempt: Bytes,
     digest: Bytes,
     deadline: u64,
+    target_binding: Option[Inline[u8, 32]],
 ) -> HostReply waits {
     let Some(take cut) = host_cut_request(attempt, digest, deadline) else {
         return PlaceCutover(clone(attempt), CutRefused("ExportMismatch"))
@@ -852,7 +861,12 @@ fn host_cutover(
             take host_result: Sender[Result[(u64, bool), store.DeployError]],
         ) -> Result[HeadInput, Capacity] {
             let request = option.unwrap(replace(mut work, None))
-            let command = box.new(CutoverWork(request: take request, result_to: take host_result))
+            let command = box
+                .new(CutoverWork(
+                request: take request,
+                target_binding: target_binding,
+                result_to: take host_result,
+            ))
             Ok(StartCutover(take command))
         },
     )

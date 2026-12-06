@@ -1,0 +1,854 @@
+// Real-Runner PITR archive cutover law (9382 2d).
+
+const ARCH_RUNNER_BYTES: u64 = 1048576
+
+const ARCH_RUNNER_TASK_BYTES: u64 = 201326592
+
+type ArchRunnerRows = store.Table[u64, Bytes]
+
+fn arch_runner_schema(mut decl: store.Declare) -> Result[ArchRunnerRows, store.Error] {
+    let table = store.declare_table(mut decl, "items", std.codec.key_u64(), std.codec.of_bytes())?
+    store.finish(mut decl, take table)
+}
+
+fn arch_runner_value(
+    tx: store.Tx,
+    rows: ArchRunnerRows,
+    take key: u64,
+) -> Result[runner.Answer[Option[Bytes]], Capacity] {
+    Ok(runner.Answer(value: result.unwrap(store.fetch(tx, rows, key)), covers: runner.covers()))
+}
+
+fn arch_runner_v2_marker(
+    _tx: store.Tx,
+    _rows: ArchRunnerRows,
+    take _key: u64,
+) -> Result[runner.Answer[Bytes], Capacity] {
+    Ok(runner.Answer(value: b"release two", covers: runner.covers()))
+}
+
+fn arch_runner_place_v1(
+    mut reg: runner.Registry[(), ArchRunnerRows],
+) -> Result[(), runner.RegisterError] {
+    runner.query(
+        mut reg,
+        code.describe(arch_runner_value),
+        runner.slots(),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
+}
+
+fn arch_runner_place_v2(
+    mut reg: runner.Registry[(), ArchRunnerRows],
+) -> Result[(), runner.RegisterError] {
+    arch_runner_place_v1(mut reg)?
+    runner.query(
+        mut reg,
+        code.describe(arch_runner_v2_marker),
+        runner.slots(),
+        65536u64,
+        runner.DEFAULT_STEPS,
+    )
+}
+
+fn arch_runner_image(assembly: Bytes) -> runner.ReleaseImage {
+    let digest = if assembly == image_two() {
+        bytes_of(32u64, 21u8)
+    } else {
+        assert(assembly == image_three())
+        bytes_of(32u64, 22u8)
+    }
+    runner.ReleaseImage(
+        revision: clone(assembly),
+        digest: take digest,
+        target: "x86_64-unknown-linux-gnu",
+    )
+}
+
+type ArchStreamNet: send {
+    port: Served[NetOp],
+    network: Net,
+    clock: Clock,
+    tasks: Tasks
+}
+
+fn serve_arch_streams(take setup: ArchStreamNet) waits {
+    let ArchStreamNet(port: take port, network, clock, tasks) = take setup
+    let mut plan = std.sim.world.plan(9382u64)
+    let mut links = std
+        .sim
+        .net
+        .new(std.sim.net.Config(queue_bytes: 65536u64, fragment_bytes: 4096u64, latency_ns: 0u64))
+    std.sim.net.set_source(mut links, std.net.LOCALHOST_V4)
+    std.sim.net.resolve_as(mut links, INSPECTION_TEST_HOST, [net.LOCALHOST_V4])
+    std.sim.net.handshake_as(
+        mut links,
+        INSPECTION_TEST_HOST,
+        Ok(Handshake(protocol: None, peer: (0, 0, 0, 0))),
+    )
+    let _ = std.sim.net.serve(tasks, network, links, mut plan, clock, take port)
+}
+
+type ArchS3Server: send {
+    listener: Listener,
+    service: s3.sim.Loopback,
+    clock: Clock
+}
+
+fn serve_arch_s3(take job: ArchS3Server) waits {
+    let ArchS3Server(listener: take listener, service: take service, clock) = take job
+    let mut serving = take listener
+    let _ = s3.sim.serve_loopback(mut serving, take service, clock)
+}
+
+fn arch_stream_pair(network: Net) -> (Socket, Socket) waits {
+    let (take listening, address) = result.unwrap(host.listen(network, net.localhost(0u16), 1u16))
+    let mut listener = take listening
+    let outside = result.unwrap(host.connect(network, address, Never))
+    let (take child, _) = result.unwrap(host.accept(mut listener, Never))
+    (take child, take outside)
+}
+
+type ArchivedRunnerJob: send {
+    launch: runner.ArchivedBucketStartup,
+    config: runner.PlaceConfig[(), ArchRunnerRows, (), ()],
+    stop: Receiver[()]
+}
+
+fn run_archived_seat(take job: ArchivedRunnerJob) -> Result[runner.Ended, runner.StartError] waits {
+    let ArchivedRunnerJob(launch: take launch, config: take config, stop: take stop_rx) = take job
+    runner.serve_simulated_archived_bucket(take launch, take config, take stop_rx)
+}
+
+fn arch_send_cmd(mut output: WriteHalf, command: runner.HostCommand) waits {
+    let codec: std.codec.Codec[runner.HostCommand] = std.codec.of()
+    let mut body: Bytes = list.new()
+    result.unwrap(std.codec.encode(codec, mut body, command))
+    assert(launcher.send_frame(mut output, body, Never))
+}
+
+fn arch_read_reply(mut input: ReadHalf) -> runner.HostReply waits {
+    let codec: std.codec.Codec[runner.HostReply] = std.codec.of()
+    loop {
+        let Some(raw) = launcher.read_frame(mut input, Never) else {
+            fail("real Runner closed its lifecycle socket unexpectedly")
+        }
+        let reply = result.unwrap(std.codec.decode(codec, raw))
+        if let PlaceWriteAck(_) = view reply {
+            continue
+        }
+        return take reply
+    }
+}
+
+fn arch_spawn_runner(
+    launch: launcher.Launch,
+    archive_open: store.ArchiveOpen,
+    s3_net: Net,
+    scratch: Dir,
+    time: Clock,
+    tasks: Tasks,
+    telemetry: Telemetry,
+    seed: u64,
+) -> (
+    Socket,
+    ReadHalf,
+    WriteHalf,
+    Sender[()],
+    Task[Result[runner.Ended, runner.StartError]],
+) waits {
+    let ServingMode(gen, serving) = launch.mode else {
+        fail("expected a ServingMode launch for the real Runner")
+    }
+    let Some(seat) = view serving.seat else {
+        fail("launch had no assigned Fleet seat")
+    }
+    let key1 = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let place_bucket = s3.Bucket(
+        endpoint: string.from(seat.endpoint),
+        aws_region: string.from(seat.aws_region),
+        bucket: string.from(seat.bucket),
+        prefix: string.from(seat.prefix),
+        style: Path,
+    )
+    let place_creds = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key1, "")
+    let sink = view archive_open.binding.sink
+    let key2 = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let archive_read_bucket = s3.Bucket(
+        endpoint: string.from(sink.endpoint),
+        aws_region: string.from(sink.aws_region),
+        bucket: string.from(sink.bucket),
+        prefix: string.from(sink.prefix),
+        style: Path,
+    )
+    let archive_read_creds = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key2, "")
+    let key3 = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let archive_write_bucket = s3.Bucket(
+        endpoint: string.from(sink.endpoint),
+        aws_region: string.from(sink.aws_region),
+        bucket: string.from(sink.bucket),
+        prefix: string.from(sink.prefix),
+        style: Path,
+    )
+    let archive_write_creds = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take key3, "")
+    let (take front, take outside) = arch_stream_pair(s3_net)
+    let (take lifecycle, take control) = arch_stream_pair(s3_net)
+    let (take ctrl_in, take ctrl_out) = net.split(take control)
+    let rel_img = arch_runner_image(launch.assembly)
+    let place = if launch.assembly == image_two() {
+        code.describe(arch_runner_place_v1)
+    } else {
+        code.describe(arch_runner_place_v2)
+    }
+    let fields = runner.ServingFields(
+        n_place: ARCH_RUNNER_BYTES,
+        n_place_explicit: true,
+        revision: clone(rel_img.revision),
+        digest: clone(rel_img.digest),
+        target: string.from(rel_img.target),
+        wake: true,
+        idle_ms: serving.idle,
+        store_id: serving.store_id,
+        witness: match serving.witness {
+            Some(w) => w,
+            None => 0u64,
+        },
+        move_envelope: clone(serving.move_envelope),
+        generation: gen,
+        seated: false,
+    )
+    let startup = runner.ArchivedBucketStartup(
+        fields: take fields,
+        front: take front,
+        lifecycle: take lifecycle,
+        scratch,
+        archive: runner.ServedArchive(
+            open: clone(archive_open),
+            net: s3_net,
+            read_bucket: take archive_read_bucket,
+            read_credentials: take archive_read_creds,
+            write_bucket: take archive_write_bucket,
+            write_credentials: take archive_write_creds,
+        ),
+    )
+    let mut sizes = store.default_settings()
+    sizes.resident_limit = Some(1048576u64)
+    sizes.pack_bytes = Some(65536u64)
+    sizes.checkpoint_bytes = Some(65536u64)
+    sizes.group_bytes = Some(65536u64)
+    sizes.group_commits = Some(1u32)
+    sizes.head_poll_ms = Some(600000u64)
+    let mut config: runner.PlaceConfig[
+        (),
+        ArchRunnerRows,
+        (),
+        (),
+    ] = runner.PlaceConfig(
+        startup: None,
+        backing: runner
+            .bucket_backing(runner.BucketBacking(
+            net: s3_net,
+            place: take place_bucket,
+            credentials: take place_creds,
+            lanes: s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64),
+            level: runner.FLEET_BUCKET_LEVEL,
+            op_ms: 30000u64,
+            cache: None,
+            claim_auth: None,
+        )),
+        sizes: take sizes,
+        selection: Current(serving.activation),
+        place: place,
+        n_place: ARCH_RUNNER_BYTES,
+        schema: code.describe(arch_runner_schema),
+        session: runner.wire_defaults(65536u64, std.http_origin.native_origin()),
+        max_sessions: 1u64,
+        proxies: list.new(),
+        publisher_bytes: Some(1048576u64),
+        listen: Network(net.localhost(0u16)),
+        net: s3_net,
+        tasks,
+        clock: time,
+        random: provide.random(seed),
+        telemetry,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 1000u64),
+        wire: None,
+        grants: None,
+        triggers: None,
+        idle: None,
+        http: None,
+        members: None,
+    )
+    config.session = match runner.place_wire_for_root(config, ARCH_RUNNER_TASK_BYTES) {
+        Ok(take resolved) => take resolved,
+        Error(why) => fail(runner.start_text(why)),
+    }
+    let (take stop_tx, take stop_rx): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let job = task.spawn(
+        tasks,
+        bytes ARCH_RUNNER_TASK_BYTES,
+        ArchivedRunnerJob(launch: take startup, config: take config, stop: take stop_rx),
+        run_archived_seat,
+    )
+    (take outside, take ctrl_in, take ctrl_out, take stop_tx, take job)
+}
+
+fn arch_helper_payload(
+    launch: launcher.Launch,
+    scratch: Dir,
+    time: Clock,
+    tasks: Tasks,
+) -> Bytes waits {
+    let place = if launch.assembly == image_two() {
+        code.describe(arch_runner_place_v1)
+    } else {
+        code.describe(arch_runner_place_v2)
+    }
+    let rel_img = arch_runner_image(launch.assembly)
+    let preview: Option[Bytes] = match launch.mode {
+        DescribeMode(_) => None,
+        PreviewMode(_, body) => Some(clone(body)),
+        PrepareMode(attempt, name, fates) => {
+            let export = result.unwrap(host.open_dir(scratch, name))
+            let mut id: Bytes = list.with_capacity(16u64)
+            list.put_word_le(mut id, attempt.hi)
+            list.put_word_le(mut id, attempt.lo)
+            let mut sizes = store.default_settings()
+            sizes.pack_bytes = Some(65536u64)
+            sizes.checkpoint_bytes = Some(65536u64)
+            sizes.group_bytes = Some(65536u64)
+            sizes.group_commits = Some(1u32)
+            let options = store.writer_opening(Directory, ARCH_RUNNER_TASK_BYTES, take sizes)
+            let config = runner.PrepareConfig(
+                scratch: export,
+                options: take options,
+                attempt: take id,
+                image_digest: clone(rel_img.digest),
+                clock: time,
+                tasks,
+                n_place: ARCH_RUNNER_BYTES,
+                place: place,
+                schema: code.describe(arch_runner_schema),
+                triggers: runner.triggers.empty_entries(),
+                fates: option.unwrap(runner.fate.decode(fates)),
+            )
+            result.unwrap(runner.prepare_served_image(config, take rel_img, None))
+            let mut report: Bytes = list.new()
+            result.unwrap(std.file.read(export, mut report, "TRIGGERS"))
+            return take report
+        },
+        _ => fail("unexpected helper mode in real Runner archive cutover law"),
+    }
+    result
+        .unwrap(result
+        .unwrap(runner.describe_served_image(
+        take rel_img,
+        take preview,
+        ARCH_RUNNER_BYTES,
+        place,
+        time,
+        code.describe(arch_runner_schema),
+    )))
+}
+
+// Deliver an operator Ask without overwriting `fx.f.image_places` with `describe_of`'s stub n_place.
+fn arch_send_keeping_images(
+    mut r: Rig,
+    conn: u64,
+    ask: operator.Ask,
+) -> List[launcher.Request] waits {
+    let mut queue = asked(mut r.h, conn, Uid(1001u32), operator.ask_bytes(ask), r.now)
+    hang_ups(mut r, mut queue)
+    let mut emitted: List[launcher.Request] = list.new()
+    while list.len(queue) > 0u64 {
+        let req = list.remove(mut queue, 0u64)
+        list.push(mut r.asked, clone(req))
+        list.push(mut emitted, clone(req))
+        if let Start(l) = req {
+            list.push(
+                mut r.starts,
+                launcher.Child(group: clone(l.group), role: launcher.role_of(l.mode)),
+            )
+        }
+        for ev in launcher.handle(mut r.f, clone(req)) {
+            for more in apply(mut r, Got(clone(ev))) {
+                list.push(mut queue, clone(more))
+            }
+        }
+    }
+    emitted
+}
+
+fn arch_select_signed(mut r: Rig, rnd: Random, name: String, conn: u64) -> ArchiveLaunchPlan waits {
+    let g = option.unwrap(must(group_row(r.h, name), "group"))
+    let Some(plan) = must(archive_plan(r.h, g.incarnation), "archive plan") else {
+        fail("\(name) has no archive launch plan")
+    }
+    if option.is_some(plan.signature) {
+        fail("\(name)'s archive launch plan was signed before Fleet signed it")
+    }
+    let signature = fleet_signed_by_key(
+        rnd,
+        operator.archive_selection_message(archive_selection(plan), b""),
+    )
+    let _ = arch_send_keeping_images(
+        mut r,
+        conn,
+        ArchiveSelectionSignedAsk(clone(plan.request), take signature),
+    )
+    stack_archive_refusal(r, conn, "\(name)'s signed archive selection")
+    plan
+}
+
+// 9382 (2d): Exercises the real Runner (not the stack_archive_opened stub) across genesis
+// archive open, policy decision installation, real export/prepare/import/cutover, and the
+// real candidate Runner's archived open under `Existing(store_id)` accepted by the Catalog.
+@test
+fn stack_pitr_real_runner_candidate_open(
+    rnd: Random,
+    tasks: Tasks,
+    dir: Dir,
+    telemetry: Telemetry,
+    credential: Cred,
+) -> Result[(), ()] waits {
+    let (take world, clock) = std.sim.world.new(11u64, 0u64, 1369353600000u64)
+    let time = task.spawn(tasks, bytes 65536u64, take world, serve_inspection_clock)
+    let (s3_net, take s3_port) = provide.net(bytes 65536u64)
+    let streams = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        ArchStreamNet(port: take s3_port, network: s3_net, clock, tasks),
+        serve_arch_streams,
+    )
+    let (take s3_listener, _) = result.unwrap(host.listen(s3_net, net.localhost(443u16), 64u16))
+    let s3_key = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let s3_service = s3.sim.Loopback(
+        bucket: "enrolled-bucket",
+        access_key: "AKIAIOSFODNN7EXAMPLE",
+        aws_region: "us-east-1",
+        root: take s3_key,
+        exists_status: 412u16,
+        max_body: 16777216u64,
+    )
+    let s3_task = task.spawn(
+        tasks,
+        bytes 16777216u64,
+        ArchS3Server(listener: take s3_listener, service: take s3_service, clock),
+        serve_arch_s3,
+    )
+    let (network, take port) = provide.net(bytes 65536u64)
+    let sim = task.spawn(
+        tasks,
+        bytes 4194304u64,
+        InspectionNetwork(port: take port, network, clock, tasks),
+        serve_inspection_network,
+    )
+    let (take listener, _) = result.unwrap(host.listen(network, net.localhost(443u16), 4))
+    let peer = task.spawn(
+        tasks,
+        bytes 1048576u64,
+        (take listener, clock, 4u64),
+        stack_archive_provider_n,
+    )
+    let mut cfg = settings(Some(4u64), Some(1000u64))
+    cfg.fleet = Some(FleetSettings(listen: None, bucket_credential: Some("sealed:law-seat")))
+    let db = result
+        .unwrap(store.memory(
+        clock,
+        rnd,
+        store.writer_opening(Memory, 1074790400u64, store.default_settings()),
+    ))
+    let mut fx = rig_on(
+        take db,
+        rnd,
+        launcher.fake(),
+        clone(cfg),
+        Now(wall_ms: 1369353600000u64, mono_ns: host.mono_ns(clock)),
+    )
+    launcher.installed_image(mut fx.f, image_two(), ARCH_RUNNER_BYTES)
+    launcher.installed_image(mut fx.f, image_three(), ARCH_RUNNER_BYTES)
+    let coordinates = operator.BucketCoordinates(
+        endpoint: "https://s3.us-east-1.amazonaws.com",
+        aws_region: "us-east-1",
+        name: "enrolled-bucket",
+        prefix: "fleet/",
+    )
+    let inspection_scope = operator.ArchiveInspectionScope(
+        attachment: b"0123456789abcdef",
+        coordinates: clone(coordinates),
+        expected_owner: INSPECTION_TEST_OWNER,
+    )
+    let grant = store.ArchiveGrantHandle(recipient: fleet_key(), generation: 1u64)
+    let rights = operator.ArchiveCatalogRights(
+        scope: clone(inspection_scope),
+        roles: Some(operator.ArchiveRoles(
+            read: clone(grant),
+            write: clone(grant),
+            expire: clone(grant),
+        )),
+    )
+    attach_archive_inspector(mut fx.h, clock, network, credential, clone(rights))
+    let enrollment = operator.Seed(
+        controller: b"\x01",
+        fleet_key: fleet_key(),
+        bucket: Some(clone(coordinates)),
+    )
+    must(enroll(mut fx.h, 1u64, take enrollment), "enroll founder")
+    let table = store.copy_env(fx.h.t.bucket_attachment)
+    let committed = store.run(
+        mut fx.h.db,
+        None,
+        (take table, store.copy_env(inspection_scope.attachment)),
+        fn(mut tx, e) -> Result[(), Refused] {
+            st(store.put(mut tx, e.0, 0u64, e.1))
+        },
+    )
+    must(decided(mut fx.h, take committed), "fixture Catalog attachment")
+    must(synced(mut fx.h), "sync fixture attachment")
+    let own = store.identity(fx.h.db)
+    let authority = operator.ArchiveAuthority(
+        control: operator.CatalogStore(hi: 55, lo: 66),
+        catalog: operator.CatalogStore(hi: own.hi, lo: own.lo),
+        epoch: 1u64,
+        scope: clone(inspection_scope),
+    )
+    send(
+        mut fx,
+        400,
+        ArchiveAuthorityAsk(
+            clone(authority),
+            fleet_signed_by_key(rnd, operator.archive_authority_message(authority)),
+        ),
+    )
+    let (take to, _inbox): (Sender[PlacementCall], Receiver[PlacementCall]) = channel.new(8u64)
+    attach_placement(mut fx.h, take to)
+
+    // Register, approve, assemble, assign and sign gen 1 (OLD).
+    let mut spec = registration("control", "archive-control")
+    spec.pitr_days = Some(30u32)
+    spec.desired = stack_archive_desired("control", Some(30u32))
+    let reg_id = request_id(601u64)
+    let absence = must(subject_of(fx.h, "control"), "absence")
+    send(
+        mut fx,
+        420u64,
+        RegisterAsk(
+            clone(reg_id),
+            take spec,
+            AttestedInput(image_two()),
+            list.new(),
+            list.new(),
+            take absence,
+            false,
+        ),
+    )
+    stack_archive_refusal(fx, 420u64, "real Runner root Register")
+    let row = option.unwrap(must(request_row(fx.h, reg_id), "creation proposal"))
+    let Held(facts) = view row.status else {
+        fail("root creation is not held")
+    }
+    let hash = digest_of(plan_bytes(deploy_plan(fx.h, reg_id, row, facts)))
+    send(mut fx, 430u64, DecideAsk(clone(reg_id), take hash, Approve(runner.fate.none())))
+    stack_archive_refusal(fx, 430u64, "real Runner root approval")
+    let Some(p1) = phase_on(fx, 430u64) else {
+        fail("creation has no phase")
+    }
+    let a1 = option.unwrap(attempt_of(p1))
+    let img1 = arch_runner_image(image_two())
+    let sum1 = launcher.Summary(
+        root_limit: ARCH_RUNNER_TASK_BYTES,
+        old_root_limit: ARCH_RUNNER_TASK_BYTES,
+        grants: launcher.no_grants(),
+        bindings: list.new(),
+        target: string.from(img1.target),
+        n_place: ARCH_RUNNER_BYTES,
+        gate: None,
+        sizing: None,
+    )
+    let mut ev1: List[launcher.Event] = list.new()
+    list.push(mut ev1, Admitted(a1, image_two(), take sum1, ""))
+    list.push(mut ev1, Assembled(a1, image_two(), clone(img1.digest), 5u64, 6u64))
+    feed(mut fx, take ev1)
+    stack_archive_assign(mut fx, rnd, "control")
+    let plan1 = arch_select_signed(mut fx, rnd, "control", 460u64)
+    let old_child = last(fx, "control")
+
+    // Spawn REAL Runner gen 1 (OLD) and drive its real PlaceOpened + HostArchivePolicy +
+    // HostStoreAccepted handshake over its lifecycle socket.
+    let (
+        take _old_front,
+        take old_in0,
+        take old_out0,
+        take old_stop,
+        take old_job,
+    ) = arch_spawn_runner(
+        plan1.launch,
+        plan1.opening,
+        s3_net,
+        dir,
+        clock,
+        tasks,
+        telemetry,
+        93821u64,
+    )
+    let mut old_in = take old_in0
+    let mut old_out = take old_out0
+    let opened1 = arch_read_reply(mut old_in)
+    let PlaceOpened(ready1) = view opened1 else {
+        let _ = channel.try_send(old_stop, ())
+        let detail = match task.join(take old_job) {
+            Ok(Error(why)) => runner.start_text(why),
+            Ok(Ok(_)) => string.from("runner returned Ok"),
+            Error(_) => string.from("runner task failed"),
+        }
+        fail("real Runner gen 1 did not emit PlaceOpened: \(detail)")
+    }
+    if option.is_none(ready1.archive) || ready1.version != 1u64 {
+        fail("real Runner gen 1 PlaceOpened missed its archive receipt or activation 1")
+    }
+    let validated1 = launcher.place_reply(mut fx.f, old_child, clone(opened1))
+    if let Placed(_, PlaceRefused(why)) = view validated1 {
+        fail("launcher refused real Runner gen 1 PlaceOpened: \(why)")
+    }
+    let go_open1 = apply_from_launcher(mut fx, Got(take validated1))
+    if any_kill(go_open1) {
+        fail("Catalog killed real Runner gen 1 on PlaceOpened")
+    }
+    pump(mut fx, take go_open1)
+    let pending = stack_archive_decision(fx, plan1.request)
+    let proof_sig = fleet_signed_by_key(
+        rnd,
+        store.archive_policy_decision_message(pending.cut.decision),
+    )
+    let proof = store.ArchivePolicyDecisionProof(
+        decision: clone(pending.cut.decision),
+        signature: take proof_sig,
+    )
+    let before_proof = list.len(fx.asked)
+    send(mut fx, 470u64, ArchivePolicyProofAsk(clone(pending.cut.serving), clone(proof)))
+    stack_archive_refusal(fx, 470u64, "archive policy proof")
+    let mut forwarded_policy = false
+    for idx in before_proof .. list.len(fx.asked) {
+        if let Command(_, HostArchivePolicy(sent_proof)) = fx.asked[idx] {
+            arch_send_cmd(mut old_out, HostArchivePolicy(clone(sent_proof)))
+            forwarded_policy = true
+        }
+    }
+    assert(forwarded_policy)
+    let policy_reply = arch_read_reply(mut old_in)
+    let PlaceArchivePolicy(Ok(_)) = view policy_reply else {
+        fail("real Runner gen 1 did not install its archive policy decision")
+    }
+    let before_accept1 = list.len(fx.asked)
+    old_says(mut fx, old_child, take policy_reply)
+    let mut accepted1 = false
+    for idx in before_accept1 .. list.len(fx.asked) {
+        if let Command(_, HostStoreAccepted) = fx.asked[idx] {
+            arch_send_cmd(mut old_out, HostStoreAccepted)
+            accepted1 = true
+        }
+    }
+    assert(accepted1)
+    if registering(fx.h, "control") || run_gen(fx.h, "control") != Some(1u64) {
+        fail("real Runner gen 1 creation did not settle")
+    }
+    let g1 = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    let created_intent = option.unwrap(must(archive_intent(fx.h, g1.incarnation), "intent"))
+    let installed_decision = plan_bytes(stack_archive_decision(fx, created_intent.request))
+
+    // Release 2 (image_three keeping pitr_days = Some(30)): drive Describe/Snapshot/Preview/
+    // Export/Prepare/Import against REAL Runner gen 1 and real describe/prepare helpers.
+    let rel_ask = stack_archive_single_begin(fx, 740u64, Some(30u32))
+    let mut pending_reqs: List[launcher.Request] = list.new()
+    let before_rel = list.len(fx.asked)
+    send(mut fx, 480u64, take rel_ask)
+    stack_archive_refusal(fx, 480u64, "real Runner release Begin")
+    for idx in before_rel .. list.len(fx.asked) {
+        list.push(mut pending_reqs, clone(fx.asked[idx]))
+    }
+    let mut steps = 0u64
+    while steps < 64u64 {
+        steps += 1u64
+        if let Ok(Some(cur_plan)) = archive_plan(fx.h, g1.incarnation) {
+            if cur_plan.serving.serving_generation == 2u64 && option.is_none(cur_plan.signature) {
+                break
+            }
+        }
+        if list.len(pending_reqs) == 0u64 {
+            fail("release 2 stopped before requesting candidate gen 2 archive selection")
+        }
+        let req = list.remove(mut pending_reqs, 0u64)
+        let mut next_events: List[launcher.Event] = list.new()
+        match req {
+            Admit(_, a, _, _, _) => {
+                let img2 = arch_runner_image(image_three())
+                let sum2 = launcher.Summary(
+                    root_limit: ARCH_RUNNER_TASK_BYTES,
+                    old_root_limit: ARCH_RUNNER_TASK_BYTES,
+                    grants: launcher.no_grants(),
+                    bindings: list.new(),
+                    target: string.from(img2.target),
+                    n_place: ARCH_RUNNER_BYTES,
+                    gate: None,
+                    sizing: None,
+                )
+                list.push(mut next_events, Admitted(a, image_three(), take sum2, ""))
+            },
+            Assemble(a) => {
+                let img2 = arch_runner_image(image_three())
+                list.push(
+                    mut next_events,
+                    Assembled(a, image_three(), clone(img2.digest), 5u64, 6u64),
+                )
+            },
+            Start(launch) => {
+                if let ServingMode(_, _) = launch.mode {
+                    fail("candidate started before Fleet signed its archive selection")
+                }
+                let hchild = launcher.Child(
+                    group: clone(launch.group),
+                    role: launcher.role_of(launch.mode),
+                )
+                let payload = arch_helper_payload(launch, dir, clock, tasks)
+                list.push(mut next_events, Answered(clone(hchild), take payload))
+                let done_events = launcher.end(mut fx.f, hchild, Code(0i32), None)
+                for e in done_events {
+                    list.push(mut next_events, clone(e))
+                }
+            },
+            Command(_, cmd) => {
+                if let HostCutover(..) = cmd {
+                    fail("OLD received HostCutover before Fleet signed candidate's selection")
+                }
+                arch_send_cmd(mut old_out, cmd)
+                let reply = arch_read_reply(mut old_in)
+                list.push(mut next_events, Placed(clone(old_child), take reply))
+            },
+            _ => (),
+        }
+        for ev in next_events {
+            let more = apply(mut fx, Got(clone(ev)))
+            for m in more {
+                let evs = launcher.handle(mut fx.f, clone(m))
+                list.push(mut pending_reqs, clone(m))
+                for le in evs {
+                    let more2 = apply(mut fx, Got(clone(le)))
+                    for m2 in more2 {
+                        list.push(mut pending_reqs, clone(m2))
+                    }
+                }
+            }
+        }
+    }
+
+    // Fleet signs candidate gen 2's archive selection (target: Existing(store_id)).
+    let before_sel2 = list.len(fx.asked)
+    let plan2 = arch_select_signed(mut fx, rnd, "control", 490u64)
+    let cand_child = last(fx, "control")
+    assert(serving_gen(cand_child) == 2u64)
+    let expected_id = store.StoreId(hi: ready1.store_hi, lo: ready1.store_lo)
+    assert(plan2.opening.binding.target == Existing(expected_id))
+    let mut cutover_cmd: Option[runner.HostCommand] = None
+    for idx in before_sel2 .. list.len(fx.asked) {
+        if let Command(_, HostCutover(a, d, p, r)) = fx.asked[idx] {
+            cutover_cmd = Some(HostCutover(clone(a), clone(d), p, r))
+        }
+    }
+    let Some(take cut_cmd) = take cutover_cmd else {
+        fail("signed candidate selection did not emit HostCutover to OLD")
+    }
+    // Forward HostCutover to REAL Runner gen 1: it installs activation 2 on the real Store
+    // and closes its Store handle.
+    arch_send_cmd(mut old_out, take cut_cmd)
+    let cut_reply = arch_read_reply(mut old_in)
+    let PlaceCutover(_, CutInstalled(ver, _)) = view cut_reply else {
+        match view cut_reply {
+            PlaceCutover(_, CutRefused(why)) => fail("real Runner gen 1 CutRefused: \(why)"),
+            PlaceCutover(_, CutDrift) => fail("real Runner gen 1 CutDrift"),
+            PlaceCutover(_, CutUncertain) => fail("real Runner gen 1 CutUncertain"),
+            PlaceRefused(why) => fail("real Runner gen 1 PlaceRefused on cutover: \(why)"),
+            _ => fail("real Runner gen 1 did not install activation 2 on HostCutover"),
+        }
+    }
+    assert(ver == 2u64)
+    let _ = channel.try_send(old_stop, ())
+    let _ = result.unwrap(task.join(take old_job))
+
+    // Spawn REAL Runner gen 2 (CANDIDATE) with plan2.launch and plan2.opening (Existing).
+    let (
+        take _cand_front,
+        take cand_in0,
+        take cand_out0,
+        take cand_stop,
+        take cand_job,
+    ) = arch_spawn_runner(
+        plan2.launch,
+        plan2.opening,
+        s3_net,
+        dir,
+        clock,
+        tasks,
+        telemetry,
+        93822u64,
+    )
+    let mut cand_in = take cand_in0
+    let mut cand_out = take cand_out0
+    let opened2 = arch_read_reply(mut cand_in)
+    let PlaceOpened(ready2) = view opened2 else {
+        fail("real Runner candidate gen 2 did not emit PlaceOpened")
+    }
+    if ready2.version != 2u64
+        || ready2.store_hi != ready1.store_hi
+        || ready2.store_lo != ready1.store_lo
+        || option.is_none(ready2.archive) {
+        fail(
+            "real Runner candidate gen 2 PlaceOpened missed activation 2, StoreId or archive receipt",
+        )
+    }
+    // Feed real Runner gen 2's real PlaceOpened through Launcher + Catalog, then gen 1's
+    // real CutInstalled + end into Catalog.
+    let validated2 = launcher.place_reply(mut fx.f, cand_child, clone(opened2))
+    if let Placed(_, PlaceRefused(why)) = view validated2 {
+        fail("launcher refused real Runner candidate gen 2 PlaceOpened: \(why)")
+    }
+    let before_open2 = list.len(fx.asked)
+    let go_open2 = apply_from_launcher(mut fx, Got(take validated2))
+    if any_kill(go_open2) {
+        fail("Catalog killed real Runner candidate gen 2 on its real PlaceOpened")
+    }
+    pump(mut fx, take go_open2)
+    let mut accepted2 = false
+    for idx in before_open2 .. list.len(fx.asked) {
+        if let Kill(_) = fx.asked[idx] {
+            fail("Catalog killed real Runner candidate gen 2 on its real PlaceOpened")
+        }
+        if let Command(_, HostStoreAccepted) = fx.asked[idx] {
+            arch_send_cmd(mut cand_out, HostStoreAccepted)
+            accepted2 = true
+        }
+    }
+    assert(accepted2)
+    old_says(mut fx, old_child, take cut_reply)
+    finish(mut fx, old_child, Code(0i32), Some(None))
+    if run_gen(fx.h, "control") != Some(2u64) || option.is_some(cut_of(fx.h, "control")) {
+        fail("Catalog did not commit cutover to real Runner candidate gen 2")
+    }
+    let g2 = option.unwrap(must(group_row(fx.h, "control"), "group"))
+    if g2.activation != 2u64 || g2.store_id != Some((ready1.store_hi, ready1.store_lo)) {
+        fail("Catalog group row after real Runner cutover missed activation 2 or StoreId")
+    }
+    let after_intent = option.unwrap(must(archive_intent(fx.h, g2.incarnation), "intent"))
+    if plan_bytes(after_intent) != plan_bytes(created_intent)
+        || plan_bytes(stack_archive_decision(fx, created_intent.request)) != installed_decision {
+        fail("real Runner candidate open changed the archive intent or installed decision")
+    }
+    let _ = channel.try_send(cand_stop, ())
+    let _ = result.unwrap(task.join(take cand_job))
+    let _ = task.cancel_join(take s3_task)
+    result.unwrap(task.join(take peer))
+    result.unwrap(task.join(take sim))
+    result.unwrap(task.join(take streams))
+    result.unwrap(task.join(take time))
+    Ok(())
+}
