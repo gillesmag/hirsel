@@ -134,6 +134,7 @@ impl<K: Copy> TimerHeap<K> {
     }
 
     #[inline(never)]
+    #[expect(clippy::unwrap_used, reason = "a positioned timer is stored")]
     pub fn remove(&mut self, positions: &mut impl Positions<K>, key: K) {
         if let Some(position) = positions.remove_timer(key).and_then(|timer| timer.position) {
             let storage = self.active.as_mut().unwrap();
@@ -164,6 +165,7 @@ impl<K: Copy> TimerHeap<K> {
         storage.due.len()
     }
 
+    #[expect(clippy::unwrap_used, reason = "a positioned timer is stored")]
     pub fn captured(&self, index: usize) -> (K, u64) {
         self.active.as_ref().unwrap().due[index]
     }
@@ -177,6 +179,7 @@ impl<K: Copy> TimerHeap<K> {
 }
 
 impl<K: Copy> TimerStorage<K> {
+    #[expect(clippy::unwrap_used, reason = "callers remove a held index")]
     fn remove(&mut self, positions: &mut impl Positions<K>, index: usize) {
         let last = self.entries.pop().unwrap();
         if index < self.entries.len() {

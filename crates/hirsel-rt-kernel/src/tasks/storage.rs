@@ -137,6 +137,7 @@ impl<L: HomeLayout> RootHomes<L> {
         unsafe { std::ptr::read(&homes.owner) }
     }
 
+    #[expect(clippy::expect_used, reason = "an allocated shape lays out")]
     fn free(&self) {
         let (layout, _) = self.owner.shape().layout().expect("allocated root homes");
         drop(Storage {
@@ -225,11 +226,9 @@ impl Storage {
 
         let (layout, input) = extend(Layout::new::<ChildTask>(), payload.input);
         let (layout, result) = extend(layout, payload.result);
-        let storage = if spare.as_ref().is_some_and(|slot| slot.layout == layout) {
-            spare.take().unwrap()
-        } else {
-            Self::with_layout(layout)
-        };
+        let storage = spare
+            .take_if(|slot| slot.layout == layout)
+            .unwrap_or_else(|| Self::with_layout(layout));
         let at = |offset: Option<usize>, part: ValueLayout| match offset {
             // SAFETY: extend placed this nonempty payload inside the allocation.
             Some(offset) => unsafe { storage.as_ptr().add(offset) },

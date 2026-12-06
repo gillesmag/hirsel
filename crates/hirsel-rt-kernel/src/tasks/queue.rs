@@ -121,6 +121,7 @@ impl<K: Copy + Eq> ReadyQueues<K> {
             .sum()
     }
 
+    #[expect(clippy::unwrap_used, reason = "a counted queue is nonempty")]
     pub fn choose(&mut self, links: &mut impl ReadyLinks<K>, chooser: &mut TestChooser) -> K {
         if chooser.remaining == 0 {
             if self.deferred.head.is_some() {
@@ -136,6 +137,7 @@ impl<K: Copy + Eq> ReadyQueues<K> {
         selected
     }
 
+    #[expect(clippy::unreachable, reason = "a ready task is queued")]
     pub fn remove(&mut self, links: &mut impl ReadyLinks<K>, selected: K) {
         if !self.current.unlink(links, selected) && !self.deferred.unlink(links, selected) {
             unreachable!("ready task has lost its queue");

@@ -1,4 +1,10 @@
 //! Child task spawn, cancellation, retirement and join entry points.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 
 #[repr(C)]
@@ -9,6 +15,7 @@ struct Spawned {
 /// # Safety
 /// Layout is emitter-produced. Input is initialized X and moves only on success;
 /// body consumes it and initializes R only on success. Handle stays with parent.
+#[expect(clippy::unwrap_used, reason = "a spawned task has a stack")]
 unsafe fn spawn_in(
     stack: &mut Option<Stack>,
     context: *mut Context,
@@ -252,6 +259,7 @@ pub struct Join {
 /// Live handle and writable R destination; caller consumes the handle only when
 /// status is zero. On cancellation it remains owned for failure cleanup.
 #[unsafe(no_mangle)]
+#[expect(clippy::unreachable, reason = "join::<false> never parks")]
 pub unsafe extern "C" fn hirsel_core_join(
     context: *mut Context,
     task: *mut TaskHandle,

@@ -288,6 +288,7 @@ impl DirectoryRef {
 
     /// Visit live children while their dispatcher's lease is changing.
     /// This walk uses only the directory, even with every run pointer unbound.
+    #[expect(clippy::expect_used, reason = "the child list holds live keys")]
     pub(super) fn children(&self, mut visit: impl FnMut(*mut Task)) {
         let mut next = self.child_slots().and_then(|children| children.newest);
         while let Some(key) = next.filter(|key| *key != TaskKey::ROOT) {
@@ -313,6 +314,7 @@ impl DirectoryRef {
             .map_or(ptr::null_mut(), ptr::NonNull::as_ptr)
     }
 
+    #[expect(clippy::expect_used, reason = "the child list holds live keys")]
     fn older(&self, key: TaskKey) -> *mut Task {
         if key == TaskKey::ROOT {
             return ptr::null_mut();
@@ -324,6 +326,7 @@ impl DirectoryRef {
             .map_or(ptr::null_mut(), ptr::NonNull::as_ptr)
     }
 
+    #[expect(clippy::expect_used, reason = "the child list holds live keys")]
     pub(super) fn handle(&self, key: TaskKey) -> *mut TaskHandle {
         let slot = self.slot(key).expect("live child handle");
         // SAFETY: the guest owns this pinned slot until its handle is consumed.
@@ -375,6 +378,11 @@ impl MountedDirectory {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "the child list holds live keys"
+    )]
     pub fn insert(&mut self, task: *mut Task) -> TaskKey {
         let older = self.newest();
         let children = self
@@ -403,6 +411,7 @@ impl MountedDirectory {
         };
         // SAFETY: the dispatcher owns this slot exclusively through publication.
         let entry = unsafe { &mut *slot };
+        #[expect(clippy::unwrap_used, reason = "a slot reuses under 2^32 times")]
         let generation = entry
             .generation
             .map_or(NonZeroU32::MIN, |old| old.checked_add(1).unwrap());
@@ -432,6 +441,11 @@ impl MountedDirectory {
         self.resolve(key)
     }
 
+    #[expect(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "the child list holds live keys"
+    )]
     pub fn retire(&mut self, key: TaskKey) {
         let index = NonZeroU32::new(key.slot).expect("child task");
         let slot = self.child(key).expect("live child").as_ptr();
@@ -465,6 +479,11 @@ impl MountedDirectory {
 
 impl Positions<TaskKey> for MountedDirectory {
     #[inline(never)]
+    #[expect(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "the task waits on a host timer"
+    )]
     fn timer(&mut self, task: TaskKey) -> &mut Timer {
         // SAFETY: the dispatcher holds sole custody of this task and timer.
         let slot = unsafe { &mut *self.0.timer(task, true).expect("live timer").as_ptr() };
@@ -474,6 +493,7 @@ impl Positions<TaskKey> for MountedDirectory {
         timer
     }
 
+    #[expect(clippy::unreachable, reason = "the task waits on a host timer")]
     fn remove_timer(&mut self, task: TaskKey) -> Option<Timer> {
         // SAFETY: only the serial dispatcher removes this registration.
         let slot = unsafe { &mut *self.0.timer(task, false)?.as_ptr() };
@@ -535,6 +555,7 @@ impl Task {
 
     /// # Safety
     /// The caller owns the live task's scheduling turn.
+    #[expect(clippy::expect_used, reason = "the task is live in its run")]
     pub(super) unsafe fn timer_storage<'a>(task: *mut Self) -> &'a mut WaitTimer {
         unsafe {
             let timer = (*(*task).run).tasks.0.timer((*task).key, true);
@@ -544,6 +565,7 @@ impl Task {
 
     // SAFETY: the caller owns the live task's scheduling turn.
     #[inline(never)]
+    #[expect(clippy::expect_used, reason = "the task is live in its run")]
     pub(super) unsafe fn continuation(task: *mut Self) -> *mut MountedSlot {
         unsafe {
             (*(*task).run)
@@ -568,6 +590,7 @@ impl Task {
     }
 
     /// A guest task handle can join only a locally spawned child.
+    #[expect(clippy::expect_used, reason = "the task is live in its run")]
     pub(super) unsafe fn joiners(task: *mut Self) -> *mut Waiters {
         unsafe {
             let links = (*(*task).run).tasks.links((*task).key).expect("local join");
@@ -597,6 +620,7 @@ impl Waiters {
         unsafe { DirectoryRef::from_erased(self.0.directory).links(key) }
     }
 
+    #[expect(clippy::unwrap_used, reason = "queued keys are linked")]
     pub(super) unsafe fn push(queue: *mut Self, task: *mut Task) {
         // SAFETY: the active task owns the queue. An occupied queue belongs to this run.
         unsafe {
@@ -617,6 +641,7 @@ impl Waiters {
         }
     }
 
+    #[expect(clippy::unwrap_used, reason = "queued keys are linked")]
     pub(super) unsafe fn remove(task: *mut Task) {
         // SAFETY: the wait pins its queue. Removal happens before the key can retire.
         unsafe {
@@ -644,6 +669,7 @@ impl Waiters {
 
     /// # Safety
     /// The current commit holds the queue and its dispatcher throughout the wake.
+    #[expect(clippy::unwrap_used, reason = "queued keys are linked")]
     pub(crate) unsafe fn wake_all(
         queue: *mut Self,
         #[cfg(feature = "prof")] source: (super::WakeSource, *mut Task, u64),

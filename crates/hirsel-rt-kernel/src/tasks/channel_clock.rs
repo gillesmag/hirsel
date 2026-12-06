@@ -27,6 +27,7 @@ impl Arms {
         );
     }
 
+    #[expect(clippy::unwrap_used, reason = "callers fire a pending entry")]
     pub fn fire_first(&mut self) {
         let (_, target) = self.0.pop_first().unwrap();
         target.readies.push(target.token);

@@ -290,6 +290,7 @@ impl RootRun {
     /// call with its storage intact.
     /// # Safety
     /// The caller holds this run's sole scheduling turn, which owns `unit`'s spill.
+    #[expect(clippy::expect_used, reason = "a parked root waits here")]
     pub unsafe fn turn<const VACATE: bool>(
         &mut self,
         unit: &impl SpillHome,
@@ -345,6 +346,12 @@ impl RootRun {
 /// A thread-bound root keeps its dispatcher on the caller's stack through END.
 /// Only a worker that can vacate has somewhere to save a returned continuation.
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::expect_used,
+    clippy::unreachable,
+    clippy::unwrap_used,
+    reason = "a vacating root holds its unit"
+)]
 unsafe fn dispatch_root<const VACATE: bool>(
     context: *mut Context,
     homes: &RootHomes<impl HomeLayout>,
@@ -557,6 +564,7 @@ impl DirectoryRef {
 /// # Safety
 /// As for [`run_root`].
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::unreachable, reason = "a thread-bound run stays put")]
 pub unsafe fn run_root_scheduler(
     context: *mut Context,
     body: Body,
@@ -863,6 +871,7 @@ impl crate::units::HostPool {
     /// # Safety
     /// The caller pins the runner's configuration operands and code until retirement, as for
     /// `admit_entry`. The retiring callback must not wait on a worker of this pool.
+    #[expect(clippy::expect_used, reason = "a dispatched root is in a Unit")]
     pub unsafe fn admit_entry_with(
         &self,
         execution: Arc<crate::run_stop::Execution>,

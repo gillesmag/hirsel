@@ -1,5 +1,11 @@
 //! Native tasks and their pinned-fiber dispatchers. Queue links, wait state and result storage
 //! are prepaid at spawn. Only blocking or explicit checkpoints switch stacks.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use crate::abi_tasks as abi;
 #[cfg(feature = "prof")]
 use crate::prof::{self, Kind as ProfKind, Reason, WakeSource};
@@ -478,6 +484,7 @@ impl Scheduler {
         }
     }
 
+    #[expect(clippy::unreachable, reason = "the arm matched a cell timer")]
     unsafe fn disarm(&mut self, task: *mut Task) {
         // SAFETY: the serial dispatcher controls all registrations in the run.
         unsafe {

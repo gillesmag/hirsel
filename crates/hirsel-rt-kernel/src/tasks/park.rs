@@ -1,4 +1,10 @@
 //! Fiber entry, stack mount/unmount, checkpoints, TLS transitions and local parking.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::*;
 use crate::readiness::quiescence::Decision;
 
@@ -71,6 +77,7 @@ pub(super) fn leave_task_tls() {
 /// # Safety
 /// `task` is the resuming task, pinned by its run.
 #[inline(never)]
+#[expect(clippy::unwrap_used, reason = "a mounted task has a stack")]
 pub(super) unsafe fn enter_task_tls(task: *mut Task) {
     #[cfg(feature = "prof")]
     // SAFETY: the switch pins the resuming task.
@@ -90,6 +97,7 @@ pub(super) unsafe fn enter_task_tls(task: *mut Task) {
 /// a pump that readies another task sends the next wait the long way.
 /// # Safety
 /// The caller holds no commit and pins its condition across the park.
+#[expect(clippy::unreachable, reason = "a connection never deadlocks")]
 pub unsafe fn park_unit_alone(
     task: *mut Task,
     returnable: bool,
@@ -309,6 +317,7 @@ pub(super) unsafe fn mount(task: *mut Task, stack: Stack) {
 /// Take back the stack of a task that parked in the returnable form.
 /// # Safety
 /// The task has just switched out of `start` for the last time on this stack.
+#[expect(clippy::unwrap_used, reason = "a mounted task has a stack")]
 pub(super) unsafe fn unmount(task: *mut Task) -> Stack {
     // SAFETY: by the contract, nothing on the stack is live.
     unsafe {
@@ -350,6 +359,7 @@ pub(crate) unsafe fn returned<T>(word: *mut u64, value: Option<T>, parked: T) ->
     value.unwrap_or(parked)
 }
 
+#[expect(clippy::unwrap_used, reason = "a mounted task has a stack")]
 pub(super) unsafe extern "C" fn start(first: *mut u8, _: *mut u8) -> ! {
     let task = first.cast::<Task>();
     // SAFETY: start owns this fiber. The body cleans its input/temporaries;

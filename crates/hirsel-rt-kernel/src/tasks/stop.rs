@@ -1,4 +1,10 @@
 //! Generation-end wakeup and host-resource teardown for `tasks.rs` (EMB-3).
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Body, ChildTask, Scheduler, SchedulerProvider, State, Task};
 use crate::{
     Context,
@@ -292,6 +298,7 @@ pub unsafe fn switch_to_idle_exit(task: *mut Task) {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "a mounted task has a stack")]
 pub unsafe fn switch_to_task(task: *mut Task, idle: *mut *mut u8) {
     // SAFETY: task stack is mounted and pinned while the dispatcher switches in.
     unsafe {
@@ -303,6 +310,7 @@ pub unsafe fn switch_to_task(task: *mut Task, idle: *mut *mut u8) {
     }
 }
 
+#[expect(clippy::unwrap_used, reason = "a mounted task has a stack")]
 pub unsafe fn recycle_ended(run: *mut Scheduler, task: *mut Task) {
     // SAFETY: task has exited its stack and returned to the idle dispatcher.
     unsafe {

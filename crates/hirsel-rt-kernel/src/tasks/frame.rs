@@ -1,4 +1,10 @@
 //! Compiler-described homes and the operation that currently pins them.
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable
+)]
 use super::{Operation, transfer::ZeroBlock, zero_block};
 use crate::Context;
 use crate::units_lang::SendRec;
@@ -106,6 +112,7 @@ impl FrameRecord {
         unsafe { self.homes.block.release(context) }
     }
 
+    #[expect(clippy::unreachable, reason = "called only in that wait")]
     pub(super) fn operation(&self) -> *mut Operation {
         let Some(Held::Net(net)) = &self.wait else {
             unreachable!("active network wait")
@@ -114,6 +121,7 @@ impl FrameRecord {
         unsafe { (&raw mut (*net.pointer()).operation).cast() }
     }
 
+    #[expect(clippy::expect_used, reason = "a running task has a frame")]
     pub unsafe fn current() -> *mut Self {
         let task = super::current_task();
         // SAFETY: called only inside a represented root's running turn.
@@ -156,6 +164,7 @@ pub unsafe fn hold_send(context: &Context, send: SendRec) -> *mut SendRec {
 
 /// # Safety
 /// The returning call resumes the same send it previously registered.
+#[expect(clippy::unreachable, reason = "called only in that wait")]
 pub unsafe fn held_send() -> *mut SendRec {
     unsafe {
         let Some(Held::Send(send)) = &(*FrameRecord::current()).wait else {
@@ -167,6 +176,7 @@ pub unsafe fn held_send() -> *mut SendRec {
 
 /// # Safety
 /// A resumed network call owns its existing state. A fresh call has no held wait.
+#[expect(clippy::unreachable, reason = "called only in that wait")]
 pub unsafe fn held_network(context: &Context, fresh: bool) -> *mut NetHome {
     unsafe {
         let frame = FrameRecord::current();

@@ -354,6 +354,7 @@ macro_rules! provider_outcome_opt {
 /// # Safety
 /// The provider is installed; request is pinned through delivery.
 #[inline(always)]
+#[expect(clippy::unreachable, reason = "a stackful op never parks")]
 pub unsafe fn provider_operation(
     context: *mut Context,
     provider: &crate::provider::Provider,
@@ -666,6 +667,7 @@ unsafe fn returnable(
 /// the stackful form takes after its switch back. None means it parked again.
 /// # Safety
 /// The current task's operation is the one in its frame record.
+#[expect(clippy::unwrap_used, reason = "a resumed op has its frame")]
 pub unsafe fn resume_returnable(context: *mut Context) -> Option<crate::provider::Outcome> {
     // The stackful form holds this commit from its resume through delivery.
     // SAFETY: by the contract.
