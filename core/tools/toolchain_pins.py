@@ -14,18 +14,23 @@ checking that package's closure as for any package; the tool writes the bound ma
 `hirsel lock` records the pin in its workspace lock. Then the tool resolves every pin of the
 in-tree manifests in one scratch cohort, fetching through CACHE what
 HIRSEL does not vendor already, and replaces core/vendor with `hirsel vendor`'s store of that
-cohort. HIRSEL must support `lock` and `fetch` with `--libraries`. Its embedded toolchain dependency
+cohort and, as `hirsel vendor` writes them, the commit records of each in-tree workspace
+lock's git sources. HIRSEL must support `lock` and `fetch` with `--libraries`. Its embedded toolchain dependency
 table must agree with the new pins when an external package reaches them through a bundled
 package. For a repin in that graph, first fetch and vendor the direct pins in a standalone
 package, then build a refresh driver with those entries and the updated toolchain manifests.
-The vendored store holds library entries only: a commit record
-names where a copy came from, and the toolchain trusts the copy by its root alone.
+A vendored copy answers a binding by its root, and a git binding
+only with the commit record of its `git`, `rev` and `dir` (packages section 5 and GIT-12): after an
+edit of a pin's `rev`, `hirsel lock` fetches the new commit and refuses unless it packs to the
+pinned root. `hirsel fetch --locked` verifies each workspace's git sources that way before
+the tool records them from the lock.
 
 With --check, the tool writes nothing and exits non-zero naming each entry core/vendor holds,
 lacks or holds differently from the store it would write, so a regenerate on a clean tree
 is a no-op."""
 
 import argparse
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -104,8 +109,28 @@ def cohort(directory, pinned):
         f"    dependencies: [\n{bindings}    ],\n)\n")
 
 
+def records(compiler, workspace, staged):
+    """Write into `staged` the commit record of each git source `workspace`'s lock names, as
+    `hirsel vendor` writes them: `git/<sha256 of the source's spelling>` holding its root's
+    bytes. Only the lock is read, after `hirsel fetch --locked` verified each row's commit."""
+    lock = workspace / "hirsel.lock"
+    if not lock.is_file():
+        return
+    for _, row in hcfg.read(lock, "pkg_v1.Lock", compiler)["packages"]:
+        kind = row["kind"]
+        if kind["case"] != "Published" or kind["fields"]["source"]["case"] != "Git":
+            continue
+        git = kind["fields"]["source"]["fields"]
+        directory = hcfg.option(git["dir"])
+        spelling = f"git:{git['url']}#{git['rev']}" + (f"/{directory}" if directory else "")
+        record = staged / "git" / hashlib.sha256(spelling.encode()).hexdigest()
+        record.parent.mkdir(exist_ok=True)
+        record.write_bytes(bytes.fromhex(kind["fields"]["root"].removeprefix("sha256:")))
+
+
 def entries(store):
-    """Each `<2>/<62>` entry of a store directory with its content."""
+    """Each `<2>/<62>` entry and `git/<64>` commit record of a store directory with its
+    content."""
     return {path.relative_to(store).as_posix(): path.read_bytes()
             for path in sorted(store.glob("*/*"))} if store.is_dir() else {}
 
@@ -157,11 +182,11 @@ def main(argv):
             return
         # --check fetches nothing: HIRSEL embeds this tree's core/vendor, so the cohort resolves
         # offline exactly when every pin's closure is vendored, and a pin that is not fails it.
+        workspaces = [(workspace, ["--libraries", ROOT / "core"]) for workspace in (PROGRAMS, DOC_CANARY)]
+        workspaces.extend((directory, []) for directory in standalone)
         if not arguments.check:
-            for workspace in (PROGRAMS, DOC_CANARY):
-                run([compiler, "fetch", workspace, "--locked", "--libraries", ROOT / "core", *store])
-            for directory in standalone:
-                run([compiler, "fetch", directory, "--locked", *store])
+            for workspace, libraries in workspaces:
+                run([compiler, "fetch", workspace, "--locked", *libraries, *store])
         staged = scratch / "vendor" if arguments.check else VENDOR.with_name("vendor.new")
         shutil.rmtree(staged, ignore_errors=True)
         staged.mkdir()
@@ -173,6 +198,8 @@ def main(argv):
             for shard in (work / "store").iterdir():
                 if len(shard.name) == 2 and shard.is_dir():
                     shutil.copytree(shard, staged / shard.name)
+            for workspace, _ in workspaces:
+                records(compiler, workspace, staged)
         if arguments.check:
             changes = drift(staged, VENDOR)
             if changes:

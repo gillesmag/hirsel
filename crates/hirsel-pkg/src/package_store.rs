@@ -152,14 +152,20 @@ impl PackageStore {
         Ok(true)
     }
 
-    /// Whether a store entry answers a binding of `root` that declares `source`. A git source
-    /// is answered only by the commit record its verified fetch wrote (GIT-12): an entry some
-    /// other locator supplied is not a hit for it.
+    /// Whether a store or vendored entry answers a binding of `root` that declares `source`.
+    /// A git source is answered only by the commit record its verified fetch wrote, in this
+    /// store or the toolchain's vendored store (GIT-12): an entry some other locator supplied
+    /// is not a hit for it.
     pub fn supplies(&self, source: Option<&SourceLocation>, root: Root) -> io::Result<bool> {
         let Some(source @ SourceLocation::Git(_)) = source else {
             return Ok(true);
         };
-        let relative = commit_path(&source.to_string());
+        let spelling = source.to_string();
+        let digest = crate::package_content::archive_digest(spelling.as_bytes());
+        if crate::package_content::vendored_record(digest) == Some(root) {
+            return Ok(true);
+        }
+        let relative = commit_path(&spelling);
         let record = fs::read(self.path.join(&relative)).or_else(|error| {
             if let Some(cache) = &self.read_only_cache
                 && error.kind() == io::ErrorKind::NotFound

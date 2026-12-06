@@ -176,13 +176,18 @@ pub(super) fn fetch_workspace_dependencies(
         };
         if resolution.workspace.members.contains_key(id)
             || resolution.libraries.contains_key(root)
-            || crate::package_content::is_vendored(*root)
             || !visited.insert(*root)
         {
             continue;
         }
+        // A git source is held only with its commit record (GIT-12).
+        let supplied = resolution.store.supplies(source.as_ref(), *root)?;
+        if crate::package_content::is_vendored(*root) && supplied {
+            continue;
+        }
         match resolution.store.read(*root)? {
-            Entry::Present(_) => continue,
+            Entry::Present(_) if supplied => continue,
+            Entry::Present(_) => {}
             Entry::Damaged => {
                 return Err(format!("{id} {root} is damaged in the package store").into());
             }

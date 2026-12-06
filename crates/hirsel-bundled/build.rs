@@ -127,7 +127,8 @@ fn installed_row(path: &Path, installed: &[String]) -> (String, u32, Vec<Binding
 }
 
 /// Every root the toolchain's packages pin, one per published identity, each held in
-/// `core/vendor`; the vendored store's entries are embedded as `PINNED`.
+/// `core/vendor`; the vendored store's entries are embedded as `PINNED` and its commit records,
+/// by the digest of their git source's spelling, as `PINNED_RECORDS`.
 fn pinned(core: &Path, rows: &[(String, Vec<Binding>)], out: &Path, generated: &mut String) {
     let mut roots = std::collections::BTreeMap::new();
     for (package, bindings) in rows {
@@ -146,7 +147,8 @@ fn pinned(core: &Path, rows: &[(String, Vec<Binding>)], out: &Path, generated: &
     }
     let directory = core.join("vendor");
     println!("cargo:rerun-if-changed={}", directory.display());
-    let entries = vendor::read(&directory).unwrap_or_else(|error| panic!("{error}"));
+    let vendor::Vendored { entries, records } =
+        vendor::read(&directory).unwrap_or_else(|error| panic!("{error}"));
     for ((name, major), (package, root)) in &roots {
         assert!(
             entries.contains_key(root),
@@ -165,6 +167,11 @@ fn pinned(core: &Path, rows: &[(String, Vec<Binding>)], out: &Path, generated: &
             "    ({root:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/vendor/{name}\"))),"
         )
         .unwrap();
+    }
+    generated.push_str("];\n");
+    generated.push_str("pub const PINNED_RECORDS: &[([u8; 32], [u8; 32])] = &[\n");
+    for (source, root) in records {
+        writeln!(generated, "    ({source:?}, {root:?}),").unwrap();
     }
     generated.push_str("];\n");
 }

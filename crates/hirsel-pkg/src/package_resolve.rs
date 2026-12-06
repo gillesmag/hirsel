@@ -334,25 +334,27 @@ fn acquire(
                     check_identity(&id, root, &library.content.id)?;
                     continue;
                 }
-                // The toolchain's vendored copy answers a root before the store, whatever its
-                // declared source: the toolchain build checked it against its name.
+                // The toolchain's vendored copy answers a root before the store: the toolchain
+                // build checked it against its name. A fetched bundle also carries the packages
+                // its head binds by path. Each answers a declared git source only with that
+                // source's commit record (GIT-12), so an edited rev or another dir is fetched.
+                let source = declared
+                    .get(&root)
+                    .or_else(|| carried.get(&root))
+                    .map(|(_, source)| source);
                 let entry = match cached.remove(&root) {
+                    Some(_) if !store.supplies(source, root)? => Entry::Missing,
                     Some(library) => Entry::Present(library),
                     None => match crate::package_content::vendored(root) {
+                        Some(_) if !store.supplies(source, root)? => Entry::Missing,
                         Some(library) => Entry::Present(library?),
                         None => match entries.remove(&root) {
-                            Some(entry) => {
-                                let source = declared
-                                    .get(&root)
-                                    .or_else(|| carried.get(&root))
-                                    .map(|(_, source)| source);
-                                match entry? {
-                                    Entry::Present(_) if !store.supplies(source, root)? => {
-                                        Entry::Missing
-                                    }
-                                    entry => entry,
+                            Some(entry) => match entry? {
+                                Entry::Present(_) if !store.supplies(source, root)? => {
+                                    Entry::Missing
                                 }
-                            }
+                                entry => entry,
+                            },
                             None => continue,
                         },
                     },

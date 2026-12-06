@@ -40,8 +40,15 @@ fn prior_published_edges(
         check_identity(id, root, &library.content.id)?;
         return Ok(library.content.edges());
     }
+    // A root's edges are its content's, whichever source declared it: the store's or the
+    // toolchain's vendored copy answers them without a commit record.
     let stored = trial.store.read(root);
     if let Ok(Entry::Present(library)) = &stored {
+        check_identity(id, root, &library.content.id)?;
+        return Ok(library.content.edges());
+    }
+    if let Some(library) = hirsel_pkg::package_content::vendored(root) {
+        let library = library?;
         check_identity(id, root, &library.content.id)?;
         return Ok(library.content.edges());
     }

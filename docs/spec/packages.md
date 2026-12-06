@@ -306,10 +306,12 @@ refusal stops it:
    only a displaced root carried are dropped. A **pending** root is one reached and not yet decoded, and pending roots are taken
    in order of the `name@major` their edges expect, and then of root. In each round:
    1. each pending root the running toolchain vendors (a toolchain pin or what it binds,
-      below) is opened from the toolchain's vendored copy, whatever source declares it; each
-      pending root left whose store entry is present and undamaged is opened from the store.
-      For a root whose declared source is a `git` source, the store must also hold that
-      source's commit record naming the root (section 7); without it the root stays pending;
+      below) is opened from the toolchain's vendored copy; each pending root left whose store
+      entry is present and undamaged is opened from the store. A root an earlier fetch's
+      bundle carried is opened from that bundle. For a root whose declared
+      source is a `git` source, the vendored store or the store must also hold that source's
+      commit record naming the root (section 7); without it the root stays pending, so an
+      edited `rev` is always fetched and never paired with a root its commit does not pack to;
    2. each pending root left that has a declared source, a `url`, `archive`, `registry` or `git` in a
       declaration that binds it, is fetched from its lock source (section 8), the first such
       declaration in identity order of the declaring packages. Only that source is tried, and
@@ -412,14 +414,20 @@ that reaches the binder: it has a lock row with its version, root and source, it
 toolchain-supplied, and its edges take part in the diamond and accept checks of step 4 like
 any other. The toolchain vendors the `C` of each pin and of every published package it binds,
 in the repository's one vendored store, `core/vendor`, each entry named by its root in the
-store layout of section 7 and nothing else beside them. The toolchain build reads that store
-alone and refuses an entry that does not hash to its name, naming the root, and a toolchain
-or helper pin it does not hold; it embeds the entries, so step 3 opens a vendored root
-without the store and without a source, whoever binds it and under `--frozen` too: a
-toolchain is built, and an in-tree package checked, with no network.
+store layout of section 7, with the commit record of each `git` source the lock of an in-tree
+workspace the toolchain checks (`core/programs`, its helper packages and the doc canary) names,
+and nothing else beside them. The toolchain build reads that store alone and
+refuses an entry that does not hash to its name, naming the root, a record naming a root the
+store does not hold, and a toolchain or helper pin it does not hold; it embeds the entries
+and records, so step 3 opens a vendored root without the store, under `--frozen` too, for a
+binding that declares no `git` source or the `git` source a vendored record names: a
+toolchain is built, and an in-tree package checked, with no network. A binding whose `rev`
+was edited without its `root` has no record, so `hirsel lock` fetches the new commit and
+refuses unless it packs to the pinned root (GIT-12); `--offline` refuses it as absent.
 `core/tools/toolchain_pins.py HIRSEL --add PACKAGE SOURCE` binds a pin in that member's
 directory under `core/programs` with `hirsel add` (section 12), records it with
-`hirsel lock`, and rewrites `core/vendor` from every in-tree pin with `hirsel vendor`; run
+`hirsel lock`, and rewrites `core/vendor` from every in-tree pin with `hirsel vendor` and,
+after `hirsel fetch --locked` verifies each of those workspaces, the records their locks name; run
 without a package and source, it only rewrites the store. The toolchain's
 `std@1` source inventory maps each package-relative file to a module. Multiple
 files can name the same module. `std@1` binds only `core@1`. An ordinary package
@@ -895,9 +903,10 @@ source replaces the binding and prints both commits and roots. The same commit
 and root give `unchanged`. Section 5 governs version uniqueness after rebinding.
 
 **GIT-12. Offline and locked.** Apply §8 to Git as to other sources. A binding's
-root is a function of its locator: a warm store and an empty one give the same
-root or the same refusal. A store entry answers a Git binding only with the
-commit record of its `git`, `rev` and `dir` (section 7). After an edit of `rev` or
+root is a function of its locator: a warm store, an empty one and a toolchain that vendors
+the root give the same root or the same refusal. A store or vendored entry answers a Git
+binding only with the commit record of its `git`, `rev` and `dir` (section 7), so no lock is
+written that pairs a `rev` with a root its commit does not pack to. After an edit of `rev` or
 `dir` that leaves `root` as it was, every command fetches the new commit and
 refuses as `fetch mismatch` unless it packs to the pinned root, `--offline`
 refuses as `offline, absent`, and `hirsel update <alias>` binds the new commit's
@@ -1457,7 +1466,7 @@ packages between a Git revision and the working tree (section 12).
 
 | command | does |
 |---|---|
-| `hirsel lock [DIR]` | resolves the workspace and writes the lock |
+| `hirsel lock [DIR]` | resolves the workspace and writes the lock; each `git` row's root is the one its `rev` packs to, fetched when no commit record names it (GIT-12) |
 | `hirsel fetch [DIR]` | resolves the workspace and fills the store with every published root of the closure, building nothing |
 | `hirsel vendor [DIR] (--output STORE \| --archive FILE)` | exports the effective published roots to a clean workspace-local package store or to one closure archive (section 7) |
 | `hirsel vendor info [DIR] --json` | prints the closure archive's cache key, or the reason to skip the cache (section 7) |
@@ -1878,6 +1887,7 @@ give the input bytes and expected results. Each law links to its fixture owner.
 | L64 | §7, §12 | [An archive outside the workspace is put in the store and bound to it][laws_workspace] |
 | L65 | §6 | [Publish refuses a closure bound to a `file://` repository][laws_git_add] |
 | L66 | §5 | [Update under the library root rebinds only its package and keeps the toolchain member's binding; without the root it refuses the clash naming both][laws_pins] |
+| L67 | §5, GIT-12 | [A vendored root answers a Git binding only for its recorded commit: an edited rev is fetched and refused, or refused offline][laws_git_locked] |
 | PKG-UX-1 | §12 | [Member reachability, shortest paths and introducing edges][laws_plans] |
 
 [laws_pins]: ../../crates/hirsel-cli/src/package_add/laws_pins.rs

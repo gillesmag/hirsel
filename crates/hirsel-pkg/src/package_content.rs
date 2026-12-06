@@ -100,6 +100,15 @@ pub fn vendored(root: Root) -> Option<Result<Library, String>> {
     )
 }
 
+/// The root the toolchain's vendored store records for the git source whose spelling has
+/// `digest`: the root its verified fetch packed to when the store was vendored.
+pub fn vendored_record(digest: [u8; 32]) -> Option<Root> {
+    hirsel_bundled::PINNED_RECORDS
+        .iter()
+        .find(|(source, _)| *source == digest)
+        .map(|(_, root)| Root(*root))
+}
+
 /// What the toolchain supplies to packages binding `bound` through toolchain bindings: the
 /// toolchain packages they reach, and the published packages those pin with everything the
 /// pinned ones bind, from the vendored store. A toolchain binding of a pinned package reaches

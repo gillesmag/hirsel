@@ -16,7 +16,7 @@ fn package_l57_vendored_copy_hashes_to_its_pin() {
     let mut bytes = wfloor();
     law.write(&entry, &bytes);
     let read = hirsel_bundled::vendor::read(&law.path("vendor")).unwrap();
-    let (root, content) = read.iter().next().unwrap();
+    let (root, content) = read.entries.iter().next().unwrap();
     assert_eq!(hirsel_bundled::vendor::spelling(root), WFLOOR_ROOT);
     assert_eq!(*content, bytes);
 

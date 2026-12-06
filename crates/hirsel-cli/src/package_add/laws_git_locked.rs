@@ -1,4 +1,4 @@
-// Git source laws L33, L34 and L54 (packages.md section 12) over the fixture of laws_git.rs,
+// Git source laws L33, L34, L54 and L67 (packages.md section 12) over the fixture of laws_git.rs,
 // included after it.
 
 /// Every hook name githooks(5) of Git 2.43.0 lists.
@@ -301,4 +301,70 @@ fn l54_warm_and_cold_stores_agree() {
     );
     PackageLaw::pass(server.run(&law, &["check", "app", "--frozen"], "packages"));
     PackageLaw::pass(server.run(&law, &["check", "app", "--locked"], "cold"));
+}
+
+/// L67. bug: a git binding whose root the toolchain vendors is answered by the vendored copy
+/// whatever its rev, so after an edit of `rev` alone `lock` writes the new commit beside the
+/// old root (the s3 1.0.9 repin, 77c8449e) where a toolchain without that copy refuses.
+/// oracle: section 5 step 3 and GIT-12; the `fetch mismatch` and `offline, absent` refusals of
+/// section 9 written by hand, and the commit's root as `hirsel add` bound it from the commit.
+#[test]
+fn l67_a_vendored_root_answers_only_its_recorded_commit() {
+    // L59's pin: a root the toolchain vendors with no commit record for alpha.test.
+    const PINNED: &str = "sha256:a20c04d2f98ed6a62712f21fb5d07456e0ac6a7e8ab830ed159c8780796b5a9d";
+    let law = PackageLaw::new();
+    let server = GitServer::start(&law);
+    let tree = Tree::default()
+        .file("hirsel.hcfg", "pkg_v1.Workspace(members: [\"media_bits\"])\n")
+        .file(
+            "media_bits/hirsel.hcfg",
+            "pkg_v1.Package(name: \"hirsel.ai/media_bits\", version: \"1.0.0\", min_hirsel: \"0.4.4\", charge: ChargeV1, sources: [(\"media_bits.hirsel\", \"media_bits\")], dependencies: [])\n",
+        )
+        .file("media_bits/media_bits.hirsel", WRAP_V1);
+    let mut objects = Objects::default();
+    let commit = objects.commit(&tree, None, 1_700_000_000, "v1");
+    server.serve("alpha.test/media_bits", Repo::at(objects, &commit));
+    app_at(&law, "app");
+    PackageLaw::pass(server.add(
+        &law,
+        "app",
+        &[&format!(
+            "git+https://alpha.test/media_bits?dir=media_bits#{commit}"
+        )],
+    ));
+    let manifest = manifest_text(&law, "app");
+    let at = manifest.find("root: \"").expect("the binding's root") + 7;
+    let fetched = manifest[at..at + 71].to_owned();
+    assert_ne!(fetched, PINNED);
+
+    // The binding names the commit and is edited to the vendored root, as a repin that
+    // edits `rev` and leaves `root`. `packages` holds the commit's record, `cold` nothing.
+    law.write("app/hirsel.hcfg", manifest.replace(&fetched, PINNED));
+    let lock = fs::read(law.path("app/hirsel.lock")).unwrap();
+    let source = format!("git:https://alpha.test/media_bits#{commit}/media_bits");
+    for store in ["packages", "cold"] {
+        if store == "cold" {
+            empty(&law, store);
+        }
+        PackageLaw::refuse(
+            server.run(&law, &["lock", "app"], store),
+            &format!(
+                "hirsel.ai/media_bits@1: {source} holds {fetched}, but the binding pins {PINNED}"
+            ),
+        );
+        PackageLaw::refuse(
+            server.run(&law, &["lock", "app", "--offline"], store),
+            &format!(
+                "hirsel.ai/media_bits@1 {PINNED} is not in the package store, and --offline does not fetch (source {source})"
+            ),
+        );
+    }
+    assert_eq!(fs::read(law.path("app/hirsel.lock")).unwrap(), lock);
+
+    // `hirsel update media_bits` binds the commit's own root again.
+    let mut command = invocation_command(&law, "app", "update", &["media_bits"]);
+    server.route(&mut command);
+    PackageLaw::pass(result(command.output().unwrap()));
+    assert_eq!(manifest_text(&law, "app"), manifest);
+    PackageLaw::pass(server.run(&law, &["lock", "app", "--locked"], "cold"));
 }

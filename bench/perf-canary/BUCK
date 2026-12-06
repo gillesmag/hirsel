@@ -104,3 +104,4 @@ perf_board_kits()
 
 # The doc canary's pins are in-tree pins that core/vendor holds (core/tools/toolchain_pins.py).
 export_file(name = "doc-hirsel.hcfg", src = "doc/hirsel.hcfg", mode = "reference", visibility = ["root//:test-toolchain-packages"])
+export_file(name = "doc-hirsel.lock", src = "doc/hirsel.lock", mode = "reference", visibility = ["root//:test-toolchain-packages"])
