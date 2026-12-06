@@ -144,10 +144,7 @@ fn plan_edits(ledger: &mut Ledger, prefix: &Path, bin: &str) -> Result<()> {
     if on_path {
         return Ok(());
     }
-    let Some(home) = env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute())
-    else {
+    let (Some(home), Some(config)) = (hirsel_dirs::home(), hirsel_dirs::config_home()) else {
         return Ok(());
     };
     let shell = env::var_os("SHELL").map(PathBuf::from).unwrap_or_default();
@@ -158,10 +155,6 @@ fn plan_edits(ledger: &mut Ledger, prefix: &Path, bin: &str) -> Result<()> {
     let env_file = shell_quote(&display_path(&prefix.join("env")));
     let (file, line) = match shell {
         "fish" => {
-            let config = env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .unwrap_or_else(|| home.join(".config"));
             let fish = shell_quote(&display_path(&prefix.join("env.fish")));
             (
                 config.join("fish/conf.d/hirsel.fish"),
@@ -282,11 +275,8 @@ fn replace(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
 
 /// One advisory lock for startup files shared by every prefix of this user.
 fn rc_lock() -> Result<OwnedFd> {
-    let base = env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .ok_or_else(|| Failure::input("HOME", "HOME is not set"))?
+    let base = hirsel_dirs::state_home()
+        .ok_or_else(|| Failure::input("HOME", "HOME is not an absolute path"))?
         .join("hirsel");
     std::fs::create_dir_all(&base).map_err(fsx::io_failure("create shell integration lock"))?;
     let lock = open(

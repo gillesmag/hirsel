@@ -42,11 +42,7 @@ pub(super) struct Location {
 }
 
 pub(super) fn operations_dir() -> Result<PathBuf, Failure> {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".local/state")))
-        .filter(|v| v.is_absolute())
+    let state = hirsel_dirs::state_home()
         .ok_or_else(|| Failure::input("receipt", "an absolute state directory is required"))?;
     Ok(state.join("hirsel/operations"))
 }

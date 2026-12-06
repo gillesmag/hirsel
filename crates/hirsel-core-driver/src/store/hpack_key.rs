@@ -29,21 +29,12 @@ impl Key {
     /// The user's store key: `$XDG_STATE_HOME/hirsel/store.key`, else
     /// `$HOME/.local/state/hirsel/store.key`.
     pub(crate) fn user() -> io::Result<Self> {
-        let state = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|home| home.is_absolute())
-                    .map(|home| home.join(".local/state"))
-            })
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "the store key needs XDG_STATE_HOME or HOME to be an absolute path",
-                )
-            })?;
+        let state = hirsel_dirs::state_home().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "the store key needs XDG_STATE_HOME or HOME to be an absolute path",
+            )
+        })?;
         Self::at(&state.join("hirsel/store.key"))
     }
 

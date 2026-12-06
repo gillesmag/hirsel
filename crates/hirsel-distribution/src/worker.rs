@@ -117,10 +117,8 @@ fn prefix(options: &Options) -> Result<PathBuf> {
     if let Some(prefix) = &options.prefix {
         return Ok(prefix.clone());
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|home| home.is_absolute())
-        .ok_or_else(|| Failure::input("prefix", "HOME is not set; pass --prefix"))?;
+    let home = hirsel_dirs::home()
+        .ok_or_else(|| Failure::input("prefix", "HOME is not an absolute path; pass --prefix"))?;
     Ok(home.join(".hirsel"))
 }
 

@@ -116,19 +116,11 @@ fn nix(executable: &Path) -> Option<Install> {
     let store = Path::new("/nix/store");
     let name = executable.strip_prefix(store).ok()?.components().next()?;
     let object = store.join(name);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home.as_ref().map(|home| home.join(".local/state")));
     let candidates = [
-        home.map(|home| home.join(".nix-profile")),
-        state.map(|state| state.join("nix/profile")),
+        hirsel_dirs::home().map(|home| home.join(".nix-profile")),
+        hirsel_dirs::state_home().map(|state| state.join("nix/profile")),
     ];
-    for profile in candidates
-        .into_iter()
-        .flatten()
-        .filter(|path| path.is_absolute())
-    {
+    for profile in candidates.into_iter().flatten() {
         let Ok(root) = profile.canonicalize() else {
             continue;
         };

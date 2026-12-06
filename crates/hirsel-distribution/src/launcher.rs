@@ -39,7 +39,7 @@ fn home(launcher: &Path) -> Result<PathBuf> {
             {
                 Some(bin.parent()?.to_owned())
             } else {
-                env::var_os("HOME").map(|home| PathBuf::from(home).join(".hirsel"))
+                hirsel_dirs::home().map(|home| home.join(".hirsel"))
             }
         })
         .ok_or_else(|| Failure::input("home", "set HIRSEL_HOME or HOME"))?;

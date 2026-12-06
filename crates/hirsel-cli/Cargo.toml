@@ -64,6 +64,7 @@ hirsel-core-eval = { path = "../hirsel-core-eval" }
 hirsel-core-layout = { path = "../hirsel-core-layout" }
 hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compute-run"] }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
+hirsel-dirs = { path = "../hirsel-dirs" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }

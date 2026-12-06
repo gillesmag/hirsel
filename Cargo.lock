@@ -1078,6 +1078,7 @@ dependencies = [
  "hirsel-core-rt",
  "hirsel-core-syntax",
  "hirsel-data",
+ "hirsel-dirs",
  "hirsel-distribution",
  "hirsel-driver-fixtures",
  "hirsel-guard",
@@ -1302,6 +1303,7 @@ dependencies = [
  "hirsel-core-syntax",
  "hirsel-cranelift",
  "hirsel-data",
+ "hirsel-dirs",
  "hirsel-driver-fixtures",
  "hirsel-guard",
  "hirsel-host-tools",
@@ -1564,6 +1566,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hirsel-dirs"
+version = "0.1.0"
+dependencies = [
+ "hirsel-guard",
+]
+
+[[package]]
 name = "hirsel-distribution"
 version = "0.1.0"
 dependencies = [
@@ -1571,6 +1580,7 @@ dependencies = [
  "flate2",
  "hirsel-cli-args",
  "hirsel-config-schema",
+ "hirsel-dirs",
  "hirsel-guard",
  "hirsel-http",
  "hirsel-launch",
@@ -1801,6 +1811,7 @@ dependencies = [
  "hirsel-core-resolve",
  "hirsel-core-syntax",
  "hirsel-data",
+ "hirsel-dirs",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-http",

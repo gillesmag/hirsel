@@ -61,6 +61,7 @@ hirsel-core-contained = { path = "../hirsel-core-contained", features = ["compil
 hirsel-cranelift = { path = "../hirsel-cranelift" }
 hirsel-llvm-lazy = { path = "../hirsel-llvm-lazy" }
 hirsel-intern = { path = "../hirsel-intern" }
+hirsel-dirs = { path = "../hirsel-dirs" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-zstd = { path = "../hirsel-zstd" }
 libc = { version = "0.2", default-features = false }

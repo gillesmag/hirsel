@@ -4,16 +4,8 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
-fn absolute(var: &str) -> Option<PathBuf> {
-    std::env::var_os(var)
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-}
-
 pub fn path() -> Option<PathBuf> {
-    absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
-        .map(|base| base.join("hirsel/config.hcfg"))
+    hirsel_dirs::config_home().map(|base| base.join("hirsel/config.hcfg"))
 }
 
 pub fn decode(input: impl io::Read) -> Result<user_v1::Config, String> {
@@ -47,8 +39,7 @@ pub struct CacheRoot(PathBuf);
 
 impl CacheRoot {
     pub fn get() -> io::Result<Self> {
-        absolute("XDG_CACHE_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+        hirsel_dirs::cache_home()
             .map(|base| Self(base.join("hirsel")))
             .ok_or_else(|| {
                 io::Error::new(

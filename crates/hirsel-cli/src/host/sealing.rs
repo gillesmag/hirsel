@@ -60,13 +60,11 @@ fn uid_mismatch_refusal(
 }
 
 fn directory_for_uid(create: bool, config: Option<&Path>, uid: u32) -> io::Result<PathBuf> {
-    let base = config
-        .map(Path::to_owned)
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .filter(|p| p.is_absolute())
-        .ok_or_else(refused)?;
+    let base = match config {
+        Some(config) if config.is_absolute() => config.to_owned(),
+        Some(_) => return Err(refused()),
+        None => hirsel_dirs::config_home().ok_or_else(refused)?,
+    };
     let dir = base.join("hirsel-sealing");
     if create && !dir.try_exists()? {
         fs::DirBuilder::new()
