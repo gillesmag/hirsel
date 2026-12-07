@@ -1,0 +1,22 @@
+// LANG-14: only locally owned handles whose payloads meet the capture condition.
+// expect: refuse LANG-14 at 8:48
+// expect: refuse LANG-14 at 12:40
+// expect: refuse LANG-14 at 16:45
+resource type Finalized: send { n: u64 } drop(f) { fail("finalizer") }
+
+fn queued_finalizer(take rx: Receiver[Finalized]) {
+    let _ = fn() { let _ = channel.try_receive(rx) }
+}
+
+fn hidden_grant(take h: Latest[Dir]) {
+    let _ = fn() { let _ = latest.read(h) }
+}
+
+fn borrowed_end(tx: Sender[u64]) {
+    let _ = fn() { let _ = channel.try_send(tx, 1u64) }
+}
+
+// The erased callable could hold a communication resource, which a Cell forbids.
+fn cell(c: Cell[own[send] fn()]) {}
+// expect: refuse MEM-29 at 20:17
+// expect: compared MEM-29 at 20:17 | own[send] fn() -> () | no resource, capability, view, scoped value or region reference

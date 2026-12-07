@@ -36,6 +36,7 @@
 // expect: run region_view() = 30
 // expect: run child(1) = 8
 // expect: run handle(1) = 10
+// expect: run communication_captures(1) = 42
 type Pair: shareable + send {
     a: u64,
     b: u64
@@ -321,9 +322,51 @@ fn handle(tasks: Tasks) -> u64 waits {
     f(0) + f(2) + f(5)
 }
 
+type Publication: send {
+    head: Latest[u64],
+    out: Sender[u64],
+}
+
+fn read_publication(n: u64) -> u64 {
+    n
+}
+
+// The child owns both moved ends, one through an aggregate. After it cleans the
+// closure, the parent sees both channel directions closed, and its own Latest
+// handle still reads the publication.
+fn communication_captures(tasks: Tasks) -> u64 waits {
+    let head = latest.new(arc.new(1u64))
+    let (tx, rx): (Sender[u64], Receiver[u64]) = channel.new(1)
+    let (input, inbox): (Sender[u64], Receiver[u64]) = channel.new(2)
+    result.unwrap(channel.try_send(input, 42u64))
+    result.unwrap(channel.try_send(input, 99u64))
+    let publication = Publication(head: latest.handle(head), out: take tx)
+    let callback: own[send] fn() = fn() {
+        let n = result.unwrap(channel.try_receive(inbox))
+        latest.publish(publication.head, arc.new(n))
+        result.unwrap(channel.try_send(publication.out, n))
+    }
+    let worker = task.spawn(
+        tasks,
+        bytes 4096,
+        take callback,
+        fn(take f: own[send] fn()) {
+            f()
+        },
+    )
+    result.unwrap(task.join(take worker))
+    let received = result.unwrap(channel.try_receive(rx))
+    let published = read_publication(latest.read(head))
+    match (channel.try_receive(rx), channel.try_send(input, 100u64)) {
+        (Error(Closed), Error(Closed(100))) if published == received => received,
+        _ => 0,
+    }
+}
+
 pub fn main(tasks: Tasks) -> Result[(), Exit] waits {
     if child(tasks) == 8
         && handle(tasks) == 10
+        && communication_captures(tasks) == 42
         && guard() == 12
         && nested_pattern() == 46
         && propagate() == 109

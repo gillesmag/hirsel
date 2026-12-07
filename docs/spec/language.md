@@ -616,8 +616,9 @@ A parameter's mode is unmarked, `mut`, `take` or `bytes`, so a function with a `
 parameter has a callable type such as `fn(bytes u64) -> u64`. Calling a callable never
 consumes it and follows the modes of a direct call, `bytes e` included
 ([OWN-7](ownership.md#own-7-parameter-modes)). Any call through a callable may allocate. Cleaning an owning closure
-cleans its captures, which hold no resource (LANG-14), so it runs no finalizer and admits
-nothing ([FAIL-13](failure.md#fail-13-mechanical-release)).
+cleans its captures, including any communication handles allowed by LANG-14. That cleanup
+is mechanical: it runs no user finalizer and admits nothing
+([FAIL-13](failure.md#fail-13-mechanical-release)).
 
 ```hirsel
 fn apply(f: fn(u64) -> u64, x: u64) -> u64 { f(x) }
@@ -661,15 +662,19 @@ environment admission raises the failure `Capacity` ([MEM-21](budgets.md#mem-21-
 before any capture is moved, and the captures stay in their slots for the failure's cleanup
 ([T1.2](ownership.md#own-26-the-transition-table)). Its body reads captures as views and
 cannot move, assign or lend them `mut`. An owning closure may capture only a value whose
-type holds no resource, no capability, no view, no scoped value and no region reference at
-any depth, as its type
-summary records ([OWN-2](ownership.md#own-2-type-summaries)): plain values other than
-capabilities, own values, counted holders of such values, and nothing whose summary may
-hold a capability, such as a type parameter or `Wrap[T]` for `type Wrap[T: plain] { item: T }`,
-unless its bounds include `inert` or `codec`, which implies it
-([OWN-4](ownership.md#own-4-bounds)): `T: inert` and `Wrap[T]` for `T: codec` may be captured. Resources and capabilities reach a closure as call arguments. The environment
-holds the captures in the order the body first names them, and cleaning it cleans them in
-reverse.
+type summary ([OWN-2](ownership.md#own-2-type-summaries)) holds no capability, view,
+scoped value, region reference, raw handle or resource other than `Latest`, `Sender` and
+`Receiver`, at any depth. The check includes the handles' payload types: a `Latest`
+must not expose a grant through `latest.read`, and cleaning a `Receiver` must not run a
+queued item's user finalizer ([CONC-9](tasks.md#conc-9-queue-drop)). The handles move into
+the environment like other non-copyable captures; a borrowed handle cannot be captured.
+The callable type does not name its environment, so both `own fn` and `own[send] fn` may
+hold communication resources in their type summaries. Other resources and capabilities
+reach a closure as call arguments. A type parameter, or `Wrap[T]` for
+`type Wrap[T: plain] { item: T }`, may hold a capability unless its bounds exclude it;
+`T: inert` and `Wrap[T]` for `T: codec` may be captured
+([OWN-4](ownership.md#own-4-bounds)). The environment holds the captures in the order the
+body first names them, and cleaning it cleans them in reverse.
 
 ```hirsel
 fn counter(take base: List[u64]) -> own fn(u64) -> u64 {

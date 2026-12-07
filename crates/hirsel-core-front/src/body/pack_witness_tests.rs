@@ -301,8 +301,8 @@ fn held_resource_is_refused_like_sibling_resources() {
             _ => 0,
         };
         assert!(
-            decl.summary.holds & expected_bit == expected_bit,
-            "role {role:?} ({}) has kind {:?} but holds={:#x} is missing {expected_bit:#x}",
+            expected_bit == 0 || decl.summary.holds & expected_bit != 0,
+            "role {role:?} ({}) has kind {:?} but holds={:#x} is missing category {expected_bit:#x}",
             decl.path,
             role.kind(),
             decl.summary.holds,

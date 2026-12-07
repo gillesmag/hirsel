@@ -1617,10 +1617,17 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             self.refuse("MEM-4", n, "a Writer is never captured");
         } else if owning {
             if self.capture_holds(original.ty)
-                & (crate::H_RESOURCE | crate::H_CAPABILITY | crate::H_SCOPED | crate::H_REGION)
+                & (crate::decls::H_OTHER_RESOURCE
+                    | crate::H_CAPABILITY
+                    | crate::H_SCOPED
+                    | crate::H_REGION)
                 != 0
             {
-                self.refuse("LANG-14",n,"an owning closure capture holds a resource, capability, scoped value or region reference");
+                self.refuse(
+                    "LANG-14",
+                    n,
+                    "an owning closure capture holds a resource other than Latest, Sender or Receiver, a capability, a scoped value or a region reference",
+                );
             } else if !self.copies(original.ty)
                 && matches!(
                     original.origin,
@@ -1787,20 +1794,6 @@ impl<'c, 'a> Cx<'c, 'a, '_> {
             return false;
         }
         true
-    }
-    pub(super) fn capture_holds(&self, ty: TyId) -> u8 {
-        // MEM-17: a clone body runs only for a value whose clone passed this check,
-        // so its parameters hold no resource, scoped value or opaque value.
-        let cloned = if self.fd.clone_of.is_some() {
-            !(crate::H_RESOURCE | crate::H_SCOPED | crate::H_OPAQUE)
-        } else {
-            !0
-        };
-        let params = &self.params;
-        let mut read = crate::decls::Params(|i: u32| {
-            crate::param_holds(params.get(i as usize).copied().unwrap_or(0)) & cloned
-        });
-        crate::decls::holds_of(&self.p.decls, &self.t, ty, &mut read)
     }
     fn capture_address(&mut self, slot: u32, n: NodeId) -> Option<ValueId> {
         let var = self.var(slot);
