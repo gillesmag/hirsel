@@ -27,8 +27,7 @@ fn compact(text: &str) -> String {
     out
 }
 
-/// What `hirsel fmt --data` writes for `text`: the oracle for every manifest `add` and `update`
-/// write.
+/// What `hirsel fmt --data` writes for `text`, the oracle for new dependency rows.
 fn fmt_data(text: &str) -> String {
     use hirsel_core_syntax::{ParseMode, Symbols, format_verified, parse_bytes};
     let mut symbols = Symbols::default();

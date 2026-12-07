@@ -2309,9 +2309,10 @@ default branch's tip), a repository on this machine at a full commit id,
 package directory), a `.hpkg` path (inside the workspace bound by its path, outside it put in
 the package store and bound to the store), a `sha256:` root already in the package store, a toolchain
 `NAME@MAJOR` (a bare name), a listed member's directory, or a scoped registry name with optional major or exact version.
-`hirsel add --help` and every refused `SOURCE` list these forms with one example each. The
-edited manifest is written in `hirsel fmt --data` layout with its comments kept
-([HCFG editing](hcfg.md#editing)). `add` never moves a root already
+`hirsel add --help` and every refused `SOURCE` list these forms with one example each.
+New dependency rows use the `hirsel fmt --data` layout. Rebinding an existing row
+preserves the bytes outside the edited values ([HCFG editing](hcfg.md#editing)).
+`add` never moves a root already
 bound to the same source; that is `hirsel update`<!-- doc-ref: planned -->. `--workspace` declares it in the root's
 workspace's dependency table and binds the member with `Inherit`. It verifies any archive and
 resolves the workspace before publishing the manifest. `--plan` reports the proposed bindings,

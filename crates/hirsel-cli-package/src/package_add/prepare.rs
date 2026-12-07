@@ -163,6 +163,15 @@ pub(super) fn binding(
     // Every add writes the binding's ceiling as exactly the `--allow` set; a toolchain
     // binding has none.
     let ceiling = (!matches!(edge, Edge::Toolchain)).then_some(options.allow);
+    let edit_ceiling = |previous: Option<&Dependency>| {
+        ceiling.filter(|mask| {
+            !matches!(
+                (previous, &edge),
+                (Some(Dependency::Published(_, _, _, old)), Edge::Published(..))
+                    | (Some(Dependency::Member(_, _, old)), Edge::Member) if old == mask
+            )
+        })
+    };
     let mut writes = Vec::new();
     let (updated, previous_root, needs_package);
     if let Some(shared) = &shared {
@@ -235,7 +244,7 @@ pub(super) fn binding(
                     alias,
                     &id,
                     &edit::form(path.as_deref(), root, locator.as_ref()),
-                    ceiling,
+                    edit_ceiling(entry),
                     root_package,
                 )?
                 .into_bytes()
@@ -319,7 +328,7 @@ pub(super) fn binding(
                     alias,
                     &id,
                     &edit::form(path.as_deref(), root, declared.as_ref()),
-                    ceiling,
+                    edit_ceiling(prior),
                 )?
                 .into_bytes()
                 .into(),

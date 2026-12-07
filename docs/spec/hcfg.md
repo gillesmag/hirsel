@@ -277,11 +277,11 @@ be read gives `data.unavailable`.
 
 ## Editing
 
-A command that edits a manifest (`hirsel add`, `hirsel update`) changes only the edited
-values and keeps every comment, then writes the file in the data formatter's layout: the
-written bytes are what `hirsel fmt --data` writes for the edited file. A new map entry goes
-in sorted position if the existing map is sorted and at the end otherwise. [Data
-editor][data-editor].
+A command that changes an existing dependency binding preserves the bytes outside the
+edited values. When `hirsel add` writes a new dependency or `hirsel update` changes the
+root's selections, the edited file uses the `hirsel fmt --data` layout and keeps every
+comment. A new map entry goes in sorted position if the existing map is sorted and at
+the end otherwise. [Data editor][data-editor].
 
 ## Project and workspace manifests
 
