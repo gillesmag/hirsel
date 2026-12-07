@@ -104,6 +104,8 @@ impl VerifiedRelease {
             status,
             stdout: report.stdout,
             stderr,
+            timed_out: false,
+            wall_time: std::time::Duration::ZERO,
             outcome_record: None,
         })
     }

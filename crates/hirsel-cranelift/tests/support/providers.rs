@@ -516,20 +516,8 @@ fn every_host_row_preserves_c_fields_and_status() {
                 injection: None,
                 step_limit: None,
                 report: eval::Report {
-                    steps: 0,
-                    step_floor: 0,
-                    step_refusal: None,
                     outcome,
-                    used: 0,
-                    peak_reserved: 0, // This independent fixture specifies outcomes/ledger, not its high water.
-                    trace: vec![],
-                    admissions: 0,
-                    stdout: vec![],
-                    stderr: vec![],
-                    sites: vec![],
-                    details: vec![],
-                    heads: vec![],
-                    events: vec![],
+                    ..Default::default()
                 },
                 matrix: Some((op, failing)),
             });

@@ -103,6 +103,7 @@ enum Reply<'m> {
     Ended(Box<Machine<'m>>, Option<(X<Vec<u64>>, Vec<Cause>)>),
     Panicked(Box<dyn std::any::Any + Send>),
     Stopped(Box<Machine<'m>>, &'static str),
+    TimedOut(Box<Machine<'m>>),
 }
 /// The unwind payload of a torn-down task.
 struct Teardown;
@@ -313,7 +314,7 @@ pub(super) fn run_world(
         notices: VecDeque::new(),
     });
     mach.host.sched.ready.push_back(0);
-    let (mut mach, outcome, chain) = drive(mach, input.process_entry);
+    let (mut mach, outcome, chain, timed_out) = drive(mach, input.process_entry);
     if let (Some((show, text)), Some(at), Outcome::Returned(_)) =
         (input.error_text.take(), destination, &outcome)
         && let Some(dest) = signature.dest
@@ -379,6 +380,7 @@ pub(super) fn run_world(
     };
     let report = Report {
         outcome,
+        timed_out,
         steps: mach.steps,
         step_floor: mach.step_floor,
         step_refusal: mach.step_refusal,
@@ -399,10 +401,16 @@ pub(super) fn run_world(
 /// Run the root and every task it spawns to the root's end, by the native default
 /// scheduler's turns: pop the head of the ready queue (the poll queue when it is
 /// empty) and run that task until it waits, polls past its turn, or ends.
-fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, Vec<Cause>) {
+fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, Vec<Cause>, bool) {
     let mut fibers = Fibers(Vec::new());
     let mut baton = Box::new(mach);
     loop {
+        if baton
+            .wall_deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            return (baton, Outcome::Stopped("TimedOut"), Vec::new(), true);
+        }
         baton.host.sched.take_wakes(baton.host.world.clock);
         baton.publish_shared_notes();
         let s = &mut baton.host.sched;
@@ -425,7 +433,7 @@ fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, 
                 .world
                 .stderr
                 .extend_from_slice(b"run stop: Deadlock\n");
-            return (baton, Outcome::Stopped("Deadlock"), Vec::new());
+            return (baton, Outcome::Stopped("Deadlock"), Vec::new(), false);
         };
         s.current = k;
         s.tasks[k].state = State::Running;
@@ -441,7 +449,7 @@ fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, 
                     .world
                     .stderr
                     .extend_from_slice(b"run stop: HostMemory\n");
-                return (baton, Outcome::Stopped("HostMemory"), Vec::new());
+                return (baton, Outcome::Stopped("HostMemory"), Vec::new(), false);
             };
             fibers.0[k] = Some(fiber);
         }
@@ -463,7 +471,7 @@ fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, 
                         Ok(r) => Outcome::Returned(r),
                         Err(_) => Outcome::Failed(chain.iter().map(|c| c.kind.into()).collect()),
                     };
-                    return (baton, outcome, chain);
+                    return (baton, outcome, chain, false);
                 }
             }
             Reply::Stopped(mut machine, reason) => {
@@ -472,7 +480,10 @@ fn drive(mach: Machine<'_>, process_entry: bool) -> (Box<Machine<'_>>, Outcome, 
                     .world
                     .stderr
                     .extend_from_slice(format!("run stop: {reason}\n").as_bytes());
-                return (machine, Outcome::Stopped(reason), Vec::new());
+                return (machine, Outcome::Stopped(reason), Vec::new(), false);
+            }
+            Reply::TimedOut(machine) => {
+                return (machine, Outcome::Stopped("TimedOut"), Vec::new(), true);
             }
             // The panicking task's machine is gone with its frames; dropping
             // `fibers` unwinds every other task before the panic goes on.
@@ -522,6 +533,10 @@ unsafe fn task_body(p: *mut Fiber<'static>) {
             let reason = payload.downcast::<RunStop>().unwrap().0;
             mach.host.links[k] = None;
             Reply::Stopped(mach, reason)
+        }
+        Err(payload) if payload.is::<TimedOut>() => {
+            mach.host.links[k] = None;
+            Reply::TimedOut(mach)
         }
         Err(payload) => Reply::Panicked(payload),
     };
@@ -584,6 +599,7 @@ impl<'m> Machine<'m> {
             glue_entry: 0,
             admissions: 0,
             instructions: 0,
+            wall_deadline: None,
             owed: 0,
             steps: 0,
             step_floor: 0,

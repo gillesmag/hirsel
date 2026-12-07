@@ -205,7 +205,7 @@ impl Unit {
                 let options = options?;
                 let product = product.expect("unstaged test unit holds checked product");
                 if self.engine == Engine::Eval {
-                    return done(evaluate(product, test, &options)?);
+                    return done(evaluate(product, test, &options, cx.timeout)?);
                 }
                 if let Some(tape) = cx.replay_tape {
                     let spec = super::TestProduct(product)
@@ -399,19 +399,25 @@ fn evaluate(
     product: &CheckProduct,
     test: &DefPath,
     options: &NativeOptions,
+    timeout: Option<Duration>,
 ) -> Result<TestOutcome, NativeStop> {
     use std::os::unix::process::ExitStatusExt;
-    let started = std::time::Instant::now();
-    let run = product.evaluate_test(test, options)?;
+    let run = product.evaluate_test(test, options, timeout)?;
+    let status = if run.timed_out {
+        // Match native `child.kill()` on timeout: non-success with `code() == None`.
+        std::process::ExitStatus::from_raw(libc::SIGKILL)
+    } else {
+        std::process::ExitStatus::from_raw(run.status << 8)
+    };
     Ok(TestOutcome {
         definition: test.clone(),
         output: std::process::Output {
-            status: std::process::ExitStatus::from_raw(run.status << 8),
+            status,
             stdout: run.stdout,
             stderr: run.stderr,
         },
-        timed_out: false,
-        wall_time: started.elapsed(),
+        timed_out: run.timed_out,
+        wall_time: run.wall_time,
         corpus: None,
         laws: Default::default(),
         coverage: RunCoverage::Unobserved("evaluated".into()),

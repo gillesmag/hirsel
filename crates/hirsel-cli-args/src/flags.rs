@@ -179,7 +179,7 @@ flags! {
     TestExact ["--exact"] "DEFINITION" => "Select a full test definition path (<package>@<major>/<module>/<definition>). Repeat to select more tests. Conflicts with --filter.";
     TestJobs ["-j"] "N" => "Run up to N isolated test children at once. Defaults to the number of CPUs in the process affinity mask.";
     LinkOnly ["--link-only"] => "Link each selected test without running it. Check Mach-O structure for Darwin.";
-    TestTimeout ["--test-timeout"] "SECONDS" => "Bound each native test's execution, excluding build time. Unavailable when any selected backend is eval.";
+    TestTimeout ["--test-timeout"] "SECONDS" => "Bound each test's execution, excluding build time.";
     Rerun ["--rerun"] => "Execute every selected test, reusing no recorded pass.";
     TestRemote ["--remote"] "HTTPS_URL" => "Run tests on an authenticated target runner. Unavailable capacity exits 75.";
     TestFixture ["--fixture"] "NAME=DIR" => "Bind a read-only test fixture directory to NAME.";

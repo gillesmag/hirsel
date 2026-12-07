@@ -8,11 +8,15 @@ use hirsel_core_ids::DefPath;
 use hirsel_core_ir::Identity;
 use hirsel_core_layout::{Layout, case_of};
 
-/// What an evaluated test ended with: its PROG-3 status, streams, and typed outcome record.
+/// What an evaluated test ended with: its PROG-3 status, streams, timeout
+/// flag, execution wall time (excluding check and lowering), and typed outcome
+/// record.
 pub struct Evaluated {
     pub status: i32,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub timed_out: bool,
+    pub wall_time: std::time::Duration,
     pub outcome_record: Option<Vec<u8>>,
 }
 
@@ -30,11 +34,13 @@ const MODEL_GRANTS: [(&str, &str); 3] = [
 impl CheckProduct {
     /// Run `test` on the evaluator with `options`' root limit, instance limit
     /// and grants. A parameter the model world has no capability for, or one
-    /// `options` does not grant, stops the run before it starts.
+    /// `options` does not grant, stops the run before it starts. `timeout`
+    /// bounds execution wall-clock time only, excluding check and lowering.
     pub fn evaluate_test(
         &self,
         test: &DefPath,
         options: &NativeOptions,
+        timeout: Option<std::time::Duration>,
     ) -> Result<Evaluated, NativeStop> {
         let stop = |reason: &dyn std::fmt::Display| NativeStop::Entry(reason.to_string());
         let decl = self.entry_decl(test)?;
@@ -84,8 +90,10 @@ impl CheckProduct {
         let mut error_text = None;
         let signature = &module.signatures[module.functions[function.index()].signature.index()];
         let handles = vec![0; signature.params.len()];
+        let started = std::time::Instant::now();
+        let deadline = timeout.map(|timeout| started + timeout);
         let report = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            hirsel_core_eval::run_entry(
+            hirsel_core_eval::run_entry_with_deadline(
                 &module,
                 function,
                 &handles,
@@ -98,6 +106,7 @@ impl CheckProduct {
                 &sites,
                 None,
                 abi.error_text.as_ref().map(|show| (show, &mut error_text)),
+                deadline,
             )
             .0
         }))
@@ -109,6 +118,17 @@ impl CheckProduct {
                 .unwrap_or("a fault without a message");
             stop(&format_args!("evaluator fault: {message}"))
         })?;
+        let wall_time = started.elapsed();
+        if report.timed_out {
+            return Ok(Evaluated {
+                status: 0,
+                stdout: report.stdout,
+                stderr: report.stderr,
+                timed_out: true,
+                wall_time,
+                outcome_record: None,
+            });
+        }
         let mut stderr = report.stderr;
         let mut outcome_record = None;
         let status = match report.outcome {
@@ -181,6 +201,8 @@ impl CheckProduct {
             status,
             stdout: report.stdout,
             stderr,
+            timed_out: false,
+            wall_time,
             outcome_record,
         })
     }

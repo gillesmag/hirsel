@@ -1806,8 +1806,8 @@ user on one host whose passes are `Local` (T0) and never shared across trust
 tiers. By default it is `hirsel/store` under the user's cache directory.
 `--no-cache-write` reads recorded and received passes but writes none: no pass
 record, no dispute and no upload, as an untrusted runner should.
-`--rerun` executes the selected tests. `--test-timeout` bounds native child
-execution. It is unavailable when any selected backend is `eval`.
+`--rerun` executes the selected tests. `--test-timeout` bounds each test's
+execution, excluding build time, on both native engines and `eval`.
 
 The terminal report ends with one summary of the test run rows. Each row counts
 once as passed, failed, timed out, cached or not run. A stopped run counts as failed,
@@ -1874,8 +1874,10 @@ engine; an evaluated run records none.
 
 Modes that record, replay or report one engine's run are refused with several engines
 or with `eval`: `--replay`, `--debug`, `--laws`, the coverage options,
-`--property-corpus`, `--explain` and `--emulator`. `eval` also refuses `--sim`, `--seed`, `--seeds` and
-`--test-timeout`, and `--link-only` takes one native engine.
+`--property-corpus`, `--explain` and `--emulator`. `eval` also refuses `--sim`, `--seed` and
+`--seeds`, and `--link-only` takes one native engine. `--test-timeout` bounds each
+evaluated run's wall-clock execution time, excluding checking and lowering, and
+reports the same `timed_out` verdict as native engines.
 
 ### Test failures
 

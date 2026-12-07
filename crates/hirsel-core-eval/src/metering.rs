@@ -66,6 +66,47 @@ pub fn run_entry(
     )
 }
 
+/// As [`run_entry`], stopping with `Report::timed_out` once `wall_deadline` passes.
+#[allow(clippy::too_many_arguments)]
+pub fn run_entry_with_deadline(
+    m: &Module,
+    f: FuncId,
+    args: &[u64],
+    limit: u64,
+    nans: Nans,
+    destination: Option<&mut [u8]>,
+    instructions: u64,
+    revisions: &Revisions,
+    events: bool,
+    sites: &[u64],
+    launch: Option<&hirsel_core_ids::launch::Metadata>,
+    error_text: Option<ErrorText<'_>>,
+    wall_deadline: Option<std::time::Instant>,
+) -> (Report, Checked) {
+    run_world(
+        m,
+        f,
+        args,
+        limit,
+        WorldInput {
+            core: Core {
+                nans,
+                instructions,
+                wall_deadline,
+                sites,
+                ..Core::default()
+            },
+            destination,
+            revisions: Some(revisions),
+            events,
+            process_entry: true,
+            launch,
+            error_text,
+            ..WorldInput::default()
+        },
+    )
+}
+
 /// Run an entry with the contract differential's metering observation.
 #[allow(clippy::too_many_arguments)]
 pub fn run_entry_with_meter(
@@ -224,6 +265,7 @@ impl Default for Report {
     fn default() -> Self {
         Self {
             outcome: Outcome::Returned(Vec::new()),
+            timed_out: false,
             steps: 0,
             step_floor: 0,
             step_refusal: None,

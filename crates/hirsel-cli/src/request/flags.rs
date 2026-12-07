@@ -511,14 +511,10 @@ impl CompilerFlags {
             (eval && self.test_sim, "--sim"),
             (eval && self.test_seeds.is_some(), "--seeds"),
             (eval && self.test_seed.is_some(), "--seed"),
-            (eval && self.test_timeout.is_some(), "--test-timeout"),
         ]
         .into_iter()
         .find_map(|(given, flag)| given.then_some(flag));
         match conflict {
-            Some("--test-timeout") => Err(
-                "test: --test-timeout requires native test backends. Remove --test-timeout to use eval, or select only native backends to keep the timeout.".into(),
-            ),
             Some(flag) if eval => Err(format!("test: --backend eval cannot take {flag}")),
             Some(flag) => Err(format!("test: several engines cannot take {flag}")),
             None => Ok(()),
@@ -800,4 +796,28 @@ pub(super) fn place_root(
         ])?;
     }
     Ok(default_place_root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_timeout_is_accepted_with_eval_and_mixed_backends() {
+        for backend in ["eval", "eval,cranelift", "cranelift,eval"] {
+            let flags = CompilerFlags::read(
+                vec![
+                    Opt::TestBackend(backend.into()),
+                    Opt::TestTimeout("300".into()),
+                ],
+                "test",
+            )
+            .unwrap_or_else(|e| panic!("backend {backend} rejected --test-timeout: {e}"));
+            assert_eq!(flags.test_timeout, Some(Duration::from_secs(300)));
+        }
+        let err = CompilerFlags::read(vec![Opt::TestBackend("eval".into()), Opt::Sim], "test")
+            .err()
+            .expect("eval must still refuse --sim");
+        assert!(err.to_string().contains("--sim"), "{err}");
+    }
 }

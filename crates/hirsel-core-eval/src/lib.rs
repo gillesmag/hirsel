@@ -37,7 +37,7 @@ mod memory;
 mod metering;
 pub use metering::{
     CompilerGrant, EntryObservations, StepMeter, run_args, run_args_with_meter, run_entry,
-    run_entry_with_grants, run_entry_with_meter, run_injected,
+    run_entry_with_deadline, run_entry_with_grants, run_entry_with_meter, run_injected,
 };
 mod flat;
 mod footprint;
@@ -148,6 +148,8 @@ pub enum Outcome<S = &'static str> {
 
 pub struct Report {
     pub outcome: Outcome,
+    /// The run reached its host wall-clock deadline (`--test-timeout`).
+    pub timed_out: bool,
     /// Successful step charges across every task in the run.
     pub steps: u64,
     /// Loop iterations and recursive entries observed while a bound was current.
@@ -249,6 +251,8 @@ enum Stop {
 type X<T> = Result<T, Stop>;
 
 struct RunStop(&'static str);
+/// Unwind marker for a host wall-clock execution deadline (`--test-timeout`).
+struct TimedOut;
 
 struct Res {
     grant: u64,
@@ -487,6 +491,7 @@ struct Machine<'m, H = WorldHost<'m>> {
     glue_entry: u64,
     admissions: usize,
     instructions: u64,
+    wall_deadline: Option<std::time::Instant>,
     /// What a flat run that outran `instructions` still owes ([`flat`]).
     owed: u64,
     steps: u64,
@@ -876,6 +881,8 @@ struct Core<'a> {
     nans: Nans,
     /// The executed-instruction budget.
     instructions: u64,
+    /// Optional wall-clock execution deadline (`hirsel test --test-timeout`).
+    wall_deadline: Option<std::time::Instant>,
     copy_size: Option<u64>,
     count_calls: bool,
     sites: &'a [u64],
@@ -895,6 +902,7 @@ impl Default for Core<'_> {
             injection: None,
             nans: Nans::Canonical,
             instructions: u64::MAX,
+            wall_deadline: None,
             copy_size: None,
             count_calls: false,
             sites: &[],

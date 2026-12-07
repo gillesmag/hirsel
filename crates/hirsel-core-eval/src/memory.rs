@@ -31,6 +31,7 @@ impl<'m, H: Host<'m>> Machine<'m, H> {
             glue_entry: 0,
             admissions: 0,
             instructions: input.instructions,
+            wall_deadline: input.wall_deadline,
             owed: 0,
             steps: 0,
             step_floor: 0,

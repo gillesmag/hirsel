@@ -477,22 +477,27 @@ fn workspace_selectors_report_plans_and_verdicts() {
 
     let args = ["test", "work/child", "--locked", "--json", "--exact", child];
     let help = PackageLaw::pass(law.tool(&["test", "--help"]));
-    assert!(help.contains("any selected backend is eval"), "{help}");
+    assert!(
+        help.contains("Bound each test's execution, excluding build time."),
+        "{help}"
+    );
+    assert!(!help.contains("any selected backend is eval"), "{help}");
     assert!(help.contains("structured listing"), "{help}");
     for backend in ["eval", "cranelift,eval", "eval,cranelift"] {
-        let (status, out, err) = law.run(
-            &[
-                args.as_slice(),
-                &["--backend", backend, "--test-timeout", "300"],
-            ]
-            .concat(),
-        );
-        assert_eq!(status, Some(2), "{out}{err}");
-        assert!(
-            err.contains("--test-timeout requires native test backends"),
-            "{err}"
-        );
-        assert!(err.contains("Remove --test-timeout to use eval"), "{err}");
+        let report = serde_json::from_str::<Value>(&PackageLaw::pass(
+            law.run(
+                &[
+                    args.as_slice(),
+                    &["--backend", backend, "--test-timeout", "300"],
+                ]
+                .concat(),
+            ),
+        ))
+        .unwrap()["result"]
+            .take();
+        let rows = report["tests"].as_array().unwrap();
+        assert_eq!(rows.len(), backend.split(',').count(), "{report}");
+        assert!(rows.iter().all(|row| row["passed"] == true), "{report}");
     }
     let report = serde_json::from_str::<Value>(&PackageLaw::pass(
         law.run(&[args.as_slice(), &["--backend", "eval"]].concat()),
