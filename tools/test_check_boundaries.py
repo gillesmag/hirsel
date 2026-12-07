@@ -62,7 +62,9 @@ class ProductionBoundaries(unittest.TestCase):
 
             hook = run_hook()
             self.assertEqual(hook.returncode, 1, hook.stderr)
+            self.assertIn('.buck2/config-projections.json: cannot read', hook.stderr)
             self.assertIn('Run `python3 tools/buck2/project_config.py`.', hook.stderr)
+            self.assertNotIn('hirsel.hcfg', hook.stderr)
 
             write_projections(root, {'fixture': ('fixture', [], [])})
             hook = run_hook()
@@ -74,7 +76,8 @@ class ProductionBoundaries(unittest.TestCase):
             subprocess.run(['git', 'add', 'core/programs'], cwd=root, check=True)
             hook = run_hook()
             self.assertEqual(hook.returncode, 1, hook.stderr)
-            self.assertIn('no config projection for these bytes', hook.stderr)
+            self.assertIn('.buck2/config-projections.json: stale config projections', hook.stderr)
+            self.assertNotIn('hirsel.hcfg', hook.stderr)
             self.assertIn('Run `python3 tools/buck2/project_config.py`.', hook.stderr)
 
     def test_manifest_boundaries(self):

@@ -50,9 +50,10 @@ def projected(path, root='--auto', *, projections=None, input_bytes=None):
             record = records.get(projection_key('--auto', source))
     except (OSError, ValueError, AttributeError) as error:
         raise ProjectionUnavailable(
-            f'{path}: cannot read config projections in {projections}. Run `{PROJECT}`.') from error
+            f'{projections}: cannot read config projections. Run `{PROJECT}`.') from error
     if record is None:
-        raise ProjectionUnavailable(f'{path}: no config projection for these bytes. Run `{PROJECT}`.')
+        raise ProjectionUnavailable(
+            f'{projections}: stale config projections. Run `{PROJECT}`.')
     if record['status']:
         raise ValueError(f'{path}: config export failed on RE: {record["stderr"].strip()}')
     return validate(path, root, json.loads(record['stdout']))
