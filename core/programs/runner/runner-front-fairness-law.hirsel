@@ -358,25 +358,17 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
         return Error("active_gzip did not return to 0 after stream 5 completion")
     }
     // 5. Failing send_headers right after gzip allocation must roll back active_gzip to 0.
-    let mut err_head_done = false
-    let mut err_headers_sent = false
-    let mut err_body_done = false
+    let mut err_phase = MuxRespHeading(None)
     let mut err_buf: Bytes = list.new()
-    let mut err_head: Option[Box[MuxRespHead]] = None
-    let mut err_dec: Option[Box[std.http.Decoder]] = None
     let mut err_gz: Option[Box[FrontGzip]] = None
     let mut err_active = 0u32
     let mut err_send: Bytes = list.new()
     let fail_res = front_mux_consume_response(
-        mut err_head_done,
-        mut err_headers_sent,
-        mut err_body_done,
+        mut err_phase,
         false,
         true,
         None,
         mut err_buf,
-        mut err_head,
-        mut err_dec,
         mut err_gz,
         mut err_active,
         mut err_send,
@@ -391,23 +383,15 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     // 6. Truncated EOF with active gzip must decrement active_gzip back to 0.
     let mut eof_active = 0u32
     let mut eof_gz: Option[Box[FrontGzip]] = None
-    let mut eof_head_done = false
-    let mut eof_headers_sent = false
-    let mut eof_body_done = false
+    let mut eof_phase = MuxRespHeading(None)
     let mut eof_buf: Bytes = list.new()
-    let mut eof_head: Option[Box[MuxRespHead]] = None
-    let mut eof_dec: Option[Box[std.http.Decoder]] = None
     let mut eof_send: Bytes = list.new()
     let ok_res = front_mux_consume_response(
-        mut eof_head_done,
-        mut eof_headers_sent,
-        mut eof_body_done,
+        mut eof_phase,
         false,
         true,
         None,
         mut eof_buf,
-        mut eof_head,
-        mut eof_dec,
         mut eof_gz,
         mut eof_active,
         mut eof_send,
@@ -419,7 +403,7 @@ fn front_mux_active_gzip_and_swap_remove_invariants() -> Result[(), String] {
     if ok_res != MuxRespOk || eof_active != 1u32 {
         return Error("expected active_gzip == 1 before truncated EOF")
     }
-    let eof_ok = front_mux_finish_body_eof(mut eof_dec, mut eof_gz, mut eof_active, mut eof_send)
+    let eof_ok = front_mux_finish_body_eof(mut eof_phase, mut eof_gz, mut eof_active, mut eof_send)
     if eof_ok || eof_active != 0u32 || option.is_some(eof_gz) {
         return Error("active_gzip leaked on truncated body EOF")
     }

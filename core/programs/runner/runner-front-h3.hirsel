@@ -354,9 +354,7 @@ type H3Stream {
     policy: Option[EdgeRequestPolicy],
     received: u64,
     is_head: bool,
-    chunked_req: bool,
-    req_ended: bool,
-    body_avail: bool,
+    req: H3RequestBodyPhase,
     req_head: Bytes,
     req_body: Bytes,
     leg_id: LegId,
@@ -364,13 +362,8 @@ type H3Stream {
     read_credit: u64,
     port: Option[Sender[FrontEvent]],
     opening: Option[FrontHead],
-    resp_head_done: bool,
-    resp_headers_sent: bool,
+    resp: H3ResponsePhase,
     resp_buf: Bytes,
-    resp_head: Option[Box[MuxRespHead]],
-    resp_decoder: Option[Box[std.http.Decoder]],
-    resp_body_done: bool,
-    sent_fin: bool,
     gzip_wanted: bool,
     gzip: Option[Box[FrontGzip]],
     send_buf: Bytes,
@@ -725,7 +718,7 @@ fn h3_pump_stream(mut conn: H3Conn, mut ep: quic.Endpoint, sid: u64) waits {
         return
     }
     let mut s = take held
-    if s.state == H3StreamAborted || !s.resp_headers_sent {
+    if s.state == H3StreamAborted || !h3_headers_sent(s.resp) {
         map.insert(mut conn.streams, sid, take s)
         return
     }
@@ -734,8 +727,8 @@ fn h3_pump_stream(mut conn: H3Conn, mut ep: quic.Endpoint, sid: u64) waits {
             if list.len(s.send_buf) > 0u64 {
                 let raw = replace(mut s.send_buf, list.new())
                 let slice = quic.payload_whole(shared.new(take raw))
-                s.pending_chunk = Some((take slice, s.resp_body_done))
-            } else if s.resp_body_done && !s.sent_fin {
+                s.pending_chunk = Some((take slice, h3_body_done(s.resp)))
+            } else if h3_body_done(s.resp) && !h3_fin_sent(s.resp) {
                 let empty: Bytes = list.new()
                 let slice = quic.payload_whole(shared.new(take empty))
                 s.pending_chunk = Some((take slice, true))
@@ -749,7 +742,7 @@ fn h3_pump_stream(mut conn: H3Conn, mut ep: quic.Endpoint, sid: u64) waits {
         match h3.send_data(mut conn.h3, mut ep, s.id, quic.payload_share(slice), fin) {
             Ok(()) => {
                 if fin {
-                    s.sent_fin = true
+                    s.resp = H3FinSent
                 }
                 if list.len(s.send_buf) <= H3_STREAM_OUT_MAX {
                     if let Some((session, count)) = replace(mut s.pending_written, None) {
@@ -778,7 +771,7 @@ fn h3_pump_stream(mut conn: H3Conn, mut ep: quic.Endpoint, sid: u64) waits {
         }
     }
     if s.place_done
-        && s.sent_fin
+        && h3_fin_sent(s.resp)
         && option.is_none(s.pending_chunk)
         && list.len(s.send_buf) == 0u64 {
         h3_drop_stream(mut conn, mut ep, take s)
@@ -809,12 +802,11 @@ fn h3_send_direct_reply(
     }
     front_mux_drop_gzip(mut s.gzip, mut conn.active_gzip)
     s.state = H3StreamDirect
-    s.resp_headers_sent = true
-    s.resp_head_done = true
-    s.resp_head = None
-    s.resp_decoder = None
-    s.resp_body_done = true
-    s.sent_fin = empty
+    s.resp = if empty {
+        H3FinSent
+    } else {
+        H3Responding(MuxRespBodyDone)
+    }
     s.place_done = true
     // No Place handler runs for a direct reply; release A4 work hold immediately while QUIC
     // finishes transmitting the response stream.
@@ -852,13 +844,13 @@ fn h3_flush_req_bytes(
             let _ = channel.send(to, ReadPart(session, take part))
             continue
         }
-        if !s.req_ended && s.body_avail {
+        if let H3ReqReadable(framing) = s.req {
             let want = order.min(s.read_credit, H3_READ_CHUNK_MAX)
             let mut chunk: Bytes = list.with_capacity(want)
             let mut step_ev: List[h3.Event] = list.new()
             match h3.read_data(mut conn.h3, mut ep, s.id, mut chunk, mut step_ev) {
                 Ok(0u64) => {
-                    s.body_avail = false
+                    s.req = H3ReqWaiting(framing)
                     for ev in step_ev {
                         match ev {
                             Body(..) => {},
@@ -880,12 +872,11 @@ fn h3_flush_req_bytes(
                         _ => 0xffffffffffffffffu64,
                     }
                     if take_n > maximum - s.received {
-                        s.body_avail = false
-                        s.req_ended = true
+                        s.req = H3ReqEnded
                         return false
                     }
                     s.received += take_n
-                    if s.chunked_req {
+                    if framing == H3ReqChunked {
                         front_mux_append_chunked_piece(mut s.req_body, chunk)
                     } else {
                         s.read_credit -= take_n
@@ -894,7 +885,7 @@ fn h3_flush_req_bytes(
                     continue
                 },
                 Error(_) => {
-                    s.body_avail = false
+                    s.req = H3ReqWaiting(framing)
                     for ev in step_ev {
                         match ev {
                             Body(..) => {},
@@ -930,9 +921,7 @@ fn h3_new_stream(
         policy: take policy,
         received: 0u64,
         is_head,
-        chunked_req,
-        req_ended,
-        body_avail: false,
+        req: h3_request_phase(chunked_req, req_ended),
         req_head: take req_head,
         req_body: list.new(),
         leg_id,
@@ -940,13 +929,8 @@ fn h3_new_stream(
         read_credit: 0u64,
         port: None,
         opening: take opening,
-        resp_head_done: false,
-        resp_headers_sent: false,
+        resp: H3Responding(MuxRespHeading(None)),
         resp_buf: list.new(),
-        resp_head: None,
-        resp_decoder: None,
-        resp_body_done: false,
-        sent_fin: false,
         gzip_wanted,
         gzip: None,
         send_buf: list.new(),
@@ -1264,8 +1248,7 @@ fn h3_on_wire_cancel(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId)
     let was_active = s.state == H3StreamActive
     s.state = H3StreamAborted
     front_mux_drop_gzip(mut s.gzip, mut conn.active_gzip)
-    s.resp_head = None
-    s.resp_decoder = None
+    h3_release_response(mut s.resp)
     s.pending_chunk = None
     list.clear(mut s.req_head)
     list.clear(mut s.req_body)
@@ -1297,7 +1280,7 @@ fn h3_on_wire_cancel(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId)
 fn h3_refuse_body(mut m: H3FrontMachine, mut conn: H3Conn, id: quic.StreamId, status: u16) waits {
     let sid = h3_stream_key(id)
     let started = match map.get(conn.streams, sid) {
-        Some(s) => s.resp_headers_sent,
+        Some(s) => h3_headers_sent(s.resp),
         None => return,
     }
     if started {
@@ -1325,7 +1308,7 @@ fn h3_process_events(mut m: H3FrontMachine, mut conn: H3Conn, events: List[h3.Ev
                 if let Some(take held) = map.remove(mut conn.streams, sid) {
                     let mut s = take held
                     if s.state == H3StreamActive || s.state == H3StreamResolving {
-                        s.body_avail = true
+                        h3_request_readable(mut s.req)
                         let mut more: List[h3.Event] = list.new()
                         let ok = h3_flush_req_bytes(mut conn, mut m.ep, mut s, mut more)
                         map.insert(mut conn.streams, sid, take s)
@@ -1346,11 +1329,7 @@ fn h3_process_events(mut m: H3FrontMachine, mut conn: H3Conn, events: List[h3.Ev
                 if let Some(take held) = map.remove(mut conn.streams, sid) {
                     let mut s = take held
                     if s.state == H3StreamActive || s.state == H3StreamResolving {
-                        if s.chunked_req && !s.req_ended {
-                            list.append(mut s.req_body, b"0\r\n\r\n")
-                        }
-                        s.req_ended = true
-                        s.body_avail = false
+                        h3_end_request(mut s)
                         let mut more: List[h3.Event] = list.new()
                         let ok = h3_flush_req_bytes(mut conn, mut m.ep, mut s, mut more)
                         map.insert(mut conn.streams, sid, take s)
@@ -1371,11 +1350,7 @@ fn h3_process_events(mut m: H3FrontMachine, mut conn: H3Conn, events: List[h3.Ev
                 if let Some(take held) = map.remove(mut conn.streams, sid) {
                     let mut s = take held
                     if s.state == H3StreamActive || s.state == H3StreamResolving {
-                        if s.chunked_req && !s.req_ended {
-                            list.append(mut s.req_body, b"0\r\n\r\n")
-                        }
-                        s.req_ended = true
-                        s.body_avail = false
+                        h3_end_request(mut s)
                         let mut more: List[h3.Event] = list.new()
                         let ok = h3_flush_req_bytes(mut conn, mut m.ep, mut s, mut more)
                         map.insert(mut conn.streams, sid, take s)
@@ -1406,7 +1381,7 @@ fn h3_consume_place_response(
     mut s: H3Stream,
     data: Bytes,
 ) -> bool {
-    let resp_policy: Option[EdgeResponsePolicy] = if !s.resp_head_done {
+    let resp_policy: Option[EdgeResponsePolicy] = if !h3_headers_sent(s.resp) {
         match view s.policy {
             Some(p) => Some(clone(p.response)),
             None => None,
@@ -1414,19 +1389,21 @@ fn h3_consume_place_response(
     } else {
         None
     }
+    let H3Responding(take responding) = replace(mut s.resp, H3FinSent) else {
+        // After the FIN the response takes bytes into its buffer and sends nothing.
+        list.append(mut s.resp_buf, data)
+        return true
+    }
+    let mut phase = take responding
     let stream_id = s.id
     let mut active_gzip = conn.active_gzip
-    let mut sent_fin = s.sent_fin
+    let mut sent_fin = false
     let outcome = front_mux_consume_response(
-        mut s.resp_head_done,
-        mut s.resp_headers_sent,
-        mut s.resp_body_done,
+        mut phase,
         s.is_head,
         s.gzip_wanted,
         resp_policy,
         mut s.resp_buf,
-        mut s.resp_head,
-        mut s.resp_decoder,
         mut s.gzip,
         mut active_gzip,
         mut s.send_buf,
@@ -1445,7 +1422,11 @@ fn h3_consume_place_response(
         },
     )
     conn.active_gzip = active_gzip
-    s.sent_fin = sent_fin
+    s.resp = if sent_fin {
+        H3FinSent
+    } else {
+        H3Responding(take phase)
+    }
     outcome == MuxRespOk
 }
 
@@ -1467,7 +1448,7 @@ fn h3_finish_place_stream(
         h3_drop_stream(mut conn, mut ep, take s)
         return
     }
-    if !s.resp_headers_sent {
+    if !h3_headers_sent(s.resp) {
         if clean_reuse {
             h3_drop_stream(mut conn, mut ep, take s)
             return
@@ -1484,21 +1465,23 @@ fn h3_finish_place_stream(
         )
         return
     }
-    if !s.resp_body_done {
-        let mut active_gzip = conn.active_gzip
-        s
-            .resp_body_done = front_mux_finish_body_eof(
-            mut s.resp_decoder,
-            mut s.gzip,
-            mut active_gzip,
-            mut s.send_buf,
-        )
-        conn.active_gzip = active_gzip
-        if !s.resp_body_done {
-            let _ = h3.reset_stream(mut conn.h3, mut ep, s.id, h3.wire.H3_INTERNAL_ERROR)
-            h3_drop_stream(mut conn, mut ep, take s)
-            return
+    let mut ended = true
+    if let H3Responding(mut phase) = s.resp {
+        if !front_mux_body_done(phase) {
+            let mut active_gzip = conn.active_gzip
+            ended = front_mux_finish_body_eof(
+                mut phase,
+                mut s.gzip,
+                mut active_gzip,
+                mut s.send_buf,
+            )
+            conn.active_gzip = active_gzip
         }
+    }
+    if !ended {
+        let _ = h3.reset_stream(mut conn.h3, mut ep, s.id, h3.wire.H3_INTERNAL_ERROR)
+        h3_drop_stream(mut conn, mut ep, take s)
+        return
     }
     map.insert(mut conn.streams, sid, take s)
     h3_pump_stream(mut conn, mut ep, sid)
@@ -1685,8 +1668,10 @@ fn h3_handle_quic_events(
                     let sid = h3_stream_key(id)
                     if let Some(take s_held) = map.remove(mut conn.streams, sid) {
                         let mut s = take s_held
-                        if s.state == H3StreamActive && !s.req_ended && s.read_credit > 0u64 {
-                            s.body_avail = true
+                        if s.state == H3StreamActive
+                            && s.req != H3ReqEnded
+                            && s.read_credit > 0u64 {
+                            h3_request_readable(mut s.req)
                             let mut more: List[h3.Event] = list.new()
                             let body_ok = h3_flush_req_bytes(mut conn, mut m.ep, mut s, mut more)
                             map.insert(mut conn.streams, sid, take s)
@@ -1921,8 +1906,7 @@ fn h3_on_command(mut m: H3FrontMachine, take cmd: H3FrontInbox) -> bool waits {
                                 }
                                 s.state = H3StreamAborted
                                 front_mux_drop_gzip(mut s.gzip, mut conn.active_gzip)
-                                s.resp_head = None
-                                s.resp_decoder = None
+                                h3_release_response(mut s.resp)
                                 s.pending_chunk = None
                                 map.insert(mut conn.streams, sid, take s)
                                 if let Some(take port) = take target_port {

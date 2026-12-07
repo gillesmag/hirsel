@@ -238,9 +238,6 @@ type H2Stream {
     is_head: bool,
     chunked_req: bool,
     req_ended: bool,
-    resp_head_done: bool,
-    resp_headers_sent: bool,
-    resp_body_done: bool,
     gzip_wanted: bool,
     place_done: bool,
     own_target: bool,
@@ -253,8 +250,7 @@ type H2Stream {
     port: Option[Sender[FrontEvent]],
     // Boxed cold state: freed as soon as request forwarding / response buffering drains.
     req: Option[Box[H2StreamReq]],
-    resp_head: Option[Box[MuxRespHead]],
-    resp_decoder: Option[Box[std.http.Decoder]],
+    resp: MuxRespPhase,
     out: Option[Box[H2StreamOut]],
 }
 
@@ -298,7 +294,7 @@ fn h2_stream_gc_req(mut s: H2Stream) {
         && list.len(r.req_head) == 0u64
         && list.len(r.req_body) == 0u64
         && option.is_none(r.opening)
-        && (s.resp_headers_sent || option.is_none(r.policy))
+        && (front_mux_headers_sent(s.resp) || option.is_none(r.policy))
     if !can_drop {
         s.req = Some(box.new(take r))
     }
@@ -594,12 +590,8 @@ fn h2_send_direct_reply(
         let mut s = box.unbox(take held)
         h2_clear_stream_out(mut conn, mut s)
         s.state = StreamDirect
-        s.resp_headers_sent = true
-        s.resp_head_done = true
         s.req = None
-        s.resp_head = None
-        s.resp_decoder = None
-        s.resp_body_done = true
+        s.resp = MuxRespBodyDone
         s.place_done = true
         h2_put_out(
             mut s,
@@ -634,8 +626,7 @@ fn h2_abort_closed_stream(
     let _ = h2.engine.reset(mut conn.c, mut pool, s.id, Cancel, mut conn.out)
     s.state = StreamAborted
     s.req = None
-    s.resp_head = None
-    s.resp_decoder = None
+    front_mux_release_response(mut s.resp)
     h2_clear_stream_out(mut conn, mut s)
 }
 
@@ -854,9 +845,6 @@ fn h2_new_stream(
         is_head,
         chunked_req,
         req_ended,
-        resp_head_done: false,
-        resp_headers_sent: false,
-        resp_body_done: false,
         gzip_wanted,
         place_done,
         own_target: false,
@@ -867,8 +855,7 @@ fn h2_new_stream(
         body_sent: 0u64,
         port: take port,
         req: take req,
-        resp_head: None,
-        resp_decoder: None,
+        resp: MuxRespHeading(None),
         out: None,
     ))
 }
@@ -1147,8 +1134,7 @@ fn h2_on_wire_reset(
     // A4: the wire reset keeps the stream's credit until its work is released.
     let was_active = s.state == StreamActive
     s.state = StreamAborted
-    s.resp_head = None
-    s.resp_decoder = None
+    front_mux_release_response(mut s.resp)
     h2_clear_stream_out(mut conn, mut s)
     let leg_id = s.leg_id
     let target_port = match view s.port {
@@ -1185,7 +1171,7 @@ fn h2_refuse_body(
     status: u16,
 ) {
     let started = match map.get(conn.streams, sid) {
-        Some(s) => s.resp_headers_sent,
+        Some(s) => front_mux_headers_sent(s.resp),
         None => return,
     }
     if started {
@@ -1383,7 +1369,7 @@ fn h2_consume_place_response(
     data: Bytes,
 ) -> Option[h2.Code] {
     let mut o = h2_take_out(mut s)
-    let resp_policy: Option[EdgeResponsePolicy] = if !s.resp_head_done {
+    let resp_policy: Option[EdgeResponsePolicy] = if !front_mux_headers_sent(s.resp) {
         match view s.req {
             Some(r) => match view r.policy {
                 Some(p) => Some(clone(p.response)),
@@ -1394,7 +1380,7 @@ fn h2_consume_place_response(
     } else {
         None
     }
-    let alt: Option[Bytes] = if !s.resp_head_done {
+    let alt: Option[Bytes] = if !front_mux_headers_sent(s.resp) {
         match view conn.edge {
             Some(edge) => edge_alt_svc_value(edge.alt_svc),
             None => None,
@@ -1402,19 +1388,15 @@ fn h2_consume_place_response(
     } else {
         None
     }
-    let before_sent = s.resp_headers_sent
+    let before_sent = front_mux_headers_sent(s.resp)
     let sid = s.id
     let mut active_gzip = conn.active_gzip
     let outcome = front_mux_consume_response(
-        mut s.resp_head_done,
-        mut s.resp_headers_sent,
-        mut s.resp_body_done,
+        mut s.resp,
         s.is_head,
         s.gzip_wanted,
         resp_policy,
         mut o.resp_buf,
-        mut s.resp_head,
-        mut s.resp_decoder,
         mut o.gzip,
         mut active_gzip,
         mut o.send_buf,
@@ -1443,7 +1425,7 @@ fn h2_consume_place_response(
         },
     )
     conn.active_gzip = active_gzip
-    if !before_sent && s.resp_headers_sent {
+    if !before_sent && front_mux_headers_sent(s.resp) {
         h2_stream_gc_req(mut s)
     }
     h2_put_out(mut s, take o)
@@ -1467,7 +1449,7 @@ fn h2_stream_wants_send(conn: H2FrontConn, pool: h2.engine.StreamPool, stream_id
     let Some(s) = map.get(conn.streams, stream_id) else {
         return false
     }
-    if s.state == StreamAborted || !s.resp_headers_sent {
+    if s.state == StreamAborted || !front_mux_headers_sent(s.resp) {
         return false
     }
     let st = h2.engine.state(conn.c, pool, stream_id)
@@ -1477,7 +1459,7 @@ fn h2_stream_wants_send(conn: H2FrontConn, pool: h2.engine.StreamPool, stream_id
     if h2_stream_send_len(s) > 0u64 {
         return h2.engine.send_room(conn.c, pool, stream_id) > 0u64
     }
-    s.resp_body_done
+    front_mux_body_done(s.resp)
 }
 
 // RFC 9218 scheduling is the engine's: each stream with runnable DATA is scheduled, the
@@ -1606,7 +1588,7 @@ fn h2_pump_conn(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, out_max: 
         o.send_buf,
         0u64,
         end,
-        s.resp_body_done,
+        front_mux_body_done(s.resp),
         quantum,
         mut conn.out,
     ) {
@@ -1622,7 +1604,7 @@ fn h2_pump_conn(mut conn: H2FrontConn, mut pool: h2.engine.StreamPool, out_max: 
             }
             let st = h2.engine.state(conn.c, pool, sid)
             let ended_local = st == HalfClosedLocal || st == Closed
-            if end == 0u64 && s.resp_body_done && ended_local {
+            if end == 0u64 && front_mux_body_done(s.resp) && ended_local {
                 h2_transfer_stream_receipts(mut conn, mut s, mut o)
                 made_progress = true
             }
@@ -1662,7 +1644,7 @@ fn h2_finish_place_stream(
         h2_drop_stream(mut conn, mut pool, take s)
         return
     }
-    if !s.resp_headers_sent {
+    if !front_mux_headers_sent(s.resp) {
         if clean_reuse {
             h2_drop_stream(mut conn, mut pool, take s)
             return
@@ -1671,19 +1653,18 @@ fn h2_finish_place_stream(
         h2_send_direct_reply(mut conn, mut pool, mut scratch, sid, 503u16, None, b"", Some(b"1"))
         return
     }
-    if !s.resp_body_done {
+    if !front_mux_body_done(s.resp) {
         let mut o = h2_take_out(mut s)
         let mut active_gzip = conn.active_gzip
-        s
-            .resp_body_done = front_mux_finish_body_eof(
-            mut s.resp_decoder,
+        let ended = front_mux_finish_body_eof(
+            mut s.resp,
             mut o.gzip,
             mut active_gzip,
             mut o.send_buf,
         )
         conn.active_gzip = active_gzip
         h2_put_out(mut s, take o)
-        if !s.resp_body_done {
+        if !ended {
             let _ = h2.engine.reset(mut conn.c, mut pool, sid, Internal, mut conn.out)
             h2_drop_stream(mut conn, mut pool, take s)
             return
@@ -2255,8 +2236,7 @@ fn h2_on_cmd(mut group: FrontGroup, id: u64, take cmd: H2FrontCmd, out: Option[S
                                 }
                                 s.state = StreamAborted
                                 s.req = None
-                                s.resp_head = None
-                                s.resp_decoder = None
+                                front_mux_release_response(mut s.resp)
                                 h2_clear_stream_out(mut conn, mut s)
                                 map.insert(mut conn.streams, sid, box.new(take s))
                                 if let Some(take port) = take target_port {

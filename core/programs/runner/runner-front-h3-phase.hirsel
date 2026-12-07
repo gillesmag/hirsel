@@ -1,0 +1,72 @@
+// The HTTP/3 stream's request-body and response phases (VA-10): each ordered state
+// machine is one value, so a stream cannot hold a sent FIN beside an unsent head or a
+// readable body beside an ended one.
+
+// The request body's framing, which matters only while the body is open: a chunked
+// body is re-framed for the Place and ends with its last chunk.
+type H3ReqFraming: key = H3ReqLength | H3ReqChunked
+
+// Where a stream's request body stands: open and waiting for DATA, open with DATA to
+// read, or ended by FIN, trailers or a refusal.
+type H3RequestBodyPhase: key = H3ReqWaiting(H3ReqFraming) | H3ReqReadable(H3ReqFraming) | H3ReqEnded
+
+// Where a stream's response stands: the Place response's phase until the stream's FIN
+// is sent, which only a stream whose body is done sends.
+type H3ResponsePhase = H3Responding(MuxRespPhase) | H3FinSent
+
+fn h3_headers_sent(resp: H3ResponsePhase) -> bool noalloc {
+    match resp {
+        H3Responding(phase) => front_mux_headers_sent(phase),
+        H3FinSent => true,
+    }
+}
+
+fn h3_body_done(resp: H3ResponsePhase) -> bool noalloc {
+    match resp {
+        H3Responding(phase) => front_mux_body_done(phase),
+        H3FinSent => true,
+    }
+}
+
+fn h3_fin_sent(resp: H3ResponsePhase) -> bool noalloc {
+    match resp {
+        H3Responding(_) => false,
+        H3FinSent => true,
+    }
+}
+
+fn h3_release_response(mut resp: H3ResponsePhase) {
+    if let H3Responding(mut phase) = resp {
+        front_mux_release_response(mut phase)
+    }
+}
+
+fn h3_request_phase(chunked: bool, ended: bool) -> H3RequestBodyPhase noalloc {
+    if ended {
+        H3ReqEnded
+    } else if chunked {
+        H3ReqWaiting(H3ReqChunked)
+    } else {
+        H3ReqWaiting(H3ReqLength)
+    }
+}
+
+// DATA arrived on an open body.
+fn h3_request_readable(mut req: H3RequestBodyPhase) noalloc {
+    if let H3ReqWaiting(framing) = req {
+        req = H3ReqReadable(framing)
+    }
+}
+
+// FIN or trailers end the body; an open chunked body gets its last chunk.
+fn h3_end_request(mut s: H3Stream) {
+    let chunked = match s.req {
+        H3ReqWaiting(framing) => framing == H3ReqChunked,
+        H3ReqReadable(framing) => framing == H3ReqChunked,
+        H3ReqEnded => false,
+    }
+    if chunked {
+        list.append(mut s.req_body, b"0\r\n\r\n")
+    }
+    s.req = H3ReqEnded
+}

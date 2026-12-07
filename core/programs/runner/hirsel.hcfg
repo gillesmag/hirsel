@@ -116,6 +116,7 @@ pkg_v1.Package(
         ("runner-front-mux.hirsel", "runner"),
         ("runner-front-h2.hirsel", "runner"),
         ("runner-front-h3.hirsel", "runner"),
+        ("runner-front-h3-phase.hirsel", "runner"),
         ("runner-http-relay.hirsel", "runner"),
         ("runner-http-binding.hirsel", "runner"),
         ("runner-keyed-binding.hirsel", "runner"),
