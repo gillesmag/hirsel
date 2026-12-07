@@ -23,6 +23,12 @@ type CsimPlan: send {
     mid_step_kill: bool
 }
 
+type CsimResult {
+    retention: Option[RtTrace],
+    outcomes: Inline[u64, 6],
+    replay: Option[String]
+}
+
 type CsimHeld {
     snap: Snapshot,
     rows: Map[u64, u8],
@@ -847,7 +853,7 @@ fn csim_script_case(
 ) -> Result[(), String] waits {
     let std.prop.Case(value: take script, index: nth, world_seed, tasks, context: mode) = take case
     let plan = csim_plan_from_script(world_seed, script, mode)
-    let _ = csim_run_outcomes_with(
+    let _ = csim_run_outcomes(
         std.prop.Case(value: take plan, index: nth, world_seed, tasks, context: ()),
         None,
         mode.record,
@@ -898,17 +904,14 @@ fn csim_replay_pinned(
     let world_seed = std.prop.world_seed(seed, 0)
     let mode = CsimScriptMode(profile: 1, mid_step_kill: false, record: false)
     let plan = csim_plan_from_script(world_seed, script, mode)
-    let (
-        _,
-        reached,
-    ) = csim_run_outcomes_with(
+    let observed = csim_run_outcomes(
         std.prop.Case(value: take plan, index: 0, world_seed, tasks, context: ()),
         None,
         mode.record,
         Some(take script),
     )?
     for outcome in 0u64 .. 6 {
-        if need & (1u64 << outcome) != 0 && reached[outcome] == 0 {
+        if need & (1u64 << outcome) != 0 && observed.outcomes[outcome] == 0 {
             return Error(csim_unreached(seed, outcome))
         }
     }

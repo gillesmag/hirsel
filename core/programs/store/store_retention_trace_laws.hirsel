@@ -337,12 +337,12 @@ fn test_store_retention_trace(tasks: Tasks, out: Stdout) -> Result[(), ()] waits
         tasks,
         context: (),
     )
-    match csim_run(take case, Some(rt_new())) {
-        Ok(Some(t)) => {
+    match csim_run_outcomes(take case, Some(rt_new()), false, None) {
+        Ok(CsimResult(retention: Some(t), ..)) => {
             let _ = stdout.write(out, t.out)
             Ok(())
         },
-        Ok(None) => fail("retention trace: the recorder ran"),
+        Ok(_) => fail("retention trace: the recorder ran"),
         Error(take text) => fail(take text),
     }
 }

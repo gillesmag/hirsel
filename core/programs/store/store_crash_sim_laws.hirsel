@@ -835,6 +835,7 @@ fn csim_backup(
         Ok(None) => return csim_error(mut st, "run", Io(Closed), Some(take after)),
         Error(e) => return csim_error(mut st, "run", e, Some(take after)),
     }
+    csim_wait_submitted(db)?
     let copy_result = export_copy(take job)
     release_export(mut db, attempt)
     let exported = match copy_result {
@@ -912,30 +913,12 @@ fn csim_mount_plan(plan: CsimPlan, world_seed: u64, epoch: u64) -> std.sim.world
     std.sim.world.swarm_plan(plan.swarm, std.prop.world_seed(world_seed, 100 + epoch), 400)
 }
 
-// One crash-sim case; with a recorder, the retention trace it observed.
-fn csim_run(
-    take case: std.prop.Case[CsimPlan, ()],
-    take trace: Option[RtTrace],
-) -> Result[Option[RtTrace], String] waits {
-    let (take kept, _) = csim_run_outcomes(take case, take trace, false)?
-    Ok(take kept)
-}
-
-// The same, with the verified outcome counts.
 fn csim_run_outcomes(
     take case: std.prop.Case[CsimPlan, ()],
     take retention: Option[RtTrace],
     record: bool,
-) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
-    csim_run_outcomes_with(take case, take retention, record, None)
-}
-
-fn csim_run_outcomes_with(
-    take case: std.prop.Case[CsimPlan, ()],
-    take retention: Option[RtTrace],
-    record: bool,
     take script_opt: Option[std.sim.world.Script],
-) -> Result[(Option[RtTrace], Inline[u64, 6]), String] waits {
+) -> Result[CsimResult, String] waits {
     let std.prop.Case(value: take plan, world_seed, tasks, ..) = take case
     let (c, _hand) = provide.clock(0, 0)
     let r = provide.random(world_seed)
@@ -1119,6 +1102,9 @@ fn csim_run_outcomes_with(
             while st.at < list.len(plan.steps) forever {
                 csim_drain(mut st)
                 let step = plan.steps[st.at]
+                if step.op == CS_SCRUB || step.op == CS_BACKUP {
+                    csim_wait_submitted(db)?
+                }
                 st.note = string.from(csim_op_name(step.op))
                 st.stats[step.op] += 1
                 let (writes_before, barriers_before, sync_dirs_before) = match view ops_counter {
@@ -1385,13 +1371,17 @@ fn csim_run_outcomes_with(
     } else {
         csim_liveness(tasks, c, r, take image, world_seed, plan.options, rows, mut st)?
     }
-    if let Some(take trace) = replace(mut st.replay, None) {
+    if let Some(trace) = view st.replay {
         let _ = std.prop.sometimes(trace, true)
         if let Some(fault) = view st.last_fault {
             let _ = std.prop.sometimes("crash sim reached fault \(fault)", true)
         }
     }
-    Ok((replace(mut st.trace, None), st.outcomes))
+    Ok(CsimResult(
+        retention: replace(mut st.trace, None),
+        outcomes: st.outcomes,
+        replay: replace(mut st.replay, None),
+    ))
 }
 
 // ---- sharing obliviousness (S4 throughput; AP6, AP10, §1.11) ----------------

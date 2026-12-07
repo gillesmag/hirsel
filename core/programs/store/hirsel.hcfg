@@ -1119,6 +1119,7 @@ pkg_v1.Package(
                 TestRun(root_limit: Some(536870912)),
             ),
             ("store@1/store/test_seq_transactions", TestRun(root_limit: Some(536870912))),
+            ("store@1/store/backup_recovery_replays_seed_19", TestRun(root_limit: Some(536870912))),
             (
                 "store@1/store/test_store_crash_sim",
                 TestRun(
