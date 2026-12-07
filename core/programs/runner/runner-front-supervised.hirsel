@@ -592,12 +592,14 @@ fn drain_ingress_h2(take edge: IngressH2, from: Receiver[IngressEvent], deadline
 /// 80 listeners, port 80 serves HTTP-01 challenges and 308 redirects immediately while 443
 /// waits for the first routes table and certificate rows snapshot; until then 443
 /// connections wait in the launcher-held backlogs. With 80 alone, TLS ends upstream and
-/// 80 routes in plain HTTP once the first routes table arrives.
+/// 80 routes in plain HTTP once the first routes table arrives. It holds at most `waiters`
+/// exchanges for one key with no live Place (`host.wake.waiters`).
 pub fn serve_ingress(
     tasks: Tasks,
     clock: Clock,
     n: Net,
     r: Random,
+    waiters: u64,
 ) -> Result[(), StartError] waits {
     let rights = secret_rights()
     let mut has_kek = false
@@ -614,6 +616,7 @@ pub fn serve_ingress(
         has_kek,
         None,
         None,
+        waiters,
     )
 }
 
@@ -626,7 +629,18 @@ pub fn serve_ingress_with(
     take certs: std.https.Server,
     report: Option[Stderr],
 ) -> Result[(), StartError] waits {
-    let outcome = supervise_ingress(tasks, clock, n, r, take certs, false, false, None, report)
+    let outcome = supervise_ingress(
+        tasks,
+        clock,
+        n,
+        r,
+        take certs,
+        false,
+        false,
+        None,
+        report,
+        WAKE_WAITERS,
+    )
     if let Some(out) = report {
         if let Error(Full(_)) = outcome {
             let _ = stderr.write(out, "ingress capacity shortage\n")
@@ -670,6 +684,7 @@ pub fn serve_ingress_sized(
         has_kek,
         Some(selected),
         None,
+        WAKE_WAITERS,
     )
 }
 
@@ -683,6 +698,7 @@ fn supervise_ingress(
     project_names: bool,
     planned: Option[EffectiveIngressSizes],
     report: Option[Stderr],
+    waiters: u64,
 ) -> Result[(), StartError] waits {
     let Some(take session) = ingress_session() else {
         return Error(Missing("ingress session"))
@@ -707,7 +723,10 @@ fn supervise_ingress(
         (take keys, channel.sender(to)),
         forward_ingress_seeks,
     )
-    let (take directory, _places) = front_directory(tasks, Some(take seek))?
+    let (
+        take directory,
+        _places,
+    ) = front_directory(tasks, Some(PlaceSeek(asks: take seek, waiters)))?
     let limits = match planned {
         Some(selected) => selected.limits,
         None => edge_limits(),

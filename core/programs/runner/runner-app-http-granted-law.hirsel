@@ -1282,7 +1282,7 @@ fn place_wedge_head(take hold: Receiver[()]) -> () waits {
 }
 
 fn place_wedge_vote(take voter: PlaceWedgeVoter) -> () waits {
-    idle_vote(voter.to, voter.head, true)
+    idle_vote(voter.to, voter.head, None)
 }
 
 fn place_wedge_events(take to: Sender[LifeEvent]) -> () waits {

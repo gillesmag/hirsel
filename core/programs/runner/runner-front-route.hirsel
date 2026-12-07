@@ -196,9 +196,20 @@ fn serve_place_waiters(key: Bytes, entry: PlaceEntry, mut waiting: Map[Bytes, Pl
     }
 }
 
-fn ask_place_host(seek: Option[Sender[Bytes]], key: Bytes) -> bool {
+/// Where a directory asks the host about a key with no live registration, and
+/// `host.wake.waiters`: the exchanges it holds for one such key (docs/spec/launch.md
+/// "Place routes"). The exchange past them is answered 503 with `Retry-After: 1` at once.
+pub type PlaceSeek: send {
+    asks: Sender[Bytes],
+    waiters: u64,
+}
+
+/// `host.wake.waiters`'s default.
+pub const WAKE_WAITERS: u64 = 64u64
+
+fn ask_place_host(seek: Option[PlaceSeek], key: Bytes) -> bool {
     match seek {
-        Some(host) => match channel.try_send(host, clone(key)) {
+        Some(host) => match channel.try_send(host.asks, clone(key)) {
             Ok(()) => true,
             Error(_) => false,
         },
@@ -213,7 +224,7 @@ fn ask_place_host(seek: Option[Sender[Bytes]], key: Bytes) -> bool {
 // that ends after its successor registered changes nothing. A session goes to the key's
 // reader when it has one, else to its holder (RUNNER-SPEC §16.6). With no host to ask, a
 // key with no live registration is unknown.
-fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Bytes]])) waits {
+fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[PlaceSeek])) waits {
     let (take orders, take seek) = take job
     let mut places: Map[Bytes, PlaceEntry] = map.new()
     let mut waiting: Map[Bytes, PlaceWaiters] = map.new()
@@ -349,7 +360,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     let _ = channel.try_send(reply, take answer)
                     continue
                 }
-                if !option.is_some(seek) {
+                let Some(bound) = view seek else {
                     // try_send-drop-ok: requester-owned reply; failure means it gave up
                     let _ = channel.try_send(reply, PlaceUnknown)
                     continue
@@ -358,7 +369,15 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
                     Some(take held) => take held,
                     None => PlaceWaiters(asked: false, replies: list.new()),
                 }
-                list.push(mut parked.replies, (reader, take reply))
+                if list.len(parked.replies) >= bound.waiters {
+                    // Past `host.wake.waiters`: answered at once. A held exchange that gave
+                    // up still counts, so the host is still asked when no ask is out, and
+                    // its answer releases them.
+                    // try_send-drop-ok: requester-owned reply; failure means it gave up
+                    let _ = channel.try_send(reply, PlaceStopped)
+                } else {
+                    list.push(mut parked.replies, (reader, take reply))
+                }
                 if !parked.asked {
                     // A host that cannot be asked cannot wake the Place.
                     if !ask_place_host(seek, key) {
@@ -395,7 +414,7 @@ fn serve_front_directory(take job: (Receiver[DirectoryOrder], Option[Sender[Byte
 /// host answers with `found_front_place`.
 pub fn front_directory(
     tasks: Tasks,
-    take seek: Option[Sender[Bytes]],
+    take seek: Option[PlaceSeek],
 ) -> Result[(FrontDirectory, Task[()]), StartError] {
     let (to, orders): (Sender[DirectoryOrder], Receiver[DirectoryOrder]) = channel.new(64u64)
     let serving = task.try_spawn(

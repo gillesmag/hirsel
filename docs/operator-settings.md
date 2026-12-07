@@ -1387,3 +1387,9 @@ The launcher binds this `u64` at host start. Defaults to 1,048,576 bytes. Refuse
 ## `host.telemetry.interval_ms`
 
 The launcher binds this `u64` at host start. Defaults to 10,000 milliseconds between metric requests. Refuses zero.
+
+<a id="host-wake-waiters"></a>
+
+## `host.wake.waiters`
+
+The launcher binds this `u64` at host start. Defaults to 64. Accepts 1 through 4096; anything else refuses the start. The exchanges the Front holds for one key whose Place is not yet registered, while the host wakes it. The next exchange for that key is answered at once with 503 and `Retry-After: 1`; the wake itself is not affected.

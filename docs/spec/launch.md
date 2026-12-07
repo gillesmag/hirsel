@@ -3739,7 +3739,11 @@ the exchange once the group attaches. A host that does not wake the Place answer
 it is stopped. The Front asks once for a key however many exchanges wait on it, and asks
 again on the next miss after the host answers that it is waking the Place. An exchange
 waits for the registration for at most the Front's handler time (`handler_ms`) and is
-then answered as for a stopped Place.
+then answered as for a stopped Place. The Front holds at most `host.wake.waiters`
+exchanges for one key (an exchange that gave up still counts until the host answers or
+the key registers); the next is answered at once with 503 and `Retry-After: 1`, as for a
+stopped Place, and the host is still asked if no ask is out. The host never sees the
+overflow, and the wake goes on.
 
 The Front resolves the key once, when the request head is complete, and the exchange
 stays with that registrant until it ends. A registration change applies to later

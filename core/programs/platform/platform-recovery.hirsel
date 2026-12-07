@@ -905,6 +905,10 @@ fn placed(
         return
     }
     let name = string.from(c.group.name)
+    if let PlaceAwake(why) = reply {
+        place_awake(mut h, name, gen, why)
+        return
+    }
     if let PlaceOwed(body) = reply {
         place_owed(mut h, name, gen, body, now.mono_ns)
         return

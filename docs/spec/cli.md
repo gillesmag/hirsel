@@ -1470,8 +1470,9 @@ Fleet assignment key.
 ([FLT-4](fleet.md#flt-4-scoped-takeover-barrier-membership-routing-and-drain)). With `--founder`,
 it initializes the founder controller identity on first start and serves founder enrollment.
 `hirsel fleet status --state DIR [--json]` prints the controller and one record per roster
-node: incarnation, `serving`, `draining` or `drained`, Places held, incoming permits and
-owed releases. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` closes
+node: incarnation, `serving`, `draining` or `drained`, Places held, incoming permits,
+owed releases and, per reason, the Places that stayed awake past their idle deadline
+(`awake`, RUNNER-SPEC §14.4), as the node last reported them. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` closes
 admission to NODE and prints `drain accepted` with the receipt. `--wait` returns once the
 record is completed, and exits 75 if the receipt went stale, the controller stopped
 answering or DURATION passed.

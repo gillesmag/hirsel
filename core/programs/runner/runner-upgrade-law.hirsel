@@ -570,7 +570,7 @@ fn exchange_completions_release_seats_and_refusals_under_full_inbox(
     let _ = clock.idle(mut ticks)
     // Unblock the serve loop so it drains both ServeInput and completed completions.
     for _ in 0u64 .. 2u64 {
-        if let Ok(ServeIdleChecked(None)) = channel.receive(events_rx) {} else {
+        if let Ok(ServeIdleChecked(Error(_))) = channel.receive(events_rx) {} else {
             let _ = task.cancel_join(take server)
             let _ = task.cancel_join(take reader)
             let _ = task.cancel_join(take keepalive)

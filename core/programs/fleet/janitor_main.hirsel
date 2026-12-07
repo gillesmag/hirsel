@@ -27,7 +27,9 @@ type Host {
     service: store.JournalService,
     peers: List[Task[()]],
     // The codec of the owed list last sent to the catalog host on this connection.
-    owed_sent: Bytes
+    owed_sent: Bytes,
+    // Bucket failures, logged as one line per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
+    failures: cli_support.BucketLog
 }
 
 fn client(
@@ -159,26 +161,39 @@ fn cleanup(mut h: Host) -> Result[(), ()] waits {
             return Error(())
         }
         if let Some((take group, number, take attempt, take predecessor)) = take authorization {
-            if let Ok(take object) = place_client(h, prefix) {
-                let authority = store.object_authority(
-                    take object,
-                    store.janitor_ask_level(observed),
-                    h.op_ms,
-                )
-                let mut settings = store.default_settings()
-                settings.create = Some(false)
-                let opening = store.writer_opening(StreamedBucket(h.lanes), h.share, settings)
-                let _ = store.janitor_close_fleet(
-                    h.tasks,
-                    mut h.service,
-                    take authority,
-                    h.clock,
-                    h.random,
-                    opening,
-                    take attempt,
-                    observed,
-                    take predecessor,
-                )
+            match place_client(h, prefix) {
+                Error(e) => {
+                    cli_support.bucket_failed(mut h.failures, cli_support.bucket_class(e), number)
+                },
+                Ok(take object) => {
+                    let authority = store.object_authority(
+                        take object,
+                        store.janitor_ask_level(observed),
+                        h.op_ms,
+                    )
+                    let mut settings = store.default_settings()
+                    settings.create = Some(false)
+                    let opening = store.writer_opening(StreamedBucket(h.lanes), h.share, settings)
+                    if let Error(
+                        e,
+                    ) = store.janitor_close_fleet(
+                        h.tasks,
+                        mut h.service,
+                        take authority,
+                        h.clock,
+                        h.random,
+                        opening,
+                        take attempt,
+                        observed,
+                        take predecessor,
+                    ) {
+                        cli_support.bucket_failed(
+                            mut h.failures,
+                            cli_support.bucket_class(e),
+                            number,
+                        )
+                    }
+                },
             }
             let Done = ask(mut h, Closed(take group, number))? else {
                 return Error(())
@@ -198,9 +213,20 @@ fn give(
     let Some(take streams) = (h.transfer)(transfer) else {
         return Error("missing journal descriptors")
     }
-    let mut object = place_client(h, prefix) ?=> |_| "cannot open assigned prefix"
-    let observed = store.observe_stream_head(mut object, None, h.op_ms)
-        ?=> |_| "cannot verify Place head"
+    let mut object = match place_client(h, prefix) {
+        Ok(take object) => take object,
+        Error(e) => {
+            cli_support.bucket_failed(mut h.failures, cli_support.bucket_class(e), number)
+            return Error("cannot open assigned prefix")
+        },
+    }
+    let observed = match store.observe_stream_head(mut object, None, h.op_ms) {
+        Ok(take seen) => take seen,
+        Error(e) => {
+            cli_support.bucket_failed(mut h.failures, cli_support.bucket_class(e), number)
+            return Error("cannot verify Place head")
+        },
+    }
     let existing = match take observed {
         Some(
             take head,
@@ -403,12 +429,14 @@ pub fn serve(
         service: take svc,
         peers: list.new(),
         owed_sent: owed_bytes(list.new()),
+        failures: cli_support.bucket_log("hirsel fleet janitor"),
     )
     // The catalog admits a stream operation only under the controller's grant for this plan.
     let Ok(Done) = ask(mut h, Plan(take stream_root, stream_hi, stream_lo)) else {
         return Error(Exit(status: 75))
     }
     while let Ok(busy) = poll(mut h) {
+        cli_support.bucket_flush(mut h.failures, err, host.mono_ns(c))
         if !busy {
             host.sleep_until(c, std.clock.deadline_after_ms(host.mono_ns(c), idle_ms))
         }

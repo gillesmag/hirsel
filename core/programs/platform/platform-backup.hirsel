@@ -33,6 +33,7 @@ fn empty_vol() -> Vol {
         admit: None,
         backup: None,
         owed: list.new(),
+        awake: None,
     )
 }
 

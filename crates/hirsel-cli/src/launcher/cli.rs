@@ -180,6 +180,7 @@ pub(crate) fn run(
     if journal_config.is_some() && bucket.is_none() {
         return Err("host.journal requires host.bucket.cred".into());
     }
+    let waiters = super::ingress::wake_waiters(file.as_ref().and_then(|host| host.wake.as_ref()))?;
     settings.finish()?;
     let state = private_dir(state_arg)?;
     // A host with an edge KEK runs `certs@1` from this installation's helper, on a Store
@@ -301,7 +302,7 @@ pub(crate) fn run(
             hirsel_host_tools::compiler_executable()?,
             state.clone(),
         )?;
-        launcher.supervise_ingress(program.clone(), state.clone(), edge, keks)?;
+        launcher.supervise_ingress(program.clone(), state.clone(), edge, keks, waiters)?;
         match crate::operator_cli::installed("pack_host") {
             Ok(pack_host) => launcher.supervise_pack_host(pack_host, state.clone()),
             Err(_) if development => {}

@@ -36,10 +36,21 @@ pub type MoveError: codec + key + send =
     | PlacementConflict
     | InvalidRequest
 
+/// What a host's node view says about the Places it runs, carried by its `MoveReport`: per
+/// reason, the Places that stayed awake past their idle deadline (SPEC 9424 §11.9).
+pub type Gauge: codec + key + send {
+    awake: List[(runner.AwakeWhy, u64)]
+}
+
+/// The gauge of a host that has not read its node view.
+pub fn no_gauge() -> Gauge {
+    Gauge(awake: list.new())
+}
+
 pub type Wire: codec + key + send =
     MoveClaim(u64, fleet_kernel.move_kernel.ClaimAuth, u64)
     | MoveOpened(u64, fleet_kernel.move_kernel.Id16)
-    | MoveReport(u64, u64)
+    | MoveReport(u64, u64, Gauge)
     | Assign(u64, Order, Bytes)
     | Assigned(u64, u64, Outcome)
     | Move(u64, Order, Bytes, Bytes)
@@ -579,7 +590,7 @@ pub fn worker_poll(
     if w.reported != Some(w.progress) || now - w.reported_at >= REPORT_NS {
         w.reported = Some(w.progress)
         w.reported_at = now
-        send(mut hub, w.controller, 0, MoveReport(w.slots, w.progress))
+        send(mut hub, w.controller, 0, MoveReport(w.slots, w.progress, no_gauge()))
     }
     let mut places: List[u64] = list.new()
     for (place, _) in w.held {

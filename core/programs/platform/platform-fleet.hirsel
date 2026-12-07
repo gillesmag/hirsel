@@ -421,7 +421,7 @@ fn node_view(h: Host) -> Result[operator.Answer, Refused] waits {
         hot: map.len(h.vol),
         resident_bytes: 0u64,
         wanted_bytes: 0u64,
-        awake: list.new(),
+        awake: awake_counts(h),
     )))
 }
 

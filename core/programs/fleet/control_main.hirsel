@@ -821,6 +821,7 @@ fn run_controller(
         if let Error(Storage) = live.control_pump(mut control, mut deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the control table failed", 74u8))
         }
+        cli_support.bucket_flush(mut control.failures, err, host.mono_ns(c))
         if let Error(Storage) = live.fence_pump(mut control, deliveries, mut db, mut hub, c) {
             return Error(refuse(err, "control", "the genesis fence table failed", 74u8))
         }
@@ -1017,9 +1018,32 @@ fn write_node_json(w: std.json.Writer, mut out: String, depth: u64, s: live.Drai
                     }
                 },
             )
+            std.json.write_member(w2, mut obj_out, mut items, "awake")
+            std.json.object(
+                w2,
+                mut obj_out,
+                items.depth,
+                scoped fn(w3, mut awake_out, mut reasons) {
+                    for (why, count) in s.awake {
+                        std.json.field_u64(w3, mut awake_out, mut reasons, awake_word(why), count)
+                    }
+                },
+            )
             std.json.field_u64(w2, mut obj_out, mut items, "as_of_ns", s.as_of_ns)
         },
     )
+}
+
+// The name `hirsel fleet status` gives a reason a Place stayed awake (RUNNER-SPEC §14.4).
+fn awake_word(why: runner.AwakeWhy) -> String {
+    match why {
+        Session => "session",
+        Worker => "worker",
+        Run => "run",
+        ExportLease => "export_lease",
+        TriggerDue => "trigger_due",
+        Control => "control",
+    }
 }
 
 fn push_node_text(mut out: String, s: live.DrainStatus) {
@@ -1036,6 +1060,16 @@ fn push_node_text(mut out: String, s: live.DrainStatus) {
     string.push(mut out, "  incoming ")
     string.push_u64(mut out, s.incoming_permits)
     string.push(mut out, "\n")
+    if list.len(s.awake) != 0u64 {
+        string.push(mut out, "  awake")
+        for (why, count) in s.awake {
+            string.push(mut out, "  ")
+            string.push(mut out, awake_word(why))
+            string.push(mut out, " ")
+            string.push_u64(mut out, count)
+        }
+        string.push(mut out, "\n")
+    }
 }
 
 // The bucket the controller runs with, as `fleet.bucket.*` named it at start.

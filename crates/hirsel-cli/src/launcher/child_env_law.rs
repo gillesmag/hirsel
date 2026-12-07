@@ -365,7 +365,9 @@ fn children_inherit_only_their_allowlist() {
             super::super::supervision::packed::command(p)
         }),
         ("bootstrap", |p| super::super::bootstrap::command(p, 0)),
-        ("ingress", |p| super::super::ingress::command(p, Some(true))),
+        ("ingress", |p| {
+            super::super::ingress::command(p, Some(true), super::super::ingress::WAKE_WAITERS)
+        }),
         ("journal", |p| super::super::journal::command(p).unwrap()),
         ("link", |p| super::super::link::command(p).unwrap()),
         ("seat erasure", |p| {

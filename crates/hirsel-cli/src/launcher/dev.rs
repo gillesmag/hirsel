@@ -1,7 +1,7 @@
 use super::*;
 use crate::launcher::spawn::layout::Dev;
 use hirsel_launch::places::Harness;
-use ingress::{Ingress, Notice};
+use ingress::{Ingress, Notice, WAKE_WAITERS};
 use session::{HostCommand, PlaceReady, write_frame};
 use std::io::Seek;
 use std::sync::{Arc, Mutex};
@@ -87,7 +87,7 @@ impl DevIngress {
         std::fs::create_dir_all(cwd.join("catalog"))?;
         Ok(Self {
             poll: Readiness::new()?,
-            ingress: Ingress::new(program, cwd, None, Vec::new(), None),
+            ingress: Ingress::new(program, cwd, None, Vec::new(), None, WAKE_WAITERS),
             _staged: staged,
             held: None,
             key: key.map(str::to_owned),
@@ -651,7 +651,7 @@ impl Packed {
             || Ok(opened),
             cgroup::delegated,
         )?;
-        launcher.supervise_ingress(program, ingress, None, Vec::new())?;
+        launcher.supervise_ingress(program, ingress, None, Vec::new(), WAKE_WAITERS)?;
         let pack_host = crate::operator_cli::installed("pack_host")
             .map_err(|error| io::Error::other(error.to_string()))?;
         launcher.supervisor.supervise_dev_pack_host(

@@ -309,11 +309,11 @@ fn place_by_link(
         || host_links.health(f.root.hub, 2) != Healthy {
         seat_link_tick(mut f, mut bound)
         if host_links.connected(f.a.hub, 0) {
-            live.send(mut f.a.hub, 0, 0, MoveReport(a_slots, 0))
+            live.send(mut f.a.hub, 0, 0, MoveReport(a_slots, 0, live.no_gauge()))
         }
         if let Some(mut target) = f.b {
             if host_links.connected(target.hub, 0) {
-                live.send(mut target.hub, 0, 0, MoveReport(b_slots, 0))
+                live.send(mut target.hub, 0, 0, MoveReport(b_slots, 0, live.no_gauge()))
             }
         }
     }

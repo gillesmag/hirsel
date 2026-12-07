@@ -1250,8 +1250,8 @@ fn edge_stop_drain_https_and_http(r: Random, tasks: Tasks) -> Result[(), u64] wa
 // empty local Place link.
 @test
 fn front_h2_ingress_edge_default_route(c: Clock, n: Net, tasks: Tasks) -> Result[(), String] waits {
-    let (seek_tx, seek_rx): (Sender[Bytes], Receiver[Bytes]) = channel.new(16u64)
-    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, Some(take seek_tx)))
+    let (seek, seek_rx) = law_seek(16u64)
+    let (take directory, take dir_task) = result.unwrap(front_directory(tasks, Some(take seek)))
     let (to, from): (Sender[IngressEvent], Receiver[IngressEvent]) = channel.new(64u64)
     let funding = front_socket_funding(1u64, INGRESS_MAX_FRAME, 0u64)
     let mut h2 = result.unwrap(start_ingress_h2(directory, tasks, c, 16u64, funding, to))

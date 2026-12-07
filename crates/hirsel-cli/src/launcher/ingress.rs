@@ -108,6 +108,7 @@ pub(crate) struct Ingress {
     edge: Option<Edge>,
     keks: Vec<u32>,
     sinks: Option<Sinks>,
+    waiters: u64,
     running: Option<Running>,
     due: Option<Instant>,
     delay: Duration,
@@ -243,10 +244,30 @@ pub(super) fn validate_edge_keks(keks: &[u32], state: &Path) -> io::Result<()> {
     load_edge_kek_rights(keks, state).map(drop)
 }
 
-/// The ingress helper `program`'s command: a helper's environment and its designation.
-pub(super) fn command(program: &std::path::Path, https: Option<bool>) -> std::process::Command {
+/// `host.wake.waiters`'s default: the exchanges the Front holds for one key whose Place is
+/// not yet registered.
+pub(crate) const WAKE_WAITERS: u64 = 64;
+
+/// `host.wake.waiters` from the host file: the default when unset, else 1 through 4096.
+pub(crate) fn wake_waiters(
+    settings: Option<&hirsel_config_schema::host_v1::WakeSettings>,
+) -> Result<u64, String> {
+    match settings.and_then(|wake| wake.waiters) {
+        None => Ok(WAKE_WAITERS),
+        Some(n @ 1..=4096) => Ok(n),
+        Some(_) => Err("host.wake.waiters accepts 1 through 4096".into()),
+    }
+}
+
+/// The ingress helper `program`'s command: a helper's environment, its designation and
+/// `host.wake.waiters`.
+pub(super) fn command(
+    program: &std::path::Path,
+    https: Option<bool>,
+    waiters: u64,
+) -> std::process::Command {
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
-    command.arg("ingress");
+    command.arg("ingress").arg(waiters.to_string());
     // SAFETY: getpid has no failure.
     let parent = unsafe { libc::getpid() };
     command.env(INGRESS_ENV, ingress_designation(parent, https));
@@ -261,6 +282,7 @@ impl Ingress {
         edge: Option<Edge>,
         keks: Vec<u32>,
         sinks: Option<Sinks>,
+        waiters: u64,
     ) -> Self {
         Self {
             program,
@@ -268,6 +290,7 @@ impl Ingress {
             edge,
             keks,
             sinks,
+            waiters,
             running: None,
             due: Some(Instant::now()),
             delay: Duration::ZERO,
@@ -295,6 +318,7 @@ impl Ingress {
         let mut command = command(
             &self.program,
             self.edge.as_ref().map(|edge| edge.https.is_some()),
+            self.waiters,
         );
         let null = File::options()
             .read(true)
@@ -703,6 +727,7 @@ mod tests {
             None,
             vec![1],
             None,
+            WAKE_WAITERS,
         );
         let error = ingress.start(&poll).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -742,6 +767,7 @@ mod tests {
             None,
             vec![1],
             None,
+            WAKE_WAITERS,
         );
         let error = ingress.start(&poll).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -770,6 +796,7 @@ mod tests {
             None,
             Vec::new(),
             None,
+            WAKE_WAITERS,
         );
         let error = ingress.start(&poll).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -788,6 +815,7 @@ mod tests {
             None,
             Vec::new(),
             None,
+            WAKE_WAITERS,
         );
         let error = ingress.start(&poll).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
@@ -904,7 +932,14 @@ mod tests {
             fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let poll = Readiness::new().unwrap();
-        let mut ingress = Ingress::new(helper, dir.path().to_path_buf(), None, Vec::new(), None);
+        let mut ingress = Ingress::new(
+            helper,
+            dir.path().to_path_buf(),
+            None,
+            Vec::new(),
+            None,
+            WAKE_WAITERS,
+        );
         let mut notices = Vec::new();
         assert!(!ingress.turn(&poll, &[], &mut notices).unwrap());
         assert!(ingress.running.is_some());

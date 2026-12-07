@@ -69,6 +69,9 @@ pub type DrainStatus: codec + send {
     held: u64,
     incoming_permits: u64,
     places: List[PlaceDrain],
+    // Per reason, the node's Places that stayed awake past their idle deadline, as its
+    // current incarnation last reported them (SPEC 9424 §11.9).
+    awake: List[(runner.AwakeWhy, u64)],
     as_of_ns: u64
 }
 
@@ -137,7 +140,8 @@ type HeadResult: send {
     ticket: u64,
     place: u64,
     cold: Option[(Option[store.StoreId], fleet_kernel.move_kernel.HeadView)],
-    seen: Option[(store.StoreId, fleet_kernel.move_kernel.HeadView)]
+    // The head read, or the bucket class of its failure.
+    seen: Result[(store.StoreId, fleet_kernel.move_kernel.HeadView), String]
 }
 
 type HeadReaderInput: send {
@@ -203,6 +207,8 @@ pub type Control {
     scheduler: Scheduler,
     source: Option[HeadSource],
     witness: Map[u64, Witness],
+    // Each node incarnation's last gauge, beside its witness (`MoveReport`).
+    gauge: Map[u64, (u64, Gauge)],
     // Each node's share of the live Place rows, kept at every Place-row commit.
     load: Map[u64, NodeLoad],
     // The bucket coordinates the controller runs with, which every join seed carries
@@ -221,7 +227,9 @@ pub type Control {
     // `fleet.control.background`: concurrent items of the shared scheduler.
     background: u64,
     // `fleet.control.cold_heads_per_s`: cold-Place head checks per second; 0 disables the sweep.
-    cold_heads_per_s: u64
+    cold_heads_per_s: u64,
+    // Head reads that failed, logged as one line per `BUCKET_LOG_NS` (SPEC 9424 §11.9).
+    failures: cli_support.BucketLog
 }
 
 /// `fleet.place.host_max`'s default until the controller's cost per Place falls (C1).
@@ -639,6 +647,7 @@ pub fn control_open(
         ),
         source: None,
         witness: map.new(),
+        gauge: map.new(),
         load: map.new(),
         bucket: None,
         unprotected: None,
@@ -647,6 +656,7 @@ pub fn control_open(
         head_clients: HEAD_CLIENTS,
         background: BACKGROUND,
         cold_heads_per_s: COLD_HEADS_PER_S,
+        failures: cli_support.bucket_log("hirsel fleet control"),
     ))
 }
 
@@ -882,8 +892,12 @@ fn observe(mut c: Control, mut db: store.Db, place: u64) -> Result[bool, MoveErr
     let mut client = take held
     let found = place_head(mut client, row.head_store, HEAD_OP_MS)
     return_turn_client(mut c, take client)
-    let Ok((id, head)) = found else {
-        return Ok(false)
+    let (id, head) = match found {
+        Ok(read) => read,
+        Error(e) => {
+            cli_support.bucket_failed(mut c.failures, cli_support.bucket_class(e), place)
+            return Ok(false)
+        },
     }
     head_seen(mut c, mut db, place, id, head)?
     Ok(true)
@@ -1250,6 +1264,10 @@ pub fn drain_status(c: Control, hub: host_links.HostLinks, node: u64) -> Option[
         held,
         incoming_permits: incoming,
         places: take places,
+        awake: match map.get(c.gauge, node) {
+            Some((at, g)) if at == m.incarnation => clone(g.awake),
+            _ => list.new(),
+        },
         as_of_ns: host_links.boot_now(hub),
     ))
 }
@@ -1531,7 +1549,14 @@ pub fn control_pump(
     }
     // 2. Results: free finished readers and apply pump or sweep head reads.
     while let Ok(take res) = channel.try_receive(c.heads.results_rx) {
-        let HeadResult(reader, ticket, place, cold, seen) = take res
+        let HeadResult(reader, ticket, place, cold, seen: read) = take res
+        let seen = match read {
+            Ok(found) => Some(found),
+            Error(class) => {
+                cli_support.bucket_failed(mut c.failures, class, place)
+                None
+            },
+        }
         if reader < list.len(c.heads.readers) {
             c.heads.readers[reader].busy = false
         }
@@ -1724,7 +1749,9 @@ pub fn control_message(
                 let _ = observe(mut c, mut db, place)?
             }
         },
-        MoveReport(slots, progress) => {
+        MoveReport(slots, progress, take gauge) => {
+            let _ = map.remove(mut c.gauge, from)
+            map.insert(mut c.gauge, from, (incarnation, take gauge))
             let now = host_links.boot_now(hub)
             let advanced_ns = match option.copied(map.get(c.witness, from)) {
                 Some(

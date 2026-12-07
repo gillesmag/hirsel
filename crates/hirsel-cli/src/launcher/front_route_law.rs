@@ -61,7 +61,13 @@ fn check_front_binding(dev: bool, key: Option<&str>, expected: &str) {
     fs::write(&ingress, ROUTED_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), None, Vec::new())
+        .supervise_ingress(
+            ingress,
+            work.clone(),
+            None,
+            Vec::new(),
+            super::ingress::WAKE_WAITERS,
+        )
         .unwrap();
 
     let child = serving(5);

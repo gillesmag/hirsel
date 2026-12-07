@@ -468,7 +468,7 @@ fn serve_place_loop(
         }
         let (life_input, hold_head) = match take received_event {
             HeadIdleChecked(
-                Some(take held),
+                Ok(take held),
             ) if !place_stopping(phase)
                 && !place_retiring(finishing)
                 && head_idle
@@ -727,17 +727,25 @@ fn serve_place_loop(
             ServeIdleChecked(take held) => {
                 if !place_stopping(phase) && !place_retiring(finishing) && head_idle {
                     if let CheckingServe(Some(due)) = idle_state {
-                        if let Some(take permit) = take held {
-                            if let Ok(()) = channel.try_send(head_to, CheckHeadIdle) {
+                        match take held {
+                            Ok(
+                                take permit,
+                            ) => if let Ok(()) = channel.try_send(head_to, CheckHeadIdle) {
                                 idle_state = CheckingHead(Some(due), take permit)
                                 continue
-                            }
+                            },
+                            Error(why) => report_awake(hosting, why),
                         }
                     }
                 }
                 idle_state = IdleWaiting
             },
-            HeadIdleChecked(_) => {
+            HeadIdleChecked(take held) => {
+                if let Error(why) = take held {
+                    if let CheckingHead(Some(_), _) = idle_state {
+                        report_awake(hosting, why)
+                    }
+                }
                 idle_state = IdleWaiting
             },
             Settled => if let WaitingToFinish = finishing {
@@ -832,4 +840,14 @@ fn owed_bytes(owed: List[store.Owed]) -> Bytes {
     let mut body: Bytes = list.new()
     result.unwrap(std.codec.encode(codec, mut body, owed))
     body
+}
+
+// A hosted Place whose idle deadline came due but which stayed up tells the host the first term
+// that kept it awake (RUNNER-SPEC §14.4). One deadline check sends at most one, so a Place sends
+// at most one per idle interval.
+fn report_awake(hosting: Option[HostControl], why: AwakeWhy) -> () {
+    if let Some(control) = hosting {
+        // try_send-drop-ok: a count in the node view; the next deadline reports again
+        let _ = channel.try_send(control.answer, Reply(PlaceAwake(why)))
+    }
 }

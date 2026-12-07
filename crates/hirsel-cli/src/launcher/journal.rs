@@ -194,6 +194,7 @@ pub(super) struct Journal {
     next_transfer: u64,
     waiting: VecDeque<WaitingOffer>,
     in_flight: BTreeMap<u64, InFlightOffer>,
+    failures: super::seat::BucketLog,
 }
 
 /// The janitor `program`'s command: a helper's environment, its journal designation and
@@ -217,6 +218,7 @@ impl Journal {
             next_transfer: 1,
             waiting: VecDeque::new(),
             in_flight: BTreeMap::new(),
+            failures: super::seat::BucketLog::new("hirsel launcher: journal slots"),
         }
     }
 
@@ -534,10 +536,8 @@ impl Journal {
             return DecisionOutcome::Refused(offer.child, "journal decision child mismatch".into());
         }
         if let Some(why) = reason {
-            eprintln!(
-                "hirsel launcher: journal slot refused for {}: {why}",
-                offer.child.group.name
-            );
+            let place = offer.launch.place.map(|(place, _)| place);
+            self.failures.failed(&why, place);
             return DecisionOutcome::Refused(offer.child, why);
         }
         if offer.pending_signal == Some(libc::SIGKILL) {
@@ -552,6 +552,7 @@ impl Journal {
     }
 
     pub(super) fn turn(&mut self, events: &[ReadyEvent]) -> io::Result<(Vec<Event>, Vec<Child>)> {
+        self.failures.flush();
         let mut out_events = Vec::new();
         let mut lost = false;
         let mut confirmed_now = false;

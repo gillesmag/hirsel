@@ -306,6 +306,7 @@ pub fn main(
     let mut wants: List[InFlight] = list.new()
     // The controller places only on a host whose slots it heard lately (FLT-4 capacity).
     let mut slots = 0u64
+    let mut gauge = live.no_gauge()
     let mut needs_bucket = false
     let mut incoming_grant: Bytes = list.new()
     let mut grant_id: Option[Inline[u8, 32]] = None
@@ -318,6 +319,7 @@ pub fn main(
             checked = host.mono_ns(c)
             if let Some(NodeAnswer(status)) = ask_host(n, c, NodeAsk) {
                 slots = status.max_places
+                gauge = live.Gauge(awake: clone(status.awake))
                 needs_bucket = match status.seed {
                     Some(seed) => seed.bucket == None,
                     None => false,
@@ -527,7 +529,7 @@ pub fn main(
             if needs_bucket {
                 live.send(mut hub, controller, 0, WorkerBucketRead(list.len(incoming_grant)))
             }
-            let report: live.Wire = MoveReport(slots, 0u64)
+            let report: live.Wire = MoveReport(slots, 0u64, clone(gauge))
             live.send(mut hub, controller, 0u64, report)
             // The due queue drains before the inventory pass: wants, then due registration rows.
             send_wants(n, c, mut hub, controller, window, mut wants)

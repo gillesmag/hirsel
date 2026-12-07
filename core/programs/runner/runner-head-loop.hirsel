@@ -230,7 +230,8 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
                     tables = Some(stop_triggers(take scheduled))
                 }
             } else if let Some(ms) = control.idle {
-                let eligible = option.is_none(state.pause) && head_is_idle(head, state.hold, ms)?
+                let eligible = option.is_none(state.pause)
+                    && option.is_none(head_awake(head, state.hold, ms)?)
                 if eligible != state.idle {
                     state.idle = eligible
                     let _ = channel.send(control.events, HeadIdle(state.idle))
@@ -732,15 +733,15 @@ fn head_until_wait[G: send, H: shareable + inert + send, A: send](
             },
             Some(CheckHeadIdle) => {
                 if let Some(control) = drain {
-                    let eligible = match control.idle {
-                        Some(
-                            ms,
-                        ) => !state.closed
-                            && option.is_none(state.pause)
-                            && head_is_idle(head, state.hold, ms)?,
-                        None => false,
+                    // A closed or paused head, or one with no idle time, is kept up by
+                    // the host's control of it.
+                    let awake = match control.idle {
+                        Some(ms) if !state.closed && option.is_none(state.pause) => {
+                            head_awake(head, state.hold, ms)?
+                        },
+                        _ => Some(Control),
                     }
-                    idle_vote(control.events, true, eligible)
+                    idle_vote(control.events, true, awake)
                 }
                 continue
             },
@@ -911,29 +912,40 @@ fn copy_status(value: Status) -> Status {
     clone(value)
 }
 
-fn head_is_idle[G: send, H: shareable + inert + send](
+// The first of RUNNER-SPEC §14.4's head terms that keeps the head awake, in its order, or
+// None when the head is idle: a worker or FIFO entry, an active run, a deploy hold, an export
+// lease, a trigger due within `idle`.
+fn head_awake[G: send, H: shareable + inert + send](
     head: Head[G, H],
     hold: Option[Bytes],
     idle: u64,
-) -> Result[bool, store.Error] waits {
-    if option.is_some(hold)
-        || map.len(head.busy) != 0u64
+) -> Result[Option[AwakeWhy], store.Error] waits {
+    if map.len(head.busy) != 0u64
         || list.len(head.waiting) != 0u64
         || list.len(head.parked) != 0u64
-        || keyed_work_pending(head)
-        || store.export_leased(head.db) {
-        return Ok(false)
+        || keyed_work_pending(head) {
+        return Ok(Some(Worker))
     }
     if let Some(drive) = head.trigger_drive {
         if map.len(drive.active) != 0u64 {
-            return Ok(false)
-        }
-        if let Some(due) = next_trigger_due(head.db, drive.tables)? {
-            let at = store.next_call_info(head.db).at
-            return Ok(due >= at && due - at >= idle)
+            return Ok(Some(Run))
         }
     }
-    Ok(true)
+    if option.is_some(hold) {
+        return Ok(Some(Control))
+    }
+    if store.export_leased(head.db) {
+        return Ok(Some(ExportLease))
+    }
+    if let Some(drive) = head.trigger_drive {
+        if let Some(due) = next_trigger_due(head.db, drive.tables)? {
+            let at = store.next_call_info(head.db).at
+            if due < at || due - at < idle {
+                return Ok(Some(TriggerDue))
+            }
+        }
+    }
+    Ok(None)
 }
 
 // What the head's idle upkeep has done since it started (RUNNER-SPEC §12.5):

@@ -224,3 +224,82 @@ mod tests {
         }
     }
 }
+
+/// The window over which the launcher aggregates its bucket failures (SPEC 9424 §11.9).
+pub(super) const BUCKET_LOG: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// One component's bucket failures since its last line: counts by error class and at most
+/// three example Place numbers. A window opens at the first flush that finds a failure and
+/// closes [`BUCKET_LOG`] later with one line; the first whole quiet window after a line
+/// logs one recovery line.
+pub(super) struct BucketLog {
+    who: &'static str,
+    since: Option<std::time::Instant>,
+    quiet: Option<std::time::Instant>,
+    classes: std::collections::BTreeMap<String, u64>,
+    examples: Vec<u64>,
+    failing: bool,
+}
+
+impl BucketLog {
+    pub(super) fn new(who: &'static str) -> Self {
+        Self {
+            who,
+            since: None,
+            quiet: None,
+            classes: std::collections::BTreeMap::new(),
+            examples: Vec::new(),
+            failing: false,
+        }
+    }
+
+    /// Count one failure of `class`, for `place` when one is involved.
+    pub(super) fn failed(&mut self, class: &str, place: Option<u64>) {
+        *self.classes.entry(class.to_owned()).or_default() += 1;
+        if let Some(place) = place
+            && self.examples.len() < 3
+            && !self.examples.contains(&place)
+        {
+            self.examples.push(place);
+        }
+    }
+
+    /// The line due at `now`, if any.
+    pub(super) fn line(&mut self, now: std::time::Instant) -> Option<String> {
+        if self.classes.is_empty() {
+            if !self.failing {
+                return None;
+            }
+            let quiet = *self.quiet.get_or_insert(now);
+            if now.duration_since(quiet) < BUCKET_LOG {
+                return None;
+            }
+            (self.failing, self.quiet) = (false, None);
+            return Some(format!("{}: bucket recovered", self.who));
+        }
+        self.quiet = None;
+        let since = *self.since.get_or_insert(now);
+        if now.duration_since(since) < BUCKET_LOG {
+            return None;
+        }
+        let mut line = format!("{}: bucket failures in the last 10 s:", self.who);
+        for (class, n) in std::mem::take(&mut self.classes) {
+            line.push_str(&format!(" {class} {n}"));
+        }
+        if !self.examples.is_empty() {
+            line.push_str("; Places");
+            for place in std::mem::take(&mut self.examples) {
+                line.push_str(&format!(" {place}"));
+            }
+        }
+        (self.since, self.failing) = (None, true);
+        Some(line)
+    }
+
+    /// Print the line due now, if any.
+    pub(super) fn flush(&mut self) {
+        if let Some(line) = self.line(std::time::Instant::now()) {
+            eprintln!("{line}");
+        }
+    }
+}

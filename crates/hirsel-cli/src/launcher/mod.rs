@@ -883,18 +883,18 @@ impl<I: Images> Launcher<I> {
 
     /// Run the host-side Front in an ingress Execution of the platform host at `program`.
     /// With an `edge`, the ingress also holds the host's shared TCP 443/80 and UDP 443 sockets.
-    /// Fails fast if any configured `host.edge.kek` generation is missing or unreadable.
+    /// `waiters` is `host.wake.waiters`. Fails fast if any configured `host.edge.kek` generation is missing or unreadable.
     pub(crate) fn supervise_ingress(
         &mut self,
         program: PathBuf,
         cwd: PathBuf,
         edge: Option<ingress::Edge>,
         keks: Vec<u32>,
+        waiters: u64,
     ) -> io::Result<()> {
         ingress::validate_edge_keks(&keks, &cwd)?;
-        let sinks = self.sinks();
-        self.supervisor
-            .supervise_ingress(ingress::Ingress::new(program, cwd, edge, keks, sinks));
+        let front = ingress::Ingress::new(program, cwd, edge, keks, self.sinks(), waiters);
+        self.supervisor.supervise_ingress(front);
         Ok(())
     }
 

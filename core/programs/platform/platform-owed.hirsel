@@ -169,3 +169,43 @@ fn journal_owed_part(mut h: Host, take part: List[store.Owed], whole: bool, mono
         h.journal.owed = hold_owed(held, take fresh, mono_ns)
     }
 }
+
+// `PlaceAwake(why)` from the serving child `gen` of group `name` (SPEC 9424 §11.9): its idle
+// deadline came due and `why` kept it up. The latest report stands until the child ends.
+fn place_awake(mut h: Host, name: String, gen: u64, why: runner.AwakeWhy) {
+    let mut v = vol_read(h, name)
+    v.awake = Some((gen, why))
+    vol_put(mut h, name, take v)
+}
+
+// Per reason, the running serving children whose latest report names it, for `Node.awake`.
+// A report from a child that has since ended counts for nothing.
+fn awake_counts(h: Host) -> List[(runner.AwakeWhy, u64)] {
+    let mut out: List[(runner.AwakeWhy, u64)] = list.new()
+    for (_, v) in h.vol {
+        let Some((gen, why)) = v.awake else {
+            continue
+        }
+        let Some(run) = v.run else {
+            continue
+        }
+        if run.gen != gen {
+            continue
+        }
+        let mut kept: List[(runner.AwakeWhy, u64)] = list.with_capacity(list.len(out) + 1u64)
+        let mut found = false
+        for (was, n) in out {
+            if was == why {
+                found = true
+                list.push(mut kept, (was, n + 1u64))
+            } else {
+                list.push(mut kept, (was, n))
+            }
+        }
+        if !found {
+            list.push(mut kept, (why, 1u64))
+        }
+        out = take kept
+    }
+    out
+}

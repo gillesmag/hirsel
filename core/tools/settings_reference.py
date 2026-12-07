@@ -349,6 +349,8 @@ def transport_references():
     rest = (("core/programs/fleet/compute_links.hirsel", "ComputeTransportSettings",
              "host.compute.transport", "Compute", "when opening host links"),
             ("crates/hirsel-config-schema/schemas/host_v1.hirsel", "TelemetrySettings", "host.telemetry",
+             "The launcher", "at host start"),
+            ("crates/hirsel-config-schema/schemas/host_v1.hirsel", "WakeSettings", "host.wake",
              "The launcher", "at host start"))
     return (record_reference(*links) + fleet_bucket_reference()
             + b"".join(record_reference(*declaration) for declaration in rest))

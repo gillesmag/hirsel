@@ -28,6 +28,7 @@ struct Running {
 pub(super) struct Erasures {
     state: PathBuf,
     running: BTreeMap<u64, Running>,
+    failures: super::seat::BucketLog,
 }
 
 /// The eraser `program`'s command: a helper's environment and its `services`.
@@ -42,6 +43,7 @@ impl Erasures {
         Self {
             state: state.into(),
             running: BTreeMap::new(),
+            failures: super::seat::BucketLog::new("hirsel launcher: seat erasers"),
         }
     }
 
@@ -110,6 +112,7 @@ impl Erasures {
 
     pub(super) fn turn(&mut self, events: &[ReadyEvent]) -> Vec<Event> {
         let mut completed = Vec::new();
+        let failures = &mut self.failures;
         self.running.retain(|place, job| {
             if let Some(delivery) = job.delivery.as_mut()
                 && delivery.watch.fired(events)
@@ -132,15 +135,12 @@ impl Erasures {
                     job.generation,
                     std::mem::take(&mut job.claim),
                 )),
-                Ok(status) => {
-                    eprintln!("hirsel launcher: seat eraser for Place {place} ended with {status}")
-                }
-                Err(error) => {
-                    eprintln!("hirsel launcher: waiting for seat eraser for Place {place}: {error}")
-                }
+                Ok(_) => failures.failed("erase", Some(*place)),
+                Err(_) => failures.failed("erase wait", Some(*place)),
             }
             false
         });
+        self.failures.flush();
         completed
     }
 }

@@ -1472,12 +1472,12 @@ fn serve_rows_loop(
                     ) {
                         checking_idle = true
                     } else if can_replace {
-                        idle_vote(control.events, false, false)
+                        idle_vote(control.events, false, Some(Session))
                     } else {
                         return Error(Network(Reset))
                     }
                 } else {
-                    idle_vote(control.events, false, false)
+                    idle_vote(control.events, false, Some(Session))
                 }
             },
             FrontCut(generation) => {
@@ -1502,7 +1502,7 @@ fn serve_rows_loop(
                 let eligible = idle
                     && option.is_none(drain_window(latest.read(control.window)))
                     && clear
-                idle_vote(control.events, false, eligible)
+                idle_vote(control.events, false, serve_awake(eligible))
                 if !eligible || !serve_closing(lifecycle, time) {
                     if !queue_front_output(front_fence.responses, ResumeAccept(generation))
                         && !can_replace {
@@ -1544,7 +1544,7 @@ fn serve_rows_loop(
                 if checking_idle {
                     checking_idle = false
                     if let Some(control) = lifecycle {
-                        idle_vote(control.events, false, false)
+                        idle_vote(control.events, false, Some(Session))
                     }
                 }
                 parked = None

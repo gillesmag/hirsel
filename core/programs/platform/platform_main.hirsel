@@ -402,9 +402,14 @@ pub fn main(
         return Error(Exit(status: 64u8))
     }
     // The launcher starts this image a second time as its ingress Execution, with the
-    // one argument `ingress` and the ingress rights in place of a control socket.
-    if root == "ingress" && args.len(argv) == 1u64 {
-        return match runner.serve_ingress(tasks, c, n, r) {
+    // arguments `ingress` and `host.wake.waiters` and the ingress rights in place of a
+    // control socket.
+    if root == "ingress" && args.len(argv) == 2u64 {
+        let waiters = number(argv, 1u64)?
+        if waiters == 0u64 || waiters > 4096u64 {
+            return Error(Exit(status: 64u8))
+        }
+        return match runner.serve_ingress(tasks, c, n, r, waiters) {
             Ok(_) => Ok(()),
             Error(_) => Error(Exit(status: 75u8)),
         }

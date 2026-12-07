@@ -1012,29 +1012,39 @@ fn tag_wire_request(mut queued: HeadIn, work: SessionWork) {
     }
 }
 
+// The serve side's idle term: an open session keeps it up (RUNNER-SPEC §14.4).
+fn serve_awake(idle: bool) -> Option[AwakeWhy] {
+    if idle {
+        None
+    } else {
+        Some(Session)
+    }
+}
+
 // The owner parks while operate accepts or declines its idle vote. The sender
 // stays with operate until the drain window is published or the vote is refused.
-fn idle_vote(to: Sender[LifeEvent], head: bool, idle: bool) -> () waits {
-    if idle {
+// `awake` names the first term that keeps the part up (RUNNER-SPEC §14.4); None is idle.
+fn idle_vote(to: Sender[LifeEvent], head: bool, awake: Option[AwakeWhy]) -> () waits {
+    let Some(why) = awake else {
         let (release, parked): (Sender[()], Receiver[()]) = channel.new(1u64)
         let vote = if head {
-            HeadIdleChecked(Some(take release))
+            HeadIdleChecked(Ok(take release))
         } else {
-            ServeIdleChecked(Some(take release))
+            ServeIdleChecked(Ok(take release))
         }
         if let Ok(()) = channel.send(to, take vote) {
             let _ = channel.receive(parked)
         }
-    } else {
-        let _ = channel.send(
-            to,
-            if head {
-                HeadIdleChecked(None)
-            } else {
-                ServeIdleChecked(None)
-            },
-        )
+        return
     }
+    let _ = channel.send(
+        to,
+        if head {
+            HeadIdleChecked(Error(why))
+        } else {
+            ServeIdleChecked(Error(why))
+        },
+    )
 }
 
 fn host_stop(process: Process, tasks: Tasks) -> (Task[()], Receiver[()]) {
@@ -1114,6 +1124,6 @@ type LifeEvent: send =
     | IdleDeadline(u64)
     | HeadIdle(bool)
     | ServeIdle(bool)
-    | HeadIdleChecked(Option[Sender[()]])
-    | ServeIdleChecked(Option[Sender[()]])
+    | HeadIdleChecked(Result[Sender[()], AwakeWhy])
+    | ServeIdleChecked(Result[Sender[()], AwakeWhy])
     | StageRequested(Box[StageRequest])

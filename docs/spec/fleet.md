@@ -731,7 +731,13 @@ can request local founder placement, which also verifies its Catalog attestation
   operator request per connection, as one length-prefixed request frame and one answer
   frame. `hirsel fleet status --state DIR [--json]` prints the bucket coordinates the
   controller runs with (`bucket`, null with no bucket) and the record of every roster
-  member. `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` prints the
+  member, with, per reason, the member's Places that stayed awake past their idle
+  deadline (`awake`), from the counts its link helper read from the node view and sent
+  with its last `MoveReport`.
+  The controller, the journal helper and the launcher each log bucket failures as one
+  line per `BUCKET_LOG_NS` (10 s), with counts by error class and at most three example
+  Place numbers, and log one line when a whole window passes with none after a failure.
+  `hirsel fleet drain NODE --state DIR [--wait[=DURATION]] [--json]` prints the
   acceptance and its receipt and exits 0. With `--wait` it then asks for the receipt's
   record every 200 ms on a new connection and prints the record once it is completed. It
   exits 75 when the receipt is refused as stale, when the controller stops answering for

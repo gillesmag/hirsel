@@ -40,7 +40,13 @@ exec sleep 60"#]);
     fs::write(&ingress, INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), None, Vec::new())
+        .supervise_ingress(
+            ingress,
+            work.clone(),
+            None,
+            Vec::new(),
+            super::ingress::WAKE_WAITERS,
+        )
         .unwrap();
 
     let child = serving(3);
@@ -478,7 +484,13 @@ fn edge_routes_reach_ingress_before_attach_and_across_restart() {
     let (vault, recipient) = test_edge_store(&work);
     install_test_generation(&vault, &recipient, 42, 1);
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), None, vec![42])
+        .supervise_ingress(
+            ingress,
+            work.clone(),
+            None,
+            vec![42],
+            super::ingress::WAKE_WAITERS,
+        )
         .unwrap();
 
     let read_orders = |work: &Path| {
@@ -564,7 +576,13 @@ fn supervise_ingress_rejects_missing_edge_kek_failfast() {
 
     let error = rig
         .launcher
-        .supervise_ingress(ingress, work.clone(), None, vec![9])
+        .supervise_ingress(
+            ingress,
+            work.clone(),
+            None,
+            vec![9],
+            super::ingress::WAKE_WAITERS,
+        )
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     let expected = work.join("sealed").join("values").join("edge.9");
@@ -652,7 +670,13 @@ fn edge_udp_reaches_ingress_under_same_rights_rule_as_tcp() {
     fs::write(&ingress, EDGE_INGRESS).unwrap();
     fs::set_permissions(&ingress, fs::Permissions::from_mode(0o755)).unwrap();
     rig.launcher
-        .supervise_ingress(ingress, work.clone(), Some(edge), Vec::new())
+        .supervise_ingress(
+            ingress,
+            work.clone(),
+            Some(edge),
+            Vec::new(),
+            super::ingress::WAKE_WAITERS,
+        )
         .unwrap();
 
     let child = serving(7);

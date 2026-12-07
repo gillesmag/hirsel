@@ -165,8 +165,8 @@ fn head_reader_task(take input: HeadReaderInput) waits {
         let place_bucket = platform.fleet_place_bucket(root, job.place)
         let _ = s3.set_prefix(mut client, clone(place_bucket.prefix))
         let seen = match place_head(mut client, job.expect, HEAD_OP_MS) {
-            Ok(found) => Some(found),
-            Error(_) => None,
+            Ok(found) => Ok(found),
+            Error(e) => Error(cli_support.bucket_class(e)),
         }
         let _ = channel.send(
             results,
