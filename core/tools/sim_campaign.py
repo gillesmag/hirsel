@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 
@@ -381,6 +382,34 @@ def prepare_leg(command, scratch, report, leg, expected, errors):
     return rows, refused
 
 
+def code_revision(binary):
+    """Read the entry revision note retained by the Linux release linker."""
+    table = subprocess.check_output(['readelf', '-SW', '--', binary], text=True,
+                                    env=os.environ | {'LC_ALL': 'C'})
+    sections = [line.partition(']')[2].split() for line in table.splitlines()]
+    notes = [fields for fields in sections if fields and fields[0] == '.note.hirsel.revision']
+    header = struct.pack('<III', 7, 32, 4) + b'Hirsel\0\0'
+    note_size = len(header) + 32
+    if len(notes) == 1:
+        fields, = notes
+        if len(fields) >= 5 and fields[1] == 'NOTE' and int(fields[4], 16) == note_size:
+            with open(binary, 'rb') as file:
+                file.seek(int(fields[3], 16))
+                note = file.read(note_size)
+            if len(note) == note_size and note.startswith(header):
+                return note[len(header):].hex()
+    raise ValueError(f'{binary}: missing or invalid Hirsel revision note')
+
+
+def manifest_revision(binary):
+    """The executable's code revision, or None (an evidence error in the receipt) when it has no
+    valid note, so one bad executable does not stop the rest of the preparation."""
+    try:
+        return code_revision(binary)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return None
+
+
 def staged_libraries(work):
     """Stage a library root whose programs are a copy of the checkout's.
 
@@ -497,8 +526,12 @@ def _prepare(compiler, work, kind, group, jobs, seeds, build, runtime, recording
             seed_zero.update(status=124, timed_out=True)
         # Two consecutive allocated seeds always exercise both canary residues.
         count = 2 if law == CANARY else seeds if seeds is not None else FLOOD_SEEDS.get(law, DEFAULT_SEEDS)
-        laws.append({'build': build, 'law': law, 'executable': str(binary),
-                     'recording': str(scratch / 'recording' / binary.name), 'seeds': count,
+        recorded = scratch / 'recording' / binary.name
+        # The receipt names the code each leg ran, read here where both legs exist.
+        laws.append({'build': build, 'law': law, 'executable': str(binary), 'recording': str(recorded),
+                     'code_revision': {'normal': manifest_revision(binary),
+                                       'recording': manifest_revision(recorded)},
+                     'seeds': count,
                      'seed_zero': seed_zero, 'min_traces': min(count, TRACE_FLOORS.get(law, 0)),
                      'required_witnesses': list(probes.get(law, {})), 'defer_probe_gate': defer_probe_gate,
                      'coverage': {'group': kind, 'map': f'{binary}.covmap', 'tool': str(compiler)},

@@ -23,10 +23,8 @@ import time
 import uuid
 
 SNAPSHOT = "hirsel-runner-base"
-# Boat's day window is rolling, so these are held back at every admission.
-# Laws never take the last NIGHT_STARTS: the planned nightly VOPR's batches
-# are entitled to them. Spare VOPR and chaos starts also leave LAW_DAY_RESERVE.
-NIGHT_STARTS = 4
+# Boat's day window is rolling, so this is held back at every admission:
+# spare VOPR, chaos and perf starts leave LAW_DAY_RESERVE for laws.
 LAW_DAY_RESERVE = 20
 PERF_DAY_STARTS = 72
 PERF_ACTIVE = 4
@@ -294,8 +292,6 @@ class LocalBudget:
         self.state = state
         self.db = sqlite3.connect(state / "starts.sqlite" if state else ":memory:")
         self.db.execute("CREATE TABLE IF NOT EXISTS attempts (at INTEGER NOT NULL)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS night_starts "
-                        "(day TEXT PRIMARY KEY, starts INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS perf_starts ("
                         "token TEXT PRIMARY KEY, at INTEGER NOT NULL, expires INTEGER NOT NULL, "
                         "acknowledged INTEGER NOT NULL)")
@@ -348,8 +344,8 @@ class LocalBudget:
         breakdown = ", ".join(parts) or "none"
         return f"{breakdown} ({report['used']}/{report['limit']} used, {report['remaining']} left)"
 
-    def reserve(self, limits, job_class, entitled=False):
-        """Admit one start. `entitled` marks a nightly VOPR batch within NIGHT_STARTS."""
+    def reserve(self, limits, job_class):
+        """Admit one start."""
         unavailable = StartUnavailable if job_class in ("vopr", "chaos", "perf") else LawStartUnavailable
         fallback = "" if job_class == "perf" else "; run locally"
         now = int(time.time())
@@ -390,24 +386,18 @@ class LocalBudget:
         active += ambiguous["day"]
         if active >= active_limit:
             raise unavailable(f"local Boat ledger is conserving ambiguous active starts{fallback}")
-        if job_class == "law" and day_remaining <= NIGHT_STARTS:
-            raise LawStartUnavailable(
-                f"the last {NIGHT_STARTS} Boat day starts are the nightly VOPR's; run locally "
-                f"(24h spend: {self.spend_summary(now, limits)})"
-            )
-        if job_class in ("vopr", "chaos") and not entitled and (
-            day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE
+        if job_class in ("vopr", "chaos") and (
+            day_remaining <= LAW_DAY_RESERVE
             or hour_remaining <= 1
             or minute_remaining <= 1
             or active >= active_limit - 1
         ):
             raise StartUnavailable("Boat VOPR deferred to preserve start capacity for laws")
         if job_class == "perf":
-            if day_remaining <= NIGHT_STARTS + LAW_DAY_RESERVE:
-                reserve = NIGHT_STARTS + LAW_DAY_RESERVE
+            if day_remaining <= LAW_DAY_RESERVE:
                 raise DayStartsExhausted(
                     f"Boat perf out of day starts: {day_remaining}/{day_limit} left "
-                    f"(reserve {reserve}; 24h spend: {self.spend_summary(now, limits)})"
+                    f"(reserve {LAW_DAY_RESERVE}; 24h spend: {self.spend_summary(now, limits)})"
                 )
             if hour_remaining <= 1 or minute_remaining <= 1 or active >= active_limit - 1:
                 raise StartUnavailable("Boat perf deferred to preserve shared start capacity")
@@ -432,33 +422,13 @@ class LocalBudget:
         with self.db:
             self.db.execute("UPDATE perf_starts SET expires = 0 WHERE token = ?", (token,))
 
-    def night(self, job_class, lane):
-        """The nightly campaign date whose entitlement this VOPR start may use."""
-        if self.state is None or job_class != "vopr":
-            return None
-        # sweep2.py names nightly campaigns by run timestamp, suffix and batch index.
-        nightly = re.fullmatch(
-            r"vopr-nightly-([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{6}Z-[A-Za-z0-9]{6}-[0-9]{3,}", lane)
-        if nightly is None:
-            return None
-        day = nightly[1]
-        used = self.db.execute("SELECT starts FROM night_starts WHERE day = ?", (day,)).fetchone()
-        return day if used is None or used[0] < NIGHT_STARTS else None
-
     @contextmanager
     def admission(self, job_class, lane, invoke, *, ttl=None):
         start = exclusive(self.state / "start.lock") if self.state is not None else nullcontext()
         with start:
-            night = self.night(job_class, lane)
-            # Entitled nightly batches are planned capacity and do not wait for law shards.
-            turn = self.vopr_turn(job_class) if night is None else nullcontext()
-            with turn:
+            with self.vopr_turn(job_class):
                 limits = invoke("--json", "limits", "--all", check=True, capture_output=True)
-                self.reserve(json.loads(limits.stdout), job_class, entitled=night is not None)
-                if night is not None:
-                    with self.db:
-                        self.db.execute("INSERT INTO night_starts VALUES (?, 1) ON CONFLICT(day) "
-                                        "DO UPDATE SET starts = starts + 1", (night,))
+                self.reserve(json.loads(limits.stdout), job_class)
                 token = None
                 if job_class == "perf":
                     token = uuid.uuid4().hex
@@ -722,8 +692,7 @@ def main():
     parser.add_argument("--manifest", type=Path, help="JSON array of timed jobs")
     parser.add_argument("--controller", type=Path, help="local driver for a single guest job over stdin/stdout")
     parser.add_argument("--job-class", choices=("law", "vopr", "chaos", "perf"), default="law",
-                        help=f"VOPR and chaos use spare starts, except the first {NIGHT_STARTS} nightly VOPR starts, "
-                             "which laws leave free and which pass pending laws.")
+                        help="VOPR and chaos use spare starts.")
     parser.add_argument("--perf-machine-type", choices=PERF_MACHINE_TYPES, default="default",
                         help="Boat VM size for perf reservations (default 4 vCPU, large 8 vCPU)")
     parser.add_argument("--defer-if-full", action="store_true", help="report law admission refusal as exit 75")

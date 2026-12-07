@@ -720,20 +720,20 @@ manifest gives each law its group, its `.covmap` and the `hirsel` that built it.
 on for every campaign: it is a build option, and it costs about 1.015× run time. Each seed's
 normal run, and no other run of it (the diagnostic rerun, the recording leg, the tape replay,
 seed 0 and an earlier night's red), sets `HIRSEL_COVERAGE` to `<HEX>.<SEED>.raw`, with `HEX`
-the map's stem, so every run has its own file and its map's stem begins its name. On Boat the
-files land in the job's `coverage/`, which `run-batch` creates before any seed and the
-dispatcher fetches back. After the batch, `tools/sim-campaign batch` merges one profile for
+the map's stem, so every run has its own file and its map's stem begins its name. The files
+land in the batch bundle's `coverage/`, which `run-batch` creates before any seed: the local
+executor's workers write it in place, and on Boat the dispatcher fetches it back. After the batch, `tools/sim-campaign batch` merges one profile for
 each law group with `hirsel coverage merge @LIST --map ...` into `RESULTS.coverage/GROUP.json`,
 beside the `--results` file. A raw file with no `end` mark, or none at all, is left out of the
 merge and counted on stderr as an unobserved run, since the merge cannot tell which seed it
 was. A run killed after its header reads as failed. Coverage never changes the campaign's
 exit status. The recording builds have no coverage, so tapes record and replay as before.
-`tools/nightly-vopr.sh` merges each group's batch profiles into the night's `coverage/`.
+`tools/nightly-vopr.sh` merges each group's batch profiles into each shard's `coverage/`, kept
+per shard under the night's `coverage/s<SHARD>/`.
 Every law prepares with coverage. The nightly records preparation failures in `prepare.jsonl`
 and sweeps the laws that produced both executables and a coverage map. The dated run keeps the
 compiler reports under `prepared/`.
-For a focused service check, pass `--law DEFINITION` to the nightly script for each law to
-sweep. A focused sweep includes the seed canary and writes its own completion marker.
+For a focused service check, dispatch `vopr.yml` with `laws` set to the definitions to sweep. A focused sweep includes the seed canary and writes its own completion marker.
 Seed 0 runs at preparation under `hirsel test` and is not in the campaign's profiles.
 
 ## Caching

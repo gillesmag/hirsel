@@ -1,9 +1,0 @@
-[Unit]
-Description=Nightly Hirsel VOPR sweep
-
-[Timer]
-OnCalendar=*-*-* 01:15:00 UTC
-Persistent=true
-
-[Install]
-WantedBy=timers.target

@@ -1,5 +1,6 @@
 """The host timer dispatches darwin-antirot.yml for a landing that touches a Darwin path since its
-last run, not for one that touches none, and never while a run of it is in flight."""
+last run, not for one that touches none, and never while a run of it is in flight; and each daily
+workflow once after its own slot."""
 
 from datetime import datetime, timezone
 import os
@@ -66,6 +67,19 @@ class DarwinGate(unittest.TestCase):
         for status in ("queued", "in_progress"):
             self.assertFalse(self.due(head, [run(head, status, None), run(base)]))
             self.assertFalse(self.due(head, [run(base, status, None)]))
+
+
+class DailySlots(unittest.TestCase):
+    def test_each_daily_workflow_is_due_once_after_its_own_slot(self):
+        sha = "a" * 40
+        before_vopr = datetime(2026, 12, 6, 1, tzinfo=timezone.utc)
+        yesterday = run(sha) | {"createdAt": "2026-12-05T01:20:00Z"}
+        for workflow, due_at_one in ((cadence.TIER_N, True), (cadence.VOPR, False)):
+            with self.subTest(workflow=workflow):
+                self.assertEqual(cadence.not_due(workflow, None, sha, [yesterday], before_vopr) is None, due_at_one)
+                self.assertIsNone(cadence.not_due(workflow, None, sha, [yesterday], NOW))
+                today = run(sha) | {"createdAt": "2026-12-06T01:20:00Z"}
+                self.assertIsNotNone(cadence.not_due(workflow, None, sha, [today], NOW))
 
 
 if __name__ == "__main__":

@@ -86,36 +86,32 @@ class FailureGroups(unittest.TestCase):
             self.assertEqual(publish(run, require_canary=True), 2)
             self.assertIn("canary_missing", (run / "failure-groups.jsonl").read_text())
 
-    def test_boat_dispatch_reports_the_batch_when_no_seed_result_arrives(self):
+    def test_a_batch_whose_executor_returns_no_seed_result_is_reported(self):
         python = sys.executable
-        for dispatched, sweep, night, groups in (
-            (75, 75, 75, [["boat-dispatch", "batch_deferred", None]]),
-            (2, 2, 2, [["boat-dispatch", "batch_no_seed_results", None]]),
-        ):
-            with self.subTest(dispatched=dispatched), tempfile.TemporaryDirectory() as held:
-                root = Path(held)
-                law = root / "law-bin"
-                law.write_text(f"#!{python}\n")
-                law.chmod(0o755)
-                dispatcher = root / "dispatcher"
-                dispatcher.write_text(f"#!{python}\nimport sys\nsys.exit({dispatched})\n")
-                dispatcher.chmod(0o755)
-                (root / "manifest.json").write_text(json.dumps([
-                    {"law": prepare.CANARY, "executable": "law-bin", "seeds": 2},
-                ]))
-                results = root / "night-001.jsonl"
-                ran = subprocess.run([str(SIM_CAMPAIGN_PATH), "batch", "night-001", str(root / "manifest.json"),
-                                      "--ledger", str(root / "seeds.sqlite"), "--results", str(results),
-                                      "--dispatcher", str(dispatcher)],
-                                     cwd=root, capture_output=True, text=True)
-                self.assertEqual(ran.returncode, sweep, ran.stderr)
-                run = root / "run"
-                run.mkdir()
-                with results.open() as src, gzip.open(run / "night-001.jsonl.gz", "wt") as dst:
-                    dst.write(src.read())
-                self.assertEqual(publish(run, require_canary=True), night)
-                written = [json.loads(line) for line in (run / "failure-groups.jsonl").read_text().splitlines()]
-                self.assertEqual([row["group"] for row in written], groups)
+        with tempfile.TemporaryDirectory() as held:
+            root = Path(held)
+            law = root / "law-bin"
+            law.write_text(f"#!{python}\n")
+            law.chmod(0o755)
+            dispatcher = root / "dispatcher"
+            dispatcher.write_text(f"#!{python}\nimport sys\nsys.exit(2)\n")
+            dispatcher.chmod(0o755)
+            (root / "manifest.json").write_text(json.dumps([
+                {"law": prepare.CANARY, "executable": "law-bin", "seeds": 2},
+            ]))
+            results = root / "night-001.jsonl"
+            ran = subprocess.run([str(SIM_CAMPAIGN_PATH), "batch", "night-001", str(root / "manifest.json"),
+                                  "--first-seed", "1", "--results", str(results), "--executor", "boat",
+                                  "--dispatcher", str(dispatcher)],
+                                 cwd=root, capture_output=True, text=True)
+            self.assertEqual(ran.returncode, 2, ran.stderr)
+            run = root / "run"
+            run.mkdir()
+            with results.open() as src, gzip.open(run / "night-001.jsonl.gz", "wt") as dst:
+                dst.write(src.read())
+            self.assertEqual(publish(run, require_canary=True), 2)
+            written = [json.loads(line) for line in (run / "failure-groups.jsonl").read_text().splitlines()]
+            self.assertEqual([row["group"] for row in written], [["sweep", "batch_no_seed_results", None]])
 
     def test_partition(self):
         # Each case: rows that must share one group, or rows that must split.
@@ -231,20 +227,6 @@ for raw in listing:
 open(args[args.index("-o") + 1], "w").write(json.dumps(sorted(runs)))
 """
 
-DISPATCHER = """#!{python}
-import json, shutil, subprocess, sys
-from pathlib import Path
-manifest = Path(sys.argv[-1])
-job, = json.loads(manifest.read_text())
-bundle = manifest.parent / job["bundle"]
-status = subprocess.call(job["command"], shell=True, cwd=bundle)
-for spec in job.get("fetch", []):
-    remote, local = spec.split(":")
-    shutil.copytree(bundle / remote, manifest.parent / local / Path(remote).name)
-sys.exit(status)
-"""
-
-
 class Coverage(unittest.TestCase):
     def test_every_seed_writes_its_own_raw_file_merged_against_its_own_map_by_group(self):
         # Three laws in two groups, two seeds each: the second seed of each law
@@ -264,13 +246,12 @@ class Coverage(unittest.TestCase):
                 (root / f"{stem}.covmap").write_text(law)
                 entries.append({"law": law, "executable": stem, "seeds": 2,
                                 "coverage": {"group": group, "map": f"{stem}.covmap", "tool": "hirsel"}})
-            for name, body in (("hirsel", TOOL), ("dispatcher", DISPATCHER)):
-                (root / name).write_text(body.format(python=python))
-                (root / name).chmod(0o755)
+            (root / "hirsel").write_text(TOOL.format(python=python))
+            (root / "hirsel").chmod(0o755)
             (root / "manifest.json").write_text(json.dumps(entries))
+            # Two local workers split the campaign mid-law; each seed still writes its own raw file.
             ran = subprocess.run([str(SIM_CAMPAIGN_PATH), "batch", "night", str(root / "manifest.json"),
-                                  "--ledger", str(root / "seeds.sqlite"), "--results", str(root / "night.jsonl"),
-                                  "--dispatcher", str(root / "dispatcher")],
+                                  "--first-seed", "1", "--results", str(root / "night.jsonl"), "--jobs", "2"],
                                  cwd=root, capture_output=True, text=True)
             self.assertEqual(ran.returncode, 1, ran.stderr)
             rows = [json.loads(line) for line in (root / "night.jsonl").read_text().splitlines()]
@@ -316,17 +297,13 @@ if seed == 3 or (seed == 2 and not record):
                 script = root / name
                 script.write_text(law_script.replace("{recording}", repr(recording)))
                 script.chmod(0o755)
-            dispatcher = root / "dispatcher"
-            dispatcher.write_text(DISPATCHER.format(python=python))
-            dispatcher.chmod(0o755)
             manifest = root / "manifest.json"
             manifest.write_text(json.dumps([
                 {"law": law, "build": "test-revision", "executable": "law-bin",
                  "recording": "law-rec", "seeds": 3},
             ]))
             ran = subprocess.run([str(SIM_CAMPAIGN_PATH), "batch", "night", str(manifest),
-                                  "--ledger", str(root / "seeds.sqlite"), "--results", str(root / "night.jsonl"),
-                                  "--dispatcher", str(dispatcher)],
+                                  "--first-seed", "1", "--results", str(root / "night.jsonl")],
                                  cwd=root, capture_output=True, text=True)
             self.assertEqual(ran.returncode, 1, ran.stderr)
             rows = [json.loads(line) for line in (root / "night.jsonl").read_text().splitlines()]

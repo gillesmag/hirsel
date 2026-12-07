@@ -4,7 +4,6 @@ from collections import Counter
 import gzip
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shlex
@@ -53,11 +52,6 @@ def result_rows(receipt):
             yield json.loads(line)
 
 
-def deferred(rows):
-    """Whether a batch receipt records that Boat deferred its seeds (tools/sim-campaign)."""
-    return any(row.get("kind") == "batch_deferred" for row in rows)
-
-
 def has_seed_results(rows):
     return any((row.get("seed") or 0) > 0 for row in rows)
 
@@ -103,8 +97,8 @@ def replay_hint(run, tape, recording):
 
 
 def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=None, manifest=None):
-    """Write all failure groups. Exit 2 for an unverified sweep, 75 when Boat deferred
-    every batch or the sweep dispatched none (`not_run`), 3 for preparation reds."""
+    """Write all failure groups. Exit 2 for an unverified sweep or one that ran no
+    batch (`not_run`), 3 for preparation reds."""
     previous = set()
     for report in run.parent.glob("*/failure-groups.jsonl"):
         if report.parent != run:
@@ -117,17 +111,12 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=
     batches = sorted(run.glob("*.jsonl.gz"))
     receipts = ([prepare] if prepare.is_file() else []) + batches
     canary_ok = not require_canary or bool(batches) or not_run
-    deferrals = 0
     empty_batches = []
     artifact_error = False
     for receipt in receipts:
         canary = []
         rows = list(result_rows(receipt))
-        batch_deferred = deferred(rows)
-        deferrals += batch_deferred
         for row in rows:
-            if row.get("kind") == "batch_deferred":
-                continue
             if require_canary and row["law"] == CANARY and row.get("seed", 0) > 0:
                 canary.append(row)
                 if expected_canary(row):
@@ -151,8 +140,7 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=
                         print(f"{receipt}: could not retain tape: {error}", file=sys.stderr)
                 if key not in samples or ("sem8_tape" in sample and "sem8_tape" not in samples[key]):
                     samples[key] = sample
-        # A deferred batch ran seed 0 only; its canary seeds were never dispatched.
-        if require_canary and receipt.suffix == ".gz" and not batch_deferred:
+        if require_canary and receipt.suffix == ".gz":
             if not has_seed_results(rows):
                 empty_batches.append(receipt.name)
                 continue
@@ -161,16 +149,12 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=
             if not passed:
                 print(f"{receipt}: missing canary pass or expected red", file=sys.stderr)
                 canary_ok = False
-    if deferrals:
-        key = "boat-dispatch", "batch_deferred", None
-        counts[key] = deferrals
-        samples[key] = {"receipt": None, "build": None, "digest": None, "seed": None}
     if empty_batches:
-        key = "boat-dispatch", "batch_no_seed_results", None
+        key = "sweep", "batch_no_seed_results", None
         counts[key] = len(empty_batches)
         samples[key] = {"receipt": empty_batches[0], "build": None, "digest": None, "seed": None}
     if not_run:
-        key = "boat-dispatch", "sweep_not_run", None
+        key = "sweep", "sweep_not_run", None
         counts[key] = 1
         samples[key] = {"receipt": None, "build": None, "digest": None, "seed": None}
     if require_canary and not canary_ok:
@@ -223,11 +207,8 @@ def publish(run, *, require_canary=False, probe_reds=(), not_run=False, scratch=
         print(f"{run}: {len(empty_batches)} batch(es) returned no seeded results", file=sys.stderr)
         return 2
     if not_run:
-        print(f"{run}: the sweep dispatched no batch; no seeds ran", file=sys.stderr)
-        return os.EX_TEMPFAIL
-    if require_canary and deferrals == len(batches) and batches:
-        print(f"{run}: Boat deferred every batch; no seeds ran", file=sys.stderr)
-        return os.EX_TEMPFAIL
+        print(f"{run}: the sweep ran no batch; no seeds ran", file=sys.stderr)
+        return 2
     return 3 if any(key[1] == "prepare_red" for key in counts) else 0
 
 

@@ -1,0 +1,197 @@
+name: VOPR nightly
+# The nightly VOPR (tools/nightly-vopr.sh) on hosted runners: one build, 8 shards that each prepare
+# a slice of the simulation-law inventory (rotated by the night's day of year), replay their laws'
+# earlier reds and sweep fresh seeds until 45 minutes after the shard started, with shard 0 also
+# running the night's controls (negative control, W2 cross-build, ACE, both second witnesses); then
+# one verdict that joins the shards into one night and writes its receipt with every gate of a
+# single-machine night. A failing seed, a missed control or a lost shard turns the verdict red.
+# The night's seed ledger (each batch's gzipped JSONL) is the `vopr-night` artifact; the night
+# receipts, the failure history and the last green W2 set live on the rolling `nightly-vopr` release,
+# since artifacts expire (nightly.yml's rolling `nightly` is a catalog channel, not a GitHub
+# release). Boat stays for one-off deep campaigns (tools/sim-campaign dispatch).
+# The host timer in tools/ci/cadence.py dispatches it on main after 01:15Z when the cron is late.
+on:
+  schedule:
+    - cron: '15 1 * * *'
+  workflow_dispatch:
+    inputs:
+      laws:
+        description: 'Space-separated law definitions for a focused night; empty runs the full inventory'
+        type: string
+        default: ''
+
+concurrency:
+  group: vopr-nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the compiler and runtimes
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      night: ${{ steps.night.outputs.night }}
+    steps:
+      - name: Name the night
+        id: night
+        env:
+          RUN_ID: ${{ github.run_id }}
+        # <UTC start>-<suffix>, as tools/perf_board/vopr_status.py reads it.
+        run: echo "night=$(date -u +%Y-%m-%dT%H%M%SZ)-$(printf '%06x' $(( RUN_ID % 16777216 )))" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap lld python3-venv strace zstd
+      - name: Cache Cargo downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Free the runner disk
+        run: tools/toolchain-dist/free-runner-disk
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - name: Build and stage the toolchain, runtimes and crash bridge
+        run: |
+          tools/nightly-vopr.sh build "$RUNNER_TEMP/built"
+          tar -C "$RUNNER_TEMP/built" --zstd -cf "$RUNNER_TEMP/built.tar.zst" .
+      - name: Keep the build log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vopr-build-log
+          path: ${{ runner.temp }}/built/build.log
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Hand the build to the shards
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vopr-built
+          path: ${{ runner.temp }}/built.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  shards:
+    name: VOPR shard ${{ matrix.shard }}/8
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap lld python3-venv strace zstd
+      - name: Cache Cargo downloads
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: linux-ci-cargo-v1-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-ci-cargo-v1-${{ runner.arch }}-
+      - name: Free the runner disk
+        run: tools/toolchain-dist/free-runner-disk
+      - name: Prepare pinned build tools
+        run: |
+          rustup toolchain install --no-self-update
+          cargo fetch --locked
+          python3 tools/buck2/prepare.py --local
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: vopr-built
+          path: ${{ runner.temp }}
+      - name: Prepare, replay earlier reds and sweep the shard's laws
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NIGHT: ${{ needs.build.outputs.night }}
+          SHARD: ${{ matrix.shard }}
+          BLOCK: ${{ github.run_number }}
+          LAWS: ${{ inputs.laws }}
+        run: |
+          mkdir "$RUNNER_TEMP/built"
+          tar -C "$RUNNER_TEMP/built" --zstd -xf "$RUNNER_TEMP/built.tar.zst"
+          focus=()
+          for law in $LAWS; do
+            focus+=(--law "$law")
+          done
+          tools/nightly-vopr.sh shard "$RUNNER_TEMP/nights/$NIGHT" "$SHARD" 8 "$BLOCK" "$RUNNER_TEMP/built" "${focus[@]}"
+      - name: Keep the shard's evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vopr-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/nights/${{ needs.build.outputs.night }}
+          if-no-files-found: ignore
+          retention-days: 2
+
+  verdict:
+    name: Join the shards and publish the night
+    needs: [build, shards]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Only this job writes: the night's state on the `nightly-vopr` release.
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: vopr-{shard-*,build-log}
+          path: ${{ runner.temp }}/downloads
+      - name: Write the night's receipt and keep its state on the nightly-vopr release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NIGHT: ${{ needs.build.outputs.night }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          REF: ${{ github.ref }}
+        run: |
+          # A run on another branch reports but leaves main's state alone.
+          publish=()
+          [[ $REF != refs/heads/main ]] || publish=(--publish)
+          tools/nightly-vopr.sh verdict "$RUNNER_TEMP/nights/$NIGHT" 8 "$RUNNER_TEMP/downloads" "$BUILD_RESULT" \
+            "${publish[@]}"
+      - name: Keep the night's seed ledger and failure groups
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vopr-night
+          path: |
+            ${{ runner.temp }}/nights/${{ needs.build.outputs.night }}
+            ${{ runner.temp }}/nights/receipts.ndjson
+          if-no-files-found: ignore
+          retention-days: 90

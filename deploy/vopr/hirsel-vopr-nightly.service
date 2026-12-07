@@ -1,8 +1,0 @@
-[Unit]
-Description=Prepare Hirsel main and sweep VOPR seeds on Boat
-OnFailure=hirsel-perf-status.service
-
-[Service]
-Type=oneshot
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.local/share/hirsel-vopr/main/tools/nightly-vopr.sh --refresh

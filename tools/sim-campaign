@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Run disjoint sim.world seed ranges on Boat using a prebuilt Hirsel test.
+"""Run disjoint sim.world seed ranges of prebuilt Hirsel tests, here or on Boat.
 
-Dispatch exits 0 for a complete passing campaign, 1 for a failed law, and 2
-for an incomplete campaign or dispatch error. A batch denied a spare start
-exits 75. Call dispatch directly when its verdict determines the caller's status.
+Seeds come from an explicit `--first-seed`: each campaign runs the contiguous
+ranges that start there, and its results file is the seed ledger. `batch` runs
+one range per prepared law, `sweep` runs batches until its time is up (the
+hosted nightly, .github/workflows/vopr.yml), and `dispatch` runs one
+executable's shards on Boat for a deep one-off campaign. Each exits 0 for a
+complete passing campaign, 1 for a failed law and 2 for an incomplete campaign
+or an executor error.
 """
 import argparse
 from bisect import bisect_right
 from collections import defaultdict
-from contextlib import closing
 from dataclasses import dataclass
+import gzip
 import hashlib
 import json
 import os
@@ -17,7 +21,6 @@ from pathlib import Path
 import re
 import shlex
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -61,53 +64,29 @@ class Law:
     defer_probe_gate: bool = False
 
 
-def allocate(db, campaign, shards, count):
-    return allocate_ranges(db, campaign, ((None, count),) * shards)
-
-
-def allocate_ranges(db, campaign, laws):
-    db.execute("""CREATE TABLE IF NOT EXISTS shards (
-        campaign TEXT, shard INTEGER, first_seed INTEGER, stop_seed INTEGER,
-        executed INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (campaign, shard)
-    )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS shard_laws (
-        campaign TEXT, shard INTEGER, law TEXT NOT NULL,
-        PRIMARY KEY (campaign, shard),
-        FOREIGN KEY (campaign, shard) REFERENCES shards (campaign, shard)
-    )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS seed_replays (
-        campaign TEXT, seed INTEGER, same_build_nondeterminism INTEGER NOT NULL,
-        status INTEGER NOT NULL, stdout TEXT NOT NULL, stderr TEXT NOT NULL,
-        PRIMARY KEY (campaign, seed)
-    )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS seed_failure_classes (
-        campaign TEXT, seed INTEGER, failure_class TEXT NOT NULL,
-        PRIMARY KEY (campaign, seed)
-    )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS law_trace_counts (
-        campaign TEXT, shard INTEGER, distinct_hashes INTEGER NOT NULL,
-        minimum INTEGER NOT NULL, failed INTEGER NOT NULL,
-        PRIMARY KEY (campaign, shard),
-        FOREIGN KEY (campaign, shard) REFERENCES shard_laws (campaign, shard)
-    )""")
-    db.execute("""CREATE TABLE IF NOT EXISTS law_reach (
-        campaign TEXT, build TEXT, law TEXT, label TEXT, true_calls TEXT,
-        PRIMARY KEY (campaign, build, law, label)
-    )""")
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        first = db.execute("SELECT coalesce(max(stop_seed), 1) FROM shards").fetchone()[0]
-        ranges = []
-        for shard, (law, count) in enumerate(laws):
-            stop = first + count
-            db.execute("INSERT INTO shards (campaign, shard, first_seed, stop_seed) VALUES (?, ?, ?, ?)",
-                       (campaign, shard, first, stop))
-            if law is not None:
-                db.execute("INSERT INTO shard_laws VALUES (?, ?, ?)", (campaign, shard, law))
-            ranges.append((first, stop))
-            first = stop
+def contiguous(first, counts):
+    """Consecutive half-open seed ranges from `first`, one per count."""
+    ranges = []
+    for count in counts:
+        ranges.append((first, first + count))
+        first += count
+    if ranges[-1][1] > 2**64:
+        raise ValueError("seed ranges past u64")
     return ranges
+
+
+def split(ranges, parts):
+    """Cut the campaign's seeds into `parts` slices of near-equal size, each a
+    list of (range index, start, stop) pieces, for parallel local workers."""
+    first, stop = ranges[0][0], ranges[-1][1]
+    bounds = [first + (stop - first) * part // parts for part in range(parts + 1)]
+    slices = []
+    for low, high in zip(bounds, bounds[1:]):
+        pieces = [(index, max(start, low), min(end, high)) for index, (start, end) in enumerate(ranges)
+                  if max(start, low) < min(end, high)]
+        if pieces:
+            slices.append(pieces)
+    return slices
 
 
 def read_witnesses(path):
@@ -296,7 +275,7 @@ def run_shard(executable, start, stop, diagnose_red=False, recording=None, cover
         print(json.dumps(row), flush=True)
 
 
-def seed_zero_failed(db, campaign, law, results, tapes):
+def seed_zero_failed(law, results, tapes):
     verdict = law.seed_zero if law.seed_zero is not None else run_seed(law.binary, 0)
     if verdict["status"] == 0:
         return False
@@ -311,23 +290,14 @@ def seed_zero_failed(db, campaign, law, results, tapes):
     row = {**verdict, "law": law.name, "build": law.build, "digest": law.digest, "seed": 0,
            "kind": "deterministic_red",
            "failure_class": classification}
-    line = json.dumps(row)
-    with db:
-        db.execute("""CREATE TABLE IF NOT EXISTS deterministic_reds (
-            campaign TEXT, law TEXT, status INTEGER, stdout TEXT, stderr TEXT,
-            PRIMARY KEY (campaign, law)
-        )""")
-        db.execute("INSERT INTO deterministic_reds VALUES (?, ?, ?, ?, ?)",
-                   (campaign, law.name, row["status"], row["stdout"], row["stderr"]))
-    print(line, file=results, flush=True)
+    print(json.dumps(row), file=results, flush=True)
     print(f"{law.name}: deterministic red at seed 0", file=sys.stderr)
     return True
 
 
-def record(db, campaign, ranges, output, results, executable, laws=None):
+def record(ranges, output, results, executable, laws=None):
+    """Write each seed's result row; return whether every seed reported and the failure count."""
     observed = {}
-    replays = []
-    classes = []
     traces = defaultdict(set)
     reach = defaultdict(dict)
     law_reds = []
@@ -349,7 +319,6 @@ def record(db, campaign, ranges, output, results, executable, laws=None):
                 changed = row["same_build_nondeterminism"]
                 if status == 0 or type(changed) is not bool or type(replay["status"]) is not int:
                     raise ValueError("unexpected diagnostic replay")
-                replays.append((campaign, seed, changed, replay["status"], replay["stdout"], replay["stderr"]))
             if "tape_replay" in row:
                 replay = row["tape_replay"]
                 if (type(row["record_replay_seconds"]) is not float
@@ -358,8 +327,6 @@ def record(db, campaign, ranges, output, results, executable, laws=None):
                         or not isinstance(row.get("tape_divergence", ""), str)):
                     raise ValueError("unexpected tape replay")
             row["failure_class"] = row.get("failure_class") or failure_class(row)
-            if row["failure_class"] is not None:
-                classes.append((campaign, seed, row["failure_class"]))
         except (ValueError, KeyError, TypeError):
             malformed = True
             print(line, end="", file=sys.stderr)
@@ -388,34 +355,22 @@ def record(db, campaign, ranges, output, results, executable, laws=None):
         row["replay"] = shlex.join(command)
         print(json.dumps(row), file=results, flush=True)
         observed[seed] = status
-    with db:
-        db.executemany("INSERT INTO seed_replays VALUES (?, ?, ?, ?, ?, ?)", replays)
-        db.executemany("INSERT INTO seed_failure_classes VALUES (?, ?, ?)", classes)
-        for shard, (start, stop) in enumerate(ranges):
-            statuses = [observed[seed] for seed in range(start, stop) if seed in observed]
-            db.execute("UPDATE shards SET executed = ?, failed = ? WHERE campaign = ? AND shard = ?",
-                       (len(statuses), sum(status != 0 for status in statuses), campaign, shard))
-            if laws is not None:
-                law = laws[shard]
-                distinct = len(traces[shard])
-                finished = len(statuses) == stop - start
-                failed = finished and distinct < law.min_traces
-                db.execute("INSERT INTO law_trace_counts VALUES (?, ?, ?, ?, ?)",
-                           (campaign, shard, distinct, law.min_traces, failed))
-                if failed:
-                    law_reds.append({"build": law.build, "law": law.name, "kind": "trace_diversity_red",
-                                     "distinct_hashes": distinct, "minimum": law.min_traces})
-                    print(f"{law.name}: {distinct} distinct trace hashes, need {law.min_traces}", file=sys.stderr)
-                if finished:
-                    for label in law.required_witnesses:
-                        count = reach[shard].get(label)
-                        db.execute("INSERT INTO law_reach VALUES (?, ?, ?, ?, ?)",
-                                   (campaign, law.build, law.name, label, None if count is None else str(count)))
-                        if not count and not law.defer_probe_gate:
-                            law_reds.append({"build": law.build, "law": law.name, "kind": "reach_red",
-                                             "label": label, "true_calls": count})
-                            print(f"{law.name}: witness {label!r} had "
-                                  f"{'no observation' if count is None else 'zero true calls'}", file=sys.stderr)
+    for shard, (start, stop) in enumerate(ranges if laws is not None else ()):
+        law = laws[shard]
+        distinct = len(traces[shard])
+        finished = all(seed in observed for seed in range(start, stop))
+        if finished and distinct < law.min_traces:
+            law_reds.append({"build": law.build, "law": law.name, "kind": "trace_diversity_red",
+                             "distinct_hashes": distinct, "minimum": law.min_traces})
+            print(f"{law.name}: {distinct} distinct trace hashes, need {law.min_traces}", file=sys.stderr)
+        if finished:
+            for label in law.required_witnesses:
+                count = reach[shard].get(label)
+                if not count and not law.defer_probe_gate:
+                    law_reds.append({"build": law.build, "law": law.name, "kind": "reach_red",
+                                     "label": label, "true_calls": count})
+                    print(f"{law.name}: witness {label!r} had "
+                          f"{'no observation' if count is None else 'zero true calls'}", file=sys.stderr)
     for red in law_reds:
         print(json.dumps(red), file=results, flush=True)
     complete = not malformed and len(observed) == ranges[-1][1] - ranges[0][0]
@@ -471,11 +426,6 @@ def merge_coverage(laws, ranges, raws, output):
                   file=sys.stderr)
 
 
-def dispatch(args):
-    executable = local_executable(args.executable)
-    return dispatch_campaign(args, executable)
-
-
 def local_executable(path):
     executable = path.resolve(strict=True)
     if not executable.is_file() or not os.access(executable, os.X_OK):
@@ -483,76 +433,159 @@ def local_executable(path):
     return executable
 
 
-def dispatch_campaign(args, executable=None, laws=None):
-    script = Path(__file__).resolve()
-    with (closing(sqlite3.connect(args.ledger)) as db,
-          tempfile.TemporaryDirectory(prefix="sim-campaign-", dir=Path.cwd()) as directory,
+def run_local(root, laws, ranges, jobs):
+    """Run the batch's ranges in `jobs` parallel `run-batch` workers on this
+    machine. Returns the workers' result lines, where their tapes and raw
+    coverage files landed, and whether every worker exited 0."""
+    bundle = root / "bundle"
+    bundle.mkdir()
+    workers = []
+    for index, pieces in enumerate(split(ranges, jobs)):
+        remote = []
+        for law_index, start, stop in pieces:
+            law = laws[law_index]
+            coverage = law.coverage and f"coverage/{law.coverage[1].name.removesuffix('.covmap')}"
+            remote.append((str(law.binary), start, stop, law.recording and str(law.recording), coverage))
+        ranges_file = bundle / f"ranges-{index}.json"
+        ranges_file.write_text(json.dumps(remote))
+        output = (bundle / f"results-{index}.jsonl").open("w+")
+        workers.append((subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "run-batch",
+                                          str(ranges_file)], stdout=output, stdin=subprocess.DEVNULL), output))
+    lines, ok = [], True
+    for worker, output in workers:
+        status = worker.wait()
+        if status:
+            print(f"sim-campaign: local worker exited {status}", file=sys.stderr)
+            ok = False
+        output.seek(0)
+        lines.extend(output)
+        output.close()
+    return lines, bundle, ok
+
+
+def run_boat(root, args, laws, ranges, executable):
+    """Dispatch the ranges on Boat; stream its result lines into `record`."""
+    bundle = root / "bundle"
+    bundle.mkdir()
+    shutil.copy2(Path(__file__).resolve(), bundle / "sim-campaign")
+    if laws is None:
+        shutil.copy2(executable, bundle / "law")
+        jobs = [{"lane": f"vopr-{args.campaign}-{shard}", "bundle": "bundle", "seconds": args.shard_seconds,
+                 "command": f"./sim-campaign run ./law {start} {stop} --diagnose-red"}
+                for shard, (start, stop) in enumerate(ranges)]
+    else:
+        remote = []
+        for index, (law, (start, stop)) in enumerate(zip(laws, ranges, strict=True)):
+            name = f"law-{index}"
+            shutil.copy2(law.binary, bundle / name)
+            recording = None
+            if law.recording is not None:
+                recording = f"{name}-recording"
+                shutil.copy2(law.recording, bundle / recording)
+            coverage = law.coverage and f"coverage/{law.coverage[1].name.removesuffix('.covmap')}"
+            remote.append((name, start, stop, recording, coverage))
+        (bundle / "ranges.json").write_text(json.dumps(remote))
+        jobs = [{"lane": f"vopr-{args.campaign}", "bundle": "bundle", "seconds": 900,
+                 "command": "./sim-campaign run-batch ranges.json", "fetch": ["tapes:fetched"]}]
+        if any(law.coverage for law in laws):
+            jobs[0]["fetch"].append("coverage:fetched")
+    manifest = root / "shards.json"
+    manifest.write_text(json.dumps(jobs))
+    return [args.dispatcher, "--job-class", "vopr", "--log-dir",
+            (args.results.parent / "boat-logs").resolve(), "--manifest", manifest]
+
+
+def campaign(args, executable=None, laws=None):
+    """Run seed 0 gates, then the campaign's ranges from `args.first_seed`; write every row to `args.results`."""
+    with (tempfile.TemporaryDirectory(prefix="sim-campaign-", dir=Path.cwd()) as directory,
           args.results.open("x") as results):
-        deterministic_red = False
         tapes = args.results.with_suffix(".tapes")
         if laws is None:
-            if seed_zero_failed(db, args.campaign, Law(executable.name, executable, 0, None), results, tapes):
+            if seed_zero_failed(Law(executable.name, executable, 0, None), results, tapes):
                 return 1
+            ranges = contiguous(args.first_seed, [args.seeds_per_shard] * args.shards)
         else:
-            passing = [law for law in laws if not seed_zero_failed(db, args.campaign, law, results, tapes)]
+            passing = [law for law in laws if not seed_zero_failed(law, results, tapes)]
             deterministic_red = len(passing) != len(laws)
             laws = passing
             if not laws:
                 return 1
+            ranges = contiguous(args.first_seed, [law.seeds for law in laws])
         root = Path(directory)
-        bundle = root / "bundle"
-        bundle.mkdir()
-        shutil.copy2(script, bundle / "sim-campaign")
-        if laws is None:
-            ranges = allocate(db, args.campaign, args.shards, args.seeds_per_shard)
-            shutil.copy2(executable, bundle / "law")
-            jobs = [{"lane": f"vopr-{args.campaign}-{shard}", "bundle": "bundle",
-                     "seconds": args.shard_seconds,
-                     "command": f"./sim-campaign run ./law {start} {stop} --diagnose-red"}
-                    for shard, (start, stop) in enumerate(ranges)]
+        if getattr(args, "executor", "boat") == "local":
+            lines, outputs, ok = run_local(root, laws, ranges, args.jobs)
+            complete, failed = record(ranges, lines, results, executable, laws)
+            failure = None if ok else "a local worker failed"
         else:
-            ranges = allocate_ranges(db, args.campaign, [(law.name, law.seeds) for law in laws])
-            remote = []
-            for index, (law, (start, stop)) in enumerate(zip(laws, ranges, strict=True)):
-                name = f"law-{index}"
-                shutil.copy2(law.binary, bundle / name)
-                recording = None
-                if law.recording is not None:
-                    recording = f"{name}-recording"
-                    shutil.copy2(law.recording, bundle / recording)
-                coverage = law.coverage and f"coverage/{law.coverage[1].name.removesuffix('.covmap')}"
-                remote.append((name, start, stop, recording, coverage))
-            (bundle / "ranges.json").write_text(json.dumps(remote))
-            jobs = [{"lane": f"vopr-{args.campaign}", "bundle": "bundle", "seconds": 900,
-                     "command": "./sim-campaign run-batch ranges.json"}]
-            jobs[0]["fetch"] = ["tapes:fetched"]
-            if any(law.coverage for law in laws):
-                jobs[0]["fetch"].append("coverage:fetched")
-        manifest = root / "shards.json"
-        manifest.write_text(json.dumps(jobs))
-        command = [args.dispatcher, "--job-class", "vopr", "--log-dir",
-                   (args.results.parent / "boat-logs").resolve(), "--manifest", manifest]
-        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as boat:
-            complete, failed = record(db, args.campaign, ranges, boat.stdout, results, executable, laws)
-            status = boat.wait()
-        if laws is not None and status == os.EX_TEMPFAIL:
-            # The batch receipt records that Boat deferred the seeds, so a night
-            # reads it as no runs dispatched rather than as laws that ran nothing.
-            print(json.dumps({"kind": "batch_deferred", "campaign": args.campaign}), file=results)
+            with subprocess.Popen(run_boat(root, args, laws, ranges, executable),
+                                  stdout=subprocess.PIPE, text=True) as boat:
+                complete, failed = record(ranges, boat.stdout, results, executable, laws)
+                status = boat.wait()
+            outputs = root / "fetched"
+            failure = status and f"Boat dispatcher exited {status}"
         if laws is not None:
-            for tape in (root / "fetched/tapes").glob("*.tape"):
+            for tape in (outputs / "tapes").glob("*.tape"):
                 tapes.mkdir(exist_ok=True)
                 shutil.move(str(tape), str(tapes / tape.name))
-            merge_coverage(laws, ranges, root / "fetched/coverage", args.results.with_suffix(".coverage"))
-    if laws is not None and status == os.EX_TEMPFAIL:
-        return status
-    if status:
-        print(f"sim-campaign: Boat dispatcher exited {status}", file=sys.stderr)
+            merge_coverage(laws, ranges, outputs / "coverage", args.results.with_suffix(".coverage"))
+    if failure:
+        print(f"sim-campaign: {failure}", file=sys.stderr)
         return 2
     if not complete:
-        print("sim-campaign: dispatch did not deliver every reserved result", file=sys.stderr)
+        print("sim-campaign: the campaign did not deliver every seed's result", file=sys.stderr)
         return 2
-    return int(deterministic_red or failed > 0)
+    return int((laws is not None and deterministic_red) or failed > 0)
+
+
+def sweep(args):
+    """Run batches over the manifest until the next would pass the deadline or
+    the seed limit. Each batch's results land gzipped in `args.nightly` (the
+    night's seed ledger), its tapes beside them; its coverage stays here."""
+    deadline = time.monotonic() + 60 * args.minutes
+    laws = read_laws(args.manifest)
+    size = sum(law.seeds for law in laws)
+    first, index, worst, last = args.first_seed, 1, 0, 0.0
+    nightly = args.nightly.resolve(strict=True)
+    while True:
+        if index > 1 and time.monotonic() + last > deadline:
+            print(f"stop: time up before batch {index}", flush=True)
+            break
+        if first + size > args.stop_seed:
+            print(f"stop: batch {index} would pass seed {args.stop_seed}", flush=True)
+            break
+        name = f"{args.prefix}-{index:03}"
+        results = Path.cwd() / f"{name}.jsonl"
+        started = time.monotonic()
+        status = campaign(argparse.Namespace(campaign=name, results=results, first_seed=first,
+                                             executor=args.executor, jobs=args.jobs,
+                                             dispatcher=args.dispatcher), laws=read_laws(args.manifest))
+        last = time.monotonic() - started
+        fresh = failures = 0
+        if results.exists():
+            with results.open() as stream:
+                for line in stream:
+                    row = json.loads(line)
+                    fresh += row.get("seed", 0) > 0
+                    failures += bool(row.get("status", 0) or row.get("kind"))
+            partial = nightly / f"{results.name}.gz.tmp"
+            with results.open("rb") as source, gzip.open(partial, "wb") as target:
+                shutil.copyfileobj(source, target)
+            partial.replace(nightly / f"{results.name}.gz")
+            results.unlink()
+        tapes = results.with_suffix(".tapes")
+        if tapes.is_dir():
+            shutil.move(str(tapes), str(nightly / tapes.name))
+        print(f"{name}: exit {status}, {fresh} fresh seeds, {failures} failure rows, {last:.1f}s", flush=True)
+        worst = max(worst, status if status in (0, 1) else 2)
+        if status not in (0, 1) or not fresh:
+            print(f"stop: {name} exit {status}", flush=True)
+            return 2
+        first += size
+        index += 1
+    if index == 1:
+        print("sweep: no batch ran", file=sys.stderr)
+        return 2
+    return worst
 
 
 def positive(value):
@@ -617,7 +650,8 @@ def prior_reds(run):
         for line in report.read_text().splitlines():
             entry = json.loads(line)
             if type(entry.get("seed")) is int:
-                reds[entry["group"][0], entry["seed"]] = {**entry, "night": report.parent.name}
+                # The hosted nightly keeps all earlier nights in one history; each entry names its night.
+                reds[entry["group"][0], entry["seed"]] = {**entry, "night": entry.get("night", report.parent.name)}
     return list(reds.values())
 
 
@@ -631,14 +665,19 @@ def stale(entry, law):
     return None
 
 
-def reds_first(manifest, run, dry_run, seed_timeout=SEED_TIMEOUT_SECONDS):
-    """Re-run each earlier night's red sample seed before any fresh seed is allocated.
+def reds_first(manifest, run, dry_run, seed_timeout=SEED_TIMEOUT_SECONDS, inventory=None):
+    """Re-run each earlier night's red sample seed before any fresh seed runs.
 
-    Allocates no ledger range, so laws without a prior red get no extra seeds. A
-    stale red is still re-run, but its verdict says nothing about the original bug.
+    Uses no fresh seeds, so laws without a prior red get no extra seeds. A
+    stale red is still re-run, but its verdict says nothing about the original
+    bug. With `inventory`, only reds of the laws it lists are this run's: a
+    nightly shard replays its own laws' reds.
     """
     laws = {law.name: law for law in read_laws(manifest)}
     reds = prior_reds(run)
+    if inventory is not None:
+        owned = set(inventory.read_text().splitlines())
+        reds = [entry for entry in reds if entry["group"][0] in owned]
     still_red = 0
     output = run / "reds-first.tmp"
     with output.open("w") as report:
@@ -671,10 +710,11 @@ def reds_first(manifest, run, dry_run, seed_timeout=SEED_TIMEOUT_SECONDS):
     return int(still_red > 0)
 
 
-def dispatch_arguments(parser):
-    parser.add_argument("campaign")
-    parser.add_argument("--ledger", type=Path, required=True)
-    parser.add_argument("--results", type=Path, required=True)
+def campaign_arguments(parser):
+    parser.add_argument("--first-seed", type=positive, required=True, help="the campaign's first seed")
+    parser.add_argument("--executor", choices=("local", "boat"), default="local",
+                        help="run here in parallel workers, or on one Boat start")
+    parser.add_argument("--jobs", type=positive, default=os.cpu_count() or 1, help="local workers")
     parser.add_argument("--dispatcher", type=Path, default=Path(__file__).with_name("boat-dispatch"))
 
 
@@ -692,25 +732,38 @@ def main():
                      help="each seed's normal run writes raw coverage to PREFIX.SEED.raw")
     run.add_argument("--tapes", type=Path, metavar="DIR",
                      help="retain SEM-8 tapes for history violations in DIR")
-    remote = commands.add_parser("run-batch", help="run prepared ranges inside one VM")
+    remote = commands.add_parser("run-batch", help="run prepared ranges in one worker")
     remote.add_argument("ranges", type=Path)
-    campaign = commands.add_parser("dispatch", help="reserve ranges and dispatch a campaign")
-    dispatch_arguments(campaign)
-    campaign.add_argument("executable", type=Path)
-    campaign.add_argument("--shards", type=positive, required=True)
-    campaign.add_argument("--seeds-per-shard", type=positive, required=True)
-    campaign.add_argument("--shard-seconds", type=positive, required=True)
-    batch = commands.add_parser("batch", help="reserve a range per law and dispatch on one spare start")
-    dispatch_arguments(batch)
+    deep = commands.add_parser("dispatch", help="run one executable's shards on Boat")
+    deep.add_argument("campaign")
+    deep.add_argument("executable", type=Path)
+    deep.add_argument("--results", type=Path, required=True)
+    deep.add_argument("--first-seed", type=positive, required=True)
+    deep.add_argument("--shards", type=positive, required=True)
+    deep.add_argument("--seeds-per-shard", type=positive, required=True)
+    deep.add_argument("--shard-seconds", type=positive, required=True)
+    deep.add_argument("--dispatcher", type=Path, default=Path(__file__).with_name("boat-dispatch"))
+    batch = commands.add_parser("batch", help="run one range per prepared law")
+    batch.add_argument("campaign")
     batch.add_argument("manifest", type=Path, help="JSON array of law, executable and seeds")
+    batch.add_argument("--results", type=Path, required=True)
+    campaign_arguments(batch)
+    batches = commands.add_parser("sweep", help="run batches until the time is up")
+    batches.add_argument("manifest", type=Path, help="this night's prepared campaign manifest")
+    batches.add_argument("--nightly", type=Path, required=True, help="the night's directory for batch results")
+    batches.add_argument("--prefix", required=True, help="batch name prefix, unique within the night")
+    batches.add_argument("--minutes", type=positive, required=True)
+    batches.add_argument("--stop-seed", type=positive, required=True, help="no batch passes this seed")
+    campaign_arguments(batches)
     first = commands.add_parser("reds-first", help="re-run earlier nights' red seeds before fresh seeds")
     first.add_argument("manifest", type=Path, help="this night's prepared campaign manifest")
     first.add_argument("run", type=Path, help="this night's directory; its siblings are earlier nights")
+    first.add_argument("--inventory", type=Path, help="replay only the reds of the laws listed here")
     first.add_argument("--dry-run", action="store_true", help="print the replay order without running")
     args = parser.parse_args()
     try:
         if args.command == "reds-first":
-            return reds_first(args.manifest, args.run.resolve(strict=True), args.dry_run)
+            return reds_first(args.manifest, args.run.resolve(strict=True), args.dry_run, inventory=args.inventory)
         if args.command == "run":
             if not 0 <= args.start < args.stop <= 2**64:
                 parser.error("expected a nonempty u64 seed range")
@@ -718,7 +771,7 @@ def main():
                       args.recording and args.recording.resolve(strict=True), args.coverage, args.tapes)
             return 0
         if args.command == "run-batch":
-            # The directory exists before any seed runs, so it is there to fetch.
+            # The directories exist before any seed runs, so they are there to fetch.
             (args.ranges.parent / "coverage").mkdir(exist_ok=True)
             tapes_dir = args.ranges.parent / "tapes"
             tapes_dir.mkdir(exist_ok=True)
@@ -728,9 +781,11 @@ def main():
                           coverage=coverage and args.ranges.parent / coverage, tapes=tapes_dir)
             return 0
         if args.command == "batch":
-            return dispatch_campaign(args, laws=read_laws(args.manifest))
-        return dispatch(args)
-    except (OSError, OverflowError, TypeError, KeyError, ValueError, sqlite3.Error) as error:
+            return campaign(args, laws=read_laws(args.manifest))
+        if args.command == "sweep":
+            return sweep(args)
+        return campaign(args, executable=local_executable(args.executable))
+    except (OSError, OverflowError, TypeError, KeyError, ValueError) as error:
         print(f"sim-campaign: {error}", file=sys.stderr)
         return 2
 

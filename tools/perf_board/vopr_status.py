@@ -24,8 +24,6 @@ def status_record(receipt, evidence_prefix):
     complete = seeds > 0 and receipt.get("full_sweep", False)
     if complete:
         outcome = "failed" if exit_status else "ok"
-    elif phase == "sweep-deferred":
-        outcome = "deferred"
     elif exit_status == 124:
         outcome = "timed-out"
     elif phase in {"checkout", "inventory", "build", "prepare"}:

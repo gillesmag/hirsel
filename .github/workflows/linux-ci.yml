@@ -450,6 +450,21 @@ jobs:
             --runtime "$runtime" \
             --head-sha "$HEAD_SHA" \
             --run-number "$RUN_NUMBER"
+      - name: Select the VOPR tooling gate
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut }}
+        id: vopr
+        run: |
+          # Without a base every gate runs; otherwise when the nightly VOPR's tools change.
+          if [[ -z "$BASE" ]] || git diff --name-only "$BASE" HEAD -- \
+              'core/tools/vopr_*' 'core/tools/test_vopr_*' core/tools/sim_campaign.py \
+              'tools/sim-campaign*' tools/test_sim_campaign.py tools/nightly-vopr.sh \
+              .github/workflows/vopr.yml | grep -q .; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run the VOPR failure-group, receipt, shard and sweep tests
+        id: vopr-run
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (steps.vopr.outputs.run == 'true' && !inputs.release_cut) }}
+        run: .buck2/bin/buck2 test -j4 //:test-vopr-failure-groups //:test-vopr-nightly-receipt //:test-sim-campaign
       - name: Recheck provisional native-only laws on the evaluator
         id: evaluator-probe
         if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.release_cut && github.event_name == 'workflow_dispatch' }}
@@ -504,7 +519,7 @@ jobs:
             "crash-sim": "${{ steps.crash-sim.outcome }}", "evaluator-probe": "${{ steps.evaluator-probe.outcome }}",
             "sdk-ceiling": "${{ steps.sdk-ceiling.outcome }}", "fmt-full-tree": "${{ steps.fmt-full-tree.outcome }}",
             "checkbox-wire": "${{ steps.checkbox-wire-run.outcome }}", "vscode": "${{ steps.vscode-run.outcome }}",
-            "wasm-parity": "${{ steps.wasm-parity-run.outcome }}"}
+            "wasm-parity": "${{ steps.wasm-parity-run.outcome }}", "vopr": "${{ steps.vopr-run.outcome }}"}
         run: echo "gates=$(jq -c . <<< "$OUTCOMES")" >> "$GITHUB_OUTPUT"
 
   deploy-golden-path:

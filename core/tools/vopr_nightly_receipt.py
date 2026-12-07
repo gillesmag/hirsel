@@ -6,12 +6,10 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import struct
-import subprocess
 import sys
 
 from sim_campaign import CANARY
-from vopr_failure_groups import deferred, expected_canary, publish, result_rows
+from vopr_failure_groups import expected_canary, publish, result_rows
 from vopr_nightly_negative import CONTROL_NAMES
 
 
@@ -21,7 +19,7 @@ NOT_COVERED = (
     "laws, fault classes, and schedules outside this run's recorded evidence",
 )
 PROBE_DIVISOR = 20_000
-WITNESS_PHASES = ("second-witness", "sweep", "sweep-failed", "sweep-deferred", "sweep-not-run", "finished")
+WITNESS_PHASES = ("sweep-failed", "sweep-not-run", "finished")
 STORE_CRASH_PROBES = {
     "crash before the rename": "power-cut-before-rename",
     "crash after the rename": "power-cut-after-rename",
@@ -30,25 +28,6 @@ STORE_CRASH_PROBES = {
 
 def frequency_missed(hits, runs):
     return hits * PROBE_DIVISOR <= runs
-
-
-def code_revision(binary):
-    """Read the entry revision note retained by the Linux release linker."""
-    table = subprocess.check_output(["readelf", "-SW", "--", binary], text=True,
-                                    env=os.environ | {"LC_ALL": "C"})
-    sections = [line.partition("]")[2].split() for line in table.splitlines()]
-    notes = [fields for fields in sections if fields and fields[0] == ".note.hirsel.revision"]
-    header = struct.pack("<III", 7, 32, 4) + b"Hirsel\0\0"
-    note_size = len(header) + 32
-    if len(notes) == 1:
-        fields, = notes
-        if len(fields) >= 5 and fields[1] == "NOTE" and int(fields[4], 16) == note_size:
-            with open(binary, "rb") as file:
-                file.seek(int(fields[3], 16))
-                note = file.read(note_size)
-            if len(note) == note_size and note.startswith(header):
-                return note[len(header):].hex()
-    raise ValueError(f"{binary}: missing or invalid Hirsel revision note")
 
 
 def read_evidence(receipt, errors):
@@ -69,15 +48,15 @@ def summarize(run, manifest, commit):
                 if law["build"] != commit or law["law"] in prepared:
                     raise ValueError(f"unexpected prepared law: {law['law']}")
                 prepared[law["law"]] = law
-        except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError) as error:
+        except (OSError, KeyError, TypeError, ValueError) as error:
             errors.append(f"{manifest.name}: {error}")
     for name, law in prepared.items():
-        revisions[name] = {}
-        for leg, key in (("normal", "executable"), ("recording", "recording")):
-            try:
-                revisions[name][leg] = code_revision(law[key])
-            except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
-                errors.append(f"{name} {leg}: {error}")
+        revision = law.get("code_revision")
+        if (isinstance(revision, dict) and revision.keys() == {"normal", "recording"}
+                and all(isinstance(value, str) for value in revision.values())):
+            revisions[name] = revision
+        else:
+            errors.append(f"{name}: no valid code revision note in the manifest")
 
     inventory = run / "inventory"
     unprepared = {law: "no prepared executable" for law in inventory.read_text().splitlines()
@@ -109,17 +88,10 @@ def summarize(run, manifest, commit):
     for law, entry in prepared.items():
         for label in entry.get("required_witnesses", []):
             probes[law, label]
-    batches_deferred = 0
-    batches = sorted(run.glob("*.jsonl.gz"))
-    for batch in batches:
+    for batch in sorted(run.glob("*.jsonl.gz")):
         canaries = []
         seeded_batch = False
-        rows = list(read_evidence(batch, errors))
-        batch_deferred = deferred(rows)
-        batches_deferred += batch_deferred
-        for row in rows:
-            if row.get("kind") == "batch_deferred":
-                continue
+        for row in read_evidence(batch, errors):
             law, seed = row["law"], row.get("seed")
             if row.get("build") != commit or law not in prepared:
                 errors.append(f"{batch.name}: unexpected result for {law}")
@@ -159,7 +131,7 @@ def summarize(run, manifest, commit):
                             faults.add(label.removeprefix("fault:"))
                         elif law == "store@1/store/test_l69_random_arm" and label in STORE_CRASH_PROBES:
                             faults.add(STORE_CRASH_PROBES[label])
-        if batch_deferred or not seeded_batch:
+        if not seeded_batch:
             continue
         good = sorted(canaries) == [(0, True), (1, True)]
         canary_red = good if canary_red is None else canary_red and good
@@ -224,7 +196,6 @@ def summarize(run, manifest, commit):
         "laws_prepared": sorted(prepared),
         "laws_unprepared": unprepared,
         "code_revision": revisions,
-        "batches_deferred": batches_deferred,
         "seeds_executed": counts["seeds_executed"],
         "seeds_failed": counts["seeds_failed"],
         "first_seed_red": first_red,
@@ -279,7 +250,7 @@ def finish(run, manifest, commit, phase, status, scratch=None):
     negative_passed = {row["oracle"] for row in evidence["negative_controls"] if row["rejected"] is True}
     negatives_missing = [] if focused else sorted(set(CONTROL_NAMES) - negative_passed)
     evidence["negative_controls_unproven"] = negatives_missing
-    if phase in ("finished", "sweep-failed", "sweep-deferred", "sweep-not-run"):
+    if phase in ("finished", "sweep-failed", "sweep-not-run"):
         probe_reds = ({**probe, "kind": "reach_red", "build": commit} for probe in evidence["probes"]
                       if probe.get("severity") is not None)
         try:

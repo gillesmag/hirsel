@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -90,7 +89,7 @@ class BoatDispatchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
             root = Path(scratch)
             job = dispatcher["Job"]("perf-compile", dispatcher["Input"](root, False), "true", 60, ())
-            backend = FakeBoat(day_limit=25)
+            backend = FakeBoat(day_limit=21)
             self.assertEqual(dispatch([[job]], 120, root, backend, dry_run=True, job_class="perf",
                                       perf_machine_type="large"), 0)
             started, = backend.started
@@ -161,7 +160,7 @@ class BoatDispatchTest(unittest.TestCase):
             budget = Budget(root)
             self.addCleanup(budget.db.close)
             remaining, active = (200, 60, 12), 0
-            for remaining, active in (((24, 60, 12), 0), ((200, 1, 12), 0),
+            for remaining, active in (((20, 60, 12), 0), ((200, 1, 12), 0),
                                       ((200, 60, 1), 0), ((200, 60, 12), 10)):
                 with self.subTest(remaining=remaining, active=active), self.assertRaises(Unavailable):
                     with budget.admission("perf", "suite", limits, ttl=120):
@@ -202,93 +201,13 @@ class BoatDispatchTest(unittest.TestCase):
             remaining = 25, 60, 12
             with budget.admission("perf", "after-expiry", limits, ttl=120):
                 pass
-            for left in range(24, 4, -1):
+            # Laws may take every start the spare classes leave.
+            for left in range(24, 0, -1):
                 remaining = left + 1, 60, 12
                 with budget.admission("law", "law", limits):
                     pass
-            for index in range(4):
-                remaining = 5 - index, 60, 12
-                with budget.admission("vopr", f"vopr-nightly-2026-12-01T000000Z-abc123-{index:03}", limits):
-                    pass
 
-    def test_campaign_batch_reports_seed_verdicts_and_keeps_ranges_disjoint(self):
-        script = SCRIPT.resolve().with_name("sim-campaign")
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            ledger = root / "seeds.sqlite"
-            backend = root / "dispatcher"
-            backend.write_text('''#!/usr/bin/env python3
-import json, sys, subprocess
-from pathlib import Path
-manifest = Path(sys.argv[-1])
-job, = json.loads(manifest.read_text())
-raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent / job["bundle"]))
-''')
-            backend.chmod(0o700)
-            manifest = root / "manifest.json"
-            entries = []
-            for name in ("startup", "socket"):
-                executable = root / name
-                executable.write_text("#!/bin/sh\nexit 0\n")
-                executable.chmod(0o700)
-                entries.append({"law": name, "executable": name, "seeds": 2})
-            manifest.write_text(json.dumps(entries))
-
-            for campaign, expected in (("green", 0), ("red", 1)):
-                if expected:
-                    (root / "socket").write_text('#!/bin/sh\ntest "$HIRSEL_TEST_SIM_SEED" != 8\n')
-                results = root / f"{campaign}.jsonl"
-                ran = subprocess.run([script, "batch", campaign, manifest, "--ledger", ledger,
-                                      "--results", results, "--dispatcher", backend],
-                                     cwd=root, capture_output=True, text=True)
-                self.assertEqual(ran.returncode, expected, ran.stderr)
-                rows = [json.loads(line) for line in results.read_text().splitlines()]
-                offset = 4 * expected
-                self.assertEqual([(row["law"], row["seed"], row["status"]) for row in rows],
-                                 [("startup", offset + 1, 0), ("startup", offset + 2, 0),
-                                  ("socket", offset + 3, 0), ("socket", offset + 4, expected)])
-                self.assertIn(str(root / "socket"), rows[-1]["replay"])
-            with sqlite3.connect(ledger) as db:
-                self.assertEqual(db.execute("""SELECT law, first_seed, stop_seed, executed, failed
-                    FROM shards JOIN shard_laws USING (campaign, shard) ORDER BY first_seed""").fetchall(),
-                    [("startup", 1, 3, 2, 0), ("socket", 3, 5, 2, 0),
-                     ("startup", 5, 7, 2, 0), ("socket", 7, 9, 2, 1)])
-
-    def test_nightly_vopr_entitlement_survives_laws_that_drain_the_day(self):
-        # `boat --json limits --all` at 15:37Z on 11-29, when the re-run
-        # 2026-11-29T121949Z-JQvW15 deferred every batch.
-        drained = {"activeSandboxes": 1, "maxActiveSandboxes": 100,
-                   "starts": {"day": {"limit": 200, "remaining": 1, "used": 199},
-                              "hour": {"limit": 60, "remaining": 45, "used": 15},
-                              "minute": {"limit": 12, "remaining": 11, "used": 1}}}
-
-        def answering(limits):
-            def invoke(*args, **_kwargs):
-                return subprocess.CompletedProcess(args, 0, json.dumps(limits).encode(), b"")
-            return invoke
-
-        night = "vopr-nightly-2026-11-29T121949Z-JQvW15-{:03}"
-        with tempfile.TemporaryDirectory() as scratch:
-            root = Path(scratch)
-            budget = dispatcher["LocalBudget"](root)
-            try:
-                # Law shards still hold their turn; the night's batches are not spare starts.
-                with (root / "laws.lock").open("a") as law:
-                    fcntl.flock(law, fcntl.LOCK_SH)
-                    for index in range(1, 5):
-                        with budget.admission("vopr", night.format(index), answering(drained)):
-                            pass
-                    with self.assertRaisesRegex(ValueError, "law shards are pending"):
-                        with budget.admission("vopr", night.format(5), answering(drained)):
-                            pass
-                # The same day, seen by a law: the last starts belong to the night.
-                with self.assertRaisesRegex(ValueError, "nightly VOPR's; run locally"):
-                    with budget.admission("law", "store-5057", answering(drained)):
-                        pass
-            finally:
-                budget.db.close()
-
-    def test_spare_vopr_leaves_the_law_reserve_and_the_night(self):
+    def test_spare_vopr_leaves_the_law_reserve(self):
         with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
             root = Path(scratch)
             job = dispatcher["Job"]("vopr", dispatcher["Input"](root, False), "true", 1, ())
@@ -297,44 +216,16 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
                 fcntl.flock(law, fcntl.LOCK_SH)
                 with self.assertRaisesRegex(ValueError, "law shards are pending"):
                     dispatch([[job]], 60, root, backend, dry_run=True, job_class="vopr")
-            # 200 - 175 = 25 left: one spare start leaves 20 for laws and 4 for the night.
-            self.assertEqual(dispatch([[job]] * 175, 60, root, backend, dry_run=True), 0)
+            # 200 - 179 = 21 left: one spare start leaves 20 for laws.
+            self.assertEqual(dispatch([[job]] * 179, 60, root, backend, dry_run=True), 0)
             self.assertEqual(dispatch([[job]], 60, root, backend, dry_run=True, job_class="vopr"), 0)
             with self.assertRaisesRegex(ValueError, "preserve start capacity for laws"):
                 dispatch([[job]], 60, root, backend, dry_run=True, job_class="chaos")
-            self.assertEqual(len(backend.started), 176)
+            self.assertEqual(len(backend.started), 180)
             self.assertEqual(dispatch([[job]] * 20, 60, root, backend, dry_run=True), 0)
-            with self.assertRaisesRegex(ValueError, "nightly VOPR's"):
+            with self.assertRaisesRegex(ValueError, r"daily start limit reached \(200\)"):
                 dispatch([[job]], 60, root, backend, dry_run=True)
-            self.assertEqual(len(backend.started), 196)
-
-    def test_campaign_seed_ranges_stay_disjoint(self):
-        with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()):
-            root = Path(scratch)
-            script = SCRIPT.with_name("sim-campaign")
-            campaign = runpy.run_path(str(script))
-            fixture = root / "test-law"
-            fixture.write_text('#!/bin/sh\ntest "$HIRSEL_TEST_SIM_SEED" != 2\n')
-            fixture.chmod(0o700)
-            db = sqlite3.connect(":memory:")
-            try:
-                ranges = campaign["allocate"](db, "first", 2, 2)
-                self.assertEqual(ranges, [(1, 3), (3, 5)])
-                first = subprocess.check_output([script, "run", fixture, "1", "3"], text=True)
-                second = subprocess.check_output([script, "run", fixture, "3", "5"], text=True)
-                results = io.StringIO()
-                self.assertEqual(campaign["record"](db, "first", ranges,
-                                                   (second + first).splitlines(), results, fixture),
-                                 (True, 1))
-                rows = [json.loads(line) for line in results.getvalue().splitlines()]
-                self.assertEqual({row["seed"]: row["status"] for row in rows}, {1: 0, 2: 1, 3: 0, 4: 0})
-                self.assertEqual(db.execute("SELECT executed, failed FROM shards ORDER BY shard").fetchall(),
-                                 [(2, 1), (2, 0)])
-                with self.assertRaises(sqlite3.IntegrityError):
-                    campaign["allocate"](db, "first", 2, 2)
-                self.assertEqual(campaign["allocate"](db, "second", 1, 3), [(5, 8)])
-            finally:
-                db.close()
+            self.assertEqual(len(backend.started), 200)
 
     def test_three_lanes_share_minimum_starts_and_stop_at_the_service_ceiling(self):
         with tempfile.TemporaryDirectory() as scratch, redirect_stdout(io.StringIO()) as output:
@@ -393,10 +284,7 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
             output.truncate()
             self.assertEqual(dispatch(groups, 60, root, backend, dry_run=True), 0)
             self.assertEqual(len(output.getvalue().splitlines()), 10)
-            with self.assertRaisesRegex(ValueError, "nightly VOPR's"):
-                dispatch([[jobs[0]]], 60, root, backend, dry_run=True)
-            night = dispatcher["Job"]("vopr-nightly-2026-11-30T011500Z-aB3dE6-001", jobs[0].inputs, "true", 1, ())
-            self.assertEqual(dispatch([[night]] * 4, 60, root, backend, dry_run=True, job_class="vopr"), 0)
+            self.assertEqual(dispatch([[jobs[0]]] * 4, 60, root, backend, dry_run=True), 0)
             with self.assertRaisesRegex(ValueError, r"daily start limit reached \(201\)"):
                 dispatch([[jobs[0]]], 60, root, backend, dry_run=True)
             self.assertEqual(len(backend.started), 201)
@@ -432,21 +320,20 @@ raise SystemExit(subprocess.call(job["command"], shell=True, cwd=manifest.parent
                 with budget.admission("perf", f"perf-{idx}", lambda *_a, **_k: limits_resp(20), ttl=120) as tok:
                     budget.perf_created(tok, 120)
                 budget.perf_deleted(tok)
-            # Simulate 176 total starts used on the account: 5 law + 3 perf accounted, 168 ad-hoc (`boat new`).
-            report = budget.spend(now, json.loads(limits_resp(176).stdout))
+            # Simulate 180 total starts used on the account: 5 law + 3 perf accounted, 172 ad-hoc (`boat new`).
+            report = budget.spend(now, json.loads(limits_resp(180).stdout))
             self.assertEqual(report["by_class"], {"law": 5, "perf": 3})
             self.assertEqual(report["accounted"], 8)
-            self.assertEqual(report["ad_hoc"], 168)
-            self.assertEqual(report["remaining"], 24)
+            self.assertEqual(report["ad_hoc"], 172)
+            self.assertEqual(report["remaining"], 20)
             with self.assertRaises(DayStartsExhausted) as exc:
-                with budget.admission("perf", "awfy", lambda *_a, **_k: limits_resp(176), ttl=120):
-                    self.fail("perf should defer at 24 remaining")
+                with budget.admission("perf", "awfy", lambda *_a, **_k: limits_resp(180), ttl=120):
+                    self.fail("perf should defer at 20 remaining")
             message = str(exc.exception)
-            self.assertNotIn("are the laws' and the nightly VOPR's", message)
             self.assertIn("law=5", message)
             self.assertIn("perf=3", message)
-            self.assertIn("ad-hoc=168", message)
-            self.assertIn("24/200 left", message)
+            self.assertIn("ad-hoc=172", message)
+            self.assertIn("20/200 left", message)
 
         # CLI --spend --dry-run prints the 24h summary without contacting Boat.
         cli = subprocess.run([sys.executable, str(SCRIPT), "--spend", "--dry-run"], capture_output=True, text=True)

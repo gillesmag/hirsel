@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Start Linux CI tiers M and N and the Darwin anti-rot gate on origin/main from a host timer.
+"""Start Linux CI tiers M and N, the nightly VOPR and the Darwin anti-rot gate on origin/main
+from a host timer.
 
     cadence.py install      install and start hirsel-ci-cadence.{service,timer}
     cadence.py uninstall    stop and remove the units
@@ -11,16 +12,16 @@ into its own checkout and, for each tier whose workflow has no run on main queue
 dispatches that workflow at main through `tools/ci-dispatch` when the tier is due:
 
 - tier M (linux-ci.yml) when HEAD carries no completed `ci/main`;
-- tier N (linux-full.yml) when no run on main was created since the newest NIGHTLY slot (00:10Z),
-  not counting a cancelled run;
+- tier N (linux-full.yml) and the VOPR (vopr.yml) when no run on main was created since the
+  workflow's newest SLOTS instant (00:10Z and 01:15Z, the VOPR's cron), not counting a cancelled run;
 - darwin-antirot.yml when `git diff` from the head of its newest non-cancelled run on main (any
   event: a dispatch or its 04:15Z cron) to HEAD touches a DARWIN_PATHS pattern, or when it has no
   such run. Lanes land without pull requests, so this is that workflow's per-change trigger; its
   own cron stays the one nightly backstop, off this host.
 
 Skipping while a run is in flight keeps one run per tier at a time. A tier whose step raises is
-logged and the tick goes on to the other, then exits non-zero. Tier N's due test is state, not
-the tick that happens to fire: a dispatch refused or skipped at 00:10Z is retried every tick until a
+logged and the tick goes on to the other, then exits non-zero. A slot's due test is state, not
+the tick that happens to fire: a dispatch refused or skipped at its slot is retried every tick until a
 run exists. `ci/watchdog` (tools/ci/tiers.py) goes red when this timer stops; watchdog.yml posts it
 from GitHub's schedule, the one clock off this host.
 """
@@ -44,8 +45,9 @@ REPO = "hirsel-lang/hirsel"
 TIER_M = "linux-ci.yml"
 TIER_N = "linux-full.yml"
 DARWIN = "darwin-antirot.yml"
+VOPR = "vopr.yml"
 # tools/check_ci_reach.py counts these workflows' workflow_dispatch as a landed event.
-WORKFLOWS = (TIER_M, TIER_N, DARWIN)
+WORKFLOWS = (TIER_M, TIER_N, VOPR, DARWIN)
 # Paths darwin-antirot.yml's jobs depend on more than Linux CI does, as fnmatch patterns (`*` crosses
 # `/`, case-sensitive). The rest of its closure (the whole workspace) rides the nightly cron.
 DARWIN_PATHS = (
@@ -59,7 +61,9 @@ DARWIN_PATHS = (
     "core/tools/m1.py",                 # the corpus job's harness and DARWIN_HARVEST
     "rust-toolchain.toml",              # the Rust std the macOS and iOS targets check against
 )
-NIGHTLY = time(0, 10, tzinfo=timezone.utc)
+# Each daily workflow's slot. The VOPR follows tier N so the two do not start together on the
+# organisation's shared concurrent-job cap.
+SLOTS = {TIER_N: time(0, 10, tzinfo=timezone.utc), VOPR: time(1, 15, tzinfo=timezone.utc)}
 UNIT_DIR = REPOSITORY / "deploy/ci-cadence"
 SHARE = Path.home() / ".local/share/hirsel-ci-cadence"
 UNITS = Path.home() / ".config/systemd/user"
@@ -86,9 +90,9 @@ def checkout():
     return path, git(path, "rev-parse", "HEAD")
 
 
-def last_slot(now):
-    """The newest NIGHTLY instant at or before NOW."""
-    slot = datetime.combine(now.date(), NIGHTLY)
+def last_slot(now, daily):
+    """The newest DAILY instant at or before NOW."""
+    slot = datetime.combine(now.date(), daily)
     return slot if slot <= now else slot - timedelta(days=1)
 
 
@@ -131,7 +135,7 @@ def not_due(workflow, path, head, recent, now):
         return f"{head[:12]} already carries ci/main" if tiers.completed(REPO, [head], tiers.TIER_M) else None
     if workflow == DARWIN:
         return darwin_not_due(path, head, recent)
-    slot = last_slot(now)
+    slot = last_slot(now, SLOTS[workflow])
     started = [run for run in recent if run["conclusion"] != "cancelled"
                and datetime.fromisoformat(run["createdAt"].replace("Z", "+00:00")) >= slot]
     return f"run {started[0]['url']} started after the {slot:%Y-%m-%d %H:%MZ} slot" if started else None
