@@ -303,7 +303,25 @@ fn session_vectors() {
             "0d00000008070605040302011817161514131211020000000102".into(),
         ),
         (Request::AdmitEnd(attempt()), "0e00000008070605040302011817161514131211".into()),
-        (Request::Assemble(attempt()), "0f00000008070605040302011817161514131211".into()),
+        (
+            Request::Assemble(attempt(), None),
+            "0f0000000807060504030201181716151413121100000000".into(),
+        ),
+        (
+            Request::Assemble(
+                attempt(),
+                Some(CodePrefix {
+                    seat: Seat {
+                        endpoint: "http://127.0.0.1:42".into(),
+                        region: "us-east-1".into(),
+                        bucket: "drill".into(),
+                        prefix: "fleet/code/".into(),
+                    },
+                    prior: vec![vec![0xaa, 0xbb]],
+                }),
+            ),
+            "0f000000080706050403020118171615141312110100000013000000687474703a2f2f3132372e302e302e313a34320900000075732d656173742d31050000006472696c6c0b000000666c6565742f636f64652f0100000002000000aabb".into(),
+        ),
         (
             Request::CutoverAck(serving(), attempt()),
             "100000000100000067030000000000000001000000070000000000000008070605040302011817161514131211".into(),

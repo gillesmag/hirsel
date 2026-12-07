@@ -128,7 +128,7 @@ fn admitted(
         d.stage = Confirming(string.from(display))
     } else {
         d.stage = Assembling
-        list.push(mut out, Assemble(a))
+        list.push(mut out, Assemble(a, None))
     }
     d.summary = Some(clone(summary))
     v.admit = Some(take d)
@@ -1125,7 +1125,7 @@ fn template_admitted(
     adm.summary = Some(clone(summary))
     v.admit = Some(take adm)
     vol_put(mut h, name, take v)
-    list.push(mut out, Assemble(a))
+    list.push(mut out, Assemble(a, None))
 }
 
 // The template of admission d is assembled as `key`. The host runs its describe check once

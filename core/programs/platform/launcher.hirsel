@@ -57,6 +57,14 @@ pub type Seat: codec + send {
     prefix: String
 }
 
+// Where an assembly's code closure goes before the launcher answers it (fleet.md FLT-6):
+// `seat` is the Fleet's coordinates at `<prefix>code/`, and `prior` names at most two
+// assemblies whose recipes, when present there, cover the members they list.
+pub type CodePrefix: codec + send {
+    seat: Seat,
+    prior: List[Bytes]
+}
+
 // One `Places` parameter of a Hub's signature: its parameter position, 5-byte class tag,
 // and child bound.
 pub type ClassBound: codec + send {
@@ -429,8 +437,9 @@ pub type Request: codec + send =
     | AdmitData(Attempt, Bytes)
     // The attempt's input is complete; trailing or missing bytes fail it.
     | AdmitEnd(Attempt)
-    // Assemble the verified release after the host's checks.
-    | Assemble(Attempt)
+    // Assemble the verified release after the host's checks; with a code prefix, answer
+    // only once its closure is there.
+    | Assemble(Attempt, Option[CodePrefix])
     // The host's decision on this cutover is durable: forget its saved result.
     | CutoverAck(Child, Attempt)
     // The host could not read its roots: end the fence, remove nothing, and apply the
@@ -1050,7 +1059,7 @@ pub fn handle(mut f: Fake, take r: Request) -> List[Event] {
         Admit(_, _, _, _, _) => (),
         AdmitData(_, _) => (),
         AdmitEnd(_) => (),
-        Assemble(_) => (),
+        Assemble(_, _) => (),
         CutoverAck(take c, a) => {
             let _ = supervision.cutover(mut f.supervisor, Ack(take c, a))
         },

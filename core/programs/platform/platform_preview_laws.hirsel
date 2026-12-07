@@ -922,7 +922,7 @@ fn asked_assemble(r: Rig, a: launcher.Attempt) -> bool {
         r.asked,
         fn(q: launcher.Request) -> bool {
             match q {
-                Assemble(x) => same_attempt(x, a),
+                Assemble(x, _) => same_attempt(x, a),
                 _ => false,
             }
         },

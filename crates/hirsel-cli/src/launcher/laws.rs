@@ -773,7 +773,7 @@ fn session_admission() {
         "the worker must report expiry without a host decision: {late:?}"
     );
     assert!(matches!(
-        rig.ask(Request::Assemble(attempt(2))).as_slice(),
+        rig.ask(Request::Assemble(attempt(2), None)).as_slice(),
         [Event::AdmissionFailed(a, Failure::Invalid(why))]
             if *a == attempt(2) && why == "the attempt is not admitted"
     ));
@@ -784,7 +784,7 @@ fn session_admission() {
     let recipe_path = CodeStore::new(state.join("code")).path(ObjectKind::Recipe, root);
     for (n, decision) in [
         (5, Request::Release(attempt(5))),
-        (6, Request::Assemble(attempt(6))),
+        (6, Request::Assemble(attempt(6), None)),
     ] {
         rig.ask(admit(n, &root.0, normal_deadline));
         rig.until(|events| events.iter().any(|e| matches!(e, Event::Need(_, _, true))));

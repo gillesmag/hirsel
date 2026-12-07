@@ -191,7 +191,7 @@ fn prepare_seat_deploy(
                 )
                 list.push(mut events, Admitted(a, seat_hash(8u8), take summary, ""))
             },
-            Assemble(a) => {
+            Assemble(a, _) => {
                 assert(attempt == Some(a))
                 let assembly = seat_hash(8u8)
                 platform.launcher.installed_image(mut h.launcher, clone(assembly), SEAT_BYTES)

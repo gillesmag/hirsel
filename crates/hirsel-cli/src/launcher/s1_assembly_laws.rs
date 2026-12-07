@@ -284,7 +284,7 @@ fn assemble_release(
     };
     assert_eq!(owner, attempt);
     assert_eq!(admitted_root, root.0);
-    let assembled = exchange(session, Request::Assemble(attempt));
+    let assembled = exchange(session, Request::Assemble(attempt, None));
     let Event::Assembled(owner, key, digest, _, assembly_ns) = assembled else {
         panic!("release assembly failed: {assembled:?}");
     };

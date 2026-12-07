@@ -232,7 +232,7 @@ fn capture_admitted(
             }
         }
         capture_stage(mut h, name, Building)
-        list.push(mut out, Assemble(a))
+        list.push(mut out, Assemble(a, None))
     }
 }
 

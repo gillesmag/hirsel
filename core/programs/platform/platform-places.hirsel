@@ -1274,7 +1274,7 @@ fn publish_admitted(
         return
     }
     h.publishes[i].stage = Building(take held)
-    list.push(mut out, Assemble(a))
+    list.push(mut out, Assemble(a, None))
 }
 
 fn template_evictable(

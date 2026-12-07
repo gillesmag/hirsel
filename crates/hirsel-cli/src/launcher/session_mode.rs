@@ -83,6 +83,30 @@ impl Wire for Seat {
     }
 }
 
+/// Where an assembly's code closure goes before the launcher answers it (fleet.md FLT-6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CodePrefix {
+    pub(crate) seat: Seat,
+    pub(crate) prior: Vec<Vec<u8>>,
+}
+
+impl Wire for CodePrefix {
+    fn put(&self, w: &mut Writer) {
+        self.seat.put(w);
+        w.len(self.prior.len());
+        for recipe in &self.prior {
+            w.bytes(recipe);
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> io::Result<Self> {
+        let seat = Seat::get(r)?;
+        let n = r.count(4)?;
+        let prior = (0..n).map(|_| r.bytes()).collect::<io::Result<_>>()?;
+        Ok(Self { seat, prior })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoreControl {
     pub(crate) activation: u64,

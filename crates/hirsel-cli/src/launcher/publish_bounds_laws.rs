@@ -634,7 +634,7 @@ fn open_publish_assembly_refuses_pack7_violation() {
         matches!(&admitted, Event::Admitted(a, ..) if *a == attempt(1)),
         "PACK-7 fixture did not admit: {admitted:?}"
     );
-    let assembled = ask(&mut session, Request::Assemble(attempt(1)));
+    let assembled = ask(&mut session, Request::Assemble(attempt(1), None));
     let expected_symbol = "hirsel_core_ingress_right";
     let expected_row = hirsel_mod::row(expected_symbol).unwrap();
     assert!(
@@ -760,7 +760,7 @@ fn cold_fleet_place_assembles_under_two_gib() {
         matches!(&admitted, Event::Admitted(a, got, ..) if *a == id && got == &root.0),
         "{admitted:?}"
     );
-    let assembled = ask(&mut session, Request::Assemble(id));
+    let assembled = ask(&mut session, Request::Assemble(id, None));
     let Event::Assembled(a, key, digest, ..) = assembled else {
         panic!("{assembled:?}");
     };

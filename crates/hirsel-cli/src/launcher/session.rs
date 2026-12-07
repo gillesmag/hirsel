@@ -274,7 +274,7 @@ pub(crate) enum Request {
     Admit(Group, Attempt, Input, Approvals, u64),
     AdmitData(Attempt, Vec<u8>),
     AdmitEnd(Attempt),
-    Assemble(Attempt),
+    Assemble(Attempt, Option<CodePrefix>),
     CutoverAck(Child, Attempt),
     CollectAbort,
     SelectServing(Child, u64),
@@ -753,7 +753,10 @@ session_wire!(Request, "request tag", w, r;
         w.bytes(bytes);
     } => Self::AdmitData(Attempt::get(r)?, r.bytes()?),
     14 => AdmitEnd(a) { a.put(w); } => Self::AdmitEnd(Attempt::get(r)?),
-    15 => Assemble(a) { a.put(w); } => Self::Assemble(Attempt::get(r)?),
+    15 => Assemble(a, prefix) {
+        a.put(w);
+        w.option(prefix, |w, p| p.put(w));
+    } => Self::Assemble(Attempt::get(r)?, r.option(CodePrefix::get)?),
     16 => CutoverAck(c, a) {
         c.put(w);
         a.put(w);
@@ -860,7 +863,7 @@ use mode::MoveEnvelopeTooLarge;
 #[cfg(test)]
 pub(super) use mode::StoreControl;
 pub(crate) use mode::{
-    ClassBound, End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Serve, Status,
+    ClassBound, CodePrefix, End, InstallKind, Mode, Phase, Recording, Refusal, Seat, Serve, Status,
 };
 
 #[path = "frame.rs"]

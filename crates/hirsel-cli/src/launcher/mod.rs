@@ -604,7 +604,7 @@ impl<I: Images> Launcher<I> {
             }
             Request::AdmitData(attempt, bytes) => self.admit_data(attempt, &bytes),
             Request::AdmitEnd(attempt) => self.admit_end(attempt),
-            Request::Assemble(attempt) => self.assemble(attempt),
+            Request::Assemble(attempt, _) => self.assemble(attempt),
             Request::CutoverAck(child, attempt) => self.settle_cut(Cut::Ack(&child, attempt)),
             Request::CollectAbort => {
                 self.collection(Collection::End);

@@ -1405,7 +1405,7 @@ fn confirm(
         return
     }
     set_stage(mut h, name, Assembling)
-    list.push(mut out, Assemble(a))
+    list.push(mut out, Assemble(a, None))
 }
 
 // The operator connection `conn` closed. A request it owned whose input or confirmation was

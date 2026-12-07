@@ -843,6 +843,7 @@ fn carry_out(mut a: Actor, take r: launcher.Request, mut events: List[launcher.E
         AdmitEnd(_) => (),
         Assemble(
             take attempt,
+            _,
         ) => list.push(
             mut events,
             AdmissionFailed(take attempt, Unassembled(string.from("in-process launcher"))),
