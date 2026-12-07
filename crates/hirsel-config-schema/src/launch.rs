@@ -129,7 +129,7 @@ pub const MAX_PLACES: Number = Number {
     max: u64::MAX,
     default: Some(64),
     omitted: "",
-    effect: "Limits how many Places can be live. Every start also needs the tenant and host reservations.",
+    effect: "Limits how many Places can be live. Every start also needs the tenant and host reservations. Sizes the pack host's memory limit: 4 GiB plus 32 MiB per Place, at most the host's memory.",
 };
 pub const IDLE: Number = Number {
     key: "host.idle_ms",

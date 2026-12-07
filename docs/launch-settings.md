@@ -136,7 +136,7 @@ Bounds the CLI's connection and call. A timeout after a possible send leaves the
 
 Accepts a `u64` in Places from 1 through 18446744073709551615. Defaults to 64 Places.
 
-Limits how many Places can be live. Every start also needs the tenant and host reservations.
+Limits how many Places can be live. Every start also needs the tenant and host reservations. Sizes the pack host's memory limit: 4 GiB plus 32 MiB per Place, at most the host's memory.
 
 <a id="host-idle-ms"></a>
 

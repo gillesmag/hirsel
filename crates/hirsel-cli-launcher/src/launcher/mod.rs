@@ -899,14 +899,17 @@ impl<I: Images> Launcher<I> {
         self.link = link;
     }
 
-    /// Serve packed Places in a pack host process of the executable at `program`.
+    /// Serve at most `max_places` packed Places in a pack host process of the executable
+    /// at `program`.
     pub(crate) fn supervise_pack_host(
         &mut self,
         program: PathBuf,
         workspace: pack_host::WorkspaceSettings,
+        max_places: u64,
         cwd: PathBuf,
     ) {
-        self.supervisor.supervise_pack_host(program, workspace, cwd);
+        self.supervisor
+            .supervise_pack_host(program, workspace, max_places, cwd);
     }
 
     /// One wait for the host session, child lifecycle, endpoints and cold listeners.

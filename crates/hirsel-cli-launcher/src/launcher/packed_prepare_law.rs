@@ -36,6 +36,7 @@ fn packed_prepare_keeps_failed_report_out_of_retry() {
     rig.launcher.supervise_pack_host(
         helper,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        1,
         workdir.clone(),
     );
     let scratch = rig.launcher.scratch_of(&group());

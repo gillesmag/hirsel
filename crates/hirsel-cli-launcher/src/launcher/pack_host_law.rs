@@ -129,6 +129,7 @@ fn first_packed_describe_runs_in_scratch_and_creates_no_group_directory() {
     rig.launcher.supervise_pack_host(
         helper,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        1,
         rig.dir.path().to_owned(),
     );
 
@@ -179,6 +180,7 @@ fn packed_preview_passes_input_and_returns_the_helpers_answer() {
     rig.launcher.supervise_pack_host(
         helper,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        1,
         workdir.clone(),
     );
     let a = attempt(1);
@@ -254,6 +256,7 @@ fn assembly_with_a_place_module_is_served_by_the_pack_host() {
     rig.launcher.supervise_pack_host(
         host,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        1,
         work.clone(),
     );
 
@@ -517,6 +520,7 @@ fn packed_child_gets_its_group_directory_and_serves_seed_before_started() {
     rig.launcher.supervise_pack_host(
         host,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        1,
         work.clone(),
     );
 
@@ -667,6 +671,7 @@ fn a_packed_place_keeps_its_asset_generation_while_held() {
     rig.launcher.supervise_pack_host(
         host,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        1,
         work.clone(),
     );
     let Request::Start(mut start) = launch(0, Mode::Serving(3, serve(0, None))) else {
@@ -909,6 +914,7 @@ fn packed_child_stderr_reaches_the_launcher_log_on_failure() {
     rig.launcher.supervise_pack_host(
         host,
         crate::launcher::pack_host::WorkspaceSettings::DEFAULT,
+        1,
         work,
     );
 

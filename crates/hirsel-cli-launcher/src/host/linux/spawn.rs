@@ -236,6 +236,18 @@ pub(crate) fn open_cwd(path: &Path) -> io::Result<OwnedFd> {
         .into())
 }
 
+/// The data limit a child's `HIRSEL_MEMORY_LIMIT` in `env` names, which it starts under
+/// as its soft `RLIMIT_DATA`: its guard only ever lowers the limit it inherits, so a limit
+/// above the launcher's own holds only once the child starts under it.
+fn data_limit(env: &[CString]) -> io::Result<Option<u64>> {
+    env.iter()
+        .find_map(|entry| entry.to_bytes().strip_prefix(b"HIRSEL_MEMORY_LIMIT="))
+        .map(|text| {
+            hirsel_guard::parse_limit(text).ok_or_else(|| io::ErrorKind::InvalidInput.into())
+        })
+        .transpose()
+}
+
 pub fn begin(
     prepared: &Prepared,
     cwd: BorrowedFd<'_>,
@@ -247,6 +259,7 @@ pub fn begin(
     let delay_ms = test_exec_delay_ms(program);
     let arguments = pointers(&prepared.argv);
     let mut envp = pointers(&prepared.env);
+    let data_limit = data_limit(&prepared.env)?;
     // Two slots: LISTEN_PID, written in the child once it has its PID, and the end.
     if serving {
         envp.pop();
@@ -307,6 +320,7 @@ pub fn begin(
                 parent,
                 serving,
                 prepared.layout.image().is_some(),
+                data_limit,
                 #[cfg(test)]
                 delay_ms,
             )
@@ -372,6 +386,7 @@ unsafe fn exec(
     parent: libc::pid_t,
     serving: bool,
     image: bool,
+    data_limit: Option<u64>,
     #[cfg(test)] delay_ms: u64,
 ) -> ! {
     // SAFETY: this runs after clone in the child. The pointers and fd sources
@@ -411,6 +426,18 @@ unsafe fn exec(
         ) < 0
         {
             failed(report_slot, *libc::__errno_location());
+        }
+        // `data_limit`, never above the hard limit.
+        if let Some(limit) = data_limit {
+            let mut data = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            libc::getrlimit(libc::RLIMIT_DATA, &mut data);
+            data.rlim_cur = limit.min(data.rlim_max);
+            if libc::setrlimit(libc::RLIMIT_DATA, &data) != 0 {
+                failed(report_slot, *libc::__errno_location());
+            }
         }
         let mut activation = *b"LISTEN_PID=0000000000\0";
         if serving {
@@ -523,4 +550,59 @@ pub(crate) fn open_beneath(
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::child_env::{Kind, command};
+    use crate::launcher::spawn::start;
+    use crate::launcher::wait_pid;
+    use std::io;
+    use std::os::fd::{OwnedFd, RawFd};
+    use std::path::Path;
+
+    /// A child started with `HIRSEL_MEMORY_LIMIT` runs under that data limit even above
+    /// the launcher's own, which its guard alone could never raise (G-33's pack host).
+    #[test]
+    fn a_childs_memory_limit_is_its_data_limit() {
+        let mut data = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit writes one record.
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_DATA, &mut data) }, 0);
+        let above = if data.rlim_cur == libc::RLIM_INFINITY {
+            64 << 30
+        } else {
+            data.rlim_cur + (1 << 30)
+        };
+        for (limit, expected) in [(above, above.min(data.rlim_max)), (1 << 30, 1 << 30)] {
+            let mut check = command("/bin/sh", Kind::Helper);
+            check
+                .env("HIRSEL_MEMORY_LIMIT", limit.to_string())
+                .args(["-c", &format!("test \"$(ulimit -d)\" = {}", expected >> 10)]);
+            let child = start(
+                &check,
+                Path::new("/"),
+                Vec::<(OwnedFd, RawFd)>::new(),
+                None,
+                false,
+            )
+            .unwrap();
+            assert!(
+                wait_pid(child.pid()).unwrap().success(),
+                "a {limit}-byte HIRSEL_MEMORY_LIMIT is not the child's data limit"
+            );
+        }
+        let mut malformed = command("/bin/true", Kind::Helper);
+        malformed.env("HIRSEL_MEMORY_LIMIT", "lots");
+        let refused = start(
+            &malformed,
+            Path::new("/"),
+            Vec::<(OwnedFd, RawFd)>::new(),
+            None,
+            false,
+        );
+        assert_eq!(refused.err().unwrap().kind(), io::ErrorKind::InvalidInput);
+    }
 }

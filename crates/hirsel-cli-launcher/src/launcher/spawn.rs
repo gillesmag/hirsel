@@ -107,7 +107,7 @@ fn prepare(command: &Command, layout: layout::FdTable) -> io::Result<Prepared> {
 
 /// Start `command` in `workdir` in a new session, with each slot's descriptor
 /// at its target and nothing else open, and pin it until it is reaped.
-pub(super) fn start<D: Destination>(
+pub(crate) fn start<D: Destination>(
     command: &Command,
     workdir: &Path,
     slots: Vec<(OwnedFd, D)>,

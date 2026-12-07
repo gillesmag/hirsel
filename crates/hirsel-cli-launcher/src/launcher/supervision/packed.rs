@@ -42,6 +42,8 @@ pub(in crate::launcher) struct PackHost {
     program: PathBuf,
     /// `host.places.workspace`, passed to the pack host as its arguments.
     workspace: WorkspaceSettings,
+    /// The pack host's [`memory_limit`].
+    memory_limit: u64,
     cwd: PathBuf,
     dev_store: Option<OwnedFd>,
     /// Dev's working directory, which its Place runs in instead of a group directory.
@@ -75,13 +77,52 @@ struct StartTokens {
     stderr: Option<u64>,
 }
 
-/// The pack host `program`'s command: a helper's environment, the wake-phase sink and
-/// the workspace settings.
+/// What one live Place adds to the pack host's memory limit: the runtime's own cost of
+/// a Store-backed Place (16 MiB of private writable memory, which `RLIMIT_DATA` counts
+/// whether or not it is resident; the commit message of this limit's change lists it)
+/// and the default root allowance a Place's heap may grow to,
+/// [`PLACE_DEFAULT_BYTES`](hirsel_config_schema::launch::PLACE_DEFAULT_BYTES).
+const PLACE_BYTES: u64 = (16 << 20) + hirsel_config_schema::launch::PLACE_DEFAULT_BYTES;
+
+/// The pack host's memory limit (docs/spec/launch.md "Serving executor"). An operator's
+/// `HIRSEL_MEMORY_LIMIT` (`explicit`, the launcher's own limit in force) holds as it is.
+/// Otherwise the limit is a helper's [`DEFAULT_LIMIT`](hirsel_guard::DEFAULT_LIMIT) for the
+/// pack host's own pools and code, plus [`PLACE_BYTES`] for each of `max_places`, at most
+/// `host_bytes` (the host's memory, 0 when unknown) and never under the helper default.
+/// It is whole GiB, which every allocator arena block divides.
+pub(in crate::launcher) fn memory_limit(
+    explicit: Option<u64>,
+    max_places: u64,
+    host_bytes: u64,
+) -> u64 {
+    if let Some(limit) = explicit {
+        return limit;
+    }
+    let wanted = max_places
+        .saturating_mul(PLACE_BYTES)
+        .saturating_add(hirsel_guard::DEFAULT_LIMIT);
+    let capped = if host_bytes == 0 {
+        wanted
+    } else {
+        wanted.min(host_bytes)
+    };
+    (capped >> 30 << 30).max(hirsel_guard::DEFAULT_LIMIT)
+}
+
+/// The launcher's own memory limit when the operator set one with `HIRSEL_MEMORY_LIMIT`.
+fn explicit_limit() -> Option<u64> {
+    std::env::var_os("HIRSEL_MEMORY_LIMIT").and_then(|_| hirsel_guard::limit())
+}
+
+/// The pack host `program`'s command: a helper's environment, its memory limit, the
+/// wake-phase sink and the workspace settings.
 pub(in crate::launcher) fn command(
     program: &std::path::Path,
     workspace: WorkspaceSettings,
+    memory_limit: u64,
 ) -> Command {
     let mut command = crate::child_env::command(program, crate::child_env::Kind::Helper);
+    command.env("HIRSEL_MEMORY_LIMIT", memory_limit.to_string());
     if hirsel_rt_kernel::wake_phases::enabled() {
         command.arg(hirsel_rt_kernel::wake_phases::FLAG);
         if let Some(value) = hirsel_rt_kernel::wake_phases::sink_env_value() {
@@ -93,15 +134,22 @@ pub(in crate::launcher) fn command(
 }
 
 impl PackHost {
+    /// A pack host for at most `max_places` live Places.
     pub(in crate::launcher) fn new(
         program: PathBuf,
         workspace: WorkspaceSettings,
+        max_places: u64,
         cwd: PathBuf,
         sinks: Option<Sinks>,
     ) -> Self {
         Self {
             program,
             workspace,
+            memory_limit: memory_limit(
+                explicit_limit(),
+                max_places,
+                crate::host::host_memory_capacity_bytes(),
+            ),
             cwd,
             dev_store: None,
             dev_workdir: None,
@@ -146,7 +194,7 @@ impl PackHost {
 
     fn start(&self, poll: &Readiness) -> io::Result<Running> {
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = command(&self.program, self.workspace);
+        let mut command = command(&self.program, self.workspace, self.memory_limit);
         let null = File::options().read(true).open("/dev/null")?;
         let mut slots = vec![
             (above_launch_slots(null.as_raw_fd())?, Pack::Stdin),
@@ -368,14 +416,22 @@ type Unpacked = (
 );
 
 impl ChildSupervisor {
-    /// Serve packed Places in a pack host process of the executable at `program`.
+    /// Serve at most `max_places` packed Places in a pack host process of the executable
+    /// at `program`.
     pub(in crate::launcher) fn supervise_pack_host(
         &mut self,
         program: PathBuf,
         workspace: WorkspaceSettings,
+        max_places: u64,
         cwd: PathBuf,
     ) {
-        self.pack = Some(PackHost::new(program, workspace, cwd, self.sinks.clone()));
+        self.pack = Some(PackHost::new(
+            program,
+            workspace,
+            max_places,
+            cwd,
+            self.sinks.clone(),
+        ));
     }
 
     pub(in crate::launcher) fn supervise_dev_pack_host(
@@ -385,7 +441,14 @@ impl ChildSupervisor {
         store: OwnedFd,
         workdir: OwnedFd,
     ) {
-        let mut pack = PackHost::new(program, WorkspaceSettings::DEFAULT, cwd, self.sinks.clone());
+        // Dev sets no `host.max_places`: its pack host keeps a helper's default limit.
+        let mut pack = PackHost::new(
+            program,
+            WorkspaceSettings::DEFAULT,
+            0,
+            cwd,
+            self.sinks.clone(),
+        );
         pack.dev_store = Some(store);
         pack.dev_workdir = Some(workdir);
         self.pack = Some(pack);
@@ -712,4 +775,39 @@ fn cold_launch(head: &Launch, command: &HostCommand, image: &Image) -> Launch {
         serve.activation = *activation;
     }
     launch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory_limit;
+    use hirsel_guard::DEFAULT_LIMIT;
+
+    const GIB: u64 = 1 << 30;
+
+    /// G-33: 1,000 Store-backed Places cost about 16 GiB of counted memory, so a pack
+    /// host held to a helper's 4 GiB stopped at about 250 of them.
+    #[test]
+    fn a_pack_host_has_room_for_its_places() {
+        let limit = memory_limit(None, 2008, 64 * GIB);
+        assert_eq!(limit, 64 * GIB, "the host's memory caps 2008 Places");
+        assert_eq!(memory_limit(None, 1000, 64 * GIB), 35 * GIB);
+        assert!(memory_limit(None, 1000, 64 * GIB) > 1000 * (16 << 20) + DEFAULT_LIMIT);
+        assert_eq!(memory_limit(None, 64, 0), 6 * GIB, "the default 64 Places");
+        assert_eq!(memory_limit(None, 1000, 0), 35 * GIB, "an unknown host");
+    }
+
+    #[test]
+    fn a_pack_host_keeps_at_least_a_helpers_limit() {
+        assert_eq!(memory_limit(None, 0, 64 * GIB), DEFAULT_LIMIT);
+        assert_eq!(memory_limit(None, 1, 64 * GIB), DEFAULT_LIMIT);
+        assert_eq!(memory_limit(None, 1000, 2 * GIB), DEFAULT_LIMIT);
+        assert_eq!(memory_limit(None, u64::MAX, 0) % GIB, 0);
+    }
+
+    #[test]
+    fn an_operators_limit_holds() {
+        assert_eq!(memory_limit(Some(2 * GIB), 1000, 64 * GIB), 2 * GIB);
+        assert_eq!(memory_limit(Some(100 * GIB), 1, 64 * GIB), 100 * GIB);
+        assert_eq!(memory_limit(Some(3 << 20), 0, 0), 3 << 20);
+    }
 }

@@ -25,6 +25,8 @@ const XDG: [&str; 4] = [
     "XDG_STATE_HOME",
 ];
 const HELPER: [&str; 2] = ["HIRSEL_NETWORK_SETTINGS", "TMPDIR"];
+/// The memory limit the law starts its pack host under.
+const PACK_HOST_LIMIT: u64 = 6 << 30;
 /// Describe and preview, which bind no live grant, run nothing on the host.
 const INSPECTION: [&str; 1] = ["HIRSEL_NETWORK_SETTINGS"];
 /// The Fleet Bucket maintenance phase also reads the operator's S3 names.
@@ -388,6 +390,7 @@ fn children_inherit_only_their_allowlist() {
             super::super::supervision::packed::command(
                 p,
                 super::super::pack_host::WorkspaceSettings::DEFAULT,
+                PACK_HOST_LIMIT,
             )
         }),
         ("bootstrap", |p| super::super::bootstrap::command(p, 0)),
@@ -402,11 +405,26 @@ fn children_inherit_only_their_allowlist() {
         ("telemetry", |p| super::super::telemetry::command(p)),
     ];
     for (n, (kind, command)) in helpers.into_iter().enumerate() {
-        let ran = command(&script(work, &format!("helper-{n}"), NAMES))
-            .output()
-            .unwrap();
+        let mut started = command(&script(work, &format!("helper-{n}"), NAMES));
+        // Only the pack host starts under a memory limit of its own (launch.md "Serving
+        // executor"); every other helper keeps the default its guard sets.
+        let limit = started
+            .get_envs()
+            .find(|(name, _)| *name == "HIRSEL_MEMORY_LIMIT")
+            .and_then(|(_, value)| value?.to_str()?.parse::<u64>().ok());
+        assert_eq!(
+            limit,
+            (kind == "pack host").then_some(PACK_HOST_LIMIT),
+            "{kind}"
+        );
+        let ran = started.output().unwrap();
         assert!(ran.status.success(), "{kind}: {}", ran.status);
-        check(kind, launchers(names(&ran.stdout)), inherited(&HELPER));
+        let mut seen = launchers(names(&ran.stdout));
+        // The pack host's start sets its limit itself (checked above), never the launcher's.
+        if limit.is_some() {
+            seen.remove("HIRSEL_MEMORY_LIMIT");
+        }
+        check(kind, seen, inherited(&HELPER));
     }
 
     // The Fleet controller of a launcher whose `fleet.bucket.*` settings name a bucket: a

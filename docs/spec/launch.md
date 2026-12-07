@@ -3497,6 +3497,17 @@ and released their Store and router. Ingress keeps the group's listener across a
 or replacement. A forced end supplies no clean report. Other Places in the pool retain
 their routes, Store handles and executions. A pool process
 loss ends each of its live children without a clean report.
+
+The serving pack host starts under a memory limit of its own (`HIRSEL_MEMORY_LIMIT`;
+on Linux the launcher also sets it as the pack host's soft `RLIMIT_DATA`, never above
+the hard limit, because a process's guard only lowers the limit it inherits). When the
+operator sets `HIRSEL_MEMORY_LIMIT` for the launcher, the pack host runs under the
+launcher's limit. Otherwise its limit is 4 GiB for its own pools and code plus 32 MiB
+for each of [`host.max_places`](../launch-settings.md#host-max-places), at most the
+host's memory (the smaller of `MemTotal` and the cgroup's `memory.max`), in whole GiB
+and never under 4 GiB. A development pack host keeps 4 GiB. The limit counts private
+writable memory whether or not it is resident, and a Store-backed Place holds about
+16 MiB of it beyond its heap. Every other helper keeps the 4 GiB default.
 A replacement stages in its head's execution only when its launch plan names the
 grants that execution was opened with, because the grant table is fixed when an
 execution opens. The pool refuses any other replacement at Stage, and the launcher
