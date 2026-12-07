@@ -619,12 +619,24 @@ pub fn read_place_tombstone(
     removal: TerminalRemoval,
     op_ms: u64,
 ) -> Result[Claim, Error] waits {
-    let epoch = terminal_removal_epoch(client, removal)?
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
-    let deadline = s3.deadline_after_ms(client, op_ms)
+    let (
+        pair,
+        _,
+    ) = read_terminal_record(mut client, removal, mut raw, s3.deadline_after_ms(client, op_ms))?
+    Ok(take pair)
+}
+
+fn read_terminal_record(
+    mut client: s3.Client,
+    removal: TerminalRemoval,
+    mut raw: Bytes,
+    deadline: u64,
+) -> Result[(Claim, s3.ETag), Error] waits {
+    let epoch = terminal_removal_epoch(client, removal)?
     failure_result_from_rep(history.history_check_endpoint(mut client, deadline))?
-    match history.history_fetch_head(mut client, mut raw, deadline) {
-        Ok(_) => (),
+    let tag = match history.history_fetch_head(mut client, mut raw, deadline) {
+        Ok(tag) => tag,
         Error(NotFound) => return Error(NotFound),
         Error(take why) => return Error(Remote(take why)),
     }
@@ -634,7 +646,7 @@ pub fn read_place_tombstone(
         let _ = removal_serving_head(raw, client, removal)?
         return Error(Lost)
     }
-    check_terminal_removal(removed, removal, epoch)
+    Ok((check_terminal_removal(removed, removal, epoch)?, tag))
 }
 
 // A recurring sweep can touch the prefix only after the terminal claim is pinned and

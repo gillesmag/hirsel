@@ -231,11 +231,79 @@ pub fn finish_place_erase(
     let Some(store_id) = removal.id else {
         return Error(Missing("removal permit"))
     }
-    let actual = read_place_tombstone(mut client, removal, op_ms)?
+    let deadline = s3.deadline_after_ms(client, op_ms)
+    let mut head = failure_result_from_rep(manifest.disk_read_buffer(history.HISTORY_HEAD_ROOM))?
+    let (actual, tag) = read_terminal_record(mut client, removal, mut head, deadline)?
     let expected_key = retirement_receipt_key(actual)?
     if designation.receipt_key != expected_key {
         return Error(Lost)
     }
+    let codec: std.codec.Codec[
+        (FinishEraseDesignation, Option[format.SignedRetirement]),
+    ] = std.codec.of()
+    let mut gate_input: Bytes = list.new()
+    std.codec.encode(codec, mut gate_input, (clone(designation), clone(removal.retirement)))
+        ?=> |_| Undecided
+    let digest = std.sha256.hash(gate_input)
+    match failure_result_from_rep(history.history_erase_gate(head))? {
+        Some(recorded) if recorded != digest => return Error(Lost),
+        Some(_) => (),
+        None => {
+            verify_retirement_gate(mut client, removal, store_id, actual, designation, op_ms)?
+            failure_result_from_rep(history.history_append_erase_gate(mut head, digest))?
+            let (
+                take outcome,
+                take buffer,
+            ) = s3.store_if(
+                mut client,
+                "head",
+                Match(tag),
+                take head,
+                s3.deadline_after_ms(client, op_ms),
+            )
+            head = take buffer
+            match take outcome {
+                Ok(Applied(_)) => (),
+                Ok(Mismatch) | Error(Uncertain(_)) => return Error(Undecided),
+                Error(take why) => return Error(Remote(take why)),
+            }
+        },
+    }
+    // Keep the receipt until its dependencies have been erased. The checked
+    // head carries the gate through a crash at either stage.
+    let (
+        observed_before,
+        _,
+    ) = erase_store_objects_except(mut client, Some(clone(expected_key)), op_ms)?
+    if !observed_before {
+        return Error(Undecided)
+    }
+    s3.erase(mut client, expected_key, s3.deadline_after_ms(client, op_ms)) ?=> Remote
+    let (observed_after, _) = erase_store_objects_except(mut client, None, op_ms)?
+    if !observed_after {
+        return Error(Undecided)
+    }
+    let _ = read_terminal_record(
+        mut client,
+        removal,
+        mut head,
+        s3.deadline_after_ms(client, op_ms),
+    )?
+    if failure_result_from_rep(history.history_erase_gate(head))? != Some(digest) {
+        return Error(Lost)
+    }
+    Ok(true)
+}
+
+fn verify_retirement_gate(
+    mut client: s3.Client,
+    removal: TerminalRemoval,
+    store_id: StoreId,
+    actual: Claim,
+    designation: FinishEraseDesignation,
+    op_ms: u64,
+) -> Result[(), Error] waits {
+    let expected_key = view designation.receipt_key
     let deadline = s3.deadline_after_ms(client, op_ms)
     let mut raw = failure_result_from_rep(manifest.disk_read_buffer(manifest.RETIRED_OBJECT_LIMIT))?
     match history.history_fetch(mut client, expected_key, mut raw, deadline) {
@@ -283,21 +351,7 @@ pub fn finish_place_erase(
         || designation.time_proof.time.time_ms < required_end {
         return Error(WindowOpen(required_end))
     }
-    // Erase every non-head object except the receipt first, then erase the
-    // receipt last, so a mid-sweep crash leaves the receipt readable for retry.
-    let (
-        observed_before,
-        _,
-    ) = erase_store_objects_except(mut client, Some(clone(expected_key)), op_ms)?
-    if !observed_before {
-        return Error(Undecided)
-    }
-    s3.erase(mut client, expected_key, s3.deadline_after_ms(client, op_ms)) ?=> Remote
-    let (observed_after, _) = erase_store_objects_except(mut client, None, op_ms)?
-    if !observed_after {
-        return Error(Undecided)
-    }
-    Ok(true)
+    Ok(())
 }
 
 // Verify the order's `Retirement` against the admitted head and HORIZON record

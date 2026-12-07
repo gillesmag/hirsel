@@ -1068,7 +1068,7 @@ fn l54r_f_without_record(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
         mut spec1.holds,
         s3.sim.Hold(
             method: "DELETE",
-            key: "pA/crash-marker",
+            key: "pA/z-crash-marker",
             from: 1,
             count: 1,
             until: At(0),
@@ -1079,7 +1079,7 @@ fn l54r_f_without_record(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
     let (take db1, _, hv1) = l54r_setup_place(sim1, tasks, r, signer, scope, false, 0)?
     close(take db1)?
     let mut c1 = stream_service_client(sim1, tasks, 62, "pA/", "us-east-1")?
-    law_put_object(mut c1, "crash-marker", 9u8, 8u64, DF_OP_MS)?
+    law_put_object(mut c1, "z-crash-marker", 9u8, 8u64, DF_OP_MS)?
     let ret = l54r_sign_retirement(signer, r, scope, hv1, 0, None, L54R_T0)
     let mut removal1 = l54r_removal_order(c1, hv1, 0x89, Some(clone(ret)))
     let inst1 = stream_service_client(sim1, tasks, 63, "pA/", "us-east-1")?
@@ -1121,14 +1121,26 @@ fn l54r_f_without_record(c: Clock, r: Random, tasks: Tasks) -> Result[(), Error]
         end_ms,
         time_proof: l54r_sign_time(signer, r, scope, 0, true, end_ms),
     )
-    // First finish crashes on crash-marker; receipt stays so retry succeeds.
+    // The final debris DELETE fails after the CHECKPOINT and MANIFEST are gone.
     if let Error(
         Remote(_),
     ) = finish_place_erase(mut c1, clone(removal1), clone(desig), DF_OP_MS) {} else {
         fail("L54r (f) O1: expected simulated mid-sweep failure")
     }
-    let _ = finish_place_erase(mut c1, removal1, desig, DF_OP_MS)?
     let _ = take c1
+    let mut replacement = stream_service_client(sim1, tasks, 66, "pA/", "us-east-1")?
+    let _ = finish_place_erase(mut replacement, clone(removal1), clone(desig), DF_OP_MS)?
+    let _ = take replacement
+    // The completion can be lost after the receipt is gone. A different designation
+    // must still fail, and the original must remain replayable.
+    let mut replay = stream_service_client(sim1, tasks, 67, "pA/", "us-east-1")?
+    let mut changed = clone(desig)
+    changed.receipt_digest ^= 1u64
+    if let Ok(_) = finish_place_erase(mut replay, clone(removal1), changed, DF_OP_MS) {
+        fail("a different designation resumed a completed erase")
+    }
+    let _ = finish_place_erase(mut replay, removal1, desig, DF_OP_MS)?
+    let _ = take replay
     let rep1 = s3.bucket.finish(take sim1)
     if l54r_count_head_deletes(rep1, "pA/head") != 0 || !map.contains(rep1.objects, "pA/head") {
         fail("L54r (f) O1: head was deleted")

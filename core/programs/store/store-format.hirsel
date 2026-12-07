@@ -158,6 +158,11 @@ pub const TOMBSTONE_KIND: u16 = 0x00A1
 
 pub const TOMBSTONE_PAYLOAD_BYTES: u64 = 16
 
+/// The digest of the designation that passed the retirement gate.
+pub const ERASE_GATE_KIND: u16 = 0x00A2
+
+pub const ERASE_GATE_BYTES: u64 = 32
+
 pub fn put_binding(mut out: Bytes, ctx: DiskContext, offset: u64) -> Result[(), Capacity] {
     list.reserve(mut out, BINDING_BYTES)
     write_binding(mut out, ctx, offset)

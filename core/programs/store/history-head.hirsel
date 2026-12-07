@@ -247,8 +247,11 @@ pub fn history_decode_place_tombstone(
     )?
     let seal = manifest.history_frame("head", context, raw, declaration.end, 0x00E0)?
     let origin = history_origin_decode(raw, seal, epoch, 1)?
-    if origin.class != 0 || seal.end != list.len(raw) {
+    if origin.class != 0 {
         return Error(format.disk_fault("head", declaration.end, Malformed))
+    }
+    if seal.end != list.len(raw) {
+        let _ = history_erase_gate_at(raw, context, seal.end)?
     }
     history_check_bucket_namespace(config.place, client)?
     let holder = types.StoreKey(
@@ -261,6 +264,47 @@ pub fn history_decode_place_tombstone(
         pair: HistoryPair(epoch, holder),
         attempt: origin.attempt,
     )))
+}
+
+fn history_erase_gate_at(
+    raw: Bytes,
+    context: format.DiskContext,
+    at: u64,
+) -> Result[Inline[u8, 32], types.Failure] {
+    let gate = manifest.history_frame("head", context, raw, at, format.ERASE_GATE_KIND)?
+    if gate.end - gate.payload != format.ERASE_GATE_BYTES || gate.end != list.len(raw) {
+        return Error(format.disk_fault("head", at, Malformed))
+    }
+    let mut digest: Inline[u8, 32] = [0; 32]
+    for i in 0u64 .. format.ERASE_GATE_BYTES {
+        digest[i] = raw[gate.payload + i]
+    }
+    Ok(digest)
+}
+
+/// Read the optional gate of a previously checked terminal head.
+pub fn history_erase_gate(raw: Bytes) -> Result[Option[Inline[u8, 32]], types.Failure] {
+    let context = history_head_context(raw)?
+    let terminal = manifest.history_frame("head", context, raw, 72, format.TOMBSTONE_KIND)?
+    let declaration = manifest.history_frame("head", context, raw, terminal.end, 0x00D0)?
+    let seal = manifest.history_frame("head", context, raw, declaration.end, 0x00E0)?
+    if seal.end == list.len(raw) {
+        return Ok(None)
+    }
+    Ok(Some(history_erase_gate_at(raw, context, seal.end)?))
+}
+
+pub fn history_append_erase_gate(
+    mut raw: Bytes,
+    digest: Inline[u8, 32],
+) -> Result[(), types.Failure] {
+    let context = history_head_context(raw)?
+    let at = list.len(raw)
+    list.fill(mut raw, 16, 0u8)
+    for byte in digest {
+        list.push(mut raw, byte)
+    }
+    types.capacity(format.history_seal(mut raw, context, at, format.ERASE_GATE_KIND))
 }
 
 fn history_frame_pair(raw: Bytes, field: format.DiskFrame) -> HistoryPair {

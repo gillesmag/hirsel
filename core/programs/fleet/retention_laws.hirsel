@@ -1114,6 +1114,25 @@ fn fleet_delivers_a_fragmented_erase_order(
         false,
         (clone(group), clone(scope)),
     )
+    let slots = result
+        .unwrap(store.run(
+        mut cl.db,
+        None,
+        store.copy_env(cl.control.tables),
+        fn(mut tx, tables) -> Result[(), store.Error] {
+            store.put(
+                mut tx,
+                tables.host_requested,
+                2u64,
+                live.HostRequest(node: 2, request: b"law"),
+            )?
+            store.put(mut tx, tables.host_retained_counts, 2u64, 1u64)
+        },
+    ))
+    let Committed(done) = slots else {
+        fail("could not initialize the host's retained slots")
+    }
+    let _ = result.unwrap(store.durable(mut cl.db, done.ticket))
     let (_, detach) = retained_detach_for(mut cl, clock, random, t0, days(99), scope)
     let pair = retained_install(cl, clock, random, detach, clone(detach.retirement))
     cl.fleet_ms = Some(t0 + days(100))
@@ -1150,21 +1169,50 @@ fn fleet_delivers_a_fragmented_erase_order(
         .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
     let req = law_retiring_removal(client, detach, Some(clone(pair)))
     law_finish_erase(mut client, req, raw)
+    // Lose the first eraser after the receipt DELETE and before completion.
+    let _ = take client
+    let mut replacement = result
+        .unwrap(live.place_client(place_bucket(network, cl.port, cl.key, 2), tasks, clock, random))
+    law_finish_erase(mut replacement, req, raw)
+    let mut objects: List[s3.Entry] = list.new()
+    let page = result
+        .unwrap(s3.list(
+        mut replacement,
+        mut objects,
+        "",
+        "",
+        2u32,
+        s3.deadline_after_ms(replacement, 5000),
+    ))
+    let mut remaining = string.new()
+    assert(!page.truncated && list.len(objects) == 1)
+    s3.push_key(mut remaining, objects[0].key)
+    assert(remaining == "head")
     let who = live.GenesisRecipient(place: 2, node: sent.node, incarnation: sent.incarnation)
-    relay_deleted(
-        mut cl,
-        clock,
+    let completion = law_deleted_message(
+        who,
+        sent.generation,
+        platform.remove_receipt_message(assignment, raw),
+        key,
         random,
-        law_deleted_message(
-            who,
-            sent.generation,
-            platform.remove_receipt_message(assignment, raw),
-            key,
-            random,
-        ),
     )
+    relay_deleted(mut cl, clock, random, completion)
     cl.control.erases_sent_ns = 0
     move_step(mut cl, clock, random)
     assert(removal_phase(mut cl) == Removed)
+    let _ = host_links.rpc(mut cl.b.hub, 0, 0, clone(completion))
+    cl.control.erases_sent_ns = 0
+    move_step(mut cl, clock, random)
+    let reader = result.unwrap(store.reader(cl.db))
+    assert(
+        result
+            .unwrap(store.get(
+            reader,
+            store.snapshot(cl.db),
+            cl.control.tables.host_retained_counts,
+            2u64,
+        ))
+            == Some(1u64),
+    )
     move_done(take cl)
 }

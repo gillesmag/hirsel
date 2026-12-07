@@ -469,6 +469,7 @@ pub fn disk_check_frame_kind(
         return Error(format.disk_fault(file, at, Header))
     }
     if kind == format.TOMBSTONE_KIND
+        || kind == format.ERASE_GATE_KIND
         || kind == 0x00E0
         || (kind >= 0x0100 && kind <= 0x0105)
         || ((kind == 0x0011 || kind == 0x0013) && ctx.role != 2)
@@ -1296,6 +1297,9 @@ pub fn history_frame(
 fn history_kind_limit(kind: u16) -> Option[u64] noalloc {
     if kind == format.TOMBSTONE_KIND {
         return Some(format.TOMBSTONE_PAYLOAD_BYTES)
+    }
+    if kind == format.ERASE_GATE_KIND {
+        return Some(format.ERASE_GATE_BYTES)
     }
     if kind == 0x00E0 {
         return Some(ORIGIN_PAYLOAD_BYTES)
