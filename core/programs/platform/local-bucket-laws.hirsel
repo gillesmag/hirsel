@@ -894,3 +894,443 @@ fn stream_binding(take plan: Option[store.StreamPlan]) -> local.JournalBinding {
         None => Standalone,
     }
 }
+
+// Law 8a, `release_is_recorded_only_over_a_complete_closure`, the write order (9431 SPEC §8,
+// fleet.md FLT-6). A fixture closure: six members and the recipe. Names are SHA-256 of the
+// bytes, so the walk can check every object it finds against its name without the
+// publisher's code.
+type CodeFixture {
+    job: platform.CodeJob,
+    // The full bucket key and bytes of every member, then the recipe's, built here by hand.
+    objects: List[(String, Bytes)],
+    recipe_key: String,
+}
+
+fn code_digest(b: Bytes) -> Bytes {
+    let d = std.sha256.hash(b)
+    let mut out: Bytes = list.with_capacity(32u64)
+    for i in 0u64 .. 32u64 {
+        list.push(mut out, d[i])
+    }
+    out
+}
+
+fn code_law_key(kind: String, hash: Bytes) -> String {
+    let mut k = string.from("code/objects/")
+    string.push(mut k, kind)
+    string.push(mut k, "/")
+    std.hex.encode(mut k, hash)
+    k
+}
+
+fn code_law_bytes(tag: String, n: u64) -> Bytes {
+    let mut b = string.into_bytes(string.from(tag))
+    for i in 0u64 .. n {
+        list.push(mut b, int.narrow(i & 255u64))
+    }
+    b
+}
+
+// Writes each object into the code store's layout at `code` and returns the fixture.
+fn code_fixture(code: Dir, prior: List[Bytes], covered: List[List[u64]]) -> CodeFixture waits {
+    let rows: List[
+        (String, String, Bytes),
+    ] = [
+        ("group", "groups", code_law_bytes("group", 40u64)),
+        ("body", "bodies", code_law_bytes("pack", 98304u64)),
+        ("body", "bodies", code_law_bytes("body", 64u64)),
+        ("annex", "annexes", code_law_bytes("annex", 16u64)),
+        ("value", "values", code_law_bytes("value", 8u64)),
+        ("archive", "archives", code_law_bytes("archive", 128u64)),
+    ]
+    for d in ["groups", "bodies", "annexes", "values", "archives", "recipes"] {
+        let _ = std.dir.create_dir(code, d)
+    }
+    let mut members: List[platform.CodeMember] = list.new()
+    let mut objects: List[(String, Bytes)] = list.new()
+    let mut i = 0u64
+    for row in rows {
+        let (kind, dir, data) = clone(row)
+        let hash = code_digest(data)
+        let mut path = string.from(dir)
+        string.push(mut path, "/")
+        std.hex.encode(mut path, hash)
+        result.unwrap(std.file.write(code, path, data))
+        let wanted: launcher.Wanted = if kind == "group" {
+            GroupKey(clone(hash))
+        } else if kind == "body" {
+            BodyKey(clone(hash))
+        } else if kind == "annex" {
+            AnnexKey(clone(hash))
+        } else if kind == "value" {
+            ValueKey(clone(hash))
+        } else {
+            ArchiveKey(clone(hash))
+        }
+        let in_prior: List[u64] = if i < list.len(covered) {
+            clone(covered[i])
+        } else {
+            list.new()
+        }
+        list.push(
+            mut members,
+            platform.CodeMember(want: take wanted, len: list.len(data), prior: in_prior),
+        )
+        list.push(mut objects, (code_law_key(kind, hash), clone(data)))
+        i += 1u64
+    }
+    let recipe_bytes = code_law_bytes("recipe", 200u64)
+    let recipe = code_digest(recipe_bytes)
+    let mut path = string.from("recipes/")
+    std.hex.encode(mut path, recipe)
+    result.unwrap(std.file.write(code, path, recipe_bytes))
+    let recipe_key = code_law_key("recipe", recipe)
+    list.push(mut objects, (clone(recipe_key), clone(recipe_bytes)))
+    CodeFixture(
+        job: platform.CodeJob(
+            recipe: take recipe,
+            recipe_len: list.len(recipe_bytes),
+            members: take members,
+            prior: clone(prior),
+            deadline_ms: 5000u64,
+        ),
+        objects: take objects,
+        recipe_key: take recipe_key,
+    )
+}
+
+// The bucket serves `spare.test` only beside a cut; an uncut run cuts after u64::MAX.
+fn code_law_bucket(tasks: Tasks, c: Clock, after: u64, apply: bool) -> s3.bucket.Bucket waits {
+    let mut spec = s3.bucket.spec(83u64)
+    spec.cut = Some(s3.sim.Cut(after, apply, spare: Addr(ip: V4(127, 0, 0, 2), port: 8080)))
+    spec.max_body = 1048576u64
+    spec.server_bytes = 16777216u64
+    s3.bucket.start(tasks, c, take spec)
+}
+
+// A client on the bucket at `prefix`: `s3.test` is the address a cut reaches, `spare.test`
+// is never cut.
+fn code_law_client(
+    b: s3.bucket.Bucket,
+    tasks: Tasks,
+    host_name: String,
+    prefix: String,
+    lanes: s3.LaneConfig,
+    seed: u64,
+) -> s3.Client waits {
+    let root = result.unwrap(secret.seal(b"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "kdf"))
+    let credentials = std.cred.from_secret("AKIAIOSFODNN7EXAMPLE", take root, "")
+    let mut endpoint = string.from("http://")
+    string.push(mut endpoint, host_name)
+    string.push(mut endpoint, ":8080")
+    let bucket_place = s3.Bucket(
+        endpoint: take endpoint,
+        aws_region: "us-east-1",
+        bucket: "bucket",
+        prefix: string.from(prefix),
+        style: Virtual,
+    )
+    result
+        .unwrap(s3.start_simulated(
+        b.endpoint,
+        tasks,
+        take bucket_place,
+        take credentials,
+        b.time,
+        provide.random(seed),
+        lanes,
+        std.clock.deadline_after_ms(host.mono_ns(b.time), 5000u64),
+    ))
+}
+
+fn code_law_publish(
+    b: s3.bucket.Bucket,
+    tasks: Tasks,
+    code: Dir,
+    host_name: String,
+    job: platform.CodeJob,
+    seed: u64,
+) -> bool waits {
+    let mut client = code_law_client(
+        b,
+        tasks,
+        host_name,
+        "code/",
+        platform.code_publish_lanes(job),
+        seed,
+    )
+    let due = std.clock.deadline_after_ms(host.mono_ns(b.time), job.deadline_ms)
+    let done = platform.publish_closure(mut client, code, job, due)
+    let _ = take client
+    match done {
+        Ok(()) => true,
+        Error(_) => false,
+    }
+}
+
+// The independent walk: every key in the bucket, with its bytes.
+fn code_law_listing(b: s3.bucket.Bucket, tasks: Tasks) -> List[(String, Bytes)] waits {
+    let lanes = s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 2097152u64)
+    let mut client = code_law_client(b, tasks, "spare.test", "", lanes, 7u64)
+    let mut keys: List[String] = list.new()
+    let mut after = string.new()
+    loop {
+        let mut entries: List[s3.Entry] = list.with_capacity(64u64)
+        let page = result
+            .unwrap(s3.list(
+            mut client,
+            mut entries,
+            "",
+            after,
+            64,
+            s3.deadline_after_ms(client, 5000u64),
+        ))
+        for e in entries {
+            let mut name = string.new()
+            s3.push_key(mut name, e.key)
+            list.push(mut keys, take name)
+        }
+        if !page.truncated {
+            break
+        }
+        string.clear(mut after)
+        s3.push_key(mut after, page.after)
+    }
+    let mut out: List[(String, Bytes)] = list.new()
+    for k in keys {
+        let (
+            got,
+            body,
+        ) = s3.fetch(
+            mut client,
+            k,
+            list.with_capacity(131072u64),
+            s3.deadline_after_ms(client, 5000u64),
+        )
+        result.unwrap(take got)
+        list.push(mut out, (clone(k), take body))
+    }
+    let _ = take client
+    out
+}
+
+fn listed_bytes(objects: List[(String, Bytes)], key: String) -> Option[Bytes] {
+    for item in objects {
+        let (k, b) = clone(item)
+        if k == key {
+            return Some(take b)
+        }
+    }
+    None
+}
+
+fn hex_tail(key: String) -> String {
+    let raw = string.as_bytes(key)
+    let n = list.len(raw)
+    string.from(string.slice(key, n - 64u64, n))
+}
+
+// The oracle: a present recipe key needs every member of the fixture present, and every
+// object the bucket holds must hash to its name.
+fn closure_violation(f: CodeFixture, found: List[(String, Bytes)]) -> Option[String] {
+    for item in found {
+        let (k, b) = clone(item)
+        let mut named = string.new()
+        std.hex.encode(mut named, code_digest(b))
+        if hex_tail(k) != named {
+            return Some("an object's bytes do not hash to its name: \(k)")
+        }
+    }
+    let Some(_) = listed_bytes(found, f.recipe_key) else {
+        return None
+    }
+    for item in f.objects {
+        let (k, _) = clone(item)
+        if let None = listed_bytes(found, k) {
+            return Some("the recipe is present without the member \(k)")
+        }
+    }
+    None
+}
+
+fn same_keys(f: CodeFixture, found: List[(String, Bytes)]) -> bool {
+    if list.len(found) != list.len(f.objects) {
+        return false
+    }
+    for item in f.objects {
+        let (k, _) = clone(item)
+        if let None = listed_bytes(found, k) {
+            return false
+        }
+    }
+    true
+}
+
+fn on_spare(report: s3.sim.Report, r: s3.sim.Request) -> bool {
+    let (addr, _) = report.connects[r.request - 1u64]
+    addr.ip == V4(127, 0, 0, 2)
+}
+
+fn fresh_code_dir(parent: Dir, mut name: String) -> Dir waits {
+    string.clear(mut name)
+    result.unwrap(host.mkdtemp(parent, mut name))
+}
+
+@test
+fn release_is_recorded_only_over_a_complete_closure(
+    parent: Dir,
+    clock: Clock,
+    tasks: Tasks,
+) -> Result[(), String] waits {
+    let mut name = string.with_capacity(host.TEMP_NAME_SPARE_BYTES)
+    let code = fresh_code_dir(parent, mut name)
+    let f = code_fixture(code, list.new(), list.new())
+    // One uncut run counts the requests a whole publish makes.
+    let whole = code_law_bucket(tasks, clock, 0xffffffffffffffffu64, false)
+    if !code_law_publish(whole, tasks, code, "s3.test", f.job, 11u64) {
+        return Error("8a: an uncut publish failed")
+    }
+    let full = code_law_listing(whole, tasks)
+    let whole_report = s3.bucket.finish(take whole)
+    if !same_keys(f, full) {
+        return Error("8a: an uncut publish did not write exactly the closure")
+    }
+    // The cut counts only requests to the primary address; the walk goes through spare.
+    let mut total = 0u64
+    for r in whole_report.requests {
+        if !on_spare(whole_report, r) {
+            total += 1u64
+        }
+    }
+    for after in 0u64 .. total {
+        for apply in [false, true] {
+            let b = code_law_bucket(tasks, clock, after, apply)
+            // Request `after + 1` is the cut one, so no stop below `total` leaves a whole run.
+            if code_law_publish(b, tasks, code, "s3.test", f.job, 12u64 + after) {
+                let _ = s3.bucket.finish(take b)
+                return Error("8a: a publish cut after \(after) requests reported success")
+            }
+            let stopped = code_law_listing(b, tasks)
+            if let Some(why) = closure_violation(f, stopped) {
+                let _ = s3.bucket.finish(take b)
+                return Error("8a: stopped after \(after) (apply \(apply)): \(why)")
+            }
+            if !code_law_publish(b, tasks, code, "spare.test", f.job, 40u64 + after) {
+                let _ = s3.bucket.finish(take b)
+                return Error("8a: the run after a stop at \(after) failed")
+            }
+            let finished = code_law_listing(b, tasks)
+            let report = s3.bucket.finish(take b)
+            if !same_keys(f, finished) || closure_violation(f, finished) != None {
+                return Error("8a: the run after a stop at \(after) left an incomplete closure")
+            }
+            if map.len(report.noncurrent) != 0u64 {
+                return Error("8a: an object was overwritten after a stop at \(after)")
+            }
+            for r in report.requests {
+                if r.method == "PUT" && on_spare(report, r) {
+                    if let Some(_) = listed_bytes(stopped, r.key) {
+                        return Error("8a: the retry sent \(r.key) again although it was present")
+                    }
+                }
+            }
+        }
+    }
+    // The recipe-first arm: a fixture publisher that writes R before its members, stopped
+    // after that PUT. The same walk must report the violation, so the walk can fail.
+    let bad = code_law_bucket(tasks, clock, 1u64, false)
+    let lanes = platform.code_publish_lanes(f.job)
+    let mut writer = code_law_client(bad, tasks, "s3.test", "", lanes, 90u64)
+    let n = list.len(f.objects)
+    let mut order: List[(String, Bytes)] = list.new()
+    list.push(mut order, clone(f.objects[n - 1u64]))
+    for item in f.objects {
+        list.push(mut order, clone(item))
+    }
+    for item in order {
+        let (k, body) = clone(item)
+        let due = s3.deadline_after_ms(writer, 5000u64)
+        let _ = s3.store_no_clobber(mut writer, k, take body, due)
+    }
+    let _ = take writer
+    let early = code_law_listing(bad, tasks)
+    let _ = s3.bucket.finish(take bad)
+    if closure_violation(f, early) == None {
+        return Error("8a: the walk passed a recipe written before its members")
+    }
+    let _ = std.dir.remove_all(parent, name)
+    // A present prior covers its members; an absent one covers nothing. Members 0, 3 and 4
+    // are listed by the present prior P, members 2 and 5 by the absent prior Q.
+    let prior_code = fresh_code_dir(parent, mut name)
+    let p_recipe = code_digest(b"prior-p")
+    let q_recipe = code_digest(b"prior-q")
+    let pf = code_fixture(
+        prior_code,
+        [clone(p_recipe), clone(q_recipe)],
+        [[0u64], list.new(), [1u64], [0u64], [0u64], [1u64]],
+    )
+    let b = code_law_bucket(tasks, clock, 0xffffffffffffffffu64, false)
+    let mut seed_client = code_law_client(b, tasks, "spare.test", "", lanes, 91u64)
+    let mut seeded: List[(String, Bytes)] = list.new()
+    list.push(mut seeded, (code_law_key("recipe", p_recipe), b"prior-p"))
+    for i in [0u64, 3u64, 4u64] {
+        list.push(mut seeded, clone(pf.objects[i]))
+    }
+    for item in seeded {
+        let (k, body) = clone(item)
+        let (
+            put,
+            _,
+        ) = s3.store_no_clobber(
+            mut seed_client,
+            k,
+            take body,
+            s3.deadline_after_ms(seed_client, 5000u64),
+        )
+        let _ = result.unwrap(take put)
+    }
+    let _ = take seed_client
+    let ok = code_law_publish(b, tasks, prior_code, "s3.test", pf.job, 92u64)
+    let again = code_law_publish(b, tasks, prior_code, "s3.test", pf.job, 93u64)
+    let after_prior = code_law_listing(b, tasks)
+    let report = s3.bucket.finish(take b)
+    let _ = std.dir.remove_all(parent, name)
+    if !ok || !again {
+        return Error("8a: a publish over a present prior failed")
+    }
+    if let Some(why) = closure_violation(pf, after_prior) {
+        return Error("8a: over a present prior: \(why)")
+    }
+    let mut primary: List[s3.sim.Request] = list.new()
+    for r in report.requests {
+        if !on_spare(report, r) {
+            list.push(mut primary, clone(r))
+        }
+    }
+    for i in [0u64, 3u64, 4u64] {
+        let (k, _) = clone(pf.objects[i])
+        for r in primary {
+            if r.key == k {
+                return Error("8a: a member a present prior lists was requested: \(k)")
+            }
+        }
+    }
+    // By hand: the first publish HEADs R, P and Q, then HEADs and PUTs members 1, 2 and 5,
+    // then PUTs R: ten requests. The second finds R present: one HEAD, nothing else.
+    let mut puts = 0u64
+    for r in primary {
+        if r.method == "PUT" {
+            puts += 1u64
+        }
+    }
+    let last = clone(primary[list.len(primary) - 1u64])
+    if list.len(primary) != 11u64
+        || puts != 4u64
+        || last.method != "HEAD"
+        || last.key != pf.recipe_key {
+        return Error(
+            "8a: over a present prior the requests are not the ten of a publish and one HEAD",
+        )
+    }
+    Ok(())
+}

@@ -354,3 +354,47 @@ pub fn erase_seat(clock: Clock, random: Random, tasks: Tasks) -> Result[(), Exit
             ?=> |_| Exit(status: 74),
     )
 }
+
+// The publish helper (fleet.md FLT-6): the job on standard input, the host's code store
+// read-only at `code`, and a client on the seat the launcher gave it, scoped to the code
+// prefix. Exit 0 means the recipe is at the prefix; a failure writes its reason to stdout.
+pub fn code_publish(
+    code: Dir,
+    clock: Clock,
+    random: Random,
+    tasks: Tasks,
+    input: Stdin,
+    out: Stdout,
+) -> Result[(), Exit] waits {
+    let mut raw: Bytes = list.new()
+    std.io.read_all(input, mut raw) ?=> |_| Exit(status: 64)
+    let codec: std.codec.Codec[platform.CodeJob] = std.codec.of()
+    let job = std.codec.decode(codec, raw) ?=> |_| Exit(status: 64)
+    let lanes = platform.code_publish_lanes(job)
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), job.deadline_ms)
+    let Ok(
+        take started,
+    ) = runner.helper_seat_client(tasks, clock, random, lanes, job.deadline_ms) else {
+        let _ = stdout.write(out, "the code prefix's seat did not start\n")
+        return Error(Exit(status: 74))
+    }
+    let mut client = take started
+    match platform.publish_closure(mut client, code, job, deadline) {
+        Ok(()) => Ok(()),
+        Error(e) => {
+            let _ = stdout.write(out, publish_refusal(e))
+            Error(Exit(status: 74))
+        },
+    }
+}
+
+fn publish_refusal(e: platform.PublishFailed) -> String {
+    match e {
+        Unpublishable(_) => string.from("a member has no code object name\n"),
+        Unreadable(_) => string.from("a member is not in the host's code store at its length\n"),
+        Bucket(_, NotFound) => string.from("the bucket answered NotFound\n"),
+        Bucket(_, Precondition) => string.from("the bucket refused a precondition\n"),
+        Bucket(_, TooLarge) => string.from("the bucket refused an object as too large\n"),
+        Bucket(_, _) => string.from("a bucket request failed\n"),
+    }
+}

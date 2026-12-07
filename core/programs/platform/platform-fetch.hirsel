@@ -35,7 +35,8 @@ fn push_hex(mut s: String, b: Bytes) {
 }
 
 // The bucket key of a code object under the client's prefix: `objects/<kind>/<hash>`, the
-// hash in lowercase hex. Only the operator or publisher writes this prefix (fleet.md FLT-6).
+// hash in lowercase hex. A bucket host's publish helper, `code_publish`, writes this prefix
+// (fleet.md FLT-6).
 pub fn code_object_key(w: launcher.Wanted) -> Option[String] {
     let Some((_, kind, hash)) = frame_tag(w) else {
         return None
@@ -94,4 +95,170 @@ pub fn fetch_need(
         list.push(mut out, AdmitEnd(a))
     }
     Ok(take out)
+}
+
+// One member of a release's closure (fleet.md FLT-6): the object, its length in the host's
+// code store, and the positions in `CodeJob.prior` of the prior recipes that list it.
+pub type CodeMember: codec + send {
+    want: launcher.Wanted,
+    len: u64,
+    prior: List[u64],
+}
+
+// What the launcher hands `code_publish` on standard input: the recipe R, its length, every
+// member of R's closure, and the recipes of the group's current and previous assemblies,
+// which may already be at the prefix. `deadline_ms` is what is left of the attempt's.
+pub type CodeJob: codec + send {
+    recipe: Bytes,
+    recipe_len: u64,
+    members: List[CodeMember],
+    prior: List[Bytes],
+    deadline_ms: u64,
+}
+
+// Why a closure was not published. `Unpublishable` is a member with no code object kind or a
+// hash that is not 32 bytes; `Unreadable` is a member the host's code store does not hold at
+// its length; `Bucket` is the request's error for the object.
+pub type PublishFailed: send =
+    Unpublishable(launcher.Wanted)
+    | Unreadable(launcher.Wanted)
+    | Bucket(launcher.Wanted, s3.Error)
+
+// The directory of the host's code store (`STATE/code`) that holds a loose object.
+fn store_directory(w: launcher.Wanted) -> Option[String] {
+    match w {
+        GroupKey(_) => Some("groups"),
+        BodyKey(_) => Some("bodies"),
+        AnnexKey(_) => Some("annexes"),
+        ArchiveKey(_) => Some("archives"),
+        ValueKey(_) => Some("values"),
+        RecipeKey(_) => Some("recipes"),
+        BlobKey(_) => None,
+        AssetBlobKey(_) => None,
+    }
+}
+
+// The recipe's bucket key, `objects/recipe/<hash>`. `recipe` is a kind under the prefix and
+// not a launcher frame tag: no `Need` asks for it.
+pub fn code_recipe_key(hash: Bytes) -> Option[String] {
+    if list.len(hash) != 32u64 {
+        return None
+    }
+    let mut k = string.with_capacity(80u64)
+    string.push(mut k, "objects/recipe/")
+    push_hex(mut k, hash)
+    Some(k)
+}
+
+fn object_hash(w: launcher.Wanted) -> Bytes {
+    match w {
+        GroupKey(h) => clone(h),
+        BodyKey(h) => clone(h),
+        AnnexKey(h) => clone(h),
+        ArchiveKey(h) => clone(h),
+        ValueKey(h) => clone(h),
+        BlobKey(h) => clone(h),
+        RecipeKey(h) => clone(h),
+        AssetBlobKey(h) => clone(h),
+    }
+}
+
+// A HEAD: true when the object is present, false on NotFound.
+fn present(
+    c: s3.Client,
+    w: launcher.Wanted,
+    key: String,
+    deadline_ns: u64,
+) -> Result[bool, PublishFailed] waits {
+    match s3.stat(s3.opener(c), key, deadline_ns) {
+        Ok(_) => Ok(true),
+        Error(NotFound) => Ok(false),
+        Error(e) => Error(Bucket(clone(w), clone(e))),
+    }
+}
+
+// A create-only PUT of the object's bytes from the host's code store. `Exists` is success:
+// the name is the content hash.
+fn put_object(
+    mut c: s3.Client,
+    code: Dir,
+    w: launcher.Wanted,
+    len: u64,
+    key: String,
+    deadline_ns: u64,
+) -> Result[(), PublishFailed] waits {
+    let Some(dir) = store_directory(w) else {
+        return Error(Unpublishable(clone(w)))
+    }
+    let mut path = string.from(dir)
+    string.push(mut path, "/")
+    push_hex(mut path, object_hash(w))
+    let mut body: Bytes = list.with_capacity(len)
+    if let Error(_) = std.file.read(code, mut body, path) {
+        return Error(Unreadable(clone(w)))
+    }
+    if list.len(body) != len {
+        return Error(Unreadable(clone(w)))
+    }
+    let (put, _) = s3.store_no_clobber(mut c, key, take body, deadline_ns)
+    match put {
+        Ok(_) => Ok(()),
+        Error(e) => Error(Bucket(clone(w), clone(e))),
+    }
+}
+
+// The publish client's lane: one request at a time, with room for the largest object's body.
+pub fn code_publish_lanes(job: CodeJob) -> s3.LaneConfig {
+    let mut largest = job.recipe_len
+    for m in job.members {
+        largest = order.max(largest, m.len)
+    }
+    s3.LaneConfig(requested_lanes: 1u64, lane_bytes: 1048576u64 + largest)
+}
+
+// Publish a release's closure at the code prefix the client is scoped to (fleet.md FLT-6):
+// every member first, then the recipe, each with a create-only PUT. A present recipe means a
+// complete closure, so a present R ends the publish with that one HEAD, and a member that a
+// present prior recipe lists gets no request. Every other member is sent only when a HEAD
+// finds it absent, so a publish cut part-way costs its retry one HEAD per member already
+// written. The recipe PUT's success or `Exists` is the proof of presence.
+pub fn publish_closure(
+    mut c: s3.Client,
+    code: Dir,
+    job: CodeJob,
+    deadline_ns: u64,
+) -> Result[(), PublishFailed] waits {
+    let recipe: launcher.Wanted = RecipeKey(clone(job.recipe))
+    let Some(recipe_key) = code_recipe_key(job.recipe) else {
+        return Error(Unpublishable(recipe))
+    }
+    if present(c, recipe, recipe_key, deadline_ns)? {
+        return Ok(())
+    }
+    let mut published: List[bool] = list.with_capacity(list.len(job.prior))
+    for p in job.prior {
+        let prior: launcher.Wanted = RecipeKey(clone(p))
+        let Some(prior_key) = code_recipe_key(p) else {
+            return Error(Unpublishable(prior))
+        }
+        list.push(mut published, present(c, prior, prior_key, deadline_ns)?)
+    }
+    for m in job.members {
+        let mut covered = false
+        for i in m.prior {
+            if i < list.len(published) && published[i] {
+                covered = true
+            }
+        }
+        if covered {
+            continue
+        }
+        let Some(key) = code_object_key(m.want) else {
+            return Error(Unpublishable(clone(m.want)))
+        }
+        if !present(c, m.want, key, deadline_ns)? {
+            put_object(mut c, code, m.want, m.len, key, deadline_ns)?
+        }
+    }
+    put_object(mut c, code, recipe, job.recipe_len, recipe_key, deadline_ns)
 }

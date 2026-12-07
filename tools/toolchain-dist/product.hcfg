@@ -423,6 +423,13 @@ product_v1.Product(
         ),
         ("store_erase", Helper(entry: "store_tool/erase_seat", grants: [Clock, Random, Tasks])),
         (
+            "code_publish",
+            Helper(
+                entry: "store_tool/code_publish",
+                grants: [Clock, Random, Tasks, Stdin, Stdout, ReadOnlyDir("{fd}/8")],
+            ),
+        ),
+        (
             "store_tool",
             Helper(
                 entry: "store_tool/main",

@@ -322,6 +322,38 @@ fn seat_connection(
     Ok((net, take place, take credentials))
 }
 
+// A client on the private Bucket seat a launcher helper receives: the eraser's, and the
+// publish helper's at the code prefix.
+pub fn helper_seat_client(
+    tasks: Tasks,
+    clock: Clock,
+    random: Random,
+    lanes: s3.LaneConfig,
+    op_ms: u64,
+) -> Result[s3.Client, store.Error] waits {
+    let (
+        net,
+        take place,
+        take credentials,
+    ) = seat_connection(clock, op_ms) ?=> |_| Missing("Fleet seat")
+    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), op_ms)
+    Ok(
+        s3.start(
+            net,
+            tasks,
+            take place,
+            take credentials,
+            None,
+            System,
+            clock,
+            random,
+            lanes,
+            deadline,
+        )
+            ?=> Remote,
+    )
+}
+
 pub fn erase_seat(
     tasks: Tasks,
     clock: Clock,
@@ -330,26 +362,8 @@ pub fn erase_seat(
     auth: store.ClaimAuth,
     final_erase: bool,
 ) -> Result[(), store.Error] waits {
-    let (
-        net,
-        take place,
-        take credentials,
-    ) = seat_connection(clock, 5000) ?=> |_| Missing("Fleet seat")
     let lanes = s3.LaneConfig(requested_lanes: 1, lane_bytes: 1048576)
-    let deadline = std.clock.deadline_after_ms(host.mono_ns(clock), 5000)
-    let mut client = s3.start(
-        net,
-        tasks,
-        take place,
-        take credentials,
-        None,
-        System,
-        clock,
-        random,
-        lanes,
-        deadline,
-    )
-        ?=> Remote
+    let mut client = helper_seat_client(tasks, clock, random, lanes, 5000)?
     if final_erase {
         store.finish_erase(mut client, id, auth, 5000)
     } else {
