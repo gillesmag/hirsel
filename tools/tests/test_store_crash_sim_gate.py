@@ -20,6 +20,10 @@ sys.path.insert(0, str(ROOT / "tools/tests"))
 import store_crash_sim_gate as gate  # noqa: E402
 
 
+def encode_verdict(result):
+    return json.dumps({"v": 2, "command": "test", "exit": 0 if result["passed"] else 1, "result": result})
+
+
 def write_fake_compiler(directory: Path, *, exit_code: int, stdout_text: str, stderr_text: str = "") -> tuple[Path, Path]:
     args_log = directory / "args.json"
     script = directory / "fake-hirsel"
@@ -91,7 +95,7 @@ class StoreCrashSimGateTest(unittest.TestCase):
             runtime = work / "libhirsel_core_rt.a"
             runtime.write_bytes(b"")
             summary = work / "step-summary.md"
-            payload = json.dumps(
+            payload = encode_verdict(
                 {
                     "passed": True,
                     "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
@@ -141,13 +145,33 @@ class StoreCrashSimGateTest(unittest.TestCase):
             self.assertIn("`17`", summary_text)
             self.assertIn(expected_repro, summary_text)
 
+    def test_refusal_checks_are_counted_separately_from_the_executed_body(self):
+        refusal = dict(definition="refusals/index-rows-tree.hirsel", source="checked",
+                       refusal=True, passed=True, failures=[])
+        witnesses = {"crash sim trace world=9": 1, "crash sim reached fault disk@2.49:rot": 1}
+        body = dict(definition=gate.TEST_DEFINITION, seed=19, source="executed", passed=True,
+                    status=0, laws=[dict(callee="sometimes", witnessed=witnesses)])
+        for rows, passed in [
+            ([refusal, body], True),
+            ([body, refusal], True),
+            ([refusal], False),
+            ([body, body], False),
+            ([dict(refusal, passed=False), body], False),
+        ]:
+            with self.subTest(rows=rows):
+                summary = dict(passed=len(rows), failed=0, cached=0, not_run=0, timed_out=0)
+                report = encode_verdict(dict(passed=True, tests=rows, summary=summary))
+                self.assertEqual(gate.evaluate_report(0, report, 19)[0], passed)
+                if passed:
+                    self.assertEqual(gate.trace_receipt(report), ("crash sim trace world=9", "disk@2.49:rot"))
+
     def test_nonzero_exit_fails_and_prints_runnable_repro(self):
         with tempfile.TemporaryDirectory(prefix="crash-sim-gate-fail-") as tmp:
             work = Path(tmp)
             runtime = work / "libhirsel_core_rt.a"
             runtime.write_bytes(b"")
             summary = work / "step-summary.md"
-            payload = json.dumps(
+            payload = encode_verdict(
                 {
                     "passed": False,
                     "summary": {"cached": 0, "failed": 1, "not_run": 0, "passed": 0, "timed_out": 0},
@@ -190,10 +214,10 @@ class StoreCrashSimGateTest(unittest.TestCase):
     def test_zero_executed_cached_and_malformed_verdicts_fail_loudly(self):
         cases = [
             ("empty-stdout", ""),
-            ("zero-tests", json.dumps({"passed": True, "summary": {"passed": 0}, "tests": []})),
+            ("zero-tests", encode_verdict({"passed": True, "summary": {"passed": 0}, "tests": []})),
             (
                 "cached-pass",
-                json.dumps(
+                encode_verdict(
                     {
                         "passed": True,
                         "summary": {"cached": 1, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
@@ -212,7 +236,7 @@ class StoreCrashSimGateTest(unittest.TestCase):
             ),
             (
                 "wrong-seed",
-                json.dumps(
+                encode_verdict(
                     {
                         "passed": True,
                         "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
@@ -231,7 +255,7 @@ class StoreCrashSimGateTest(unittest.TestCase):
             ),
             (
                 "timed-out",
-                json.dumps(
+                encode_verdict(
                     {
                         "passed": True,
                         "summary": {"cached": 0, "failed": 0, "not_run": 0, "passed": 1, "timed_out": 0},
@@ -272,7 +296,7 @@ class StoreCrashSimGateTest(unittest.TestCase):
                 witnessed["crash sim reached fault power cut@2"] = 1
             row = dict(definition=gate.TEST_DEFINITION, passed=True, source="executed", seed=0,
                        status=0, laws=[dict(callee="sometimes", witnessed=witnessed)])
-            return subprocess.CompletedProcess([], 0, json.dumps(dict(passed=True, tests=[row])), "")
+            return subprocess.CompletedProcess([], 0, encode_verdict(dict(passed=True, tests=[row])), "")
 
         for second, reason in [(result("1:commit/go 2:cut/power"), "trace differs"),
                                (result("1:cut/power", fault=False), "0 fault(s)")]:

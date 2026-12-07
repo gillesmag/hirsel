@@ -129,6 +129,21 @@ def format_failure(row: dict) -> str:
     return f"status={row.get('status')!r}"
 
 
+def executed_body(tests: list) -> dict:
+    bodies = []
+    for row in tests:
+        if not isinstance(row, dict):
+            raise ValueError("invalid test row")
+        if row.get("refusal") is True:
+            if row.get("source") != "checked" or row.get("passed") is not True or row.get("failures") != []:
+                raise ValueError(f"refusal check did not pass: {row.get('definition')!r}")
+        else:
+            bodies.append(row)
+    if len(bodies) != 1:
+        raise ValueError(f"expected 1 test body, got {len(bodies)}")
+    return bodies[0]
+
+
 def evaluate_report(
     returncode: int,
     stdout: str,
@@ -136,18 +151,21 @@ def evaluate_report(
 ) -> tuple[bool, str, float | None]:
     """Validate that exactly one executed crash-sim run passed for `seed`."""
     try:
-        report = json.loads(stdout)
+        envelope = json.loads(stdout)
     except ValueError as error:
         if returncode != 0:
             return False, f"hirsel test exited {returncode} without valid JSON ({error})", None
         return False, f"incomplete test report: invalid JSON ({error})", None
+    report = envelope.get("result") if isinstance(envelope, dict) else None
     if not isinstance(report, dict):
-        return False, "incomplete test report: top-level JSON is not an object", None
+        return False, "incomplete test report: missing result object", None
     tests = report.get("tests")
-    if not isinstance(tests, list) or len(tests) != 1 or not isinstance(tests[0], dict):
-        count = len(tests) if isinstance(tests, list) else "missing"
-        return False, f"incomplete test report: expected 1 test row, got {count}", None
-    row = tests[0]
+    if not isinstance(tests, list):
+        return False, "incomplete test report: missing tests", None
+    try:
+        row = executed_body(tests)
+    except ValueError as error:
+        return False, str(error), None
     wall_ms = row.get("wall_ms")
     measured_ms = float(wall_ms) if isinstance(wall_ms, (int, float)) else None
     if row.get("definition") != TEST_DEFINITION:
@@ -166,7 +184,7 @@ def evaluate_report(
         return False, "top-level report passed != true", measured_ms
     summary = report.get("summary")
     if isinstance(summary, dict):
-        expected = {"passed": 1, "failed": 0, "not_run": 0, "timed_out": 0}
+        expected = {"passed": len(tests), "failed": 0, "not_run": 0, "timed_out": 0}
         mismatches = [
             f"{key}={summary.get(key)!r}"
             for key, want in expected.items()
@@ -219,7 +237,7 @@ def child_environment(root: Path, env: dict[str, str]) -> dict[str, str]:
 
 
 def trace_receipt(stdout: str) -> tuple[str, str]:
-    row, = json.loads(stdout)["result"]["tests"]
+    row = executed_body(json.loads(stdout)["result"]["tests"])
     witnessed = [
         label
         for law in row.get("laws", [])
