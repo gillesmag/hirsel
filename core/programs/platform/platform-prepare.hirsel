@@ -248,7 +248,7 @@ fn prepare_release(
                 g,
                 g.assembly,
                 g.assets,
-                StoreControlMode(old, clone(selected)),
+                control_mode(old, clone(selected), seat),
                 take seat,
             ),
         )

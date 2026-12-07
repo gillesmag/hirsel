@@ -421,7 +421,7 @@ fn start_upgrade(
             if place_drop_owed(h, name)? {
                 return Error(Busy(0u64))
             }
-            Some(control_selection(group, None, delivered_horizon_policies(h, name))?)
+            Some(control_selection(group, None, Some(clone(goal.recipe)))?)
         },
     }
     let asks = prepare_release(
@@ -552,14 +552,13 @@ pub fn deliver_horizon_policies(
     Ok(())
 }
 
+// `recipe` is the exact R of the release the control owner activates: an upgrade's held
+// template. The launch site adds the seat's whole signed horizon list (`control_mode`).
 fn control_selection(
     group: GroupRow,
     witness: Option[u64],
-    horizon: List[store.format.SignedHorizonPolicy],
+    take recipe: Option[Bytes],
 ) -> Result[runner.StoreControl, Refused] {
-    if list.len(horizon) != 0u64 {
-        return Error(Denied("Store control on a Place that keeps history is not built (9424 R1b)"))
-    }
     let Some(id) = group.store_id else {
         return Error(Missing("child StoreId"))
     }
@@ -575,8 +574,16 @@ fn control_selection(
         witness: witness,
         claim: start_claim(group),
         horizon: list.new(),
-        recipe: None,
+        recipe: take recipe,
     ))
+}
+
+// A Store-control launch's mode: the selection under the scope's whole signed horizon list
+// the launch's seat carries, as a serving start's (9431 SPEC §4.3, D6).
+fn control_mode(gen: u64, take selected: runner.StoreControl, seat: LaunchSeat) -> launcher.Mode {
+    let mut sent = take selected
+    sent.horizon = clone(seat.horizon)
+    StoreControlMode(gen, take sent)
 }
 
 // A bare launcher has lost both ends of a pending cut. Read its witness under the same
@@ -589,7 +596,8 @@ fn probe_control(
     d: DeployRow,
     mut out: List[launcher.Request],
 ) -> Result[(), Refused] waits {
-    let selected = control_selection(g, Some(d.activation), delivered_horizon_policies(h, name))?
+    // The probe reads a witness and activates nothing, so it names no recipe.
+    let selected = control_selection(g, Some(d.activation), None)?
     let seat = launch_seat(h, name, g.incarnation)?
     let stream_plan = active_stream_plan(h)
     let stream_due = match group_place(h, name)? {
@@ -626,7 +634,7 @@ fn probe_control(
             g,
             g.assembly,
             g.assets,
-            StoreControlMode(gen, take selected),
+            control_mode(gen, take selected, seat),
             take seat,
         ),
     )

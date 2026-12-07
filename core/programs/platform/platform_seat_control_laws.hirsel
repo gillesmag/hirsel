@@ -1,5 +1,6 @@
 // Laws of Store control on a Fleet Bucket seat (SPEC 9424 §4.2, §4.3, §7 laws 7, 8, and 12
-// Catalog half). Oracles are the SPEC's rules verified by hand over the platform law rig.
+// Catalog half; SPEC 9431 §8 law 16). Oracles are the SPEC's rules verified by hand over the
+// platform law rig.
 
 fn seat_opened_reply(at: u64, epoch: u64, holder: Bytes, attempt: Bytes) -> runner.HostReply {
     let description = describe_of(image())
@@ -104,8 +105,8 @@ fn find_control_launch(r: Rig, name: String) -> (launcher.Launch, u64, runner.St
     take hit
 }
 
-/// bug: Store control on a seated open-class child refuses as Directory-only, drops the Place/seat or Continue claim, fails to record the owner's opened claim pair, launches the post-cutover serving child without its seat or updated claim, allows upgrade while a Place drop is owed, or fails to refuse a non-empty horizon policy list (9424 R1b).
-/// oracle: SPEC 9424 §4.2, §4.3, and §7 law 7: the parked seated child's upgrade emits StoreControlMode with place=(P,1), seat prefix "f/place/<P>/", and Continue over (3, H1) under the row's claim_attempt; journal_bind admits StoreControl and blocks closing while control is live; PlaceOpened with (4, H2) records (gen, (4, H2)) and a fresh claim_attempt; cutover launches the seated serving child at activation 2 with Continue over (4, H2) and routes to it. An owed place_drops row answers Busy; a non-empty horizon list refuses with R1b's named Denied error.
+/// bug: Store control on a seated open-class child refuses as Directory-only, drops the Place/seat or Continue claim, fails to record the owner's opened claim pair, launches the post-cutover serving child without its seat or updated claim, or allows upgrade while a Place drop is owed.
+/// oracle: SPEC 9424 §4.2, §4.3, and §7 law 7: the parked seated child's upgrade emits StoreControlMode with place=(P,1), seat prefix "f/place/<P>/", and Continue over (3, H1) under the row's claim_attempt; journal_bind admits StoreControl and blocks closing while control is live; PlaceOpened with (4, H2) records (gen, (4, H2)) and a fresh claim_attempt; cutover launches the seated serving child at activation 2 with Continue over (4, H2) and routes to it. An owed place_drops row answers Busy.
 @test
 fn seated_open_class_child_upgrades_via_store_control(
     c: Clock,
@@ -120,30 +121,6 @@ fn seated_open_class_child_upgrades_via_store_control(
         "law 7: first start did not record (3, H1) and a 16-byte claim_attempt",
     )
     let attempt1 = clone(before.claim_attempt)
-
-    // R1b horizon refusal rule: a non-empty delivered policy list is refused by name.
-    let mut policies: List[store.format.SignedHorizonPolicy] = list.new()
-    list.push(
-        mut policies,
-        store.format.SignedHorizonPolicy(
-            policy: store.format.HorizonPolicy(
-                request: 1u64,
-                fleet: fleet_key(),
-                scope: b"place",
-                revision: 1u64,
-                days: 7u32,
-                committed_at_ms: T0,
-            ),
-            signature: bytes_of(64u64, 1u8),
-        ),
-    )
-    let refused_horizon = match control_selection(before, None, take policies) {
-        Error(
-            Denied(why),
-        ) => why == "Store control on a Place that keeps history is not built (9424 R1b)",
-        _ => false,
-    }
-    expect(refused_horizon, "law 7: non-empty horizon policy list did not return R1b refusal")
 
     // SPEC §4.2: a child whose place_drops row is owed answers Busy(0).
     let added_drop = {
@@ -531,5 +508,92 @@ fn seated_store_control_deposed_adoption_rule(c: Clock, rnd: Random) -> Result[(
     finish(mut rb, owner_b2, Code(1i32), None)
     expect(vol_read(rb.h, name_b).failing, "law 12: parked StoreControl did not stay failing")
     unplug(mut rb)
+    Ok(())
+}
+
+fn law16_policy(
+    rnd: Random,
+    scope: Bytes,
+    revision: u64,
+    days: u32,
+) -> store.format.SignedHorizonPolicy {
+    let policy = store.format.HorizonPolicy(
+        request: revision,
+        fleet: fleet_key(),
+        scope: clone(scope),
+        revision,
+        days,
+        committed_at_ms: T0 + revision,
+    )
+    let signature = fleet_signed_by_key(rnd, store.format.horizon_policy_message(policy))
+    store.format.SignedHorizonPolicy(policy: take policy, signature: take signature)
+}
+
+/// bug: Store control on a child under a horizon policy is refused as "keeps history", or its control launch is built without the scope's whole signed list or the upgraded template's recipe, so the upgrade's activation writes a zero-recipe `ActivationCode` and the Place skips the revisions it slept through.
+/// oracle: SPEC 9431 §6 (R1b), §4.3 (D6) and §8 law 16: with revisions 1 and 2 delivered for the child's class scope, the parked seated child's upgrade to template 82 emits StoreControlMode whose horizon is [rev 1, rev 2] byte-equal and whose recipe is the fixture's R for template 82 (32 bytes of 0x52, by hand), and the post-cutover serving launch carries the same list.
+@test
+fn seated_store_control_upgrade_under_a_horizon(c: Clock, rnd: Random) -> Result[(), ()] waits {
+    let (take setup, hub, name, _, holder1) = seated_open_child_rig(c, rnd)
+    let mut r = take setup
+    let row = option.unwrap(must(group_row(r.h, name), "child group row"))
+    let scope = group_horizon_scope(r.h, name, row)
+    let p1 = law16_policy(rnd, clone(scope), 1u64, 7u32)
+    let p2 = law16_policy(rnd, clone(scope), 2u64, 30u32)
+    must(
+        deliver_horizon_policies(mut r.h, clone(scope), [clone(p1), clone(p2)]),
+        "law 16: deliver revisions 1 and 2",
+    )
+
+    list.clear(mut r.asked)
+    open_place_ask(mut r, hub, 4u64, open_upgrade_request("child", 82u8, 1u8))
+    let (ctrl_launch, ctrl_gen, selected) = find_control_launch(r, name)
+    expect(
+        selected.horizon == [clone(p1), clone(p2)],
+        "law 16: Store-control launch did not carry the scope's whole signed list",
+    )
+    expect(
+        selected.recipe == Some(bytes_of(32u64, 82u8)),
+        "law 16: Store-control launch did not carry the upgraded template's recipe R",
+    )
+
+    let owner = launcher.Child(group: clone(ctrl_launch.group), role: StoreControl(ctrl_gen))
+    let attempt1 = clone(row.claim_attempt)
+    old_says(mut r, owner, seat_opened_reply(1u64, 4u64, bytes_of(16u64, 0x42u8), attempt1))
+    old_says(mut r, owner, PlaceSnapshot(list.new()))
+    let mut preview: Option[launcher.Attempt] = None
+    for q in r.asked {
+        if let Start(l) = q {
+            if l.group.name == name {
+                if let PreviewMode(a, _) = l.mode {
+                    preview = Some(a)
+                }
+            }
+        }
+    }
+    let attempt = option.unwrap(preview)
+    helper_answers(
+        mut r,
+        helper_child(owner, PreviewMode(attempt, list.new())),
+        preview_answer(image(), release_two()),
+    )
+    old_says(mut r, owner, PlaceExported(1u64, "export-1"))
+    helper_answers(
+        mut r,
+        helper_child(owner, PrepareMode(attempt, "export-1", list.new())),
+        trigger_report_of(Some(Release)),
+    )
+    open_install(mut r, owner, attempt)
+
+    let starts = serving_launches(r, name)
+    expect(list.len(starts) == 2u64, "law 16: cutover did not launch the new serving child")
+    let ServingMode(_, next_serve) = clone(starts[1u64].mode) else {
+        fail("law 16: expected ServingMode after the cutover")
+    }
+    expect(
+        next_serve.activation == 2u64 && next_serve.horizon == [clone(p1), clone(p2)],
+        "law 16: post-cutover serving launch did not carry the scope's whole signed list",
+    )
+    let _ = holder1
+    unplug(mut r)
     Ok(())
 }
