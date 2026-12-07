@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The public test Depot has no host credentials or writable mounts."""
+import json
 import os
+import shutil
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -23,42 +26,71 @@ class LeafDepot(unittest.TestCase):
         (mirror / 'depot').mkdir(parents=True)
         config = mirror / 'trust.hcfg'
         config.write_text('public trust')
-        probe = self.root / 'probe'
-        probe.write_text("""#!/usr/bin/python3
-import errno, os
+        # The parent can read the operator home and write through a mirror alias.
+        # The launcher must still build its own input-only view before executing the probe.
+        host_home = self.root / "host-home"
+        alias = self.root / "writable-mirror"
+        alias.symlink_to(mirror, target_is_directory=True)
+        for subdir in (".config", ".ssh"):
+            (host_home / subdir).mkdir(parents=True)
+            (host_home / subdir / "private").write_text("fixture credential")
+        probe = self.root / 'probe.py'
+        probe.write_text(f"""import os
 from pathlib import Path
-for name in ('HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME'):
-    path = Path(os.environ[name])
-    assert not path.exists() or not list(path.iterdir())
 for name in ('SENTINEL_SECRET', 'HIRSEL_CACHE_DIR', 'CARGO_HOME', 'HIRSEL_DEPOT_TOKEN'):
     assert name not in os.environ
-trust = Path(os.environ['HIRSEL_DEPOT_CONFIG'])
-assert trust.read_text() == 'public trust'
+for secret in {list(map(str, (host_home / '.config/private', host_home / '.ssh/private')))!r}:
+    try:
+        Path(secret).read_bytes()
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError('read a host credential')
 try:
-    (trust.parent / 'depot' / 'unauthorized').touch()
-except OSError as error:
-    assert error.errno == errno.EROFS
+    Path({str(alias / 'depot/unauthorized')!r}).touch()
+except FileNotFoundError:
+    pass
 else:
-    raise AssertionError('mirror was writable')
+    raise AssertionError('wrote through a host mirror alias')
+if 'HIRSEL_DEPOT_CONFIG' in os.environ:
+    trust = Path(os.environ['HIRSEL_DEPOT_CONFIG'])
+    assert trust.read_text() == 'public trust'
+    try:
+        (trust.parent / 'depot' / 'unauthorized').touch()
+    except OSError as error:
+        assert error.errno == 30
+    else:
+        raise AssertionError('mirror was writable')
+    print('confined mirror')
+else:
+    assert not Path('/run/hirsel-test-depot/trust.hcfg').exists()
+    print('uncached spot check')
 """)
-        probe.chmod(0o755)
-        env = self.env | dict(HIRSEL_DEPOT_CONFIG=str(config), HIRSEL_TEST_NATIVE_EXEC='1',
-                              HIRSEL_TEST_ACTION_ENV='HIRSEL_TEST_CWD HIRSEL_TEST_TMPDIR HIRSEL_SCRATCH_OWNER HIRSEL_TEST_NATIVE_EXEC',
-                              SENTINEL_SECRET='private', HIRSEL_DEPOT_TOKEN='private',
+        for name in ("test_launcher.sh", "test_body.sh", "depot_sandbox.py", "scratch.py"):
+            shutil.copyfile(BUCK / name, self.root / name)
+        (self.root / 'inputs.json').write_text(json.dumps(['scratch.py']))
+        env = self.env | dict(HIRSEL_DEPOT_CONFIG=str(config), HIRSEL_TEST_CWD=".", HIRSEL_TEST_TMPDIR="tmp-link",
+                              HIRSEL_TEST_BODY="test_body.sh", HIRSEL_SCRATCH_OWNER="scratch.py",
+                              HIRSEL_DEPOT_SANDBOX="depot_sandbox.py", HIRSEL_DEPOT_INPUTS="inputs.json",
+                              HIRSEL_TEST_ACTION_ENV="HIRSEL_TEST_CWD HIRSEL_TEST_TMPDIR HIRSEL_SCRATCH_OWNER",
+                              HOME=str(host_home), SENTINEL_SECRET="private", HIRSEL_DEPOT_TOKEN="private",
                               HIRSEL_CACHE_DIR=str(self.root), CARGO_HOME=str(self.root))
-        cmd = ['sh', str(LAUNCHER), '--buck-action', 'probe']
-        refused = subprocess.run(cmd, cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertIn('read-only Depot mount', refused.stderr)
-        self.assertNotEqual(refused.returncode, 0)
-        run = subprocess.run(['bwrap', '--dev-bind', '/', '/', '--ro-bind', mirror, mirror, *cmd],
-                             cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertEqual(run.returncode, 0, run.stderr)
-
-        probe.write_text(probe.read_text().split("trust = Path", 1)[0] + "assert 'HIRSEL_DEPOT_CONFIG' not in os.environ\n")
-        env.update(TEST_TARGET="root//:rot", HIRSEL_TEST_DEPOT_SPOT_CHECKS="//:rot")
-        fresh = subprocess.run(['bwrap', '--dev-bind', '/', '/', '--ro-bind', mirror, mirror, *cmd],
-                               cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertEqual(fresh.returncode, 0, fresh.stderr)
+        cmd = ['sh', 'test_launcher.sh', '--buck-action', probe.name]
+        readonly = self.root / "readonly"
+        readonly.mkdir()
+        # The old launcher accepted this read-only bind while the writable source stayed visible.
+        outer = ['bwrap', '--dev-bind', '/', '/', '--ro-bind', mirror, readonly]
+        bare = subprocess.run([*outer, *cmd], cwd=self.root, env=env | {
+            "HIRSEL_DEPOT_CONFIG": str(readonly / "trust.hcfg"), "HIRSEL_DEPOT_INPUTS": ""},
+            capture_output=True, text=True)
+        self.assertNotEqual(bare.returncode, 0)
+        self.assertIn("requires a confined action", bare.stderr)
+        for opts, expected in (({}, "confined mirror"), (dict(TEST_TARGET="root//:rot",
+                                HIRSEL_TEST_DEPOT_SPOT_CHECKS="//:rot"), "uncached spot check")):
+            run = subprocess.run(cmd, cwd=self.root, env=env | opts, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn(expected, run.stdout)
+        self.assertFalse((mirror / "depot/unauthorized").exists())
 
 
 class SignedLeafAdmission(unittest.TestCase):
@@ -94,9 +126,10 @@ class SignedLeafAdmission(unittest.TestCase):
         claim = dict(domain=signed.DOMAIN, key="1" * 64, config="2" * 64, outcome="Passed", label=label,
                      platform="checked#1234", rotation=signed.rot_day(label, today))
         witness = dict(sha="a" * 40, day=today, epoch=5, claim=claim,
-                       result=dict(status=1, details="three bodies passed", provenance=dict(
+                       result=dict(status=1, revision="a" * 40, details="three bodies passed", provenance=dict(
                            suite=label[3:], configuration=dict(full_name=claim["platform"]),
                            execution="fresh", command_kind="RemoteCommand", command_succeeded=True,
+                           start_time=[int(time.time()), 0], event_timestamp=[int(time.time()), 0],
                            signed_exit_code=0, digest="7" * 64 + ":123")))
 
         def policy():
@@ -107,7 +140,7 @@ class SignedLeafAdmission(unittest.TestCase):
         writer = policy()
         self.assertIsNone(writer.read(claim))
         writer.publish(claim, witness)
-        cfg.unlink()
+        cfg.write_text(public.replace(f"file://{mirror}/depot", f"file://{temp}/empty"))
         key.unlink()
         reader = policy()
         row = reader.read(claim)
@@ -119,9 +152,11 @@ class SignedLeafAdmission(unittest.TestCase):
                                   ("tier", public.replace("tier: Sentinel", "tier: Ephemeral")),
                                   ("basis", public.replace(der[-32:].hex(), "00" * 32))):
             with self.subTest(description):
-                trust.write_text(text)
+                cfg.write_text(text)
                 self.assertFalse(may_count(row, "release", claim, policy()))
-        trust.write_text(public)
+        cfg.unlink()
+        self.assertFalse(may_count(row, "release", claim, policy()))
+        cfg.write_text(public)
         files = [path for path in (mirror / "depot").rglob("*") if path.is_file()]
         self.assertTrue(files)
         for path in files:

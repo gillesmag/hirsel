@@ -6,6 +6,7 @@ tag exists (the main sentinel's finished test cycle at SHA, which it does not ru
 gates, the law board and the known-reds judgement, then both host builds and installer smokes), and
 only a green verdict pushes the annotated TAG through tools/ci-dispatch. The tag is the record of a passed gate. With `--key` it also publishes.
 """
+from functools import partial
 import argparse
 import json
 import os
@@ -17,6 +18,7 @@ import time
 
 sys.dont_write_bytecode = True
 
+import pre_evidence
 import release_failure
 import release_prepare
 import release_publish
@@ -32,7 +34,7 @@ def display(value):
 
 
 def prepare(queue, directory, request, *, docs_signing_key=None):
-    if ready := read_json(directory / "ready.json"):
+    if request["kind"] != "pre" and (ready := read_json(directory / "ready.json")):
         return ready
     with queue.lock("build") as lock:
         if docs_signing_key is not None:
@@ -108,23 +110,30 @@ def select_pre(queue, tag, commit):
         return queue.request("pre", commit, tag, heads)
 
 
-def push_tag(queue, request):
+def push_tag(queue, directory, request):
     """Push the qualified candidate's annotated tag from its builder checkout, once."""
     tag, commit = request["tag"], request["commit"]
     with queue.lock("build") as lock:
+        ready = release_prepare.evidence(directory, request)
         if (tagged := release_publish.origin_tag(queue, tag)) is None:
             checkout = release_prepare.checkout_at(queue, "checkout-x86-64", commit)
+            manifest = ready["gates"]["leaf_manifest"]
+            run = partial(release_prepare.run_in, checkout, lock)
+            run(sys.executable, "tools/buck2/prepare.py")
+            check(manifest["universe"] == release_prepare.listed(run)
+                  and manifest["primary"] == release_prepare.listed(run, "--primary"),
+                  "retained leaf manifest differs from the tag checkout")
+            pre_evidence.check_tag_claims(manifest, checkout, commit)
             release_prepare.run_in(checkout, lock, "tools/ci-dispatch", "release.yml", tag, "--push-tag")
             tagged = release_publish.origin_tag(queue, tag)
     check(tagged == commit, f"origin tag {tag} does not point to the qualified candidate {commit}")
+    return ready
 
 
 def cut_pre(queue, directory, request, *, docs_signing_key=None):
     """Qualify the candidate, then push its tag: a red verdict raises before any tag exists."""
     prepare(queue, directory, request, docs_signing_key=docs_signing_key)
-    ready = release_prepare.evidence(directory, request)
-    push_tag(queue, request)
-    return ready
+    return push_tag(queue, directory, request)
 
 
 def select(queue, kind, commit, tag, verifier):

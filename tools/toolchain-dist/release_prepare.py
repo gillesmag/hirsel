@@ -76,14 +76,12 @@ def listed(run, *flags):
     return [label.removeprefix("root") for label in out.split()]
 
 
-def workspace_tests(run, checkout, delta, report, labels):
+def workspace_tests(run, checkout, delta, report, labels, jobs):
     """Run the nightly delta's leaves, writing their verdicts to `report`, and the workspace law board,
     writing its red labels to `labels`, whatever either's exit status."""
     with disk_tests(run) as env:
-        jobs = "2" if os.getloadavg()[0] > 24 else "4"
         if delta:
-            gate = ["--gate", "release"] if (checkout / "tools/buck2/sentinel_depot.py").is_file() else []
-            run(sys.executable, DIST / "full-tests", *gate, "-j", jobs, "--keep-going", "--verdict-report", report,
+            run(sys.executable, DIST / "full-tests", "--gate", "release", "-j", jobs, "--keep-going", "--verdict-report", report,
                 *(word for label in delta for word in ("--target", label)), env=env, check=False)
         built = run(BUCK, "build", "-j", jobs, "--show-full-json-output", TOOLCHAIN,
                     env=env, stdout=subprocess.PIPE, text=True)
@@ -100,7 +98,8 @@ def gates(directory, request, checkout, lock):
     gate_path = directory / "gates.json"
     if result := read_json(gate_path):
         try:
-            pre_evidence.check_release_witnesses(result)
+            if request["kind"] == "pre":
+                pre_evidence.check_release_witnesses(result, request["commit"])
             return result
         except ValueError:
             gate_path.unlink()
@@ -111,7 +110,12 @@ def gates(directory, request, checkout, lock):
         # The primary Buck test verdicts are the sentinel's finished cycle at this commit, and the cut runs
         # the rest of the universe; refuse before any gate runs.
         sentinel = read_json(SENTINEL) or {}
-        pre_evidence.sentinel_reds(sentinel, request["commit"])
+        commit = request["commit"]
+        cycle = pre_evidence.finished_cycle(sentinel, commit)
+        run(sys.executable, "tools/buck2/prepare.py")
+        primary_claims = pre_evidence.requirements(checkout, cycle["leaf_receipts"],
+                                                   pre_evidence.sentinel_depot.SENTINEL_JOBS, commit)
+        primary_reds = pre_evidence.sentinel_reds(sentinel, commit, primary_claims)
         universe, primary = listed(run), listed(run, "--primary")
         delta = pre_evidence.nightly_delta(sentinel, request["commit"], universe, primary)
     try:
@@ -127,15 +131,16 @@ def gates(directory, request, checkout, lock):
         laws, report = directory / "law-labels.json", directory / "nightly-delta.json"
         laws.unlink(missing_ok=True)
         report.unlink(missing_ok=True)
-        workspace_tests(run, checkout, delta, report, laws)
+        jobs = "2" if os.getloadavg()[0] > 24 else "4"
+        workspace_tests(run, checkout, delta, report, laws, jobs)
         delta_report = read_json(report) or {}
-        reds = pre_evidence.delta_reds(delta_report, request["commit"], universe, primary)
-        known = pre_evidence.judge(sentinel, reds, laws, request["tag"], request["commit"], checkout)
-        cycle = sentinel["tests_finished"]
+        delta_claims = pre_evidence.requirements(checkout, [delta_report], jobs, commit)
+        reds = pre_evidence.delta_reds(delta_report, commit, universe, primary, delta_claims)
+        known = pre_evidence.judge(primary_reds, reds, laws, request["tag"], checkout)
         result.update(selected_tests="passed", workspace_laws="passed", known_reds=known,
                       sentinel={key: cycle[key] for key in ("sha", "selection", "chunks", "finished_at")},
-                      nightly_delta=delta, signed_leaves=pre_evidence.release_witnesses(
-                          [*cycle.get("leaf_receipts", ()), delta_report]))
+                      nightly_delta=delta, leaf_manifest=dict(commit=commit, universe=universe, primary=primary,
+                          cycle=cycle, delta_report=delta_report, delta_jobs=jobs, primary_claims=primary_claims, delta_claims=delta_claims))
     result["seconds"] = round(time.monotonic() - started, 3)
     write_json(gate_path, result)
     return result
@@ -214,7 +219,8 @@ def seal(directory, request, checkout, lock, timed):
 def prepare(queue, directory, request, lock, *, docs_signing_key=None):
     if ready := read_json(directory / "ready.json"):
         try:
-            pre_evidence.check_release_witnesses(ready["gates"])
+            if request["kind"] == "pre":
+                pre_evidence.check_release_witnesses(ready["gates"], request["commit"])
             return ready
         except ValueError:
             (directory / "ready.json").unlink()
@@ -274,9 +280,9 @@ def evidence(directory, request):
     check(all(ready["candidate"][key] == request[key] for key in ("tag", "commit"))
           and ready["candidate"]["class"] == request["kind"], "ready evidence names another candidate")
     proof = ready["gates"]
-    pre_evidence.check_release_witnesses(proof)
     check(proof["release_gates"] == "passed", "release gates did not pass")
     if request["kind"] == "pre":
+        pre_evidence.check_release_witnesses(proof, request["commit"])
         check(all(proof.get(key) == "passed" for key in ("selected_tests", "workspace_laws"))
               and isinstance(proof.get("known_reds"), list),
               "prerelease requires complete selected tests and workspace laws")

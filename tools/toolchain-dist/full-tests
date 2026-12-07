@@ -204,7 +204,9 @@ def run_chunk(command, sha, targets, configured=None, *, spot_checks=()):
                                                             event_records, invocation,
                                                             returncode=buck_exit_code, output=buck_output)
         errors.extend(decode_error + (first_errors(buck_output) if buck_exit_code else []))
-    return {"fresh_runs": {qualification.canonical_label(name): row for name, row in event_records
+    return {"fresh_runs": {qualification.canonical_label(name): {"status": row["status"], "provenance": row["provenance"],
+                                                              "revision": invocation.get("git_revision")}
+                           for name, row in event_records
                            if executions.get(qualification.canonical_label(name)) == "fresh"},
             "configured": configured, "verdicts": verdicts, "executions": executions, "errors": errors,
             "buck_exit_code": buck_exit_code, "local_changes": invocation.get("has_local_changes"),
@@ -247,7 +249,9 @@ def gate_chunk(command, sha, targets, gate, jobs):
         run["verdicts"][label] = "pass"
         run["executions"][label] = "depot"
         run["wall_time"][label] = None
-    run.update(configured=configured, leaf_evidence=dict(claims=claims, reused=hits, producers=producers))
+    run.update(configured=configured, leaf_evidence=dict(claims=claims, reused=hits, producers=producers,
+                                                      fresh={k: v for k, v in run["fresh_runs"].items()
+                                                             if run["verdicts"][k] == "pass"}))
     return run
 
 

@@ -368,6 +368,8 @@ platform(
     visibility = ["PUBLIC"],
 )
 
+export_file(name = "test_body.sh", visibility = ["PUBLIC"])
+export_file(name = "depot_sandbox.py", visibility = ["PUBLIC"])
 export_file(name = "test_launcher.sh", src = "test_launcher.sh", visibility = ["PUBLIC"])
 export_file(name = "test_report.py", visibility = ["PUBLIC"])
 export_file(name = "test_supervisor.py", visibility = ["PUBLIC"])

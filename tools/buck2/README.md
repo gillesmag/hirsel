@@ -407,18 +407,19 @@ Target names follow Cargo's targets, all in the root package:
   Set `HIRSEL_TEST_CACHE_ROOT` to use another disk directory. The launcher
   refuses a tmpfs cache root and removes the owned directory on exit unless
   `HIRSEL_KEEP_TEST_SCRATCH` retains a failed action's scratch.
-- On Linux x86_64 a worker can mount a public `trust.hcfg` and sibling
-  `depot/` read-only at `/run/hirsel-test-depot`. To select another dedicated
-  mount, pass its absolute `trust.hcfg` as `HIRSEL_DEPOT_CONFIG`. Use the
-  main namespace and the supervisor's public tester and builder keys. Keep
-  the signing key and token on the supervisor. The launcher passes the
-  action's declared environment and creates private homes and a private
-  writable cache. The compiler reads signed records from the file mirror.
+- On Linux x86_64, the launcher looks for a public `trust.hcfg` and sibling
+  `depot/` at `/run/hirsel-test-depot` or the absolute `HIRSEL_DEPOT_CONFIG`
+  path. It starts a fresh bubblewrap namespace with read-only mounts for those
+  inputs, the declared Buck files and the system runtime, and gives the leaf
+  private scratch. A spot check omits both mirror mounts. Enable a leaf mirror
+  only where the launcher can create this namespace. Confinement failure stops
+  the action before its harness runs.
 - `full-tests --gate sentinel` and `--gate release` resolve reviewed pool
   leaves through `hirsel cache verdict get --signed-only` in the
   `tool:buck-leaf-v1` domain. Install the verifier on the runner and
   controller, on PATH or in `~/.hirsel/bin`. Configure a Sentinel tester
-  writer on the controller and public read access on the runner. A missing
+  writer on the controller and public read access on the runner. Both use
+  their operator config for tester trust and verdict epochs. A missing
   verifier or verdict leaves the test in the execution set. The controller
   retains the candidate requirements and producer witnesses for `cut pre`.
   Each leaf requires a new execution on its weekly rotation.

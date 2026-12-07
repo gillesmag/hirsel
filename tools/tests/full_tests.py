@@ -4,11 +4,13 @@
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from textwrap import dedent
 import unittest
 from unittest.mock import patch
@@ -71,16 +73,20 @@ class SignedQualificationTest(unittest.TestCase):
         self.claim.update(label=self.label, platform=CONFIG, rotation=entry.qualification.rot_day(
             self.label, entry.qualification.utc_day()))
         self.producer = dict(sha=SHA, day=entry.qualification.utc_day(), epoch=4, claim=self.claim,
-                             result=dict(status=entry.event_logs.PASS, provenance=dict(
+                             result=dict(revision=SHA, status=entry.event_logs.PASS, provenance=dict(
             suite=self.label[3:], configuration=dict(full_name=CONFIG), execution="fresh",
-            command_kind="RemoteCommand", command_succeeded=True, signed_exit_code=0, digest="7" * 64 + ":123")))
+            command_kind="RemoteCommand", start_time=[int(time.time()), 0], event_timestamp=[int(time.time()), 0],
+            command_succeeded=True, signed_exit_code=0, digest="7" * 64 + ":123")))
         self.row = dict(hit=True, key=self.claim["key"], domain=self.claim["domain"], config=self.claim["config"],
                         outcome="Passed", tier="sentinel", epoch=4, basis=dict(builders=[], checkers=[], testers=["T2"]),
                         origin="3" * 64, evidence=dict.fromkeys(("stdout", "stderr", "laws", "coverage"), "blob"),
                         producer=self.producer)
         self.depot = sentinel_depot.Depot()
         self.address = tuple(self.claim[k] for k in ("domain", "key", "config"))
-        self.depot.records[self.address] = self.row
+        self.records = {self.address: self.row}
+        self.depot.binary = "hirsel"
+        self.enterContext(patch.object(self.depot, "_get", side_effect=lambda claim: self.records.get(
+            tuple(claim[k] for k in ("domain", "key", "config")))))
 
     def test_exact_signed_positive_claim_and_no_self_attestation(self):
         count = entry.qualification.may_count
@@ -103,26 +109,26 @@ class SignedQualificationTest(unittest.TestCase):
     def test_even_authentic_records_need_the_required_tier_and_exact_outcome(self):
         for tier in ("ephemeral", "local", "unknown", "release"):
             row = dict(self.row, tier=tier)
-            self.depot.records[self.address] = row
+            self.records[self.address] = row
             self.assertEqual(entry.qualification.may_count(row, "sentinel", self.claim, self.depot), tier == "release")
         self.claim = dict(self.claim, domain="tool:tlc-v1")
         self.row = dict(self.row, domain=self.claim["domain"])
         self.address = tuple(self.claim[k] for k in ("domain", "key", "config"))
         for outcome in ("Fail", "Infra", "Timeout", "Flaky", "ToDepth", {"Sampled": {"seeds_lo": 0, "seeds_hi": 1}}):
             row = dict(self.row, outcome=outcome)
-            self.depot.records[self.address] = row
+            self.records[self.address] = row
             for required in ("Passed", "Proved", "Closed", "Exhaustive"):
                 self.assertFalse(entry.qualification.may_count(row, "release", dict(self.claim, outcome=required),
                                                               self.depot))
         for tag, parameters in (("Proved", {"axioms": []}), ("Exhaustive", {"states": 3}),
                                 ("RefutedExpected", {"label": "invariant"})):
             row = dict(self.row, outcome={tag: parameters})
-            self.depot.records[self.address] = row
+            self.records[self.address] = row
             self.assertTrue(entry.qualification.may_count(row, "release", dict(self.claim, outcome=tag,
                                                                               parameters=parameters), self.depot))
         params = dict(seeds_lo=0, seeds_hi=1)
         row = dict(self.row, outcome={"Sampled": params})
-        self.depot.records[self.address] = row
+        self.records[self.address] = row
         for expected, allowed in ((params, True), (dict(params, seeds_hi=2), False), (dict(params, seeds_hi=True), False)):
             self.assertEqual(entry.qualification.may_count(row, "release", dict(self.claim, outcome="Sampled",
                                                                                 parameters=expected), self.depot), allowed)
@@ -131,7 +137,8 @@ class SignedQualificationTest(unittest.TestCase):
         other = "//:live"
         targets = ["root" + label for label in (self.label, other)]
         live = dict(buck_exit_code=0, local_changes=False, executions={other: "fresh"}, verdicts={other: "pass"},
-                    errors=[], fresh_runs={}, wall_time={other: 2})
+                    errors=[], fresh_runs={other: dict(self.producer["result"], provenance=dict(
+                        self.producer["result"]["provenance"], suite="live"))}, wall_time={other: 2})
         self.depot.binary = "hirsel"
         with patch.object(self.signed, "Depot", return_value=self.depot), \
              patch.object(self.signed, "requirements", return_value={self.label: self.claim}), \
@@ -141,22 +148,87 @@ class SignedQualificationTest(unittest.TestCase):
             report = entry.gate_chunk(["buck2", "test"], SHA, targets, "sentinel", "2")
         self.assertEqual(invoke.call_args.args[2], ["root" + other])
         self.assertEqual(report["executions"], {other: "fresh", self.label: "depot"})
-        self.signed.confirmed(report, "release", self.depot)
+        report["sha"] = SHA
+        self.signed.confirmed(report, "release", self.depot, {self.label: self.claim})
         for missing in ("reused", "claims"):
             evidence = dict(report["leaf_evidence"], **{missing: {}})
             with self.assertRaises(ValueError):
-                self.signed.confirmed(dict(report, leaf_evidence=evidence), "release", self.depot)
-        self.depot.records.clear()
+                self.signed.confirmed(dict(report, leaf_evidence=evidence), "release", self.depot, {self.label: self.claim})
+        self.records.clear()
         with patch.object(self.depot, "_get", return_value=None), self.assertRaisesRegex(ValueError, "signed producer"):
-            self.signed.confirmed(report, "release", self.depot)
+            self.signed.confirmed(report, "release", self.depot, {self.label: self.claim})
 
     def test_uncached_rot_and_original_execution_are_required(self):
         for changed in (dict(day=entry.qualification.utc_day() - 8), dict(epoch=3),
                         dict(result=dict(self.producer["result"], provenance=dict(
                             self.producer["result"]["provenance"], execution="cached")))):
             row = dict(self.row, producer=dict(self.producer, **changed))
-            self.depot.records[self.address] = row
+            self.records[self.address] = row
             self.assertFalse(entry.qualification.may_count(row, "sentinel", self.claim, self.depot))
+
+    def test_same_label_cannot_replay_a_signed_hit_after_input_bytes_change(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            buck = root / ".buck2/bin/buck2"
+            buck.parent.mkdir(parents=True)
+            buck.write_text(f"""#!/usr/bin/env python3
+import json, sys
+label, platform = {"root" + self.label!r}, {CONFIG!r}
+tool = "root//:harness"
+if sys.argv[1] == "audit":
+    print(json.dumps({{"hirsel.remote_properties": "kiln_executor_runtime=kiln-runtime-sha256-" + "0"*64}}))
+elif sys.argv[1] == "targets":
+    print(label, "1"*32)
+elif sys.argv[1] == "build":
+    print(json.dumps({{tool: "harness"}}))
+elif "--json" in sys.argv:
+    print(json.dumps({{f"{{label}} ({{platform}})": dict(pool=True, harness=f"{{tool}} ({{platform}})",
+                    bin_exes={{}}, files_env={{}}, release_bin_exes={{}}, front_observer_bin_exes={{}})}}))
+else:
+    print(f"{{label}} ({{platform}})")
+""")
+            buck.chmod(0o755)
+            subprocess.run(["git", "init", "-q", root], check=True)
+            (root / ".gitignore").write_text(".buck2/\n")
+            def candidate(contents):
+                (root / "harness").write_bytes(contents)
+                subprocess.run(["git", "add", "."], cwd=root, check=True)
+                subprocess.run(["git", "commit", "-qm", "candidate"], cwd=root, check=True,
+                               env=dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+                                        GIT_AUTHOR_EMAIL="fixture@example.invalid", GIT_COMMITTER_EMAIL="fixture@example.invalid"))
+                sha = entry.qualification.checkout_sha(root)
+                return sha, self.signed.candidate_claims(root, [self.label], 2, sha)[self.label]
+            old_sha, old = candidate(b"older leaf binary")
+            sha, required = candidate(b"new leaf binary")
+            self.assertNotEqual(required["key"], old["key"])
+            producer = dict(self.producer, sha=old_sha, claim=old, result=dict(self.producer["result"], revision=old_sha))
+            row = dict(self.row, producer=producer, key=old["key"], config=old["config"])
+            self.records[old["domain"], old["key"], old["config"]] = row
+            self.assertTrue(entry.qualification.may_count(row, "release", old, self.depot))
+            report = dict(sha=sha, configured={self.label: CONFIG}, verdicts={self.label: "pass"},
+                          executions={self.label: "depot"}, leaf_evidence=dict(claims={self.label: old},
+                          fresh={}, reused={self.label: row}))
+            for gate in ("sentinel", "release"):
+                with self.assertRaisesRegex(ValueError, "signed producer"):
+                    self.signed.confirmed(report, gate, self.depot, {self.label: required})
+            report.update(executions={self.label: "fresh"}, leaf_evidence=dict(claims={self.label: old},
+                          fresh={self.label: producer["result"]}, reused={}, producers={self.label: producer}))
+            with patch.object(self.depot, "publish") as put:
+                self.signed.publish_passes(report, sha, self.depot, {self.label: required})
+                put.assert_not_called()
+
+    def test_execution_timestamps_bound_the_signed_rotation(self):
+        for field in ("start_time", "event_timestamp"):
+            for stamp in (None, [int(time.time()) - 8 * 86400, 0], [int(time.time()) + 3600, 0], [0, -1]):
+                with self.subTest(field=field, stamp=stamp):
+                    run = dict(self.producer["result"]["provenance"])
+                    if stamp is None:
+                        del run[field]
+                    else:
+                        run[field] = stamp
+                    row = dict(self.row, producer=dict(self.producer, result=dict(status=1, revision=SHA, provenance=run)))
+                    self.records[self.address] = row
+                    self.assertFalse(entry.qualification.may_count(row, "release", self.claim, self.depot))
 
 
 class FullTestsCliTest(unittest.TestCase):

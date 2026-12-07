@@ -1,5 +1,4 @@
 """Signed Depot records for exact deterministic Linux pool test leaves."""
-import copy
 import hashlib
 import json
 import os
@@ -9,9 +8,10 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from test_qualification import BUCK_LEAF, canonical_label, fresh_producer, may_count, rot_day, utc_day
+from test_qualification import BUCK_LEAF, canonical_label, configured_targets, fresh_result, fresh_producer, may_count, rot_day, utc_day
 
 DOMAIN = BUCK_LEAF
+SENTINEL_JOBS = 16
 # These libtest bodies and Store evaluator byte laws consume fixed inputs. Host service, I/O,
 # simulation and other unreviewed suites continue to run on every cycle.
 ELIGIBLE = {"//:hirsel-zstd-unittest", "//:hirsel-data-unittest",
@@ -29,7 +29,7 @@ def clean(root, sha):
             and not subprocess.check_output([*git, "status", "--porcelain", "--untracked-files=all"]))
 
 
-def requirements(root, buck, configured, jobs, sha):
+def requirements(root, buck, configured, jobs, sha, *, build_jobs=None):
     selected = sorted(ELIGIBLE & configured.keys())
     if not selected or os.uname().sysname != "Linux" or os.uname().machine != "x86_64" or not clean(root, sha):
         return {}
@@ -79,12 +79,15 @@ def requirements(root, buck, configured, jobs, sha):
     if not tools:
         return {}
     binaries = sorted({target for targets in tools.values() for target in targets})
-    outputs = json.loads(subprocess.check_output([buck, "build", "-j", jobs, "--show-full-json-output", *binaries],
+    outputs = json.loads(subprocess.check_output([buck, "build", "-j", build_jobs or jobs, "--show-full-json-output", *binaries],
                                                  cwd=root))
     hashes_by_target = {}
     for target in binaries:
         with (root / outputs[target]).open("rb") as binary:
             hashes_by_target[target] = hashlib.file_digest(binary, "sha256").hexdigest()
+    runner = config.get("test.v2_test_executor")
+    if runner == str(root.resolve() / "tools/buck2/test_executor.py"):
+        config["test.v2_test_executor"] = "tools/buck2/test_executor.py"
     policy = digest([DOMAIN, hashlib.sha256(rules).hexdigest(), config, jobs])
     today = utc_day()
     claims = {}
@@ -101,14 +104,11 @@ class Depot:
     """The CLI opens the operator policy. Only the Sentinel controller calls put."""
     def __init__(self):
         self.binary = shutil.which("hirsel") or shutil.which(str(Path.home() / ".hirsel/bin/hirsel"))
-        self.records = {}
         self.epochs = {}
 
     def read(self, claim):
-        key = (claim["domain"], claim["key"], claim["config"])
-        if key not in self.records:
-            self.records[key] = self._get(claim) if self.binary else None
-        return copy.deepcopy(self.records[key])
+        self.epochs.pop(claim["key"], None)
+        return self._get(claim) if self.binary else None
 
     def command(self, verb, claim):
         return [self.binary, "cache", "verdict", verb, "--domain", claim["domain"], "--key", claim["key"],
@@ -118,9 +118,9 @@ class Depot:
         with TemporaryDirectory(prefix="sentinel-witness-") as raw:
             witness = Path(raw) / "producer.json"
             env = os.environ.copy()
-            mounted = "/run/hirsel-test-depot/trust.hcfg"
-            if Path(mounted).is_file():
-                env.setdefault("HIRSEL_DEPOT_CONFIG", mounted)
+            config = Path(env.pop("HIRSEL_DEPOT_CONFIG", "/run/hirsel-test-depot/trust.hcfg"))
+            if config.name == "trust.hcfg" and config.is_absolute() and config.is_file():
+                env["HIRSEL_VERDICT_MIRROR"] = str(config.with_name("depot"))
             original = ["--stdout", witness] if claim["domain"] == BUCK_LEAF else []
             run = subprocess.run([*self.command("get", claim), "--signed-only", *original],
                                  capture_output=True, env=env)
@@ -158,35 +158,60 @@ class Depot:
                 print("sentinel: leaf publication unavailable", flush=True)
 
 
-def confirmed(report, gate, depot):
-    """Revalidate every counted Depot leaf against the candidate's requirement."""
-    evidence = report.get("leaf_evidence", {})
-    executions = report.get("executions", {})
-    reused = evidence.get("reused", {})
-    expected = {label for label, source in executions.items() if source == "depot"}
-    if reused.keys() != expected:
-        raise ValueError("Depot witnesses do not cover the reused leaves exactly")
+def candidate_claims(root, labels, jobs, sha):
+    """Resolve the verifier's own configured commands and input bytes at the candidate."""
+    selected = sorted(ELIGIBLE.intersection(labels))
+    if not selected:
+        return {}
+    buck = root / ".buck2/bin/buck2"
+    configured = configured_targets(root, buck, selected)
+    claims = requirements(root, buck, configured, str(jobs), sha, build_jobs="2")
+    if not clean(root, sha):
+        raise ValueError("candidate checkout changed during leaf verification")
+    return claims
+
+
+def confirmed(report, gate, depot, required):
+    """Check every passing leaf against its execution or independently required signed claim."""
+    verdicts, configured = report["verdicts"], report["configured"]
+    evidence, executions = report.get("leaf_evidence"), report.get("executions")
+    if not isinstance(evidence, dict) or not isinstance(executions, dict) or configured.keys() != verdicts.keys():
+        raise ValueError("missing per-leaf execution evidence")
+    passed = {label for label, outcome in verdicts.items() if outcome == "pass"}
+    fresh, reused = evidence.get("fresh"), evidence.get("reused")
+    if (not isinstance(fresh, dict) or not isinstance(reused, dict) or fresh.keys() & reused.keys()
+            or fresh.keys() | reused.keys() != passed or not passed <= executions.keys()
+            or not executions.keys() <= verdicts.keys()):
+        raise ValueError("execution evidence does not cover the passing leaves exactly")
+    for label, row in fresh.items():
+        if (executions[label] != "fresh" or not fresh_result(row, label, configured[label])
+                or row.get("revision") != report["sha"]):
+            raise ValueError(f"{label}: no fresh passing execution")
     for label, row in reused.items():
-        claim = evidence.get("claims", {}).get(label)
-        platform = report["configured"].get(label)
-        if (label not in ELIGIBLE or not platform or report["verdicts"].get(label) != "pass"
-                or not isinstance(claim, dict) or claim.get("domain") != DOMAIN or claim.get("outcome") != "Passed"
-                or claim.get("label") != label or claim.get("platform") != platform
-                or not may_count(row, gate, claim, depot)):
+        claim = required.get(label)
+        if (executions[label] != "depot" or not claim or claim != evidence.get("claims", {}).get(label)
+                or claim["platform"] != configured[label] or not may_count(row, gate, claim, depot)):
             raise ValueError(f"{label}: no current signed producer for the required {gate} configuration")
-    if any(executions.get(label) != "fresh" for label, outcome in report["verdicts"].items()
-           if outcome == "pass" and label not in expected):
-        raise ValueError("passing leaf lacks a fresh execution or a signed producer")
 
 
-def publish_passes(report, sha, depot):
+def retained_receipt(report, required):
+    """Persist the controller's requirements and the execution that decided each passing leaf."""
+    receipt = {key: report[key] for key in ("sha", "shard", "configured", "verdicts", "executions", "local_changes", "partial")}
+    evidence = report["leaf_evidence"]
+    receipt["leaf_evidence"] = dict(fresh=evidence["fresh"], reused=evidence["reused"],
+                                    claims={label: required[label] for label in required.keys() & receipt["configured"].keys()})
+    return receipt
+
+
+def publish_passes(report, sha, depot, required):
     evidence = report.get("leaf_evidence", {})
     for label, producer in evidence.get("producers", {}).items():
-        claim = evidence["claims"].get(label, {})
+        claim = required.get(label, {})
         if (label in ELIGIBLE and claim.get("domain") == DOMAIN and claim.get("outcome") == "Passed"
                 and HEX.fullmatch(claim.get("key", "")) and HEX.fullmatch(claim.get("config", ""))
                 and report["executions"].get(label) == "fresh" and report["verdicts"].get(label) == "pass"
                 and claim.get("label") == label and claim.get("platform") == report["configured"][label]
+                and producer.get("result") == evidence["fresh"].get(label)
                 and fresh_producer(producer, claim, producer.get("epoch"))
                 and producer["sha"] == sha and producer["day"] == utc_day()):
             depot.publish(claim, producer)

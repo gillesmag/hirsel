@@ -12,7 +12,7 @@ import sys
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
-LAUNCHER = Path(os.environ.get('HIRSEL_TEST_LAUNCHER', ROOT / 'tools/buck2/test_launcher.sh')).resolve()
+LAUNCHER = Path(os.environ.get('HIRSEL_TEST_LAUNCHER', ROOT / 'tools/buck2/test_body.sh')).resolve()
 SCRATCH_OWNER = Path(os.environ.get('HIRSEL_SCRATCH_OWNER', ROOT / 'tools/buck2/scratch.py')).resolve()
 CASES = {
     'pool::full_gate_heap': True,

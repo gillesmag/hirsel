@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 
 import event_logs
 import test_supervisor
@@ -69,6 +70,27 @@ def rot_day(label, today):
     return today - (today - slot) % 7
 
 
+def timestamp_ns(stamp):
+    if (isinstance(stamp, list) and len(stamp) == 2 and all(type(n) is int for n in stamp)
+            and stamp[0] >= 0 and 0 <= stamp[1] < 10**9):
+        return stamp[0] * 10**9 + stamp[1]
+    return None
+
+
+def fresh_result(row, label, platform):
+    if not isinstance(row, dict) or not isinstance(row.get("provenance"), dict):
+        return False
+    run = row["provenance"]
+    stamp = timestamp_ns(run.get("event_timestamp"))
+    configuration = run.get("configuration")
+    return (isinstance(platform, str) and bool(platform) and isinstance(configuration, dict)
+            and type(row.get("status")) is int and event_logs.passing_execution(row, fresh=True) == "fresh"
+            and run.get("command_kind") in ("RemoteCommand", "LocalCommand") and run.get("command_succeeded") is True
+            and type(run.get("signed_exit_code")) is int and run["signed_exit_code"] == 0
+            and run.get("suite") == label[3:] and configuration.get("full_name") == platform
+            and stamp is not None and stamp <= time.time_ns())
+
+
 def fresh_producer(producer, claim, epoch):
     """The original qualified Buck test, never a cache hit promoted by a consumer."""
     if not isinstance(producer, dict) or producer.get("claim") != claim or not isinstance(claim, dict):
@@ -83,16 +105,21 @@ def fresh_producer(producer, claim, epoch):
     configuration = run.get("configuration")
     if not isinstance(configuration, dict) or not isinstance(run.get("digest"), str) or not isinstance(producer.get("sha"), str):
         return False
-    today = utc_day()
-    return (event_logs.passing_execution(row, fresh=True) == "fresh" and type(row.get("status")) is int
-            and run.get("command_kind") == "RemoteCommand" and run.get("command_succeeded") is True
-            and type(run.get("signed_exit_code")) is int and run["signed_exit_code"] == 0
-            and run.get("suite") == label[3:] and configuration.get("full_name") == platform
+    now = time.time_ns()
+    unix_day = datetime(1970, 1, 1).date().toordinal()
+    day_ns = 86400 * 10**9
+    today = unix_day + now // day_ns
+    rotation = rot_day(label, today)
+    started, reported = (timestamp_ns(run.get(field)) for field in ("start_time", "event_timestamp"))
+    return (fresh_result(row, label, platform) and run.get("command_kind") == "RemoteCommand"
+            and row.get("revision") == producer.get("sha")
+            and started is not None and reported is not None
+            and (rotation - unix_day) * day_ns <= started <= reported <= now
             and bool(re.fullmatch(r"[0-9a-f]{64}:[0-9]+", run["digest"]))
             and bool(re.fullmatch(r"[0-9a-f]{40}", producer.get("sha") or ""))
             and type(producer.get("epoch")) is int and producer["epoch"] == epoch
-            and type(producer.get("day")) is int and claim.get("rotation") == rot_day(label, today)
-            and claim["rotation"] <= producer["day"] <= today)
+            and type(producer.get("day")) is int and claim.get("rotation") == rotation
+            and unix_day + started // day_ns <= producer["day"] <= today)
 
 
 def may_count(verdict, required_gate, required_config, trusted_policy):

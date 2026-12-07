@@ -538,6 +538,7 @@ def _rust_test_impl(ctx):
     tools = {name: dep[DefaultInfo].default_outputs[0] for name, dep in ctx.attrs.native_tools.items()}
     inputs += list(tools.values())
     env = {
+        "HIRSEL_TEST_BODY": cmd_args(ctx.attrs._body),
         "HIRSEL_TEST_CWD": ctx.attrs.cwd,
         "HIRSEL_TEST_TMPDIR": TEST_TMPDIR,
         "HIRSEL_SCRATCH_OWNER": cmd_args(ctx.attrs._scratch_owner),
@@ -580,6 +581,8 @@ def _rust_test_impl(ctx):
         env["HIRSEL_TEST_POOL"] = "1"
         env["HIRSEL_TEST_REPORTER"] = cmd_args(ctx.attrs._test_reporter)
     env["HIRSEL_TEST_ACTION_ENV"] = " ".join(sorted(env.keys()))
+    env["HIRSEL_DEPOT_INPUTS"] = cmd_args(ctx.actions.write_json("depot-inputs.json", inputs))
+    env["HIRSEL_DEPOT_SANDBOX"] = cmd_args(ctx.attrs._depot_sandbox)
     command = cmd_args(ctx.attrs._launcher, "--buck-action", ctx.attrs.harness[RunInfo], ctx.attrs.args, hidden = inputs)
     # Inputs can be built independently of running the test.
     sub_targets = {"inputs": [DefaultInfo(default_output = ctx.attrs.harness[DefaultInfo].default_outputs[0],
@@ -620,6 +623,8 @@ _rust_test = rule(
         # A pool run's `[cpu, memory_kb, cpu_class]`, for its executor (platforms.bzl).
         "request": attrs.list(attrs.string(), default = []),
         "test_binary": attrs.string(default = ""),
+        "_body": attrs.source(default = "root//tools/buck2:test_body.sh"),
+        "_depot_sandbox": attrs.source(default = "root//tools/buck2:depot_sandbox.py"),
         "_launcher": attrs.source(default = "root//tools/buck2:test_launcher.sh"),
         "_scratch_owner": attrs.source(default = "root//tools/buck2:scratch.py"),
         "_test_reporter": attrs.source(default = "root//tools/buck2:test_report.py"),

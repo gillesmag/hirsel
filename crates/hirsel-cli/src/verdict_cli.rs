@@ -119,11 +119,19 @@ pub(crate) fn run(request: Request<CacheOption>) -> Result<i32, Error> {
 
     let store_root = collect::user()?;
     let pass_root = test_cache.unwrap_or_else(|| store_root.clone());
-    let mut cache_config = if signed_only && std::env::var_os("HIRSEL_DEPOT_CONFIG").is_some() {
-        crate::request::remote_test::leaf_reader(None)?
-    } else {
-        hirsel_config_schema::user_config::load()?.and_then(|c| c.cache)
-    };
+    let mut cache_config = hirsel_config_schema::user_config::load()?.and_then(|c| c.cache);
+    // A mirror supplies signed pack bytes. Only the operator config supplies policy.
+    if signed_only
+        && let Some(path) = std::env::var_os("HIRSEL_VERDICT_MIRROR")
+        && let Some(config) = cache_config.as_mut()
+    {
+        let path = Path::new(&path);
+        if !path.is_absolute() {
+            return Err("verdict mirror requires an absolute directory".into());
+        }
+        config.url = format!("file://{}", path.to_str().ok_or("non-UTF8 verdict mirror")?);
+        config.read_auth = None;
+    }
     let epochs = remote::verdict_epochs(cache_config.as_ref())?;
     let epoch = epochs.get(&domain.epoch_name()).copied().unwrap_or(0);
     let verdict_key = verdict::key(&domain, raw_key, epoch);

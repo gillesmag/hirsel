@@ -28,8 +28,8 @@ KNOWN_REDS = Path("tools/ci/known-reds.toml")
 SELECTION = {"sentinel": "primary", "cut": "delta"}
 
 
-def sentinel_reds(state, commit):
-    """The red leaves of the finished main-sentinel test cycle at commit, refusing any other cycle."""
+def finished_cycle(state, commit):
+    """Require a complete primary sentinel cycle at this commit before preparing the builder."""
     finished, current = state.get("tests_finished") or {}, state.get("tests") or {}
     if finished.get("sha") != commit:
         check(current.get("sha") != commit, f"the sentinel test cycle at {commit} has not finished")
@@ -49,20 +49,26 @@ def sentinel_reds(state, commit):
           and isinstance(reds, dict) and (finished["verdict"] == "red") == bool(reds),
           f"the sentinel test cycle at {commit} has no verdict for every leaf: "
           + "; ".join(finished.get("errors") or [finished.get("verdict") or "no verdict"]))
-    if "leaf_receipts" in finished:
-        receipts = finished["leaf_receipts"]
-        check(isinstance(receipts, list) and len(receipts) == chunks, "incomplete per-leaf sentinel receipts")
-        depot = sentinel_depot.Depot()
-        seen, failed = set(), set()
-        for index, report in enumerate(receipts, 1):
-            verdicts = report["verdicts"]
-            check(report["sha"] == commit and report["shard"] == f"{index}/{chunks}"
-                  and verdicts.keys() == report["configured"].keys() and not seen.intersection(verdicts)
-                  and all(result in ("pass", *REDS) for result in verdicts.values()), "invalid sentinel leaf partition")
-            sentinel_depot.confirmed(report, "release", depot)
-            seen.update(verdicts)
-            failed.update(label for label, result in verdicts.items() if result in REDS)
-        check(len(seen) == finished["universe"] and failed == reds.keys(), "sentinel leaf outcomes changed")
+    receipts = finished.get("leaf_receipts")
+    check(isinstance(receipts, list) and len(receipts) == chunks, "incomplete per-leaf sentinel receipts")
+    return finished
+
+
+def sentinel_reds(state, commit, required):
+    finished = finished_cycle(state, commit)
+    chunks, receipts, reds = finished["chunks"], finished["leaf_receipts"], finished["reds"]
+    depot = sentinel_depot.Depot()
+    seen, failed = set(), set()
+    for index, report in enumerate(receipts, 1):
+        verdicts = report["verdicts"]
+        check(report["sha"] == commit and report["shard"] == f"{index}/{chunks}"
+              and report.get("local_changes") is False and report.get("partial") is True
+              and not seen.intersection(verdicts) and all(result in ("pass", *REDS) for result in verdicts.values()),
+              "invalid sentinel leaf partition")
+        sentinel_depot.confirmed(report, "release", depot, required)
+        seen.update(verdicts)
+        failed.update(label for label, result in verdicts.items() if result in REDS)
+    check(len(seen) == finished["universe"] and failed == reds.keys(), "sentinel leaf outcomes changed")
     return sorted(reds)
 
 
@@ -72,17 +78,17 @@ def nightly_delta(state, commit, universe, primary):
     check(primary and len(set(primary)) == len(primary) and set(primary) <= set(universe),
           f"full-tests at {commit} lists a primary selection that is not inside its universe")
     receipts = state["tests_finished"].get("leaf_receipts")
-    if receipts is not None:
-        for index, report in enumerate(receipts):
-            check(report["verdicts"].keys() == set(sorted(primary)[index::len(receipts)]),
-                  "sentinel leaf receipts differ from the candidate primary selection")
+    check(receipts and len(receipts) == state["tests_finished"]["chunks"], "incomplete per-leaf sentinel receipts")
+    for index, report in enumerate(receipts):
+        check(report["verdicts"].keys() == set(sorted(primary)[index::len(receipts)]),
+              "sentinel leaf receipts differ from the candidate primary selection")
     judged = state["tests_finished"].get("universe")
     check(judged == len(primary),
           f"the sentinel test cycle at {commit} judged {judged} leaves; its primary selection has {len(primary)}")
     return sorted(set(universe) - set(primary))
 
 
-def delta_reds(report, commit, universe, primary):
+def delta_reds(report, commit, universe, primary, required):
     """The red leaves of cut pre's nightly delta run (a full-tests verdict report), refusing a run that is
     not at commit, overlaps primary, leaves the two parts short of the universe, or lacks a verdict."""
     verdicts = report.get("verdicts") or {}
@@ -100,30 +106,43 @@ def delta_reds(report, commit, universe, primary):
     check(reds or not (report.get("buck_exit_code") or report.get("errors")),
           f"the nightly delta run at {commit} failed with no red leaf: "
           + "; ".join(report.get("errors") or ["buck2 test failed"]))
-    if "leaf_evidence" in report or "depot" in report.get("executions", {}).values():
+    if ran:
         check(report.get("local_changes") is False and report.get("partial") is True
               and report.get("configured", {}).keys() == verdicts.keys(), "unclean or incomplete delta receipt")
-        sentinel_depot.confirmed(report, "release", sentinel_depot.Depot())
+        sentinel_depot.confirmed(report, "release", sentinel_depot.Depot(), required)
     return reds
 
 
-def release_witnesses(reports):
-    """Retain the candidate requirements and signed rows for the final tag decision."""
-    witnesses = []
-    for report in reports:
-        if evidence := report.get("leaf_evidence"):
-            for label, row in evidence["reused"].items():
-                witnesses.append(dict(label=label, platform=report["configured"][label],
-                                      claim=evidence["claims"][label], row=row))
-    return witnesses
+def requirements(checkout, reports, jobs, commit):
+    reused = {label for report in reports for label, source in report.get("executions", {}).items() if source == "depot"}
+    return sentinel_depot.candidate_claims(checkout, reused, jobs, commit)
 
 
-def check_release_witnesses(proof):
-    depot = sentinel_depot.Depot()
-    for item in proof.get("signed_leaves", ()):
-        check(item["label"] == item["claim"].get("label") and item["platform"] == item["claim"].get("platform")
-              and sentinel_depot.may_count(item["row"], "release", item["claim"], depot),
-              f"{item['label']}: signed leaf no longer qualifies for release")
+def check_tag_claims(manifest, checkout, commit):
+    for reports, jobs, claimed in ((manifest["cycle"]["leaf_receipts"], sentinel_depot.SENTINEL_JOBS, manifest["primary_claims"]),
+                                   ([manifest["delta_report"]], manifest["delta_jobs"], manifest["delta_claims"])):
+        required = requirements(checkout, reports, jobs, commit)
+        check(required == claimed, "signed leaf requirements differ at tag time")
+        depot = sentinel_depot.Depot()
+        for report in reports:
+            if report.get("verdicts"):
+                sentinel_depot.confirmed(report, "release", depot, required)
+
+
+def check_release_witnesses(proof, commit):
+    """Check the complete retained partition, including its original rows, on every use."""
+    manifest = proof.get("leaf_manifest")
+    check(isinstance(manifest, dict) and manifest.get("commit") == commit, "missing candidate leaf manifest")
+    check({"primary", "universe", "cycle", "primary_claims", "delta_report", "delta_jobs", "delta_claims"} <= manifest.keys(),
+          "incomplete candidate leaf manifest")
+    primary, universe = manifest["primary"], manifest["universe"]
+    state = {"tests_finished": manifest["cycle"]}
+    red = sentinel_reds(state, commit, manifest["primary_claims"])
+    delta = nightly_delta(state, commit, universe, primary)
+    check(delta == proof["nightly_delta"], "retained delta selection changed")
+    red += delta_reds(manifest["delta_report"], commit, universe, primary, manifest["delta_claims"])
+    check(set(red) == {row["label"] for row in proof["known_reds"] if row["label"] in universe},
+          "retained leaf outcomes differ from the qualified release")
 
 
 def allowed_reds(failing, tag, checkout):
@@ -139,11 +158,11 @@ def allowed_reds(failing, tag, checkout):
             for label in sorted(failing)]
 
 
-def judge(state, delta, law_labels, tag, commit, checkout):
+def judge(primary_reds, delta, law_labels, tag, checkout):
     """Allowed reds of one prerelease: the sentinel cycle's red leaves, the nightly delta run's (`delta`)
     and the law board's red labels."""
     laws = read_law_labels(law_labels)
-    return allowed_reds([*sentinel_reds(state, commit), *delta, *({BOARD_INFRA} if laws is None else laws)],
+    return allowed_reds([*primary_reds, *delta, *({BOARD_INFRA} if laws is None else laws)],
                         tag, checkout)
 
 

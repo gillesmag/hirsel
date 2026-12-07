@@ -34,10 +34,23 @@ UNIVERSE = ["root//:core-listed", "root//:core-unlisted", "root//:core-store-s1-
 PRIMARY = UNIVERSE[:2]
 
 
+def receipt(commit, labels, reds, shard=None):
+    passes = set(labels) - set(reds)
+    rows = {label: dict(revision=commit, status=1, provenance=dict(command_kind="LocalCommand", execution="fresh",
+                        command_succeeded=True, signed_exit_code=0, suite=label[3:], configuration=dict(full_name="checked"),
+                        event_timestamp=[int(time.time()), 0])) for label in passes}
+    return dict(sha=commit, local_changes=False, partial=True, shard=shard, configured=dict.fromkeys(labels, "checked"),
+                verdicts={label: "pass" if label in passes else "fail" for label in labels},
+                executions=dict.fromkeys(passes, "fresh"), leaf_evidence=dict(claims={}, reused={}, fresh=rows),
+                buck_exit_code=int(bool(set(labels) & set(reds))), errors=[])
+
+
 def sentinel_cycle(commit, reds, **changes):
     """A finished main-sentinel tests record at commit over the primary selection (tools/main-sentinel)."""
     return dict(dict(sha=commit, selection="primary", chunks=2, chunk_runs=[{"chunk": "1/2"}, {"chunk": "2/2"}],
                      complete=True, verdict="red" if reds else "green", reds=dict.fromkeys(reds, commit),
+                     leaf_receipts=[receipt(commit, [target.removeprefix("root")], reds, f"{i}/2")
+                                    for i, target in enumerate(PRIMARY, 1)],
                      universe=len(PRIMARY), errors=[], previous_sha=None, finished_at="2026-12-06T12:00:00Z"),
                 **changes)
 
@@ -49,9 +62,7 @@ def passing_command(args, commit, laws=(), delta_reds=()):
         if "--list" in args:
             return SimpleNamespace(stdout="\n".join(PRIMARY if "--primary" in args else UNIVERSE) + "\n")
         leaves = [args[index + 1] for index, arg in enumerate(args) if arg == "--target"]
-        write_json(Path(args[args.index("--verdict-report") + 1]), dict(
-            sha=commit, buck_exit_code=1 if delta_reds else 0, errors=[],
-            verdicts={leaf: "fail" if leaf in delta_reds else "pass" for leaf in leaves}))
+        write_json(Path(args[args.index("--verdict-report") + 1]), receipt(commit, leaves, delta_reds))
         return SimpleNamespace(stdout="")
     if args[0] == release_prepare.BUCK and args[1] == "build":
         return SimpleNamespace(stdout=json.dumps({release_prepare.TOOLCHAIN: "toolchain"}))
@@ -316,28 +327,60 @@ class ReadyCutTest(unittest.TestCase):
 
     def test_pre_rechecks_each_signed_leaf_through_the_tag_decision(self):
         labels = ["//:core-listed", "//:hirsel-zstd-unittest"]
-        rows = [dict(sha=self.first, shard=f"{i}/2", configured={label: "checked"}, verdicts={label: "pass"},
-                     executions={label: "fresh"}) for i, label in enumerate(labels, 1)]
+        rows = [receipt(self.first, [label], [], f"{i}/2") for i, label in enumerate(labels, 1)]
         label = labels[1]
         claim = dict(domain=pre_evidence.sentinel_depot.DOMAIN, outcome="Passed", label=label, platform="checked")
         original = {"signed": "original run"}
-        rows[1].update(executions={label: "depot"}, leaf_evidence=dict(claims={label: claim}, reused={label: original}))
-        state = {"tests_finished": sentinel_cycle(self.first, [], leaf_receipts=rows)}
+        rows[1].update(executions={label: "depot"}, leaf_evidence=dict(claims={label: claim}, reused={label: original}, fresh={}))
+        cycle = sentinel_cycle(self.first, [], leaf_receipts=rows)
+        state = {"tests_finished": cycle}
         depot = pre_evidence.sentinel_depot
+        required = {label: claim}
         with patch.object(depot, "may_count", return_value=True) as accepts:
-            self.assertEqual(pre_evidence.sentinel_reds(state, self.first), [])
+            self.assertEqual(pre_evidence.sentinel_reds(state, self.first, required), [])
             self.assertEqual(pre_evidence.nightly_delta(state, self.first, labels, labels), [])
             with self.assertRaisesRegex(ValueError, "candidate primary selection"):
                 pre_evidence.nightly_delta(state, self.first, [*labels, "//:other"], [labels[0], "//:other"])
             self.assertEqual(accepts.call_args.args[:3], (original, "release", claim))
         directory, request = self.ready()
         ready = read_json(directory / "ready.json")
-        ready["gates"]["signed_leaves"] = pre_evidence.release_witnesses(rows)
+        request["kind"] = ready["candidate"]["class"] = "pre"
+        write_json(directory / "candidate/candidate.json", ready["candidate"])
+        proof = ready["gates"]
+        proof.update(known_reds=[], nightly_delta=[], workspace_laws="passed", selected_tests="passed",
+                     leaf_manifest=dict(commit=self.first, primary=labels, universe=labels, cycle=cycle,
+                                        primary_claims=required, delta_report={}, delta_jobs="2", delta_claims={}))
         write_json(directory / "ready.json", ready)
         with patch.object(depot, "may_count", return_value=False) as rejects:
-            with self.assertRaisesRegex(ValueError, "no longer qualifies"):
+            with self.assertRaisesRegex(ValueError, "signed producer"):
                 release_prepare.evidence(directory, request)
             self.assertEqual(rejects.call_args.args[:3], (original, "release", claim))
+        with patch.object(depot, "may_count", return_value=True):
+            self.assertEqual(release_prepare.evidence(directory, request), ready)
+            rows[1]["leaf_evidence"]["reused"].clear()
+            write_json(directory / "ready.json", ready)
+            with self.assertRaisesRegex(ValueError, "cover the passing leaves"):
+                release_prepare.evidence(directory, request)
+            del proof["leaf_manifest"]
+            write_json(directory / "ready.json", ready)
+            with self.assertRaisesRegex(ValueError, "missing candidate leaf manifest"):
+                release_prepare.evidence(directory, request)
+
+    def test_missing_primary_receipts_and_unwitnessed_delta_cannot_qualify(self):
+        cycle = sentinel_cycle(self.first, [])
+        del cycle["leaf_receipts"]
+        (refusal,) = self.cut_pre([{"tests_finished": cycle}])
+        self.assertIn("incomplete per-leaf sentinel receipts", str(refusal))
+        label = "//:delta"
+        report = receipt(self.first, [label], [])
+        report["executions"][label] = "cached"
+        del report["leaf_evidence"]
+        with self.assertRaisesRegex(ValueError, "missing per-leaf"):
+            pre_evidence.delta_reds(report, self.first, [label], [], {})
+        report["executions"][label] = "fresh"
+        report["leaf_evidence"] = dict(fresh={}, reused={})
+        with self.assertRaisesRegex(ValueError, "cover the passing leaves"):
+            pre_evidence.delta_reds(report, self.first, [label], [], {})
 
     def test_changed_inventory_blocks_promotion_before_signing(self):
         directory, request = self.ready()
