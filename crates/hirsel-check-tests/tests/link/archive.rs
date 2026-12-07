@@ -117,16 +117,26 @@ fn installed_fleet_sim_matches_source() {
     let bare = Fixture::input("HIRSEL_DEV_TEST_DRIVER");
     let refused = run(&bare).args(options).output().unwrap();
     assert_eq!(refused.status.code(), Some(2));
+    assert!(
+        refused.stderr.is_empty(),
+        "unexpected stderr under --json: {}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
     let registration_paths = hirsel_core_driver::installation::registration_paths(&bare)
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
         .join(" or ");
+    let envelope: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(envelope["v"], 2);
+    assert_eq!(envelope["command"], "fleet sim");
+    assert_eq!(envelope["exit"], 2);
+    assert_eq!(envelope["error"]["code"], "invalid_input");
     assert_eq!(
-        String::from_utf8(refused.stderr).unwrap(),
+        envelope["error"]["message"],
         format!(
-            "hirsel: fleet sim needs the toolchain registration at {registration_paths}. \
+            "fleet sim needs the toolchain registration at {registration_paths}. \
              Install the Hirsel toolchain with `curl -fsSL https://hirsel.ai/install.sh | sh`, \
-             or pass a package directory.\n"
+             or pass a package directory."
         )
     );
     let simulator_bytes = fs::metadata(prefix.join("libexec/hirsel/fleet_sim"))

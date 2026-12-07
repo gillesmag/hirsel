@@ -378,8 +378,3 @@ first_red = "140962069455"
 ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#runtime-restore-plan-reconciling"
 owner = "Runtime"
 first_red = "74e741257001"
-# archive.rs:124 expects the fleet sim registration refusal on stderr; under --json D5 (6e08b8a0) puts it in the stdout envelope.
-[reds."//:core-driver-installed-fleet-laws"]
-ticket = "orchestrators/verification/SENTINEL-REDS-74E74125.md#compiler-fleet-sim-json-refusal-stdout"
-owner = "Compiler"
-first_red = "6e08b8a0c13f"
