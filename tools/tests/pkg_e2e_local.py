@@ -480,7 +480,7 @@ def flow(hirsel, work, registry):
 
     # A9: dave's app binds alpha 1.1.0; its owner advises, withdraws and retires it.
     human, clean = dave.both("A9 audit clean", "audit", cwd=dave_app)
-    require(all(not package["registry"]["advisories"] for package in clean["packages"]), f"advisories before any: {clean}")
+    require(all(not package["registry"]["advisories"] for package in clean["result"]["packages"]), f"advisories before any: {clean}")
     require("OSV-" not in human and "retired" not in human, f"the human clean audit reports a finding:\n{human}")
     advisory = work / "advisory.json"
     advisory.write_text(json.dumps({"id": "OSV-PKG-E2E", "modified": "2026-01-01T00:00:00Z", "summary": "pkg-e2e-local",
@@ -491,14 +491,14 @@ def flow(hirsel, work, registry):
     alice.run("A9 advise", *advise, "--json")
     advised, advised_json = dave.both("A9 audit advised", "audit", cwd=dave_app, status=2)
     require(f"{alpha}@1: OSV-PKG-E2E" in advised, f"audit does not name the advisory:\n{advised}")
-    require(any("OSV-PKG-E2E" in package["registry"]["advisories"] for package in advised_json["packages"]),
+    require(any("OSV-PKG-E2E" in package["registry"]["advisories"] for package in advised_json["result"]["packages"]),
             f"the JSON audit lacks the advisory: {advised_json}")
     withdraw = ("registry", "advise", f"{alpha}@1.1.0", "--withdraw", "OSV-PKG-E2E")
     human = alice.run("A9 withdraw --dry-run", *withdraw, "--dry-run")
     require("OSV-PKG-E2E" in human, f"the human withdrawal plan does not name the advisory:\n{human}")
     alice.run("A9 withdraw", *withdraw, "--json")
     _, withdrawn = dave.both("A9 audit withdrawn", "audit", cwd=dave_app)
-    require(all(not package["registry"]["advisories"] for package in withdrawn["packages"]),
+    require(all(not package["registry"]["advisories"] for package in withdrawn["result"]["packages"]),
             f"the JSON audit keeps a withdrawn advisory: {withdrawn}")
     retire = ("registry", "retire", f"{alpha}@1.1.0", "--reason", "security")
     human = alice.run("A9 retire --dry-run", *retire, "--dry-run")

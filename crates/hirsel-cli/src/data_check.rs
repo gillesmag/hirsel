@@ -730,7 +730,7 @@ impl Checked {
 }
 
 /// One-based line and UTF-8 character column of a byte offset.
-fn line_column(text: &[u8], offset: u32) -> (usize, usize) {
+pub(crate) fn line_column(text: &[u8], offset: u32) -> (usize, usize) {
     let before = &text[..(offset as usize).min(text.len())];
     let line_start = before
         .iter()

@@ -38,10 +38,15 @@ if sys.argv[1:] == ["--version"]:
     print("compiler synthetic-release-fixture")
     print("docs https://hirsel.ai")
 elif sys.argv[1:] == ["env", "--json"]:
-    print(json.dumps(dict(version=version, executable=str(root / "hirsel"),
-                          installed_root=str(root), target=target,
-                          products={{name: dict(registered=True, directory=str(root / "products" / name))
-                                     for name in ("core", "std")}})))
+    print(json.dumps(dict(
+        v=2, command="env", contract="read", exit=0, exit_class="ok",
+        outcome=dict(kind="Observed", effect="none"),
+        result=dict(version=version, executable=str(root / "hirsel"),
+                    installed_root=str(root), target=target,
+                    products={{name: dict(registered=True, directory=str(root / "products" / name))
+                               for name in ("core", "std")}}),
+        diagnostics=[], error=None, next=[],
+    )))
 elif sys.argv[1:2] in (["serve"], ["build"]) and (root / "native/hirsel").is_file():
     import os
     os.execv(root / "native/hirsel", [str(root / "native/hirsel"), *sys.argv[1:]])

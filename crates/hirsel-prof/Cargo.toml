@@ -17,6 +17,7 @@ test = false
 [dependencies]
 hirsel-bundled = { path = "../hirsel-bundled" }
 hirsel-core-ids = { path = "../hirsel-core-ids" }
+hirsel-envelope = { path = "../hirsel-envelope" }
 hirsel-guard = { path = "../hirsel-guard" }
 hirsel-host-tools = { path = "../hirsel-host-tools" }
 hirsel-mod = { path = "../hirsel-mod" }

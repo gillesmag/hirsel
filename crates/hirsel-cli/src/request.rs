@@ -494,10 +494,8 @@ fn run_compiler_request(
         } else {
             None
         };
-        println!(
-            "{}",
-            serde_json::json!({"image":image.identity.to_string(),"rebuilt":rebuilt,"name":name,"index_pages":image.checked_index_pages(),"index_rows":image.decoded_index_rows()})
-        );
+        let product_doc = serde_json::json!({"image":image.identity.to_string(),"rebuilt":rebuilt,"name":name,"index_pages":image.checked_index_pages(),"index_rows":image.decoded_index_rows()});
+        output::emit_product(command, product_doc, rebuilt, json);
         drop(image);
         meter.finish("package handle teardown");
         if let Some(path) = metrics {

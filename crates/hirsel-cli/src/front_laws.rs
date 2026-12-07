@@ -104,8 +104,10 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(doc["ok"], true);
+    let env_doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(env_doc["v"], 2);
+    assert_eq!(env_doc["exit"], 0);
+    let doc = &env_doc["result"];
     assert_eq!(
         doc["summary"],
         json!({"created": 2, "updated": 0, "unchanged": 0})
@@ -141,7 +143,7 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(
         doc["summary"],
         json!({"created": 0, "updated": 0, "unchanged": 2})
@@ -170,7 +172,7 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(
         doc["summary"],
         json!({"created": 0, "updated": 1, "unchanged": 1})
@@ -201,7 +203,7 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(doc["records"][0]["action"], "updated");
     assert_eq!(doc["records"][0]["proxied"], true);
     assert_eq!(doc["records"][0]["ttl"], 1);
@@ -221,7 +223,7 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(doc["records"][0]["action"], "unchanged");
     assert_eq!(cf_state.lock().unwrap().calls.len(), 1);
 
@@ -250,7 +252,7 @@ fn front_add_cloudflare_idempotent_a_aaaa_upsert_and_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(doc["records"][0]["action"], "updated");
     assert_eq!(
         cf_state
@@ -531,7 +533,7 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(
         doc["summary"],
         json!({"created": 2, "updated": 0, "unchanged": 0})
@@ -558,7 +560,7 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(
         doc["summary"],
         json!({"created": 0, "updated": 0, "unchanged": 2})
@@ -592,7 +594,7 @@ fn front_add_route53_upsert_and_provider_selection_refusals() {
         &server.base_url,
     );
     assert_eq!(res.unwrap(), 0);
-    let doc: Value = serde_json::from_str(&out).unwrap();
+    let doc: Value = serde_json::from_str::<Value>(&out).unwrap()["result"].clone();
     assert_eq!(
         doc["summary"],
         json!({"created": 0, "updated": 1, "unchanged": 1})

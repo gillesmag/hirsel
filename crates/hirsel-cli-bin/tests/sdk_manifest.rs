@@ -229,15 +229,14 @@ fn sdk_manifest_round_trips_the_packed_consumer() {
         .arg("-o")
         .arg(&bindings));
     let bytes = run(Command::new(&hirsel).args(["sdk", "json"]).arg(&executable));
-    assert_eq!(
-        bytes,
-        std::fs::read(bindings.join("manifest.json")).unwrap()
-    );
-
-    let manifest: Value = serde_json::from_slice(&bytes).unwrap();
-    let mut round_trip = serde_json::to_vec(&manifest).unwrap();
-    round_trip.push(b'\n');
-    assert_eq!(bytes, round_trip);
+    let envelope: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(envelope["v"], 2);
+    assert_eq!(envelope["command"], "sdk json");
+    assert_eq!(envelope["exit"], 0);
+    let manifest = envelope["result"].clone();
+    let expected: Value =
+        serde_json::from_slice(&std::fs::read(bindings.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest, expected);
 
     assert_eq!(manifest["version"], 2);
     assert_eq!(manifest["launch"]["n_place"], "16777216");

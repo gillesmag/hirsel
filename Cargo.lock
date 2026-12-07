@@ -1856,6 +1856,7 @@ dependencies = [
  "hirsel-bundled",
  "hirsel-core-ids",
  "hirsel-core-rt",
+ "hirsel-envelope",
  "hirsel-guard",
  "hirsel-host-tools",
  "hirsel-mod",

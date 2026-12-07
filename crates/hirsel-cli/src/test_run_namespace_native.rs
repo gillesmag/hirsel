@@ -226,7 +226,9 @@ fn portable_cache_restores_only_signed_compilation_work() {
     assert_eq!(tree_bytes(&bounded), 0);
     assert!(!builder.path("app/.hirsel-core").exists());
     let json = |args: &[&str]| -> serde_json::Value {
-        serde_json::from_str(&PackageLaw::pass(run(&builder, args))).unwrap()
+        serde_json::from_str::<serde_json::Value>(&PackageLaw::pass(run(&builder, args))).unwrap()
+            ["result"]
+            .clone()
     };
     let info = json(&["-C", "app", "cache", "info", "--json"]);
     assert_eq!(
@@ -274,7 +276,7 @@ fn portable_cache_restores_only_signed_compilation_work() {
     let key = |job: &PackageLaw, options: &[&str]| {
         let args = [&["-C", "app", "cache", "info", "--json"][..], options].concat();
         let output = PackageLaw::pass(run(job, &args));
-        serde_json::from_str::<serde_json::Value>(&output).unwrap()["cache_key"]
+        serde_json::from_str::<serde_json::Value>(&output).unwrap()["result"]["cache_key"]
             .as_str()
             .unwrap()
             .to_owned()

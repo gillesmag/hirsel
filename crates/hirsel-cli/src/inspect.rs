@@ -313,7 +313,9 @@ fn walk<I: IntoIterator<Item = DefinitionId>>(
 
 fn write_interface(interface: Interface<'_>, json: bool) -> io::Result<()> {
     if json {
-        println!("{}", serde_json::to_string_pretty(&interface)?);
+        let mut env = crate::operator_cli::finite::Envelope::read("inspect");
+        env.set_result(serde_json::to_value(&interface)?);
+        env.render(true);
     } else {
         for module in interface.modules {
             for item in module.items {

@@ -123,7 +123,7 @@ class ToolchainPackages(unittest.TestCase):
                             'claim_rule', 'store', 'runner'], cwd=root, check=True)
 
             staged = subprocess.check_output([compiler, 'config', 'export', work / 'runner/hirsel.hcfg', '--json'])
-            bindings = dict(json.loads(staged)['value']['dependencies'])
+            bindings = dict(json.loads(staged)['result']['value']['dependencies'])
             self.assertEqual(bindings, expected)
             self.assertEqual({path.name for path in output.iterdir()}, {'claim_rule-1.hpkg', 'store-1.hpkg', 'runner-1.hpkg'})
 

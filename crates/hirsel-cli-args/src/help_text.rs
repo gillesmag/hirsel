@@ -17,6 +17,7 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
     match find(command).and_then(|spec| spec.contract) {
         Some(
             ReadContract::Upgrade
+            | ReadContract::ToolchainSetup
             | ReadContract::Deploy
             | ReadContract::Decision
             | ReadContract::Restore
@@ -27,13 +28,17 @@ pub fn default_contract(command: &str) -> hirsel_envelope::ContractMode {
             ReadContract::TapeCapture
             | ReadContract::TapeExport
             | ReadContract::DevStream
+            | ReadContract::DevControl
             | ReadContract::Execute
             | ReadContract::Fix
             | ReadContract::Build
             | ReadContract::Test
             | ReadContract::Rehearsal
             | ReadContract::RegistryKeygen
-            | ReadContract::DocsDump,
+            | ReadContract::DocsDump
+            | ReadContract::FrontEdit
+            | ReadContract::OperatorRevoke
+            | ReadContract::ProductBuild,
         ) => ContractMode::Execute,
         Some(ReadContract::DevWait | ReadContract::DevStop) => ContractMode::Wait,
         Some(ReadContract::Retirement) => ContractMode::Plan,
@@ -166,6 +171,12 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::ToolchainRead => {
                 ("toolchain", "local", "effective selection observed", false)
             }
+            ReadContract::ToolchainSetup => (
+                "toolchain",
+                "local",
+                "retained toolchain release installed",
+                false,
+            ),
             ReadContract::Upgrade => (
                 "toolchain",
                 "local",
@@ -188,6 +199,7 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 "edit attempts and session end",
                 false,
             ),
+            ReadContract::DevControl => ("dev", "operator_uid", "dev control applied", false),
             ReadContract::DevWait => (
                 "dev",
                 "operator_uid",
@@ -239,9 +251,34 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
                 "verified offline documentation exported to a fresh directory",
                 false,
             ),
+            ReadContract::ConfigExport => ("file", "local", "configuration exported", false),
+            ReadContract::DataCheck => ("file", "local", "data document checked", false),
+            ReadContract::CacheRead => ("store", "local", "cache metadata observed", false),
+            ReadContract::VendorRead => ("workspace", "local", "vendor cache key observed", false),
+            ReadContract::Audit => ("workspace", "local", "package authority audited", false),
+            ReadContract::SecretRead => {
+                ("host", "operator_uid", "sealed secret status read", false)
+            }
+            ReadContract::FrontEdit => {
+                ("dns", "operator_uid", "front DNS records reconciled", false)
+            }
+            ReadContract::OperatorKeys => {
+                ("host", "operator_uid", "operator key inventory read", false)
+            }
+            ReadContract::OperatorRevoke => ("host", "operator_uid", "operator key revoked", false),
+            ReadContract::ProfQuery => ("file", "local", "profile queried", false),
+            ReadContract::CoverageRead => ("file", "local", "coverage report computed", false),
+            ReadContract::InspectInterface => {
+                ("workspace", "local", "package interface inspected", false)
+            }
+            ReadContract::ProductBuild => ("store", "local", "compiler product published", false),
+            ReadContract::EnvRead => ("toolchain", "local", "compiler environment observed", false),
+            ReadContract::ExplainRead => ("none", "local", "rule or guide explained", false),
+            ReadContract::SdkSchema => ("workspace", "local", "SDK schema manifest read", false),
         };
         let mode = match contract {
             ReadContract::Upgrade
+            | ReadContract::ToolchainSetup
             | ReadContract::Deploy
             | ReadContract::Decision
             | ReadContract::Restore
@@ -250,13 +287,17 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
             ReadContract::TapeCapture
             | ReadContract::TapeExport
             | ReadContract::DevStream
+            | ReadContract::DevControl
             | ReadContract::Execute
             | ReadContract::Fix
             | ReadContract::Build
             | ReadContract::Test
             | ReadContract::Rehearsal
             | ReadContract::RegistryKeygen
-            | ReadContract::DocsDump => "execute",
+            | ReadContract::DocsDump
+            | ReadContract::FrontEdit
+            | ReadContract::OperatorRevoke
+            | ReadContract::ProductBuild => "execute",
             ReadContract::DevWait | ReadContract::DevStop => "wait",
             ReadContract::Retirement => "plan",
             _ => "read",
@@ -318,17 +359,15 @@ pub fn describe(command: &CommandSpec) -> serde_json::Value {
         if matches!(contract, ReadContract::RegistrySubmit) {
             spec["result"]["--dry-run"] = json!({"contract":"plan","effect":"none"});
         }
+        if matches!(contract, ReadContract::ConfigExport) {
+            spec["result"]["required"] = json!(["FILE", "--json"]);
+            spec["result"]["wire"] = json!("config");
+        }
     } else {
         spec["result"] = match command.name {
             "lsp" => json!({"type":"stream","protocol":"lsp","transport":"stdio"}),
             "host" | "launcher" => json!({"type":"stream","protocol":"process"}),
             "serve" => json!({"type":"stream","protocol":"process", "--stop":{"type":"finite"}}),
-            "config export" => {
-                json!({"type":"finite","contract":"read","required":["FILE","--json"],"wire":"config"})
-            }
-            "build" => {
-                json!({"type":"finite","v":hirsel_envelope::SCHEMA_VERSION,"wire":"compiler","--emit recipe":{"type":"finite","v":hirsel_envelope::SCHEMA_VERSION,"contract":"execute"}})
-            }
             _ if matches!(command.schema.positionals(), Positionals::Namespace) => {
                 json!({"type":"help","v":hirsel_envelope::SCHEMA_VERSION})
             }

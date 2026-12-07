@@ -63,7 +63,7 @@ def store_retain_adapter(compiler, product, libraries, llvm_ar, work, output, ta
 
 def store_retain(compiler, product, libraries, archive, kit, llvm_ar, work, output, target=None):
     if target is None:
-        environment = json.loads(subprocess.check_output([compiler, 'env', '--json']))
+        environment = json.loads(subprocess.check_output([compiler, 'env', '--json']))['result']
         target = environment['target']
     work.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=work, prefix='store-retain-link-') as directory:

@@ -65,7 +65,10 @@ def project(path, root='--auto', compiler=None, *, input_bytes=None):
         command = [Path(exporter).resolve(), root, path]
     else:
         return projected(path, root, input_bytes=input_bytes)
-    return validate(path, root, json.loads(subprocess.check_output(command, input=input_bytes)))
+    data = json.loads(subprocess.check_output(command, input=input_bytes))
+    if compiler and data.get('v') == 2 and 'result' in data:
+        data = data['result']
+    return validate(path, root, data)
 
 
 def read(path, root, compiler=None):

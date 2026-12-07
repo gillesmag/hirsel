@@ -396,7 +396,17 @@ pub(crate) fn smoke(root: &Path, version: &str, target: &str) -> Result<()> {
         installed_root: Option<PathBuf>,
         products: BTreeMap<String, Product>,
     }
-    let report: Environment = serde_json::from_slice(&environment)
+    let parsed: serde_json::Value = serde_json::from_slice(&environment)
+        .map_err(|_| failed("env --json is not a toolchain report".into()))?;
+    let payload = if parsed.get("v").and_then(serde_json::Value::as_u64) == Some(2) {
+        parsed
+            .get("result")
+            .cloned()
+            .ok_or_else(|| failed("env --json is not a toolchain report".into()))?
+    } else {
+        parsed
+    };
+    let report: Environment = serde_json::from_value(payload)
         .map_err(|_| failed("env --json is not a toolchain report".into()))?;
     if report.version != version || report.target != target {
         return Err(failed(format!(

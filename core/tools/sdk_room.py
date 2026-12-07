@@ -15,7 +15,7 @@ from store_tests import ROOT, inputs, place_fixture
 def check_kinds(compiler, package, node, tests, work):
     interface = subprocess.check_output([compiler, 'inspect', *package, '--module', 'room_client',
                                          '--interface', '--json', '--store', work / 'store'], cwd=work)
-    declarations = json.loads(interface)['modules'][0]['items']
+    declarations = json.loads(interface)['result']['modules'][0]['items']
     kinds = []
     for name in ('RoomIn', 'RoomOut'):
         signature = next(row['signature'] for row in declarations if row['name'] == name)

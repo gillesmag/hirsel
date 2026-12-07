@@ -460,27 +460,33 @@ fn render_outcomes(outcomes: &[RecordOutcome], json: bool) {
         .filter(|r| r.action == UpsertAction::Unchanged)
         .count();
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "ok": true,
-                "summary": {
-                    "created": created,
-                    "updated": updated,
-                    "unchanged": unchanged,
-                },
-                "records": outcomes.iter().map(|r| serde_json::json!({
-                    "name": r.name,
-                    "type": r.record_type.as_str(),
-                    "address": r.address,
-                    "ttl": r.ttl,
-                    "proxied": r.proxied,
-                    "provider": r.provider,
-                    "action": r.action.as_str(),
-                    "id": r.record_id,
-                })).collect::<Vec<_>>(),
-            })
-        );
+        use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
+        let mut env = Envelope::read("front add");
+        env.contract = ContractMode::Execute;
+        env.set_result(serde_json::json!({
+            "summary": {
+                "created": created,
+                "updated": updated,
+                "unchanged": unchanged,
+            },
+            "records": outcomes.iter().map(|r| serde_json::json!({
+                "name": r.name,
+                "type": r.record_type.as_str(),
+                "address": r.address,
+                "ttl": r.ttl,
+                "proxied": r.proxied,
+                "provider": r.provider,
+                "action": r.action.as_str(),
+                "id": r.record_id,
+            })).collect::<Vec<_>>(),
+        }));
+        let effect = if created > 0 || updated > 0 {
+            Effect::Committed
+        } else {
+            Effect::None
+        };
+        env.set_outcome("Reconciled", effect);
+        env.render(true);
         return;
     }
     let name_w = outcomes

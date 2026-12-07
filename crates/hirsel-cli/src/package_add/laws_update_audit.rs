@@ -72,7 +72,7 @@ pub fn read_tick[T: codec](b: Bytes) -> Result[Tick[T], std.codec.DecodeError] {
         assert_eq!(count("authority_checks"), expected_checks, "{work:?}");
         assert_eq!(count("authority_cache_hits"), expected_hits, "{work:?}");
         let json: serde_json::Value = serde_json::from_str(&out).unwrap();
-        json["packages"]
+        json["result"]["packages"]
             .as_array()
             .unwrap()
             .iter()
@@ -183,12 +183,16 @@ fn audit_json_witnesses_the_refusal_path() {
     reach_workspace(&law, REACH_HEAD, "[Net]");
     let (status, json, stderr) = law.run(&["audit", "app", "--json"]);
     assert_eq!(status, Some(2), "{json}\n{stderr}");
-    assert!(
-        stderr.contains(&format!("\n  Exec: {REACH_EXEC}\n")),
-        "{stderr}"
-    );
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-    let card = &json["packages"]
+    assert_eq!(json["v"], 2);
+    assert_eq!(json["error"]["code"], "authority_denied");
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(REACH_EXEC)),
+        "{json}"
+    );
+    let card = &json["result"]["packages"]
         .as_array()
         .unwrap()
         .iter()
@@ -236,7 +240,8 @@ fn audit_since_diffs_own_packages_against_a_revision() {
     );
     let (status, json, stderr) = since(&["--json"]);
     assert_eq!(status, Some(2), "{json}\n{stderr}");
-    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let json = &envelope["result"];
     assert_eq!(json["since"], "base");
     let packages = json["packages"].as_array().unwrap();
     assert_eq!(packages.len(), 1, "{json}");
@@ -318,7 +323,8 @@ fn audit_since_treats_removing_public_noalloc_as_breaking() {
         );
         let (actual, text, error) = law.run(&[&since[..], &["--json"]].concat());
         assert_eq!(actual, Some(status), "{text}{error}");
-        let report: Value = serde_json::from_str(&text).unwrap();
+        let envelope: Value = serde_json::from_str(&text).unwrap();
+        let report = &envelope["result"];
         assert_eq!(
             report["packages"][0]["diff"]["exports"]["api/value"]["noalloc"],
             json!({"before": before, "after": after, "breaking": before})
@@ -366,7 +372,7 @@ fn audit_omits_runner_internal_packages_but_keeps_user_bindings() {
     run(&["pack", "app", "--output", "place.hpkg"]);
     let output = run(&["audit", "app", "--offline", "--json"]);
     let report: serde_json::Value = serde_json::from_str(&output).unwrap();
-    let packages = report["packages"].as_array().unwrap();
+    let packages = report["result"]["packages"].as_array().unwrap();
     assert_eq!(
         packages
             .iter()
@@ -543,7 +549,7 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     let json = PackageLaw::pass(law.run(&["audit", "app", "--json"]));
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     let card = |name: &str| {
-        &json["packages"]
+        &json["result"]["packages"]
             .as_array()
             .unwrap()
             .iter()
@@ -654,7 +660,7 @@ pub fn ping(n: Net, e: Env, addr: Addr) -> Result[Socket, NetError] waits {
     assert_eq!(status, Some(2), "{json}\n{stderr}");
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert!(
-        json["packages"]
+        json["result"]["packages"]
             .as_array()
             .unwrap()
             .iter()

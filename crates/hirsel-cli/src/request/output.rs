@@ -459,3 +459,21 @@ pub(super) fn installed_std_image(
     }
     Ok(installed_std)
 }
+
+pub(super) fn emit_product(command: &str, value: serde_json::Value, rebuilt: bool, json: bool) {
+    if json {
+        use crate::operator_cli::finite::{ContractMode, Effect, Envelope};
+        let mut env = Envelope::read(command.to_owned());
+        env.contract = ContractMode::Execute;
+        env.set_result(value);
+        let effect = if rebuilt {
+            Effect::Committed
+        } else {
+            Effect::None
+        };
+        env.set_outcome("Published", effect);
+        env.render(true);
+    } else {
+        println!("{value}");
+    }
+}

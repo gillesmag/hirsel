@@ -288,7 +288,8 @@ fn cache_commands_cover_every_cache_directory() {
 
     let stats = run(&["cache", "stats", "--json"]);
     assert!(stats.status.success(), "{}", stderr(&stats));
-    let stats: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    let envelope: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    let stats = &envelope["result"];
     let usage = |value: &Value| (value["entries"].as_u64(), value["bytes"].as_u64());
     assert_eq!(
         usage(&stats["store"]["images"]),

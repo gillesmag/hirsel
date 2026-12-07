@@ -111,7 +111,9 @@ pub(super) fn report(
         recording_runtime.as_deref(),
     )?;
     if json {
-        println!("{}", serde_json::to_string(&report)?);
+        let mut env = crate::operator_cli::finite::Envelope::read("env");
+        env.set_result(serde_json::to_value(&report)?);
+        env.render(true);
     } else {
         print_environment(&report);
     }

@@ -221,8 +221,12 @@ pub fn main() -> Result[(), Exit] { Ok(()) }
             .to_owned()
     };
     let inspect = |args| command("inspect", &app, args);
-    let interface: serde_json::Value =
-        serde_json::from_str(&inspect(&["--interface", "--json"])).unwrap();
+    let interface: serde_json::Value = serde_json::from_str::<serde_json::Value>(&inspect(&[
+        "--interface",
+        "--json",
+    ]))
+    .unwrap()["result"]
+        .clone();
     assert_eq!(
         interface,
         serde_json::json!({
@@ -331,8 +335,12 @@ pub fn spare() -> u64 { 0u64 }
     )
     .unwrap();
     let inspect = |args| command("inspect", &manifest_app, args);
-    let interface: serde_json::Value =
-        serde_json::from_str(&inspect(&["--interface", "--json"])).unwrap();
+    let interface: serde_json::Value = serde_json::from_str::<serde_json::Value>(&inspect(&[
+        "--interface",
+        "--json",
+    ]))
+    .unwrap()["result"]
+        .clone();
     assert_eq!(
         interface,
         serde_json::json!({

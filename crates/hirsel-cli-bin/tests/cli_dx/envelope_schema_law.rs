@@ -644,3 +644,161 @@ fn s3_test_envelope_schema_law() {
     assert_eq!(ws_run["result"]["mode"], "run");
     assert_eq!(ws_run["result"]["passed"], true);
 }
+
+#[test]
+fn s4_finite_commands_envelope_schema_law() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let pkg = root.join("pkg");
+    std::fs::create_dir(&pkg).unwrap();
+    let manifest = "pkg_v1.Package(\n    name: \"local/s4\",\n    version: \"1.0.0\",\n    min_hirsel: \"0.4.4\",\n    charge: ChargeV1,\n    sources: [(\"main.hirsel\", \"main\")],\n    dependencies: [],\n)\n";
+    std::fs::write(pkg.join("hirsel.hcfg"), manifest).unwrap();
+    std::fs::write(pkg.join("main.hirsel"), "pub fn one() -> u64 { 1u64 }\n").unwrap();
+
+    // env, cache info/stats, vendor info
+    let env_doc = assert_envelope_law(&run_isolated(&pkg, &["env", "--json"]), 0, "env");
+    assert_eq!(env_doc["contract"], "read");
+    assert!(env_doc["result"]["version"].is_string());
+
+    let cache_info = assert_envelope_law(
+        &run_isolated(&pkg, &["cache", "info", "--json"]),
+        0,
+        "cache info",
+    );
+    assert_eq!(cache_info["contract"], "read");
+    assert!(cache_info["result"]["restore_prefix"].is_string());
+
+    let cache_stats = assert_envelope_law(
+        &run_isolated(&pkg, &["cache", "stats", "--json"]),
+        0,
+        "cache stats",
+    );
+    assert_eq!(cache_stats["contract"], "read");
+    assert!(cache_stats["result"]["store"].is_object());
+
+    let vendor_info = assert_envelope_law(
+        &run_isolated(&pkg, &["vendor", "info", ".", "--json"]),
+        0,
+        "vendor info",
+    );
+    assert_eq!(vendor_info["contract"], "read");
+    assert_eq!(vendor_info["result"]["schema"], 1);
+    assert_eq!(vendor_info["result"]["skip"], "no-lock");
+
+    // explain variants + unknown rule refusal
+    for args in [
+        &["explain", "LANG-7", "--json"][..],
+        &["explain", "--list", "--json"],
+        &["explain", "debug-lines", "--json"],
+        &["explain", "primer", "--json"],
+        &["explain", "json", "--json"],
+    ] {
+        let doc = assert_envelope_law(&run_isolated(&pkg, args), 0, "explain");
+        assert_eq!(doc["contract"], "read");
+    }
+    let explain_bad = assert_envelope_law(
+        &run_isolated(&pkg, &["explain", "UNKNOWN-999", "--json"]),
+        2,
+        "explain",
+    );
+    assert_eq!(explain_bad["error"]["code"], "invalid_input");
+
+    // inspect --interface + audit
+    let inspect_doc = assert_envelope_law(
+        &run_isolated(&pkg, &["inspect", ".", "--interface", "--json"]),
+        0,
+        "inspect",
+    );
+    assert_eq!(inspect_doc["contract"], "read");
+    assert_eq!(inspect_doc["result"]["version"], 1);
+
+    let audit_doc = assert_envelope_law(&run_isolated(&pkg, &["audit", ".", "--json"]), 0, "audit");
+    assert_eq!(audit_doc["contract"], "read");
+    assert_eq!(audit_doc["result"]["packages"], serde_json::json!([]));
+
+    // config export + data check (valid, invalid, unresolved)
+    let exported = assert_envelope_law(
+        &run_isolated(&pkg, &["config", "export", "hirsel.hcfg", "--json"]),
+        0,
+        "config export",
+    );
+    assert_eq!(exported["contract"], "read");
+    assert_eq!(exported["result"]["value"]["name"], "local/s4");
+
+    let valid_data = assert_envelope_law(
+        &run_isolated(&pkg, &["data", "check", "hirsel.hcfg", "--json"]),
+        0,
+        "data check",
+    );
+    assert_eq!(valid_data["result"]["verdict"], "valid");
+
+    let bad_hcfg = root.join("bad.hcfg");
+    std::fs::write(&bad_hcfg, "pkg_v1.Package(name: 123)\n").unwrap();
+    let invalid_data = assert_envelope_law(
+        &run_isolated(
+            root,
+            &["data", "check", bad_hcfg.to_str().unwrap(), "--json"],
+        ),
+        1,
+        "data check",
+    );
+    assert_eq!(invalid_data["error"]["code"], "data_invalid");
+    assert!(!invalid_data["diagnostics"].as_array().unwrap().is_empty());
+
+    let unknown_root = root.join("custom.hcfg");
+    std::fs::write(&unknown_root, "custom_v1.Thing()\n").unwrap();
+    let unresolved = assert_envelope_law(
+        &run_isolated(
+            root,
+            &["data", "check", unknown_root.to_str().unwrap(), "--json"],
+        ),
+        4,
+        "data check",
+    );
+    assert_eq!(unresolved["error"]["code"], "data_root_unresolved");
+
+    // Refusal envelopes on remaining R4 commands
+    for (args, expected_exit, expected_cmd) in [
+        (
+            &["secret", "status", "--state", "missing", "--json"][..],
+            2,
+            "secret status",
+        ),
+        (&["front", "add", "--json"][..], 2, "front add"),
+        (&["host", "operators", "--json"][..], 2, "host operators"),
+        (
+            &["host", "operators", "revoke", "bad", "--json"][..],
+            2,
+            "host operators revoke",
+        ),
+        (
+            &["coverage", "merge", "missing.json", "--json"][..],
+            1,
+            "coverage merge",
+        ),
+        (
+            &["coverage", "diff", "a.json", "b.json", "--json"][..],
+            1,
+            "coverage diff",
+        ),
+        (&["sdk", "json", "missing-exe"][..], 2, "sdk json"),
+        (
+            &["core-product", "--runtime", "missing.a", "--json"][..],
+            2,
+            "core-product",
+        ),
+        (
+            &["std-product", "--runtime", "missing.a", "--json"][..],
+            2,
+            "std-product",
+        ),
+        (
+            &["prof", "summary", "missing.hprof", "--json"][..],
+            2,
+            "prof summary",
+        ),
+    ] {
+        assert_envelope_law(&run_isolated(root, args), expected_exit, expected_cmd);
+    }
+}

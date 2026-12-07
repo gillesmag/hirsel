@@ -486,8 +486,11 @@ fn secret_status_manifest_reconciliation() {
         b"",
     );
     assert_eq!(missing_json_out.status.code(), Some(1));
-    let missing_doc: Value = serde_json::from_slice(&missing_json_out.stdout).unwrap();
-    assert_eq!(missing_doc["ok"], false);
+    let missing_env: Value = serde_json::from_slice(&missing_json_out.stdout).unwrap();
+    assert_eq!(missing_env["v"], 2);
+    assert_eq!(missing_env["exit"], 1);
+    assert_eq!(missing_env["error"]["code"], "credentials_required");
+    let missing_doc = &missing_env["result"];
     assert_eq!(missing_doc["summary"]["present"], 1);
     assert_eq!(missing_doc["summary"]["missing"], 1);
     assert_eq!(missing_doc["summary"]["stale"], 0);
@@ -511,8 +514,9 @@ fn secret_status_manifest_reconciliation() {
         direct_manifest.to_str().unwrap(),
     ] {
         let ok_json = run_ok(&["status", "--manifest", target, "--json"], b"");
-        let doc: Value = serde_json::from_str(&ok_json).unwrap();
-        assert_eq!(doc["ok"], true, "{target}: {doc}");
+        let env: Value = serde_json::from_str(&ok_json).unwrap();
+        assert_eq!(env["exit"], 0, "{target}: {env}");
+        let doc = &env["result"];
         assert_eq!(doc["summary"]["present"], 2, "{target}: {doc}");
         assert_eq!(doc["summary"]["missing"], 0, "{target}: {doc}");
         assert_eq!(doc["summary"]["stale"], 0, "{target}: {doc}");
@@ -539,8 +543,9 @@ fn secret_status_manifest_reconciliation() {
         ],
         b"",
     );
-    let stale_doc: Value = serde_json::from_str(&stale_json).unwrap();
-    assert_eq!(stale_doc["ok"], true);
+    let stale_env: Value = serde_json::from_str(&stale_json).unwrap();
+    assert_eq!(stale_env["exit"], 0);
+    let stale_doc = &stale_env["result"];
     assert_eq!(stale_doc["summary"]["present"], 2);
     assert_eq!(stale_doc["summary"]["missing"], 0);
     assert_eq!(stale_doc["summary"]["stale"], 1);
@@ -596,8 +601,9 @@ fn secret_status_manifest_reconciliation() {
         "{}",
         String::from_utf8_lossy(&ctx_out.stderr)
     );
-    let ctx_doc: Value = serde_json::from_slice(&ctx_out.stdout).unwrap();
-    assert_eq!(ctx_doc["ok"], true);
+    let ctx_env: Value = serde_json::from_slice(&ctx_out.stdout).unwrap();
+    assert_eq!(ctx_env["exit"], 0);
+    let ctx_doc = &ctx_env["result"];
     assert_eq!(ctx_doc["summary"]["present"], 2);
     assert_eq!(ctx_doc["summary"]["stale"], 1);
 
@@ -628,15 +634,17 @@ fn secret_status_manifest_reconciliation() {
         ],
         b"",
     );
-    let solo_doc: Value = serde_json::from_str(&solo_json).unwrap();
-    assert_eq!(solo_doc["ok"], true);
+    let solo_env: Value = serde_json::from_str(&solo_json).unwrap();
+    assert_eq!(solo_env["exit"], 0);
+    let solo_doc = &solo_env["result"];
     assert_eq!(solo_doc["summary"]["present"], 1);
     assert_eq!(solo_doc["summary"]["missing"], 0);
     assert_eq!(solo_doc["summary"]["stale"], 2);
 
     // 6. Plain `secret status --json` without --manifest reports host seal + installed names/generations.
     let host_json = run_ok(&["status", "--json"], b"");
-    let host_doc: Value = serde_json::from_str(&host_json).unwrap();
+    let host_env: Value = serde_json::from_str(&host_json).unwrap();
+    let host_doc = &host_env["result"];
     assert_eq!(host_doc["recipient"], host_recipient);
     assert_eq!(host_doc["secrets"].as_array().unwrap().len(), 3);
 
@@ -702,8 +710,9 @@ fn secret_status_manifest_reconciliation() {
     )
     .unwrap();
 
-    let assert_host_bound = |doc: &Value| {
-        assert_eq!(doc["ok"], true, "{doc}");
+    let assert_host_bound = |env: &Value| {
+        assert_eq!(env["exit"], 0, "{env}");
+        let doc = &env["result"];
         assert_eq!(doc["summary"]["present"], 2, "{doc}");
         assert_eq!(doc["summary"]["missing"], 0, "{doc}");
         assert_eq!(doc["summary"]["host"], 5, "{doc}");
@@ -967,5 +976,5 @@ fn store_backup_keys_are_host_reserved_and_generated_without_leaks() {
     let status_out = invoke(&host, &custody, &["status", "--json"], b"");
     assert!(status_out.status.success());
     let doc: serde_json::Value = serde_json::from_slice(&status_out.stdout).unwrap();
-    assert_eq!(doc["secrets"].as_array().unwrap().len(), 0);
+    assert_eq!(doc["result"]["secrets"].as_array().unwrap().len(), 0);
 }

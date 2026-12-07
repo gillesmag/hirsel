@@ -123,3 +123,120 @@ pub(super) fn structured_execution(args: &[String]) -> Option<&'static str> {
         _ => None,
     }
 }
+
+pub(super) fn emit_data_check(checked: &crate::data_check::Checked) -> i32 {
+    use crate::data_check::{Verdict, line_column, message, role, status};
+    use crate::operator_cli::finite::{Diagnostic, DiagnosticKind};
+    use hirsel_data::{Outcome, Role};
+    use hirsel_envelope::{SecondaryRole, SecondarySpan, SourceSite, Span as EnvSpan};
+    let file = checked.path.display().to_string();
+    let make_site = |text: &[u8], module: String, span: hirsel_core_syntax::Span| {
+        let (line, column) = line_column(text, span.start);
+        SourceSite {
+            module,
+            span: EnvSpan {
+                start: span.start,
+                end: span.end,
+            },
+            line: Some(line),
+            column: Some(column),
+            end_line: None,
+            end_column: None,
+            line_text: None,
+        }
+    };
+    let mut env = Envelope::read("data check");
+    env.set_result(checked.json());
+    match &checked.verdict {
+        Verdict::Valid => {}
+        Verdict::Report(report) => {
+            let is_invalid = report.outcome == Outcome::Invalid;
+            let (code, exit_class) = if is_invalid {
+                (RefusalCode::DataInvalid, ExitClass::Negative)
+            } else {
+                (RefusalCode::DataIncomplete, ExitClass::Refused)
+            };
+            let mut diags: Vec<Diagnostic> = report
+                .issues
+                .iter()
+                .map(|issue| {
+                    let mut d = Diagnostic::error(
+                        DiagnosticKind::Input,
+                        RefusalCode::DataInvalid,
+                        message(issue),
+                    );
+                    d.rule = Some(issue.code.clone());
+                    d.primary = Some(make_site(&checked.text, file.clone(), issue.primary.span));
+                    if let Some(related) = issue.related {
+                        let sec_role = match related.role {
+                            Role::Value => SecondaryRole::RelatedValue,
+                            Role::Label => SecondaryRole::RelatedField,
+                            Role::MapKey => SecondaryRole::RelatedKey,
+                            Role::Omitted => SecondaryRole::OmittedField,
+                            Role::DeclaredDefault => SecondaryRole::DeclaredDefault,
+                        };
+                        d.secondary.push(SecondarySpan {
+                            site: make_site(&checked.text, file.clone(), related.span),
+                            role: sec_role,
+                            label: Some(role(related.role).to_owned()),
+                        });
+                    }
+                    d
+                })
+                .collect();
+            if let Some(why) = status(report)
+                && !is_invalid
+            {
+                let kind = match &report.outcome {
+                    Outcome::ValidatorFault(_) => DiagnosticKind::Runtime,
+                    _ => DiagnosticKind::Resource,
+                };
+                diags.push(Diagnostic::error(kind, RefusalCode::DataIncomplete, why));
+            }
+            let summary = status(report).unwrap_or_else(|| {
+                report
+                    .issues
+                    .first()
+                    .map(message)
+                    .unwrap_or_else(|| "data document is invalid".into())
+            });
+            let refusal = Refusal::new(code, exit_class, summary, RetryPolicy::None, None);
+            env.fail(Failure::with_diagnostics(refusal, diags));
+        }
+        Verdict::Unresolved(unresolved) => {
+            let mut d = Diagnostic::error(
+                DiagnosticKind::Input,
+                RefusalCode::DataRootUnresolved,
+                unresolved.to_string(),
+            );
+            d.rule = Some(unresolved.code().to_owned());
+            if let Some(root) = &checked.root {
+                d.primary = Some(make_site(&checked.text, file, root.span));
+            }
+            let refusal = Refusal::new(
+                RefusalCode::DataRootUnresolved,
+                ExitClass::NeedsFlag,
+                unresolved.to_string(),
+                RetryPolicy::None,
+                None,
+            );
+            env.fail(Failure::with_diagnostics(refusal, vec![d]));
+        }
+        Verdict::Unavailable(why) => {
+            let d = Diagnostic::error(
+                DiagnosticKind::Internal,
+                RefusalCode::DataSchemaUnavailable,
+                why.clone(),
+            );
+            let refusal = Refusal::new(
+                RefusalCode::DataSchemaUnavailable,
+                ExitClass::Transient,
+                why.clone(),
+                RetryPolicy::None,
+                None,
+            );
+            env.fail(Failure::with_diagnostics(refusal, vec![d]));
+        }
+    }
+    env.render(true)
+}

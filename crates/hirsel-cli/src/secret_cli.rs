@@ -177,29 +177,52 @@ fn render_manifest_status(
     let host_count = rows.iter().filter(|row| row.status == "host").count();
     let ok = missing == 0;
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "seal": host.mode,
-                "recipient": host.recipient,
-                "recovery": host.recovery,
-                "manifest": manifest_path.display().to_string(),
-                "ok": ok,
-                "summary": {
-                    "present": present,
-                    "missing": missing,
-                    "stale": stale,
-                    "host": host_count,
-                },
-                "bindings": rows.iter().map(|row| serde_json::json!({
-                    "name": row.name,
-                    "status": row.status,
-                    "generation": row.generation,
-                    "members": row.members,
-                    "policies": row.policies,
-                })).collect::<Vec<_>>(),
-            })
-        );
+        use crate::operator_cli::finite::{
+            Diagnostic, DiagnosticKind, Envelope, ExitClass, Failure, Refusal, RefusalCode,
+            RetryPolicy,
+        };
+        let mut env = Envelope::read("secret status");
+        env.set_result(serde_json::json!({
+            "seal": host.mode,
+            "recipient": host.recipient,
+            "recovery": host.recovery,
+            "manifest": manifest_path.display().to_string(),
+            "summary": {
+                "present": present,
+                "missing": missing,
+                "stale": stale,
+                "host": host_count,
+            },
+            "bindings": rows.iter().map(|row| serde_json::json!({
+                "name": row.name,
+                "status": row.status,
+                "generation": row.generation,
+                "members": row.members,
+                "policies": row.policies,
+            })).collect::<Vec<_>>(),
+        }));
+        if !ok {
+            let diags: Vec<Diagnostic> = rows
+                .iter()
+                .filter(|row| row.status == "missing")
+                .map(|row| {
+                    Diagnostic::error(
+                        DiagnosticKind::Authority,
+                        RefusalCode::CredentialsRequired,
+                        format!("missing sealed secret `{}`", row.name),
+                    )
+                })
+                .collect();
+            let refusal = Refusal::new(
+                RefusalCode::CredentialsRequired,
+                ExitClass::Negative,
+                format!("{missing} required sealed secret(s) missing"),
+                RetryPolicy::None,
+                None,
+            );
+            env.fail(Failure::with_diagnostics(refusal, diags));
+        }
+        return Ok(env.render(true));
     } else if rows.is_empty() {
         println!("No sealed secrets declared or installed.");
     } else {
@@ -332,22 +355,21 @@ pub(crate) fn run(request: Request<Opt>) -> Result<i32, Error> {
             }
             if json {
                 let (host, installed) = vault.inventory()?;
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "seal": host.mode,
-                        "recipient": host.recipient,
-                        "recovery": host.recovery,
-                        "secrets": installed
-                            .into_iter()
-                            .filter(|(name, _)| !sealed_store::is_host_reserved(name))
-                            .map(|(name, meta)| serde_json::json!({
-                                "name": name,
-                                "generation": meta.generation,
-                            }))
-                            .collect::<Vec<_>>(),
-                    })
-                );
+                let mut env = crate::operator_cli::finite::Envelope::read("secret status");
+                env.set_result(serde_json::json!({
+                    "seal": host.mode,
+                    "recipient": host.recipient,
+                    "recovery": host.recovery,
+                    "secrets": installed
+                        .into_iter()
+                        .filter(|(name, _)| !sealed_store::is_host_reserved(name))
+                        .map(|(name, meta)| serde_json::json!({
+                            "name": name,
+                            "generation": meta.generation,
+                        }))
+                        .collect::<Vec<_>>(),
+                }));
+                env.render(true);
             } else {
                 println!("{}", vault.status()?);
             }

@@ -254,7 +254,7 @@ def check_dx(compiler, scratch, node, tsc):
     wasm = (scratch / 'declared.wasm').read_bytes()
     measured = run(build, 'measured.wasm', ['--json'])
     assert measured.returncode == 0, measured.stderr.decode()
-    report = json.loads(measured.stdout)
+    report = json.loads(measured.stdout)['result']
     assert (scratch / 'measured.wasm').read_bytes() == wasm
     assert (report['raw_bytes'], report['sha256']) == (len(wasm), hashlib.sha256(wasm).hexdigest())
     assert report['exports'] == sorted(explicit(selected)[1::2])

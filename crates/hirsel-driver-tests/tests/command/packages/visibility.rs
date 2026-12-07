@@ -436,7 +436,7 @@ fn package_visibility_survives_archives_and_authority_cards() {
         args.extend(extra);
         let report: serde_json::Value = serde_json::from_str(&v.pass_at(cwd, &args)).unwrap();
         let prefix = format!("{PROVIDER}@1/");
-        report["modules"]
+        report["result"]["modules"]
             .as_array()
             .unwrap()
             .iter()
@@ -456,7 +456,7 @@ fn package_visibility_survives_archives_and_authority_cards() {
     let card = |cwd: &str, consumer: &str| {
         let audit: serde_json::Value =
             serde_json::from_str(&v.pass_at(cwd, &["audit", consumer, "--json"])).unwrap();
-        audit["packages"]
+        audit["result"]["packages"]
             .as_array()
             .unwrap()
             .iter()

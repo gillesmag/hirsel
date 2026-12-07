@@ -115,11 +115,13 @@ pub(crate) fn run(request: Request<VendorOption>) -> Result<i32, Failure> {
                 Some(workspace) => Lock::capture(workspace)?,
                 None => None,
             };
-            print(&info(
+            let info = info(
                 workspace.as_ref(),
                 lock.as_ref().map(|lock| &lock.bytes[..]),
-            )?)?;
-            Ok(0)
+            )?;
+            let mut env = crate::operator_cli::finite::Envelope::read("vendor info");
+            env.set_result(serde_json::to_value(&info)?);
+            Ok(env.render(true))
         }
         "vendor import" => import(
             directory,

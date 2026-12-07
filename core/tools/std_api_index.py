@@ -24,7 +24,7 @@ def table() -> str:
     interface = json.loads(subprocess.check_output([
         os.environ.get("HIRSEL", "hirsel"), "inspect", "--std", "--interface",
         "--json", "--libraries", str(ROOT / "core"),
-    ]))
+    ]))["result"]
     if interface["version"] != 1:
         raise ValueError("unsupported Hirsel interface version")
     rows = ["# Standard library operation index", "",

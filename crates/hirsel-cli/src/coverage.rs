@@ -56,8 +56,23 @@ pub(crate) fn run(invocation: Request<Opt>) -> Result<Outcome, Error> {
     Ok(match done {
         Ok(()) => Outcome::Exit(0),
         Err(Refusal(why)) => {
-            eprintln!("coverage: {why}");
-            Outcome::Exit(1)
+            if json {
+                use crate::operator_cli::finite::{
+                    Envelope, ExitClass, Failure, RefusalCode, RetryPolicy,
+                };
+                let mut env = Envelope::read(command);
+                env.fail(Failure::new(
+                    RefusalCode::InvalidInput,
+                    ExitClass::Negative,
+                    why,
+                    RetryPolicy::None,
+                    None,
+                ));
+                Outcome::Exit(env.render(true))
+            } else {
+                eprintln!("coverage: {why}");
+                Outcome::Exit(1)
+            }
         }
     })
 }
@@ -65,7 +80,9 @@ pub(crate) fn run(invocation: Request<Opt>) -> Result<Outcome, Error> {
 fn diff(base: &Path, new: &Path, json: bool) -> hirsel_test_runner::coverage::Result<()> {
     let diff = Diff::of(&profile(base)?, &profile(new)?);
     if json {
-        println!("{}", diff.json());
+        let mut env = crate::operator_cli::finite::Envelope::read("coverage diff");
+        env.set_result(diff.json());
+        env.render(true);
     } else {
         println!("{}", diff.line());
         for key in &diff.gained {
@@ -101,7 +118,9 @@ fn others(path: &Path, test: &str, json: bool) -> hirsel_test_runner::coverage::
             at(path, Refusal(diagnostic))
         })?;
     if json {
-        println!("{}", others.json());
+        let mut env = crate::operator_cli::finite::Envelope::read("coverage diff");
+        env.set_result(others.json());
+        env.render(true);
     } else {
         println!("{}", others.line());
         let row = |sign: char, key: &String| {
@@ -198,7 +217,9 @@ fn merge(
             .map_err(|e| Refusal(format!("{}: {e}", output.display())))?;
     }
     if json {
-        println!("{}", report.document);
+        let mut env = crate::operator_cli::finite::Envelope::read("coverage merge");
+        env.set_result(report.document);
+        env.render(true);
     } else {
         print!("{}", report.text);
     }

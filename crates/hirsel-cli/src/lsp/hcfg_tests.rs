@@ -173,10 +173,12 @@ fn data_check(
         .env("XDG_CACHE_HOME", root.join("cli-cache"))
         .output()
         .unwrap();
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+    let envelope: serde_json::Value = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
-    assert_eq!(output.status.code(), Some(status), "{report}");
-    report
+    assert_eq!(output.status.code(), Some(status), "{envelope}");
+    assert_eq!(envelope["v"], 2, "{envelope}");
+    assert_eq!(envelope["command"], "data check", "{envelope}");
+    envelope["result"].clone()
 }
 
 #[test]

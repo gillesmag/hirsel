@@ -132,7 +132,13 @@ fn definition_path_diagnostics_corpus() {
         let mut args = command.to_vec();
         args.extend([flag, input]);
         let output = run_in(dir, &args);
-        let diagnostic = stderr(&output);
+        let diagnostic = if command.starts_with(&["sdk", "json"]) {
+            let env: Value = serde_json::from_str(&stdout(&output))
+                .unwrap_or_else(|e| panic!("{args:?}: {e}\n{}", stdout(&output)));
+            env["error"]["message"].as_str().unwrap_or("").to_owned()
+        } else {
+            stderr(&output)
+        };
         assert_eq!(output.status.code(), Some(status), "{args:?}: {diagnostic}");
         let refusal = if well_formed {
             format!("definition {input:?} not found")
@@ -395,7 +401,12 @@ fn output_kind_is_refused_before_installation_lookup() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert_eq!(stderr(&out), format!("hirsel: {diagnostic}\n"));
+        if args.starts_with(&["sdk", "json"]) {
+            let env: Value = serde_json::from_str(&stdout(&out)).unwrap();
+            assert_eq!(env["error"]["message"], diagnostic);
+        } else {
+            assert_eq!(stderr(&out), format!("hirsel: {diagnostic}\n"));
+        }
     }
 }
 
@@ -497,7 +508,8 @@ fn hirsel_inspect_std_module_json_and_filter_return_docs_and_examples() {
         ],
     );
     assert!(json_out.status.success(), "stderr:\n{}", stderr(&json_out));
-    let parsed: Value = serde_json::from_str(&stdout(&json_out)).unwrap();
+    let envelope: Value = serde_json::from_str(&stdout(&json_out)).unwrap();
+    let parsed = &envelope["result"];
     let modules = parsed["modules"].as_array().unwrap();
     let paths: Vec<_> = modules.iter().map(|module| &module["path"]).collect();
     assert_eq!(
@@ -537,7 +549,8 @@ fn hirsel_inspect_std_module_json_and_filter_return_docs_and_examples() {
         "stderr:\n{}",
         stderr(&filtered_out)
     );
-    let filtered: Value = serde_json::from_str(&stdout(&filtered_out)).unwrap();
+    let filtered_env: Value = serde_json::from_str(&stdout(&filtered_out)).unwrap();
+    let filtered = &filtered_env["result"];
     let mut names: Vec<_> = filtered["modules"]
         .as_array()
         .unwrap()
@@ -608,7 +621,8 @@ fn hirsel_explain_module_hint_and_rule_canonical_url() {
         "stderr:\n{}",
         stderr(&json_mod_structured)
     );
-    let payload: Value = serde_json::from_str(&stdout(&json_mod_structured)).unwrap();
+    let envelope: Value = serde_json::from_str(&stdout(&json_mod_structured)).unwrap();
+    let payload = &envelope["result"];
     assert_eq!(payload["module"], "json");
     assert_eq!(
         payload["commands"],
@@ -656,7 +670,8 @@ fn hirsel_version_and_env_report_full_version_and_docs_url() {
 
     let env_json = run_in(work.path(), &["env", "--json"]);
     assert!(env_json.status.success(), "stderr:\n{}", stderr(&env_json));
-    let report: Value = serde_json::from_str(&stdout(&env_json)).unwrap();
+    let envelope: Value = serde_json::from_str(&stdout(&env_json)).unwrap();
+    let report = &envelope["result"];
     assert_eq!(report["version"], "0.0.0-dev");
     assert_eq!(report["docs"], "https://hirsel.ai");
 }
@@ -928,7 +943,8 @@ fn a_full_nonblocking_stdout_waits_for_its_reader() {
     assert!(status.success(), "{status}: {errors}");
     // Larger than even a default 64 KiB pipe.
     assert!(report.len() > 65_536, "{}", report.len());
-    let rules: Value = serde_json::from_slice(&report).unwrap();
+    let envelope: Value = serde_json::from_slice(&report).unwrap();
+    let rules = &envelope["result"];
     let listed = Command::new(hirsel_bin())
         .args(["explain", "--list"])
         .output()

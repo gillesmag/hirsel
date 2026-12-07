@@ -1,5 +1,8 @@
 //! Local operator key inventory and revocation.
-use super::{context::Target, finite::Failure};
+use super::{
+    context::Target,
+    finite::{ContractMode, Effect, Envelope, Failure},
+};
 use crate::operator::{Answer, Ask};
 use hirsel_cli_args::{OperatorKeysOption, Request};
 use hirsel_core_ids::hex;
@@ -18,6 +21,11 @@ pub(crate) fn run(req: Request<OperatorKeysOption>, revoke: bool) -> Result<(), 
             OperatorKeysOption::Json => json = true,
         }
     }
+    let command = if revoke {
+        "host operators revoke"
+    } else {
+        "host operators"
+    };
     let wanted = req.positional.as_deref();
     if revoke && !wanted.is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
     {
@@ -52,14 +60,20 @@ pub(crate) fn run(req: Request<OperatorKeysOption>, revoke: bool) -> Result<(), 
             }
         }
         if json {
-            println!("{}", serde_json::json!({"revoked": fingerprint(key)}));
+            let mut env = Envelope::read(command);
+            env.contract = ContractMode::Execute;
+            env.set_result(serde_json::json!({"revoked": fingerprint(key)}));
+            env.set_outcome("Revoked", Effect::Committed);
+            env.render(true);
         } else {
             println!("Revoked {}", fingerprint(key));
         }
     } else {
         let fingerprints: Vec<_> = keys.iter().map(|key| fingerprint(key)).collect();
         if json {
-            println!("{}", serde_json::json!({"keys": fingerprints}));
+            let mut env = Envelope::read(command);
+            env.set_result(serde_json::json!({"keys": fingerprints}));
+            env.render(true);
         } else {
             for fingerprint in fingerprints {
                 println!("{fingerprint}");

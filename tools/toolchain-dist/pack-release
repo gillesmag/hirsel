@@ -42,7 +42,7 @@ def main():
     bundled_runtimes(prefix, target, runtime_slots(product, target))
     if json.loads((prefix / HOST_INVENTORY).read_bytes()) != inventory_at(product, target, prefix):
         parser.error('prefix differs from its host inventory')
-    installed = json.loads(subprocess.check_output([prefix / 'hirsel', 'env', '--json']))
+    installed = json.loads(subprocess.check_output([prefix / 'hirsel', 'env', '--json']))['result']
     if installed['version'] != args.release.removeprefix('v') or installed['target'] != target:
         parser.error(f'{prefix}: expected release {args.release} on {target}')
     output.mkdir(parents=True, exist_ok=True)

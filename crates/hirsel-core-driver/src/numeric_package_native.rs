@@ -203,7 +203,7 @@ fn bounded_numeric_package_artifacts() {
     law.write("consumer/main.hirsel", &main);
     let audit: serde_json::Value =
         serde_json::from_str(&PackageLaw::pass(law.run(&["audit", "consumer", "--json"]))).unwrap();
-    let card = audit["packages"]
+    let card = audit["result"]["packages"]
         .as_array()
         .unwrap()
         .iter()

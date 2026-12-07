@@ -112,7 +112,7 @@ def main():
             explained = self.progress.run([str(compiler), 'explain', 'debug-lines', '--json'],
                                        cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(explained.returncode, 0, explained.stderr)
-            policy = json.loads(explained.stdout)
+            policy = json.loads(explained.stdout)['result']
             self.assertEqual((policy['default_dev'], policy['default_release']), ('off', 'off'))
             self.assertIn('always enabled', policy['statement'])
 
@@ -165,12 +165,12 @@ def main():
                     return result
                 invoke(compiler, 'core-product', '--runtime', str(runtime), expected=2)
                 invoke(compiler, 'core-product', '--target', 'x86_64-unknown-linux-gnu', expected=2)
-                initial = json.loads(invoke(compiler, 'env', '--json').stdout)
+                initial = json.loads(invoke(compiler, 'env', '--json').stdout)['result']
                 self.assertIsNone(initial['installed_root'])
                 self.assertIsNone(initial['runtime'])
                 published = json.loads(invoke(compiler, 'std-product', '--install', str(root),
                                               '--runtime', str(runtime), '--link-kit', str(kit)).stdout)
-                environment = json.loads(invoke(installed, 'env', '--json').stdout)
+                environment = json.loads(invoke(installed, 'env', '--json').stdout)['result']
                 self.assertEqual(Path(environment['installed_root']), root)
                 self.assertEqual(Path(environment['package_cache']), root / 'core-packages')
                 self.assertEqual(environment['products']['std']['image'], published['image'])
@@ -192,7 +192,7 @@ def main():
                 moved = work / 'moved-toolchain'
                 root.rename(moved)
                 installed = moved / 'hirsel'
-                environment = json.loads(invoke(installed, 'env', '--json').stdout)
+                environment = json.loads(invoke(installed, 'env', '--json').stdout)['result']
                 self.assertEqual(Path(environment['installed_root']), moved)
                 self.assertTrue(Path(environment['runtime']).is_file())
                 self.assertTrue(environment['products']['std']['registered'])
@@ -214,7 +214,7 @@ def main():
                 regular = self.progress.run([str(installed), 'env', '--json'], cwd=work,
                                             capture_output=True, text=True)
                 self.assertEqual(regular.returncode, 0, regular.stderr)
-                self.assertEqual(Path(json.loads(regular.stdout)['installed_root']), root)
+                self.assertEqual(Path(json.loads(regular.stdout)['result']['installed_root']), root)
 
                 with os.fdopen(os.memfd_create('hirsel'), 'wb') as image, installed.open('rb') as source:
                     shutil.copyfileobj(source, image)
@@ -223,8 +223,9 @@ def main():
                     refused = self.progress.run([f'/proc/self/fd/{fd}', 'env', '--json'], cwd=work,
                                                 pass_fds=(fd,), capture_output=True, text=True)
                 self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                refused_doc = json.loads(refused.stdout)
                 self.assertIn('compiler was launched from an anonymous file with no install prefix',
-                              refused.stderr)
+                              refused_doc['error']['message'])
 
         def test_a_copied_install_runs_in_a_clean_environment_with_nothing_outside_its_prefix(self):
             # Attack 984: an install copied into an empty prefix must load
@@ -370,7 +371,7 @@ def main():
                 export = self.progress.run([str(root / 'hirsel'), 'config', 'export', str(cohort), '--json'],
                                            cwd=work, env=clean, capture_output=True, text=True)
                 self.assertEqual(export.returncode, 0, export.stderr)
-                pins = {alias: binding['fields'] for alias, binding in json.loads(export.stdout)['value']['dependencies']
+                pins = {alias: binding['fields'] for alias, binding in json.loads(export.stdout)['result']['value']['dependencies']
                         if binding['case'] == 'Published'}
                 for alias in pins:
                     self.assertFalse((archive_dir / f'{alias}-1.hpkg').exists(), alias)
@@ -452,14 +453,14 @@ def main():
                 return self.progress.run([str(compiler), 'explain', *arguments], cwd=ROOT, capture_output=True, text=True)
             result = explain('LANG-7', '--json')
             self.assertEqual(result.returncode, 0, result.stderr)
-            rule = json.loads(result.stdout)
+            rule = json.loads(result.stdout)['result']
             self.assertEqual(rule['id'], 'LANG-7')
             spec = (ROOT / rule['spec_file']).read_text()
             self.assertIn('### LANG-7: ' + rule['title'], spec)
             self.assertIn(rule['statement'].split()[0], spec)
             listed = explain('--list', '--json')
             self.assertEqual(listed.returncode, 0, listed.stderr)
-            rules = json.loads(listed.stdout)
+            rules = json.loads(listed.stdout)['result']
             ids = [r['id'] for r in rules]
             self.assertEqual(ids, sorted(set(ids)))
             catalogue = {key: rule[key] for key in ['id', 'title', 'spec_file', 'anchor', 'statement']}

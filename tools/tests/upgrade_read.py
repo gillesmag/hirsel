@@ -253,7 +253,7 @@ def ownership_laws(run, driver, root, source, target, current, prefix, tree):
     clean_home.mkdir()
     env = run(driver, "env", "--json", HOME=str(clean_home))
     assert env.returncode == 0, env
-    existing = json.loads(env.stdout)
+    existing = json.loads(env.stdout)["result"]
     assert existing["installed_root"] == str(tree) and "toolchain_sha256" not in existing
 
     # A compiler in a prefix of the installers from before the launcher, with

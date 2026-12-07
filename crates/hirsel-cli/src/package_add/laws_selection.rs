@@ -768,8 +768,10 @@ fn l53_closure_archive_key_skips_without_a_lock() {
         law.tool(&["vendor", "info", "repo/app", "--json"]),
     ))
     .unwrap();
+    assert_eq!(printed["v"], 2);
+    assert_eq!(printed["command"], "vendor info");
     assert_eq!(
-        printed,
+        printed["result"],
         serde_json::json!({
             "schema": 1,
             "key": null,

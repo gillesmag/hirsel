@@ -447,12 +447,16 @@ pub(super) fn run(
             if request.options.is_empty() {
                 return Err("config export requires --json".into());
             }
+            let mut bytes = Vec::new();
             hirsel_config_schema::export(
                 Path::new(&path),
                 &hirsel_config_schema::catalog(),
-                hirsel_guard::output::stdout().lock(),
+                &mut bytes,
             )?;
-            conclude(Outcome::Exit(0))
+            let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let mut env = operator_cli::finite::Envelope::read("config export");
+            env.set_result(value);
+            conclude(Outcome::Exit(env.render(true)))
         }
         Invocation::DataCheck(request) => {
             use hirsel_cli_args::DataCheckOption;
@@ -471,12 +475,13 @@ pub(super) fn run(
                 schema.as_deref(),
                 package.as_deref(),
             )?;
-            if json {
-                println!("{}", checked.json());
+            let exit = if json {
+                envelope::emit_data_check(&checked)
             } else {
                 print!("{}", checked.text());
-            }
-            conclude(Outcome::Exit(checked.verdict.exit()))
+                checked.verdict.exit()
+            };
+            conclude(Outcome::Exit(exit))
         }
         Invocation::ConfigVectorPackage(request) => {
             let (Some(package), [vector, directory]) =

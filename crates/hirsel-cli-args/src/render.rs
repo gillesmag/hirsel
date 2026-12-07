@@ -84,7 +84,7 @@ pub fn detect_json_invocation<T: AsRef<OsStr>>(args: &[T]) -> Option<(String, bo
         }
     }
 
-    if !has_json_flag {
+    if !has_json_flag && matched != Some("sdk json") {
         return None;
     }
 

@@ -309,8 +309,8 @@ class EmbedRealPlaceLaws(unittest.TestCase):
                 f"stdout:\n{manifest_run.stdout}\nstderr:\n{manifest_run.stderr}"
             )
         cls.manifest_path = cls.dir / "manifest.json"
-        cls.manifest_path.write_text(manifest_run.stdout)
-        cls.manifest = json.loads(manifest_run.stdout)
+        cls.manifest = json.loads(manifest_run.stdout)["result"]
+        cls.manifest_path.write_text(json.dumps(cls.manifest))
 
         # 3. Compile `embed_place_host.c` and link real Hirsel place with embed-slot runtime!
         host_obj = cls.dir / "embed_place_host.o"

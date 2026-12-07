@@ -565,11 +565,11 @@ def run_golden_path(hirsel, work):
 
         # 4. Sealed secret lifecycle via real CLI using the logged-in context.
         missing = run_json(hirsel, env, "secret", "status", "--manifest", manifest_v1, "--json", expected_code=1)
-        assert missing["ok"] is False and missing["summary"]["missing"] == 1, missing
+        assert missing["exit"] == 1 and missing["result"]["summary"]["missing"] == 1, missing
 
         run_cli(hirsel, env, "secret", "set", SECRET_NAME, binary_stdin=SECRET_VALUE)
         present = run_json(hirsel, env, "secret", "status", "--manifest", manifest_v1, "--json")
-        assert present["ok"] is True and present["summary"]["present"] == 1 and present["summary"]["missing"] == 0
+        assert present["exit"] == 0 and present["result"]["summary"]["present"] == 1 and present["result"]["summary"]["missing"] == 0
 
         def pending_creation(*settings):
             pending = run_json(

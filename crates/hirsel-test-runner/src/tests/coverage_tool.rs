@@ -158,19 +158,23 @@ fn coverage_profiles_merge_read_back_and_refuse_conflicts() {
     };
     let (status, stdout, stderr) = others("app@1/main/t1");
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].clone();
     assert_eq!(
         (&json["others_only"], &json["test_only"]),
         (&serde_json::json!([no, g_entry]), &serde_json::json!([yes]))
     );
-    let (status, _, stderr) = others("app@1/main/t9");
+    let (status, stdout, stderr) = others("app@1/main/t9");
+    let refused: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         (
             status,
-            stderr.ends_with("the profile holds no run of app@1/main/t9\n")
+            refused["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.ends_with("the profile holds no run of app@1/main/t9"))
         ),
         (Some(1), true),
-        "{stderr}"
+        "{stdout}\n{stderr}"
     );
 
     // The same run on another engine is another run: C3's profiles merge.
@@ -414,7 +418,8 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
 
     let (status, stdout, stderr) = law.tool(&["coverage", "diff", a, b, "--json"]);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    let diff: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let diff: serde_json::Value =
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].clone();
     assert_eq!(
         diff["gained"],
         serde_json::json!([format!("{decision}:yes")])
@@ -461,10 +466,8 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
         merged.to_str().unwrap(),
     ]);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    assert_eq!(
-        Profile::from_json(&serde_json::from_str(&stdout).unwrap()),
-        Ok(read(a))
-    );
+    let merged_env: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(Profile::from_json(&merged_env["result"]), Ok(read(a)));
     assert_eq!(read(merged.to_str().unwrap()), read(a));
 
     // Input 1's build's `.covmap` for picks places classify's arms by hand.
@@ -557,7 +560,8 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
         "--json",
     ]);
     assert_eq!(status, Some(0), "{stdout}\n{stderr}");
-    let profile: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let profile: serde_json::Value =
+        serde_json::from_str::<serde_json::Value>(&stdout).unwrap()["result"].clone();
     let test = &profile["tests"][0];
     assert_eq!(
         (
@@ -632,8 +636,9 @@ fn coverage_tool_diffs_merges_and_reads_raw_files() {
             map_path.to_str().unwrap(),
             "--json",
         ]);
-        let profile: serde_json::Value =
-            serde_json::from_str(&stdout).unwrap_or_else(|_| panic!("{status:?}\n{stderr}"));
+        let profile: serde_json::Value = serde_json::from_str::<serde_json::Value>(&stdout)
+            .unwrap_or_else(|_| panic!("{status:?}\n{stderr}"))["result"]
+            .clone();
         assert_eq!(
             (
                 &profile["tests"][0]["seeds"],

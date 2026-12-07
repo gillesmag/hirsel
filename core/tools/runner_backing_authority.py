@@ -211,7 +211,7 @@ def audit(work):
     subprocess.run([hirsel, 'check', 'via_consumer', '--frozen'], cwd=via_work, check=True)
     subprocess.run([hirsel, 'pack', 'via_consumer', '-o', str(via_work / 'via_consumer.hpkg'), '--frozen'],
                    cwd=via_work, check=True)
-    via_report = json.loads(subprocess.check_output([hirsel, 'audit', '.', '--frozen', '--json'], cwd=via_work))
+    via_report = json.loads(subprocess.check_output([hirsel, 'audit', '.', '--frozen', '--json'], cwd=via_work))['result']
     via_cards = {p['id']: p['card']['reached'] for p in via_report['packages']}
     for package, expected in [('via.test/via_kernel@1', VIA_EXPECTED),
                               ('via.test/consumer@1', {'consumer/register_all': []})]:
@@ -235,14 +235,14 @@ def audit(work):
     (work / 'main.hirsel').write_text('pub fn main() -> Result[(), Exit] { Ok(()) }\n')
     subprocess.run([hirsel, 'lock', '.'], cwd=work, check=True)
     interface = json.loads(subprocess.check_output(
-        [hirsel, 'inspect', 'runner', '--interface', '--json', '--frozen'], cwd=probe))
+        [hirsel, 'inspect', 'runner', '--interface', '--json', '--frozen'], cwd=probe))['result']
     check_binding_interface(interface)
     constructors = {item['name'] for module in interface['modules'] for item in module['items']
                     if item['kind'] == 'function' and '->' in item['signature']
                     and re.search(r'\bBacking\b', item['signature'].rsplit('->', 1)[1])}
     assert constructors == BACKINGS.keys(), (constructors, BACKINGS.keys())
 
-    report = json.loads(subprocess.check_output([hirsel, 'audit', '.', '--frozen', '--json'], cwd=work))
+    report = json.loads(subprocess.check_output([hirsel, 'audit', '.', '--frozen', '--json'], cwd=work))['result']
     cards = {p['id']: p['card']['reached'] for p in report['packages']}
     assert cards.keys().isdisjoint({'hirsel.ai/runner_fixtures@1', 'hirsel.ai/checkbox@1'}), cards.keys()
     # A describe-only caller still reaches the Env read in its named factory.

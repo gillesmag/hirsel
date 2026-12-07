@@ -145,6 +145,12 @@ const GUIDES: &[(&str, &str)] = &[
     ("cookbook", include_str!("../../../docs/COOKBOOK.md")),
 ];
 
+fn emit_explain_json(result: serde_json::Value) {
+    let mut env = crate::operator_cli::finite::Envelope::read("explain");
+    env.set_result(result);
+    env.render(true);
+}
+
 pub fn explain(
     rule: Option<&str>,
     list: bool,
@@ -152,7 +158,7 @@ pub fn explain(
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !list && let Some(&(name, text)) = GUIDES.iter().find(|(name, _)| Some(*name) == rule) {
         if json {
-            println!("{}", serde_json::json!({"name": name, "text": text}));
+            emit_explain_json(serde_json::json!({"name": name, "text": text}));
         } else {
             print!("{text}");
         }
@@ -161,9 +167,8 @@ pub fn explain(
     if rule == Some("debug-lines") && !list {
         let statement = "--debug-lines on|off controls native line tables for build, run and test. Line tables default to off on every profile and both engines; pass --debug-lines on to opt in. Object emission is the same with either setting; the choice changes the executable link cache identity. Failure-site symbols, current source tables and file:line:column failure reports are always enabled. A line-only edit recompiles no existing native object; with rows on, the link-time writer rebinds current debug coordinates.";
         if json {
-            println!(
-                "{}",
-                serde_json::json!({"option":"--debug-lines","default_dev":"off","default_release":"off","statement":statement})
+            emit_explain_json(
+                serde_json::json!({"option":"--debug-lines","default_dev":"off","default_release":"off","statement":statement}),
             );
         } else {
             println!("{statement}");
@@ -175,7 +180,7 @@ pub fn explain(
             return Err("explain --list takes no rule".into());
         }
         if json {
-            println!("{}", serde_json::to_string(hirsel_core_diag::rules())?);
+            emit_explain_json(serde_json::to_value(hirsel_core_diag::rules())?);
         } else {
             for rule in hirsel_core_diag::rules() {
                 println!("{}: {}", rule.id, rule.title);
@@ -203,7 +208,7 @@ pub fn explain(
                 #[serde(skip_serializing_if = "Option::is_none")]
                 example: Option<&'static hirsel_core_diag::Example>,
             }
-            println!("{}", serde_json::to_string(&Explanation { rule, example })?);
+            emit_explain_json(serde_json::to_value(&Explanation { rule, example })?);
         } else {
             let spec_url = hirsel_core_driver::installation::spec_url(rule.spec_file, rule.anchor)?;
             println!(
@@ -317,9 +322,8 @@ fn explain_library(name: &str, json: bool) -> Result<(), Box<dyn std::error::Err
         _ => None,
     };
     if json {
-        println!(
-            "{}",
-            serde_json::json!({"module": module, "commands": commands, "rule": rule})
+        emit_explain_json(
+            serde_json::json!({"module": module, "commands": commands, "rule": rule}),
         );
     } else {
         println!("Declarations for `{name}`");

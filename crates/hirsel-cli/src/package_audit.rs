@@ -390,9 +390,19 @@ fn since(
     let mut refused = !exceeded.is_empty();
     let mut packages = Vec::new();
     let mut changed = false;
+    let mut reasons = Vec::new();
     for id in head.keys().chain(base.keys()).collect::<BTreeSet<_>>() {
         let after = head.get(id).unwrap_or(&gone);
         let diff = crate::package_update::report::Diff::between(base.get(id), after);
+        if diff.widens() {
+            reasons.push(format!("{id}: authority widened since {revision}"));
+        }
+        if diff.removes_noalloc() {
+            reasons.push(format!("{id}: public noalloc removed since {revision}"));
+        }
+        if let Some(unresolved) = &after.reached.unresolved {
+            reasons.push(format!("{id}: unresolved authority ({unresolved})"));
+        }
         refused |= diff.widens() || diff.removes_noalloc() || after.reached.unresolved.is_some();
         if diff.is_empty() {
             continue;
@@ -406,10 +416,44 @@ fn since(
         }
     }
     if json {
-        println!(
-            "{}",
-            serde_json::json!({"since": revision, "packages": packages})
-        );
+        use crate::operator_cli::finite::{
+            Diagnostic, DiagnosticKind, Envelope, ExitClass, Failure, Refusal, RefusalCode,
+            RetryPolicy,
+        };
+        let mut env = Envelope::read("audit");
+        env.set_result(serde_json::json!({"since": revision, "packages": packages}));
+        if refused {
+            let mut diags: Vec<Diagnostic> = exceeded
+                .iter()
+                .map(|e| {
+                    Diagnostic::error(
+                        DiagnosticKind::Authority,
+                        RefusalCode::AuthorityDenied,
+                        e.clone(),
+                    )
+                })
+                .collect();
+            for reason in &reasons {
+                diags.push(Diagnostic::error(
+                    DiagnosticKind::Refusal,
+                    RefusalCode::AuditFindings,
+                    reason.clone(),
+                ));
+            }
+            let code = if !exceeded.is_empty() {
+                RefusalCode::AuthorityDenied
+            } else {
+                RefusalCode::AuditFindings
+            };
+            let msg = exceeded
+                .first()
+                .or(reasons.first())
+                .cloned()
+                .unwrap_or_else(|| format!("authority audit refused changes since {revision}"));
+            let refusal = Refusal::new(code, ExitClass::Invalid, msg, RetryPolicy::None, None);
+            env.fail(Failure::with_diagnostics(refusal, diags));
+        }
+        return Ok(env.render(true));
     } else if !changed {
         println!("hirsel: authority unchanged since {revision}");
     }
@@ -583,7 +627,57 @@ pub(crate) fn run(
     }
     let passed = !affected && checked.authority.is_empty();
     if json {
-        println!("{}", serde_json::json!({"packages": packages}));
+        use crate::operator_cli::finite::{
+            Diagnostic, DiagnosticKind, Envelope, ExitClass, Failure, Refusal, RefusalCode,
+            RetryPolicy,
+        };
+        let mut env = Envelope::read("audit");
+        env.set_result(serde_json::json!({"packages": packages}));
+        if !passed {
+            let mut diags: Vec<Diagnostic> = checked
+                .authority_violations
+                .iter()
+                .map(|v| v.to_diagnostic())
+                .collect();
+            if diags.is_empty() {
+                for error in &checked.authority {
+                    diags.push(Diagnostic::error(
+                        DiagnosticKind::Authority,
+                        RefusalCode::AuthorityDenied,
+                        error.clone(),
+                    ));
+                }
+            }
+            for (id, finding) in &findings {
+                if finding.status != "active" {
+                    diags.push(Diagnostic::error(
+                        DiagnosticKind::Refusal,
+                        RefusalCode::AuditFindings,
+                        format!("{id}: status {}", finding.status),
+                    ));
+                }
+                for (osv, _) in &finding.advisories {
+                    diags.push(Diagnostic::error(
+                        DiagnosticKind::Refusal,
+                        RefusalCode::AuditFindings,
+                        format!("{id}: advisory {osv}"),
+                    ));
+                }
+            }
+            let code = if !checked.authority.is_empty() {
+                RefusalCode::AuthorityDenied
+            } else {
+                RefusalCode::AuditFindings
+            };
+            let msg = checked
+                .authority
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "audit reported findings".into());
+            let refusal = Refusal::new(code, ExitClass::Invalid, msg, RetryPolicy::None, None);
+            env.fail(Failure::with_diagnostics(refusal, diags));
+        }
+        return Ok(env.render(true));
     } else if passed && !printed {
         println!("Audit complete, 0 dependency rows reported.");
     }

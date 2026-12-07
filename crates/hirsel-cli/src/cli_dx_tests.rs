@@ -209,7 +209,7 @@ fn explain_has_offline_first_day_and_cookbook_guides() {
         assert_eq!(PackageLaw::pass(law.tool(&["explain", topic])), text);
         let out = PackageLaw::pass(law.tool(&["explain", topic, "--json"]));
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["result"],
             serde_json::json!({"name": topic, "text": text})
         );
     }
@@ -376,7 +376,7 @@ fn inspect_interface_and_empty_audit_use_current_package() {
     );
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&PackageLaw::pass(law.run(&["audit", "--json"])))
-            .unwrap(),
+            .unwrap()["result"],
         serde_json::json!({"packages": []})
     );
 }

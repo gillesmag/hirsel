@@ -3,7 +3,6 @@ use crate::launch_settings as settings;
 use hirsel_bundled::FRAME_SCHEMA;
 use hirsel_cli_args::{Request, SdkOption as Opt};
 use hirsel_sdk::{Describe, manifest_json, write_with_frame};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -204,10 +203,10 @@ fn run_with(
         if let Some(out) = out {
             write_with_frame(&description, FRAME_SCHEMA, &out)?;
         } else {
-            let manifest = manifest_json(&description)?;
-            hirsel_guard::output::stdout()
-                .lock()
-                .write_all(manifest.as_bytes())?;
+            let manifest: serde_json::Value = serde_json::from_str(&manifest_json(&description)?)?;
+            let mut env = crate::operator_cli::finite::Envelope::read("sdk json");
+            env.set_result(manifest);
+            env.render(true);
         }
         Ok(())
     })
@@ -230,16 +229,31 @@ fn launch_and_generate(
             clippy::disallowed_methods,
             reason = "re-runs this CLI in the developer's own session"
         )]
-        let status = Command::new(std::env::current_exe()?)
-            .arg(BUILD_DESCRIBE)
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.arg(BUILD_DESCRIBE)
             .arg(&options.program)
             .args(&options.build)
             .arg("-o")
-            .arg(&executable)
-            .stdout(Stdio::null())
-            .status()?;
-        if !status.success() {
-            return Ok(status.code().unwrap_or(1));
+            .arg(&executable);
+        if options.out.is_none() {
+            let output = cmd.output()?;
+            if !output.status.success() {
+                let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                let msg = if detail.is_empty() {
+                    format!(
+                        "sdk json: build failed with exit {}",
+                        output.status.code().unwrap_or(1)
+                    )
+                } else {
+                    detail
+                };
+                return Err(msg.into());
+            }
+        } else {
+            let status = cmd.stdout(Stdio::null()).status()?;
+            if !status.success() {
+                return Ok(status.code().unwrap_or(1));
+            }
         }
         executable
     };
