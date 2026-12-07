@@ -55,6 +55,7 @@ layout!(Link { Udp = ingress::FLEET_UDP_FD });
 layout!(Controller { Resolver = resolver::SLOT, Secrets = FIRST_INHERITED_FD });
 layout!(Journal { Rights = ingress::RIGHTS_FD, Resolver = resolver::SLOT, Secrets = 5, Control = ingress::JOURNAL_CONTROL_FD });
 layout!(Eraser { Resolver = resolver::SLOT, Secrets = 5 });
+layout!(Publisher { Resolver = resolver::SLOT, Secrets = 5, Code = FIRST_INHERITED_FD });
 layout!(Telemetry { Rights = ingress::RIGHTS_FD, Control = ingress::CONTROL_FD, Secrets = 5 });
 
 #[cfg(test)]

@@ -125,6 +125,9 @@ pub(crate) enum Failure {
     /// The launcher's code store lacks the publication root R: the only failure for which
     /// the host asks the operator for R's recipe.
     MissingRecipe(Vec<u8>),
+    /// The host could not put recipe R's closure at the Fleet's code prefix: the publish
+    /// helper's reason, or the attempt's deadline.
+    CodeMissing(Vec<u8>, String),
 }
 
 impl Wire for PublishLimits {

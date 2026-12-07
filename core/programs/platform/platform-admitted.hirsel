@@ -298,6 +298,7 @@ fn failure_class(why: launcher.Failure) -> operator.Class {
         ImageFull(_) => FullClass,
         AdmissionBusy => BusyClass,
         MissingRecipe(_) => InvalidClass,
+        CodeMissing(_, _) => StoreClass,
     }
 }
 
@@ -321,6 +322,7 @@ fn failure_text(why: launcher.Failure) -> String {
         ImageFull(n) => "image exceeds \(n) bytes",
         AdmissionBusy => "every admission slot runs",
         MissingRecipe(r) => "recipe \(hex_of(r)) is not in the host code store",
+        CodeMissing(r, w) => "recipe \(hex_of(r)) is not at the code prefix: \(w)",
         GateLost(text) => string.from(text),
         Pack7(row, sym, cls) => {
             let mut text = string.from("PACK-7: serving pool refuses import row ")

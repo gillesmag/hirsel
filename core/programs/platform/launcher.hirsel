@@ -446,6 +446,9 @@ pub type Failure: codec + send =
     | ImageFull(u64)
     | AdmissionBusy
     | MissingRecipe(Bytes)
+    // The host could not put recipe R's closure at the Fleet's code prefix: the helper's
+    // reason, or the attempt's deadline. No release is recorded.
+    | CodeMissing(Bytes, String)
 
 // A cutover the launcher forwarded to OLD and still holds, by (OLD, attempt).
 pub type CutoverKey: codec + key + send {

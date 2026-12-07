@@ -15,6 +15,8 @@ mod bootstrap;
 mod capture;
 mod cgroup;
 mod cli;
+pub(crate) mod code_job;
+mod code_publication;
 mod control_session;
 mod cutovers;
 mod deleting;
@@ -238,6 +240,8 @@ pub(crate) struct Launcher<I> {
     restoring: restoring::Restoring,
     captures: capture::Captures,
     erasures: seat_erasure::Erasures,
+    /// Assembled closures going to the Fleet's code prefix, each holding its answer.
+    publications: code_publication::Publications,
     assets: assets::AssetStager,
     /// The Fleet link helper the host starts (fleet.md FLT-10).
     link: link::Link,
@@ -355,6 +359,7 @@ impl<I: Images> Launcher<I> {
             restoring,
             captures,
             erasures: seat_erasure::Erasures::new(state),
+            publications: code_publication::Publications::new(state),
             assets: assets::AssetStager::new(state),
             objects: ObjectLifecycle::new(images),
             session: ControlSession::default(),
@@ -589,6 +594,7 @@ impl<I: Images> Launcher<I> {
                 if let Some(admitting) = &mut self.admitting {
                     admitting.cancel(attempt);
                 }
+                self.publications.cancel(attempt);
                 self.assets.cancel(attempt);
                 self.collection(Collection::Release(attempt));
             }
@@ -604,7 +610,7 @@ impl<I: Images> Launcher<I> {
             }
             Request::AdmitData(attempt, bytes) => self.admit_data(attempt, &bytes),
             Request::AdmitEnd(attempt) => self.admit_end(attempt),
-            Request::Assemble(attempt, _) => self.assemble(attempt),
+            Request::Assemble(attempt, prefix) => self.assemble(attempt, prefix),
             Request::CutoverAck(child, attempt) => self.settle_cut(Cut::Ack(&child, attempt)),
             Request::CollectAbort => {
                 self.collection(Collection::End);
@@ -730,29 +736,12 @@ impl<I: Images> Launcher<I> {
         self.session.extend(failed);
     }
 
-    fn assemble(&mut self, attempt: Attempt) {
+    fn assemble(&mut self, attempt: Attempt, prefix: Option<session::CodePrefix>) {
         let failed = match &mut self.admitting {
             None => Some(admitting::invalid(attempt, "the attempt is not admitted")),
-            Some(admitting) => admitting.assemble(attempt),
+            Some(admitting) => admitting.assemble(attempt, prefix),
         };
         self.session.extend(failed);
-    }
-
-    /// Apply the workers' notes; an assembled record is its attempt's reservation.
-    fn notes(&mut self) {
-        let events = self.apply_admission_notes();
-        self.session.extend(events);
-    }
-
-    fn apply_admission_notes(&mut self) -> Vec<Event> {
-        let Some(admitting) = &mut self.admitting else {
-            return Vec::new();
-        };
-        let (events, reserved) = admitting.notes();
-        for (attempt, key) in reserved {
-            self.objects.reserve(attempt, BTreeSet::from([key]));
-        }
-        events
     }
 
     fn pump(&mut self) {
@@ -775,6 +764,7 @@ impl<I: Images> Launcher<I> {
         if let Some(admitting) = &mut self.admitting {
             admitting.clear();
         }
+        self.publications.clear();
         self.assets.clear();
         self.hello_journal();
         let Some((children, cold, replayed)) = self.supervisor.inventory_for_hello() else {
@@ -922,6 +912,7 @@ impl<I: Images> Launcher<I> {
             self.supervisor.ingress_timeout(),
             self.supervisor.cleanup_timeout(),
             self.telemetry.as_ref().and_then(telemetry::Unit::timeout),
+            self.publications.timeout(),
         ]
         .into_iter()
         .flatten()
@@ -948,6 +939,7 @@ impl<I: Images> Launcher<I> {
             self.session.emit(event);
         }
         self.session.extend(self.erasures.turn(events));
+        self.turn_publications(events);
         self.session.extend(self.link.turn(events));
         self.turn_journal(events)?;
         let policy = self

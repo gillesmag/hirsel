@@ -4,9 +4,10 @@
 //! The verifier, its reservations and the assembly path are those of local admission; only
 //! the byte transport is the session's `AdmitData` chunks. A bounded child publishes
 //! submitted source under the host's caches before admission.
+use super::code_publication;
 use super::objects::Records;
 use super::session::{
-    Approvals, Attempt, Failure, Grants, Green, PublishChild, PublishLimits, Summary,
+    Approvals, Attempt, CodePrefix, Failure, Grants, Green, PublishChild, PublishLimits, Summary,
 };
 use super::{Conn, Readiness};
 use hirsel_core_driver::code_admission::{
@@ -191,6 +192,7 @@ pub(super) enum Note {
         digest: Vec<u8>,
         fetch: u64,
         assembly: u64,
+        publish: Option<code_publication::Publish>,
     },
     Failed(u64, Attempt, Failure),
 }
@@ -235,7 +237,7 @@ pub(super) struct Worker {
     pub(super) shut: bool,
     pub(super) admitted: bool,
     need: NeedReader,
-    go: Option<mpsc::Sender<()>>,
+    go: Option<mpsc::Sender<Option<CodePrefix>>>,
     /// Set when the loop drops the attempt; a running compile is killed.
     cancel: Arc<AtomicBool>,
 }
@@ -402,10 +404,10 @@ impl Worker {
         })
     }
 
-    /// Let the worker assemble its verified release.
-    pub(super) fn assemble(&mut self) {
+    /// Let the worker assemble; with a code prefix, its answer waits on the publish.
+    pub(super) fn assemble(&mut self, prefix: Option<CodePrefix>) {
         if let Some(go) = self.go.take() {
-            let _ = go.send(());
+            let _ = go.send(prefix);
         }
     }
 
@@ -740,7 +742,7 @@ fn work(
     green: Option<Green>,
     approvals: &Approvals,
     policy_dir: hirsel_core_driver::exec_launch::PolicyDir<'_>,
-    go: &mpsc::Receiver<()>,
+    go: &mpsc::Receiver<Option<CodePrefix>>,
     hub: Option<open_publish::Hub<'_>>,
     deadline: Instant,
     tell: &impl Fn(Note),
@@ -846,16 +848,19 @@ fn work(
         display,
         hub_roots: hub.as_ref().map(|hub| hub.roots.clone()),
     });
-    match go.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(()) if Instant::now() < deadline => {}
+    let prefix = match go.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(prefix) if Instant::now() < deadline => prefix,
         Err(mpsc::RecvTimeoutError::Disconnected) => return None,
         _ => {
             return fail(Failure::Invalid(
                 "the admission deadline passed while awaiting Assemble".into(),
             ));
         }
-    }
+    };
     let build = Instant::now();
+    let publish = |record: &_| {
+        code_publication::publication(&ad.records, &ad.code, prefix.as_ref(), record, deadline)
+    };
     if let Some(verified) = recovered {
         let _guard = ad.publish.lock().unwrap();
         let proof = match super::recovery::confirm(
@@ -877,6 +882,7 @@ fn work(
             assembly: nanos(build),
             recovered: Some(proof),
             hub_image: None,
+            publish: publish(&verified.record),
         });
         return None;
     }
@@ -895,6 +901,7 @@ fn work(
             digest: record.digest.0.to_vec(),
             fetch,
             assembly: nanos(build),
+            publish: publish(record),
         },
     ) {
         Ok(note) => {

@@ -757,6 +757,13 @@ fn session_vectors() {
         (
             Event::AdmissionFailed(
                 attempt(),
+                Failure::CodeMissing(vec![0xab, 0xcd], "x".into()),
+            ),
+            "10000000080706050403020118171615141312110b00000002000000abcd0100000078",
+        ),
+        (
+            Event::AdmissionFailed(
+                attempt(),
                 Failure::Pack7 {
                     row: 7,
                     symbol: "sym".into(),

@@ -2,9 +2,10 @@
 //! input the session streams to them, and the notes they send back to the loop. Each
 //! method answers the events it raises; the launcher queues them in order.
 use super::admit::{self, Admission};
+use super::code_publication::Publish;
 use super::pipe;
 use super::ready::{READ, Readiness, Watch};
-use super::session::{self, Approvals, Attempt, Event, Failure, Input};
+use super::session::{self, Approvals, Attempt, CodePrefix, Event, Failure, Input};
 use super::supervision::GroupAdmitState;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -14,6 +15,13 @@ use std::sync::{Arc, mpsc};
 
 /// Concurrent admissions; a further `Admit` fails until one ends.
 const ADMISSIONS: usize = hirsel_config_schema::host_v1::LAUNCHER_ADMISSION_SLOTS as usize;
+
+/// What the loop applies from the workers' notes.
+pub(super) struct Notes {
+    pub(super) events: Vec<Event>,
+    pub(super) reserved: Vec<(Attempt, [u8; 32])>,
+    pub(super) held: Vec<(Attempt, Event, Publish)>,
+}
 
 /// Admission state: the stores, the running workers, and the notes they send.
 pub(super) struct Admissions {
@@ -204,24 +212,30 @@ impl Admissions {
         }
     }
 
-    pub(super) fn assemble(&mut self, attempt: Attempt) -> Option<Event> {
+    pub(super) fn assemble(
+        &mut self,
+        attempt: Attempt,
+        prefix: Option<CodePrefix>,
+    ) -> Option<Event> {
         match self.workers.get_mut(&attempt) {
             Some(worker) if worker.admitted => {
-                worker.assemble();
+                worker.assemble(prefix);
                 None
             }
             _ => Some(self.failed(attempt, "the attempt is not admitted")),
         }
     }
 
-    /// Apply the workers' notes: their events, and each assembled record's key that its
-    /// attempt now reserves. A note of a cancelled worker is dropped: its assembly record
-    /// is then no reservation's and the next collection may remove it.
-    pub(super) fn notes(&mut self) -> (Vec<Event>, Vec<(Attempt, [u8; 32])>) {
+    /// Apply the workers' notes: their events, each assembled record's key that its attempt
+    /// now reserves, and each assembly answer held until its closure is at the code prefix.
+    /// A note of a cancelled worker is dropped: its assembly record is then no reservation's
+    /// and the next collection may remove it.
+    pub(super) fn notes(&mut self) -> Notes {
         let mut drained = [0; 64];
         while matches!((&self.wake).read(&mut drained), Ok(n) if n > 0) {}
         let mut events = Vec::new();
         let mut reserved = Vec::new();
+        let mut held = Vec::new();
         while let Ok(note) = self.notes.try_recv() {
             let (id, attempt) = match &note {
                 admit::Note::Admitted { id, attempt, .. }
@@ -252,38 +266,35 @@ impl Admissions {
                     assembly,
                     recovered,
                     hub_image,
+                    publish,
                     ..
                 } => {
                     self.workers.remove(&attempt);
                     reserved.push((attempt, key));
-                    if let Some((image_bytes, recipe_bytes, describe)) = hub_image {
-                        events.push(Event::PublishAssembled(
+                    let event = if let Some((image_bytes, recipe_bytes, describe)) = hub_image {
+                        Event::PublishAssembled(
                             attempt,
                             key.to_vec(),
                             image_bytes,
                             recipe_bytes,
                             describe,
-                        ));
-                        continue;
-                    }
-                    if let Some(proof) = recovered {
-                        events.push(Event::RecoveredAssembly(
+                        )
+                    } else if let Some(proof) = recovered {
+                        Event::RecoveredAssembly(
                             attempt,
                             key.to_vec(),
                             digest,
                             fetch,
                             assembly,
                             proof,
-                        ));
-                        continue;
+                        )
+                    } else {
+                        Event::Assembled(attempt, key.to_vec(), digest, fetch, assembly)
+                    };
+                    match publish {
+                        Some(publish) => held.push((attempt, event, publish)),
+                        None => events.push(event),
                     }
-                    events.push(Event::Assembled(
-                        attempt,
-                        key.to_vec(),
-                        digest,
-                        fetch,
-                        assembly,
-                    ));
                 }
                 admit::Note::Failed(_, _, why) => {
                     self.workers.remove(&attempt);
@@ -291,7 +302,11 @@ impl Admissions {
                 }
             }
         }
-        (events, reserved)
+        Notes {
+            events,
+            reserved,
+            held,
+        }
     }
 
     /// Move each attested worker's input and Need.

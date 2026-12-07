@@ -210,20 +210,11 @@ impl Images for Stores {
             // A kept record whose recipe cannot be read stops the collection: what it
             // lists is unknown, so no code object may go.
             let recipe = record.read_recipe(&self.code)?;
-            let key = key_of;
-            code.insert(key(ObjectKind::Recipe, record.recipe));
-            code.extend(recipe.groups.iter().map(|g| key(ObjectKind::Group, g.hash)));
-            code.extend(recipe.packs.iter().map(|p| key(ObjectKind::Body, p.hash)));
-            for pair in recipe.bodies.iter().filter(|pair| pair.pack.is_none()) {
-                code.insert(key(ObjectKind::Body, pair.body.hash));
-                code.insert(key(ObjectKind::Annex, pair.annex.hash));
-            }
-            code.extend(recipe.values.iter().map(|v| key(ObjectKind::Value, v.hash)));
+            code.insert(key_of(ObjectKind::Recipe, record.recipe));
             code.extend(
-                recipe
-                    .foreign_archives
-                    .iter()
-                    .map(|a| key(ObjectKind::ForeignArchive, a.hash)),
+                super::code_job::members(&recipe)
+                    .into_iter()
+                    .map(|(kind, object)| key_of(kind, object.hash)),
             );
         }
         let removed = self.records.collect(&assemblies, &images, checkpoint)?;

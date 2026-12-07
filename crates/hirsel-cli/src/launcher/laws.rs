@@ -611,6 +611,7 @@ include!("collection_laws.rs");
 
 include!("child_mode_law.rs");
 include!("class_binding_law.rs");
+include!("code_job_law.rs");
 include!("front_law.rs");
 include!("front_reattach_law.rs");
 include!("telemetry_law.rs");

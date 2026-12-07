@@ -831,6 +831,7 @@ fn publish_failure(why: launcher.Failure) -> Bytes {
         ImageFull(n) => publish_full(6u8, n),
         AdmissionBusy => place_tag(10u8),
         MissingRecipe(r) => publish_text(9u8, "recipe \(hex_of(r)) is not in the host code store"),
+        CodeMissing(_, _) => place_unavailable(),
     }
 }
 
