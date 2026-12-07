@@ -79,6 +79,16 @@ fn names(bytes: &[u8]) -> BTreeSet<String> {
         .collect()
 }
 
+/// Removes the `names` and `bases` an earlier child wrote in `dir`.
+fn fresh_reports(dir: &Path) {
+    for report in ["names", "bases"] {
+        match fs::remove_file(dir.join(report)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{report}: {e}"),
+            _ => {}
+        }
+    }
+}
+
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
     fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -288,6 +298,9 @@ fn children_inherit_only_their_allowlist() {
         } else {
             rig.launcher.scratch_of(&group())
         };
+        // The binding children share one group directory, so a case reads only what its own
+        // child wrote there.
+        fresh_reports(&workdir);
         rig.ask(launch(image, mode));
         rig.until(|e| ended(e, &child));
         let seen = launchers(names(&fs::read(workdir.join("names")).unwrap()));
@@ -307,6 +320,7 @@ fn children_inherit_only_their_allowlist() {
     // The Store control helper.
     let control_dir = state.join("groups/g");
     fs::create_dir_all(&control_dir).unwrap();
+    fresh_reports(&control_dir);
     rig.launcher.supervisor.store_control = Some(script(
         work,
         "store-control",

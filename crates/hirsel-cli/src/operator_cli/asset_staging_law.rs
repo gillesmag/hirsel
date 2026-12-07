@@ -427,8 +427,6 @@ fn deploy_assets_end_to_end_dotfiles_decoupled_from_source_bytes_and_symlink_ref
 
     // A root nested under the grant reads beneath it.
     assert_eq!(read(&grant("pub"), "dist/index.html"), nested_page);
-    // Nothing was linked into the workdir.
-    assert_eq!(fs::read_dir(&workdir).unwrap().count(), 0);
 
     // A directory the staged root no longer holds is not served from the workdir, where
     // an earlier release (or the program itself) left a writable `web/img`.

@@ -254,6 +254,12 @@ fn group_requests_touch_only_their_own_directory() {
                             let got = await_records(&mut rig, recorded + lines);
                             let (link, dir, dev, ino) = at(&leaf).unwrap();
                             assert!(!link && dir, "{case}: the leaf is not a directory");
+                            if state == Leaf::Absent {
+                                let mode =
+                                    fs::symlink_metadata(&leaf).unwrap().permissions().mode()
+                                        & 0o777;
+                                assert_eq!(mode, 0o700, "{case}: leaf mode {mode:o}");
+                            }
                             let want = format!("{dev} {ino}");
                             assert!(
                                 got[recorded..].iter().all(|line| *line == want),

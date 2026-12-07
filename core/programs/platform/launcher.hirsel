@@ -184,6 +184,35 @@ pub type ManifestFile: codec + send {
     len: u64
 }
 
+// The single directory name a group's data lives under (launch.md "Group directories"):
+// `a`-`z`, `0`-`9`, `-` and `_` kept, every other byte written `=` and two lower-case hex
+// digits. Distinct names get distinct leaves, and no leaf is `.`, `..` or holds `/`. None
+// for an empty name or a leaf longer than a directory name may be.
+pub fn group_leaf(name: String) -> Option[String] {
+    let raw = string.as_bytes(name)
+    if list.len(raw) == 0u64 {
+        return None
+    }
+    let mut out: Bytes = list.new()
+    for b in raw {
+        if b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b == 45u8 || b == 95u8 {
+            list.push(mut out, b)
+        } else {
+            let (hi, lo) = std.hex.encode_byte(b, false)
+            list.push(mut out, 61u8)
+            list.push(mut out, hi)
+            list.push(mut out, lo)
+        }
+    }
+    if list.len(out) > 255u64 {
+        return None
+    }
+    match string.from_utf8(take out) {
+        Ok(take leaf) => Some(take leaf),
+        Error(_) => None,
+    }
+}
+
 // Whether `path` is plain and relative: `/`-separated, with no empty, `.` or `..` component
 // and no NUL.
 fn plain_path(path: String) -> bool noalloc {

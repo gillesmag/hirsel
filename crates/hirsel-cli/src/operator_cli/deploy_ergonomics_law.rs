@@ -545,3 +545,64 @@ fn saved_plan_approve_and_auto_approve_populate_held_paths() {
     assert_eq!(env.outcome.kind, "Completed");
     server.join().unwrap();
 }
+
+#[test]
+fn recovery_evidence_escapes_group_name_leaf() {
+    use super::conversation::plan_json;
+    use crate::{launcher::session::Grants, operator::*};
+
+    let plan = DeployPlan {
+        recovery: Some(Recovery {
+            parent: CatalogStore { hi: 1, lo: 2 },
+            child: CatalogStore { hi: 3, lo: 4 },
+            boundary: "cut".into(),
+            branch: 0,
+            cut: 5,
+            at_ms: 1000,
+            main_version: 5,
+            main_at_ms: 1000,
+            activation: 1,
+            release_binding: "00".repeat(32),
+            attempt: "11".repeat(16),
+            assembly: None,
+            bucket: None,
+        }),
+        domain: "hirsel.host.deploy.plan.v2".into(),
+        authority: CatalogStore { hi: 1, lo: 1 },
+        request: vec![0x77; 16],
+        intent_digest: vec![3; 32],
+        desired_digest: None,
+        input_digest: vec![4; 32],
+        create: None,
+        entries: None,
+        incarnation: Some(1),
+        subject: Precondition {
+            name: "Acme/Orders.1".into(),
+            generation: 1,
+            predecessor: None,
+            assembly: vec![],
+            store_id: None,
+            policy_digest: vec![],
+        },
+        facts: Decision {
+            gate_toolchain: None,
+            tree: None,
+            root: None,
+            stage: DecisionStage::Creation,
+            grants: Grants::default(),
+            approvals: None,
+            migration: None,
+            triggers: TriggerReport {
+                unmatched: vec![],
+                rows: vec![],
+            },
+            classes: vec![],
+            sizing: None,
+        },
+    };
+    let json = plan_json(&plan, &[0xaa; 32]);
+    assert_eq!(
+        json["recovery"]["destination"],
+        "groups/=41cme=2f=4frders=2e1/"
+    );
+}

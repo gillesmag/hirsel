@@ -532,22 +532,26 @@ fn local_store_directory(mut a: Actor, name: String) -> Result[Dir, Refused] wai
     if let Some(dir) = workdir_of(mut a, name) {
         return Ok(dir)
     }
-    store.require_writable_directory(a.root, name)
+    let Some(leaf) = launcher.group_leaf(name) else {
+        return Error(Failed("group name"))
+    }
+    store.require_writable_directory(a.root, leaf)
         ?=> |e| Failed(store_text("session store parent: ", e))
-    let _ = std.dir.create_dir(a.root, name)
+    let _ = std.dir.create_dir(a.root, leaf)
     let Some(dir) = workdir_of(mut a, name) else {
         return Error(Failed("workdir"))
     }
     Ok(dir)
 }
 
-// The session's workdir root/<name>, narrowed only the first time it is used. Its entry
-// goes when the directory does: a Delete's close and a create of the same id.
+// The session's workdir root/<leaf of name>, narrowed only the first time it is used. Its
+// entry goes when the directory does: a Delete's close and a create of the same id.
 fn workdir_of(mut a: Actor, name: String) -> Option[Dir] waits {
     if let Some(d) = map.get(a.workdirs, name) {
         return Some(d)
     }
-    let Ok(d) = std.dir.narrow(a.root, name) else {
+    let leaf = launcher.group_leaf(name)?
+    let Ok(d) = std.dir.narrow(a.root, leaf) else {
         return None
     }
     map.insert(mut a.workdirs, string.from(name), d)
@@ -667,10 +671,13 @@ fn delete_store(mut a: Actor, take name: String, mut events: List[launcher.Event
     let gone = match a.backing {
         DiskBacking => {
             let _ = map.remove(mut a.workdirs, name)
-            match std.dir.remove_all(a.root, name) {
-                Ok(_) => true,
-                Error(NotFound) => true,
-                Error(_) => false,
+            match launcher.group_leaf(name) {
+                None => false,
+                Some(leaf) => match std.dir.remove_all(a.root, leaf) {
+                    Ok(_) => true,
+                    Error(NotFound) => true,
+                    Error(_) => false,
+                },
             }
         },
         BucketBacking(

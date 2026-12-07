@@ -981,3 +981,30 @@ fn hex_bytes(text: Bytes) -> Bytes {
     assert(std.hex.decode(mut out, text))
     out
 }
+
+@test
+fn group_leaf_vectors() -> Result[(), ()] {
+    assert(group_leaf("hub") == Some("hub"))
+    assert(group_leaf("A") == Some("=41"))
+    assert(group_leaf(".") == Some("=2e"))
+    assert(group_leaf("..") == Some("=2e=2e"))
+    assert(group_leaf("a/b") == Some("a=2fb"))
+    assert(group_leaf("=41") == Some("=3d41"))
+    assert(option.is_none(group_leaf("")))
+    let mut long_ok: Bytes = list.with_capacity(255u64)
+    for _ in 0u64 .. 255u64 {
+        list.push(mut long_ok, 120u8)
+    }
+    assert(option.is_some(group_leaf(result.unwrap(string.from_utf8(take long_ok)))))
+    let mut long_bad: Bytes = list.with_capacity(256u64)
+    for _ in 0u64 .. 256u64 {
+        list.push(mut long_bad, 120u8)
+    }
+    assert(option.is_none(group_leaf(result.unwrap(string.from_utf8(take long_bad)))))
+    let mut slashes: Bytes = list.with_capacity(86u64)
+    for _ in 0u64 .. 86u64 {
+        list.push(mut slashes, 47u8)
+    }
+    assert(option.is_none(group_leaf(result.unwrap(string.from_utf8(take slashes)))))
+    Ok(())
+}

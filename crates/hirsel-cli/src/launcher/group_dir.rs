@@ -108,7 +108,7 @@ impl GroupDirs {
     /// The group's directory, made if it is missing.
     pub(crate) fn create(&self, name: &str) -> io::Result<OwnedFd> {
         let leaf = leaf(name)?;
-        match rustix::fs::mkdirat(self.root.as_fd(), leaf.as_str(), Mode::from_raw_mode(0o777)) {
+        match rustix::fs::mkdirat(self.root.as_fd(), leaf.as_str(), Mode::from_raw_mode(0o700)) {
             Ok(()) | Err(rustix::io::Errno::EXIST) => {}
             Err(e) => return Err(e.into()),
         }

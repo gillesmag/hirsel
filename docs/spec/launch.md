@@ -625,8 +625,17 @@ is deleted like any other.
 `DeleteStore(name)` removes the leaf and everything beneath it relative to the open
 descriptors, unlinking a link rather than following it. An offline reader of a group's local
 Store (the backup of a cold group, a Fleet Bucket copy) opens the same leaf the same way, by the
-group's name, never by a path the catalog names. A name is never reused while its
-deletion is owed, so a group's leaf never names another group's data.
+group's name, never by a path the catalog names. A name is never added again while its
+deletion is owed, so no new group starts over data that is being deleted.
+A group retired with `Keep` leaves its leaf, and the name is free at once. A group added again
+under that name gets the same leaf: the name alone derives it, and there is no fresh leaf and
+no refusal. Its first start at activation 0 finds the kept Store at `v` and is refused
+`NotCurrent(Active(v))`, and the host takes `v` up as a genesis adoption (RUNNER-SPEC §14.5
+"Genesis"). So the same image serves the kept data, a Store another image activated refuses
+every start and lists the group failing with that cause, and a claimed Store answers
+`PlaceDeposed`, which the new incarnation's start, presenting no claim, cannot adopt (RUNNER-SPEC
+§14.6 "Own-claim recovery"). To start the name empty, retire it with
+`--delete-store`, or remove the leaf, before adding it again.
 
 **Place directories.** Every launch of a group that holds a Fleet seat carries
 `place: Some((P, I))`, where `P` is the Place number and `I` its seat incarnation (the Order

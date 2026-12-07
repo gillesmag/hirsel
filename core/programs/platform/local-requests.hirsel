@@ -194,15 +194,18 @@ fn seed_store(mut a: Actor, name: String, seed: Seed) -> Result[Seeding, Refused
     }
     let mut db = match take bucket_session {
         None => {
-            store.require_writable_directory(a.root, name)
+            let Some(leaf) = launcher.group_leaf(name) else {
+                return Error(Failed("group name"))
+            }
+            store.require_writable_directory(a.root, leaf)
                 ?=> |e| Failed(store_text("session store parent: ", e))
-            if let Ok(existing) = std.dir.narrow(a.root, name) {
-                store.require_writable_directory(existing, name)
+            if let Ok(existing) = std.dir.narrow(a.root, leaf) {
+                store.require_writable_directory(existing, leaf)
                     ?=> |e| Failed(store_text("session store: ", e))
             }
             let _ = map.remove(mut a.workdirs, name)
-            let _ = std.dir.remove_all(a.root, name)
-            if let Error(_) = std.dir.create_dir(a.root, name) {
+            let _ = std.dir.remove_all(a.root, leaf)
+            if let Error(_) = std.dir.create_dir(a.root, leaf) {
                 return Error(Failed("session dir"))
             }
             let Some(dir) = workdir_of(mut a, name) else {
